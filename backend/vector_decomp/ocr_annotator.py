@@ -44,12 +44,61 @@ _OCR_POOL_LOCK = threading.Lock()
 _OCR_WORKER_POOL: List[Any] = []
 
 
+def _configure_ocr_engine_no_downscale(eng: Any) -> Any:
+    """
+    Guarantee RapidOCR's internal DBNet text detector NEVER silently downscales
+    crops via `limit_type='max'`. With `limit_type='min'` and crops padded to an
+    exact multiple of 32, `DetResizeForTest` always runs at >= 1.000x native scale.
+    """
+    td = getattr(eng, "text_detector", None)
+    pre_ops = getattr(td, "preprocess_op", None)
+    if isinstance(pre_ops, (list, tuple)):
+        for op in pre_ops:
+            if hasattr(op, "limit_type") and hasattr(op, "limit_side_len"):
+                op.limit_type = "min"
+                if hasattr(op, "resize_type"):
+                    op.resize_type = 0
+    return eng
+
+
+def _pad_crop_for_native_ocr(
+    img_bgr: np.ndarray,
+    *,
+    min_side: int = 64,
+    limit_side_len: int = 736,
+) -> np.ndarray:
+    """
+    Guarantee RapidOCR's `DetResizeForTest(limit_type='min', limit_side_len=736)`
+    NEVER downscales `img_bgr` (even by 1px rounding to mult-of-32).
+    If `DetResizeForTest` already upscales both dimensions to >= native `(h, w)`
+    and `min(h, w) >= min_side`, returns `img_bgr` untouched (100% parity on small
+    low-DPI scans). Otherwise right/bottom-pads with white (255,255,255) to the next
+    multiple of 32 while preserving exact (0, 0) coordinates.
+    """
+    h, w = img_bgr.shape[:2]
+    if h >= min_side and w >= min_side:
+        ratio = (float(limit_side_len) / float(min(h, w))) if min(h, w) < limit_side_len else 1.0
+        det_h = int(round(int(h * ratio) / 32) * 32)
+        det_w = int(round(int(w * ratio) / 32) * 32)
+        if det_h >= h and det_w >= w:
+            return img_bgr
+    target_h = max(min_side, ((h + 31) // 32) * 32)
+    target_w = max(min_side, ((w + 31) // 32) * 32)
+    pad_b = target_h - h
+    pad_r = target_w - w
+    if pad_b <= 0 and pad_r <= 0:
+        return img_bgr
+    return cv2.copyMakeBorder(
+        img_bgr, 0, pad_b, 0, pad_r, cv2.BORDER_CONSTANT, value=(255, 255, 255)
+    )
+
+
 def _get_ocr_engine():
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
         from rapidocr_onnxruntime import RapidOCR
 
-        _OCR_ENGINE = RapidOCR()
+        _OCR_ENGINE = _configure_ocr_engine_no_downscale(RapidOCR())
     return _OCR_ENGINE
 
 
@@ -60,7 +109,7 @@ def _create_thread_limited_ocr_engine(intra_threads: int = 2):
     """
     from rapidocr_onnxruntime import RapidOCR
 
-    eng = RapidOCR()
+    eng = _configure_ocr_engine_no_downscale(RapidOCR())
     try:
         import onnxruntime as ort
 
@@ -481,6 +530,9 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "W06A": "diode",
     "W06B": "diode",
     "W06C": "diode",
+    "ERC01-02": "diode",
+    "ERC04-02": "diode",
+    "ERC05-06": "diode",
     "STV3H": "diode",
     "STV4H": "diode",
     "STV2H": "diode",
@@ -490,23 +542,44 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "WZ-150": "zener",
     "WZ-240": "zener",
     "BZ-140": "zener",
+    "BZ-320": "zener",
     # --- Japanese JIS Transistors & FETs ---
     "2SK55": "njf",
     "2SK30A": "njf",
     "2SK30AW": "njf",
     "2SC535": "npn",
     "2SC461": "npn",
+    "2SC1211": "npn",
     "2SC1312": "npn",
     "2SC1438": "npn",
     "2SC945": "npn",
     "2SC945A": "npn",
     "2SD313": "npn",
     "2SD526": "npn",
+    "2SA697": "pnp",
     "2SA725": "pnp",
     "2SA726": "pnp",
     "2SA733": "pnp",
+    "2SA738": "pnp",
     "2SA798": "pnp",
+    "2SA815": "pnp",
     "2SA816": "pnp",
+    "2SB536": "pnp",
+    "2SB595": "pnp",
+    "2SB596": "pnp",
+}
+
+# Dual matched transistor packages (two BJT symbols inside one shared dashed envelope)
+_DUAL_TRANSISTOR_PARTS: Set[str] = {
+    "2SA798",
+    "2SA979",
+    "2SA1349",
+    "2SC1583",
+    "2SC2291",
+    "2SC3381",
+    "MAT01",
+    "MAT02",
+    "LM394",
 }
 
 # Populate from VINTAGE_MODELS as well so they stay in sync
@@ -522,8 +595,10 @@ _DISPLAY_CASE_PARTS: Dict[str, str] = {
 # Generalized part number regexes (checked in order; returns comp_hint)
 _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     # Japanese JIS Transistors & FETs (with low-DPI 5<->S tolerance)
-    (re.compile(r"^2[S5][AB]\d{2,4}[A-Z]{0,2}$"), "pnp"),
-    (re.compile(r"^2[S5][CD]\d{2,4}[A-Z]{0,2}$"), "npn"),
+    # BJTs (2SA/2SB/2SC/2SD) have 3-4 digits (avoids clipped 2-digit fragments like '2SC13');
+    # JFETs (2SK/2SJ) include classic 2-digit parts like 2SK30A, 2SK55, 2SJ74.
+    (re.compile(r"^2[S5][AB]\d{3,4}[A-Z]{0,2}$"), "pnp"),
+    (re.compile(r"^2[S5][CD]\d{3,4}[A-Z]{0,2}$"), "npn"),
     (re.compile(r"^2[S5]K\d{2,4}[A-Z]{0,2}$"), "njf"),
     (re.compile(r"^2[S5]J\d{2,4}[A-Z]{0,2}$"), "pjf"),
     # Japanese JIS Diodes (with low-DPI 5<->S tolerance)
@@ -532,6 +607,7 @@ _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^1SR\d{2,4}[A-Z]?$"), "diode"),
     (re.compile(r"^STV\d[A-Z]?$"), "diode"),
     (re.compile(r"^W[O0]6[A-Z]?$"), "diode"),
+    (re.compile(r"^ERC\d{2}-\d{2}[A-Z]?$"), "diode"),
     (re.compile(r"^WZ-?\d{2,3}[A-Z]?$"), "zener"),
     (re.compile(r"^BZ-?\d{2,3}[A-Z]?$"), "zener"),
     (re.compile(r"^RD\d{1,2}(?:\.\d)?[A-Z]{1,2}$"), "zener"),
@@ -680,34 +756,64 @@ def _repair_part_number_ocr(cand: str) -> str:
     """
     Repair high-confidence low-DPI OCR confusions in semiconductor/IC part numbers:
     - Japanese JIS 5<->S: 25A726 -> 2SA726, 25C1312 -> 2SC1312, 25K30AW -> 2SK30AW, 152473 -> 1S2473
+    - Diode I/L<->1 & Fuji ERC O<->0: IS2473 -> 1S2473, ERCO1-02 -> ERC01-02, WO6A -> W06A
+    - Glued RefDes prefix: Q2SK55 -> 2SK55, DeW06A -> W06A
+    - Clipped leading '2' on known JIS parts: SA725 -> 2SA725, SC1312 -> 2SC1312, C1312 -> 2SC1312
     - Op-Amp O<->Q: QPA2134 / QPA,2134 -> OPA2134
     - Vintage Pioneer/Hitachi IC low-DPI merges: HAJI3T / HAJ13T -> HA1137, AHA56W / HAJ156W -> HA1156W
-    - Missing hyphen in WZ140 -> WZ-140
-    - Vintage Japanese diode/transistor clipped prefix: C1312 -> 2SC1312, 52473 / B2473 / 32473 -> 1S2473
+    - Missing hyphen in WZ140 -> WZ-140, BZ320 -> BZ-320
     """
     up = cand.upper().strip()
-    # Strip trailing Japanese service manual multiplicity suffix like 'x2', '×2', or '-1' (never '-140' on WZ-140 or '-P'!)
-    if up.startswith("WZ"):
+    # Strip trailing Japanese service manual multiplicity suffix like 'x2', '×2', 'x4', or '-1'
+    # (never strip '-140' on WZ-140, '-320' on BZ-320, '-02' on ERC01-02, or '-P'!)
+    if up.startswith(("WZ", "BZ", "ERC")):
         up = re.sub(r"[X×]\d+$", "", up)
     else:
         up = re.sub(r"(?:[X×]\d+|-\d)$", "", up)
-    # Strip stray trailing hyphen (e.g. 'AHA56W-' -> 'AHA56W')
+    # Strip stray trailing hyphen or lone 'X' multiplicity fragment (e.g. 'STV3HX' -> 'STV3H', 'AHA56W-' -> 'AHA56W')
     up = up.rstrip("-")
+    if len(up) >= 5 and up.endswith("X") and up[:-1] in _KNOWN_PART_HINTS:
+        up = up[:-1]
     # Remove stray internal comma/dot in OPA part numbers like QPA,2134
     up = re.sub(r"^([OQ]PA)[.,](\d{3,4})", r"OPA\2", up)
     if up.startswith("QPA") and len(up) >= 6 and up[3:6].isdigit():
         up = "OPA" + up[3:]
 
-    # Recover JIS part number with leading scan/refdes prefix noise (e.g. 'LO.025C1312' -> '25C1312', 'Q:2SK55' -> '2SK55')
-    m_emb_jis = re.search(r"(2[S5][ABCDKJ]\d{2,4}[A-Z]{0,2})$", up)
+    # Recover JIS part number with leading scan/refdes prefix noise (e.g. 'LO.025C1312' -> '25C1312', 'Q2SK55' -> '2SK55')
+    m_emb_jis = re.search(r"(2[S5][ABCDKJ][0-9A-Z]{2,5})$", up)
     if m_emb_jis and len(up) > len(m_emb_jis.group(1)):
-        up = m_emb_jis.group(1)
+        cand_jis = m_emb_jis.group(1)
+        if re.match(r"^2[S5][ABCDKJ]\d{2,4}[A-Z]{0,2}$", cand_jis) or (
+            "2S" + cand_jis[2:] in _KNOWN_PART_HINTS
+        ):
+            up = cand_jis
+    else:
+        # Recover glued RefDes + diode/zener part number (e.g. 'DeW06A' -> 'W06A', 'D6WO6A' -> 'WO6A', 'D11S2473' -> '1S2473')
+        m_emb_dio = re.match(
+            r"^[QD][0-9A-Z,.:;]{0,3}(W[O0]6[A-C]|1[S5]\d{4}|STV\d[A-Z]|ERC[0-9OQIL]{2}-?[0-9OQIL]{2}|[WB]Z-?\d{2,3})$",
+            up,
+        )
+        if m_emb_dio:
+            up = m_emb_dio.group(1)
 
-    # JIS 5<->S repair: 25A/B/C/D/K/J -> 2SA/B/C/D/K/J
-    if re.match(r"^25[ABCDKJ]\d{2,4}[A-Z]{0,2}$", up):
+    # Fuji Electric ERC rectifier diode repair: ERCO1-02 / ERC01-O2 / ERC0I-02 / ERC0102 -> ERC01-02
+    m_erc = re.match(r"^ERC([0-9OQIL]{2})-?([0-9OQIL]{2})([A-Z]?)$", up)
+    if m_erc:
+        erc_tr = str.maketrans({"O": "0", "Q": "0", "I": "1", "L": "1"})
+        a_e = m_erc.group(1).translate(erc_tr)
+        b_e = m_erc.group(2).translate(erc_tr)
+        if a_e.isdigit() and b_e.isdigit():
+            up = f"ERC{a_e}-{b_e}{m_erc.group(3)}"
+
+    # Normalize WO6A -> W06A canonical diode part number
+    if re.fullmatch(r"WO6[A-C]", up):
+        up = "W06" + up[3]
+
+    # JIS 5<->S repair: 25A/B/C/D/K/J -> 2SA/B/C/D/K/J (including digit-glitched body like '25AB16')
+    if re.match(r"^25[ABCDKJ][0-9A-Z]{2,5}$", up):
         up = "2S" + up[2:]
-    # JIS 5<->S repair: 15xxxx -> 1Sxxxx (e.g. 152473 -> 1S2473, 151885 -> 1S1885)
-    elif re.match(r"^15\d{4}[A-Z]{0,2}$", up):
+    # JIS 1S diode repair: 15xxxx / ISxxxx / LSxxxx -> 1Sxxxx (e.g. 152473, IS2473 -> 1S2473)
+    elif re.match(r"^(?:15|[IL][S5])\d{4}[A-Z]{0,2}$", up):
         up = "1S" + up[2:]
     # Common 7<->1 OCR confusion on 1S2473 diode (1S2413 -> 1S2473)
     elif up == "1S2413":
@@ -725,6 +831,11 @@ def _repair_part_number_ocr(cand: str) -> str:
         up = "HA1156W-P" if up.endswith("P") else "HA1156W"
     elif re.match(r"^2[S5]A735$", up):
         up = "2SA735"
+    elif re.match(r"^S([ABCDKJ]\d{3,4}[A-Z]?)$", up):
+        # Clipped leading '2' on known Japanese JIS transistor (e.g. SA725 -> 2SA725, SC1312 -> 2SC1312)
+        pref_2 = "2" + up
+        if pref_2 in _KNOWN_PART_HINTS or pref_2[:-1] in _KNOWN_PART_HINTS:
+            up = pref_2
     elif re.match(r"^([ABCDKJ])(\d{4}[A-Z]?)$", up):
         # 4-digit clipped Japanese transistor shorthand (e.g. C1312 -> 2SC1312)
         pref_2s = "2S" + up
@@ -755,9 +866,9 @@ def _repair_part_number_ocr(cand: str) -> str:
                         up = repaired_jis
                         break
 
-    # Toshiba WZ zener hyphen normalization (WZ140 -> WZ-140)
-    if re.fullmatch(r"WZ\d{2,3}[A-Z]?", up):
-        up = "WZ-" + up[2:]
+    # Toshiba WZ / BZ zener hyphen normalization (WZ140 -> WZ-140, BZ320 -> BZ-320)
+    if re.fullmatch(r"[WB]Z\d{2,3}[A-Z]?", up):
+        up = up[:2] + "-" + up[2:]
 
     return up
 
@@ -1020,8 +1131,12 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
     if m_ref:
         pref_u = m_ref.group(1).upper()
         num_u = m_ref.group(2).upper()
-        # Reject 'I2V' / 'V5V' (voltage annotation) as RefDes
-        if not (pref_u in ("I", "V") and num_u.endswith("V")):
+        # Reject voltage annotations ('I2V', 'V5V', 'Q6V' for '0.6V') and leading-zero OCR
+        # garbage ('J0Q' from '100/35', 'D001L' from '0.01') as RefDes!
+        if not (
+            (pref_u in ("I", "V", "Q", "D") and num_u.endswith("V"))
+            or num_u.startswith("0")
+        ):
             canon, orig, hint = _canonicalize_refdes(pref_u, m_ref.group(2))
             return {
                 "text": canon,
@@ -1337,9 +1452,21 @@ def _parse_refdes_sequence(seq_str: str) -> Tuple[List[str], Optional[str]]:
             return out, hint
 
     # Comma / slash / ampersand separated list
+    has_slash = "/" in s
     parts = [p.strip() for p in re.split(r"[,/&]+", s) if p.strip()]
     if len(parts) < 2:
         return [], None
+
+    # Guard against electrolytic capacitor value/voltage ratings misparsed as slash RefDes pairs
+    # (e.g. 'C24/50' from 'C24 1/50', or 'j0Q/35' from '100/35' -> NEVER 'C24, C50' or 'J0Q, J35'!)
+    if has_slash and len(parts) == 2:
+        p0_c = _strip_edge_noise(parts[0])
+        p1_c = _strip_edge_noise(parts[1])
+        m0 = _RE_REFDES.fullmatch(p0_c)
+        if m0 and re.fullmatch(r"\d{1,3}", p1_c) and p1_c in _CAP_VOLT_RATINGS:
+            n0_s = m0.group(2)
+            if (not n0_s.isdigit()) or n0_s.startswith("0") or abs(int(p1_c) - int(n0_s)) > 4:
+                return [], None
 
     ref_list: List[str] = []
     last_pref: Optional[str] = None
@@ -1349,11 +1476,13 @@ def _parse_refdes_sequence(seq_str: str) -> Tuple[List[str], Optional[str]]:
         p_clean = _strip_edge_noise(p)
         m_full = _RE_REFDES.fullmatch(p_clean)
         if m_full:
+            if m_full.group(2).startswith("0"):
+                return [], None
             last_pref = m_full.group(1).upper()
             c_ref, _, h = _canonicalize_refdes(last_pref, m_full.group(2))
             ref_list.append(c_ref)
             hint = hint or h
-        elif last_pref is not None and re.fullmatch(r"\d{1,3}[A-Za-z]?", p_clean):
+        elif last_pref is not None and re.fullmatch(r"[1-9]\d{0,2}[A-Za-z]?", p_clean):
             c_ref, _, h = _canonicalize_refdes(last_pref, p_clean)
             ref_list.append(c_ref)
             hint = hint or h
@@ -1362,6 +1491,92 @@ def _parse_refdes_sequence(seq_str: str) -> Tuple[List[str], Optional[str]]:
 
     if len(ref_list) >= 2:
         return ref_list, hint
+    return [], None
+
+
+def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
+    """
+    Recover vintage schematic shared semiconductor/diode RefDes headers whose tiny
+    subscript digits suffered OCR confusion (e.g. 'Qs, Q6' -> ['Q5', 'Q6'],
+    'Q14, Qt5' -> ['Q14', 'Q15'], 'Qn, Q8' -> ['Q7', 'Q8'], 'Qn, Q12' -> ['Q11', 'Q12'],
+    'Ds, D4' -> ['D3', 'D4'], 'Ds, De' -> ['D5', 'D6'], 'Dr~ D10' -> ['D7'..'D10']).
+    Strict safety: ONLY accepts same-prefix Q/D pairs/ranges with `1 <= a < b <= a + 4`.
+    """
+    s = seq_str.strip().rstrip(":;,.")
+    if not s:
+        return [], None
+    exact, hint = _parse_refdes_sequence(s)
+    if len(exact) >= 2:
+        return exact, hint
+
+    m = re.fullmatch(
+        r"([QD])([0-9A-Za-z.:?]{1,3})\s*([,~.-])\s*\1([0-9A-Za-z.:?]{1,3})",
+        s,
+        re.IGNORECASE,
+    )
+    if not m:
+        return [], None
+    pref = m.group(1).upper()
+    raw_a, sep, raw_b = m.group(2), m.group(3), m.group(4)
+
+    sub_trans = str.maketrans({
+        "s": "5", "S": "5",
+        "t": "1", "T": "1", "i": "1", "I": "1", "l": "1", "L": "1",
+        "e": "6", "b": "6",
+        "r": "7", "n": "7",
+        "o": "0", "O": "0", "q": "0", "Q": "0",
+        "g": "9", "G": "9",
+        "z": "2", "Z": "2",
+        "B": "8",
+    })
+
+    def _to_int_clean(tok: str) -> Optional[int]:
+        c = re.sub(r"[^0-9]", "", tok)
+        if c and c == re.sub(r"[.:?]", "", tok) and not c.startswith("0"):
+            v = int(c)
+            return v if 1 <= v <= 80 else None
+        return None
+
+    def _to_int_rep(tok: str) -> Optional[int]:
+        c = re.sub(r"[.:?]", "", tok).translate(sub_trans)
+        if c.isdigit() and not c.startswith("0"):
+            v = int(c)
+            return v if 1 <= v <= 80 else None
+        return None
+
+    ca, cb = _to_int_clean(raw_a), _to_int_clean(raw_b)
+    ra, rb = _to_int_rep(raw_a), _to_int_rep(raw_b)
+
+    a: Optional[int] = None
+    b: Optional[int] = None
+    if sep == "~":
+        # Tilde range (e.g. 'Dr~ D10' -> 7..10, 'Dn~ D14' -> 11..14)
+        b = cb if cb is not None else rb
+        a = ca if ca is not None else ra
+        if b is not None and (a is None or not (1 <= a < b <= a + 4)):
+            if b >= 4:
+                a = b - 3
+        if a is not None and b is not None and 1 <= a < b <= a + 4:
+            out = [f"{pref}{k}" for k in range(a, b + 1)]
+            return out, _REFDES_PREFIX_TO_HINT.get(pref)
+        return [], None
+
+    # Comma / dot / dash pair
+    if ca is not None and rb is not None and ca < rb <= ca + 2:
+        a, b = ca, rb
+    elif cb is not None and ra is not None and 1 <= ra < cb <= ra + 2:
+        a, b = ra, cb
+    elif cb is not None and cb >= 2:
+        a, b = cb - 1, cb
+    elif ca is not None and ca >= 1:
+        a, b = ca, ca + 1
+    elif ra is not None and rb is not None and 1 <= ra < rb <= ra + 2:
+        a, b = ra, rb
+    elif ra is not None and ra >= 1 and rb is None:
+        a, b = ra, ra + 1
+
+    if a is not None and b is not None and 1 <= a < b <= a + 2:
+        return [f"{pref}{a}", f"{pref}{b}"], _REFDES_PREFIX_TO_HINT.get(pref)
     return [], None
 
 
@@ -1398,6 +1613,8 @@ def parse_shared_legend(raw_text: str) -> Optional[Dict[str, Any]]:
         pn = _match_part_number(tail_clean)
         if pn is not None:
             ref_list, ref_hint = _parse_refdes_sequence(head_s)
+            if len(ref_list) < 2:
+                ref_list, ref_hint = _repair_noisy_refdes_pair(head_s)
             if len(ref_list) >= 2:
                 return {
                     "refdes_list": ref_list,
@@ -1408,13 +1625,34 @@ def parse_shared_legend(raw_text: str) -> Optional[Dict[str, Any]]:
                 }
 
     # Case B: No space between comma list and part number (common on Pioneer SX-550 OCR!)
-    # e.g., 'Q3,4,2SA725', '0.4,25A725', '6,2SA735', 'Q1,Q2,2SK30AW'
+    # e.g., 'Q3,4,2SA725', '0.4,25A725', '6,2SA735', 'Q1,Q2,2SK30AW', 'Ds, DeW06A'
+    m_glued_pn = re.match(
+        r"^(.+?)[\s,]+([QD][0-9A-Za-z]{1,2})(W[O0]6[A-C]|1[S5]\d{4}|STV\d[A-Z]|2[S5][ABCDKJ]\d{2,4}[A-Z]{0,2})$",
+        s,
+        re.IGNORECASE,
+    )
+    if m_glued_pn:
+        head_g = f"{m_glued_pn.group(1).strip()}, {m_glued_pn.group(2).strip()}"
+        pn_g = _match_part_number(m_glued_pn.group(3))
+        if pn_g is not None:
+            ref_list, ref_hint = _repair_noisy_refdes_pair(head_g)
+            if len(ref_list) >= 2:
+                return {
+                    "refdes_list": ref_list,
+                    "part_number": pn_g[0],
+                    "comp_hint": pn_g[1] or ref_hint,
+                    "spice_model": pn_g[2],
+                    "multiplicity": max(mult, len(ref_list)),
+                }
+
     m_comma_pn = re.match(r"^(.+?),([A-Za-z0-9\-]+)$", s.replace(" ", ""))
     if m_comma_pn:
         head_s, tail_s = m_comma_pn.group(1), m_comma_pn.group(2)
         pn = _match_part_number(_strip_edge_noise(tail_s))
         if pn is not None:
             ref_list, ref_hint = _parse_refdes_sequence(head_s)
+            if len(ref_list) < 2:
+                ref_list, ref_hint = _repair_noisy_refdes_pair(head_s)
             if len(ref_list) >= 2:
                 return {
                     "refdes_list": ref_list,
@@ -2152,14 +2390,15 @@ def extract_ocr_tokens(
                     x1_t = min(w, int(w * (tx + 1) / nx) + (ov if tx < nx - 1 else 0))
                     y0_t = max(0, int(h * ty / ny) - (ov if ty > 0 else 0))
                     y1_t = min(h, int(h * (ty + 1) / ny) + (ov if ty < ny - 1 else 0))
-                    tile = ocr_rgb[y0_t:y1_t, x0_t:x1_t]
+                    tile = _pad_crop_for_native_ocr(ocr_rgb[y0_t:y1_t, x0_t:x1_t])
                     res_t, _ = ocr(tile, box_thresh=0.35, text_score=0.35)
                     if res_t:
                         for box, txt, sc in res_t:
                             shifted = [[float(pt[0]) + x0_t, float(pt[1]) + y0_t] for pt in box]
                             raw_ocr_items.append((shifted, str(txt), float(sc)))
         else:
-            res_full, _ = ocr(ocr_rgb, box_thresh=0.36, text_score=0.35)
+            padded_rgb = _pad_crop_for_native_ocr(ocr_rgb)
+            res_full, _ = ocr(padded_rgb, box_thresh=0.36, text_score=0.35)
             if res_full:
                 for box, txt, sc in res_full:
                     pts = [[float(pt[0]), float(pt[1])] for pt in box]
@@ -2168,7 +2407,8 @@ def extract_ocr_tokens(
             # 90° CW rotated pass to capture 90°-CCW vertical schematic labels (bottom-to-top)
             # common in vintage service manuals (e.g. R121 51K, C109 10/25, L2 2.2uH)
             if max(w, h) >= 340:
-                rgb90 = cv2.rotate(ocr_rgb, cv2.ROTATE_90_CLOCKWISE)
+                ph_p, pw_p = padded_rgb.shape[:2]
+                rgb90 = cv2.rotate(padded_rgb, cv2.ROTATE_90_CLOCKWISE)
                 res90, _ = ocr(rgb90, box_thresh=0.36, text_score=0.35)
                 if res90:
                     for box, txt, sc in res90:
@@ -2182,8 +2422,8 @@ def extract_ocr_tokens(
                         # Only accept detections that read horizontally in 90°CW space (genuinely vertical in original!)
                         if rw_r < 0.85 * rh_r:
                             continue
-                        # Inverse of ROTATE_90_CLOCKWISE: orig_x = ry, orig_y = (h - 1) - rx
-                        orig_pts = [[float(pt[1]), float(h - 1) - float(pt[0])] for pt in box]
+                        # Inverse of ROTATE_90_CLOCKWISE: orig_x = ry, orig_y = (ph_p - 1) - rx
+                        orig_pts = [[float(pt[1]), float(ph_p - 1) - float(pt[0])] for pt in box]
                         raw_ocr_items.append((orig_pts, str(txt), sc_f))
 
             # Adaptive 2x upscale pass for compact tiny-font schematics (e.g. 540-750px ESP GIFs with ~11px text)
@@ -2197,10 +2437,12 @@ def extract_ocr_tokens(
                 med_bh = float(np.median(horiz_bhs)) if horiz_bhs else 20.0
                 if med_bh < 15.0:
                     up_scale = 2.0
-                    up_rgb = cv2.resize(
-                        ocr_rgb,
-                        (int(round(w * up_scale)), int(round(h * up_scale))),
-                        interpolation=cv2.INTER_CUBIC,
+                    up_rgb = _pad_crop_for_native_ocr(
+                        cv2.resize(
+                            ocr_rgb,
+                            (int(round(w * up_scale)), int(round(h * up_scale))),
+                            interpolation=cv2.INTER_CUBIC,
+                        )
                     )
                     res_up, _ = ocr(up_rgb, box_thresh=0.38, text_score=0.35)
                     if res_up:
@@ -2363,28 +2605,74 @@ def extract_ocr_tokens(
 
 def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
     """
-    Link standalone `multi_refdes` (e.g. 'Q1, Q2') AND single-device callout `refdes`
-    (e.g. 'Q3' above '2SC945A', 'D2' above '1S2473', 'Q6' beside '2SC945') with an
-    immediately adjacent `part_number` token so stage-wide legends bind cleanly!
+    Link detached multiplicity suffixes ('x2', '×4'), standalone `multi_refdes`
+    (e.g. 'Q1, Q2'), noisy subscript callout headers ('Qs, Q6', 'Q14, Qt5',
+    'Dr~ D10', 'Qn,' + 'Q12'), AND single-device callout `refdes` ('Q3' above
+    '2SC945A', 'Q3' beside '2SC461') with their companion `part_number` token.
     """
+    # 0. Merge detached multiplicity suffix tokens ('x2', '×2', 'X4', '× 4') directly right of a part_number
+    for pt in tokens:
+        if pt.role != "part_number":
+            continue
+        raw_p = (pt.raw_text or "").strip()
+        if re.search(r"(?i)[x×]\s*[2-6]\s*$", raw_p):
+            continue
+        px0, py0, pw, ph = pt.bbox
+        px1 = px0 + pw
+        best_mt: Optional[AnnotatedTextToken] = None
+        best_k: Optional[str] = None
+        best_dx = 105.0
+        for mt in tokens:
+            if mt is pt or mt.assigned_element_id is not None:
+                continue
+            m_mult = re.fullmatch(r"(?i)[x×]\s*([2-6])", (mt.raw_text or "").strip())
+            if not m_mult:
+                continue
+            mx0 = mt.bbox[0]
+            gap_x = mx0 - px1
+            if -16.0 <= gap_x <= best_dx and abs(mt.cy - pt.cy) <= max(28.0, 0.85 * ph):
+                best_dx = max(0.0, gap_x)
+                best_mt = mt
+                best_k = m_mult.group(1)
+        if best_mt is not None and best_k is not None:
+            pt.raw_text = f"{raw_p} x{best_k}"
+            best_mt.assigned_element_id = "merged_mult"
+
+    # 0b. Preserve implicit x2 multiplicity when raw_text has an unreadable 2-item comma RefDes header
+    #     (e.g. 'Qw, Q 2SC1312' or 'Qn,Q: 2SA697') without an explicit 'x2' suffix yet
+    for pt in tokens:
+        if pt.role != "part_number" or len(pt.refdes_list) >= 2:
+            continue
+        raw_p = (pt.raw_text or "").strip()
+        if re.search(r"(?i)[x×]\s*[2-6]\s*$", raw_p):
+            continue
+        if re.match(r"^[QD][0-9A-Za-z.:?]{0,3}\s*,\s*[QD][0-9A-Za-z.:?]{0,3}\s+", raw_p, re.IGNORECASE):
+            pt.raw_text = f"{raw_p} x2"
+
+    # 1. Link clean standalone `multi_refdes` tokens to immediately adjacent `part_number`
     for mt in tokens:
         if mt.role != "multi_refdes" or len(mt.refdes_list) < 2:
             continue
-        # Already has a companion part_number sharing the exact same refdes_list?
         if any(
             pt.role == "part_number" and pt.refdes_list == mt.refdes_list
+            and math.hypot(pt.cx - mt.cx, pt.cy - mt.cy) <= 160.0
             for pt in tokens
         ):
             continue
         best_pt: Optional[AnnotatedTextToken] = None
-        best_d = 68.0
+        best_d = 125.0
         for pt in tokens:
-            if pt.role != "part_number" or pt.refdes_list:
+            if pt.role != "part_number" or len(pt.refdes_list) >= 2:
                 continue
             if not _hints_same_family(mt.comp_hint, pt.comp_hint):
                 continue
-            d = math.hypot(pt.cx - mt.cx, pt.cy - mt.cy)
-            if d < best_d:
+            dx = pt.cx - mt.cx
+            dy = pt.cy - mt.cy
+            d = math.hypot(dx, dy)
+            if d < best_d and (
+                (abs(dx) <= 125.0 and -16.0 <= dy <= 80.0)
+                or (-16.0 <= dx <= 125.0 and abs(dy) <= 36.0)
+            ):
                 best_d = d
                 best_pt = pt
         if best_pt is not None:
@@ -2392,13 +2680,66 @@ def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
             if best_pt.comp_hint:
                 mt.comp_hint = best_pt.comp_hint
 
-    # Also link single-device '<RefDes>' sitting right above/left of an unlinked 'part_number'
-    # (e.g. 'Q3' above '2SC945A', 'D2' above '1S2473', 'Q6' beside '2SC945', 'Q1' beside '2SK55')
+    # 2. Link noisy vintage subscript pair/range headers (single box like 'Qs, Q6' / 'Dr~ D10' /
+    #    'Q14, Qt5' / 'Ds, De', OR two adjacent tokens like 'Qn,' + 'Q12') sitting above/left of a part_number
+    for pt in tokens:
+        if pt.role != "part_number" or len(pt.refdes_list) >= 2:
+            continue
+        px0, py0, pw, ph = pt.bbox
+        above_left: List[AnnotatedTextToken] = []
+        for ht in tokens:
+            if ht is pt or ht.role in ("part_number", "value", "net"):
+                continue
+            dx = pt.cx - ht.cx
+            dy = pt.cy - ht.cy
+            if (abs(dx) <= max(135.0, 0.75 * pw + 55.0) and -14.0 <= dy <= 76.0) or (
+                -14.0 <= dx <= max(145.0, 0.75 * pw + 75.0) and abs(dy) <= 30.0
+            ):
+                above_left.append(ht)
+
+        if not above_left:
+            continue
+
+        # 2a. Single noisy header box (e.g. 'Qs, Q6', 'Q14, Qt5', 'Ds, De', 'Dr~ D10', 'Qn, Q8')
+        best_refs: List[str] = []
+        best_d = 140.0
+        for ht in above_left:
+            refs, rhint = _repair_noisy_refdes_pair(ht.raw_text or ht.text)
+            if len(refs) >= 2 and _hints_same_family(rhint, pt.comp_hint):
+                d = math.hypot(pt.cx - ht.cx, pt.cy - ht.cy)
+                if d < best_d:
+                    best_d = d
+                    best_refs = refs
+
+        # 2b. Two side-by-side header fragments on same line (e.g. 'Qn,' + 'Q12' above '2SB596')
+        if not best_refs and len(above_left) >= 2:
+            above_left.sort(key=lambda t: t.cx)
+            for i in range(len(above_left)):
+                ta = above_left[i]
+                for j in range(i + 1, len(above_left)):
+                    tb = above_left[j]
+                    if abs(ta.cy - tb.cy) > 22.0:
+                        continue
+                    gap = tb.bbox[0] - (ta.bbox[0] + ta.bbox[2])
+                    if -10.0 <= gap <= 65.0:
+                        combined = f"{(ta.raw_text or ta.text).strip()} {(tb.raw_text or tb.text).strip()}"
+                        refs, rhint = _repair_noisy_refdes_pair(combined)
+                        if len(refs) >= 2 and _hints_same_family(rhint, pt.comp_hint):
+                            d = math.hypot(pt.cx - 0.5 * (ta.cx + tb.cx), pt.cy - 0.5 * (ta.cy + tb.cy))
+                            if d < best_d:
+                                best_d = d
+                                best_refs = refs
+
+        if best_refs:
+            pt.refdes_list = best_refs
+
+    # 3. Also link single-device '<RefDes>' sitting right above/left of an unlinked 'part_number'
+    #    (e.g. 'Q3' above '2SC945A', 'D2' above '1S2473', 'Q6' beside '2SC945', 'Q1' beside '2SK55')
     for pt in tokens:
         if pt.role != "part_number" or pt.refdes_list:
             continue
         best_rt: Optional[AnnotatedTextToken] = None
-        best_d = 75.0
+        best_d = 105.0
         for rt in tokens:
             if rt.role != "refdes":
                 continue
@@ -2409,8 +2750,8 @@ def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
             dy = pt.cy - rt.cy
             d = math.hypot(dx, dy)
             if d < best_d and (
-                (abs(dx) <= 90.0 and -12.0 <= dy <= 62.0)
-                or (-12.0 <= dx <= 95.0 and abs(dy) <= 28.0)
+                (abs(dx) <= 105.0 and -12.0 <= dy <= 68.0)
+                or (-12.0 <= dx <= 115.0 and abs(dy) <= 30.0)
             ):
                 best_d = d
                 best_rt = rt
@@ -2718,6 +3059,7 @@ def annotate_elements_with_ocr(
     tokens: List[AnnotatedTextToken],
     *,
     search_radius: float = 95.0,
+    _is_large_sheet_cluster: bool = False,
 ) -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]:
     """
     Jointly annotate every DetectedElement with:
@@ -2769,11 +3111,18 @@ def annotate_elements_with_ocr(
     # --- Pass 2: Shared Multi-Device & Single-Device Callout Legends ---
     # ('Q1, Q2 2SK30AW', 'Q5, Q6 2SA726 x2', 'Q3, Q4 2SC1438 x2', 'D1, D2 1S2473',
     #  'Q10, Q11 TA7136P1 x2', 'Q1 2SK55', 'Q2 2SC535', 'Q3 2SC945A', 'Q6 2SC945', 'D2 1S2473')
-    is_single_stage = len(elements) <= 85
-    shared_pn_toks = [
-        t for t in tokens
-        if t.role == "part_number" and len(t.refdes_list) >= 2 and t.assigned_element_id is None
-    ]
+    # On large multi-stage sheets (`_is_large_sheet_cluster=True`), defer multi-device
+    # shared/multiplicity legends to `annotate_large_sheet_elements`'s global Hungarian
+    # solver so bisected sub-clusters never greedily steal another legend's devices!
+    is_single_stage = (not _is_large_sheet_cluster) and (len(elements) <= 85)
+    shared_pn_toks = (
+        []
+        if _is_large_sheet_cluster
+        else [
+            t for t in tokens
+            if t.role == "part_number" and len(t.refdes_list) >= 2 and t.assigned_element_id is None
+        ]
+    )
     for pn_tok in shared_pn_toks:
         target_refs = list(pn_tok.refdes_list)
         matched_els: List[DetectedElement] = []
@@ -2863,19 +3212,25 @@ def annotate_elements_with_ocr(
 
     # Also handle multiplicity-tagged part numbers when the companion 'Q10, Q11' line was missed by OCR
     # (e.g. Pioneer 'TA7136p1x2', '2SA726 x2', '1S2473 x2' -> propagate to up to N nearest compatible devices)
-    mult_pn_toks = [
+    all_unassigned_pns = [
         t for t in tokens
-        if t.role == "part_number"
-        and len(t.refdes_list) < 2
-        and t.assigned_element_id is None
-        and re.search(r"(?i)[x×]\s*[2-6]\s*$", (t.raw_text or "").strip())
+        if t.role == "part_number" and t.assigned_element_id is None
     ]
+    mult_pn_toks = (
+        []
+        if _is_large_sheet_cluster
+        else [
+            t for t in all_unassigned_pns
+            if len(t.refdes_list) < 2
+            and re.search(r"(?i)[x×]\s*[2-6]\s*$", (t.raw_text or "").strip())
+        ]
+    )
     for pn_tok in mult_pn_toks:
         m_cnt = re.search(r"(?i)[x×]\s*([2-6])\s*$", (pn_tok.raw_text or "").strip())
         if not m_cnt:
             continue
         target_n = int(m_cnt.group(1))
-        mult_radius = max(search_radius * 8.5, 820.0) if is_single_stage else max(search_radius * 2.5, 260.0)
+        mult_radius = max(search_radius * 8.5, 820.0) if is_single_stage else max(search_radius * 2.2, 230.0)
         cands: List[Tuple[float, DetectedElement]] = []
         for el in elements:
             if el.part_number is not None:
@@ -2884,8 +3239,19 @@ def annotate_elements_with_ocr(
             if compat is None:
                 continue
             d_ce, geom_d, _ = _token_element_distance(pn_tok, el)
-            if d_ce <= mult_radius:
-                cands.append((geom_d * compat, el))
+            if d_ce > mult_radius:
+                continue
+            # Never steal an element that has a noticeably closer different part_number token!
+            has_closer_other_pn = any(
+                other_pn is not pn_tok
+                and other_pn.text.upper() != pn_tok.text.upper()
+                and _compatibility_weight(other_pn, el) is not None
+                and _token_element_distance(other_pn, el)[0] + 25.0 < d_ce
+                for other_pn in all_unassigned_pns
+            )
+            if has_closer_other_pn:
+                continue
+            cands.append((geom_d * compat, el))
         cands.sort(key=lambda x: x[0])
         chosen = [el for _, el in cands[:target_n]]
         if chosen:
@@ -2969,7 +3335,18 @@ def annotate_elements_with_ocr(
 
     # --- Pass 3: Single-device Part Number global assignment ---
     unassigned_refs = [t for t in tokens if t.role == "refdes" and t.assigned_element_id is None]
-    single_pn_toks = [t for t in tokens if t.role == "part_number" and t.assigned_element_id is None]
+    single_pn_toks = [
+        t for t in tokens
+        if t.role == "part_number"
+        and t.assigned_element_id is None
+        and (
+            (not _is_large_sheet_cluster)
+            or (
+                len(t.refdes_list) < 2
+                and not re.search(r"(?i)[x×]\s*[2-6]\s*$", (t.raw_text or "").strip())
+            )
+        )
+    ]
     already_has_pn = {el.id for el in elements if el.part_number is not None}
     pn_matches = _solve_global_assignment(
         elements,
@@ -3524,8 +3901,10 @@ def _plan_local_ocr_crops(
                         covered_ids.add(el.id)
                         covered_els.append(el)
 
-            ocr_tile_sz = max(int(target_tile_px), 1220)
-            ocr_ov = max(145, min(220, int(round(ocr_tile_sz * 0.13))))
+            # Use exact multiple-of-32 OCR tiles (~1216px) so DBNet runs at exact 1.000x
+            # native scale with zero rounding downscale and ~160px seam overlap.
+            ocr_tile_sz = ((max(int(target_tile_px), 1216) + 31) // 32) * 32
+            ocr_ov = max(160, min(224, int(round(ocr_tile_sz * 0.14))))
             ocr_step = max(320, ocr_tile_sz - ocr_ov)
 
             ux0 = max(0, min(w[0] for w in valid_wins))
@@ -3562,6 +3941,7 @@ def _plan_local_ocr_crops(
             c_x1 = np.array([el.bbox[0] + el.bbox[2] for el in covered_els], dtype=np.float64)
             c_y1 = np.array([el.bbox[1] + el.bbox[3] for el in covered_els], dtype=np.float64)
 
+            seen_crop_boxes: Set[Tuple[int, int, int, int]] = set()
             for ys in ys_starts:
                 ye = min(img_h, min(uy1, ys + ocr_tile_sz))
                 for xs in xs_starts:
@@ -3586,7 +3966,9 @@ def _plan_local_ocr_crops(
                     ty1 = min(ye, ey1 + pad)
                     if (tx1 - tx0) * (ty1 - ty0) >= 0.62 * max(1, (xe - xs) * (ye - ys)):
                         tx0, ty0, tx1, ty1 = xs, ys, xe, ye
-                    if tx1 > tx0 + 16 and ty1 > ty0 + 16:
+                    box_key = (tx0, ty0, tx1, ty1)
+                    if tx1 > tx0 + 16 and ty1 > ty0 + 16 and box_key not in seen_crop_boxes:
+                        seen_crop_boxes.add(box_key)
                         crops.append((tx0, ty0, tx1, ty1, sub_els))
             return crops
 
@@ -4067,10 +4449,21 @@ def _dedup_local_tokens(
                     or (same_txt and iou >= 0.25)
                     or (is_sub and contain_min >= 0.78)
                 ):
+                    def _merge_pn_meta(winner: AnnotatedTextToken, loser: AnnotatedTextToken) -> None:
+                        if winner.role != "part_number":
+                            return
+                        if len(loser.refdes_list) > len(winner.refdes_list):
+                            winner.refdes_list = list(loser.refdes_list)
+                        m_lm = re.search(r"(?i)[x×]\s*([2-6])\s*$", (loser.raw_text or "").strip())
+                        if m_lm and not re.search(r"(?i)[x×]\s*[2-6]\s*$", (winner.raw_text or "").strip()):
+                            winner.raw_text = f"{(winner.raw_text or winner.text).strip()} x{m_lm.group(1)}"
+
                     # If the incoming token is strictly longer (unclipped seam read) and within 0.22 score, prefer it!
                     if is_sub and len(tnorm) > len(knorm) and (tok.score + 0.22 >= kt.score):
+                        _merge_pn_meta(tok, kt)
                         replace_idx = idx
                         break
+                    _merge_pn_meta(kt, tok)
                     suppressed = True
                     break
             elif tok.role == "other" and kt.role != "other":
@@ -4148,11 +4541,10 @@ def extract_local_ocr_for_elements(
         return []
 
     # Font sweet-spot scaling derived cleanly from median detected component span:
-    # 600 DPI schematics (med_span ~ 42-110px) already sit at ~24-36px font -> scale=1.0!
+    # NEVER downscale (< 1.0x destroys thin strokes, subscripts, and fine part numbers!).
+    # Small low-DPI fonts (med_span < 32px) are upscaled up to 2.0x; native 600+ DPI scans run >= 1.0x.
     if med_span < 32.0:
         base_scale = min(2.0, 48.0 / max(12.0, med_span))
-    elif med_span > 140.0:
-        base_scale = max(0.45, 72.0 / med_span)
     else:
         base_scale = 1.0
 
@@ -4191,30 +4583,24 @@ def extract_local_ocr_for_elements(
             med_span=med_span,
         )
 
-        # Compute effective scale for this crop (avoid blowing past max safe tile dimension)
-        scale = base_scale
-        max_dim_limit = int(round(max(target_tile_px, 960) * 1.45))
-        if max(cw_orig, ch_orig) * scale > max_dim_limit:
-            scale = max_dim_limit / float(max(cw_orig, ch_orig))
-        if abs(scale - 1.0) > 0.05:
-            interp = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
+        # Compute effective scale for this crop — ALWAYS >= 1.0x (ZERO downscaling!)
+        scale = max(1.0, base_scale)
+        max_dim_limit = int(round(max(target_tile_px, 1216) * 1.45))
+        if scale > 1.0 and max(cw_orig, ch_orig) * scale > max_dim_limit:
+            scale = max(1.0, max_dim_limit / float(max(cw_orig, ch_orig)))
+        if scale > 1.05:
             work_bgr = cv2.resize(
                 clean_bgr,
                 (max(1, int(round(cw_orig * scale))), max(1, int(round(ch_orig * scale)))),
-                interpolation=interp,
+                interpolation=cv2.INTER_CUBIC,
             )
         else:
             scale = 1.0
             work_bgr = clean_bgr
 
-        # Pad tiny crops to >=64px so RapidOCR's min_height=30 detector engages cleanly
-        wh, ww = work_bgr.shape[:2]
-        if wh < 64 or ww < 64:
-            pad_b = max(0, 64 - wh)
-            pad_r = max(0, 64 - ww)
-            work_bgr = cv2.copyMakeBorder(
-                work_bgr, 0, pad_b, 0, pad_r, cv2.BORDER_CONSTANT, value=(255, 255, 255)
-            )
+        # Right/bottom-pad to >=64px AND exact multiple of 32 so RapidOCR's DBNet
+        # DetResizeForTest (limit_type='min') NEVER downscales even by 1px rounding!
+        work_bgr = _pad_crop_for_native_ocr(work_bgr, min_side=64)
 
         raw_scaled_0: List[Tuple[List[List[float]], str, float]] = []
         raw_scaled_all: List[Tuple[List[List[float]], str, float]] = []
@@ -4307,6 +4693,142 @@ def extract_local_ocr_for_elements(
         return []
 
     deduped_tokens = _dedup_local_tokens(all_tokens)
+
+    # Targeted high-resolution callout-legend polish on large multi-tile sheets:
+    # Tight padded crops around detected part-number callouts let RapidOCR's DBNet
+    # (limit_side_len=736, limit_type='min') read fine subscript RefDes pairs
+    # ('Q14, Q15', 'Q5, Q6', 'D5, D6', 'D7~D10'), detached 'x2'/'x4' markers, and
+    # closely-spaced part numbers ('W06A', 'ERC01-02') at ~2x-3x native magnification
+    # with ZERO downscaling and only ~0.4-0.6s overhead!
+    if len(crops) > 4 and deduped_tokens:
+        raw_callout_boxes: List[Tuple[int, int, int, int]] = []
+        _NEAR_PN_RE = re.compile(
+            r"(?i)(?:2[S5][ABCDKJ]\d|1[S5]\d{3}|ERC[0-9OQIL]{2}|W[O0]6[A-C]|STV\d|"
+            r"[WB]Z-?\d{2,3}|TA7\d{3}|HA1\d{3}|S[ABCDKJ]\d{3})"
+        )
+        for t in deduped_tokens:
+            if t.role == "part_number" or (
+                t.role == "other" and _NEAR_PN_RE.search(t.raw_text or t.text)
+            ):
+                tx0, ty0, tbw, tbh = t.bbox
+                rx0 = max(0, tx0 - 150)
+                ry0 = max(0, ty0 - 80)
+                rx1 = min(w, tx0 + tbw + 140)
+                ry1 = min(h, ty0 + tbh + 45)
+                if excl_rects and _rect_excluded_fraction(rx0, ry0, rx1, ry1, excl_rects) >= 0.72:
+                    continue
+                if rx1 > rx0 + 16 and ry1 > ry0 + 16:
+                    raw_callout_boxes.append((rx0, ry0, rx1, ry1))
+
+        # Merge overlapping/adjacent callout boxes (capped at 640x480 so each stays tight)
+        merged_callouts: List[Tuple[int, int, int, int]] = []
+        for box in sorted(raw_callout_boxes):
+            bx0, by0, bx1, by1 = box
+            placed = False
+            for idx_m, (mx0, my0, mx1, my1) in enumerate(merged_callouts):
+                if bx0 <= mx1 + 28 and bx1 >= mx0 - 28 and by0 <= my1 + 28 and by1 >= my0 - 28:
+                    nx0, ny0 = min(mx0, bx0), min(my0, by0)
+                    nx1, ny1 = max(mx1, bx1), max(my1, by1)
+                    if (nx1 - nx0) <= 680 and (ny1 - ny0) <= 460:
+                        merged_callouts[idx_m] = (nx0, ny0, nx1, ny1)
+                        placed = True
+                        break
+            if not placed:
+                merged_callouts.append(box)
+
+        def _polish_one_callout(box: Tuple[int, int, int, int]) -> List[AnnotatedTextToken]:
+            rx0, ry0, rx1, ry1 = box
+            if is_color:
+                cbgr = gray[ry0:ry1, rx0:rx1].copy()
+            else:
+                cbgr = cv2.cvtColor(gray[ry0:ry1, rx0:rx1], cv2.COLOR_GRAY2BGR)
+            # Whiten any excluded-rect intersection inside the callout crop
+            for ex0, ey0, ex1, ey1 in excl_rects:
+                lx0, ly0 = max(0, ex0 - rx0), max(0, ey0 - ry0)
+                lx1, ly1 = min(cbgr.shape[1], ex1 - rx0), min(cbgr.shape[0], ey1 - ry0)
+                if lx1 > lx0 and ly1 > ly0:
+                    cbgr[ly0:ly1, lx0:lx1] = 255
+            # Add clean 16px white breathing margin + pad to exact multiple of 32 (zero downscale!)
+            margin = 16
+            bordered = cv2.copyMakeBorder(
+                cbgr, margin, margin, margin, margin, cv2.BORDER_CONSTANT, value=(255, 255, 255)
+            )
+            padded = _pad_crop_for_native_ocr(bordered, min_side=64)
+            eng = eng_queue.get()
+            try:
+                res_c, _ = eng(padded, box_thresh=0.32, text_score=0.30)
+            except Exception:
+                return []
+            finally:
+                eng_queue.put(eng)
+            if not res_c:
+                return []
+            out_toks: List[AnnotatedTextToken] = []
+            for pts_b, raw_txt, sc in res_c:
+                sc_f = float(sc)
+                raw_s = str(raw_txt)
+                if sc_f < 0.30 or not raw_s.strip() or not _has_ascii_alnum(raw_s) or _is_coil_loop_gibberish(raw_s):
+                    continue
+                xs = [int(round(float(pt[0]) - margin + rx0)) for pt in pts_b]
+                ys = [int(round(float(pt[1]) - margin + ry0)) for pt in pts_b]
+                tx0, tx1 = max(0, min(xs)), min(w, max(xs))
+                ty0, ty1 = max(0, min(ys)), min(h, max(ys))
+                if tx1 <= tx0 + 1 or ty1 <= ty0 + 1:
+                    continue
+                if excl_rects and _point_in_any_rect(0.5 * (tx0 + tx1), 0.5 * (ty0 + ty1), excl_rects):
+                    continue
+                # Extract clean domain tokens AND keep detached 'x2'/'x4' and noisy RefDes pair headers
+                # so `_link_stacked_multi_refdes` can bind them to adjacent part numbers!
+                m_det_mult = re.fullmatch(r"(?i)[x×]\s*([2-6])", raw_s.strip())
+                if m_det_mult:
+                    out_toks.append(
+                        AnnotatedTextToken(
+                            text=raw_s.strip(),
+                            raw_text=raw_s.strip(),
+                            cx=0.5 * (tx0 + tx1),
+                            cy=0.5 * (ty0 + ty1),
+                            bbox=(tx0, ty0, tx1 - tx0, ty1 - ty0),
+                            score=sc_f,
+                            role="other",
+                            comp_hint=None,
+                        )
+                    )
+                    continue
+                rep_refs, rep_hint = _repair_noisy_refdes_pair(raw_s)
+                if len(rep_refs) >= 2:
+                    out_toks.append(
+                        AnnotatedTextToken(
+                            text=", ".join(rep_refs),
+                            raw_text=raw_s.strip(),
+                            cx=0.5 * (tx0 + tx1),
+                            cy=0.5 * (ty0 + ty1),
+                            bbox=(tx0, ty0, tx1 - tx0, ty1 - ty0),
+                            score=sc_f,
+                            role="multi_refdes",
+                            comp_hint=rep_hint,
+                            refdes_list=rep_refs,
+                        )
+                    )
+                    continue
+                for nt in _extract_tokens_from_raw_box(raw_s, tx0, ty0, tx1, ty1, sc_f):
+                    if nt.role in ("part_number", "multi_refdes", "refdes"):
+                        if excl_rects and _point_in_any_rect(nt.cx, nt.cy, excl_rects):
+                            continue
+                        out_toks.append(nt)
+            return out_toks
+
+        if merged_callouts:
+            polish_toks: List[AnnotatedTextToken] = []
+            if len(engines) <= 1 or len(merged_callouts) <= 1:
+                for mb in merged_callouts:
+                    polish_toks.extend(_polish_one_callout(mb))
+            else:
+                with ThreadPoolExecutor(max_workers=len(engines)) as pool:
+                    for ptoks in pool.map(_polish_one_callout, merged_callouts):
+                        polish_toks.extend(ptoks)
+            if polish_toks:
+                deduped_tokens = _dedup_local_tokens(list(deduped_tokens) + polish_toks)
+
     _link_stacked_multi_refdes(deduped_tokens)
     return deduped_tokens
 
@@ -4540,57 +5062,236 @@ def annotate_large_sheet_elements(
         sub_clusters = _bisect_large_cluster(c_els, c_toks, max_cluster_elements=45)
         for sub_e, sub_t in sub_clusters:
             if sub_e and sub_t:
-                annotate_elements_with_ocr(sub_e, sub_t, search_radius=eff_radius)
+                annotate_elements_with_ocr(
+                    sub_e,
+                    sub_t,
+                    search_radius=eff_radius,
+                    _is_large_sheet_cluster=True,
+                )
 
-    # Post-cluster shared-legend propagation (e.g. `Q10, Q11 TA7136P1 x2` where Q10 & Q11
-    # fell into adjacent bisected sub-clusters of the same stereo stage)
-    shared_pns = [
-        t for t in tok_list
-        if t.role == "part_number" and len(t.refdes_list) >= 2
-    ]
-    for pn_tok in shared_pns:
-        target_set = {r.upper() for r in pn_tok.refdes_list}
-        for el in el_list:
-            if el.part_number is not None or not el.refdes:
-                continue
-            if el.refdes.upper() not in target_set:
-                continue
-            if _compatibility_weight(pn_tok, el) is None:
-                continue
-            d_ce, _, _ = _token_element_distance(pn_tok, el)
-            if d_ce <= max(eff_radius * 6.5, 850.0):
-                _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
-                el.annotations["shared_refdes_group"] = list(pn_tok.refdes_list)
+    # --- Global Post-Cluster Callout & Multi-Instance Part-Number Solver ---
+    # Resolves stage-wide single callouts ('Q1 2SK55', 'Q3 2SC461', 'Q3 2SC945A', 'Q6 2SC945',
+    # 'Q1 2SA798'), shared RefDes headers ('Q1, Q2 2SK30AW', 'Q11, Q12 2SB596', 'Q14, Q15 2SA725'),
+    # and multiplicity legends ('ERC01-02 x4', '1S1886 x4', 'W06A x2', 'STV3H x2', '2SC1312 x2',
+    # 'TA7136P x2') GLOBALLY optimally via Hungarian assignment so distant legends NEVER steal
+    # elements belonging to a closer local callout!
+    all_pn_toks = [t for t in tok_list if t.role == "part_number"]
 
-    # Post-cluster multiplicity-tagged part-number propagation (e.g. `TA7136p1x2` across bisected stereo halves)
-    for pn_tok in tok_list:
-        if pn_tok.role != "part_number":
-            continue
+    def _pn_target_count(pn_tok: AnnotatedTextToken) -> int:
         m_cnt = re.search(r"(?i)[x×]\s*([2-6])\s*$", (pn_tok.raw_text or "").strip())
-        if not m_cnt:
-            continue
-        target_n = int(m_cnt.group(1))
-        already = [
-            el for el in el_list
-            if el.part_number and el.part_number.upper() == pn_tok.text.upper()
-            and _token_element_distance(pn_tok, el)[0] <= max(eff_radius * 7.5, 900.0)
-        ]
-        if len(already) >= target_n:
-            continue
-        needed = target_n - len(already)
-        cands: List[Tuple[float, DetectedElement]] = []
+        mult_n = int(m_cnt.group(1)) if m_cnt else 1
+        return max(1, mult_n, len(pn_tok.refdes_list))
+
+    def _propagate_dual_transistor_packages() -> None:
+        """Propagate dual matched transistor packages (e.g. 2SA798) to their side-by-side twin."""
         for el in el_list:
-            if el.part_number is not None:
+            if not el.part_number or el.part_number.upper() not in _DUAL_TRANSISTOR_PARTS:
                 continue
-            compat = _compatibility_weight(pn_tok, el)
-            if compat is None:
+            if el.comp_type not in _TRANSISTOR_TYPES:
                 continue
-            d_ce, geom_d, _ = _token_element_distance(pn_tok, el)
-            if d_ce <= max(eff_radius * 7.5, 900.0):
-                cands.append((geom_d * compat, el))
-        cands.sort(key=lambda x: x[0])
-        for _, el in cands[:needed]:
-            _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
+            best_twin: Optional[DetectedElement] = None
+            best_td = 145.0
+            for cand in el_list:
+                if cand is el or cand.part_number is not None:
+                    continue
+                if cand.comp_type not in _TRANSISTOR_TYPES:
+                    continue
+                dy = abs(cand.cy - el.cy)
+                dx = abs(cand.cx - el.cx)
+                if dy <= 26.0 and 45.0 <= dx <= best_td:
+                    best_td = dx
+                    best_twin = cand
+            if best_twin is not None:
+                best_twin.part_number = el.part_number
+                _refine_comp_type_from_evidence(best_twin, el.comp_type, source="part_number")
+                if "spice_model" in el.annotations:
+                    best_twin.annotations["spice_model"] = el.annotations["spice_model"]
+                best_twin.annotations["dual_package_pair"] = el.id
+
+    # P0: Pair locally-assigned dual matched transistor packages (e.g. Q1/Q2 2SA798) BEFORE
+    #     multi-device legends run so distant legends never steal the second half of a dual pair!
+    _propagate_dual_transistor_packages()
+
+    # P1: Exact RefDes-matched callout legends (both single & shared RefDes headers)
+    callout_ref_r = max(eff_radius * 6.5, 920.0)
+    for pn_tok in all_pn_toks:
+        if not pn_tok.refdes_list:
+            continue
+        for r_name in pn_tok.refdes_list:
+            r_up = r_name.upper()
+            best_el: Optional[DetectedElement] = None
+            best_d = callout_ref_r
+            for el in el_list:
+                if el.part_number is not None or not el.refdes:
+                    continue
+                if el.refdes.upper() != r_up:
+                    continue
+                if _compatibility_weight(pn_tok, el) is None:
+                    continue
+                d_ce, _, _ = _token_element_distance(pn_tok, el)
+                if d_ce > best_d:
+                    continue
+                # Guard: do not steal from a much closer different part_number token
+                has_closer_other = any(
+                    op is not pn_tok
+                    and op.text.upper() != pn_tok.text.upper()
+                    and _compatibility_weight(op, el) is not None
+                    and _token_element_distance(op, el)[0] + 35.0 < d_ce
+                    for op in all_pn_toks
+                )
+                if has_closer_other:
+                    continue
+                best_d = d_ce
+                best_el = el
+            if best_el is not None:
+                _apply_part_number_to_element(best_el, pn_tok, shared_legend=pn_tok.raw_text)
+                if len(pn_tok.refdes_list) >= 2:
+                    best_el.annotations["shared_refdes_group"] = list(pn_tok.refdes_list)
+                prev_ids = [s for s in (pn_tok.assigned_element_id or "").split(",") if s]
+                if best_el.id not in prev_ids:
+                    prev_ids.append(best_el.id)
+                    pn_tok.assigned_element_id = ",".join(prev_ids)
+
+    # Pair any dual matched packages bound in P1 (e.g. Q1 2SA798 matched via refdes)
+    _propagate_dual_transistor_packages()
+
+    # P2: Global optimal Hungarian assignment across all remaining unfilled part_number slots
+    multi_radius = max(eff_radius * 6.8, 960.0)
+    stereo_multi_radius = max(eff_radius * 10.5, 1480.0)
+    single_ref_radius = max(eff_radius * 3.8, 520.0)
+    single_radius = max(eff_radius * 2.8, 380.0)
+
+    el_by_id_all: Dict[str, DetectedElement] = {el.id: el for el in el_list}
+
+    def _run_global_pn_hungarian(allow_stereo_reach: bool) -> None:
+        slot_specs: List[Tuple[AnnotatedTextToken, float, List[DetectedElement]]] = []
+        for pn_tok in all_pn_toks:
+            target_n = _pn_target_count(pn_tok)
+            if target_n >= 2:
+                max_r = stereo_multi_radius if allow_stereo_reach else multi_radius
+            elif pn_tok.refdes_list:
+                max_r = single_ref_radius
+            else:
+                max_r = single_radius
+            # Count ONLY elements bound to THIS callout token (not an unrelated board's token
+            # that happens to share the same part number like '1S2473'!)
+            own_ids = [s for s in (pn_tok.assigned_element_id or "").split(",") if s]
+            already = [
+                el_by_id_all[eid]
+                for eid in own_ids
+                if eid in el_by_id_all and el_by_id_all[eid].part_number
+            ]
+            # Fallback if element received part_number without recording assigned_element_id
+            if not already:
+                already = [
+                    el for el in el_list
+                    if el.part_number
+                    and el.part_number.upper() == pn_tok.text.upper()
+                    and _token_element_distance(pn_tok, el)[0] <= min(max_r, 420.0)
+                    and not any(
+                        op is not pn_tok and el.id in (op.assigned_element_id or "").split(",")
+                        for op in all_pn_toks
+                    )
+                ]
+            needed = target_n - len(already)
+            if needed <= 0:
+                continue
+            if allow_stereo_reach and target_n < 2:
+                continue
+            # Allow multi-device legends (`target_n >= 2`) to see column/row-aligned stereo twins
+            # up to stereo_multi_radius right inside Pass 1 so the global Hungarian solver never
+            # swaps a close local legend (`1S2473` at 212px) with a far stereo header (`STV3H` at 780px)!
+            eff_max_r = stereo_multi_radius if target_n >= 2 else max_r
+            for _ in range(needed):
+                slot_specs.append((pn_tok, eff_max_r, already))
+
+        unassigned_semi = [
+            el for el in el_list
+            if el.part_number is None and el.comp_type != "gnd"
+        ]
+        if not slot_specs or not unassigned_semi:
+            return
+
+        n_rows = len(unassigned_semi)
+        n_cols = len(slot_specs)
+        big_m = 1e6
+        # Concave log-distance cost scale: log1p(1480/25)*100 ≈ 410, so unmatch_cost=650
+        # prefers matching valid pairs while making close dedicated callouts strongly beat
+        # distant multi-device headers (preventing triangle-inequality swaps!).
+        unmatch_cost = 650.0
+        cost = np.full((n_rows, n_cols + n_rows), big_m, dtype=np.float64)
+        for r_i in range(n_rows):
+            cost[r_i, n_cols + r_i] = unmatch_cost
+
+        feasible_any = False
+        for r_i, el in enumerate(unassigned_semi):
+            for c_j, (pn_tok, max_r, already_sibs) in enumerate(slot_specs):
+                compat = _compatibility_weight(pn_tok, el)
+                if compat is None:
+                    continue
+                d_ce, geom_d, _ = _token_element_distance(pn_tok, el)
+                if d_ce > max_r:
+                    continue
+
+                # Beyond multi_radius, strictly require column/row stereo alignment either with
+                # an already-assigned sibling OR directly below/beside the callout header itself
+                # (prevents diagonal cross-board jumps like PSU ERC01-02 -> Power Amp!).
+                if d_ce > multi_radius:
+                    aligned_sib = any(
+                        (abs(el.cx - sib.cx) <= 55.0 or abs(el.cy - sib.cy) <= 55.0)
+                        for sib in already_sibs
+                    )
+                    aligned_hdr = (
+                        abs(el.cx - pn_tok.cx) <= 280.0 or abs(el.cy - pn_tok.cy) <= 280.0
+                    )
+                    if not aligned_sib and not aligned_hdr:
+                        continue
+
+                # Strong preference for exact subtype match (e.g. njf==njf, pnp==pnp, npn==npn, zener==zener)
+                type_mult = 0.72 if (pn_tok.comp_hint and pn_tok.comp_hint == el.comp_type) else 1.08
+
+                # Stereo / complementary sibling symmetry bonus when 1 half of a pair is already assigned
+                sym_mult = 1.0
+                if already_sibs:
+                    for sib in already_sibs:
+                        if abs(el.cx - sib.cx) <= 45.0 or abs(el.cy - sib.cy) <= 45.0:
+                            if math.hypot(el.cx - sib.cx, el.cy - sib.cy) <= 1150.0:
+                                sym_mult = 0.80
+                                break
+
+                # RefDes match bonus if el.refdes is listed in pn_tok.refdes_list
+                ref_mult = 1.0
+                if el.refdes and pn_tok.refdes_list:
+                    if el.refdes.upper() in {r.upper() for r in pn_tok.refdes_list}:
+                        ref_mult = 0.50
+                    else:
+                        ref_mult = 1.22
+
+                c_val = math.log1p(max(0.0, geom_d) / 25.0) * 100.0 * compat * type_mult * sym_mult * ref_mult
+                if c_val < unmatch_cost:
+                    cost[r_i, c_j] = c_val
+                    feasible_any = True
+
+        if feasible_any:
+            row_ind, col_ind = linear_sum_assignment(cost)
+            for r_i, c_j in zip(row_ind, col_ind):
+                if c_j < n_cols and cost[r_i, c_j] < unmatch_cost:
+                    el = unassigned_semi[int(r_i)]
+                    pn_tok, _, _ = slot_specs[int(c_j)]
+                    _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
+                    if len(pn_tok.refdes_list) >= 2:
+                        el.annotations["shared_refdes_group"] = list(pn_tok.refdes_list)
+                    prev_ids = [s for s in (pn_tok.assigned_element_id or "").split(",") if s]
+                    if el.id not in prev_ids:
+                        prev_ids.append(el.id)
+                        pn_tok.assigned_element_id = ",".join(prev_ids)
+
+    # First bind single callouts + tight dual-package parts (so Q1/Q2 2SA798 pair up before multi-device legends!)
+    _run_global_pn_hungarian(allow_stereo_reach=False)
+    _propagate_dual_transistor_packages()
+    # Second pass: complete mirror stereo-channel pairs (e.g. left/right channel D3/D4 STV3H, D5/D6 W06A)
+    _run_global_pn_hungarian(allow_stereo_reach=True)
+    _propagate_dual_transistor_packages()
 
     # Collect all net / power-rail / ground flags cleanly
     net_flags_out: List[Dict[str, Any]] = []

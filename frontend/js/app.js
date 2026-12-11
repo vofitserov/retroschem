@@ -16,7 +16,9 @@ const state = {
   uploadedFile: null,      // Original File object for re-running local OpenCV extraction
   fullImageDataUrl: null,  // Uncropped image for interactive Subcircuit Crop dialog
   activeCrop: null,        // { x, y, w, h } normalized 0..1
-  previews: {},            // { original, preprocessed, vectors, wires, detections }
+  previews: {},            // { original, preprocessed, vectors, wires, detections } base64 fallbacks
+  previewUrls: {},         // { original, preprocessed, vectors, wires, detections } full native-res URLs
+  meta: null,
   activeLayer: "detections",
   vectorSvg: null,
   vectorSummary: null,
@@ -33,6 +35,26 @@ const state = {
 
 // DOM References
 const $ = (id) => document.getElementById(id);
+
+function formatResolutionBadge(nw, nh, meta) {
+  if (!nw || !nh) return "";
+  const ow = meta?.orig_width || 0;
+  const oh = meta?.orig_height || 0;
+  if (ow > 0 && oh > 0) {
+    if (nw >= ow && nh >= oh) {
+      if (nw === ow && nh === oh) return `${nw}×${nh} · Full Scale`;
+      const ratio = Math.max(nw / ow, nh / oh);
+      return ratio >= 1.05 ? `${nw}×${nh} · ${ratio.toFixed(1)}× Scale` : `${nw}×${nh} · Full Scale`;
+    }
+    const pct = Math.max(1, Math.round((nw / ow) * 100));
+    return `${nw}×${nh} · ${pct}%`;
+  }
+  return `${nw}×${nh} · Full Scale`;
+}
+
+function getLayerSrc(layer) {
+  return state.previewUrls?.[layer] || state.previews?.[layer] || "";
+}
 
 const editor = new SchematicEditor($("schematicCanvas"), {
   onChange: () => {
@@ -55,6 +77,16 @@ const editor = new SchematicEditor($("schematicCanvas"), {
     const el = $("btnCanvasZoomReset");
     if (el) el.textContent = `${pct}%`;
   },
+  onGhostLoad: (nw, nh) => {
+    const pill = $("hudGhostRes");
+    if (!pill) return;
+    if (nw > 0 && nh > 0) {
+      pill.textContent = `Ghost: ${formatResolutionBadge(nw, nh, state.meta)}`;
+      pill.hidden = false;
+    } else {
+      pill.hidden = true;
+    }
+  },
   onToast: (msg) => showToast(msg),
 });
 
@@ -72,6 +104,16 @@ const cvZoomViewer = new ImageZoomViewer($("previewWrap"), $("cvPreviewImg"), {
     const el = $("btnCvZoomReset");
     if (el) el.textContent = `${pct}%`;
   },
+  onImageLoad: (nw, nh) => {
+    const badge = $("cvPreviewResBadge");
+    if (!badge) return;
+    if (nw > 0 && nh > 0) {
+      badge.textContent = formatResolutionBadge(nw, nh, state.meta);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  },
 });
 
 const cvLightboxZoom = new ImageZoomViewer($("cvLightboxWrap"), $("cvLightboxImg"), {
@@ -79,6 +121,16 @@ const cvLightboxZoom = new ImageZoomViewer($("cvLightboxWrap"), $("cvLightboxImg
   onZoomChange: (pct) => {
     const el = $("btnLightboxZoomReset");
     if (el) el.textContent = `${pct}%`;
+  },
+  onImageLoad: (nw, nh) => {
+    const badge = $("cvLightboxResBadge");
+    if (!badge) return;
+    if (nw > 0 && nh > 0) {
+      badge.textContent = formatResolutionBadge(nw, nh, state.meta);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
   },
 });
 
@@ -164,17 +216,22 @@ function buildPalette() {
   }
 }
 
-function setCVPreviews(previews, meta, gifB64, vectorSummary = null) {
+function setCVPreviews(previews, meta, gifB64, vectorSummary = null, previewUrls = null) {
   state.previews = previews || {};
-  if (gifB64) {
-    editor.setGhostImage(gifB64);
+  state.previewUrls = previewUrls || {};
+  state.meta = meta || null;
+  // ALWAYS prefer full native-resolution HTTP URL for Ghost Underlay (zero 2400px downscaling!)
+  const ghostSrc = state.previewUrls.original || gifB64 || state.previews.original || null;
+  const ghostFallback = gifB64 || state.previews.original || null;
+  if (ghostSrc) {
+    editor.setGhostImage(ghostSrc, ghostFallback);
   }
   const hasPreview = Boolean(
-    state.previews.original ||
-    state.previews.preprocessed ||
-    state.previews.vectors ||
-    state.previews.wires ||
-    state.previews.detections
+    getLayerSrc("original") ||
+    getLayerSrc("preprocessed") ||
+    getLayerSrc("vectors") ||
+    getLayerSrc("wires") ||
+    getLayerSrc("detections")
   );
   $("dropzoneEmpty").hidden = hasPreview;
   $("previewWrap").hidden = !hasPreview;
@@ -231,22 +288,44 @@ function setCVPreviews(previews, meta, gifB64, vectorSummary = null) {
 function showCVLayer(layer) {
   const validLayers = ["original", "preprocessed", "vectors", "wires", "detections"];
   const fallbackOrder = ["detections", "vectors", "wires", "preprocessed", "original"];
-  const hasAny = validLayers.some((k) => Boolean(state.previews[k]));
+  const hasAny = validLayers.some((k) => Boolean(getLayerSrc(k)));
   let target = validLayers.includes(layer) ? layer : "detections";
-  if (hasAny && !state.previews[target]) {
-    target = fallbackOrder.find((k) => Boolean(state.previews[k])) || target;
+  if (hasAny && !getLayerSrc(target)) {
+    target = fallbackOrder.find((k) => Boolean(getLayerSrc(k))) || target;
   }
   state.activeLayer = target;
   document.querySelectorAll("#cvLayerTabs .seg-tab, #cvLightboxTabs .seg-tab").forEach((b) => {
     const l = b.dataset.layer;
     b.classList.toggle("active", l === target);
-    b.disabled = hasAny && !state.previews[l];
+    b.disabled = hasAny && !getLayerSrc(l);
   });
-  const src = state.previews[target] || state.previews.original;
+  const src = getLayerSrc(target) || getLayerSrc("original");
+  const fallbackSrc = state.previews[target] || state.previews.original || "";
   if (src) {
     const img = $("cvPreviewImg");
     const sameSrc = img.getAttribute("src") === src && img.complete && img.naturalWidth > 0;
-    if (!sameSrc) img.src = src;
+    if (!sameSrc) {
+      if (state.meta?.orig_width && state.meta?.orig_height) {
+        const badge = $("cvPreviewResBadge");
+        if (badge) {
+          badge.textContent = `Loading ${state.meta.orig_width}×${state.meta.orig_height}…`;
+          badge.hidden = false;
+        }
+      }
+      img.onerror = fallbackSrc && fallbackSrc !== src
+        ? () => {
+            img.onerror = null;
+            img.src = fallbackSrc;
+          }
+        : null;
+      img.src = src;
+    } else {
+      const badge = $("cvPreviewResBadge");
+      if (badge) {
+        badge.textContent = formatResolutionBadge(img.naturalWidth, img.naturalHeight, state.meta);
+        badge.hidden = false;
+      }
+    }
     requestAnimationFrame(() => cvZoomViewer.fit());
 
     const lbDlg = $("cvZoomDialog");
@@ -254,7 +333,28 @@ function showCVLayer(layer) {
       $("cvZoomTitle").textContent = `CV Layer Inspector — ${CV_LAYER_LABELS[target] || target}`;
       const lbImg = $("cvLightboxImg");
       const sameLb = lbImg.getAttribute("src") === src && lbImg.complete && lbImg.naturalWidth > 0;
-      if (!sameLb) lbImg.src = src;
+      if (!sameLb) {
+        if (state.meta?.orig_width && state.meta?.orig_height) {
+          const lbBadge = $("cvLightboxResBadge");
+          if (lbBadge) {
+            lbBadge.textContent = `Loading ${state.meta.orig_width}×${state.meta.orig_height}…`;
+            lbBadge.hidden = false;
+          }
+        }
+        lbImg.onerror = fallbackSrc && fallbackSrc !== src
+          ? () => {
+              lbImg.onerror = null;
+              lbImg.src = fallbackSrc;
+            }
+          : null;
+        lbImg.src = src;
+      } else {
+        const lbBadge = $("cvLightboxResBadge");
+        if (lbBadge) {
+          lbBadge.textContent = formatResolutionBadge(lbImg.naturalWidth, lbImg.naturalHeight, state.meta);
+          lbBadge.hidden = false;
+        }
+      }
       requestAnimationFrame(() => cvLightboxZoom.fit());
     }
   }
@@ -737,6 +837,7 @@ async function initApp() {
 async function loadSample(sampleId, mode = "cv", autoSim = false) {
   state.currentSampleId = sampleId;
   state.uploadedFile = null;
+  state.fullImageDataUrl = null;
   const opts = getCVOptions();
   const qs = new URLSearchParams({
     mode,
@@ -826,7 +927,10 @@ function applyLoadedPayload(data, sampleId) {
   if (btnSvg) btnSvg.hidden = !state.vectorSvg;
 
   editor.setSchematic(data.schematic, { fit: true });
-  setCVPreviews(data.previews, data.meta, data.gif_b64, state.vectorSummary);
+  setCVPreviews(data.previews, data.meta, data.gif_b64, state.vectorSummary, data.preview_urls);
+  if (!state.fullImageDataUrl && data.preview_urls?.original) {
+    state.fullImageDataUrl = data.preview_urls.original;
+  }
   renderOcrTokens(data.ocr_tokens || []);
   state.ascText = data.asc || "";
   state.cirText = data.cir || "";
@@ -1038,13 +1142,35 @@ $("btnCvZoomFit").addEventListener("click", () => cvZoomViewer.fit());
 
 const cvZoomDlg = $("cvZoomDialog");
 function openCvLightbox() {
-  const src = state.previews[state.activeLayer] || state.previews.original;
+  const src = getLayerSrc(state.activeLayer) || getLayerSrc("original");
+  const fallbackSrc = state.previews[state.activeLayer] || state.previews.original || "";
   if (!src) return;
   $("cvZoomTitle").textContent = `CV Layer Inspector — ${CV_LAYER_LABELS[state.activeLayer] || state.activeLayer}`;
   $("cvLightboxMeta").textContent = $("cvMetaStrip").textContent || "";
   const lbImg = $("cvLightboxImg");
   const sameLb = lbImg.getAttribute("src") === src && lbImg.complete && lbImg.naturalWidth > 0;
-  if (!sameLb) lbImg.src = src;
+  if (!sameLb) {
+    if (state.meta?.orig_width && state.meta?.orig_height) {
+      const lbBadge = $("cvLightboxResBadge");
+      if (lbBadge) {
+        lbBadge.textContent = `Loading ${state.meta.orig_width}×${state.meta.orig_height}…`;
+        lbBadge.hidden = false;
+      }
+    }
+    lbImg.onerror = fallbackSrc && fallbackSrc !== src
+      ? () => {
+          lbImg.onerror = null;
+          lbImg.src = fallbackSrc;
+        }
+      : null;
+    lbImg.src = src;
+  } else {
+    const lbBadge = $("cvLightboxResBadge");
+    if (lbBadge) {
+      lbBadge.textContent = formatResolutionBadge(lbImg.naturalWidth, lbImg.naturalHeight, state.meta);
+      lbBadge.hidden = false;
+    }
+  }
   cvZoomDlg.showModal();
   requestAnimationFrame(() => cvLightboxZoom.fit());
 }
@@ -1129,15 +1255,17 @@ const cropZoom = new CropZoomController($("cropCanvas"), {
 });
 
 $("btnCropSubcircuit").addEventListener("click", () => {
-  if (!state.uploadedFile || !state.fullImageDataUrl) return;
+  const cropSrc = state.fullImageDataUrl || getLayerSrc("original");
+  if (!state.uploadedFile || !cropSrc) return;
   $("btnApplyCrop").disabled = true;
   $("cropDimsLabel").textContent = "Drag on image to select a subcircuit block";
   const img = new Image();
   img.onload = () => {
+    $("cropDimsLabel").textContent = `Full sheet: ${img.naturalWidth}×${img.naturalHeight} px · Full Scale — drag to select a subcircuit block`;
     cropDlg.showModal();
     requestAnimationFrame(() => cropZoom.setImage(img));
   };
-  img.src = state.fullImageDataUrl;
+  img.src = cropSrc;
 });
 
 $("btnCropPanMode").addEventListener("click", () => cropZoom.togglePanMode());
@@ -1300,6 +1428,7 @@ $("btnConfirmImportAsc").addEventListener("click", async () => {
       asc: data.asc,
       cir: data.cir,
       previews: {},
+      preview_urls: {},
       ocr_tokens: [],
     },
     null

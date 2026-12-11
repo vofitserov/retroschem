@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from .cv_pipeline import extract_schematic_from_gif
 from .erc_validator import auto_fix_schematic, run_erc
+from .fullres_previews import FullResAssetCache
 from .ltspice_asc import export_ltspice_asc, import_ltspice_asc
 from .models import CVOptions, SchematicModel, SimulationRequest
 from .netlist import extract_topology, generate_spice_netlist
@@ -31,6 +32,7 @@ app = FastAPI(
 )
 
 schematic_store = SchematicStore()
+asset_cache = FullResAssetCache()
 
 app.add_middleware(
     CORSMiddleware,
@@ -196,15 +198,27 @@ def load_sample(
     asc = export_ltspice_asc(chosen_sch)
     cir = generate_spice_netlist(chosen_sch, topo)
 
+    asset_id = asset_cache.register_session(
+        raw_bytes=gif_bytes,
+        filename=f"{sample_id}.gif",
+        content_type="image/gif",
+        schematic=chosen_sch.model_dump(),
+        meta=cv_res["meta"],
+        vector_svg=cv_res.get("vector_svg") or "",
+        previews=cv_res.get("previews") or {},
+    )
+
     return {
         "mode": mode,
         "sample_id": sample_id,
+        "asset_id": asset_id,
         "recommended_probes": info["recommended_probes"],
         "tran_stop_ms": info["tran_stop_ms"],
         "schematic": chosen_sch.model_dump(),
         "meta": cv_res["meta"],
         "ocr_tokens": cv_res["ocr_tokens"],
         "previews": cv_res["previews"],
+        "preview_urls": asset_cache.build_preview_urls(asset_id),
         "vector_summary": cv_res["vector_summary"],
         "vector_svg": cv_res["vector_svg"],
         "gif_b64": "data:image/gif;base64," + base64.b64encode(gif_bytes).decode("ascii"),
@@ -255,10 +269,27 @@ async def extract_from_upload(
         raise HTTPException(status_code=400, detail=f"Failed to decode or analyze image: {exc}") from exc
 
     sch: SchematicModel = cv_res["schematic"]
+    sch_dict = sch.model_dump()
     topo = extract_topology(sch)
     erc = run_erc(sch, topo)
     asc = export_ltspice_asc(sch)
     cir = generate_spice_netlist(sch, topo)
+
+    crop_box = (
+        (crop_x, crop_y, crop_w, crop_h)
+        if (crop_x is not None and crop_y is not None and crop_w is not None and crop_h is not None)
+        else None
+    )
+    asset_id = asset_cache.register_session(
+        raw_bytes=raw,
+        filename=file.filename or "vintage.gif",
+        content_type=file.content_type,
+        schematic=sch_dict,
+        meta=cv_res["meta"],
+        vector_svg=cv_res.get("vector_svg") or "",
+        previews=cv_res.get("previews") or {},
+        crop_box=crop_box,
+    )
 
     mime = "image/gif" if (file.filename or "").lower().endswith(".gif") else (file.content_type or "image/png")
     underlay_b64 = (
@@ -267,10 +298,12 @@ async def extract_from_upload(
         else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
     )
     return {
-        "schematic": sch.model_dump(),
+        "asset_id": asset_id,
+        "schematic": sch_dict,
         "meta": cv_res["meta"],
         "ocr_tokens": cv_res["ocr_tokens"],
         "previews": cv_res["previews"],
+        "preview_urls": asset_cache.build_preview_urls(asset_id),
         "vector_summary": cv_res["vector_summary"],
         "vector_svg": cv_res["vector_svg"],
         "gif_b64": underlay_b64,
@@ -278,6 +311,27 @@ async def extract_from_upload(
         "asc": asc,
         "cir": cir,
     }
+
+
+@app.get("/api/assets/{asset_id}/{layer}")
+def get_workbench_asset_layer(asset_id: str, layer: str) -> Response:
+    """Serve 100% full-native-resolution image bytes for a Workbench session layer (zero 2400px downscale)."""
+    try:
+        content, media_type, w, h = asset_cache.get_layer(asset_id, layer)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Image-Width": str(w),
+            "X-Image-Height": str(h),
+            "X-Full-Resolution": "true",
+        },
+    )
 
 
 @app.post("/api/validate")
@@ -383,6 +437,11 @@ def _run_and_store_job(
         if (cv_res["meta"].get("cropped") or cv_res["meta"].get("large_sheet_tiled"))
         else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
     )
+    crop_box = (
+        (crop_x, crop_y, crop_w, crop_h)
+        if (crop_x is not None and crop_y is not None and crop_w is not None and crop_h is not None)
+        else None
+    )
     return schematic_store.save_conversion_job(
         raw_bytes=raw,
         filename=filename,
@@ -392,6 +451,7 @@ def _run_and_store_job(
         cir_text=cir,
         underlay_b64=underlay_b64,
         store_for_training=store_for_training,
+        crop_box=crop_box,
     )
 
 
@@ -530,6 +590,29 @@ async def stripe_webhook_endpoint(
         return schematic_store.handle_stripe_webhook(payload, stripe_signature)
     except PermissionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/jobs/{job_id}/image/{layer}")
+def get_job_fullres_image(job_id: str, layer: str) -> Response:
+    """Serve 100% full-native-resolution image bytes for any Storefront job layer (zero 2400px downscale)."""
+    try:
+        content, media_type, w, h = schematic_store.get_job_image_layer(job_id, layer)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "X-Image-Width": str(w),
+            "X-Image-Height": str(h),
+            "X-Full-Resolution": "true",
+        },
+    )
 
 
 @app.get("/api/jobs/{job_id}/download/{fmt}")

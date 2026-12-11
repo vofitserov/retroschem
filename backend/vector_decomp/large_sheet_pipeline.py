@@ -536,8 +536,10 @@ def _reconcile_polcap_diode_spatial(
             near_d_toks = _nearby(diode_grid, el.cx, el.cy)
             near_dios = [di for di in _nearby(dio_el_grid, el.cx, el.cy) if di != idx]
             best_dt = None
-            best_d = 60.0
+            best_d = 95.0 if vis_conf < 0.72 else 60.0
             for t in near_d_toks:
+                if t.role != "part_number" and _el_tok_dist(el, t) >= 60.0:
+                    continue
                 d = _el_tok_dist(el, t)
                 if d >= best_d:
                     continue

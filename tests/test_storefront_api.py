@@ -14,18 +14,23 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from backend import main as main_mod
+from backend.fullres_previews import VALID_LAYERS, FullResAssetCache
 from backend.storage_payments import PRICE_CENTS, SchematicStore
 
 _TILE01 = Path(__file__).resolve().parent / "tile_benchmark" / "tiles_sx550_hires" / "tile_01_mic_preamp.png"
+_FULL_SX550 = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
 
 
 @pytest.fixture()
 def isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Provide a FastAPI TestClient backed by an isolated temporary SQLite + training_store directory."""
     test_store = SchematicStore(data_dir=tmp_path / "data")
+    test_assets = FullResAssetCache(base_dir=tmp_path / "assets")
     monkeypatch.setattr(main_mod, "schematic_store", test_store)
+    monkeypatch.setattr(main_mod, "asset_cache", test_assets)
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     monkeypatch.delenv("STRIPE_WEBHOOK_SECRET", raising=False)
     return TestClient(main_mod.app), test_store
@@ -191,3 +196,130 @@ def test_stripe_webhook_hmac_verification_unlocks_job(isolated_client, monkeypat
     r_dl = client.get(f"/api/jobs/{job_id}/download/asc?token={row['download_token']}")
     assert r_dl.status_code == 200
     assert r_dl.text.startswith("Version 4\n")
+
+
+def test_fullres_job_and_workbench_asset_endpoints_small_and_sample(isolated_client):
+    """Verify Storefront job image endpoints and Workbench asset endpoints preserve >=1.0x native resolution."""
+    client, _ = isolated_client
+
+    # 1. Storefront job image endpoints on standard tile (715x647)
+    r_demo = client.post("/api/jobs/demo/tile_01_mic_preamp")
+    assert r_demo.status_code == 200
+    job = r_demo.json()
+    job_id = job["job_id"]
+    assert "preview_urls" in job
+    for layer in VALID_LAYERS:
+        url = job["preview_urls"][layer]
+        assert url == f"/api/jobs/{job_id}/image/{layer}"
+        r_img = client.get(url)
+        assert r_img.status_code == 200
+        with Image.open(io.BytesIO(r_img.content)) as im:
+            assert im.size[0] >= 715 and im.size[1] >= 647
+            if layer == "original":
+                assert im.size == (715, 647)
+
+    # 2. Workbench /api/extract returns asset_id + preview_urls backed by /api/assets/{asset_id}/{layer}
+    with _TILE01.open("rb") as fh:
+        r_ext = client.post(
+            "/api/extract",
+            files={"file": ("tile_01_mic_preamp.png", fh, "image/png")},
+            data={"enable_ocr": "true"},
+        )
+    assert r_ext.status_code == 200
+    ext = r_ext.json()
+    asset_id = ext["asset_id"]
+    assert asset_id
+    for layer in VALID_LAYERS:
+        url = ext["preview_urls"][layer]
+        assert url == f"/api/assets/{asset_id}/{layer}"
+        r_img = client.get(url)
+        assert r_img.status_code == 200
+        with Image.open(io.BytesIO(r_img.content)) as im:
+            assert im.size[0] >= 715 and im.size[1] >= 647
+            if layer == "original":
+                assert im.size == (715, 647)
+
+    assert client.get(f"/api/assets/{asset_id}/invalid_layer").status_code == 400
+    assert client.get("/api/assets/missing_asset/original").status_code == 404
+
+    # 3. Workbench /api/samples/{id}/load also exposes preview_urls
+    r_sam = client.post("/api/samples/ce_preamp/load?mode=reference")
+    assert r_sam.status_code == 200
+    sam = r_sam.json()
+    assert sam.get("asset_id")
+    r_orig = client.get(sam["preview_urls"]["original"])
+    assert r_orig.status_code == 200
+    with Image.open(io.BytesIO(r_orig.content)) as im:
+        assert im.size == (sam["meta"]["orig_width"], sam["meta"]["orig_height"])
+
+
+@pytest.mark.skipif(not _FULL_SX550.is_file(), reason="Full Pioneer SX-550 scan not present")
+def test_workbench_extract_large_sheet_serves_full_9527x6806_assets(isolated_client):
+    """Verify Workbench POST /api/extract on 9527x6806 serves all 5 diagnostic layers at exact 9527x6806 (zero 2400px cap)."""
+    client, _ = isolated_client
+
+    with _FULL_SX550.open("rb") as fh:
+        r_ext = client.post(
+            "/api/extract",
+            files={"file": ("360edf-tuner.png", fh, "image/png")},
+            data={"enable_ocr": "false"},
+        )
+    assert r_ext.status_code == 200, r_ext.text
+    ext = r_ext.json()
+    assert ext["meta"]["orig_width"] == 9527
+    assert ext["meta"]["orig_height"] == 6806
+    asset_id = ext["asset_id"]
+    assert ext["previews"]["detections"].startswith("data:image/png;base64,")
+
+    for layer in VALID_LAYERS:
+        url = ext["preview_urls"][layer]
+        assert url == f"/api/assets/{asset_id}/{layer}"
+        r_img = client.get(url)
+        assert r_img.status_code == 200, f"GET {url} failed"
+        assert r_img.headers.get("X-Full-Resolution") == "true"
+        assert r_img.headers.get("X-Image-Width") == "9527"
+        assert r_img.headers.get("X-Image-Height") == "6806"
+        with Image.open(io.BytesIO(r_img.content)) as im:
+            assert im.size == (9527, 6806), f"Workbench asset layer {layer} was {im.size}, expected (9527, 6806)"
+
+
+def test_cropped_large_sheet_serves_exact_native_crop_above_2400px(isolated_client):
+    """Verify a cropped subcircuit > 2400px (e.g. 3000x2600 from 3600x3000) is served at exact native crop pixels (zero 2400px cap)."""
+    client, _ = isolated_client
+
+    # Build a crisp 3600x3000 schematic canvas with orthogonal wires so large-sheet tiling engages quickly
+    import cv2
+    import numpy as np
+
+    canvas = np.full((3000, 3600, 3), 255, dtype=np.uint8)
+    cv2.line(canvas, (400, 600), (3200, 600), (0, 0, 0), 4)
+    cv2.line(canvas, (400, 2200), (3200, 2200), (0, 0, 0), 4)
+    cv2.line(canvas, (1200, 600), (1200, 2200), (0, 0, 0), 4)
+    cv2.line(canvas, (2400, 600), (2400, 2200), (0, 0, 0), 4)
+    ok, buf = cv2.imencode(".png", canvas)
+    assert ok
+    png_bytes = buf.tobytes()
+
+    # Crop 0.05..0.8833 (3000px wide) x 0.05..0.9166 (2600px tall)
+    r_up = client.post(
+        "/api/jobs/upload",
+        files={"file": ("large_crop_test.png", png_bytes, "image/png")},
+        data={
+            "store_for_training": "true",
+            "crop_x": "0.05",
+            "crop_y": "0.05",
+            "crop_w": str(3000 / 3600),
+            "crop_h": str(2600 / 3000),
+        },
+    )
+    assert r_up.status_code == 200, r_up.text
+    job = r_up.json()
+    expected_w = job["meta"]["orig_width"]
+    expected_h = job["meta"]["orig_height"]
+    assert expected_w == 3000 and expected_h == 2600
+
+    for layer in VALID_LAYERS:
+        r_img = client.get(job["preview_urls"][layer])
+        assert r_img.status_code == 200
+        with Image.open(io.BytesIO(r_img.content)) as im:
+            assert im.size == (expected_w, expected_h), f"Cropped layer {layer} was {im.size}, expected ({expected_w}, {expected_h})"

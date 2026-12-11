@@ -213,12 +213,10 @@ def _preprocess_vintage_image(
     elif is_dense_sheet and max(h, w) < 1500:
         # Dense service manual foldout (e.g. 1024x644 Pioneer SX-550): upscale 1.8x so tiny symbols separate
         scale = min(1.85, 1850.0 / max(h, w))
-    elif max(h, w) > 2200:
-        scale = 2000.0 / max(h, w)
+    # Never downscale large schematics (< 1.0x destroys thin wires, pin numbers, and fine part labels).
 
     if abs(scale - 1.0) > 0.02:
-        interp = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
-        work = cv2.resize(bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=interp)
+        work = cv2.resize(bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_CUBIC)
     else:
         work = bgr.copy()
 

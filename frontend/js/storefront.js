@@ -50,6 +50,32 @@ function showToast(msg, ms = 3400) {
   }, ms);
 }
 
+function formatResolutionBadge(nw, nh, meta) {
+  if (!nw || !nh) return "";
+  const ow = meta?.orig_width || 0;
+  const oh = meta?.orig_height || 0;
+  if (ow > 0 && oh > 0) {
+    if (nw >= ow && nh >= oh) {
+      if (nw === ow && nh === oh) return `${nw}×${nh} · Full Scale`;
+      const ratio = Math.max(nw / ow, nh / oh);
+      return ratio >= 1.05 ? `${nw}×${nh} · ${ratio.toFixed(1)}× Scale` : `${nw}×${nh} · Full Scale`;
+    }
+    const pct = Math.max(1, Math.round((nw / ow) * 100));
+    return `${nw}×${nh} · ${pct}%`;
+  }
+  return `${nw}×${nh} · Full Scale`;
+}
+
+function getJobLayerUrl(job, layer) {
+  if (!job) return "";
+  return job.preview_urls?.[layer] || job.previews?.[layer] || "";
+}
+
+function getJobOriginalUrl(job) {
+  if (!job) return null;
+  return job.preview_urls?.original || job.gif_b64 || job.previews?.original || null;
+}
+
 // Interactive Schematic Renderer (read-only pan/zoom inspection using canvas.js)
 const renderer = new SchematicEditor($("renderCanvas"), {
   onSelect: (sel) => {
@@ -72,6 +98,15 @@ const renderer = new SchematicEditor($("renderCanvas"), {
       $("btnViewerZoomReset").textContent = `${pct}%`;
     }
   },
+  onGhostLoad: (nw, nh) => {
+    const pill = $("hudGhostRes");
+    if (nw > 0 && nh > 0) {
+      pill.textContent = `Ghost: ${formatResolutionBadge(nw, nh, state.currentJob?.meta)}`;
+      pill.hidden = false;
+    } else {
+      pill.hidden = true;
+    }
+  },
 });
 
 // GPU-accelerated Pan & Zoom Viewer for Raster CV/Vision Layers (Detections, Wires, Original)
@@ -79,6 +114,15 @@ const layerZoomViewer = new ImageZoomViewer($("imageLayerWrap"), $("layerPreview
   onZoomChange: (pct) => {
     if (state.activeView !== "schematic") {
       $("btnViewerZoomReset").textContent = `${pct}%`;
+    }
+  },
+  onImageLoad: (nw, nh) => {
+    const badge = $("layerResolutionBadge");
+    if (nw > 0 && nh > 0) {
+      badge.textContent = formatResolutionBadge(nw, nh, state.currentJob?.meta);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
     }
   },
 });
@@ -163,7 +207,7 @@ async function runDemoTile(tileId) {
       method: "POST",
     });
     state.selectedFile = null;
-    state.selectedFileDataUrl = job.previews?.original || job.gif_b64 || null;
+    state.selectedFileDataUrl = getJobOriginalUrl(job);
     renderJob(job);
     await refreshStoreStats();
     showToast(`Demo converted (${job.schematic?.components?.length ?? 0} components) & stored for training`);
@@ -185,7 +229,7 @@ async function loadExistingJob(jobId, sessionId = null) {
     if (job.paid && job.download_token) {
       saveToken(job.job_id, job.download_token);
     }
-    state.selectedFileDataUrl = job.previews?.original || job.gif_b64 || null;
+    state.selectedFileDataUrl = getJobOriginalUrl(job);
     renderJob(job);
     if (sessionId && job.paid) {
       showToast("Payment verified ($1.00) — all schematic download formats are unlocked!");
@@ -279,10 +323,10 @@ function renderJob(job) {
   $("trLabels").textContent = `${job.training_archive?.yolo_label_count ?? 0} YOLO pose labels`;
   $("trHash").textContent = job.training_archive?.sha256_short || "—";
 
-  // Interactive Schematic Canvas
+  // Interactive Schematic Canvas (ALWAYS load maximum-scale native Ghost Underlay!)
   if (job.schematic) {
     renderer.setLibrary(state.symbolLib);
-    renderer.setGhostImage(job.gif_b64 || job.previews?.original || null);
+    renderer.setGhostImage(getJobOriginalUrl(job), job.gif_b64 || job.previews?.original || null);
     renderer.setGhostOpacity(parseInt($("ghostSlider").value, 10) / 100);
     renderer.setOverlays({ erc });
     renderer.setSchematic(job.schematic, { fit: true });
@@ -319,14 +363,36 @@ function setViewMode(mode) {
       renderer.resize();
       renderer.fitToView();
     });
-  } else if (state.currentJob?.previews) {
-    const previews = state.currentJob.previews;
-    const src = previews[mode] || previews.detections || previews.original || "";
+  } else if (state.currentJob && (state.currentJob.preview_urls || state.currentJob.previews)) {
+    const src =
+      getJobLayerUrl(state.currentJob, mode) ||
+      getJobLayerUrl(state.currentJob, "detections") ||
+      getJobLayerUrl(state.currentJob, "original") ||
+      "";
+    const fallbackSrc =
+      state.currentJob.previews?.[mode] ||
+      state.currentJob.previews?.detections ||
+      state.currentJob.previews?.original ||
+      "";
     const img = $("layerPreviewImg");
+    const badge = $("layerResolutionBadge");
     const sameSrc = img.getAttribute("src") === src && img.complete && img.naturalWidth > 0;
     $("layerLegend").hidden = mode === "original";
     if (!sameSrc) {
+      if (state.currentJob.meta?.orig_width && state.currentJob.meta?.orig_height) {
+        badge.textContent = `Loading ${state.currentJob.meta.orig_width}×${state.currentJob.meta.orig_height}…`;
+        badge.hidden = false;
+      }
+      img.onerror = fallbackSrc && fallbackSrc !== src
+        ? () => {
+            img.onerror = null;
+            img.src = fallbackSrc;
+          }
+        : null;
       img.src = src;
+    } else {
+      badge.textContent = formatResolutionBadge(img.naturalWidth, img.naturalHeight, state.currentJob.meta);
+      badge.hidden = false;
     }
     requestAnimationFrame(() => {
       layerZoomViewer.fit();
@@ -545,18 +611,19 @@ let cropImg = null;
 let cropZoom = null;
 
 function openCropModal() {
-  if (!state.selectedFileDataUrl) return;
+  const cropSrc = state.selectedFileDataUrl || getJobOriginalUrl(state.currentJob);
+  if (!cropSrc) return;
   const img = new Image();
   img.onload = () => {
     cropImg = img;
     $("btnApplyCrop").disabled = true;
-    $("cropDimsLabel").textContent = `Full image: ${img.naturalWidth}×${img.naturalHeight}px — drag to crop a stage`;
+    $("cropDimsLabel").textContent = `Full image: ${img.naturalWidth}×${img.naturalHeight}px · Full Scale — drag to crop a stage`;
     $("cropDialog").showModal();
     requestAnimationFrame(() => {
       cropZoom?.setImage(img);
     });
   };
-  img.src = state.selectedFileDataUrl;
+  img.src = cropSrc;
 }
 
 function setupCropInteractions() {

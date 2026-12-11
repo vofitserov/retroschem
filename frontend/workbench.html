@@ -82,6 +82,7 @@
           </div>
           <div class="preview-wrap" id="previewWrap" hidden>
             <img id="cvPreviewImg" alt="CV stage preview" />
+            <div id="cvPreviewResBadge" class="layer-res-badge layer-res-badge-sm" hidden></div>
           </div>
         </div>
         <div class="preview-meta" id="cvMetaStrip" hidden></div>
@@ -218,6 +219,7 @@
           <span id="hudToolStatus">Mode: Select</span>
           <span id="hudCoords">X: 0, Y: 0</span>
           <span id="hudNetHover"></span>
+          <span id="hudGhostRes" class="hud-res-pill" hidden></span>
         </div>
         <div class="toast" id="toastMsg" role="status" aria-live="polite" hidden></div>
       </div>
@@ -404,6 +406,7 @@
       <div id="cvLightboxWrap" class="cv-lightbox-stage">
         <img id="cvLightboxImg" alt="Full-screen CV layer preview" />
         <div class="lightbox-zoom-hint">Scroll / pinch to zoom (up to 12&times;) &middot; Drag to pan &middot; Double-click 2.5&times; / Fit &middot; + / &minus; / 0 keys</div>
+        <div id="cvLightboxResBadge" class="layer-res-badge" hidden></div>
       </div>
       <div class="modal-foot lightbox-foot">
         <span id="cvLightboxMeta" class="muted" style="margin-right:auto;font-family:var(--font-mono);font-size:11px;"></span>

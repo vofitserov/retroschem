@@ -58,6 +58,8 @@ export class SchematicEditor {
     // Ghost GIF underlay
     this.ghostImg = null;
     this.ghostOpacity = 0.22;
+    this._ghostLoadSeq = 0;
+    this._fitZoom = 1.0;
 
     // Overlays
     this.lightMode = false;
@@ -113,18 +115,35 @@ export class SchematicEditor {
     this.render();
   }
 
-  setGhostImage(dataUrl) {
-    if (!dataUrl) {
+  setGhostImage(src, fallbackSrc = null) {
+    this._ghostLoadSeq += 1;
+    const seq = this._ghostLoadSeq;
+    if (!src) {
       this.ghostImg = null;
+      this.cb.onGhostLoad?.(0, 0);
       this.render();
       return;
     }
     const img = new Image();
+    img.decoding = "async";
     img.onload = () => {
+      if (seq !== this._ghostLoadSeq) return;
       this.ghostImg = img;
+      this.cb.onGhostLoad?.(img.naturalWidth, img.naturalHeight);
       this.render();
     };
-    img.src = dataUrl;
+    if (fallbackSrc && fallbackSrc !== src) {
+      img.onerror = () => {
+        if (seq !== this._ghostLoadSeq) return;
+        this.setGhostImage(fallbackSrc, null);
+      };
+    }
+    img.src = src;
+  }
+
+  getGhostResolution() {
+    if (!this.ghostImg || !this.ghostImg.naturalWidth) return null;
+    return { width: this.ghostImg.naturalWidth, height: this.ghostImg.naturalHeight };
   }
 
   setGhostOpacity(alpha) {
@@ -254,12 +273,16 @@ export class SchematicEditor {
     return Math.max(1, Math.round(this.zoom * 100));
   }
 
+  _minAllowedZoom() {
+    return Math.min(this.minZoom, Math.max(0.02, this._fitZoom * 0.85));
+  }
+
   setZoom(z, pivotScreenX = null, pivotScreenY = null) {
     const rect = this.canvas.getBoundingClientRect();
     const sx = pivotScreenX != null ? pivotScreenX : rect.width / 2;
     const sy = pivotScreenY != null ? pivotScreenY : rect.height / 2;
     const before = this.screenToWorld(sx, sy);
-    this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, z));
+    this.zoom = Math.max(this._minAllowedZoom(), Math.min(this.maxZoom, z));
     this.panX = sx - before.x * this.zoom;
     this.panY = sy - before.y * this.zoom;
     this.render();
@@ -299,7 +322,9 @@ export class SchematicEditor {
     const pad = 72;
     const bw = Math.max(200, x1 - x0 + pad * 2);
     const bh = Math.max(200, y1 - y0 + pad * 2);
-    this.zoom = Math.max(this.minZoom, Math.min(1.65, Math.min(vw / bw, vh / bh)));
+    const rawFit = Math.min(vw / bw, vh / bh);
+    this._fitZoom = Math.max(0.02, Math.min(1.65, rawFit));
+    this.zoom = this._fitZoom;
     this.panX = (vw - (x1 - x0) * this.zoom) / 2 - x0 * this.zoom;
     this.panY = (vh - (y1 - y0) * this.zoom) / 2 - y0 * this.zoom;
     this.render();
@@ -721,28 +746,51 @@ export class SchematicEditor {
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
 
-    // 1. Ghost Vintage GIF Underlay (aligned behind schematic for human-in-the-loop verification!)
-    if (this.ghostImg && this.ghostOpacity > 0.01) {
+    // 1. Ghost Vintage GIF Underlay (full native resolution, viewport-clipped for smooth 60fps zoom/pan!)
+    if (this.ghostImg && this.ghostImg.naturalWidth > 0 && this.ghostOpacity > 0.01) {
+      const natW = this.ghostImg.naturalWidth;
+      const natH = this.ghostImg.naturalHeight;
       const tf = this.schematic.image_transform || {
         scale: 1.0,
         offset_x: 0,
         offset_y: 0,
-        img_width: this.ghostImg.naturalWidth,
-        img_height: this.ghostImg.naturalHeight,
+        img_width: natW,
+        img_height: natH,
       };
-      ctx.save();
-      ctx.globalAlpha = this.ghostOpacity;
-      if (!this.lightMode) {
-        ctx.filter = "invert(0.88) hue-rotate(180deg) contrast(1.15)";
+      const gx0 = tf.offset_x || 0;
+      const gy0 = tf.offset_y || 0;
+      const gw = (tf.img_width || natW) * (tf.scale || 1.0);
+      const gh = (tf.img_height || natH) * (tf.scale || 1.0);
+
+      // Clip drawImage to visible viewport rectangle in source native pixels so large 9527x6806
+      // scans blit crisply at 1:1 with instant filter performance even under high zoom.
+      const visX0 = -this.panX / this.zoom;
+      const visY0 = -this.panY / this.zoom;
+      const visX1 = (vw - this.panX) / this.zoom;
+      const visY1 = (vh - this.panY) / this.zoom;
+
+      const dx0 = Math.max(gx0, visX0);
+      const dy0 = Math.max(gy0, visY0);
+      const dx1 = Math.min(gx0 + gw, visX1);
+      const dy1 = Math.min(gy0 + gh, visY1);
+
+      if (dx1 > dx0 && dy1 > dy0 && gw > 0 && gh > 0) {
+        const sx = Math.max(0, ((dx0 - gx0) / gw) * natW);
+        const sy = Math.max(0, ((dy0 - gy0) / gh) * natH);
+        const sw = Math.min(natW - sx, ((dx1 - dx0) / gw) * natW);
+        const sh = Math.min(natH - sy, ((dy1 - dy0) / gh) * natH);
+        if (sw > 0 && sh > 0) {
+          ctx.save();
+          ctx.globalAlpha = this.ghostOpacity;
+          ctx.imageSmoothingEnabled = true;
+          if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+          if (!this.lightMode) {
+            ctx.filter = "invert(0.88) hue-rotate(180deg) contrast(1.15)";
+          }
+          ctx.drawImage(this.ghostImg, sx, sy, sw, sh, dx0, dy0, dx1 - dx0, dy1 - dy0);
+          ctx.restore();
+        }
       }
-      ctx.drawImage(
-        this.ghostImg,
-        tf.offset_x || 0,
-        tf.offset_y || 0,
-        (tf.img_width || this.ghostImg.naturalWidth) * (tf.scale || 1.0),
-        (tf.img_height || this.ghostImg.naturalHeight) * (tf.scale || 1.0)
-      );
-      ctx.restore();
     }
 
     // 2. Wires

@@ -35,6 +35,11 @@ import cv2
 import httpx
 import numpy as np
 
+from .fullres_previews import (
+    build_job_preview_urls,
+    get_job_fullres_layer,
+    render_fullres_layer,
+)
 from .vision_model.schema import CLASS_TO_ID, NUM_KEYPOINTS
 
 PRICE_CENTS = 100  # $1.00 USD
@@ -215,6 +220,7 @@ class SchematicStore:
         cir_text: str,
         underlay_b64: str,
         store_for_training: bool = True,
+        crop_box: Optional[Tuple[float, float, float, float]] = None,
     ) -> Dict[str, Any]:
         """Persist uploaded image, training archive artifacts, and conversion outputs."""
         job_id = secrets.token_hex(8)
@@ -232,12 +238,26 @@ class SchematicStore:
         orig_path = job_dir / f"original{ext}"
         orig_path.write_bytes(raw_bytes)
 
-        # 2. Save normalized training input PNG (cropped ROI if cropped, else decoded PNG)
-        norm_bytes = _decode_data_url_bytes((cv_res.get("previews") or {}).get("original", ""))
-        if norm_bytes:
-            (job_dir / "training_input.png").write_bytes(norm_bytes)
-        else:
+        # 2. Save full native-resolution training input PNG (exact native ROI if cropped, never 2400px-capped!)
+        if (not meta.get("cropped")) and ext == ".png":
             (job_dir / "training_input.png").write_bytes(raw_bytes)
+        elif meta.get("large_sheet_tiled") or crop_box is not None:
+            full_orig_bytes, _, _, _ = render_fullres_layer(
+                "original",
+                raw_bytes=raw_bytes,
+                filename=filename,
+                schematic=sch_dict,
+                meta=meta,
+                previews=cv_res.get("previews") or {},
+                crop_box=crop_box,
+            )
+            (job_dir / "training_input.png").write_bytes(full_orig_bytes)
+        else:
+            norm_bytes = _decode_data_url_bytes((cv_res.get("previews") or {}).get("original", ""))
+            if norm_bytes:
+                (job_dir / "training_input.png").write_bytes(norm_bytes)
+            else:
+                (job_dir / "training_input.png").write_bytes(raw_bytes)
 
         # 3. Save auto-generated YOLOv11n-pose pseudo-labels for future training
         yolo_txt, yolo_count = _build_yolo_pose_labels(cv_res)
@@ -258,6 +278,7 @@ class SchematicStore:
             "previews": cv_res.get("previews") or {},
             "vector_summary": cv_res.get("vector_summary") or {},
             "gif_b64": underlay_b64,
+            "crop_box": list(crop_box) if crop_box else None,
         }
         (job_dir / "preview_cache.json").write_text(json.dumps(preview_payload), encoding="utf-8")
 
@@ -271,6 +292,7 @@ class SchematicStore:
             "orig_width": int(meta.get("orig_width") or 0),
             "orig_height": int(meta.get("orig_height") or 0),
             "cropped": bool(meta.get("cropped")),
+            "crop_box": list(crop_box) if crop_box else None,
             "components_count": len(sch_dict.get("components", [])),
             "nets_count": int(erc_dict.get("node_count") or 0),
             "junctions_count": int(meta.get("vision_junctions") or meta.get("junctions_detected") or 0),
@@ -415,10 +437,18 @@ class SchematicStore:
             "erc": preview_payload.get("erc"),
             "ocr_tokens": preview_payload.get("ocr_tokens", []),
             "previews": preview_payload.get("previews", {}),
+            "preview_urls": build_job_preview_urls(job_id),
             "vector_summary": preview_payload.get("vector_summary", {}),
             "gif_b64": preview_payload.get("gif_b64"),
         }
         return resp
+
+    def get_job_image_layer(self, job_id: str, layer: str) -> Tuple[bytes, str, int, int]:
+        """Return 100% full-native-resolution image bytes for any diagnostic layer of a stored job."""
+        row = self.get_job_row(job_id)
+        if row is None:
+            raise KeyError(f"Job not found: {job_id}")
+        return get_job_fullres_layer(Path(row["training_dir"]), str(row["filename"]), layer)
 
     def create_checkout(
         self,

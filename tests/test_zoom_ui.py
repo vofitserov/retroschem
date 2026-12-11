@@ -6,14 +6,17 @@ demo endpoint (`POST /api/jobs/demo/full_sx550_hires`).
 
 from __future__ import annotations
 
+import io
 import re
 from collections import Counter
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from backend import main as main_mod
+from backend.fullres_previews import VALID_LAYERS, FullResAssetCache
 from backend.storage_payments import SchematicStore
 
 _FULL_SX550 = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
@@ -23,7 +26,9 @@ _FULL_SX550 = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.
 def isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Provide a FastAPI TestClient backed by an isolated temporary SQLite + training_store."""
     test_store = SchematicStore(data_dir=tmp_path / "data")
+    test_assets = FullResAssetCache(base_dir=tmp_path / "assets")
     monkeypatch.setattr(main_mod, "schematic_store", test_store)
+    monkeypatch.setattr(main_mod, "asset_cache", test_assets)
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     monkeypatch.delenv("STRIPE_WEBHOOK_SECRET", raising=False)
     return TestClient(main_mod.app), test_store
@@ -84,8 +89,11 @@ def test_zoom_viewer_and_canvas_module_apis(isolated_client):
         '"dblclick"',
         "ResizeObserver",
         "onZoomChange",
+        "onImageLoad",
+        "getNaturalSize(",
     ):
         assert feature in zv_js, f"Missing ImageZoomViewer feature: {feature}"
+    assert "0.005" in zv_js, "Expected ImageZoomViewer/CropZoomController to support fitting huge 9527x6806 images"
 
     # Zoomable & pannable crop canvas controller
     assert "export class CropZoomController" in zv_js
@@ -95,9 +103,10 @@ def test_zoom_viewer_and_canvas_module_apis(isolated_client):
     # Interactive schematic editor canvas zoom range & public methods
     canvas_js = client.get("/js/canvas.js").text
     assert "export class SchematicEditor" in canvas_js
-    for method in ("zoomIn(", "zoomOut(", "setZoom(", "resetZoom(", "getZoomPercent(", "fitToView("):
+    for method in ("zoomIn(", "zoomOut(", "setZoom(", "resetZoom(", "getZoomPercent(", "fitToView(", "getGhostResolution("):
         assert method in canvas_js, f"Missing SchematicEditor method: {method}"
     assert "onZoomChange" in canvas_js
+    assert "onGhostLoad" in canvas_js
     assert '"wheel"' in canvas_js and "ctrlKey" in canvas_js
     assert "minZoom = 0.1" in canvas_js
     assert "maxZoom = 6.0" in canvas_js
@@ -158,11 +167,17 @@ def test_storefront_has_wired_zoom_for_all_views_and_full_sheet_demo(isolated_cl
         assert f'id="{dom_id}"' in html, f"Missing storefront crop zoom DOM ID: {dom_id}"
     assert "cropZoom.zoomIn()" in js and "cropZoom.zoomOut()" in js and "cropZoom.fit()" in js
 
-    # Full-sheet Pioneer SX-550 demo button & tiling stats display
+    # Full-sheet Pioneer SX-550 demo button, tiling stats & full-resolution URL/HUD wiring
     assert 'data-demo="full_sx550_hires"' in html
     assert 'id="badgeTilingSummary"' in html
+    assert 'id="layerResolutionBadge"' in html
+    assert 'id="hudGhostRes"' in html
     assert "tiling_stats" in js
     assert "detected_modules" in js
+    assert "preview_urls" in js
+    assert "getJobLayerUrl(" in js
+    assert "getJobOriginalUrl(" in js
+    assert "Full Scale" in js
 
 
 def test_workbench_has_wired_zoom_for_canvas_cv_inspector_lightbox_and_crop(isolated_client):
@@ -238,6 +253,14 @@ def test_workbench_has_wired_zoom_for_canvas_cv_inspector_lightbox_and_crop(isol
         assert f'id="{dom_id}"' in html, f"Missing workbench crop zoom DOM ID: {dom_id}"
     assert "cropZoom.zoomIn()" in js and "cropZoom.zoomOut()" in js and "cropZoom.fit()" in js
 
+    # Full-resolution URL preference & resolution HUD badges across Workbench views
+    for dom_id in ("cvPreviewResBadge", "cvLightboxResBadge", "hudGhostRes"):
+        assert f'id="{dom_id}"' in html, f"Missing workbench resolution HUD DOM ID: {dom_id}"
+    assert "preview_urls" in js
+    assert "previewUrls" in js
+    assert "getLayerSrc(" in js
+    assert "Full Scale" in js
+
 
 @pytest.mark.skipif(not _FULL_SX550.is_file(), reason="Full Pioneer SX-550 scan not present")
 def test_full_sx550_hires_demo_endpoint_end_to_end(isolated_client):
@@ -259,11 +282,40 @@ def test_full_sx550_hires_demo_endpoint_end_to_end(isolated_client):
     assert tstats.get("active_tiles", tstats.get("active_count", 0)) >= 10
     assert tstats.get("skipped_tiles", tstats.get("skipped_count", 0)) >= 1
 
-    # Rich full-sheet extraction & crisp zoomable preview layers
+    # Rich full-sheet extraction & crisp zoomable preview layers (backward-compatible base64 + full-res HTTP URLs)
     comps = job["schematic"]["components"]
     assert len(comps) >= 150, f"Expected >= 150 full-sheet components, got {len(comps)}"
     for layer in ("original", "detections", "wires"):
         assert job["previews"].get(layer, "").startswith("data:image/png;base64,"), f"Missing preview layer: {layer}"
+
+    # Verify ALL 5 full-resolution HTTP endpoints serve EXACT 9527x6806 native pixels (ZERO 2400px downscale!)
+    preview_urls = job.get("preview_urls")
+    assert isinstance(preview_urls, dict)
+    for layer in VALID_LAYERS:
+        url = preview_urls.get(layer)
+        assert url == f"/api/jobs/{job_id}/image/{layer}"
+        r_img = client.get(url)
+        assert r_img.status_code == 200, f"GET {url} failed: {r_img.text}"
+        assert r_img.headers.get("X-Full-Resolution") == "true"
+        assert r_img.headers.get("X-Image-Width") == "9527"
+        assert r_img.headers.get("X-Image-Height") == "6806"
+        with Image.open(io.BytesIO(r_img.content)) as im:
+            assert im.size == (9527, 6806), f"Layer {layer} downscaled to {im.size}, expected (9527, 6806)"
+
+    # Second hit should serve from fullres_cache cleanly at exact native resolution
+    r_det_cached = client.get(preview_urls["detections"])
+    assert r_det_cached.status_code == 200
+    with Image.open(io.BytesIO(r_det_cached.content)) as im:
+        assert im.size == (9527, 6806)
+
+    # Invalid layer / unknown job error codes
+    assert client.get(f"/api/jobs/{job_id}/image/nonexistent").status_code == 400
+    assert client.get("/api/jobs/doesnotexist/image/original").status_code == 404
+
+    # Stored training_input.png is also full native 9527x6806 (zero 2400px cap)
+    job_dir = isolated_client[1].training_dir / job_id
+    with Image.open(job_dir / "training_input.png") as im_tr:
+        assert im_tr.size == (9527, 6806)
 
     # $1 paywall still enforced before checkout, unlocked cleanly after checkout confirmation
     assert job["paid"] is False

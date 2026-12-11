@@ -187,7 +187,10 @@
               <canvas id="renderCanvas"></canvas>
               <div class="viewer-hud">
                 <span id="hudHoverInfo">Scroll to zoom &middot; Drag canvas to pan &middot; Click any component to inspect</span>
-                <span id="hudGridCoords" class="mono"></span>
+                <span class="viewer-hud-right">
+                  <span id="hudGhostRes" class="hud-res-pill mono" hidden></span>
+                  <span id="hudGridCoords" class="mono"></span>
+                </span>
               </div>
             </div>
 
@@ -195,6 +198,7 @@
             <div id="imageLayerWrap" class="image-layer-wrap" hidden>
               <img id="layerPreviewImg" alt="Vision layer preview" />
               <div class="layer-zoom-hint">Scroll / pinch to zoom &middot; Drag to pan &middot; Double-click 2.5&times; / Fit</div>
+              <div id="layerResolutionBadge" class="layer-res-badge mono" hidden></div>
               <div id="layerLegend" class="layer-legend">
                 <span class="leg-item"><i class="sw sw-blue"></i>Component</span>
                 <span class="leg-item"><i class="sw sw-yellow"></i>Pin Keypoint</span>

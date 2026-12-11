@@ -83,6 +83,7 @@ export class ImageZoomViewer {
 
     if (this.img.complete && this.img.naturalWidth > 0) {
       this._syncNaturalSize();
+      this.cb.onImageLoad?.(this.img.naturalWidth, this.img.naturalHeight);
       requestAnimationFrame(() => {
         if (!this._destroyed) this.fit();
       });
@@ -106,8 +107,8 @@ export class ImageZoomViewer {
   }
 
   _minAllowedZoom() {
-    // Allow fitting ultra-wide 2400px previews inside compact dock thumbnails while preserving 0.15x floor otherwise
-    return Math.min(this.minZoom, Math.max(0.04, this._fitZoom * 0.85));
+    // Allow fitting full native-resolution scans (e.g. 9527x6806) inside compact dock previews while preserving 0.15x floor otherwise
+    return Math.min(this.minZoom, Math.max(0.005, this._fitZoom * 0.85));
   }
 
   _applyTransform() {
@@ -126,6 +127,7 @@ export class ImageZoomViewer {
     if (this._destroyed) return;
     this._syncNaturalSize();
     this._needsFit = true;
+    this.cb.onImageLoad?.(this.img.naturalWidth, this.img.naturalHeight);
     this.fit();
   }
 
@@ -210,7 +212,7 @@ export class ImageZoomViewer {
     const availW = Math.max(24, cw - this.padding * 2);
     const availH = Math.max(24, ch - this.padding * 2);
     const rawFit = Math.min(availW / nw, availH / nh);
-    this._fitZoom = Math.min(this.maxZoom, Math.max(0.04, rawFit));
+    this._fitZoom = Math.min(this.maxZoom, Math.max(0.005, rawFit));
     this.zoom = this._fitZoom;
     this.tx = (cw - nw * this.zoom) / 2;
     this.ty = (ch - nh * this.zoom) / 2;
@@ -259,6 +261,13 @@ export class ImageZoomViewer {
 
   getZoomPercent() {
     return Math.max(1, Math.round(this.zoom * 100));
+  }
+
+  getNaturalSize() {
+    return {
+      width: this.img.naturalWidth || 0,
+      height: this.img.naturalHeight || 0,
+    };
   }
 
   destroy() {
@@ -403,6 +412,13 @@ export class CropZoomController {
     return Math.max(1, Math.round(this.zoom * 100));
   }
 
+  getNaturalSize() {
+    return {
+      width: this.img.naturalWidth || 0,
+      height: this.img.naturalHeight || 0,
+    };
+  }
+
   resize(forceFit = false) {
     const wrap = this.canvas.parentElement;
     if (!wrap) return;
@@ -435,7 +451,7 @@ export class CropZoomController {
 
     const pad = 12;
     const rawFit = Math.min((cw - pad * 2) / nw, (ch - pad * 2) / nh);
-    this._fitZoom = Math.min(this.maxZoom, Math.max(0.03, rawFit));
+    this._fitZoom = Math.min(this.maxZoom, Math.max(0.005, rawFit));
     this.zoom = this._fitZoom;
     this.tx = (cw - nw * this.zoom) / 2;
     this.ty = (ch - nh * this.zoom) / 2;
@@ -457,7 +473,7 @@ export class CropZoomController {
     const ix = (px - this.tx) / this.zoom;
     const iy = (py - this.ty) / this.zoom;
 
-    const minAllowed = Math.min(this.minZoom, Math.max(0.03, this._fitZoom * 0.8));
+    const minAllowed = Math.min(this.minZoom, Math.max(0.005, this._fitZoom * 0.8));
     const nextZoom = Math.max(minAllowed, Math.min(this.maxZoom, z));
     this.tx = px - ix * nextZoom;
     this.ty = py - iy * nextZoom;
@@ -640,7 +656,22 @@ export class CropZoomController {
     const dw = nw * this.zoom;
     const dh = nh * this.zoom;
 
-    ctx.drawImage(this.img, this.tx, this.ty, dw, dh);
+    // Viewport-clipped 9-arg drawImage keeps 9527x6806 full-scale cropping buttery smooth at any zoom
+    const dx0 = Math.max(this.tx, 0);
+    const dy0 = Math.max(this.ty, 0);
+    const dx1 = Math.min(this.tx + dw, cw);
+    const dy1 = Math.min(this.ty + dh, ch);
+    if (dx1 > dx0 && dy1 > dy0 && dw > 0 && dh > 0) {
+      const sx = Math.max(0, ((dx0 - this.tx) / dw) * nw);
+      const sy = Math.max(0, ((dy0 - this.ty) / dh) * nh);
+      const sw = Math.min(nw - sx, ((dx1 - dx0) / dw) * nw);
+      const sh = Math.min(nh - sy, ((dy1 - dy0) / dh) * nh);
+      if (sw > 0 && sh > 0) {
+        ctx.imageSmoothingEnabled = true;
+        if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(this.img, sx, sy, sw, sh, dx0, dy0, dx1 - dx0, dy1 - dy0);
+      }
+    }
 
     // Subtle image frame border
     ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
