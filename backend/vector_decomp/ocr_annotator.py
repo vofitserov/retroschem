@@ -185,10 +185,16 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "TA7205": "ic",
     "TA7310": "ic",
     "LA1235": "ic",
+    "LA1240": "ic",
     "LA1201": "ic",
     "LA3350": "ic",
     "LA4100": "ic",
     "LA4440": "ic",
+    "IG02920": "ic",
+    "IG02921": "ic",
+    "IG02950": "opamp",
+    "IG02980": "opamp",
+    "UPC577H": "ic",
     "AN7112": "ic",
     "AN214": "ic",
     "AN247": "ic",
@@ -530,12 +536,18 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "W06A": "diode",
     "W06B": "diode",
     "W06C": "diode",
+    "W03B": "diode",
+    "SLP141B": "diode",
     "ERC01-02": "diode",
     "ERC04-02": "diode",
     "ERC05-06": "diode",
     "STV3H": "diode",
     "STV4H": "diode",
     "STV2H": "diode",
+    "HZ6B": "zener",
+    "HZ6C": "zener",
+    "HZ8B": "zener",
+    "HZ12C": "zener",
     "WZ-140": "zener",
     "WZ-061": "zener",
     "WZ-130": "zener",
@@ -552,21 +564,37 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "2SC1211": "npn",
     "2SC1312": "npn",
     "2SC1438": "npn",
+    "2SC1815": "npn",
+    "2SC1959": "npn",
+    "2SC2240": "npn",
+    "2SC2300": "npn",
+    "2SC2320": "npn",
+    "2SC2500": "npn",
     "2SC945": "npn",
     "2SC945A": "npn",
     "2SD313": "npn",
+    "2SD438": "npn",
     "2SD526": "npn",
+    "2SD655": "npn",
+    "2SD669": "npn",
+    "2SD734": "npn",
+    "2SD1624": "npn",
+    "2SA667": "pnp",
     "2SA697": "pnp",
     "2SA725": "pnp",
     "2SA726": "pnp",
     "2SA733": "pnp",
     "2SA738": "pnp",
     "2SA798": "pnp",
+    "2SA814": "pnp",
     "2SA815": "pnp",
     "2SA816": "pnp",
+    "2SA999": "pnp",
+    "2SA1015": "pnp",
     "2SB536": "pnp",
     "2SB595": "pnp",
     "2SB596": "pnp",
+    "2SB649": "pnp",
 }
 
 # Dual matched transistor packages (two BJT symbols inside one shared dashed envelope)
@@ -590,6 +618,7 @@ for _k, _info in VINTAGE_MODELS.items():
 _DISPLAY_CASE_PARTS: Dict[str, str] = {
     "UA741": "uA741",
     "UPC4558": "uPC4558",
+    "UPC577H": "uPC577H",
 }
 
 # Generalized part number regexes (checked in order; returns comp_hint)
@@ -606,10 +635,11 @@ _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^1SS\d{2,4}[A-Z]?$"), "diode"),
     (re.compile(r"^1SR\d{2,4}[A-Z]?$"), "diode"),
     (re.compile(r"^STV\d[A-Z]?$"), "diode"),
-    (re.compile(r"^W[O0]6[A-Z]?$"), "diode"),
+    (re.compile(r"^W[O0][36][A-Z]?$"), "diode"),
     (re.compile(r"^ERC\d{2}-\d{2}[A-Z]?$"), "diode"),
     (re.compile(r"^WZ-?\d{2,3}[A-Z]?$"), "zener"),
     (re.compile(r"^BZ-?\d{2,3}[A-Z]?$"), "zener"),
+    (re.compile(r"^HZ\d{1,2}[A-Z](?:-\d)?$"), "zener"),
     (re.compile(r"^RD\d{1,2}(?:\.\d)?[A-Z]{1,2}$"), "zener"),
     # Zener diode families (before general 1N)
     (re.compile(r"^1N47(?:2[89]|[3-5]\d|6[0-4])[A-Z]?$"), "zener"),
@@ -639,6 +669,7 @@ _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^HA\d{4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^TA\d{4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^LA\d{4}[A-Z0-9-]*$"), "ic"),
+    (re.compile(r"^IG\d{5}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^AN\d{3,4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^TDA\d{4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^TBA\d{3,4}[A-Z0-9-]*$"), "ic"),
@@ -805,9 +836,27 @@ def _repair_part_number_ocr(cand: str) -> str:
         if a_e.isdigit() and b_e.isdigit():
             up = f"ERC{a_e}-{b_e}{m_erc.group(3)}"
 
-    # Normalize WO6A -> W06A canonical diode part number
-    if re.fullmatch(r"WO6[A-C]", up):
-        up = "W06" + up[3]
+    # Normalize WO6A / WO3B -> W06A / W03B canonical diode part number, and strip glued 'OR'/'0R'
+    if len(up) >= 6 and up.endswith(("OR", "0R")) and up[:-2] in _KNOWN_PART_HINTS:
+        up = up[:-2]
+    if re.fullmatch(r"WO[36][A-C]", up):
+        up = "W0" + up[2:]
+
+    # NEC stylized italic μPC prefix OCR repair ('从PC577H'->'PC577H', 'APC577H'->'UPC577H')
+    # ONLY accepted when exact hit in _KNOWN_PART_HINTS!
+    m_upc = re.fullmatch(r"[AUI1L]?PC(\d{3,4}[A-Z]{0,2})", up)
+    if m_upc:
+        cand_upc = "UPC" + m_upc.group(1)
+        if cand_upc in _KNOWN_PART_HINTS:
+            up = cand_upc
+
+    # Yamaha custom IG0xxxx IC OCR repair ('1G02920'->'IG02920', '1602950'/'602950'->'IG02950', '602980'->'IG02980')
+    # ONLY accepted when exact hit in _KNOWN_PART_HINTS!
+    m_ig = re.fullmatch(r"(?:[1IL]?[G6])(0\d{4}[A-Z]?)", up)
+    if m_ig:
+        cand_ig = "IG" + m_ig.group(1)
+        if cand_ig in _KNOWN_PART_HINTS:
+            up = cand_ig
 
     # JIS 5<->S repair: 25A/B/C/D/K/J -> 2SA/B/C/D/K/J (including digit-glitched body like '25AB16')
     if re.match(r"^25[ABCDKJ][0-9A-Z]{2,5}$", up):
@@ -1882,13 +1931,20 @@ def _extract_tokens_from_raw_box(
     if not s or not _has_ascii_alnum(s) or _is_coil_loop_gibberish(s):
         return []
 
+    # Normalize fullwidth parentheses/commas and strip Japanese hFE rank tags like '(Y,GR)', '(E,F)', '(O.Y)', '(GR.BL)'
+    s_clean = s.replace("（", "(").replace("）", ")").replace("，", ",")
+    s_clean = re.sub(
+        r"\(\s*[A-Z]{1,2}(?:\s*[.,/]\s*[A-Z]{1,2})?\s*\.?\s*\)",
+        " ",
+        s_clean,
+    )
     # Normalize vintage scan spacing artifacts before splitting:
     # - '560 K' -> '560K', '1200 P' -> '1200P', '18 uH' -> '18uH'
     # - '10/ 25' -> '10/25', '100- B' -> '100-B'
     # - '2 2K' -> '2.2K', '3 3K' -> '3.3K', '4 7/25' -> '4.7/25'
     # - '0 068' -> '0.068', '0 01' -> '0.01'
     # - '100K A2' / '100K↑ A2' -> '100K'
-    s_clean = re.sub(r"(\d)\s+([KkMmPp]|[uµμm]H|[uµμnp]F)\b", r"\1\2", s)
+    s_clean = re.sub(r"(\d)\s+([KkMmPp]|[uµμm]H|[uµμnp]F)\b", r"\1\2", s_clean)
     s_clean = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", s_clean)
     s_clean = re.sub(r"(\d)\s*-\s*([ABC]\d?)\b", r"\1-\2", s_clean)
     s_clean = re.sub(r"(?<![A-Za-z0-9])(\d)\s+(\d(?:[KkMm]|/\d{1,3}))\b", r"\1.\2", s_clean)

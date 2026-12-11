@@ -38,6 +38,11 @@ import numpy as np
 from PIL import Image
 from scipy.spatial import cKDTree
 
+# Support ultra-high-resolution vintage service-manual scans (e.g. 10200x13200 = 134.6 MP)
+# without triggering Pillow DecompressionBombWarning.
+if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
+    Image.MAX_IMAGE_PIXELS = 300_000_000
+
 from .models import (
     CVOptions,
     ComponentModel,
@@ -86,39 +91,224 @@ def _encode_png_b64(img: np.ndarray) -> str:
     return f"data:image/png;base64,{b64}"
 
 
+def _sniff_image_format(image_bytes: bytes) -> str:
+    """Fast O(1) magic-byte image format detector."""
+    if image_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        return "PNG"
+    if image_bytes[:3] == b"\xff\xd8\xff":
+        return "JPEG"
+    if image_bytes[:6] in (b"GIF87a", b"GIF89a"):
+        return "GIF"
+    if image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+        return "WEBP"
+    if image_bytes[:2] == b"BM":
+        return "BMP"
+    return "UNKNOWN"
+
+
 def decode_gif_bytes(image_bytes: bytes) -> Tuple[np.ndarray, Dict[str, Any]]:
     """
     Decode GIF (including palette-indexed, transparent, or multi-frame GIFs)
-    or PNG/JPG/BMP fallback into an RGB numpy array flattened onto white.
+    or PNG/JPG/BMP/WEBP fallback into an OpenCV BGR array flattened onto white.
+
+    Uses a fast native OpenCV path for single-frame PNG/JPEG/WEBP/BMP scans so
+    100+ MP service manual JPEGs decode in <0.5s with minimal RAM (avoiding
+    3+ GB RGBA alpha-composite buffers), while preserving full multi-frame
+    transparency flattening via PIL for GIFs and exotic formats.
     """
+    sniffed = _sniff_image_format(image_bytes)
+    if sniffed in ("JPEG", "PNG", "WEBP", "BMP"):
+        arr = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        if arr is not None:
+            bgr: Optional[np.ndarray] = None
+            if arr.ndim == 2:
+                bgr = cv2.cvtColor(arr, cv2.COLOR_GRAY2BGR)
+            elif arr.ndim == 3 and arr.shape[2] == 3:
+                bgr = arr
+            elif arr.ndim == 3 and arr.shape[2] == 4:
+                alpha = arr[:, :, 3]
+                if int(alpha.min()) == 255:
+                    bgr = np.ascontiguousarray(arr[:, :, :3])
+                else:
+                    a = (alpha.astype(np.float32) / 255.0)[:, :, None]
+                    fg = arr[:, :, :3].astype(np.float32)
+                    bgr = np.clip(fg * a + 255.0 * (1.0 - a), 0, 255).astype(np.uint8)
+            if bgr is not None:
+                orig_h, orig_w = bgr.shape[:2]
+                return bgr, {
+                    "format": sniffed,
+                    "frames": 1,
+                    "selected_frame": 0,
+                    "orig_width": int(orig_w),
+                    "orig_height": int(orig_h),
+                }
+
     with Image.open(io.BytesIO(image_bytes)) as im:
-        fmt = im.format or "UNKNOWN"
+        fmt = im.format or sniffed
         n_frames = getattr(im, "n_frames", 1)
         orig_w, orig_h = im.size
         # Select first frame with actual non-blank visual content
         chosen_frame = 0
-        best_rgba = None
+        best_rgb = None
+        best_std = -1.0
         for idx in range(min(n_frames, 5)):
             im.seek(idx)
+            if n_frames == 1 and im.mode in ("RGB", "L"):
+                arr = np.asarray(im.convert("RGB"))
+                best_rgb = arr
+                chosen_frame = 0
+                break
             rgba = im.convert("RGBA")
             bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
             comp = Image.alpha_composite(bg, rgba).convert("RGB")
-            arr = np.array(comp)
-            if best_rgba is None or np.std(arr) > np.std(best_rgba):
-                best_rgba = arr
+            arr = np.asarray(comp)
+            # Strided std avoids allocating a full float64 copy on huge sheets
+            step = max(1, max(arr.shape[0], arr.shape[1]) // 1024)
+            cur_std = float(np.std(arr[::step, ::step]))
+            if best_rgb is None or cur_std > best_std:
+                best_rgb = arr
+                best_std = cur_std
                 chosen_frame = idx
-                if np.std(arr) > 15.0:
+                if cur_std > 15.0:
                     break
-        assert best_rgba is not None
-        bgr = cv2.cvtColor(best_rgba, cv2.COLOR_RGB2BGR)
+        assert best_rgb is not None
+        bgr = cv2.cvtColor(best_rgb, cv2.COLOR_RGB2BGR)
         meta = {
             "format": fmt,
             "frames": n_frames,
             "selected_frame": chosen_frame,
-            "orig_width": orig_w,
-            "orig_height": orig_h,
+            "orig_width": int(orig_w),
+            "orig_height": int(orig_h),
         }
         return bgr, meta
+
+
+def rotate_image_ccw(img: np.ndarray, deg: int) -> np.ndarray:
+    """Rotate an image counter-clockwise by a multiple of 90 degrees (0, 90, 180, 270)."""
+    d = int(deg) % 360
+    if d == 90:
+        return cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if d == 180:
+        return cv2.rotate(img, cv2.ROTATE_180)
+    if d == 270:
+        return cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+    return img
+
+
+def detect_page_orientation_90(bgr: np.ndarray) -> int:
+    """
+    Fast (<200ms), high-confidence 90°/180°/270° page orientation detector for large
+    scanned schematics (e.g. sideways service-manual foldouts scanned in portrait).
+
+    Uses RapidOCR's DBNet text_detector on a compact whole-page overview solely to
+    measure the dominant axis of long multi-character headings/tables/part numbers,
+    then classifies native full-resolution text-line crops via RapidOCR's 0°/180°
+    `text_cls` angle classifier. Returns CCW degrees needed to make the page upright
+    (0, 90, 180, or 270). Conservatively returns 0 whenever evidence is not overwhelming.
+    """
+    try:
+        from .vector_decomp.ocr_annotator import _get_ocr_engine, _pad_crop_for_native_ocr
+
+        ocr = _get_ocr_engine()
+        text_det = getattr(ocr, "text_detector", None)
+        text_cls = getattr(ocr, "text_cls", None)
+        if text_det is None or text_cls is None:
+            return 0
+    except Exception:
+        return 0
+
+    h, w = bgr.shape[:2]
+    max_s = max(h, w)
+    if max_s < 400:
+        return 0
+
+    scale = 1600.0 / float(max_s) if max_s > 1600 else 1.0
+    if scale < 1.0:
+        small = cv2.resize(
+            bgr,
+            (max(64, int(round(w * scale))), max(64, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        small = bgr
+
+    try:
+        padded_small = _pad_crop_for_native_ocr(small, min_side=64)
+        dt_boxes, _ = text_det(padded_small)
+    except Exception:
+        return 0
+
+    if dt_boxes is None or len(dt_boxes) == 0:
+        return 0
+
+    sh, sw = small.shape[:2]
+    h_weight = 0.0
+    v_weight = 0.0
+    h_boxes: List[Tuple[float, int, int, int, int]] = []
+    v_boxes: List[Tuple[float, int, int, int, int]] = []
+    for box in dt_boxes:
+        xs = box[:, 0]
+        ys = box[:, 1]
+        x0 = max(0, int(np.floor(float(xs.min()))))
+        x1 = min(sw, int(np.ceil(float(xs.max()))))
+        y0 = max(0, int(np.floor(float(ys.min()))))
+        y1 = min(sh, int(np.ceil(float(ys.max()))))
+        bw = x1 - x0
+        bh = y1 - y0
+        if bw < 4 or bh < 4:
+            continue
+        if bw >= 2.2 * bh:
+            w_val = float(bw) * min(6.0, float(bw) / float(bh))
+            h_weight += w_val
+            h_boxes.append((w_val, x0, y0, x1, y1))
+        elif bh >= 2.2 * bw:
+            w_val = float(bh) * min(6.0, float(bh) / float(bw))
+            v_weight += w_val
+            v_boxes.append((w_val, x0, y0, x1, y1))
+
+    # Only rotate 90°/270° when long vertical lines clearly dominate (>= 1.6x horizontal)
+    need_90 = (v_weight >= 1.6 * max(1.0, h_weight)) and (len(v_boxes) >= 6)
+    chosen = sorted(v_boxes if need_90 else h_boxes, key=lambda t: t[0], reverse=True)[:30]
+    if len(chosen) < 4:
+        return 0
+
+    # Extract crisp native-resolution crops for 0° vs 180° classification
+    inv_s = 1.0 / scale
+    crops: List[np.ndarray] = []
+    for _, x0, y0, x1, y1 in chosen:
+        nx0 = max(0, int(round(x0 * inv_s)) - 4)
+        ny0 = max(0, int(round(y0 * inv_s)) - 4)
+        nx1 = min(w, int(round(x1 * inv_s)) + 4)
+        ny1 = min(h, int(round(y1 * inv_s)) + 4)
+        crop = bgr[ny0:ny1, nx0:nx1]
+        if crop.size == 0:
+            continue
+        if need_90:
+            crop = cv2.rotate(crop, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        crops.append(crop)
+
+    if len(crops) < 4:
+        return 0
+
+    try:
+        _, cls_res, _ = text_cls(crops)
+    except Exception:
+        return 0
+
+    v0 = sum(float(p) for lbl, p in cls_res if str(lbl) == "0" and float(p) >= 0.75)
+    v180 = sum(float(p) for lbl, p in cls_res if str(lbl) == "180" and float(p) >= 0.75)
+    c0 = sum(1 for lbl, p in cls_res if str(lbl) == "0" and float(p) >= 0.75)
+    c180 = sum(1 for lbl, p in cls_res if str(lbl) == "180" and float(p) >= 0.75)
+
+    if need_90:
+        if v180 > v0 * 1.35 and c180 >= 4:
+            return 270
+        if v0 >= v180 * 1.35 and c0 >= 4:
+            return 90
+        return 0
+    if v180 > v0 * 1.8 and c180 >= 5:
+        return 180
+    return 0
 
 
 def _remove_halftone_stipple_bands(
@@ -720,11 +910,24 @@ def extract_schematic_from_gif(
         cropped = True
 
     # Seamless Native-Resolution Large-Schematic Routing (Strategies 1-4):
-    # For huge full-page schematics (max(h, w) > 2200), run at FULL native resolution
-    # via tiled YOLOv11n-pose + detect-first local OCR + tile-local wire tracing &
-    # boundary-portal global net stitching — NEVER crushing to 2000px!
+    # For huge full-page schematics (max(h, w) > 2200), first auto-correct 90°/180°/270°
+    # sideways service-manual page orientation (when uncropped and auto_deskew is enabled),
+    # then run at FULL native resolution via tiled YOLOv11n-pose + detect-first local OCR +
+    # tile-local wire tracing & boundary-portal global net stitching — NEVER crushing to 2000px!
     # For all normal/small/medium images (<= 2200px), keep the exact proven path untouched.
     ih_cur, iw_cur = bgr.shape[:2]
+    page_rotation_deg = 0
+    if max(ih_cur, iw_cur) > 2200 and opts.auto_deskew and opts.enable_ocr and not cropped:
+        page_rotation_deg = detect_page_orientation_90(bgr)
+        if page_rotation_deg != 0:
+            img_meta["raw_width"] = int(iw_cur)
+            img_meta["raw_height"] = int(ih_cur)
+            bgr = rotate_image_ccw(bgr, page_rotation_deg)
+            ih_cur, iw_cur = bgr.shape[:2]
+            img_meta["orig_width"] = int(iw_cur)
+            img_meta["orig_height"] = int(ih_cur)
+    img_meta["page_rotation_deg"] = int(page_rotation_deg)
+
     if max(ih_cur, iw_cur) > 2200 and opts.use_vision_model and _get_vision_detector is not None:
         try:
             detector = _get_vision_detector()

@@ -40,6 +40,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
+# Support ultra-high-resolution vintage service-manual scans (e.g. 10200x13200 = 134.6 MP)
+# without triggering Pillow DecompressionBombWarning.
+if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
+    Image.MAX_IMAGE_PIXELS = 300_000_000
+
 VALID_LAYERS: Tuple[str, ...] = (
     "original",
     "preprocessed",
@@ -128,9 +133,22 @@ def _apply_crop_bgr(
     return bgr[cy0:cy1, cx0:cx1].copy()
 
 
+def _apply_page_rotation_bgr(bgr: np.ndarray, page_rotation_deg: int) -> np.ndarray:
+    """Apply CCW 90°/180°/270° page orientation correction matching cv_pipeline."""
+    d = int(page_rotation_deg or 0) % 360
+    if d == 90:
+        return cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if d == 180:
+        return cv2.rotate(bgr, cv2.ROTATE_180)
+    if d == 270:
+        return cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
+    return bgr
+
+
 def decode_native_bgr(
     raw_bytes: bytes,
     crop_box: Optional[Tuple[float, float, float, float]] = None,
+    page_rotation_deg: int = 0,
 ) -> np.ndarray:
     """
     Decode raw uploaded bytes at 100% native resolution into an OpenCV BGR array
@@ -173,7 +191,8 @@ def decode_native_bgr(
             assert best_rgb is not None
             bgr = cv2.cvtColor(best_rgb, cv2.COLOR_RGB2BGR)
 
-    return _apply_crop_bgr(bgr, crop_box)
+    bgr = _apply_crop_bgr(bgr, crop_box)
+    return _apply_page_rotation_bgr(bgr, page_rotation_deg)
 
 
 def _native_gray_from_bgr(bgr: np.ndarray) -> np.ndarray:
@@ -181,6 +200,26 @@ def _native_gray_from_bgr(bgr: np.ndarray) -> np.ndarray:
     if float(np.median(gray[::4, ::4])) < 115.0:
         gray = 255 - gray
     return gray
+
+
+def _encode_bgr_jpeg(bgr: np.ndarray, quality: int = 94) -> bytes:
+    ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
+    if not ok:
+        raise RuntimeError("Failed to encode full-resolution JPEG image")
+    return buf.tobytes()
+
+
+def _parse_image_dimensions(img_bytes: bytes) -> Optional[Tuple[int, int]]:
+    """Read image (width, height) from PNG IHDR or PIL header without pixel decoding."""
+    pdims = parse_png_dimensions(img_bytes)
+    if pdims is not None:
+        return pdims
+    try:
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            w, h = im.size
+            return int(w), int(h)
+    except Exception:
+        return None
 
 
 def _encode_bgr_png(bgr: np.ndarray, compress_level: int = 1) -> bytes:
@@ -744,17 +783,18 @@ def render_fullres_layer(
     previews = previews or {}
     norm_crop = _normalize_crop_box(crop_box)
     is_cropped = bool(norm_crop is not None or meta.get("cropped"))
+    page_rotation_deg = int(meta.get("page_rotation_deg") or 0) % 360
 
     target_w = int(meta.get("orig_width") or 0)
     target_h = int(meta.get("orig_height") or 0)
 
     # ---- Layer: original (100% native pixels!) ----
     if layer_clean == "original":
-        if not is_cropped:
+        if not is_cropped and page_rotation_deg == 0:
             pt = _inspect_raw_passthrough(raw_bytes, filename, content_type)
             if pt is not None:
                 return pt
-        else:
+        elif is_cropped and page_rotation_deg == 0:
             # If existing preview['original'] already matches exact native cropped dimensions, reuse directly!
             prev_bytes = decode_data_url_bytes(previews.get("original"))
             if prev_bytes:
@@ -762,8 +802,11 @@ def render_fullres_layer(
                 if pdims is not None and target_w > 0 and target_h > 0 and pdims == (target_w, target_h):
                     return prev_bytes, "image/png", pdims[0], pdims[1]
 
-        bgr = decode_native_bgr(raw_bytes, crop_box=norm_crop)
+        bgr = decode_native_bgr(raw_bytes, crop_box=norm_crop, page_rotation_deg=page_rotation_deg)
         h, w = bgr.shape[:2]
+        # Keep JPEG uploads fast & compact (~12 MB instead of 60 MB PNG) when auto-rotated at native 100+ MP scale
+        if raw_bytes[:3] == b"\xff\xd8\xff" and (w * h) > 25_000_000:
+            return _encode_bgr_jpeg(bgr, quality=95), "image/jpeg", w, h
         return _encode_bgr_png(bgr, compress_level=1), "image/png", w, h
 
     # ---- Diagnostic layers: preprocessed, vectors, wires, detections ----
@@ -779,8 +822,8 @@ def render_fullres_layer(
             ):
                 return prev_bytes, "image/png", pdims[0], pdims[1]
 
-    # Render lazily at 100% FULL NATIVE RESOLUTION (e.g. 9527x6806)!
-    bgr = decode_native_bgr(raw_bytes, crop_box=norm_crop)
+    # Render lazily at 100% FULL NATIVE RESOLUTION (e.g. 9527x6806 or 13200x10200)!
+    bgr = decode_native_bgr(raw_bytes, crop_box=norm_crop, page_rotation_deg=page_rotation_deg)
     orig_h, orig_w = bgr.shape[:2]
     components = list(schematic.get("components") or [])
 
@@ -848,23 +891,25 @@ def get_job_fullres_layer(
     manifest: Dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     crop_box = _normalize_crop_box(manifest.get("crop_box"))
     is_cropped = bool(crop_box is not None or manifest.get("cropped"))
+    page_rotation_deg = int(manifest.get("page_rotation_deg") or 0) % 360
 
-    # Fast zero-copy path for uncropped `original`
+    # Fast zero-copy path for uncropped, unrotated `original`
     orig_path = _find_job_original_path(job_dir, filename, manifest)
-    if layer_clean == "original" and not is_cropped:
+    if layer_clean == "original" and not is_cropped and page_rotation_deg == 0:
         raw_bytes = orig_path.read_bytes()
         pt = _inspect_raw_passthrough(raw_bytes, orig_path.name, _EXT_TO_MIME.get(orig_path.suffix.lower()))
         if pt is not None:
             return pt
 
-    # Disk cache check for rendered layers (or cropped/converted original)
+    # Disk cache check for rendered layers (or cropped/rotated/converted original)
     cache_dir = job_dir / "fullres_cache"
-    cache_file = cache_dir / f"{layer_clean}.png"
-    if cache_file.exists():
-        cached_bytes = cache_file.read_bytes()
-        dims = parse_png_dimensions(cached_bytes)
-        if dims is not None:
-            return cached_bytes, "image/png", dims[0], dims[1]
+    for ext, mime in ((".png", "image/png"), (".jpg", "image/jpeg")):
+        cache_file = cache_dir / f"{layer_clean}{ext}"
+        if cache_file.exists():
+            cached_bytes = cache_file.read_bytes()
+            dims = _parse_image_dimensions(cached_bytes)
+            if dims is not None:
+                return cached_bytes, mime, dims[0], dims[1]
 
     # Load persisted job artifacts and lazily generate at 100% native scale
     raw_bytes = orig_path.read_bytes()
@@ -880,7 +925,10 @@ def get_job_fullres_layer(
         "orig_width": manifest.get("orig_width", 0),
         "orig_height": manifest.get("orig_height", 0),
         "cropped": bool(manifest.get("cropped")),
+        "page_rotation_deg": page_rotation_deg,
     }
+    if "page_rotation_deg" not in meta:
+        meta["page_rotation_deg"] = page_rotation_deg
     svg_path = job_dir / "vector.svg"
     vector_svg = svg_path.read_text(encoding="utf-8") if svg_path.exists() else ""
     previews = preview_payload.get("previews") or {}
@@ -899,7 +947,9 @@ def get_job_fullres_layer(
         crop_box=crop_box,
     )
 
-    if media_type == "image/png":
+    if media_type in ("image/png", "image/jpeg"):
+        out_ext = ".jpg" if media_type == "image/jpeg" else ".png"
+        cache_file = cache_dir / f"{layer_clean}{out_ext}"
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
             tmp_file = cache_dir / f".{layer_clean}.{secrets.token_hex(4)}.tmp"
@@ -1021,8 +1071,9 @@ class FullResAssetCache:
 
             raw_bytes = session.original_path.read_bytes()
             is_cropped = bool(session.crop_box is not None or session.meta.get("cropped"))
+            page_rotation_deg = int(session.meta.get("page_rotation_deg") or 0) % 360
 
-            if layer_clean == "original" and not is_cropped:
+            if layer_clean == "original" and not is_cropped and page_rotation_deg == 0:
                 pt = _inspect_raw_passthrough(raw_bytes, session.filename, session.content_type)
                 if pt is not None:
                     data, media_type, w, h = pt
@@ -1041,7 +1092,8 @@ class FullResAssetCache:
                 crop_box=session.crop_box,
             )
 
-            out_path = session.session_dir / f"layer_{layer_clean}.png"
+            out_ext = ".jpg" if media_type == "image/jpeg" else ".png"
+            out_path = session.session_dir / f"layer_{layer_clean}{out_ext}"
             out_path.write_bytes(img_bytes)
             session.rendered_layers[layer_clean] = (out_path, media_type, w, h)
             return img_bytes, media_type, w, h

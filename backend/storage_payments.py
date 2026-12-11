@@ -291,6 +291,7 @@ class SchematicStore:
             "store_for_training": bool(store_for_training),
             "orig_width": int(meta.get("orig_width") or 0),
             "orig_height": int(meta.get("orig_height") or 0),
+            "page_rotation_deg": int(meta.get("page_rotation_deg") or 0),
             "cropped": bool(meta.get("cropped")),
             "crop_box": list(crop_box) if crop_box else None,
             "components_count": len(sch_dict.get("components", [])),
