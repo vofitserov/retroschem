@@ -5,6 +5,7 @@
  */
 
 import { SchematicEditor } from "./canvas.js";
+import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -61,6 +62,20 @@ const renderer = new SchematicEditor($("renderCanvas"), {
   },
   onHover: (gx, gy, net) => {
     $("hudGridCoords").textContent = net ? `(${gx}, ${gy}) · Net ${net}` : `(${gx}, ${gy})`;
+  },
+  onZoomChange: (pct) => {
+    if (state.activeView === "schematic") {
+      $("btnViewerZoomReset").textContent = `${pct}%`;
+    }
+  },
+});
+
+// GPU-accelerated Pan & Zoom Viewer for Raster CV/Vision Layers (Detections, Wires, Original)
+const layerZoomViewer = new ImageZoomViewer($("imageLayerWrap"), $("layerPreviewImg"), {
+  onZoomChange: (pct) => {
+    if (state.activeView !== "schematic") {
+      $("btnViewerZoomReset").textContent = `${pct}%`;
+    }
   },
 });
 
@@ -134,7 +149,10 @@ async function uploadAndConvert(crop = null) {
 }
 
 async function runDemoTile(tileId) {
-  setConverting(true, `Running live YOLOv11n-pose + graph tracer on ${tileId}…`);
+  const demoMsg = tileId === "full_sx550_hires"
+    ? "Running auto-scaled tiled YOLOv11n-pose + boundary-portal wire stitching on full 9527×6806 Pioneer SX-550…"
+    : `Running live YOLOv11n-pose + graph tracer on ${tileId}…`;
+  setConverting(true, demoMsg);
   try {
     const storeFlag = $("chkStoreTraining").checked ? "true" : "false";
     const job = await apiJson(`/api/jobs/demo/${encodeURIComponent(tileId)}?store_for_training=${storeFlag}`, {
@@ -191,8 +209,32 @@ function renderJob(job) {
   const modelLabel = meta.vision_model_active
     ? `${meta.vision_model_name || "YOLOv11n-pose ONNX"} + Graph Tracer`
     : "Deterministic Vector + Graph Tracer";
-  $("resultSubline").textContent =
-    `${job.filename} · ${meta.orig_width || "?"}×${meta.orig_height || "?"}px · Engine: ${modelLabel}`;
+  const subParts = [
+    job.filename,
+    `${meta.orig_width || "?"}×${meta.orig_height || "?"}px`,
+    `Engine: ${modelLabel}`,
+  ];
+  const ts = meta.tiling_stats;
+  const modules = Array.isArray(meta.detected_modules) ? meta.detected_modules : [];
+  if (ts && typeof ts === "object") {
+    const activeTiles = ts.active_tiles ?? ts.active_count ?? 0;
+    const skippedTiles = ts.skipped_tiles ?? ts.skipped_count ?? 0;
+    const totalTiles = ts.total_tiles ?? (activeTiles + skippedTiles);
+    const tileBits = [`Tiled ${activeTiles}/${totalTiles} tiles`];
+    if (skippedTiles > 0) tileBits.push(`${skippedTiles} skipped`);
+    if (ts.tile_size) tileBits.push(`${ts.tile_size}px window`);
+    if (ts.stitched_nets != null) tileBits.push(`${ts.stitched_nets} stitched nets`);
+    if (ts.elapsed_ms != null) tileBits.push(`${(ts.elapsed_ms / 1000).toFixed(1)}s`);
+    subParts.push(tileBits.join(" · "));
+
+    const badgeBits = [`Full-Sheet Tiled · ${activeTiles}/${totalTiles} active`];
+    if (modules.length) badgeBits.push(`${modules.length} modules`);
+    $("badgeTilingSummary").textContent = badgeBits.join(" · ");
+    $("badgeTilingSummary").hidden = false;
+  } else {
+    $("badgeTilingSummary").hidden = true;
+  }
+  $("resultSubline").textContent = subParts.join(" · ");
 
   // Badges
   const trStored = Boolean(job.training_archive?.stored);
@@ -268,6 +310,7 @@ function setViewMode(mode) {
   $("imageLayerWrap").hidden = isCanvas;
 
   if (isCanvas) {
+    $("btnViewerZoomReset").textContent = `${renderer.getZoomPercent()}%`;
     requestAnimationFrame(() => {
       renderer.resize();
       renderer.fitToView();
@@ -275,8 +318,16 @@ function setViewMode(mode) {
   } else if (state.currentJob?.previews) {
     const previews = state.currentJob.previews;
     const src = previews[mode] || previews.detections || previews.original || "";
-    $("layerPreviewImg").src = src;
+    const img = $("layerPreviewImg");
+    const sameSrc = img.getAttribute("src") === src && img.complete && img.naturalWidth > 0;
     $("layerLegend").hidden = mode === "original";
+    if (!sameSrc) {
+      img.src = src;
+    }
+    requestAnimationFrame(() => {
+      layerZoomViewer.fit();
+      $("btnViewerZoomReset").textContent = `${layerZoomViewer.getZoomPercent()}%`;
+    });
   }
 }
 
@@ -475,99 +526,64 @@ async function refreshStoreStats() {
   }
 }
 
-// --- CROP DIALOG ---
+// --- CROP DIALOG (ZOOMABLE & PANNABLE) ---
 let cropImg = null;
-let cropRect = null;
-let cropDragStart = null;
+let cropZoom = null;
 
 function openCropModal() {
   if (!state.selectedFileDataUrl) return;
-  cropImg = new Image();
-  cropImg.onload = () => {
-    cropRect = null;
+  const img = new Image();
+  img.onload = () => {
+    cropImg = img;
     $("btnApplyCrop").disabled = true;
-    $("cropDimsLabel").textContent = `Full image: ${cropImg.width}×${cropImg.height}px — drag to crop a stage`;
+    $("cropDimsLabel").textContent = `Full image: ${img.naturalWidth}×${img.naturalHeight}px — drag to crop a stage`;
     $("cropDialog").showModal();
-    drawCropCanvas();
+    requestAnimationFrame(() => {
+      cropZoom?.setImage(img);
+    });
   };
-  cropImg.src = state.selectedFileDataUrl;
-}
-
-function drawCropCanvas() {
-  const canvas = $("cropCanvas");
-  const wrap = canvas.parentElement;
-  if (!cropImg || !wrap) return;
-  const maxW = Math.max(300, wrap.clientWidth - 16);
-  const maxH = Math.max(240, wrap.clientHeight - 16);
-  const scale = Math.min(maxW / cropImg.width, maxH / cropImg.height, 1.0);
-  canvas.width = Math.round(cropImg.width * scale);
-  canvas.height = Math.round(cropImg.height * scale);
-
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(cropImg, 0, 0, canvas.width, canvas.height);
-
-  if (cropRect) {
-    ctx.fillStyle = "rgba(8, 12, 18, 0.45)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const rx = cropRect.x * canvas.width;
-    const ry = cropRect.y * canvas.height;
-    const rw = cropRect.w * canvas.width;
-    const rh = cropRect.h * canvas.height;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(rx, ry, rw, rh);
-    ctx.clip();
-    ctx.drawImage(cropImg, 0, 0, canvas.width, canvas.height);
-    ctx.restore();
-    ctx.strokeStyle = "#2dd4bf";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(rx, ry, rw, rh);
-  }
+  img.src = state.selectedFileDataUrl;
 }
 
 function setupCropInteractions() {
-  const canvas = $("cropCanvas");
-  const toNorm = (e) => {
-    const r = canvas.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))),
-      y: Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height))),
-    };
-  };
-
-  canvas.addEventListener("pointerdown", (e) => {
-    cropDragStart = toNorm(e);
-    canvas.setPointerCapture(e.pointerId);
+  cropZoom = new CropZoomController($("cropCanvas"), {
+    strokeColor: "#2dd4bf",
+    minPixelSpan: 24,
+    onZoomChange: (pct) => {
+      $("btnCropZoomReset").textContent = `${pct}%`;
+    },
+    onModeChange: (isPan) => {
+      const btn = $("btnCropPanMode");
+      btn.classList.toggle("active", isPan);
+      btn.setAttribute("aria-pressed", isPan ? "true" : "false");
+    },
+    onSelectionChange: (validRect, img, rawRect) => {
+      if (rawRect && img) {
+        const nw = img.naturalWidth || img.width;
+        const nh = img.naturalHeight || img.height;
+        const pw = Math.round(rawRect.w * nw);
+        const ph = Math.round(rawRect.h * nh);
+        $("cropDimsLabel").textContent = `Selected: ${pw}×${ph}px`;
+      } else if (img) {
+        $("cropDimsLabel").textContent = `Full image: ${img.naturalWidth}×${img.naturalHeight}px — drag to crop a stage`;
+      }
+      $("btnApplyCrop").disabled = !validRect;
+    },
   });
 
-  canvas.addEventListener("pointermove", (e) => {
-    if (!cropDragStart) return;
-    const cur = toNorm(e);
-    const x = Math.min(cropDragStart.x, cur.x);
-    const y = Math.min(cropDragStart.y, cur.y);
-    const w = Math.abs(cur.x - cropDragStart.x);
-    const h = Math.abs(cur.y - cropDragStart.y);
-    cropRect = w > 0.03 && h > 0.03 ? { x, y, w, h } : null;
-    drawCropCanvas();
-    if (cropRect && cropImg) {
-      $("cropDimsLabel").textContent = `Selected: ${Math.round(cropRect.w * cropImg.width)}×${Math.round(cropRect.h * cropImg.height)}px`;
-      $("btnApplyCrop").disabled = false;
-    } else {
-      $("btnApplyCrop").disabled = true;
-    }
-  });
-
-  canvas.addEventListener("pointerup", () => {
-    cropDragStart = null;
-  });
+  $("btnCropPanMode").addEventListener("click", () => cropZoom.togglePanMode());
+  $("btnCropZoomOut").addEventListener("click", () => cropZoom.zoomOut());
+  $("btnCropZoomReset").addEventListener("click", () => cropZoom.reset100());
+  $("btnCropZoomIn").addEventListener("click", () => cropZoom.zoomIn());
+  $("btnCropZoomFit").addEventListener("click", () => cropZoom.fit());
 
   $("btnCloseCrop").addEventListener("click", () => $("cropDialog").close());
   $("btnCancelCrop").addEventListener("click", () => $("cropDialog").close());
   $("btnApplyCrop").addEventListener("click", async () => {
-    if (!cropRect) return;
+    const sel = cropZoom.getSelection();
+    if (!sel) return;
     $("cropDialog").close();
-    await uploadAndConvert(cropRect);
+    await uploadAndConvert(sel);
   });
 }
 
@@ -642,7 +658,43 @@ function wireEvents() {
     renderer.lightMode = $("chkPaperTheme").checked;
     renderer.render();
   });
-  $("btnFitCanvas").addEventListener("click", () => renderer.fitToView());
+
+  // Unified Zoom Toolbar for Rendered Schematic Canvas + Raster Layer Views
+  $("btnViewerZoomOut").addEventListener("click", () => {
+    if (state.activeView === "schematic") renderer.zoomOut();
+    else layerZoomViewer.zoomOut();
+  });
+  $("btnViewerZoomReset").addEventListener("click", () => {
+    if (state.activeView === "schematic") renderer.resetZoom();
+    else layerZoomViewer.reset100();
+  });
+  $("btnViewerZoomIn").addEventListener("click", () => {
+    if (state.activeView === "schematic") renderer.zoomIn();
+    else layerZoomViewer.zoomIn();
+  });
+  $("btnFitCanvas").addEventListener("click", () => {
+    if (state.activeView === "schematic") renderer.fitToView();
+    else layerZoomViewer.fit();
+  });
+
+  // Keyboard zoom shortcuts (+ / - / 0) for raster views (canvas.js handles schematic view)
+  window.addEventListener("keydown", (e) => {
+    if (state.activeView === "schematic" || $("resultStage").hidden) return;
+    if (document.querySelector("dialog[open]")) return;
+    const tag = (e.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      layerZoomViewer.zoomIn();
+    } else if (e.key === "-" || e.key === "_") {
+      e.preventDefault();
+      layerZoomViewer.zoomOut();
+    } else if (e.key === "0") {
+      e.preventDefault();
+      layerZoomViewer.reset100();
+    }
+  });
 
   $("btnStartCheckout").addEventListener("click", () => startCheckoutFlow());
   $("checkoutForm").addEventListener("submit", confirmLocalPayment);

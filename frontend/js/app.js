@@ -6,6 +6,7 @@
 
 import { SchematicEditor } from "./canvas.js";
 import { BodePlotter, PROBE_PALETTE, TransientScope } from "./plots.js";
+import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
 
 const state = {
   symbolLib: {},
@@ -50,7 +51,35 @@ const editor = new SchematicEditor($("schematicCanvas"), {
   onToggleProbe: (net) => {
     toggleProbe(net);
   },
+  onZoomChange: (pct) => {
+    const el = $("btnCanvasZoomReset");
+    if (el) el.textContent = `${pct}%`;
+  },
   onToast: (msg) => showToast(msg),
+});
+
+const CV_LAYER_LABELS = {
+  original: "Original Scan",
+  preprocessed: "Binarized",
+  vectors: "Vectors",
+  wires: "Wire Graph",
+  detections: "Symbols & Pins",
+};
+
+const cvZoomViewer = new ImageZoomViewer($("previewWrap"), $("cvPreviewImg"), {
+  padding: 4,
+  onZoomChange: (pct) => {
+    const el = $("btnCvZoomReset");
+    if (el) el.textContent = `${pct}%`;
+  },
+});
+
+const cvLightboxZoom = new ImageZoomViewer($("cvLightboxWrap"), $("cvLightboxImg"), {
+  padding: 12,
+  onZoomChange: (pct) => {
+    const el = $("btnLightboxZoomReset");
+    if (el) el.textContent = `${pct}%`;
+  },
 });
 
 const tranScope = new TransientScope($("tranCanvas"), $("tranReadout"));
@@ -149,6 +178,9 @@ function setCVPreviews(previews, meta, gifB64, vectorSummary = null) {
   );
   $("dropzoneEmpty").hidden = hasPreview;
   $("previewWrap").hidden = !hasPreview;
+  $("cvMetaStrip").hidden = !hasPreview;
+  $("cvZoomBar").hidden = !hasPreview;
+  $("gifDropZone").classList.toggle("has-preview", hasPreview);
   if (hasPreview) {
     showCVLayer(state.activeLayer);
     const vs = vectorSummary ?? state.vectorSummary;
@@ -158,6 +190,15 @@ function setCVPreviews(previews, meta, gifB64, vectorSummary = null) {
       metaParts.push(`${meta.components_detected ?? 0} parts`);
       metaParts.push(`${meta.wire_segments_detected ?? 0} wires`);
       metaParts.push(`${meta.ocr_tokens_detected ?? 0} OCR`);
+      const ts = meta.tiling_stats;
+      if (ts && typeof ts === "object") {
+        const active = ts.active_tiles ?? ts.active_count ?? 0;
+        const total = ts.total_tiles ?? (active + (ts.skipped_tiles ?? ts.skipped_count ?? 0));
+        metaParts.push(`tiled ${active}/${total}`);
+      }
+      if (Array.isArray(meta.detected_modules) && meta.detected_modules.length) {
+        metaParts.push(`${meta.detected_modules.length} mod`);
+      }
     }
     if (vs && typeof vs === "object") {
       const totalSegs = vs.total_segments ?? ((vs.wire_segments || 0) + (vs.symbol_segments || 0));
@@ -174,6 +215,7 @@ function setCVPreviews(previews, meta, gifB64, vectorSummary = null) {
           `${vs.arcs ?? 0} arcs, ${vs.circles ?? 0} circles, ${vs.rects ?? 0} rects, ` +
           `${vs.triangles ?? 0} triangles, ${vs.junctions ?? 0} junctions`
         : "";
+      if ($("cvLightboxMeta")) $("cvLightboxMeta").textContent = $("cvMetaStrip").textContent;
     }
     if (meta?.quality_warning) {
       $("cvQualityWarnText").textContent = meta.quality_warning;
@@ -195,13 +237,27 @@ function showCVLayer(layer) {
     target = fallbackOrder.find((k) => Boolean(state.previews[k])) || target;
   }
   state.activeLayer = target;
-  document.querySelectorAll("#cvLayerTabs .seg-tab").forEach((b) => {
+  document.querySelectorAll("#cvLayerTabs .seg-tab, #cvLightboxTabs .seg-tab").forEach((b) => {
     const l = b.dataset.layer;
     b.classList.toggle("active", l === target);
     b.disabled = hasAny && !state.previews[l];
   });
   const src = state.previews[target] || state.previews.original;
-  if (src) $("cvPreviewImg").src = src;
+  if (src) {
+    const img = $("cvPreviewImg");
+    const sameSrc = img.getAttribute("src") === src && img.complete && img.naturalWidth > 0;
+    if (!sameSrc) img.src = src;
+    requestAnimationFrame(() => cvZoomViewer.fit());
+
+    const lbDlg = $("cvZoomDialog");
+    if (lbDlg?.open) {
+      $("cvZoomTitle").textContent = `CV Layer Inspector — ${CV_LAYER_LABELS[target] || target}`;
+      const lbImg = $("cvLightboxImg");
+      const sameLb = lbImg.getAttribute("src") === src && lbImg.complete && lbImg.naturalWidth > 0;
+      if (!sameLb) lbImg.src = src;
+      requestAnimationFrame(() => cvLightboxZoom.fit());
+    }
+  }
 }
 
 function renderOcrTokens(tokens) {
@@ -930,7 +986,17 @@ $("gifFileInput").addEventListener("change", (e) => {
 });
 
 const dropZone = $("gifDropZone");
-dropZone.addEventListener("click", () => $("gifFileInput").click());
+dropZone.addEventListener("click", (e) => {
+  if (!$("dropzoneEmpty").hidden) {
+    $("gifFileInput").click();
+  }
+});
+dropZone.addEventListener("keydown", (e) => {
+  if (!$("dropzoneEmpty").hidden && (e.key === "Enter" || e.key === " ")) {
+    e.preventDefault();
+    $("gifFileInput").click();
+  }
+});
 dropZone.addEventListener("dragover", (e) => {
   e.preventDefault();
   dropZone.classList.add("drag-over");
@@ -943,8 +1009,55 @@ dropZone.addEventListener("drop", (e) => {
   if (file) uploadAndExtractFile(file);
 });
 
-document.querySelectorAll("#cvLayerTabs .seg-tab").forEach((btn) => {
+document.querySelectorAll("#cvLayerTabs .seg-tab, #cvLightboxTabs .seg-tab").forEach((btn) => {
   btn.addEventListener("click", () => showCVLayer(btn.dataset.layer));
+});
+
+// Left-dock CV Inspector Zoom & Full-Screen Lightbox Controls
+$("btnCvZoomOut").addEventListener("click", () => cvZoomViewer.zoomOut());
+$("btnCvZoomReset").addEventListener("click", () => cvZoomViewer.reset100());
+$("btnCvZoomIn").addEventListener("click", () => cvZoomViewer.zoomIn());
+$("btnCvZoomFit").addEventListener("click", () => cvZoomViewer.fit());
+
+const cvZoomDlg = $("cvZoomDialog");
+function openCvLightbox() {
+  const src = state.previews[state.activeLayer] || state.previews.original;
+  if (!src) return;
+  $("cvZoomTitle").textContent = `CV Layer Inspector — ${CV_LAYER_LABELS[state.activeLayer] || state.activeLayer}`;
+  $("cvLightboxMeta").textContent = $("cvMetaStrip").textContent || "";
+  const lbImg = $("cvLightboxImg");
+  const sameLb = lbImg.getAttribute("src") === src && lbImg.complete && lbImg.naturalWidth > 0;
+  if (!sameLb) lbImg.src = src;
+  cvZoomDlg.showModal();
+  requestAnimationFrame(() => cvLightboxZoom.fit());
+}
+
+$("btnCvExpand").addEventListener("click", () => openCvLightbox());
+$("btnCloseCvZoom").addEventListener("click", () => cvZoomDlg.close());
+$("btnDoneCvZoom").addEventListener("click", () => cvZoomDlg.close());
+$("btnLightboxZoomOut").addEventListener("click", () => cvLightboxZoom.zoomOut());
+$("btnLightboxZoomReset").addEventListener("click", () => cvLightboxZoom.reset100());
+$("btnLightboxZoomIn").addEventListener("click", () => cvLightboxZoom.zoomIn());
+$("btnLightboxZoomFit").addEventListener("click", () => cvLightboxZoom.fit());
+cvZoomDlg.addEventListener("click", (e) => {
+  if (e.target === cvZoomDlg) cvZoomDlg.close();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (!cvZoomDlg.open) return;
+  const tag = (e.target?.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "+" || e.key === "=") {
+    e.preventDefault();
+    cvLightboxZoom.zoomIn();
+  } else if (e.key === "-" || e.key === "_") {
+    e.preventDefault();
+    cvLightboxZoom.zoomOut();
+  } else if (e.key === "0") {
+    e.preventDefault();
+    cvLightboxZoom.reset100();
+  }
 });
 
 $("btnDownloadVectorSvg").addEventListener("click", () => {
@@ -973,90 +1086,56 @@ $("btnReExtract").addEventListener("click", () => {
   }
 });
 
-// Interactive Subcircuit Region Cropper Dialog
+// Interactive Subcircuit Region Cropper Dialog (Zoomable & Pannable)
 const cropDlg = $("cropDialog");
-const cropCanvas = $("cropCanvas");
-const cropCtx = cropCanvas.getContext("2d");
-let cropImg = null;
-let cropDrag = null;
-let cropSel = null;
-
-function renderCropCanvas() {
-  if (!cropImg) return;
-  cropCtx.clearRect(0, 0, cropCanvas.width, cropCanvas.height);
-  cropCtx.drawImage(cropImg, 0, 0, cropCanvas.width, cropCanvas.height);
-  if (cropSel && cropSel.w > 4 && cropSel.h > 4) {
-    cropCtx.fillStyle = "rgba(8, 12, 18, 0.52)";
-    cropCtx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
-    cropCtx.drawImage(
-      cropImg,
-      (cropSel.x / cropCanvas.width) * cropImg.naturalWidth,
-      (cropSel.y / cropCanvas.height) * cropImg.naturalHeight,
-      (cropSel.w / cropCanvas.width) * cropImg.naturalWidth,
-      (cropSel.h / cropCanvas.height) * cropImg.naturalHeight,
-      cropSel.x, cropSel.y, cropSel.w, cropSel.h
-    );
-    cropCtx.strokeStyle = "#f5a623";
-    cropCtx.lineWidth = 2;
-    cropCtx.strokeRect(cropSel.x, cropSel.y, cropSel.w, cropSel.h);
-  }
-}
+const cropZoom = new CropZoomController($("cropCanvas"), {
+  strokeColor: "#f5a623",
+  minPixelSpan: 24,
+  onZoomChange: (pct) => {
+    $("btnCropZoomReset").textContent = `${pct}%`;
+  },
+  onModeChange: (isPan) => {
+    const btn = $("btnCropPanMode");
+    btn.classList.toggle("active", isPan);
+    btn.setAttribute("aria-pressed", isPan ? "true" : "false");
+  },
+  onSelectionChange: (validRect, img, rawRect) => {
+    if (rawRect && img) {
+      const pw = Math.round(rawRect.w * (img.naturalWidth || img.width));
+      const ph = Math.round(rawRect.h * (img.naturalHeight || img.height));
+      $("cropDimsLabel").textContent = `Selection: ${pw}×${ph} px`;
+    } else if (img) {
+      $("cropDimsLabel").textContent = `Full sheet: ${img.naturalWidth}×${img.naturalHeight} px — drag to select a subcircuit block`;
+    }
+    $("btnApplyCrop").disabled = !validRect;
+  },
+});
 
 $("btnCropSubcircuit").addEventListener("click", () => {
   if (!state.uploadedFile || !state.fullImageDataUrl) return;
-  cropSel = null;
   $("btnApplyCrop").disabled = true;
   $("cropDimsLabel").textContent = "Drag on image to select a subcircuit block";
   const img = new Image();
   img.onload = () => {
-    cropImg = img;
-    const maxW = 820, maxH = 520;
-    const sc = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1.5);
-    cropCanvas.width = Math.round(img.naturalWidth * sc);
-    cropCanvas.height = Math.round(img.naturalHeight * sc);
-    renderCropCanvas();
     cropDlg.showModal();
+    requestAnimationFrame(() => cropZoom.setImage(img));
   };
   img.src = state.fullImageDataUrl;
 });
 
-cropCanvas.addEventListener("mousedown", (e) => {
-  const r = cropCanvas.getBoundingClientRect();
-  const sx = ((e.clientX - r.left) / r.width) * cropCanvas.width;
-  const sy = ((e.clientY - r.top) / r.height) * cropCanvas.height;
-  cropDrag = { x0: sx, y0: sy };
-  cropSel = { x: sx, y: sy, w: 0, h: 0 };
-});
-cropCanvas.addEventListener("mousemove", (e) => {
-  if (!cropDrag) return;
-  const r = cropCanvas.getBoundingClientRect();
-  const sx = Math.max(0, Math.min(cropCanvas.width, ((e.clientX - r.left) / r.width) * cropCanvas.width));
-  const sy = Math.max(0, Math.min(cropCanvas.height, ((e.clientY - r.top) / r.height) * cropCanvas.height));
-  cropSel = {
-    x: Math.min(cropDrag.x0, sx),
-    y: Math.min(cropDrag.y0, sy),
-    w: Math.abs(sx - cropDrag.x0),
-    h: Math.abs(sy - cropDrag.y0),
-  };
-  if (cropImg) {
-    const pw = Math.round((cropSel.w / cropCanvas.width) * cropImg.naturalWidth);
-    const ph = Math.round((cropSel.h / cropCanvas.height) * cropImg.naturalHeight);
-    $("cropDimsLabel").textContent = `Selection: ${pw}×${ph} px`;
-    $("btnApplyCrop").disabled = pw < 24 || ph < 24;
-  }
-  renderCropCanvas();
-});
-window.addEventListener("mouseup", () => { cropDrag = null; });
+$("btnCropPanMode").addEventListener("click", () => cropZoom.togglePanMode());
+$("btnCropZoomOut").addEventListener("click", () => cropZoom.zoomOut());
+$("btnCropZoomReset").addEventListener("click", () => cropZoom.reset100());
+$("btnCropZoomIn").addEventListener("click", () => cropZoom.zoomIn());
+$("btnCropZoomFit").addEventListener("click", () => cropZoom.fit());
 $("btnCloseCrop").onclick = () => cropDlg.close();
 $("btnCancelCrop").onclick = () => cropDlg.close();
+cropDlg.addEventListener("click", (e) => {
+  if (e.target === cropDlg) cropDlg.close();
+});
 $("btnApplyCrop").onclick = () => {
-  if (!cropSel || !state.uploadedFile) return;
-  const norm = {
-    x: cropSel.x / cropCanvas.width,
-    y: cropSel.y / cropCanvas.height,
-    w: cropSel.w / cropCanvas.width,
-    h: cropSel.h / cropCanvas.height,
-  };
+  const norm = cropZoom.getSelection();
+  if (!norm || !state.uploadedFile) return;
   cropDlg.close();
   uploadAndExtractFile(state.uploadedFile, norm);
 };
@@ -1073,6 +1152,9 @@ $("btnMirror").addEventListener("click", () => editor.mirrorSelected());
 $("btnDelete").addEventListener("click", () => editor.deleteSelected());
 $("btnUndo").addEventListener("click", () => editor.undo());
 $("btnRedo").addEventListener("click", () => editor.redo());
+$("btnCanvasZoomOut").addEventListener("click", () => editor.zoomOut());
+$("btnCanvasZoomReset").addEventListener("click", () => editor.resetZoom());
+$("btnCanvasZoomIn").addEventListener("click", () => editor.zoomIn());
 $("btnFitView").addEventListener("click", () => editor.fitToView());
 $("btnClearCanvas").addEventListener("click", () => {
   editor.setSchematic(

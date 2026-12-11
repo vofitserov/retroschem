@@ -51,6 +51,7 @@
             <button type="button" class="chip-btn" data-demo="tile_01_mic_preamp">Mic Preamp (2SC1312)</button>
             <button type="button" class="chip-btn" data-demo="tile_08_af_muting">AF Muting (AWM-101)</button>
             <button type="button" class="chip-btn" data-demo="tile_09_phono_eq_rch">Phono EQ (TA7136P)</button>
+            <button type="button" class="chip-btn chip-btn-featured" data-demo="full_sx550_hires">Full Pioneer SX-550 (9527&times;6806)</button>
           </div>
         </div>
       </div>
@@ -68,7 +69,7 @@
               </svg>
             </div>
             <strong>Drop schematic image here</strong>
-            <span class="muted">PNG, JPG, GIF, BMP, or WebP &middot; Up to 20 MB</span>
+            <span class="muted">PNG, JPG, GIF, BMP, or WebP &middot; Up to 35 MB</span>
             <span class="btn btn-primary btn-sm fake-cta">Choose Schematic Image</span>
           </div>
 
@@ -112,6 +113,7 @@
             <span id="badgeTrainingStored" class="status-badge badge-teal">Stored for Future Training</span>
             <span id="badgePaymentState" class="status-badge badge-amber">Preview Mode &middot; $1.00 to Download</span>
             <span id="badgeErcState" class="status-badge badge-neutral">ERC --</span>
+            <span id="badgeTilingSummary" class="status-badge badge-purple" hidden></span>
           </div>
           <h2 id="resultTitle">Converted Schematic</h2>
           <p id="resultSubline" class="muted"></p>
@@ -158,16 +160,24 @@
               <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false">Original Scan</button>
             </div>
 
-            <div id="canvasControls" class="canvas-controls">
-              <label class="slider-mini" title="Blend original scan behind the rendered schematic">
-                <span>Ghost</span>
-                <input id="ghostSlider" type="range" min="0" max="80" value="18" />
-              </label>
-              <label class="check-mini">
-                <input id="chkPaperTheme" type="checkbox" />
-                <span>Paper</span>
-              </label>
-              <button id="btnFitCanvas" type="button" class="btn btn-ghost btn-xs">Fit View</button>
+            <div class="viewer-toolbar-right">
+              <div id="canvasControls" class="canvas-controls">
+                <label class="slider-mini" title="Blend original scan behind the rendered schematic">
+                  <span>Ghost</span>
+                  <input id="ghostSlider" type="range" min="0" max="80" value="18" />
+                </label>
+                <label class="check-mini">
+                  <input id="chkPaperTheme" type="checkbox" />
+                  <span>Paper</span>
+                </label>
+              </div>
+
+              <div id="viewerZoomToolbar" class="zoom-group" role="group" aria-label="Schematic zoom controls">
+                <button id="btnViewerZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
+                <button id="btnViewerZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
+                <button id="btnViewerZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
+                <button id="btnFitCanvas" type="button" class="zoom-btn zoom-fit" title="Fit to View" aria-label="Fit view">Fit</button>
+              </div>
             </div>
           </div>
 
@@ -184,6 +194,7 @@
             <!-- Raster CV/Vision Overlay Image View -->
             <div id="imageLayerWrap" class="image-layer-wrap" hidden>
               <img id="layerPreviewImg" alt="Vision layer preview" />
+              <div class="layer-zoom-hint">Scroll / pinch to zoom &middot; Drag to pan &middot; Double-click 2.5&times; / Fit</div>
               <div id="layerLegend" class="layer-legend">
                 <span class="leg-item"><i class="sw sw-blue"></i>Component</span>
                 <span class="leg-item"><i class="sw sw-yellow"></i>Pin Keypoint</span>
@@ -382,7 +393,21 @@
         <h3 id="cropTitle">Crop Subcircuit Region</h3>
         <button id="btnCloseCrop" type="button" class="icon-close" aria-label="Close crop dialog">&times;</button>
       </div>
-      <p class="muted">Drag a box over a single circuit stage on a full-page service manual schematic for highest accuracy.</p>
+      <p class="muted">Drag a box over a single circuit stage on a full-page service manual schematic for highest accuracy. Zoom in to inspect dense regions before cropping.</p>
+      <div class="crop-toolbar">
+        <div class="crop-toolbar-left">
+          <button id="btnCropPanMode" type="button" class="btn btn-secondary btn-xs btn-pan-toggle" aria-pressed="false" title="Toggle pan mode (or hold Space / middle-drag to pan while drawing)">
+            Pan Mode (Space)
+          </button>
+          <span class="crop-hint muted">Left-drag crops &middot; Scroll zooms &middot; Space/Mid-drag pans</span>
+        </div>
+        <div id="cropZoomToolbar" class="zoom-group" role="group" aria-label="Crop view zoom controls">
+          <button id="btnCropZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out crop view">&minus;</button>
+          <button id="btnCropZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset crop zoom to 100%">100%</button>
+          <button id="btnCropZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in crop view">+</button>
+          <button id="btnCropZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit Image" aria-label="Fit crop image">Fit</button>
+        </div>
+      </div>
       <div class="crop-canvas-wrap">
         <canvas id="cropCanvas"></canvas>
       </div>

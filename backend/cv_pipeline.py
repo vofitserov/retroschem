@@ -704,6 +704,28 @@ def extract_schematic_from_gif(
         img_meta["cropped"] = True
         cropped = True
 
+    # Seamless Native-Resolution Large-Schematic Routing (Strategies 1-4):
+    # For huge full-page schematics (max(h, w) > 2200), run at FULL native resolution
+    # via tiled YOLOv11n-pose + detect-first local OCR + tile-local wire tracing &
+    # boundary-portal global net stitching — NEVER crushing to 2000px!
+    # For all normal/small/medium images (<= 2200px), keep the exact proven path untouched.
+    ih_cur, iw_cur = bgr.shape[:2]
+    if max(ih_cur, iw_cur) > 2200 and opts.use_vision_model and _get_vision_detector is not None:
+        try:
+            detector = _get_vision_detector()
+        except Exception:
+            detector = None
+        if detector is not None and detector.is_available:
+            from .vector_decomp.large_sheet_pipeline import extract_large_schematic
+
+            return extract_large_schematic(
+                bgr=bgr,
+                img_meta=img_meta,
+                filename=filename,
+                opts=opts,
+                detector=detector,
+            )
+
     gray, binary, resize_scale, skew_deg, is_dense_sheet = _preprocess_vintage_image(bgr, opts)
     h, w = binary.shape
 

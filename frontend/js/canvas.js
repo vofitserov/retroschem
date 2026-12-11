@@ -50,6 +50,8 @@ export class SchematicEditor {
 
     // Viewport camera transform (world -> screen: sx = wx * zoom + panX)
     this.zoom = 1.0;
+    this.minZoom = 0.1;
+    this.maxZoom = 6.0;
     this.panX = 40;
     this.panY = 30;
 
@@ -89,6 +91,7 @@ export class SchematicEditor {
 
     this._bindEvents();
     this.resize();
+    this._notifyZoom();
   }
 
   nextId(prefix) {
@@ -243,6 +246,38 @@ export class SchematicEditor {
     this.render();
   }
 
+  _notifyZoom() {
+    this.cb.onZoomChange?.(this.getZoomPercent());
+  }
+
+  getZoomPercent() {
+    return Math.max(1, Math.round(this.zoom * 100));
+  }
+
+  setZoom(z, pivotScreenX = null, pivotScreenY = null) {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = pivotScreenX != null ? pivotScreenX : rect.width / 2;
+    const sy = pivotScreenY != null ? pivotScreenY : rect.height / 2;
+    const before = this.screenToWorld(sx, sy);
+    this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, z));
+    this.panX = sx - before.x * this.zoom;
+    this.panY = sy - before.y * this.zoom;
+    this.render();
+    this._notifyZoom();
+  }
+
+  zoomIn(pivotScreenX = null, pivotScreenY = null) {
+    this.setZoom(this.zoom * 1.25, pivotScreenX, pivotScreenY);
+  }
+
+  zoomOut(pivotScreenX = null, pivotScreenY = null) {
+    this.setZoom(this.zoom / 1.25, pivotScreenX, pivotScreenY);
+  }
+
+  resetZoom() {
+    this.setZoom(1.0);
+  }
+
   fitToView() {
     const rect = this.canvas.getBoundingClientRect();
     const vw = Math.max(300, rect.width);
@@ -264,10 +299,11 @@ export class SchematicEditor {
     const pad = 72;
     const bw = Math.max(200, x1 - x0 + pad * 2);
     const bh = Math.max(200, y1 - y0 + pad * 2);
-    this.zoom = Math.max(0.35, Math.min(1.65, Math.min(vw / bw, vh / bh)));
+    this.zoom = Math.max(this.minZoom, Math.min(1.65, Math.min(vw / bw, vh / bh)));
     this.panX = (vw - (x1 - x0) * this.zoom) / 2 - x0 * this.zoom;
     this.panY = (vh - (y1 - y0) * this.zoom) / 2 - y0 * this.zoom;
     this.render();
+    this._notifyZoom();
   }
 
   resize() {
@@ -386,12 +422,10 @@ export class SchematicEditor {
       const rect = this.canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const before = this.screenToWorld(sx, sy);
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      this.zoom = Math.max(0.25, Math.min(3.0, this.zoom * factor));
-      this.panX = sx - before.x * this.zoom;
-      this.panY = sy - before.y * this.zoom;
-      this.render();
+      const factor = e.ctrlKey
+        ? Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.012)
+        : (e.deltaY < 0 ? 1.12 : 0.89);
+      this.setZoom(this.zoom * factor, sx, sy);
     }, { passive: false });
 
     this.canvas.addEventListener("mousedown", (e) => {
@@ -531,6 +565,7 @@ export class SchematicEditor {
         this.cb.onSelect?.(null);
         // Dragging empty canvas pans smoothly!
         this.panning = { startX: sx, startY: sy, origPanX: this.panX, origPanY: this.panY };
+        this.canvas.style.cursor = "grabbing";
       }
       this.render();
     });
@@ -593,7 +628,24 @@ export class SchematicEditor {
 
     window.addEventListener("keydown", (e) => {
       const tag = (e.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (this.canvas.offsetParent === null || document.querySelector("dialog[open]")) return;
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          this.zoomIn();
+          return;
+        } else if (e.key === "-" || e.key === "_") {
+          e.preventDefault();
+          this.zoomOut();
+          return;
+        } else if (e.key === "0") {
+          e.preventDefault();
+          this.resetZoom();
+          return;
+        }
+      }
 
       if (e.code === "Space") {
         if (this.tool === "wire" && this.wireStart) {

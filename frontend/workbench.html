@@ -82,8 +82,18 @@
           </div>
           <div class="preview-wrap" id="previewWrap" hidden>
             <img id="cvPreviewImg" alt="CV stage preview" />
-            <div class="preview-meta" id="cvMetaStrip"></div>
           </div>
+        </div>
+        <div class="preview-meta" id="cvMetaStrip" hidden></div>
+
+        <div class="cv-zoom-bar" id="cvZoomBar" hidden>
+          <div id="cvZoomToolbar" class="zoom-group zoom-group-compact" role="group" aria-label="CV inspector zoom controls">
+            <button id="btnCvZoomOut" type="button" class="zoom-btn" title="Zoom Out" aria-label="Zoom out CV preview">&minus;</button>
+            <button id="btnCvZoomReset" type="button" class="zoom-readout" title="Reset to 100%" aria-label="Reset CV preview zoom to 100%">100%</button>
+            <button id="btnCvZoomIn" type="button" class="zoom-btn" title="Zoom In" aria-label="Zoom in CV preview">+</button>
+            <button id="btnCvZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit Preview" aria-label="Fit CV preview">Fit</button>
+          </div>
+          <button id="btnCvExpand" type="button" class="btn btn-secondary btn-xs" title="Inspect CV layer full-screen up to 12&times; zoom">&#x26F6; Expand</button>
         </div>
 
         <div class="seg-tabs" id="cvLayerTabs" role="tablist" aria-label="Computer vision stage previews">
@@ -192,7 +202,12 @@
           <label class="check-inline" title="Switch schematic canvas to classic white LTspice paper">
             <input id="toggleLightCanvas" type="checkbox" /> Paper
           </label>
-          <button id="btnFitView" class="tool-btn" title="Fit Schematic to Viewport">Fit</button>
+          <div id="canvasZoomToolbar" class="zoom-group" role="group" aria-label="Schematic canvas zoom controls">
+            <button id="btnCanvasZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out canvas">&minus;</button>
+            <button id="btnCanvasZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset canvas zoom to 100%">100%</button>
+            <button id="btnCanvasZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in canvas">+</button>
+            <button id="btnFitView" type="button" class="zoom-btn zoom-fit" title="Fit Schematic to Viewport" aria-label="Fit schematic to viewport">Fit</button>
+          </div>
           <button id="btnClearCanvas" class="tool-btn" title="Clear Schematic">Clear</button>
         </div>
       </div>
@@ -336,7 +351,21 @@
         <h3>Crop Subcircuit / Module Region</h3>
         <button id="btnCloseCrop" type="button" class="icon-close" aria-label="Close">&times;</button>
       </div>
-      <p class="muted">Drag a rectangle over a single stage (e.g. Phono Amp, Muting Stage, or Power Amp) from a full-chassis vintage service manual. RetroSchem will automatically upscale &amp; extract just that circuit.</p>
+      <p class="muted">Drag a rectangle over a single stage (e.g. Phono Amp, Muting Stage, or Power Amp) from a full-chassis vintage service manual. Zoom in to frame dense subcircuits accurately.</p>
+      <div class="crop-toolbar">
+        <div class="crop-toolbar-left">
+          <button id="btnCropPanMode" type="button" class="btn btn-secondary btn-xs btn-pan-toggle" aria-pressed="false" title="Toggle pan mode (or hold Space / middle-drag to pan while drawing)">
+            Pan Mode (Space)
+          </button>
+          <span class="crop-hint muted">Left-drag crops &middot; Scroll zooms &middot; Space/Mid-drag pans</span>
+        </div>
+        <div id="cropZoomToolbar" class="zoom-group" role="group" aria-label="Crop view zoom controls">
+          <button id="btnCropZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out crop view">&minus;</button>
+          <button id="btnCropZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset crop zoom to 100%">100%</button>
+          <button id="btnCropZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in crop view">+</button>
+          <button id="btnCropZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit Image" aria-label="Fit crop image">Fit</button>
+        </div>
+      </div>
       <div class="crop-canvas-wrap">
         <canvas id="cropCanvas"></canvas>
       </div>
@@ -344,6 +373,41 @@
         <span id="cropDimsLabel" class="muted" style="margin-right:auto;font-family:var(--font-mono);font-size:11px;">Drag on image to select region</span>
         <button id="btnCancelCrop" type="button" class="btn btn-ghost">Cancel</button>
         <button id="btnApplyCrop" type="button" class="btn btn-accent" disabled>Extract Selected Region</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Full-Screen CV Layer Lightbox Dialog (up to 12x Zoom) -->
+  <dialog id="cvZoomDialog" class="modal-dialog modal-lightbox" aria-labelledby="cvZoomTitle">
+    <div class="modal-card modal-lightbox-card">
+      <div class="modal-head lightbox-head">
+        <div class="lightbox-title-group">
+          <h3 id="cvZoomTitle">CV Layer Inspector</h3>
+          <div class="seg-tabs lightbox-layer-tabs" id="cvLightboxTabs" role="tablist" aria-label="Full-screen CV layer views">
+            <button type="button" class="seg-tab" data-layer="original" role="tab">Original</button>
+            <button type="button" class="seg-tab" data-layer="preprocessed" role="tab">Binarized</button>
+            <button type="button" class="seg-tab" data-layer="vectors" role="tab">Vectors</button>
+            <button type="button" class="seg-tab" data-layer="wires" role="tab">Wires</button>
+            <button type="button" class="seg-tab active" data-layer="detections" role="tab">Symbols</button>
+          </div>
+        </div>
+        <div class="lightbox-head-actions">
+          <div id="cvLightboxZoomToolbar" class="zoom-group" role="group" aria-label="Full-screen CV zoom controls">
+            <button id="btnLightboxZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out full-screen CV view">&minus;</button>
+            <button id="btnLightboxZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset full-screen CV zoom to 100%">100%</button>
+            <button id="btnLightboxZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in full-screen CV view">+</button>
+            <button id="btnLightboxZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to Window" aria-label="Fit full-screen CV view">Fit</button>
+          </div>
+          <button id="btnCloseCvZoom" type="button" class="icon-close" aria-label="Close full-screen CV inspector">&times;</button>
+        </div>
+      </div>
+      <div id="cvLightboxWrap" class="cv-lightbox-stage">
+        <img id="cvLightboxImg" alt="Full-screen CV layer preview" />
+        <div class="lightbox-zoom-hint">Scroll / pinch to zoom (up to 12&times;) &middot; Drag to pan &middot; Double-click 2.5&times; / Fit &middot; + / &minus; / 0 keys</div>
+      </div>
+      <div class="modal-foot lightbox-foot">
+        <span id="cvLightboxMeta" class="muted" style="margin-right:auto;font-family:var(--font-mono);font-size:11px;"></span>
+        <button id="btnDoneCvZoom" type="button" class="btn btn-secondary btn-sm">Close (Esc)</button>
       </div>
     </div>
   </dialog>

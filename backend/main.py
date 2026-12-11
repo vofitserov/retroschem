@@ -61,6 +61,8 @@ class CheckoutConfirmRequest(BaseModel):
 
 
 _DEMO_TILES_DIR = Path(__file__).resolve().parent.parent / "tests" / "tile_benchmark" / "tiles_sx550_hires"
+_REAL_CIRCUITS_DIR = Path(__file__).resolve().parent.parent / "tests" / "real_circuits"
+_MAX_UPLOAD_BYTES = 35 * 1024 * 1024  # 35 MB limit for huge high-DPI full-sheet scans
 _DEMO_TILES: Dict[str, Dict[str, str]] = {
     "tile_01_mic_preamp": {
         "name": "Pioneer SX-550 Mic Preamp (2SC1312)",
@@ -77,7 +79,19 @@ _DEMO_TILES: Dict[str, Dict[str, str]] = {
         "file": "tile_09_phono_eq_rch.png",
         "subtitle": "24 elements · Op-Amp + RIAA feedback network",
     },
+    "full_sx550_hires": {
+        "name": "Full Pioneer SX-550 Receiver (9527×6806)",
+        "file": "360edf-tuner.png",
+        "path": str(_REAL_CIRCUITS_DIR / "360edf-tuner.png"),
+        "subtitle": "Full-sheet auto-tiled conversion · 200+ elements · multi-stage net stitching",
+    },
 }
+
+
+def _resolve_demo_tile_path(info: Dict[str, str]) -> Path:
+    if "path" in info and info["path"]:
+        return Path(info["path"])
+    return _DEMO_TILES_DIR / info["file"]
 
 
 @app.get("/api/health")
@@ -219,8 +233,8 @@ async def extract_from_upload(
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
-    if len(raw) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Image exceeds 20 MB limit")
+    if len(raw) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds 35 MB limit")
 
     opts = CVOptions(
         threshold_offset=threshold_offset,
@@ -249,7 +263,7 @@ async def extract_from_upload(
     mime = "image/gif" if (file.filename or "").lower().endswith(".gif") else (file.content_type or "image/png")
     underlay_b64 = (
         cv_res["previews"]["original"]
-        if cv_res["meta"].get("cropped")
+        if (cv_res["meta"].get("cropped") or cv_res["meta"].get("large_sheet_tiled"))
         else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
     )
     return {
@@ -366,7 +380,7 @@ def _run_and_store_job(
     mime = "image/gif" if filename.lower().endswith(".gif") else (content_type or "image/png")
     underlay_b64 = (
         cv_res["previews"]["original"]
-        if cv_res["meta"].get("cropped")
+        if (cv_res["meta"].get("cropped") or cv_res["meta"].get("large_sheet_tiled"))
         else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
     )
     return schematic_store.save_conversion_job(
@@ -388,7 +402,7 @@ def get_store_stats(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
     demos = [
         {"id": tid, "name": info["name"], "subtitle": info["subtitle"]}
         for tid, info in _DEMO_TILES.items()
-        if (_DEMO_TILES_DIR / info["file"]).exists()
+        if _resolve_demo_tile_path(info).exists()
     ]
     archive["demo_tiles"] = demos
     return archive
@@ -416,8 +430,8 @@ async def upload_and_convert_job(
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded image file is empty")
-    if len(raw) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Image exceeds 20 MB limit")
+    if len(raw) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds 35 MB limit")
 
     return _run_and_store_job(
         raw,
@@ -437,7 +451,7 @@ def convert_demo_tile_job(tile_id: str, store_for_training: bool = Query(True)) 
     info = _DEMO_TILES.get(tile_id)
     if not info:
         raise HTTPException(status_code=404, detail="Demo tile not found")
-    path = _DEMO_TILES_DIR / info["file"]
+    path = _resolve_demo_tile_path(info)
     if not path.exists():
         raise HTTPException(status_code=404, detail="Demo tile image not available")
     return _run_and_store_job(

@@ -8,17 +8,26 @@ Public API:
     -> Tuple[List[AnnotatedTextToken], np.ndarray]
 - annotate_elements_with_ocr(elements, tokens, *, search_radius=95.0)
     -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]
+- extract_local_ocr_for_elements(gray, binary, elements, *, exclude_rects=None, tile_windows=None, target_tile_px=960, max_workers=4)
+    -> List[AnnotatedTextToken]
+- annotate_large_sheet_elements(elements, tokens, *, search_radius=None)
+    -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import math
+import queue
 import re
+import threading
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
 from scipy.optimize import linear_sum_assignment
+from scipy.spatial import cKDTree
 
 from ..vintage_library import (
     VINTAGE_MODELS,
@@ -28,9 +37,11 @@ from ..vintage_library import (
 from .schema import AnnotatedTextToken, DetectedElement
 
 # ---------------------------------------------------------------------------
-# Lazy singleton for offline RapidOCR engine (100% local ONNX, zero cloud)
+# Lazy singleton & thread-safe worker pool for offline RapidOCR (100% local)
 # ---------------------------------------------------------------------------
 _OCR_ENGINE = None
+_OCR_POOL_LOCK = threading.Lock()
+_OCR_WORKER_POOL: List[Any] = []
 
 
 def _get_ocr_engine():
@@ -40,6 +51,65 @@ def _get_ocr_engine():
 
         _OCR_ENGINE = RapidOCR()
     return _OCR_ENGINE
+
+
+def _create_thread_limited_ocr_engine(intra_threads: int = 2):
+    """
+    Create a dedicated RapidOCR instance with bounded ONNX Runtime intra-op threads
+    so concurrent workers do not oversubscribe CPU cores or race on mutable thresholds.
+    """
+    from rapidocr_onnxruntime import RapidOCR
+
+    eng = RapidOCR()
+    try:
+        import onnxruntime as ort
+
+        for mod in (
+            getattr(eng, "text_detector", None),
+            getattr(eng, "text_recognizer", None),
+            getattr(eng, "text_cls", None),
+        ):
+            infer = getattr(mod, "infer", None)
+            sess = getattr(infer, "session", None)
+            model_path = getattr(sess, "_model_path", None)
+            if not model_path:
+                continue
+            so = ort.SessionOptions()
+            so.log_severity_level = 4
+            so.enable_cpu_mem_arena = False
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            so.intra_op_num_threads = max(1, int(intra_threads))
+            so.inter_op_num_threads = 1
+            infer.session = ort.InferenceSession(
+                model_path,
+                sess_options=so,
+                providers=["CPUExecutionProvider"],
+            )
+    except Exception:
+        pass
+    return eng
+
+
+def _get_ocr_worker_engines(n_workers: int) -> List[Any]:
+    """Return `n_workers` thread-safe RapidOCR engine instances (cached lazily)."""
+    n_req = max(1, min(int(n_workers), 3))
+    if n_req == 1:
+        return [_get_ocr_engine()]
+
+    # Respect monkeypatched/mocked _OCR_ENGINE in unit tests
+    base = _get_ocr_engine()
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+
+        if not isinstance(base, RapidOCR):
+            return [base]
+    except Exception:
+        return [base]
+
+    with _OCR_POOL_LOCK:
+        while len(_OCR_WORKER_POOL) < n_req:
+            _OCR_WORKER_POOL.append(_create_thread_limited_ocr_engine(intra_threads=2))
+        return list(_OCR_WORKER_POOL[:n_req])
 
 
 # ---------------------------------------------------------------------------
@@ -660,6 +730,30 @@ def _repair_part_number_ocr(cand: str) -> str:
         pref_2s = "2S" + up
         if pref_2s in _KNOWN_PART_HINTS or pref_2s[:-1] in _KNOWN_PART_HINTS:
             up = pref_2s
+
+    # Strip stray trailing '1'/'I' artifact before multiplicity on known parts (e.g. 'TA7136P1x2' -> 'TA7136P')
+    if len(up) >= 6 and up[-1] in ("1", "I") and up[:-1] in _KNOWN_PART_HINTS:
+        up = up[:-1]
+
+    # High-specificity JIS digit-slot OCR repair (ONLY accepted if exact hit in _KNOWN_PART_HINTS!):
+    # e.g. '2SAT33' -> '2SA733', '2SAB16' -> '2SA816', '2SC94RA' -> '2SC945A', '2SK3OAW' -> '2SK30AW'
+    if re.match(r"^2S[ABCDKJ][0-9A-Z]{2,5}$", up) and up not in _KNOWN_PART_HINTS:
+        pref_jis = up[:3]
+        body_jis = up[3:]
+        m_grade = re.match(r"^(.+?)([A-Z]{0,2})$", body_jis)
+        if m_grade:
+            # Try translating common OCR letter->digit glitches in the numeric body
+            digit_trans = str.maketrans({"T": "7", "B": "8", "O": "0", "Q": "0", "I": "1", "L": "1", "S": "5", "R": "5", "F": "5", "Z": "2"})
+            for g_len in (0, 1, 2):
+                if len(body_jis) - g_len < 2:
+                    continue
+                num_part = body_jis[: len(body_jis) - g_len].translate(digit_trans)
+                grade_part = body_jis[len(body_jis) - g_len :]
+                if num_part.isdigit():
+                    repaired_jis = pref_jis + num_part + grade_part
+                    if repaired_jis in _KNOWN_PART_HINTS:
+                        up = repaired_jis
+                        break
 
     # Toshiba WZ zener hyphen normalization (WZ140 -> WZ-140)
     if re.fullmatch(r"WZ\d{2,3}[A-Z]?", up):
@@ -1366,6 +1460,10 @@ def _is_prose_banner(raw_txt: str) -> bool:
         return False
     if len(words) == 2 and _match_part_number(words[0] + words[1]) is not None:
         return False
+    # Never reject short semiconductor/IC callout lines containing a known part number
+    # (e.g. 'Qs HA1156W-P', 'IC2 HA1156W-P', 'Q1 2SC1312') as descriptive prose!
+    if len(words) <= 4 and any(_match_part_number(w) is not None for w in words):
+        return False
     if len(words) >= 3:
         return True
     # 2-word phrase containing a clear prose stopword (e.g. 'See Text', 'To base', '50 turns', 'on-off switch')
@@ -1564,6 +1662,8 @@ def _extract_tokens_from_raw_box(
         r"\1\2 ",
         s_clean,
     )
+    # Collapse spaced/doubled hyphens inside part numbers: 'HA1156W -- p' -> 'HA1156W-p', 'WZ - 140' -> 'WZ-140'
+    s_clean = re.sub(r"([A-Za-z0-9])\s*-+\s*([A-Za-z0-9])", r"\1-\2", s_clean)
     # Handle 'R22.10K' or 'C14. 0.01' where dot replaced space between refdes and value
     s_clean = re.sub(r"^([RCL]\d{1,3})[.,]\s*(\d+(?:\.\d+)?(?:[KkMmPp]|/\d{1,3})?)$", r"\1 \2", s_clean)
     s = s_clean
@@ -1702,23 +1802,28 @@ def _extract_tokens_from_raw_box(
         ]
 
     # Spaced part number or part number with 'x2' multiplier: 'BC 338', '2SA726 x2', 'NE 5532'
+    # Do NOT swallow a leading valid RefDes like 'Q2 2SC535', 'Q3 2SC461', 'Q13 2SD313', 'IC1 HA1137' —
+    # let step 4 split and link refdes_list=[refdes]!
     s_no_mult = re.sub(r"(?i)\s*[x×]\s*\d\s*$", "", s).strip()
     joined_no_space = _strip_edge_noise(s_no_mult.replace(" ", ""))
     if " " in s_no_mult:
-        pn_joined = _match_part_number(joined_no_space)
-        if pn_joined is not None:
-            return [
-                AnnotatedTextToken(
-                    text=pn_joined[0],
-                    raw_text=s,
-                    cx=cx,
-                    cy=cy,
-                    bbox=bbox,
-                    score=score,
-                    role="part_number",
-                    comp_hint=pn_joined[1],
-                )
-            ]
+        ws = s_no_mult.split()
+        first_is_ref = bool(ws and _RE_REFDES.fullmatch(_strip_edge_noise(ws[0])))
+        if not first_is_ref:
+            pn_joined = _match_part_number(joined_no_space)
+            if pn_joined is not None:
+                return [
+                    AnnotatedTextToken(
+                        text=pn_joined[0],
+                        raw_text=s,
+                        cx=cx,
+                        cy=cy,
+                        bbox=bbox,
+                        score=score,
+                        role="part_number",
+                        comp_hint=pn_joined[1],
+                    )
+                ]
     elif s_no_mult != s:
         # e.g. '2SA726 x2'
         pn_m = _match_part_number(_strip_edge_noise(s_no_mult))
@@ -3119,9 +3224,1315 @@ def annotate_elements_with_ocr(
     return elements, tokens, net_flags
 
 
+# ---------------------------------------------------------------------------
+# Public API 3 & 4: Detect-First Component-Guided Local OCR &
+#                   Locality-Partitioned Large-Sheet Annotation (Strategy 2)
+# ---------------------------------------------------------------------------
+
+def _normalize_exclude_rects(
+    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]],
+    img_w: int,
+    img_h: int,
+) -> List[Tuple[int, int, int, int]]:
+    """
+    Normalize exclusion rectangles to clipped `(x0, y0, x1, y1)` full-image boxes.
+    Accepts `(x0, y0, x1, y1)` primarily, and defensively converts `(x, y, w, h)` when
+    `x1 <= x0` or `y1 <= y0` with positive extents.
+    """
+    out: List[Tuple[int, int, int, int]] = []
+    if not exclude_rects:
+        return out
+    for rect in exclude_rects:
+        if rect is None or len(rect) < 4:
+            continue
+        a, b, c, d = int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3])
+        if c <= a or d <= b:
+            if c > 0 and d > 0:
+                x0, y0, x1, y1 = a, b, a + c, b + d
+            else:
+                continue
+        else:
+            x0, y0, x1, y1 = a, b, c, d
+        x0 = max(0, min(img_w, x0))
+        y0 = max(0, min(img_h, y0))
+        x1 = max(0, min(img_w, x1))
+        y1 = max(0, min(img_h, y1))
+        if x1 > x0 and y1 > y0:
+            out.append((x0, y0, x1, y1))
+    return out
+
+
+def _point_in_any_rect(
+    x: float, y: float, rects: Sequence[Tuple[int, int, int, int]]
+) -> bool:
+    for rx0, ry0, rx1, ry1 in rects:
+        if rx0 <= x <= rx1 and ry0 <= y <= ry1:
+            return True
+    return False
+
+
+def _rect_excluded_fraction(
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    excl_rects: Sequence[Tuple[int, int, int, int]],
+) -> float:
+    """Upper-bound fraction of `(x0, y0, x1, y1)` covered by `excl_rects`."""
+    area = float(max(1, (x1 - x0) * (y1 - y0)))
+    inter_sum = 0.0
+    for ex0, ey0, ex1, ey1 in excl_rects:
+        iw = max(0, min(x1, ex1) - max(x0, ex0))
+        ih = max(0, min(y1, ey1) - max(y0, ey0))
+        if iw > 0 and ih > 0:
+            inter_sum += float(iw * ih)
+    return min(1.0, inter_sum / area)
+
+
+def _median_element_span(elements: Sequence[DetectedElement]) -> float:
+    """Estimate typical component symbol span in pixels (preferring passives)."""
+    passive_spans = [
+        float(max(el.bbox[2], el.bbox[3]))
+        for el in elements
+        if el.comp_type in ("res", "cap", "polcap", "diode", "zener")
+        and max(el.bbox[2], el.bbox[3]) > 0
+    ]
+    if len(passive_spans) >= 3:
+        return float(np.median(passive_spans))
+    non_gnd = [
+        float(max(el.bbox[2], el.bbox[3]))
+        for el in elements
+        if el.comp_type != "gnd" and max(el.bbox[2], el.bbox[3]) > 0
+    ]
+    if non_gnd:
+        return float(np.median(non_gnd))
+    all_spans = [float(max(el.bbox[2], el.bbox[3])) for el in elements if max(el.bbox[2], el.bbox[3]) > 0]
+    return float(np.median(all_spans)) if all_spans else 50.0
+
+
+def _extract_window_bounds(
+    tw: Any, img_w: int, img_h: int
+) -> Optional[Tuple[int, int, int, int, bool]]:
+    """Duck-type a TileWindow dataclass, dict, or 4-tuple into `(x0, y0, x1, y1, active)`."""
+    active = True
+    if hasattr(tw, "x0") and hasattr(tw, "y0") and hasattr(tw, "x1") and hasattr(tw, "y1"):
+        x0, y0, x1, y1 = int(tw.x0), int(tw.y0), int(tw.x1), int(tw.y1)
+        active = bool(getattr(tw, "active", True))
+    elif isinstance(tw, dict) and all(k in tw for k in ("x0", "y0", "x1", "y1")):
+        x0, y0, x1, y1 = int(tw["x0"]), int(tw["y0"]), int(tw["x1"]), int(tw["y1"])
+        active = bool(tw.get("active", True))
+    elif isinstance(tw, (tuple, list)) and len(tw) >= 4:
+        a, b, c, d = int(tw[0]), int(tw[1]), int(tw[2]), int(tw[3])
+        if c <= a or d <= b:
+            if c > 0 and d > 0:
+                x0, y0, x1, y1 = a, b, a + c, b + d
+            else:
+                return None
+        else:
+            x0, y0, x1, y1 = a, b, c, d
+    else:
+        return None
+    x0 = max(0, min(img_w, x0))
+    y0 = max(0, min(img_h, y0))
+    x1 = max(0, min(img_w, x1))
+    y1 = max(0, min(img_h, y1))
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return (x0, y0, x1, y1, active)
+
+
+def _subdivide_large_crop(
+    rx0: int,
+    ry0: int,
+    rx1: int,
+    ry1: int,
+    local_els: Sequence[DetectedElement],
+    *,
+    target_tile_px: int,
+    pad: int,
+    img_w: int,
+    img_h: int,
+) -> List[Tuple[int, int, int, int, List[DetectedElement]]]:
+    """
+    Tile an oversized active circuit box `(rx0, ry0, rx1, ry1)` into overlapping
+    `~target_tile_px` windows, keeping ONLY sub-windows containing >= 1 element.
+    """
+    rw = rx1 - rx0
+    rh = ry1 - ry0
+    max_single = int(round(target_tile_px * 1.38))
+    if rw <= max_single and rh <= max_single:
+        return [(rx0, ry0, rx1, ry1, list(local_els))]
+
+    tile_sz = max(320, int(target_tile_px))
+    ov = max(140, min(tile_sz // 3, int(round(tile_sz * 0.24))))
+    step = max(160, tile_sz - ov)
+
+    xs_starts: List[int] = []
+    x = rx0
+    while True:
+        x_end = min(rx1, x + tile_sz)
+        x_st = max(rx0, x_end - tile_sz) if (rx1 - rx0) >= tile_sz else rx0
+        if not xs_starts or x_st > xs_starts[-1]:
+            xs_starts.append(x_st)
+        if x_end >= rx1:
+            break
+        x += step
+
+    ys_starts: List[int] = []
+    y = ry0
+    while True:
+        y_end = min(ry1, y + tile_sz)
+        y_st = max(ry0, y_end - tile_sz) if (ry1 - ry0) >= tile_sz else ry0
+        if not ys_starts or y_st > ys_starts[-1]:
+            ys_starts.append(y_st)
+        if y_end >= ry1:
+            break
+        y += step
+
+    out: List[Tuple[int, int, int, int, List[DetectedElement]]] = []
+    for ys in ys_starts:
+        ye = min(img_h, min(ry1, ys + tile_sz))
+        for xs in xs_starts:
+            xe = min(img_w, min(rx1, xs + tile_sz))
+            sub_els = [
+                el
+                for el in local_els
+                if (xs <= el.cx <= xe and ys <= el.cy <= ye)
+                or (
+                    el.bbox[0] < xe
+                    and (el.bbox[0] + el.bbox[2]) > xs
+                    and el.bbox[1] < ye
+                    and (el.bbox[1] + el.bbox[3]) > ys
+                )
+            ]
+            if not sub_els:
+                continue
+            # Tighten sparse corner tiles around their elements + generous label pad
+            ex0 = min(el.bbox[0] for el in sub_els)
+            ey0 = min(el.bbox[1] for el in sub_els)
+            ex1 = max(el.bbox[0] + el.bbox[2] for el in sub_els)
+            ey1 = max(el.bbox[1] + el.bbox[3] for el in sub_els)
+            tx0 = max(xs, ex0 - pad)
+            ty0 = max(ys, ey0 - pad)
+            tx1 = min(xe, ex1 + pad)
+            ty1 = min(ye, ey1 + pad)
+            if (tx1 - tx0) * (ty1 - ty0) >= 0.65 * max(1, (xe - xs) * (ye - ys)):
+                tx0, ty0, tx1, ty1 = xs, ys, xe, ye
+            if tx1 > tx0 + 16 and ty1 > ty0 + 16:
+                out.append((tx0, ty0, tx1, ty1, sub_els))
+    return out
+
+
+def _plan_local_ocr_crops(
+    img_w: int,
+    img_h: int,
+    elements: Sequence[DetectedElement],
+    *,
+    excl_rects: Sequence[Tuple[int, int, int, int]],
+    tile_windows: Optional[Sequence[Any]],
+    target_tile_px: int,
+    med_span: float,
+) -> List[Tuple[int, int, int, int, List[DetectedElement]]]:
+    """
+    Build tight active circuit OCR crops around detected `elements`, skipping
+    blank regions, empty tiles, and `excl_rects`.
+    """
+    active_els = [
+        el for el in elements if not _point_in_any_rect(el.cx, el.cy, excl_rects)
+    ]
+    if not active_els:
+        return []
+
+    pad = max(120, min(260, int(round(2.8 * med_span))))
+    crops: List[Tuple[int, int, int, int, List[DetectedElement]]] = []
+
+    if tile_windows:
+        el_cx = np.array([el.cx for el in active_els], dtype=np.float64)
+        el_cy = np.array([el.cy for el in active_els], dtype=np.float64)
+        el_x0 = np.array([el.bbox[0] for el in active_els], dtype=np.float64)
+        el_y0 = np.array([el.bbox[1] for el in active_els], dtype=np.float64)
+        el_x1 = np.array([el.bbox[0] + el.bbox[2] for el in active_els], dtype=np.float64)
+        el_y1 = np.array([el.bbox[1] + el.bbox[3] for el in active_els], dtype=np.float64)
+
+        valid_wins: List[Tuple[int, int, int, int, List[DetectedElement]]] = []
+        for tw in tile_windows:
+            bounds = _extract_window_bounds(tw, img_w, img_h)
+            if bounds is None:
+                continue
+            wx0, wy0, wx1, wy1, is_active = bounds
+            if not is_active:
+                continue
+            if excl_rects and _rect_excluded_fraction(wx0, wy0, wx1, wy1, excl_rects) >= 0.72:
+                continue
+
+            in_mask = (
+                ((el_cx >= wx0) & (el_cx <= wx1) & (el_cy >= wy0) & (el_cy <= wy1))
+                | ((el_x0 < wx1) & (el_x1 > wx0) & (el_y0 < wy1) & (el_y1 > wy0))
+            )
+            idxs = np.nonzero(in_mask)[0]
+            if idxs.size == 0:
+                continue
+            valid_wins.append((wx0, wy0, wx1, wy1, [active_els[int(i)] for i in idxs]))
+
+        if not valid_wins:
+            return []
+
+        # On massive multi-tile sheets (> 14 active vision tiles with 28% vision overlap),
+        # re-pack the union of ONLY active element-bearing regions at a wider OCR tile stride
+        # (~1220px with ~150px seam overlap) so we avoid OCRing the same overlap band 2-4x
+        # AND avoid slicing wide part numbers like 'HA1156W-P' / '2SA816' across seams!
+        if len(valid_wins) > 14:
+            # Restrict strictly to elements covered by active non-excluded tile_windows
+            covered_ids: Set[str] = set()
+            covered_els: List[DetectedElement] = []
+            for _, _, _, _, wels in valid_wins:
+                for el in wels:
+                    if el.id not in covered_ids:
+                        covered_ids.add(el.id)
+                        covered_els.append(el)
+
+            ocr_tile_sz = max(int(target_tile_px), 1220)
+            ocr_ov = max(145, min(220, int(round(ocr_tile_sz * 0.13))))
+            ocr_step = max(320, ocr_tile_sz - ocr_ov)
+
+            ux0 = max(0, min(w[0] for w in valid_wins))
+            uy0 = max(0, min(w[1] for w in valid_wins))
+            ux1 = min(img_w, max(w[2] for w in valid_wins))
+            uy1 = min(img_h, max(w[3] for w in valid_wins))
+
+            xs_starts: List[int] = []
+            x = ux0
+            while True:
+                x_end = min(ux1, x + ocr_tile_sz)
+                x_st = max(ux0, x_end - ocr_tile_sz) if (ux1 - ux0) >= ocr_tile_sz else ux0
+                if not xs_starts or x_st > xs_starts[-1]:
+                    xs_starts.append(x_st)
+                if x_end >= ux1:
+                    break
+                x += ocr_step
+
+            ys_starts: List[int] = []
+            y = uy0
+            while True:
+                y_end = min(uy1, y + ocr_tile_sz)
+                y_st = max(uy0, y_end - ocr_tile_sz) if (uy1 - uy0) >= ocr_tile_sz else uy0
+                if not ys_starts or y_st > ys_starts[-1]:
+                    ys_starts.append(y_st)
+                if y_end >= uy1:
+                    break
+                y += ocr_step
+
+            c_cx = np.array([el.cx for el in covered_els], dtype=np.float64)
+            c_cy = np.array([el.cy for el in covered_els], dtype=np.float64)
+            c_x0 = np.array([el.bbox[0] for el in covered_els], dtype=np.float64)
+            c_y0 = np.array([el.bbox[1] for el in covered_els], dtype=np.float64)
+            c_x1 = np.array([el.bbox[0] + el.bbox[2] for el in covered_els], dtype=np.float64)
+            c_y1 = np.array([el.bbox[1] + el.bbox[3] for el in covered_els], dtype=np.float64)
+
+            for ys in ys_starts:
+                ye = min(img_h, min(uy1, ys + ocr_tile_sz))
+                for xs in xs_starts:
+                    xe = min(img_w, min(ux1, xs + ocr_tile_sz))
+                    if excl_rects and _rect_excluded_fraction(xs, ys, xe, ye, excl_rects) >= 0.72:
+                        continue
+                    in_m = (
+                        ((c_cx >= xs) & (c_cx <= xe) & (c_cy >= ys) & (c_cy <= ye))
+                        | ((c_x0 < xe) & (c_x1 > xs) & (c_y0 < ye) & (c_y1 > ys))
+                    )
+                    idxs = np.nonzero(in_m)[0]
+                    if idxs.size == 0:
+                        continue
+                    sub_els = [covered_els[int(i)] for i in idxs]
+                    ex0 = min(el.bbox[0] for el in sub_els)
+                    ey0 = min(el.bbox[1] for el in sub_els)
+                    ex1 = max(el.bbox[0] + el.bbox[2] for el in sub_els)
+                    ey1 = max(el.bbox[1] + el.bbox[3] for el in sub_els)
+                    tx0 = max(xs, ex0 - pad)
+                    ty0 = max(ys, ey0 - pad)
+                    tx1 = min(xe, ex1 + pad)
+                    ty1 = min(ye, ey1 + pad)
+                    if (tx1 - tx0) * (ty1 - ty0) >= 0.62 * max(1, (xe - xs) * (ye - ys)):
+                        tx0, ty0, tx1, ty1 = xs, ys, xe, ye
+                    if tx1 > tx0 + 16 and ty1 > ty0 + 16:
+                        crops.append((tx0, ty0, tx1, ty1, sub_els))
+            return crops
+
+        # Small/moderate tile list: use each active window directly (tightened around its elements)
+        for wx0, wy0, wx1, wy1, win_els in valid_wins:
+            ex0 = min(el.bbox[0] for el in win_els)
+            ey0 = min(el.bbox[1] for el in win_els)
+            ex1 = max(el.bbox[0] + el.bbox[2] for el in win_els)
+            ey1 = max(el.bbox[1] + el.bbox[3] for el in win_els)
+
+            border_slack = min(72, pad // 2)
+            cx0 = max(max(0, wx0 - border_slack), ex0 - pad)
+            cy0 = max(max(0, wy0 - border_slack), ey0 - pad)
+            cx1 = min(min(img_w, wx1 + border_slack), ex1 + pad)
+            cy1 = min(min(img_h, wy1 + border_slack), ey1 + pad)
+            if (cx1 - cx0) * (cy1 - cy0) >= 0.65 * max(1, (wx1 - wx0) * (wy1 - wy0)):
+                cx0, cy0, cx1, cy1 = wx0, wy0, wx1, wy1
+
+            if (cx1 - cx0) > int(target_tile_px * 1.42) or (cy1 - cy0) > int(target_tile_px * 1.42):
+                crops.extend(
+                    _subdivide_large_crop(
+                        cx0,
+                        cy0,
+                        cx1,
+                        cy1,
+                        win_els,
+                        target_tile_px=target_tile_px,
+                        pad=pad,
+                        img_w=img_w,
+                        img_h=img_h,
+                    )
+                )
+            elif cx1 > cx0 + 16 and cy1 > cy0 + 16:
+                crops.append((cx0, cy0, cx1, cy1, win_els))
+        return crops
+
+    # Adaptive element-guided spatial clustering when tile_windows is not supplied
+    n_el = len(active_els)
+    pts = np.array([[el.cx, el.cy] for el in active_els], dtype=np.float64)
+    parent = list(range(n_el))
+
+    def _find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    cluster_dist = max(240.0, min(520.0, 5.2 * med_span))
+    if n_el > 1:
+        tree = cKDTree(pts)
+        for i, j in tree.query_pairs(r=cluster_dist):
+            _union(int(i), int(j))
+
+    groups: Dict[int, List[DetectedElement]] = defaultdict(list)
+    for i, el in enumerate(active_els):
+        groups[_find(i)].append(el)
+
+    for grp in groups.values():
+        gx0 = max(0, min(el.bbox[0] for el in grp) - pad)
+        gy0 = max(0, min(el.bbox[1] for el in grp) - pad)
+        gx1 = min(img_w, max(el.bbox[0] + el.bbox[2] for el in grp) + pad)
+        gy1 = min(img_h, max(el.bbox[1] + el.bbox[3] for el in grp) + pad)
+        if gx1 <= gx0 + 16 or gy1 <= gy0 + 16:
+            continue
+        crops.extend(
+            _subdivide_large_crop(
+                gx0,
+                gy0,
+                gx1,
+                gy1,
+                grp,
+                target_tile_px=target_tile_px,
+                pad=pad,
+                img_w=img_w,
+                img_h=img_h,
+            )
+        )
+
+    return crops
+
+
+def _prepare_local_ocr_crop(
+    crop_bgr: np.ndarray,
+    crop_bin: Optional[np.ndarray],
+    crop_x0: int,
+    crop_y0: int,
+    local_els: Sequence[DetectedElement],
+    excl_rects: Sequence[Tuple[int, int, int, int]],
+    *,
+    med_span: float,
+) -> Tuple[np.ndarray, bool]:
+    """
+    Prepare a clean OCR-only BGR image for an active circuit crop:
+      1. Whiten any slice intersecting `excl_rects`.
+      2. Whiten 2D clustered halftone stipple dots (protecting isolated decimal points!).
+      3. CC-safe shrunken component-core masking: whiten ONLY continuous/solid graphic
+         symbol cores inside high-confidence non-container symbols so coil loops ('0000')
+         and zigzag clutter disappear while adjacent labels, internal IEC values, DIP IC
+         labels (`HA1137`, `HA1156W`), and medium-conf text-ghosts (`2SA733`) stay 100% intact!
+    Returns `(clean_bgr, has_vertical_symbol_hint)`.
+    """
+    h, w = crop_bgr.shape[:2]
+    clean = crop_bgr.copy()
+
+    # 1. Mask out any excluded-rect intersection inside this crop
+    for ex0, ey0, ex1, ey1 in excl_rects:
+        lx0 = max(0, ex0 - crop_x0)
+        ly0 = max(0, ey0 - crop_y0)
+        lx1 = min(w, ex1 - crop_x0)
+        ly1 = min(h, ey1 - crop_y0)
+        if lx1 > lx0 and ly1 > ly0:
+            clean[ly0:ly1, lx0:lx1] = 255
+
+    # Local foreground mask for stipple + CC-safe symbol-core masking
+    if crop_bin is not None and crop_bin.shape[:2] == (h, w):
+        ink = (crop_bin > 0).astype(np.uint8) * 255
+    else:
+        gray_c = cv2.cvtColor(clean, cv2.COLOR_BGR2GRAY)
+        ink = (gray_c < 178).astype(np.uint8) * 255
+
+    # Single connected-components pass reused for both stipple cleaning and symbol masking
+    n_cc, cc_lbl, cc_stats, cc_cent = cv2.connectedComponentsWithStats(ink, connectivity=8)
+
+    # 2. Optional 2D-clustered halftone stipple cleaning (skip on low-DPI tiny fonts where glyphs are <=14px)
+    if med_span >= 34.0 and n_cc >= 55:
+        areas = cc_stats[1:, cv2.CC_STAT_AREA]
+        cws = cc_stats[1:, cv2.CC_STAT_WIDTH]
+        chs = cc_stats[1:, cv2.CC_STAT_HEIGHT]
+        is_dot = (areas >= 1) & (areas <= 16) & (cws <= 5) & (chs <= 5) & ~(
+            (np.maximum(cws, chs) >= 4) & (np.minimum(cws, chs) == 1)
+        )
+        dot_indices = np.nonzero(is_dot)[0] + 1
+        if dot_indices.size >= 45:
+            # Verify 2D periodic neighborhood via O(HW) box filter so decimal points in '0.01' / '3.3K' stay safe!
+            dot_pts = np.zeros((h, w), dtype=np.float32)
+            xs_d = np.clip(np.round(cc_cent[dot_indices, 0]).astype(np.int32), 0, w - 1)
+            ys_d = np.clip(np.round(cc_cent[dot_indices, 1]).astype(np.int32), 0, h - 1)
+            dot_pts[ys_d, xs_d] = 1.0
+            density = cv2.boxFilter(dot_pts, cv2.CV_32F, (35, 35), normalize=False)
+            clustered = dot_indices[density[ys_d, xs_d] >= 5.0]
+            if clustered.size >= 30:
+                lut = np.zeros(n_cc, dtype=np.uint8)
+                lut[clustered] = 255
+                stipple_mask = lut[cc_lbl]
+                k3 = np.ones((3, 3), np.uint8)
+                stipple_dil = cv2.dilate(stipple_mask, k3, iterations=1)
+                # Guard real text/symbol strokes AND their 1px anti-aliased halos so '7'/'8' never erode!
+                real_ink = cv2.bitwise_and(ink, cv2.bitwise_not(stipple_mask))
+                stroke_guard = cv2.dilate(real_ink, k3, iterations=1)
+                clean[stipple_mask > 0] = 255
+                clean[(stipple_dil > 0) & (stroke_guard == 0)] = 255
+
+    # 3. CC-safe shrunken component-core masking
+    mask = np.zeros((h, w), dtype=np.uint8)
+    has_vertical_symbol_hint = False
+    _MASKABLE_TYPES = {
+        "ind",
+        "res",
+        "diode",
+        "zener",
+        "npn",
+        "pnp",
+        "njf",
+        "pjf",
+        "nmos",
+        "pmos",
+        "gnd",
+    }
+    for el in local_els:
+        ct = el.comp_type
+        ex, ey, bw, bh = el.bbox
+        if bh > 1.15 * bw or (
+            ct in ("res", "cap", "polcap", "ind", "diode", "zener", "transformer")
+            and bh >= 0.90 * bw
+        ):
+            has_vertical_symbol_hint = True
+
+        # Never mask ICs, op-amps, sources, transformers, antennas, caps, or medium-conf detections
+        # (prevents erasing internal IC names like HA1137/HA1156W or YOLO text-ghosts over 2SA733!)
+        if ct not in _MASKABLE_TYPES or float(el.confidence) < 0.75:
+            continue
+        if bw < 22 or bh < 22 or (max(bw, bh) > 160 and ct != "ind"):
+            continue
+
+        lx = ex - crop_x0
+        ly = ey - crop_y0
+        if lx + bw <= 0 or ly + bh <= 0 or lx >= w or ly >= h:
+            continue
+
+        # Protect European IEC hollow rectangular resistors that carry internal value text
+        if ct == "res":
+            if el.vector_evidence.get("iec_rect"):
+                continue
+            if min(bw, bh) >= 26:
+                ry0 = max(0, ly + 6)
+                ry1 = min(h, ly + bh - 6)
+                rx0 = max(0, lx + 6)
+                rx1 = min(w, lx + bw - 6)
+                if ry1 > ry0 and rx1 > rx0:
+                    if float(np.mean(ink[ry0:ry1, rx0:rx1] > 0)) < 0.10:
+                        continue
+
+        ix = max(6, int(round(bw * 0.28)))
+        iy = max(6, int(round(bh * 0.28)))
+        x0 = max(0, lx + ix)
+        y0 = max(0, ly + iy)
+        x1 = min(w, lx + bw - ix)
+        y1 = min(h, ly + bh - iy)
+        if x1 <= x0 + 2 or y1 <= y0 + 2:
+            continue
+
+        sub_lbl = cc_lbl[y0:y1, x0:x1]
+        uniq = np.unique(sub_lbl)
+        if uniq.size <= 1:
+            continue
+        major = max(bw, bh)
+        min_span = max(42, int(round(0.65 * major)))
+        sub_mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        for cid_np in uniq:
+            cid = int(cid_np)
+            if cid == 0:
+                continue
+            cw_c = int(cc_stats[cid, cv2.CC_STAT_WIDTH])
+            ch_c = int(cc_stats[cid, cv2.CC_STAT_HEIGHT])
+            area_c = int(cc_stats[cid, cv2.CC_STAT_AREA])
+            # Only mask continuous wire-attached symbol bodies / solid thick cores, NEVER isolated text glyphs
+            if max(cw_c, ch_c) >= min_span or area_c >= 320:
+                sub_mask[sub_lbl == cid] = 255
+        if np.any(sub_mask):
+            # Light 1px halo dilation clipped strictly inside the shrunken interior core
+            sub_dil = cv2.dilate(sub_mask, np.ones((3, 3), np.uint8), iterations=1)
+            mask[y0:y1, x0:x1] = np.maximum(mask[y0:y1, x0:x1], sub_dil)
+
+    if np.any(mask):
+        clean[mask > 0] = 255
+    return clean, has_vertical_symbol_hint
+
+
+def _has_vertical_text_candidates(
+    crop_bgr: np.ndarray,
+    raw_0deg: Sequence[Tuple[List[List[float]], str, float]],
+    has_vertical_symbol_hint: bool,
+) -> bool:
+    """
+    Decide cheaply whether a crop needs a selective 90° CW vertical OCR pass:
+      - True if any local symbol is vertically oriented, OR
+      - True if the 0° pass spotted any tall non-gibberish vertical text box, OR
+      - True if small text-sized CCs form vertical stacks outside already-read horizontal boxes.
+    """
+    if has_vertical_symbol_hint:
+        return True
+    for box, txt, sc in raw_0deg:
+        if sc < 0.30 or _is_coil_loop_gibberish(txt):
+            continue
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        bw = max(xs) - min(xs)
+        bh = max(ys) - min(ys)
+        if bh > 1.15 * max(1.0, bw):
+            return True
+
+    # Cheap fallback check: stacked text-sized CCs outside 0° horizontal boxes
+    h, w = crop_bgr.shape[:2]
+    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+    ink = (gray < 178).astype(np.uint8) * 255
+    for box, _, sc in raw_0deg:
+        if sc < 0.35:
+            continue
+        xs = [int(pt[0]) for pt in box]
+        ys = [int(pt[1]) for pt in box]
+        bx0, bx1 = max(0, min(xs) - 2), min(w, max(xs) + 2)
+        by0, by1 = max(0, min(ys) - 2), min(h, max(ys) + 2)
+        if (bx1 - bx0) > 1.15 * max(1, by1 - by0):
+            ink[by0:by1, bx0:bx1] = 0
+
+    n_cc, _, stats, cents = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    if n_cc <= 3:
+        return False
+    glyph_pts: List[Tuple[float, float]] = []
+    for cid in range(1, n_cc):
+        cw = int(stats[cid, cv2.CC_STAT_WIDTH])
+        ch = int(stats[cid, cv2.CC_STAT_HEIGHT])
+        area = int(stats[cid, cv2.CC_STAT_AREA])
+        if 4 <= cw <= 42 and 4 <= ch <= 42 and 12 <= area <= 650:
+            glyph_pts.append((float(cents[cid, 0]), float(cents[cid, 1])))
+    if len(glyph_pts) < 3:
+        return False
+    # Look for >=3 vertically aligned glyphs (narrow dx, consecutive dy)
+    glyph_pts.sort(key=lambda p: (int(p[0] // 14), p[1]))
+    for i in range(len(glyph_pts) - 2):
+        x0, y0 = glyph_pts[i]
+        run = 1
+        prev_y = y0
+        for j in range(i + 1, min(len(glyph_pts), i + 10)):
+            xj, yj = glyph_pts[j]
+            if abs(xj - x0) <= 16.0 and 5.0 <= (yj - prev_y) <= 38.0:
+                run += 1
+                prev_y = yj
+                if run >= 3:
+                    return True
+    return False
+
+
+def _run_selective_90cw_ocr(
+    eng: Any,
+    crop_bgr: np.ndarray,
+    raw_0deg: Sequence[Tuple[List[List[float]], str, float]],
+) -> List[Tuple[List[List[float]], str, float]]:
+    """
+    Run a fast 90° CW vertical OCR pass on `crop_bgr`:
+      1. Whiten already-recognized horizontal 0° boxes so RapidOCR does not re-read them.
+      2. Run text detection once on the rotated crop and filter `dt_boxes` BEFORE
+         angle-cls/recognition to ONLY boxes reading horizontally in 90° CW space
+         (genuinely vertical labels in original coordinates).
+      3. Map surviving boxes cleanly back to original unrotated crop coordinates.
+    """
+    sh, sw = crop_bgr.shape[:2]
+    src90 = crop_bgr.copy()
+    for box, _, sc in raw_0deg:
+        if sc < 0.45:
+            continue
+        xs = [int(pt[0]) for pt in box]
+        ys = [int(pt[1]) for pt in box]
+        bx0, bx1 = max(0, min(xs)), min(sw, max(xs))
+        by0, by1 = max(0, min(ys)), min(sh, max(ys))
+        if (bx1 - bx0) > 1.25 * max(1, by1 - by0):
+            src90[by0:by1, bx0:bx1] = 255
+
+    rgb90 = cv2.rotate(src90, cv2.ROTATE_90_CLOCKWISE)
+    out: List[Tuple[List[List[float]], str, float]] = []
+
+    # Fast path: detect -> filter to genuinely vertical labels -> recognize only those!
+    if (
+        hasattr(eng, "text_detector")
+        and hasattr(eng, "text_recognizer")
+        and hasattr(eng, "sorted_boxes")
+        and hasattr(eng, "get_crop_img_list")
+        and getattr(eng, "use_text_det", True)
+        and min(rgb90.shape[:2]) > getattr(eng, "min_height", 30)
+    ):
+        try:
+            eng.text_detector.postprocess_op.box_thresh = 0.36
+            eng.text_detector.postprocess_op.unclip_ratio = 1.6
+            dt_boxes, _ = eng.text_detector(rgb90)
+            if dt_boxes is None or len(dt_boxes) == 0:
+                return out
+            dt_boxes = eng.sorted_boxes(dt_boxes)
+            kept_boxes = []
+            for b in dt_boxes:
+                rxs = b[:, 0]
+                rys = b[:, 1]
+                rw_r = float(rxs.max() - rxs.min())
+                rh_r = float(rys.max() - rys.min())
+                if rw_r >= 0.85 * max(1.0, rh_r):
+                    kept_boxes.append(b)
+            if not kept_boxes:
+                return out
+            crop_list = eng.get_crop_img_list(rgb90, kept_boxes)
+            if getattr(eng, "use_angle_cls", False) and hasattr(eng, "text_cls"):
+                crop_list, _, _ = eng.text_cls(crop_list)
+            rec_res, _ = eng.text_recognizer(crop_list)
+            for b, rec in zip(kept_boxes, rec_res):
+                txt, sc = str(rec[0]), float(rec[1])
+                if sc < 0.35:
+                    continue
+                orig_pts = [[float(pt[1]), float(sh - 1) - float(pt[0])] for pt in b.tolist()]
+                out.append((orig_pts, txt, sc))
+            return out
+        except Exception:
+            pass
+
+    # Fallback path (e.g., mocked OCR engine in unit tests)
+    res90, _ = eng(rgb90, box_thresh=0.36, text_score=0.35)
+    if res90:
+        for box, txt, sc in res90:
+            sc_f = float(sc)
+            if sc_f < 0.35:
+                continue
+            rxs = [float(pt[0]) for pt in box]
+            rys = [float(pt[1]) for pt in box]
+            rw_r = max(rxs) - min(rxs)
+            rh_r = max(rys) - min(rys)
+            if rw_r < 0.85 * max(1.0, rh_r):
+                continue
+            orig_pts = [[float(pt[1]), float(sh - 1) - float(pt[0])] for pt in box]
+            out.append((orig_pts, str(txt), sc_f))
+    return out
+
+
+def _dedup_local_tokens(
+    tokens: Sequence[AnnotatedTextToken],
+) -> List[AnnotatedTextToken]:
+    """
+    O(M) spatial-hashed seam deduplication for `AnnotatedTextToken`s across overlapping
+    circuit tiles:
+      - Merges same-role duplicates when `IoU >= 0.45`, OR `center_dist <= 16px` with
+        same normalized text, OR clipped seam substrings (`contain >= 0.78`), keeping
+        highest score (and preferring unclipped full strings over edge-clipped fragments).
+      - Suppresses `'other'` tokens overlapping a valid domain token (`IoU >= 0.45`).
+      - NEVER merges two distinct domain roles (preserves glued `R60` + `3.6k` pairs and
+        shared `multi_refdes` + `part_number` pairs!).
+    """
+    if len(tokens) <= 1:
+        return list(tokens)
+
+    role_rank = {
+        "part_number": 5,
+        "multi_refdes": 5,
+        "refdes": 4,
+        "value": 3,
+        "net": 3,
+        "other": 0,
+    }
+
+    def _norm_txt(t: AnnotatedTextToken) -> str:
+        return re.sub(r"\s+", "", t.text.strip().upper())
+
+    def _sort_key(t: AnnotatedTextToken) -> Tuple[int, float, int]:
+        # Domain roles first; within same role sort strictly by score (with tiny tie-break on text length)
+        is_domain = 1 if role_rank.get(t.role, 0) > 0 else 0
+        hint_bonus = 0.04 if (t.role == "value" and t.comp_hint is not None) else 0.0
+        return (is_domain, round(float(t.score) + hint_bonus, 6), len(_norm_txt(t)))
+
+    ordered = sorted(tokens, key=_sort_key, reverse=True)
+    cell = 64.0
+    grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    kept: List[AnnotatedTextToken] = []
+    kept_norms: List[str] = []
+
+    for tok in ordered:
+        x0, y0, bw, bh = tok.bbox
+        x1, y1 = x0 + bw, y0 + bh
+        area = float(max(1, bw * bh))
+        tnorm = _norm_txt(tok)
+
+        gx0, gy0 = int(math.floor((x0 - 20.0) / cell)), int(math.floor((y0 - 20.0) / cell))
+        gx1, gy1 = int(math.floor((x1 + 20.0) / cell)), int(math.floor((y1 + 20.0) / cell))
+
+        cand_idxs: Set[int] = set()
+        for gy in range(gy0, gy1 + 1):
+            for gx in range(gx0, gx1 + 1):
+                for idx in grid.get((gx, gy), ()):
+                    cand_idxs.add(idx)
+
+        suppressed = False
+        replace_idx: Optional[int] = None
+
+        for idx in cand_idxs:
+            kt = kept[idx]
+            kx0, ky0, kbw, kbh = kt.bbox
+            kx1, ky1 = kx0 + kbw, ky0 + kbh
+            karea = float(max(1, kbw * kbh))
+            knorm = kept_norms[idx]
+
+            iw = max(0, min(x1, kx1) - max(x0, kx0))
+            ih = max(0, min(y1, ky1) - max(y0, ky0))
+            inter = float(iw * ih)
+            iou = inter / max(1.0, area + karea - inter)
+            contain_min = inter / max(1.0, min(area, karea))
+            cdist = math.hypot(tok.cx - kt.cx, tok.cy - kt.cy)
+
+            if tok.role == kt.role:
+                same_txt = (tnorm == knorm and tnorm != "")
+                is_sub = (
+                    tnorm != knorm
+                    and len(tnorm) >= 2
+                    and len(knorm) >= 2
+                    and (tnorm in knorm or knorm in tnorm)
+                )
+                if (
+                    iou >= 0.45
+                    or (same_txt and cdist <= 16.0)
+                    or (same_txt and iou >= 0.25)
+                    or (is_sub and contain_min >= 0.78)
+                ):
+                    # If the incoming token is strictly longer (unclipped seam read) and within 0.22 score, prefer it!
+                    if is_sub and len(tnorm) > len(knorm) and (tok.score + 0.22 >= kt.score):
+                        replace_idx = idx
+                        break
+                    suppressed = True
+                    break
+            elif tok.role == "other" and kt.role != "other":
+                if iou >= 0.45 or contain_min >= 0.78:
+                    suppressed = True
+                    break
+            # Distinct non-'other' domain roles are NEVER merged!
+
+        if suppressed:
+            continue
+
+        if replace_idx is not None:
+            kept[replace_idx] = tok
+            kept_norms[replace_idx] = tnorm
+            for gy in range(int(math.floor(y0 / cell)), int(math.floor(y1 / cell)) + 1):
+                for gx in range(int(math.floor(x0 / cell)), int(math.floor(x1 / cell)) + 1):
+                    grid[(gx, gy)].append(replace_idx)
+        else:
+            new_idx = len(kept)
+            kept.append(tok)
+            kept_norms.append(tnorm)
+            for gy in range(int(math.floor(y0 / cell)), int(math.floor(y1 / cell)) + 1):
+                for gx in range(int(math.floor(x0 / cell)), int(math.floor(x1 / cell)) + 1):
+                    grid[(gx, gy)].append(new_idx)
+
+    return kept
+
+
+def extract_local_ocr_for_elements(
+    gray: np.ndarray,
+    binary: Optional[np.ndarray],
+    elements: Sequence[DetectedElement],
+    *,
+    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
+    tile_windows: Optional[Sequence[Any]] = None,
+    target_tile_px: int = 960,
+    max_workers: int = 4,
+) -> List[AnnotatedTextToken]:
+    """
+    Strategy 2: Detect-First, Component-Guided Local OCR for large full-page schematics.
+
+    Instead of running RapidOCR blindly across a giant 9527x6806 sheet (or wasting time
+    on blank margins, switch tables, and title blocks):
+      1. Groups detected `elements` into tight active circuit crops (using `tile_windows`
+         when supplied — ONLY active tiles with >= 1 element outside `exclude_rects` — or
+         adaptive spatial clustering around elements).
+      2. Masks excluded regions, clustered 2D halftone stipple dots, and CC-safe shrunken
+         solid symbol cores so coil loops ('0000') are suppressed without clipping nearby
+         labels or internal IC/IEC markings.
+      3. Keeps text in RapidOCR's ~26-38px sweet spot (native 1.0x on 600 DPI sheets;
+         auto-upscales tiny low-DPI fonts and auto-downscales giant 1200+ DPI scans).
+      4. Runs horizontal (0°) RapidOCR plus selective fast 90° CW vertical OCR ONLY on
+         crops with vertical label candidates.
+      5. Maps coordinates back to full-sheet space, classifies electronics roles,
+         deduplicates seam overlaps in O(M), and links local stacked shared legends.
+    """
+    if gray is None or gray.size == 0 or not elements:
+        return []
+
+    h, w = gray.shape[:2]
+    is_color = gray.ndim == 3
+    excl_rects = _normalize_exclude_rects(exclude_rects, w, h)
+    med_span = _median_element_span(elements)
+
+    crops = _plan_local_ocr_crops(
+        w,
+        h,
+        elements,
+        excl_rects=excl_rects,
+        tile_windows=tile_windows,
+        target_tile_px=max(320, int(target_tile_px)),
+        med_span=med_span,
+    )
+    if not crops:
+        return []
+
+    # Font sweet-spot scaling derived cleanly from median detected component span:
+    # 600 DPI schematics (med_span ~ 42-110px) already sit at ~24-36px font -> scale=1.0!
+    if med_span < 32.0:
+        base_scale = min(2.0, 48.0 / max(12.0, med_span))
+    elif med_span > 140.0:
+        base_scale = max(0.45, 72.0 / med_span)
+    else:
+        base_scale = 1.0
+
+    n_workers = max(1, min(int(max_workers), len(crops), 3))
+    engines = _get_ocr_worker_engines(n_workers)
+    eng_queue: "queue.Queue[Any]" = queue.Queue()
+    for eng in engines:
+        eng_queue.put(eng)
+
+    def _process_crop(
+        crop_spec: Tuple[int, int, int, int, List[DetectedElement]]
+    ) -> List[AnnotatedTextToken]:
+        cx0, cy0, cx1, cy1, local_els = crop_spec
+        cw_orig, ch_orig = cx1 - cx0, cy1 - cy0
+        if cw_orig <= 4 or ch_orig <= 4:
+            return []
+
+        if is_color:
+            crop_bgr = gray[cy0:cy1, cx0:cx1]
+        else:
+            crop_bgr = cv2.cvtColor(gray[cy0:cy1, cx0:cx1], cv2.COLOR_GRAY2BGR)
+
+        crop_bin = (
+            binary[cy0:cy1, cx0:cx1]
+            if (binary is not None and binary.shape[:2] == (h, w))
+            else None
+        )
+
+        clean_bgr, has_vert_hint = _prepare_local_ocr_crop(
+            crop_bgr,
+            crop_bin,
+            cx0,
+            cy0,
+            local_els,
+            excl_rects,
+            med_span=med_span,
+        )
+
+        # Compute effective scale for this crop (avoid blowing past max safe tile dimension)
+        scale = base_scale
+        max_dim_limit = int(round(max(target_tile_px, 960) * 1.45))
+        if max(cw_orig, ch_orig) * scale > max_dim_limit:
+            scale = max_dim_limit / float(max(cw_orig, ch_orig))
+        if abs(scale - 1.0) > 0.05:
+            interp = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
+            work_bgr = cv2.resize(
+                clean_bgr,
+                (max(1, int(round(cw_orig * scale))), max(1, int(round(ch_orig * scale)))),
+                interpolation=interp,
+            )
+        else:
+            scale = 1.0
+            work_bgr = clean_bgr
+
+        # Pad tiny crops to >=64px so RapidOCR's min_height=30 detector engages cleanly
+        wh, ww = work_bgr.shape[:2]
+        if wh < 64 or ww < 64:
+            pad_b = max(0, 64 - wh)
+            pad_r = max(0, 64 - ww)
+            work_bgr = cv2.copyMakeBorder(
+                work_bgr, 0, pad_b, 0, pad_r, cv2.BORDER_CONSTANT, value=(255, 255, 255)
+            )
+
+        raw_scaled_0: List[Tuple[List[List[float]], str, float]] = []
+        raw_scaled_all: List[Tuple[List[List[float]], str, float]] = []
+
+        eng = eng_queue.get()
+        try:
+            res0, _ = eng(work_bgr, box_thresh=0.36, text_score=0.35)
+            if res0:
+                for box, txt, sc in res0:
+                    pts = [[float(pt[0]), float(pt[1])] for pt in box]
+                    item = (pts, str(txt), float(sc))
+                    raw_scaled_0.append(item)
+                    raw_scaled_all.append(item)
+
+            if max(work_bgr.shape[:2]) >= 160 and _has_vertical_text_candidates(
+                work_bgr, raw_scaled_0, has_vert_hint
+            ):
+                raw_90 = _run_selective_90cw_ocr(eng, work_bgr, raw_scaled_0)
+                raw_scaled_all.extend(raw_90)
+        except Exception:
+            return []
+        finally:
+            eng_queue.put(eng)
+
+        if not raw_scaled_all:
+            return []
+
+        # Map raw boxes back into full-sheet image coordinates and dedup within crop
+        inv_s = 1.0 / scale
+        raw_global: List[Tuple[List[List[float]], str, float]] = []
+        for box, txt, sc in raw_scaled_all:
+            gpts = [[pt[0] * inv_s + cx0, pt[1] * inv_s + cy0] for pt in box]
+            raw_global.append((gpts, txt, sc))
+
+        deduped = _dedup_raw_ocr_boxes(raw_global)
+        crop_tokens: List[AnnotatedTextToken] = []
+
+        for box, raw_txt, score in deduped:
+            if score < 0.35 or not raw_txt.strip():
+                continue
+            if not _has_ascii_alnum(raw_txt) or _is_coil_loop_gibberish(raw_txt):
+                continue
+
+            xs = [int(round(pt[0])) for pt in box]
+            ys = [int(round(pt[1])) for pt in box]
+            bx0, bx1 = max(0, min(xs)), min(w, max(xs))
+            by0, by1 = max(0, min(ys)), min(h, max(ys))
+            bw_b, bh_b = bx1 - bx0, by1 - by0
+            if bw_b <= 1 or bh_b <= 1:
+                continue
+
+            # Exclude tokens whose center lies inside any exclude_rect
+            if excl_rects and _point_in_any_rect(
+                bx0 + 0.5 * bw_b, by0 + 0.5 * bh_b, excl_rects
+            ):
+                continue
+
+            is_vert_lbl = bh_b > bw_b * 1.35 and bw_b <= max(85, int(cw_orig * 0.16))
+            # Skip giant non-legend prose banners relative to crop scale
+            if (
+                (bw_b > max(460, int(cw_orig * 0.58)) or (bh_b > max(180, int(ch_orig * 0.28)) and not is_vert_lbl))
+                and parse_shared_legend(raw_txt) is None
+            ):
+                continue
+
+            stripped_alnum = re.sub(r"[^A-Za-z0-9]", "", raw_txt)
+            if len(stripped_alnum) <= 1 and score < 0.72:
+                continue
+
+            new_toks = _extract_tokens_from_raw_box(raw_txt, bx0, by0, bx1, by1, score)
+            for t in new_toks:
+                if t.role == "value" and t.comp_hint is None and t.score < 0.48:
+                    continue
+                if excl_rects and _point_in_any_rect(t.cx, t.cy, excl_rects):
+                    continue
+                crop_tokens.append(t)
+
+        return crop_tokens
+
+    all_tokens: List[AnnotatedTextToken] = []
+    if len(engines) <= 1 or len(crops) <= 1:
+        for spec in crops:
+            all_tokens.extend(_process_crop(spec))
+    else:
+        with ThreadPoolExecutor(max_workers=len(engines)) as pool:
+            for crop_toks in pool.map(_process_crop, crops):
+                all_tokens.extend(crop_toks)
+
+    if not all_tokens:
+        return []
+
+    deduped_tokens = _dedup_local_tokens(all_tokens)
+    _link_stacked_multi_refdes(deduped_tokens)
+    return deduped_tokens
+
+
+def _bisect_large_cluster(
+    sub_els: List[DetectedElement],
+    sub_toks: List[AnnotatedTextToken],
+    *,
+    max_cluster_elements: int = 45,
+) -> List[Tuple[List[DetectedElement], List[AnnotatedTextToken]]]:
+    """
+    Recursively bisect an oversized chained cluster (`len(sub_els) > max_cluster_elements`)
+    along its widest axis at the largest spatial gap near the median, routing each token
+    exclusively to the half containing its nearest compatible element.
+    Guarantees O(N) linear runtime and zero cross-stage assignment leakage!
+    """
+    if len(sub_els) <= max_cluster_elements:
+        return [(sub_els, sub_toks)]
+
+    xs = [el.cx for el in sub_els]
+    ys = [el.cy for el in sub_els]
+    span_x = max(xs) - min(xs)
+    span_y = max(ys) - min(ys)
+    use_x = span_x >= span_y
+
+    ordered = sorted(sub_els, key=(lambda e: e.cx) if use_x else (lambda e: e.cy))
+    coords = [e.cx if use_x else e.cy for e in ordered]
+    n = len(ordered)
+    lo = max(1, int(math.floor(n * 0.28)))
+    hi = min(n - 1, int(math.ceil(n * 0.72)))
+    if lo >= hi:
+        split_idx = n // 2
+    else:
+        best_gap = -1.0
+        split_idx = n // 2
+        for k in range(lo, hi):
+            gap = coords[k] - coords[k - 1]
+            if gap > best_gap:
+                best_gap = gap
+                split_idx = k
+
+    left_els = ordered[:split_idx]
+    right_els = ordered[split_idx:]
+    if not left_els or not right_els:
+        return [(sub_els, sub_toks)]
+
+    left_toks: List[AnnotatedTextToken] = []
+    right_toks: List[AnnotatedTextToken] = []
+
+    def _nearest_dist(tok: AnnotatedTextToken, els: Sequence[DetectedElement]) -> float:
+        best_compat = float("inf")
+        best_any = float("inf")
+        for el in els:
+            d_ce, _, _ = _token_element_distance(tok, el)
+            if d_ce < best_any:
+                best_any = d_ce
+            if _compatibility_weight(tok, el) is not None and d_ce < best_compat:
+                best_compat = d_ce
+        return best_compat if best_compat < float("inf") else best_any + 1e4
+
+    for tok in sub_toks:
+        dl = _nearest_dist(tok, left_els)
+        dr = _nearest_dist(tok, right_els)
+        if dl <= dr:
+            left_toks.append(tok)
+        else:
+            right_toks.append(tok)
+
+    return _bisect_large_cluster(
+        left_els, left_toks, max_cluster_elements=max_cluster_elements
+    ) + _bisect_large_cluster(
+        right_els, right_toks, max_cluster_elements=max_cluster_elements
+    )
+
+
+def annotate_large_sheet_elements(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+    *,
+    search_radius: Optional[float] = None,
+) -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]:
+    """
+    Locality-partitioned O(N) OCR annotation for large multi-stage schematics.
+
+    Partitions `(elements, tokens)` into independent local spatial neighborhoods using
+    a cKDTree-backed proximity graph (adaptive `search_radius = max(75.0, 2.6 * median_elem_span)`
+    with bounded cluster bisection <= 45 elements), then executes the exact
+    `annotate_elements_with_ocr` solver independently on each local cluster.
+
+    Guarantees linear runtime, zero cross-module RefDes collisions (`R1` in RF stage
+    cannot leak to `R1` in Power Amp), and 100% parity with shared-legend and
+    JIS/Pro-Electron/JEDEC part-number recognition.
+    """
+    el_list: List[DetectedElement] = list(elements)
+    tok_list: List[AnnotatedTextToken] = list(tokens)
+
+    if not tok_list:
+        return el_list, tok_list, []
+
+    # Link locally stacked multi_refdes + part_number pairs before spatial partitioning
+    _link_stacked_multi_refdes(tok_list)
+
+    if not el_list:
+        net_flags: List[Dict[str, Any]] = []
+        for tok in tok_list:
+            if tok.role == "net" and tok.assigned_element_id is None:
+                net_flags.append(
+                    {
+                        "name": tok.text,
+                        "raw_text": tok.raw_text,
+                        "cx": round(tok.cx, 1),
+                        "cy": round(tok.cy, 1),
+                        "bbox": tok.bbox,
+                        "score": round(tok.score, 3),
+                        "is_ground": bool(tok.text == "0" or tok.comp_hint == "gnd"),
+                    }
+                )
+        return el_list, tok_list, net_flags
+
+    med_span = _median_element_span(el_list)
+    eff_radius = (
+        float(search_radius)
+        if search_radius is not None
+        else max(75.0, 2.6 * med_span)
+    )
+    legend_link_radius = (
+        eff_radius * 2.2
+        if search_radius is not None
+        else max(eff_radius * 3.0, 400.0)
+    )
+    pn_link_radius = (
+        eff_radius * 1.15
+        if search_radius is not None
+        else max(eff_radius * 1.85, 240.0)
+    )
+
+    n_el = len(el_list)
+    # Candidate component-binding tokens (net labels stay out of the proximity graph
+    # so shared bus-rail text never falsely bridges separate circuit modules!)
+    cand_tok_indices: List[int] = [
+        idx
+        for idx, t in enumerate(tok_list)
+        if t.role in ("refdes", "value", "part_number", "multi_refdes")
+        or (t.role == "other" and t.comp_hint == "zener")
+    ]
+    n_ctok = len(cand_tok_indices)
+
+    # Disjoint-set union over nodes: [0 .. n_el - 1] = elements, [n_el .. n_el + n_ctok - 1] = cand tokens
+    total_nodes = n_el + n_ctok
+    parent = list(range(total_nodes))
+
+    def _find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    if n_ctok > 0:
+        tok_pts = np.array(
+            [[tok_list[i].cx, tok_list[i].cy] for i in cand_tok_indices],
+            dtype=np.float64,
+        )
+        tok_tree = cKDTree(tok_pts)
+
+        # Keep paired multi_refdes & part_number tokens in the same neighborhood
+        multi_refs_by_key: Dict[Tuple[str, ...], List[int]] = defaultdict(list)
+        for loc_t, orig_t in enumerate(cand_tok_indices):
+            t = tok_list[orig_t]
+            if t.refdes_list and t.role in ("multi_refdes", "part_number"):
+                multi_refs_by_key[tuple(t.refdes_list)].append(loc_t)
+        for group_locs in multi_refs_by_key.values():
+            if len(group_locs) >= 2:
+                for a_idx in range(len(group_locs)):
+                    ta = tok_list[cand_tok_indices[group_locs[a_idx]]]
+                    for b_idx in range(a_idx + 1, len(group_locs)):
+                        tb = tok_list[cand_tok_indices[group_locs[b_idx]]]
+                        if math.hypot(ta.cx - tb.cx, ta.cy - tb.cy) <= 95.0:
+                            _union(n_el + group_locs[a_idx], n_el + group_locs[b_idx])
+
+        # Connect each element to nearby compatible tokens (and tight Pass-4b cross-family tokens)
+        for i, el in enumerate(el_list):
+            if el.comp_type == "gnd":
+                continue
+            _, _, bw, bh = el.bbox
+            half_diag = 0.5 * math.hypot(bw, bh)
+            el_base_r = max(eff_radius, min(180.0, 0.9 * max(bw, bh) + 55.0))
+            query_r = half_diag + max(el_base_r * 1.15, legend_link_radius)
+            nbrs = tok_tree.query_ball_point([el.cx, el.cy], r=query_r)
+            for loc_t in nbrs:
+                tok = tok_list[cand_tok_indices[loc_t]]
+                d_ce, _, _ = _token_element_distance(tok, el)
+                compat = _compatibility_weight(tok, el)
+                if compat is not None:
+                    has_mult = bool(
+                        tok.role == "part_number"
+                        and re.search(r"(?i)[x×]\s*\d\s*$", tok.raw_text.strip())
+                    )
+                    if tok.role in ("multi_refdes", "part_number") and (tok.refdes_list or has_mult):
+                        lim = max(el_base_r * 1.15, legend_link_radius)
+                    elif tok.role == "part_number":
+                        lim = max(el_base_r * 1.15, pn_link_radius)
+                    elif tok.role == "other" and tok.comp_hint == "zener":
+                        lim = 65.0
+                    else:
+                        lim = el_base_r
+                    if d_ce <= lim:
+                        _union(i, n_el + loc_t)
+                elif d_ce <= 48.0 and tok.role in ("refdes", "value", "part_number"):
+                    # Tight Pass-4b cross-family semantic refinement window
+                    _union(i, n_el + loc_t)
+
+    # Gather connected components containing >= 1 element
+    comp_els: Dict[int, List[DetectedElement]] = defaultdict(list)
+    comp_toks: Dict[int, List[AnnotatedTextToken]] = defaultdict(list)
+
+    for i, el in enumerate(el_list):
+        comp_els[_find(i)].append(el)
+    for loc_t, orig_t in enumerate(cand_tok_indices):
+        comp_toks[_find(n_el + loc_t)].append(tok_list[orig_t])
+
+    # Run proven `annotate_elements_with_ocr` independently per bounded local cluster
+    for root, c_els in comp_els.items():
+        c_toks = comp_toks.get(root)
+        if not c_toks:
+            continue
+        sub_clusters = _bisect_large_cluster(c_els, c_toks, max_cluster_elements=45)
+        for sub_e, sub_t in sub_clusters:
+            if sub_e and sub_t:
+                annotate_elements_with_ocr(sub_e, sub_t, search_radius=eff_radius)
+
+    # Collect all net / power-rail / ground flags cleanly
+    net_flags_out: List[Dict[str, Any]] = []
+    for tok in tok_list:
+        if tok.role == "net" and tok.assigned_element_id is None:
+            net_flags_out.append(
+                {
+                    "name": tok.text,
+                    "raw_text": tok.raw_text,
+                    "cx": round(tok.cx, 1),
+                    "cy": round(tok.cy, 1),
+                    "bbox": tok.bbox,
+                    "score": round(tok.score, 3),
+                    "is_ground": bool(tok.text == "0" or tok.comp_hint == "gnd"),
+                }
+            )
+
+    return el_list, tok_list, net_flags_out
+
+
 __all__ = [
     "extract_ocr_tokens",
     "annotate_elements_with_ocr",
+    "extract_local_ocr_for_elements",
+    "annotate_large_sheet_elements",
     "classify_text_token",
     "parse_shared_legend",
 ]

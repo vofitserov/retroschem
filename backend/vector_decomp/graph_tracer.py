@@ -622,7 +622,7 @@ def _build_component_body_masks(
                 ya_p, yb_p = max(0, by - 2), min(h, by + bh + 2)
                 for step in range(1, max_plate_ext + 1):
                     col_x = x0 - 1
-                    if col_x < 0:
+                    if col_x < 0 or col_x >= w:
                         break
                     ys_ink = np.nonzero(solid_bin[ya_p:yb_p, col_x] > 0)[0]
                     if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
@@ -631,7 +631,7 @@ def _build_component_body_masks(
                         break
                 for step in range(1, max_plate_ext + 1):
                     col_x = x1
-                    if col_x >= w:
+                    if col_x < 0 or col_x >= w:
                         break
                     ys_ink = np.nonzero(solid_bin[ya_p:yb_p, col_x] > 0)[0]
                     if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
@@ -644,7 +644,7 @@ def _build_component_body_masks(
                 xa_p, xb_p = max(0, bx - 2), min(w, bx + bw + 2)
                 for step in range(1, max_plate_ext + 1):
                     row_y = y0 - 1
-                    if row_y < 0:
+                    if row_y < 0 or row_y >= h:
                         break
                     xs_ink = np.nonzero(solid_bin[row_y, xa_p:xb_p] > 0)[0]
                     if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
@@ -653,7 +653,7 @@ def _build_component_body_masks(
                         break
                 for step in range(1, max_plate_ext + 1):
                     row_y = y1
-                    if row_y >= h:
+                    if row_y < 0 or row_y >= h:
                         break
                     xs_ink = np.nonzero(solid_bin[row_y, xa_p:xb_p] > 0)[0]
                     if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
@@ -684,14 +684,14 @@ def _build_component_body_masks(
                     perp_thr = max(9, int(round(bh * 0.42)))
                     ya_p, yb_p = max(0, by - 2), min(h, by + bh + 2)
                     for _ in range(max(5, int(math.ceil(stroke_w * 2.0)))):
-                        if x0 - 1 >= 0:
+                        if 0 <= x0 - 1 < w:
                             ys_ink = np.nonzero(solid_bin[ya_p:yb_p, x0 - 1] > 0)[0]
                             if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
                                 x0 -= 1
                                 continue
                         break
                     for _ in range(max(5, int(math.ceil(stroke_w * 2.0)))):
-                        if x1 < w:
+                        if 0 <= x1 < w:
                             ys_ink = np.nonzero(solid_bin[ya_p:yb_p, x1] > 0)[0]
                             if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
                                 x1 += 1
@@ -713,14 +713,14 @@ def _build_component_body_masks(
                     perp_thr = max(9, int(round(bw * 0.42)))
                     xa_p, xb_p = max(0, bx - 2), min(w, bx + bw + 2)
                     for _ in range(max(5, int(math.ceil(stroke_w * 2.0)))):
-                        if y0 - 1 >= 0:
+                        if 0 <= y0 - 1 < h:
                             xs_ink = np.nonzero(solid_bin[y0 - 1, xa_p:xb_p] > 0)[0]
                             if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
                                 y0 -= 1
                                 continue
                         break
                     for _ in range(max(5, int(math.ceil(stroke_w * 2.0)))):
-                        if y1 < h:
+                        if 0 <= y1 < h:
                             xs_ink = np.nonzero(solid_bin[y1, xa_p:xb_p] > 0)[0]
                             if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
                                 y1 += 1
@@ -2685,3 +2685,593 @@ def trace_and_project_schematic_topology(
                 _add_label(emit_name, rep_pt[0], rep_pt[1])
 
     return sch_wires, sch_junctions, labels, trace
+
+
+# ---------------------------------------------------------------------------
+# Public API 3: Reusable Helpers & Scalable Spatial-Indexed Grid Projection
+#               (used by large_sheet_pipeline.py for 200+ component sheets)
+# ---------------------------------------------------------------------------
+
+# Expose proven internal helpers cleanly for tile-local / large-sheet reuse
+is_global_rail_flag_name = _is_global_rail_flag_name
+extract_trace_wire_segments = _extract_trace_wire_segments
+is_valid_gnd_element = _is_valid_gnd_element
+assign_touches_to_world_pins = _assign_touches_to_world_pins
+
+
+def _fast_indexed_point_to_net(
+    components: List[ComponentModel],
+    wires: List[WireModel],
+    junctions: List[JunctionModel],
+    labels: List[NetLabelModel],
+) -> Dict[Tuple[int, int], str]:
+    """
+    Spatially-indexed equivalent of `netlist.extract_topology(...).point_to_net`
+    running in O(W + P) time on large multi-stage schematics (1000+ wires).
+    Preserves exact LTspice crossing-vs-junction & label unification semantics.
+    """
+    from ..netlist import is_ground_label
+
+    parent: Dict[Tuple[int, int], Tuple[int, int]] = {}
+
+    def _add(pt: Tuple[int, int]) -> None:
+        if pt not in parent:
+            parent[pt] = pt
+
+    def _find(pt: Tuple[int, int]) -> Tuple[int, int]:
+        _add(pt)
+        r = pt
+        while parent[r] != r:
+            r = parent[r]
+        c = pt
+        while c != r:
+            nxt = parent[c]
+            parent[c] = r
+            c = nxt
+        return r
+
+    def _union(a: Tuple[int, int], b: Tuple[int, int]) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    wire_endpoints: Set[Tuple[int, int]] = set()
+    h_wires_by_y: Dict[int, List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
+    v_wires_by_x: Dict[int, List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
+    diag_wires: List[WireModel] = []
+
+    for w in wires:
+        p1 = (int(w.x1), int(w.y1))
+        p2 = (int(w.x2), int(w.y2))
+        _union(p1, p2)
+        wire_endpoints.add(p1)
+        wire_endpoints.add(p2)
+        if p1[1] == p2[1]:
+            h_wires_by_y[p1[1]].append((min(p1[0], p2[0]), max(p1[0], p2[0]), p1))
+        elif p1[0] == p2[0]:
+            v_wires_by_x[p1[0]].append((min(p1[1], p2[1]), max(p1[1], p2[1]), p1))
+        else:
+            diag_wires.append(w)
+
+    pin_points: Set[Tuple[int, int]] = set()
+    for comp in components:
+        for p in get_world_pins(comp.type, comp.x, comp.y, comp.rotation):
+            pt = (int(p["x"]), int(p["y"]))
+            _add(pt)
+            pin_points.add(pt)
+
+    label_points: Dict[Tuple[int, int], List[str]] = defaultdict(list)
+    for lbl in labels:
+        pt = (int(lbl.x), int(lbl.y))
+        _add(pt)
+        norm = "0" if is_ground_label(lbl.name) else lbl.name.strip()
+        label_points[pt].append(norm)
+
+    junction_points: Set[Tuple[int, int]] = set()
+    for j in junctions:
+        pt = (int(j.x), int(j.y))
+        _add(pt)
+        junction_points.add(pt)
+
+    special_points = wire_endpoints | pin_points | set(label_points.keys()) | junction_points
+    for pt in special_points:
+        px, py = pt
+        for dy in (-2, -1, 0, 1, 2):
+            for x_lo, x_hi, w_anchor in h_wires_by_y.get(py + dy, ()):
+                if x_lo - 2 <= px <= x_hi + 2:
+                    _union(pt, w_anchor)
+        for dx in (-2, -1, 0, 1, 2):
+            for y_lo, y_hi, w_anchor in v_wires_by_x.get(px + dx, ()):
+                if y_lo - 2 <= py <= y_hi + 2:
+                    _union(pt, w_anchor)
+        if diag_wires:
+            for dw in diag_wires:
+                if point_on_segment(pt, dw, tol=2):
+                    _union(pt, (int(dw.x1), int(dw.y1)))
+
+    label_name_to_pts: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
+    for pt, names in label_points.items():
+        for name in names:
+            label_name_to_pts[name].append(pt)
+    for pts in label_name_to_pts.values():
+        for other in pts[1:]:
+            _union(pts[0], other)
+
+    root_to_points: Dict[Tuple[int, int], List[Tuple[int, int]]] = defaultdict(list)
+    for pt in list(parent.keys()):
+        root_to_points[_find(pt)].append(pt)
+
+    root_to_labels: Dict[Tuple[int, int], List[str]] = defaultdict(list)
+    for pt, names in label_points.items():
+        r = _find(pt)
+        for n in names:
+            if n not in root_to_labels[r]:
+                root_to_labels[r].append(n)
+
+    root_to_net: Dict[Tuple[int, int], str] = {}
+    used_names: Set[str] = set()
+    auto_idx = 1
+    for r in sorted(root_to_points.keys(), key=lambda p: (p[1], p[0])):
+        lbls = root_to_labels.get(r, [])
+        if "0" in lbls:
+            net_name = "0"
+        elif lbls:
+            net_name = lbls[0]
+        else:
+            while f"N{auto_idx:03d}" in used_names:
+                auto_idx += 1
+            net_name = f"N{auto_idx:03d}"
+            auto_idx += 1
+        root_to_net[r] = net_name
+        used_names.add(net_name)
+
+    point_to_net: Dict[Tuple[int, int], str] = {}
+    for r, pts in root_to_points.items():
+        nm = root_to_net[r]
+        for pt in pts:
+            point_to_net[pt] = nm
+    return point_to_net
+
+
+def project_trace_to_schematic_grid(
+    trace: GraphTraceResult,
+    comp_elements: List[DetectedElement],
+    components: List[ComponentModel],
+    net_flags: List[Dict[str, Any]],
+    ocr_tokens: List[AnnotatedTextToken],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
+    """
+    Spatially-indexed O(N) projection of an already-traced (or stitched multi-tile)
+    `GraphTraceResult` onto the LTspice 16-unit schematic grid with strict zero-false-short
+    and zero-grid-split guarantees.
+    """
+    # 1. Assign traced nets to each component's exact LTspice pins
+    comp_pin_tnet: Dict[str, Dict[str, str]] = {}
+    for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+        pin_assign = _assign_touches_to_world_pins(
+            c_idx,
+            el,
+            comp,
+            wpins,
+            trace.comp_touches.get(c_idx, []),
+            trace.net_to_comp_indices,
+            phys_is_horiz=trace.two_pin_is_horiz.get(c_idx),
+        )
+        comp_pin_tnet[comp.id] = pin_assign
+
+    # 2. Prevent accidental cross-net pin coordinate collisions on the 16-unit grid
+    occupied_pin_net: Dict[Tuple[int, int], str] = {}
+    for comp in components:
+        pin_assign = comp_pin_tnet.get(comp.id, {})
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+
+        def _has_cross_net_collision(dx_off: int, dy_off: int) -> bool:
+            for wp in wpins:
+                pt = (int(wp["x"]) + dx_off, int(wp["y"]) + dy_off)
+                my_net = pin_assign.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
+                if pt in occupied_pin_net and occupied_pin_net[pt] != my_net:
+                    return True
+            return False
+
+        if _has_cross_net_collision(0, 0):
+            for step in (16, 32, 48):
+                moved = False
+                for dx_o, dy_o in (
+                    (step, 0), (-step, 0), (0, step), (0, -step),
+                    (step, step), (-step, step), (step, -step), (-step, -step),
+                ):
+                    if not _has_cross_net_collision(dx_o, dy_o):
+                        comp.x += dx_o
+                        comp.y += dy_o
+                        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+                        moved = True
+                        break
+                if moved:
+                    break
+
+        for wp in wpins:
+            pt = (int(wp["x"]), int(wp["y"]))
+            my_net = pin_assign.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
+            occupied_pin_net[pt] = my_net
+
+    pin_coord_to_tnet: Dict[Tuple[int, int], str] = {}
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
+    pins_by_y: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+    pins_by_x: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+
+    for comp in components:
+        pin_assign = comp_pin_tnet.get(comp.id, {})
+        for wp in get_world_pins(comp.type, comp.x, comp.y, comp.rotation):
+            pt = (int(wp["x"]), int(wp["y"]))
+            pname = wp["name"]
+            if pname in pin_assign:
+                tn = pin_assign[pname]
+                pin_coord_to_tnet[pt] = tn
+                tnet_to_pin_coords[tn].append(pt)
+            else:
+                tn = pin_coord_to_tnet.setdefault(pt, f"__NC_{comp.id}_{pname}")
+            pins_by_y[pt[1]].append((pt[0], tn))
+            pins_by_x[pt[0]].append((pt[1], tn))
+
+    # 3. Spatial indexes for O(1) conflict checking on orthogonal wires
+    h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    for comp in components:
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+        if len(wpins) == 2:
+            px1, py1 = int(wpins[0]["x"]), int(wpins[0]["y"])
+            px2, py2 = int(wpins[1]["x"]), int(wpins[1]["y"])
+            if py1 == py2:
+                h_bodies_by_y[py1].append((min(px1, px2), max(px1, px2)))
+            elif px1 == px2:
+                v_bodies_by_x[px1].append((min(py1, py2), max(py1, py2)))
+
+    # Spatial buckets of accepted wires (snapped to 16-unit multiples)
+    h_wires_by_y: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+    v_wires_by_x: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+    h_endpoints_by_x: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+    v_endpoints_by_y: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+
+    accepted_wires: List[Tuple[int, int, int, int, str]] = []
+    wires_by_net: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
+    seen_wire_keys: Set[Tuple[Tuple[int, int], Tuple[int, int]]] = set()
+
+    def _seg_conflicts_with_foreign_fast(x1: int, y1: int, x2: int, y2: int, net_name: str) -> bool:
+        if x1 == x2 and y1 == y2:
+            return True
+        if y1 == y2:
+            lo, hi = (x1, x2) if x1 <= x2 else (x2, x1)
+            for px, pnet in pins_by_y.get(y1, ()):
+                if pnet != net_name and lo - 2 <= px <= hi + 2:
+                    return True
+            for blo, bhi in h_bodies_by_y.get(y1, ()):
+                if lo < blo and hi > bhi:
+                    return True
+            for fx_lo, fx_hi, fnet in h_wires_by_y.get(y1, ()):
+                if fnet != net_name and min(hi, fx_hi) + 2 >= max(lo, fx_lo):
+                    return True
+            for end_x in (lo, hi):
+                for fy_lo, fy_hi, fnet in v_wires_by_x.get(end_x, ()):
+                    if fnet != net_name and fy_lo - 2 <= y1 <= fy_hi + 2:
+                        return True
+            for fx, fnet in v_endpoints_by_y.get(y1, ()):
+                if fnet != net_name and lo - 2 <= fx <= hi + 2:
+                    return True
+            return False
+        elif x1 == x2:
+            lo, hi = (y1, y2) if y1 <= y2 else (y2, y1)
+            for py, pnet in pins_by_x.get(x1, ()):
+                if pnet != net_name and lo - 2 <= py <= hi + 2:
+                    return True
+            for blo, bhi in v_bodies_by_x.get(x1, ()):
+                if lo < blo and hi > bhi:
+                    return True
+            for fy_lo, fy_hi, fnet in v_wires_by_x.get(x1, ()):
+                if fnet != net_name and min(hi, fy_hi) + 2 >= max(lo, fy_lo):
+                    return True
+            for end_y in (lo, hi):
+                for fx_lo, fx_hi, fnet in h_wires_by_y.get(end_y, ()):
+                    if fnet != net_name and fx_lo - 2 <= x1 <= fx_hi + 2:
+                        return True
+            for fy, fnet in h_endpoints_by_x.get(x1, ()):
+                if fnet != net_name and lo - 2 <= fy <= hi + 2:
+                    return True
+            return False
+        return True
+
+    def _try_add_wire(x1: int, y1: int, x2: int, y2: int, net_name: str) -> bool:
+        a, b = (snap_to_grid(x1), snap_to_grid(y1)), (snap_to_grid(x2), snap_to_grid(y2))
+        if a == b:
+            return False
+        if a[0] != b[0] and a[1] != b[1]:
+            return False
+        key = (a, b) if a <= b else (b, a)
+        if key in seen_wire_keys:
+            return False
+        if _seg_conflicts_with_foreign_fast(a[0], a[1], b[0], b[1], net_name):
+            return False
+        seen_wire_keys.add(key)
+        accepted_wires.append((a[0], a[1], b[0], b[1], net_name))
+        wires_by_net[net_name].append((a[0], a[1], b[0], b[1]))
+        if a[1] == b[1]:
+            lo, hi = (a[0], b[0]) if a[0] <= b[0] else (b[0], a[0])
+            h_wires_by_y[a[1]].append((lo, hi, net_name))
+            h_endpoints_by_x[lo].append((a[1], net_name))
+            h_endpoints_by_x[hi].append((a[1], net_name))
+        else:
+            lo, hi = (a[1], b[1]) if a[1] <= b[1] else (b[1], a[1])
+            v_wires_by_x[a[0]].append((lo, hi, net_name))
+            v_endpoints_by_y[lo].append((a[0], net_name))
+            v_endpoints_by_y[hi].append((a[0], net_name))
+        return True
+
+    def _point_has_foreign_wire(pt: Tuple[int, int], net_name: str) -> bool:
+        px, py = pt
+        for x_lo, x_hi, fnet in h_wires_by_y.get(py, ()):
+            if fnet != net_name and x_lo - 2 <= px <= x_hi + 2:
+                return True
+        for y_lo, y_hi, fnet in v_wires_by_x.get(px, ()):
+            if fnet != net_name and y_lo - 2 <= py <= y_hi + 2:
+                return True
+        return False
+
+    def _point_on_any_wire(pt: Tuple[int, int]) -> bool:
+        px, py = pt
+        for x_lo, x_hi, _ in h_wires_by_y.get(py, ()):
+            if x_lo - 2 <= px <= x_hi + 2:
+                return True
+        for y_lo, y_hi, _ in v_wires_by_x.get(px, ()):
+            if y_lo - 2 <= py <= y_hi + 2:
+                return True
+        return False
+
+    for s in sorted(trace.traced_segments, key=lambda seg: -math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1)):
+        net_name = s.net_name
+        gx1, gy1 = px_to_sch(s.x1, s.y1)
+        gx2, gy2 = px_to_sch(s.x2, s.y2)
+        if gx1 == gx2 and gy1 == gy2:
+            continue
+        if _try_add_wire(gx1, gy1, gx2, gy2, net_name):
+            continue
+        if gy1 == gy2:
+            lo, hi = min(gx1, gx2), max(gx1, gx2)
+            for d_lo, d_hi in ((16, 0), (0, 16), (16, 16)):
+                if hi - d_hi > lo + d_lo and _try_add_wire(lo + d_lo, gy1, hi - d_hi, gy1, net_name):
+                    break
+        elif gx1 == gx2:
+            lo, hi = min(gy1, gy2), max(gy1, gy2)
+            for d_lo, d_hi in ((16, 0), (0, 16), (16, 16)):
+                if hi - d_hi > lo + d_lo and _try_add_wire(gx1, lo + d_lo, gx1, hi - d_hi, net_name):
+                    break
+
+    # Connect component pins to same-net projected wires via conflict-free orthogonal stubs
+    for tnet, pcoords in tnet_to_pin_coords.items():
+        same_wires = wires_by_net.get(tnet)
+        if not same_wires:
+            continue
+        for px, py in pcoords:
+            already_on = False
+            for x1, y1, x2, y2 in same_wires:
+                if (y1 == y2 == py and min(x1, x2) - 2 <= px <= max(x1, x2) + 2) or (
+                    x1 == x2 == px and min(y1, y2) - 2 <= py <= max(y1, y2) + 2
+                ):
+                    already_on = True
+                    break
+            if already_on:
+                continue
+            best_target: Optional[Tuple[int, int]] = None
+            best_d = 96.0
+            for x1, y1, x2, y2 in same_wires:
+                if y1 == y2:
+                    tx = snap_to_grid(min(max(px, min(x1, x2)), max(x1, x2)))
+                    ty = y1
+                else:
+                    tx = x1
+                    ty = snap_to_grid(min(max(py, min(y1, y2)), max(y1, y2)))
+                d = math.hypot(px - tx, py - ty)
+                if d < best_d:
+                    best_d = d
+                    best_target = (tx, ty)
+            if best_target is not None:
+                tx, ty = best_target
+                if px == tx or py == ty:
+                    _try_add_wire(px, py, tx, ty, tnet)
+                else:
+                    for ex, ey in ((tx, py), (px, ty)):
+                        if not _seg_conflicts_with_foreign_fast(px, py, ex, ey, tnet) and not _seg_conflicts_with_foreign_fast(
+                            ex, ey, tx, ty, tnet
+                        ):
+                            _try_add_wire(px, py, ex, ey, tnet)
+                            _try_add_wire(ex, ey, tx, ty, tnet)
+                            break
+
+    # Emit JunctionModels ONLY at true same-net intersections (grouped by net -> O(N))
+    sch_wires = [
+        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
+        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
+    ]
+
+    sch_junctions: List[JunctionModel] = []
+    seen_junc_pts: Set[Tuple[int, int]] = set()
+    for net_name, nw_list in wires_by_net.items():
+        net_h = [(min(x1, x2), max(x1, x2), y1) for x1, y1, x2, y2 in nw_list if y1 == y2]
+        net_v = [(x1, min(y1, y2), max(y1, y2)) for x1, y1, x2, y2 in nw_list if x1 == x2]
+        if not net_h or not net_v:
+            continue
+        for hx0, hx1, hy in net_h:
+            for vx, vy0, vy1 in net_v:
+                if hx0 <= vx <= hx1 and vy0 <= hy <= vy1:
+                    h_int = hx0 < vx < hx1
+                    v_int = vy0 < hy < vy1
+                    if not (h_int or v_int):
+                        continue
+                    pt = (vx, hy)
+                    if pt in seen_junc_pts:
+                        continue
+                    if pin_coord_to_tnet.get(pt, net_name) != net_name:
+                        continue
+                    if not _point_has_foreign_wire(pt, net_name):
+                        seen_junc_pts.add(pt)
+                        sch_junctions.append(JunctionModel(x=vx, y=hy))
+
+    # 4. Build NetLabelModels (grounds, OCR rail flags, + topology-unifying pin labels)
+    labels: List[NetLabelModel] = []
+    placed_label_keys: Set[Tuple[str, int, int]] = set()
+    lbl_id_num = 1
+
+    def _add_label(name: str, x: int, y: int) -> Optional[str]:
+        nonlocal lbl_id_num
+        gx, gy = snap_to_grid(x), snap_to_grid(y)
+        key = (name, gx, gy)
+        if key in placed_label_keys:
+            return None
+        lid = f"lbl{lbl_id_num}"
+        lbl_id_num += 1
+        labels.append(NetLabelModel(id=lid, name=name, x=gx, y=gy))
+        placed_label_keys.add(key)
+        return lid
+
+    # 4a. Emit GND "0" labels for valid ground symbols
+    gnd_wires = wires_by_net.get("0", [])
+    for g in trace.valid_gnd_elements:
+        port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
+        if port is None and g.ports:
+            port = g.ports[0]
+        gx, gy = (
+            px_to_sch(float(port["x"]), float(port["y"]))
+            if port and "x" in port and "y" in port
+            else px_to_sch(g.cx, float(g.bbox[1]))
+        )
+        best_pt = (gx, gy)
+        best_d = 48.0
+        for x1, y1, x2, y2 in gnd_wires:
+            for pt in ((x1, y1), (x2, y2)):
+                d = math.hypot(pt[0] - gx, pt[1] - gy)
+                if d < best_d:
+                    best_d = d
+                    best_pt = pt
+        if pin_coord_to_tnet.get(best_pt, "0") == "0" and not _point_has_foreign_wire(best_pt, "0"):
+            _add_label("0", best_pt[0], best_pt[1])
+        else:
+            _add_label("0", gx, gy + 16)
+
+    # 4b. Emit OCR net flags safely on their own traced net
+    used_non_global_flag_names: Set[str] = set()
+    for nf_idx, nf in enumerate(net_flags):
+        lx, ly = px_to_sch(float(nf["cx"]), float(nf["cy"]))
+        lname = "0" if nf.get("is_ground") else str(nf["name"]).strip()
+        is_glob = _is_global_rail_flag_name(lname, bool(nf.get("is_ground")))
+        target_tnet = trace.flag_to_net.get(nf_idx)
+
+        if not is_glob:
+            if lname.upper() in used_non_global_flag_names:
+                continue
+            used_non_global_flag_names.add(lname.upper())
+
+        cand_wires = wires_by_net.get(target_tnet, []) if target_tnet is not None else []
+        best_pt = (lx, ly)
+        best_d = 64.0
+        for x1, y1, x2, y2 in cand_wires:
+            for pt in ((x1, y1), (x2, y2)):
+                d = math.hypot(pt[0] - lx, pt[1] - ly)
+                if d < best_d:
+                    best_d = d
+                    best_pt = pt
+
+        collides_foreign = (
+            target_tnet is not None
+            and (
+                (best_pt in pin_coord_to_tnet and pin_coord_to_tnet[best_pt] != target_tnet)
+                or _point_has_foreign_wire(best_pt, target_tnet)
+            )
+        )
+        if collides_foreign:
+            best_pt = (lx, ly)
+            if _point_on_any_wire(best_pt) or best_pt in pin_coord_to_tnet:
+                continue
+
+        lid = _add_label(lname, best_pt[0], best_pt[1])
+        if lid is not None:
+            for tok in ocr_tokens:
+                if (
+                    tok.role == "net"
+                    and tok.assigned_element_id is None
+                    and abs(tok.cx - float(nf["cx"])) <= 1.5
+                    and abs(tok.cy - float(nf["cy"])) <= 1.5
+                ):
+                    tok.assigned_element_id = lid
+                    break
+
+    # 5. Fast Indexed Topology Verification Pass (exact match to extract_topology)
+    point_to_net = _fast_indexed_point_to_net(components, sch_wires, sch_junctions, labels)
+
+    topo_net_to_tnets: Dict[str, Set[str]] = defaultdict(set)
+    for pt, tn in pin_coord_to_tnet.items():
+        if tn.startswith("__NC_"):
+            continue
+        t_net = point_to_net.get(pt)
+        if t_net is not None:
+            topo_net_to_tnets[t_net].add(tn)
+
+    merged_topo_nets = {k for k, v in topo_net_to_tnets.items() if len(v) > 1}
+    if merged_topo_nets:
+        bad_lbl_ids: Set[str] = set()
+        for l in labels:
+            lpt = (int(l.x), int(l.y))
+            if point_to_net.get(lpt) in merged_topo_nets:
+                p_tn = pin_coord_to_tnet.get(lpt)
+                if p_tn and p_tn != l.name:
+                    bad_lbl_ids.add(l.id)
+        if bad_lbl_ids:
+            labels = [l for l in labels if l.id not in bad_lbl_ids]
+            point_to_net = _fast_indexed_point_to_net(components, sch_wires, sch_junctions, labels)
+
+    existing_label_names = {l.name for l in labels}
+    tnet_to_emit_name: Dict[str, str] = {}
+    safe_idx = 1
+    for tnet, pcoords in sorted(tnet_to_pin_coords.items()):
+        if tnet == "0":
+            tnet_to_emit_name[tnet] = "0"
+            continue
+        if len(set(pcoords)) < 2 and tnet not in existing_label_names:
+            continue
+        cand_name = tnet
+        is_auto_n = bool(re.fullmatch(r"N\d{3,}", cand_name))
+        conflict_lbl = is_auto_n
+        if not conflict_lbl:
+            my_topo_nets = {point_to_net.get(pt) for pt in pcoords}
+            for l in labels:
+                if l.name == cand_name:
+                    l_topo_net = point_to_net.get((int(l.x), int(l.y)))
+                    if l_topo_net not in my_topo_nets:
+                        conflict_lbl = True
+                        break
+        if conflict_lbl:
+            while (
+                f"NET{safe_idx:03d}" in existing_label_names
+                or f"NET{safe_idx:03d}" in tnet_to_emit_name.values()
+            ):
+                safe_idx += 1
+            cand_name = f"NET{safe_idx:03d}"
+        tnet_to_emit_name[tnet] = cand_name
+
+    for tnet, emit_name in tnet_to_emit_name.items():
+        pcoords = sorted(set(tnet_to_pin_coords[tnet]))
+        if not pcoords:
+            continue
+        by_topo_cluster: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
+        for pt in pcoords:
+            by_topo_cluster[point_to_net.get(pt, f"__solo_{pt}")].append(pt)
+        need_label = (emit_name == "0") or (len(by_topo_cluster) > 1)
+        if need_label:
+            for cluster_net, pts_in_c in by_topo_cluster.items():
+                if emit_name == "0" and cluster_net == "0":
+                    continue
+                if cluster_net == emit_name and len(by_topo_cluster) == 1:
+                    continue
+                rep_pt = pts_in_c[0]
+                _add_label(emit_name, rep_pt[0], rep_pt[1])
+
+    return sch_wires, sch_junctions, labels
