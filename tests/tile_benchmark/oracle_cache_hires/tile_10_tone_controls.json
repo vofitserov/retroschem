@@ -1,0 +1,342 @@
+{
+  "tile_summary": "Baxandall-style treble (VR1) and bass (VR2) tone control network with input and output coupling capacitors and biasing resistors for the following amplifier stage.",
+  "elements": [
+    {
+      "id": "E1",
+      "type": "switch",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.12,
+      "cy_norm": 0.015,
+      "is_partial_on_border": true,
+      "winding_count": null
+    },
+    {
+      "id": "E2",
+      "type": "polcap",
+      "refdes": "C1",
+      "value": "4.7/25",
+      "part_number": null,
+      "cx_norm": 0.115,
+      "cy_norm": 0.268,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E3",
+      "type": "cap",
+      "refdes": "C3",
+      "value": "1200P",
+      "part_number": null,
+      "cx_norm": 0.24,
+      "cy_norm": 0.22,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E4",
+      "type": "res",
+      "refdes": "VR1a",
+      "value": "100K A2",
+      "part_number": null,
+      "cx_norm": 0.24,
+      "cy_norm": 0.382,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E5",
+      "type": "cap",
+      "refdes": "C5",
+      "value": "5600P",
+      "part_number": null,
+      "cx_norm": 0.24,
+      "cy_norm": 0.592,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E6",
+      "type": "res",
+      "refdes": "R7",
+      "value": "2.7K",
+      "part_number": null,
+      "cx_norm": 0.514,
+      "cy_norm": 0.048,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E7",
+      "type": "res",
+      "refdes": "R1",
+      "value": "10K",
+      "part_number": null,
+      "cx_norm": 0.48,
+      "cy_norm": 0.185,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E8",
+      "type": "res",
+      "refdes": "R70",
+      "value": "120K",
+      "part_number": null,
+      "cx_norm": 0.594,
+      "cy_norm": 0.185,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E9",
+      "type": "cap",
+      "refdes": "C7",
+      "value": "0.023",
+      "part_number": null,
+      "cx_norm": 0.55,
+      "cy_norm": 0.281,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E10",
+      "type": "res",
+      "refdes": "VR2a",
+      "value": "100K A2",
+      "part_number": null,
+      "cx_norm": 0.48,
+      "cy_norm": 0.382,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E11",
+      "type": "cap",
+      "refdes": "C9",
+      "value": "0.068",
+      "part_number": null,
+      "cx_norm": 0.554,
+      "cy_norm": 0.504,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E12",
+      "type": "res",
+      "refdes": "R3",
+      "value": "3.3K",
+      "part_number": null,
+      "cx_norm": 0.48,
+      "cy_norm": 0.618,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E13",
+      "type": "res",
+      "refdes": "R5",
+      "value": "10K",
+      "part_number": null,
+      "cx_norm": 0.662,
+      "cy_norm": 0.172,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E14",
+      "type": "res",
+      "refdes": "R9",
+      "value": "560K",
+      "part_number": null,
+      "cx_norm": 0.797,
+      "cy_norm": 0.592,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E15",
+      "type": "polcap",
+      "refdes": "C11",
+      "value": "1/25",
+      "part_number": null,
+      "cx_norm": 0.858,
+      "cy_norm": 0.387,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E16",
+      "type": "res",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.971,
+      "cy_norm": 0.333,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E17",
+      "type": "res",
+      "refdes": "R11",
+      "value": "56K",
+      "part_number": null,
+      "cx_norm": 0.973,
+      "cy_norm": 0.605,
+      "is_partial_on_border": false,
+      "winding_count": null
+    }
+  ],
+  "connections": [
+    {
+      "net_id": "N1",
+      "members": [
+        "E2",
+        "E3",
+        "E7",
+        "E8"
+      ],
+      "pin_details": [
+        "C1.+",
+        "C3.1",
+        "R1.1",
+        "R70.1"
+      ]
+    },
+    {
+      "net_id": "N2",
+      "members": [
+        "E3",
+        "E4"
+      ],
+      "pin_details": [
+        "C3.2",
+        "VR1a.1"
+      ]
+    },
+    {
+      "net_id": "N3",
+      "members": [
+        "E4",
+        "E5"
+      ],
+      "pin_details": [
+        "VR1a.3",
+        "C5.1"
+      ]
+    },
+    {
+      "net_id": "N4",
+      "members": [
+        "E4",
+        "E6"
+      ],
+      "pin_details": [
+        "VR1a.W",
+        "R7.1"
+      ]
+    },
+    {
+      "net_id": "N5",
+      "members": [
+        "E6",
+        "E13"
+      ],
+      "pin_details": [
+        "R7.2",
+        "R5.1"
+      ]
+    },
+    {
+      "net_id": "N6",
+      "members": [
+        "E7",
+        "E9",
+        "E10"
+      ],
+      "pin_details": [
+        "R1.2",
+        "C7.1",
+        "VR2a.1"
+      ]
+    },
+    {
+      "net_id": "N7",
+      "members": [
+        "E8",
+        "E9",
+        "E10",
+        "E11",
+        "E13"
+      ],
+      "pin_details": [
+        "R70.2",
+        "C7.2",
+        "VR2a.W",
+        "C9.2",
+        "R5.2"
+      ]
+    },
+    {
+      "net_id": "N8",
+      "members": [
+        "E10",
+        "E11",
+        "E12"
+      ],
+      "pin_details": [
+        "VR2a.3",
+        "C9.1",
+        "R3.1"
+      ]
+    },
+    {
+      "net_id": "N9",
+      "members": [
+        "E5",
+        "E12"
+      ],
+      "pin_details": [
+        "C5.2",
+        "R3.2"
+      ]
+    },
+    {
+      "net_id": "N10",
+      "members": [
+        "E14",
+        "E17"
+      ],
+      "pin_details": [
+        "R9.2",
+        "R11.2"
+      ]
+    },
+    {
+      "net_id": "N11",
+      "members": [
+        "E14",
+        "E15"
+      ],
+      "pin_details": [
+        "R9.1",
+        "C11.-"
+      ]
+    },
+    {
+      "net_id": "N12",
+      "members": [
+        "E15",
+        "E16",
+        "E17"
+      ],
+      "pin_details": [
+        "C11.+",
+        "E16.2",
+        "R11.1"
+      ]
+    }
+  ]
+}

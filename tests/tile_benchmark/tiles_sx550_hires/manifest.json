@@ -1,0 +1,218 @@
+[
+  {
+    "tile_id": "tile_01_mic_preamp",
+    "name": "Mic Preamp (2SC1312)",
+    "x": 0.118,
+    "y": 0.545,
+    "w": 0.075,
+    "h": 0.095,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      1124,
+      3709,
+      715,
+      647
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_01_mic_preamp_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_01_mic_preamp.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_02_rf_jfet",
+    "name": "RF Input & JFET Amp (2SK55 / T1)",
+    "x": 0.105,
+    "y": 0.22,
+    "w": 0.09,
+    "h": 0.085,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      1000,
+      1497,
+      858,
+      579
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_02_rf_jfet_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_02_rf_jfet.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_03_rf_mixer",
+    "name": "RF Mixer & IF Out (2SC535 / T3)",
+    "x": 0.165,
+    "y": 0.215,
+    "w": 0.095,
+    "h": 0.095,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      1572,
+      1463,
+      905,
+      647
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_03_rf_mixer_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_03_rf_mixer.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_04_rf_local_osc",
+    "name": "RF Local Oscillator (2SC461)",
+    "x": 0.138,
+    "y": 0.3,
+    "w": 0.095,
+    "h": 0.095,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      1315,
+      2042,
+      905,
+      646
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_04_rf_local_osc_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_04_rf_local_osc.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_05_fm_if_disc",
+    "name": "FM IF Discriminator Transformer",
+    "x": 0.31,
+    "y": 0.355,
+    "w": 0.095,
+    "h": 0.105,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      2953,
+      2416,
+      905,
+      715
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_05_fm_if_disc_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_05_fm_if_disc.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_06_mpx_stereo_drv",
+    "name": "FM Stereo Indicator Driver (2SC945)",
+    "x": 0.475,
+    "y": 0.35,
+    "w": 0.095,
+    "h": 0.125,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      4525,
+      2382,
+      905,
+      851
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_06_mpx_stereo_drv_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_06_mpx_stereo_drv.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_07_mpx_audio_buf",
+    "name": "MPX Audio Buffer (2SA725 x2)",
+    "x": 0.42,
+    "y": 0.46,
+    "w": 0.1,
+    "h": 0.1,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      4001,
+      3131,
+      953,
+      680
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_07_mpx_audio_buf_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_07_mpx_audio_buf.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_08_af_muting",
+    "name": "AF Muting Ass'y (AWM-101)",
+    "x": 0.64,
+    "y": 0.165,
+    "w": 0.105,
+    "h": 0.115,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      6097,
+      1123,
+      1001,
+      783
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_08_af_muting_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_08_af_muting.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_09_phono_eq_rch",
+    "name": "Phono Equalizer R-Ch (TA7136P)",
+    "x": 0.115,
+    "y": 0.7,
+    "w": 0.115,
+    "h": 0.078,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      1096,
+      4764,
+      1095,
+      531
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_09_phono_eq_rch_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_09_phono_eq_rch.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_10_tone_controls",
+    "name": "Tone Control Network (Treble/Bass)",
+    "x": 0.61,
+    "y": 0.31,
+    "w": 0.085,
+    "h": 0.125,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      5811,
+      2110,
+      810,
+      851
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_10_tone_controls_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_10_tone_controls.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_11_pwr_diff_pair",
+    "name": "Power Amp Input Diff Pair (2SA798)",
+    "x": 0.68,
+    "y": 0.315,
+    "w": 0.095,
+    "h": 0.115,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      6478,
+      2144,
+      905,
+      783
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_11_pwr_diff_pair_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_11_pwr_diff_pair.png",
+    "upscale_factor": 1.0
+  },
+  {
+    "tile_id": "tile_12_psu_reg",
+    "name": "Regulated PSU (WZ-140 / 2SD313)",
+    "x": 0.615,
+    "y": 0.71,
+    "w": 0.095,
+    "h": 0.115,
+    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "pixel_bbox": [
+      5859,
+      4832,
+      905,
+      783
+    ],
+    "native_path": "tests/tile_benchmark/tiles_sx550_hires/tile_12_psu_reg_native.png",
+    "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_12_psu_reg.png",
+    "upscale_factor": 1.0
+  }
+]

@@ -1,0 +1,391 @@
+{
+  "tile_summary": "Audio muting and power-on delay control circuit using dual N-channel JFETs (Q1, Q2) driven by a two-stage BJT timing and switching network (Q3, Q4) with an AC-sensing rectifier diode (D1).",
+  "elements": [
+    {
+      "id": "E1",
+      "type": "njf",
+      "refdes": "Q2",
+      "value": null,
+      "part_number": "2SK30AW",
+      "cx_norm": 0.098,
+      "cy_norm": 0.195,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E2",
+      "type": "cap",
+      "refdes": "C2",
+      "value": "10P",
+      "part_number": null,
+      "cx_norm": 0.171,
+      "cy_norm": 0.219,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E3",
+      "type": "res",
+      "refdes": "R1",
+      "value": "4.7M",
+      "part_number": null,
+      "cx_norm": 0.098,
+      "cy_norm": 0.386,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E4",
+      "type": "res",
+      "refdes": "R3",
+      "value": "430K",
+      "part_number": null,
+      "cx_norm": 0.261,
+      "cy_norm": 0.362,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E5",
+      "type": "res",
+      "refdes": "R2",
+      "value": "4.7M",
+      "part_number": null,
+      "cx_norm": 0.098,
+      "cy_norm": 0.562,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E6",
+      "type": "polcap",
+      "refdes": "C3",
+      "value": "10/35",
+      "part_number": null,
+      "cx_norm": 0.209,
+      "cy_norm": 0.551,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E7",
+      "type": "res",
+      "refdes": "R4",
+      "value": "1M",
+      "part_number": null,
+      "cx_norm": 0.261,
+      "cy_norm": 0.563,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E8",
+      "type": "njf",
+      "refdes": "Q1",
+      "value": null,
+      "part_number": "2SK30AW",
+      "cx_norm": 0.098,
+      "cy_norm": 0.752,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E9",
+      "type": "cap",
+      "refdes": "C1",
+      "value": "10P",
+      "part_number": null,
+      "cx_norm": 0.171,
+      "cy_norm": 0.708,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E10",
+      "type": "npn",
+      "refdes": "Q3",
+      "value": null,
+      "part_number": "2SC945A",
+      "cx_norm": 0.393,
+      "cy_norm": 0.543,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E11",
+      "type": "res",
+      "refdes": "R5",
+      "value": "470K",
+      "part_number": null,
+      "cx_norm": 0.486,
+      "cy_norm": 0.543,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E12",
+      "type": "res",
+      "refdes": "R7",
+      "value": "220K",
+      "part_number": null,
+      "cx_norm": 0.443,
+      "cy_norm": 0.629,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E13",
+      "type": "res",
+      "refdes": "R6",
+      "value": "430K",
+      "part_number": null,
+      "cx_norm": 0.549,
+      "cy_norm": 0.362,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E14",
+      "type": "polcap",
+      "refdes": "C4",
+      "value": "4.7/35",
+      "part_number": null,
+      "cx_norm": 0.549,
+      "cy_norm": 0.674,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E15",
+      "type": "pnp",
+      "refdes": "Q4",
+      "value": null,
+      "part_number": "2SA733",
+      "cx_norm": 0.677,
+      "cy_norm": 0.543,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E16",
+      "type": "polcap",
+      "refdes": "C5",
+      "value": "1/50",
+      "part_number": null,
+      "cx_norm": 0.747,
+      "cy_norm": 0.676,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E17",
+      "type": "res",
+      "refdes": "R8",
+      "value": "110K",
+      "part_number": null,
+      "cx_norm": 0.799,
+      "cy_norm": 0.63,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E18",
+      "type": "res",
+      "refdes": "R9",
+      "value": "22K",
+      "part_number": null,
+      "cx_norm": 0.851,
+      "cy_norm": 0.63,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E19",
+      "type": "diode",
+      "refdes": "D1",
+      "value": null,
+      "part_number": "1S2473",
+      "cx_norm": 0.851,
+      "cy_norm": 0.788,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E20",
+      "type": "gnd",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.635,
+      "cy_norm": 0.922,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E21",
+      "type": "polcap",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.394,
+      "cy_norm": 0.993,
+      "is_partial_on_border": true,
+      "winding_count": null
+    }
+  ],
+  "connections": [
+    {
+      "net_id": "N1",
+      "members": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "pin_details": [
+        "Q2.G",
+        "C2.2",
+        "R1.1"
+      ]
+    },
+    {
+      "net_id": "N2",
+      "members": [
+        "E1",
+        "E2"
+      ],
+      "pin_details": [
+        "Q2.D",
+        "C2.1"
+      ]
+    },
+    {
+      "net_id": "N3",
+      "members": [
+        "E3",
+        "E4",
+        "E5",
+        "E6",
+        "E7",
+        "E10"
+      ],
+      "pin_details": [
+        "R1.2",
+        "R3.2",
+        "R2.1",
+        "C3.+",
+        "R4.1",
+        "Q3.C"
+      ]
+    },
+    {
+      "net_id": "N4",
+      "members": [
+        "E5",
+        "E8",
+        "E9"
+      ],
+      "pin_details": [
+        "R2.2",
+        "Q1.G",
+        "C1.1"
+      ]
+    },
+    {
+      "net_id": "N5",
+      "members": [
+        "E8",
+        "E9"
+      ],
+      "pin_details": [
+        "Q1.D",
+        "C1.2"
+      ]
+    },
+    {
+      "net_id": "N6",
+      "members": [
+        "E6",
+        "E7",
+        "E10",
+        "E12"
+      ],
+      "pin_details": [
+        "C3.-",
+        "R4.2",
+        "Q3.E",
+        "R7.1"
+      ]
+    },
+    {
+      "net_id": "N7",
+      "members": [
+        "E10",
+        "E11"
+      ],
+      "pin_details": [
+        "Q3.B",
+        "R5.1"
+      ]
+    },
+    {
+      "net_id": "N8",
+      "members": [
+        "E11",
+        "E13",
+        "E14",
+        "E15"
+      ],
+      "pin_details": [
+        "R5.2",
+        "R6.2",
+        "C4.+",
+        "Q4.C"
+      ]
+    },
+    {
+      "net_id": "N9",
+      "members": [
+        "E12",
+        "E15",
+        "E16",
+        "E17",
+        "E18"
+      ],
+      "pin_details": [
+        "R7.2",
+        "Q4.B",
+        "C5.+",
+        "R8.1",
+        "R9.1"
+      ]
+    },
+    {
+      "net_id": "GND",
+      "members": [
+        "E14",
+        "E15",
+        "E16",
+        "E17",
+        "E20"
+      ],
+      "pin_details": [
+        "C4.-",
+        "Q4.E",
+        "C5.-",
+        "R8.2",
+        "GND"
+      ]
+    },
+    {
+      "net_id": "N10",
+      "members": [
+        "E18",
+        "E19"
+      ],
+      "pin_details": [
+        "R9.2",
+        "D1.K"
+      ]
+    }
+  ]
+}

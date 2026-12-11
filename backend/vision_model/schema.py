@@ -1,0 +1,195 @@
+"""
+Unified YOLOv11n-pose class, keypoint, and detection schema for vintage schematic
+symbol + pin-keypoint + junction + crossing recognition.
+
+Pure Python stdlib only (zero torch / ultralytics / numpy / cv2 dependencies) so
+both training scripts (`.venv-train`) and runtime inference (`.venv`) share one
+single source of truth.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Tuple
+
+
+# ---------------------------------------------------------------------------
+# Class definitions (20 classes, IDs 0..19)
+# ---------------------------------------------------------------------------
+
+CLASS_NAMES: Tuple[str, ...] = (
+    "res",          # 0
+    "cap",          # 1
+    "polcap",       # 2
+    "ind",          # 3
+    "transformer",  # 4
+    "antenna",      # 5
+    "diode",        # 6
+    "zener",        # 7
+    "npn",          # 8
+    "pnp",          # 9
+    "njf",          # 10
+    "pjf",          # 11
+    "nmos",         # 12
+    "pmos",         # 13
+    "opamp",        # 14
+    "ic",           # 15
+    "voltage",      # 16
+    "gnd",          # 17
+    "junction",     # 18
+    "crossing",     # 19
+)
+
+NUM_CLASSES: int = len(CLASS_NAMES)
+CLASS_TO_ID: Dict[str, int] = {name: idx for idx, name in enumerate(CLASS_NAMES)}
+ID_TO_CLASS: Dict[int, str] = {idx: name for idx, name in enumerate(CLASS_NAMES)}
+
+COMPONENT_CLASS_IDS: Tuple[int, ...] = tuple(range(18))
+COMPONENT_CLASS_NAMES: Tuple[str, ...] = CLASS_NAMES[:18]
+
+JUNCTION_CLASS_ID: int = 18
+CROSSING_CLASS_ID: int = 19
+
+
+# ---------------------------------------------------------------------------
+# Keypoint (pin) definitions: YOLOv11-pose kpt_shape = [4, 3] -> (x, y, vis)
+# ---------------------------------------------------------------------------
+
+NUM_KEYPOINTS: int = 4
+KPT_DIMS: int = 3
+KPT_SHAPE: Tuple[int, int] = (NUM_KEYPOINTS, KPT_DIMS)
+
+KPT_VIS_UNUSED: int = 0
+KPT_VIS_OCCLUDED: int = 1
+KPT_VIS_VISIBLE: int = 2
+
+CLASS_PIN_NAMES: Dict[str, Tuple[str, ...]] = {
+    # 1-pin (terminal / center)
+    "gnd": ("gnd",),
+    "antenna": ("p0",),
+    "junction": ("center",),
+    "crossing": ("center",),
+    # 2-pin
+    "res": ("p0", "p1"),
+    "cap": ("p0", "p1"),
+    "polcap": ("pos", "neg"),
+    "ind": ("p0", "p1"),
+    "diode": ("anode", "cathode"),
+    "zener": ("anode", "cathode"),
+    "voltage": ("pos", "neg"),
+    # 3-pin
+    "npn": ("B", "C", "E"),
+    "pnp": ("B", "C", "E"),
+    "njf": ("G", "D", "S"),
+    "pjf": ("G", "D", "S"),
+    "nmos": ("G", "D", "S"),
+    "pmos": ("G", "D", "S"),
+    "opamp": ("in_pos", "in_neg", "out"),
+    # 4-pin
+    "transformer": ("pri1", "pri2", "sec1", "sec2"),
+    "ic": ("p0", "p1", "p2", "p3"),
+}
+
+CLASS_PIN_COUNT: Dict[str, int] = {
+    name: len(pins) for name, pins in CLASS_PIN_NAMES.items()
+}
+
+
+def infer_port_side(px: float, py: float, bbox: Tuple[int, int, int, int]) -> str:
+    """Return the nearest bbox side ('L', 'R', 'T', 'B') for a pin coordinate."""
+    x, y, w, h = bbox
+    cx = x + 0.5 * max(1, w)
+    cy = y + 0.5 * max(1, h)
+    dx = (px - cx) / max(1.0, 0.5 * w)
+    dy = (py - cy) / max(1.0, 0.5 * h)
+    if abs(dx) >= abs(dy):
+        return "L" if dx < 0 else "R"
+    return "T" if dy < 0 else "B"
+
+
+# ---------------------------------------------------------------------------
+# Vision output dataclasses
+# ---------------------------------------------------------------------------
+
+@dataclass
+class VisionKeypoint:
+    """Single predicted pin / terminal keypoint in original image pixel coords."""
+    name: str
+    x: float
+    y: float
+    conf: float = 1.0
+
+
+@dataclass
+class VisionDetection:
+    """Detected circuit symbol with bounding box, inferred orientation, and pin keypoints."""
+    class_id: int
+    comp_type: str
+    bbox: Tuple[int, int, int, int]  # (x, y, w, h) in original image coords
+    cx: float
+    cy: float
+    confidence: float
+    rotation: str = "R0"             # R0, R90, R180, R270
+    keypoints: List[VisionKeypoint] = field(default_factory=list)
+
+    @property
+    def bbox_xyxy(self) -> Tuple[int, int, int, int]:
+        x, y, w, h = self.bbox
+        return (x, y, x + w, y + h)
+
+    def to_ports(self, min_conf: float = 0.25) -> List[Dict[str, Any]]:
+        """Convert visible keypoints into DetectedElement-compatible port dicts."""
+        ports: List[Dict[str, Any]] = []
+        for kp in self.keypoints:
+            if kp.conf < min_conf:
+                continue
+            ports.append({
+                "name": kp.name,
+                "x": float(kp.x),
+                "y": float(kp.y),
+                "conf": float(kp.conf),
+                "side": infer_port_side(kp.x, kp.y, self.bbox),
+                "source": "vision",
+            })
+        return ports
+
+
+@dataclass
+class VisionJunction:
+    """Detected wire junction (solid dot or clean T-junction)."""
+    x: float
+    y: float
+    confidence: float
+    bbox: Tuple[int, int, int, int] = (0, 0, 0, 0)  # (x, y, w, h)
+
+
+@dataclass
+class VisionCrossing:
+    """Detected non-connecting (insulated) 4-way wire crossing."""
+    x: float
+    y: float
+    confidence: float
+    bbox: Tuple[int, int, int, int] = (0, 0, 0, 0)  # (x, y, w, h)
+
+
+@dataclass
+class VisionResult:
+    """Complete YOLOv11n-pose inference result for a schematic image."""
+    detections: List[VisionDetection] = field(default_factory=list)
+    junctions: List[VisionJunction] = field(default_factory=list)
+    crossings: List[VisionCrossing] = field(default_factory=list)
+    model_name: str = ""
+    inference_ms: float = 0.0
+    image_width: int = 0
+    image_height: int = 0
+    tiled: bool = False
+
+    def to_summary_dict(self) -> Dict[str, Any]:
+        return {
+            "model_name": self.model_name,
+            "inference_ms": round(self.inference_ms, 2),
+            "detections": len(self.detections),
+            "junctions": len(self.junctions),
+            "crossings": len(self.crossings),
+            "tiled": self.tiled,
+        }

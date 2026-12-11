@@ -1,0 +1,254 @@
+{
+  "tile_summary": "FM multiplex decoder IC output and muting/switching transistor stage (Q6, D2) with power supply decoupling (C33, R32) and load resistors (R27, R28, R29).",
+  "elements": [
+    {
+      "id": "E1",
+      "type": "ic",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.2,
+      "cy_norm": 0.51,
+      "is_partial_on_border": true,
+      "winding_count": null
+    },
+    {
+      "id": "E2",
+      "type": "polcap",
+      "refdes": "C32",
+      "value": "0.47/10",
+      "part_number": null,
+      "cx_norm": 0.3,
+      "cy_norm": 0.285,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E3",
+      "type": "res",
+      "refdes": "R30",
+      "value": "100K",
+      "part_number": null,
+      "cx_norm": 0.525,
+      "cy_norm": 0.19,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E4",
+      "type": "npn",
+      "refdes": "Q6",
+      "value": null,
+      "part_number": "2SC945",
+      "cx_norm": 0.61,
+      "cy_norm": 0.38,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E5",
+      "type": "diode",
+      "refdes": "D2",
+      "value": null,
+      "part_number": "1S2473",
+      "cx_norm": 0.73,
+      "cy_norm": 0.345,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E6",
+      "type": "res",
+      "refdes": "R31",
+      "value": "3.3K",
+      "part_number": null,
+      "cx_norm": 0.73,
+      "cy_norm": 0.475,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E7",
+      "type": "res",
+      "refdes": "R29",
+      "value": "12 ohm (1/2W)",
+      "part_number": null,
+      "cx_norm": 0.245,
+      "cy_norm": 0.7,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E8",
+      "type": "res",
+      "refdes": "R28",
+      "value": "2.7K",
+      "part_number": null,
+      "cx_norm": 0.14,
+      "cy_norm": 0.775,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E9",
+      "type": "res",
+      "refdes": "R27",
+      "value": "2.7K",
+      "part_number": null,
+      "cx_norm": 0.025,
+      "cy_norm": 0.775,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E10",
+      "type": "polcap",
+      "refdes": "C33",
+      "value": "10/16",
+      "part_number": null,
+      "cx_norm": 0.62,
+      "cy_norm": 0.74,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E11",
+      "type": "res",
+      "refdes": "R32",
+      "value": "8.2K",
+      "part_number": null,
+      "cx_norm": 0.62,
+      "cy_norm": 0.855,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E12",
+      "type": "res",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.025,
+      "cy_norm": 0.985,
+      "is_partial_on_border": true,
+      "winding_count": null
+    }
+  ],
+  "connections": [
+    {
+      "net_id": "N1",
+      "members": [
+        "E1",
+        "E2"
+      ],
+      "pin_details": [
+        "E1.9",
+        "E2.+"
+      ]
+    },
+    {
+      "net_id": "N2",
+      "members": [
+        "E1",
+        "E2",
+        "E4",
+        "E5"
+      ],
+      "pin_details": [
+        "E1.8",
+        "E2.-",
+        "E4.C",
+        "E5.A"
+      ]
+    },
+    {
+      "net_id": "N3",
+      "members": [
+        "E3",
+        "E4"
+      ],
+      "pin_details": [
+        "E3.2",
+        "E4.B"
+      ]
+    },
+    {
+      "net_id": "N4",
+      "members": [
+        "E5",
+        "E6",
+        "E10",
+        "E11"
+      ],
+      "pin_details": [
+        "E5.K",
+        "E6.1",
+        "E10.-",
+        "E11.2"
+      ]
+    },
+    {
+      "net_id": "GND",
+      "members": [
+        "E1",
+        "E4",
+        "E6",
+        "E12"
+      ],
+      "pin_details": [
+        "E1.7",
+        "E4.E",
+        "E6.2",
+        "E12.1"
+      ]
+    },
+    {
+      "net_id": "N5",
+      "members": [
+        "E1",
+        "E7"
+      ],
+      "pin_details": [
+        "E1.6",
+        "E7.1"
+      ]
+    },
+    {
+      "net_id": "N6",
+      "members": [
+        "E1",
+        "E8"
+      ],
+      "pin_details": [
+        "E1.5",
+        "E8.1"
+      ]
+    },
+    {
+      "net_id": "N7",
+      "members": [
+        "E1",
+        "E9"
+      ],
+      "pin_details": [
+        "E1.4",
+        "E9.1"
+      ]
+    },
+    {
+      "net_id": "VCC",
+      "members": [
+        "E8",
+        "E9",
+        "E10",
+        "E11"
+      ],
+      "pin_details": [
+        "E8.2",
+        "E9.2",
+        "E10.+",
+        "E11.1"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2728 @@
+#!/usr/bin/env python3
+"""
+Multi-style synthetic vintage schematic dataset generator for YOLOv11n-pose
+(20 classes: 18 circuit symbols + junction + crossing, 4 pin keypoints per object).
+
+Generates realistic connected Manhattan analog/RF/audio circuits matching:
+  - 1970s Japanese service manuals (Pioneer SX-550 hi-res style: steep 6-peak zigzags,
+    thick-bar caps, hatched-box '+' electrolytics, cursive-loop coils, arrow-shaft RF/IF
+    transformers, circled BJTs/JFETs in all orientations, large TA7136P op-amps, bold
+    HA1137 DIP ICs, chassis-rake grounds, halftone stipple bands, dash-dot PCB borders
+    with empty terminal rings, coaxial jacks, '(A)/(B)' test points, vertical+horizontal text)
+  - Classic US / European / ESP / TalkingElectronics schematics (IEC rectangular resistors,
+    US zigzags, curved/hollow electrolytics, iron-core transformers, 3-bar/triangle grounds,
+    NE5532 op-amps, batteries, pentagon net flags)
+
+Outputs YOLO-pose dataset (`images/{train,val}`, `labels/{train,val}`, `data.yaml`)
+plus a 2x2 annotated verification mosaic (`training/sample_mosaic.png`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import multiprocessing as mp
+import os
+import random
+import shutil
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+# Ensure repo root is importable
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from backend.vision_model.schema import (
+    CLASS_NAMES,
+    CLASS_PIN_COUNT,
+    CLASS_PIN_NAMES,
+    CLASS_TO_ID,
+    CROSSING_CLASS_ID,
+    JUNCTION_CLASS_ID,
+    KPT_VIS_UNUSED,
+    KPT_VIS_VISIBLE,
+    NUM_KEYPOINTS,
+)
+
+
+# ---------------------------------------------------------------------------
+# Font discovery (cached per process)
+# ---------------------------------------------------------------------------
+
+_FONT_PATHS_REGULAR: List[str] = [
+    "/Library/Fonts/RobotoCondensed-Regular-3.016.ttf",
+    "/Library/Fonts/RobotoCondensed-Medium-3.016.ttf",
+    "/Library/Fonts/Roboto-Regular-3.016.ttf",
+    "/Library/Fonts/GoogleSans-Regular.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
+]
+
+_FONT_PATHS_BOLD: List[str] = [
+    "/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf",
+    "/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf",
+    "/Library/Fonts/RobotoCondensed-Bold-3.016.ttf",
+    "/Library/Fonts/Roboto-Bold-3.016.ttf",
+    "/Library/Fonts/GoogleSans-Bold.ttf",
+    "/System/Library/Fonts/HelveticaNeue.ttc",
+]
+
+_FONT_CACHE: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
+_AVAILABLE_REGULAR: Optional[List[str]] = None
+_AVAILABLE_BOLD: Optional[List[str]] = None
+
+
+def _get_font(size: int, bold: bool, rng: random.Random) -> Optional[ImageFont.FreeTypeFont]:
+    global _AVAILABLE_REGULAR, _AVAILABLE_BOLD
+    if _AVAILABLE_REGULAR is None:
+        _AVAILABLE_REGULAR = [p for p in _FONT_PATHS_REGULAR if os.path.exists(p)]
+    if _AVAILABLE_BOLD is None:
+        _AVAILABLE_BOLD = [p for p in _FONT_PATHS_BOLD if os.path.exists(p)]
+    pool = _AVAILABLE_BOLD if (bold and _AVAILABLE_BOLD) else _AVAILABLE_REGULAR
+    if not pool:
+        return None
+    path = rng.choice(pool)
+    key = (path, size)
+    if key not in _FONT_CACHE:
+        try:
+            _FONT_CACHE[key] = ImageFont.truetype(path, size)
+        except Exception:
+            return None
+    return _FONT_CACHE[key]
+
+
+# ---------------------------------------------------------------------------
+# Data structures
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Annotation:
+    class_id: int
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    keypoints: List[Tuple[float, float, int]]  # length == NUM_KEYPOINTS
+
+
+@dataclass
+class WireSeg:
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    thickness: int = 2
+    color: Tuple[int, int, int] = (0, 0, 0)
+
+    @property
+    def is_h(self) -> bool:
+        return abs(self.y1 - self.y2) < 1e-3
+
+    @property
+    def is_v(self) -> bool:
+        return abs(self.x1 - self.x2) < 1e-3
+
+    @property
+    def length(self) -> float:
+        return math.hypot(self.x2 - self.x1, self.y2 - self.y1)
+
+
+@dataclass
+class PlacedSymbol:
+    comp_type: str
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    pins: List[Tuple[float, float]]            # exact ordered pin coords
+    pin_dirs: List[Tuple[float, float]]        # outward unit direction per pin
+    extra_pins: List[Tuple[float, float, Tuple[float, float]]] = field(default_factory=list)
+    label_hint: str = ""
+    orient: str = "H"                          # "H" or "V"
+
+
+# ---------------------------------------------------------------------------
+# 2D Local Drawing Transform (guarantees exact rotation/mirror alignment)
+# ---------------------------------------------------------------------------
+
+class LocalDraw:
+    """Draws geometry in local coordinates and maps cleanly to image pixels."""
+
+    def __init__(
+        self,
+        img: np.ndarray,
+        cx: float,
+        cy: float,
+        rot_deg: int = 0,
+        flip_x: bool = False,
+        flip_y: bool = False,
+        scale: float = 1.0,
+        ink: Tuple[int, int, int] = (0, 0, 0),
+    ):
+        self.img = img
+        self.cx = float(cx)
+        self.cy = float(cy)
+        self.rot_deg = int(rot_deg) % 360
+        self.flip_x = bool(flip_x)
+        self.flip_y = bool(flip_y)
+        self.scale = float(scale)
+        self.ink = ink
+        rad = math.radians(self.rot_deg)
+        self._cos = math.cos(rad)
+        self._sin = math.sin(rad)
+
+    def pt(self, lx: float, ly: float) -> Tuple[float, float]:
+        x = (-lx if self.flip_x else lx) * self.scale
+        y = (-ly if self.flip_y else ly) * self.scale
+        rx = x * self._cos - y * self._sin + self.cx
+        ry = x * self._sin + y * self._cos + self.cy
+        return (rx, ry)
+
+    def ipt(self, lx: float, ly: float) -> Tuple[int, int]:
+        rx, ry = self.pt(lx, ly)
+        return (int(round(rx)), int(round(ry)))
+
+    def vec(self, dx: float, dy: float) -> Tuple[float, float]:
+        x = -dx if self.flip_x else dx
+        y = -dy if self.flip_y else dy
+        rx = x * self._cos - y * self._sin
+        ry = x * self._sin + y * self._cos
+        n = math.hypot(rx, ry) or 1.0
+        return (rx / n, ry / n)
+
+    def box_from_local(self, lx1: float, ly1: float, lx2: float, ly2: float) -> Tuple[float, float, float, float]:
+        corners = [
+            self.pt(lx1, ly1),
+            self.pt(lx2, ly1),
+            self.pt(lx2, ly2),
+            self.pt(lx1, ly2),
+        ]
+        xs = [c[0] for c in corners]
+        ys = [c[1] for c in corners]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    def line(self, x1: float, y1: float, x2: float, y2: float, thickness: int = 2, color=None):
+        c = self.ink if color is None else color
+        cv2.line(self.img, self.ipt(x1, y1), self.ipt(x2, y2), c, max(1, int(round(thickness))), cv2.LINE_AA)
+
+    def polyline(self, pts: Sequence[Tuple[float, float]], thickness: int = 2, closed: bool = False, color=None):
+        c = self.ink if color is None else color
+        arr = np.array([self.ipt(x, y) for x, y in pts], dtype=np.int32).reshape(-1, 1, 2)
+        cv2.polylines(self.img, [arr], closed, c, max(1, int(round(thickness))), cv2.LINE_AA)
+
+    def fill_poly(self, pts: Sequence[Tuple[float, float]], color=None):
+        c = self.ink if color is None else color
+        arr = np.array([self.ipt(x, y) for x, y in pts], dtype=np.int32).reshape(-1, 1, 2)
+        cv2.fillPoly(self.img, [arr], c, cv2.LINE_AA)
+
+    def rect(self, x1: float, y1: float, x2: float, y2: float, thickness: int = 2, fill=None, color=None):
+        pts = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+        if fill is not None:
+            self.fill_poly(pts, color=fill)
+        if thickness > 0:
+            self.polyline(pts, thickness=thickness, closed=True, color=color)
+
+    def circle(self, lx: float, ly: float, r: float, thickness: int = 2, fill=None, color=None):
+        c = self.ink if color is None else color
+        center = self.ipt(lx, ly)
+        rad = max(1, int(round(r * self.scale)))
+        if fill is not None:
+            cv2.circle(self.img, center, rad, fill, -1, cv2.LINE_AA)
+        if thickness != 0:
+            t = -1 if thickness < 0 else max(1, int(round(thickness)))
+            cv2.circle(self.img, center, rad, c, t, cv2.LINE_AA)
+
+    def arrow_head(self, tip_x: float, tip_y: float, from_x: float, from_y: float, length: float = 10.0, width: float = 7.0, color=None):
+        dx = tip_x - from_x
+        dy = tip_y - from_y
+        d = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / d, dy / d
+        px, py = -uy, ux
+        bx = tip_x - ux * length
+        by = tip_y - uy * length
+        hw = width * 0.5
+        self.fill_poly(
+            [(tip_x, tip_y), (bx + px * hw, by + py * hw), (bx - px * hw, by - py * hw)],
+            color=color,
+        )
+
+    def plus_sign(self, lx: float, ly: float, arm: float = 4.5, thickness: int = 2):
+        # Always draw '+' upright in image space near transformed center
+        rx, ry = self.pt(lx, ly)
+        a = max(3, int(round(arm * self.scale)))
+        t = max(1, int(round(thickness)))
+        ix, iy = int(round(rx)), int(round(ry))
+        cv2.line(self.img, (ix - a, iy), (ix + a, iy), self.ink, t, cv2.LINE_AA)
+        cv2.line(self.img, (ix, iy - a), (ix, iy + a), self.ink, t, cv2.LINE_AA)
+
+    def minus_sign(self, lx: float, ly: float, arm: float = 4.5, thickness: int = 2):
+        rx, ry = self.pt(lx, ly)
+        a = max(3, int(round(arm * self.scale)))
+        t = max(1, int(round(thickness)))
+        ix, iy = int(round(rx)), int(round(ry))
+        cv2.line(self.img, (ix - a, iy), (ix + a, iy), self.ink, t, cv2.LINE_AA)
+
+
+# ---------------------------------------------------------------------------
+# Text rendering helper (supports PIL TTF + Hershey stencil + 90 deg rotation)
+# ---------------------------------------------------------------------------
+
+def draw_text_pil_or_cv(
+    img: np.ndarray,
+    text: str,
+    x: int,
+    y: int,
+    size: int = 16,
+    bold: bool = False,
+    vertical: bool = False,
+    ink: Tuple[int, int, int] = (0, 0, 0),
+    rng: Optional[random.Random] = None,
+    center: bool = False,
+) -> Tuple[int, int, int, int]:
+    """Render crisp horizontal or 90°-CCW vertical schematic text onto BGR img.
+    Returns drawn (x1, y1, x2, y2).
+    """
+    if rng is None:
+        rng = random.Random(0)
+    H, W = img.shape[:2]
+    use_hershey = rng.random() < 0.22 and len(text) <= 10 and all(ord(c) < 128 for c in text)
+    if use_hershey:
+        font_face = cv2.FONT_HERSHEY_SIMPLEX if not bold else cv2.FONT_HERSHEY_DUPLEX
+        fscale = max(0.38, size / 28.0)
+        thick = 2 if (bold or size >= 18) else 1
+        (tw, th), base = cv2.getTextSize(text, font_face, fscale, thick)
+        pad = 4
+        patch = np.full((th + base + 2 * pad, tw + 2 * pad), 255, dtype=np.uint8)
+        cv2.putText(patch, text, (pad, pad + th), font_face, fscale, 0, thick, cv2.LINE_AA)
+        mask = patch < 200
+    else:
+        font = _get_font(size, bold, rng)
+        if font is None:
+            font = ImageFont.load_default()
+        dummy = Image.new("L", (4, 4), 255)
+        dd = ImageDraw.Draw(dummy)
+        bb = dd.textbbox((0, 0), text, font=font)
+        tw = max(4, bb[2] - bb[0])
+        th = max(4, bb[3] - bb[1])
+        pad = 3
+        pil_im = Image.new("L", (tw + 2 * pad, th + 2 * pad), 255)
+        draw = ImageDraw.Draw(pil_im)
+        draw.text((pad - bb[0], pad - bb[1]), text, fill=0, font=font)
+        arr = np.array(pil_im)
+        mask = arr < 190
+
+    if vertical:
+        # Rotate 90° CCW (reads bottom-to-top, standard Pioneer schematic convention!)
+        mask = np.rot90(mask, k=1)
+
+    mh, mw = mask.shape
+    x0 = int(x - mw // 2) if center else int(x)
+    y0 = int(y - mh // 2) if center else int(y)
+
+    # Clip to canvas
+    sx0 = max(0, -x0)
+    sy0 = max(0, -y0)
+    dx0 = max(0, x0)
+    dy0 = max(0, y0)
+    dx1 = min(W, x0 + mw)
+    dy1 = min(H, y0 + mh)
+    if dx1 > dx0 and dy1 > dy0:
+        sub_mask = mask[sy0 : sy0 + (dy1 - dy0), sx0 : sx0 + (dx1 - dx0)]
+        roi = img[dy0:dy1, dx0:dx1]
+        roi[sub_mask] = ink
+    return (dx0, dy0, dx1, dy1)
+
+
+# ---------------------------------------------------------------------------
+# Realistic vintage text generators
+# ---------------------------------------------------------------------------
+
+def random_component_label(comp_type: str, idx: int, style: str, rng: random.Random) -> Tuple[str, str]:
+    """Return (refdes, value_or_part) realistic for vintage schematics."""
+    num = idx + rng.randint(1, 130)
+    if comp_type == "res":
+        if rng.random() < 0.12:
+            ref = f"VR{rng.randint(1,6)}{rng.choice(['a','b',''])}"
+            val = rng.choice(["10K", "50K", "100K", "100K A2", "250K", "5K"])
+        else:
+            ref = f"R{num}"
+            val = rng.choice([
+                "22", "47", "100", "220", "300", "470", "510", "1K", "1.2K", "1.6K", "2.2K",
+                "2.4K", "2.7K", "3.3K", "3.6K", "3.9K", "4.3K", "4.7K", "6.8K", "10K", "12K",
+                "15K", "16K", "18K", "22K", "33K", "47K", "51K", "56K", "62K", "75K", "100K",
+                "110K", "120K", "180K", "220K", "240K", "330K", "430K", "470K", "560K", "910K",
+                "1M", "2.2M", "4.7M", "2k2", "3k3", "4k7", "10k", "47k", "100k", "150(5W)",
+            ])
+        return ref, val
+    if comp_type == "cap":
+        if rng.random() < 0.15:
+            ref = f"{rng.choice(['VC','TC'])}{rng.randint(1,6)}"
+            val = rng.choice(["", "15P", "20P", "30P"])
+        else:
+            ref = f"C{num}"
+            val = rng.choice([
+                "5P", "10P", "15P", "18P", "22P", "39P", "47P", "56P", "100P", "220P",
+                "470P", "1000P", "1200P", "0.001", "0.0022", "0.0035", "0.0047", "0.01",
+                "0.018", "0.022", "0.047", "0.068", "0.1", "0.47", "10n", "22n", "100n", "1u",
+            ])
+        return ref, val
+    if comp_type == "polcap":
+        ref = f"C{num}"
+        if style == "pioneer" or rng.random() < 0.65:
+            val = rng.choice([
+                "0.1/35", "0.47/50", "1/25", "1/50", "2.2/25", "4.7/25", "6.8/16",
+                "10/16", "10/25", "10/35", "22/25", "47/6", "47/16", "47/25",
+                "100/16", "100/25", "100/35", "220/50", "470/50",
+            ])
+        else:
+            val = rng.choice(["4.7u", "10u", "22u", "47u", "100u", "220u", "470u"])
+        return ref, val
+    if comp_type == "ind":
+        return f"L{rng.randint(1,18)}", rng.choice(["1.2uH", "2.2uH", "4.7uH", "10uH", "18uH", "47uH", "100uH", "10mH"])
+    if comp_type == "transformer":
+        return f"T{rng.randint(1,9)}", rng.choice(["", "10.7MHz", "455KHz", "IFT", "OSC"])
+    if comp_type == "antenna":
+        return rng.choice(["ANT", "ANT1", "FM ANT", "AM ANT"]), ""
+    if comp_type == "diode":
+        return f"D{rng.randint(1,25)}", rng.choice(["1S2473", "1S1555", "1N4148", "1N4004", "1S2076", "OA90"])
+    if comp_type == "zener":
+        return rng.choice([f"ZD{rng.randint(1,18)}", f"D{rng.randint(10,25)}"]), rng.choice(["WZ-140", "WZ-061", "WZ-130", "1N4742", "5.6V", "12V", "14V"])
+    if comp_type == "npn":
+        ref = f"{rng.choice(['Q','Q','TR'])}{rng.randint(1,25)}"
+        part = rng.choice(["2SC1312", "2SC945A", "2SC1815", "2SD313", "2SC1345", "BC109", "BC338", "2N3904", "2SC828"])
+        return ref, part
+    if comp_type == "pnp":
+        ref = f"{rng.choice(['Q','Q','TR'])}{rng.randint(1,25)}"
+        part = rng.choice(["2SA733", "2SA726", "2SA816", "2SA1015", "2SB507", "BC557", "2N3906"])
+        return ref, part
+    if comp_type == "njf":
+        return f"Q{rng.randint(1,12)}", rng.choice(["2SK55", "2SK30AW", "2SK30A", "2SK19", "2N5457", "J201", "BF245"])
+    if comp_type == "pjf":
+        return f"Q{rng.randint(1,12)}", rng.choice(["2SJ74", "2SJ44", "2N5460", "J175", "2SJ103"])
+    if comp_type == "nmos":
+        return f"Q{rng.randint(1,12)}", rng.choice(["2N7000", "BS170", "IRF540", "3SK45", "2SK134"])
+    if comp_type == "pmos":
+        return f"Q{rng.randint(1,12)}", rng.choice(["BS250", "IRF9540", "2SJ49", "VP2106"])
+    if comp_type == "opamp":
+        return rng.choice([f"Q{rng.randint(8,14)}", f"U{rng.randint(1,4)}A", f"IC{rng.randint(1,4)}"]), rng.choice(["TA7136P", "NE5532", "LM741", "TL072", "uPC4558"])
+    if comp_type == "ic":
+        return f"IC{rng.randint(1,6)}", rng.choice(["HA1137", "HA1156W-P", "PA3001", "TA7317P", "uPC577H", "LM386", "NE555", "CA3089"])
+    if comp_type == "voltage":
+        return rng.choice(["V1", "B1", "BT1", ""]), rng.choice(["12V", "15V", "9V", "1v5", "24V", "+B"])
+    return "", ""
+
+
+# ---------------------------------------------------------------------------
+# 18 Multi-Style Symbol Renderers (all draw via LocalDraw, exact pins & bbox!)
+# ---------------------------------------------------------------------------
+
+def render_res(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    rot = 0 if orient == "H" else 90
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+    if style == "pioneer":
+        variant = rng.choices(["pioneer_zig", "us_zig", "pot"], weights=[0.74, 0.12, 0.14])[0]
+    elif style == "classic_gif":
+        variant = rng.choices(["iec_rect", "us_zig", "pot"], weights=[0.52, 0.38, 0.10])[0]
+    else:
+        variant = rng.choices(["pioneer_zig", "us_zig", "iec_rect", "pot"], weights=[0.42, 0.22, 0.20, 0.16])[0]
+
+    extra_pins = []
+    if variant == "iec_rect":
+        L = rng.uniform(36, 56)
+        H = rng.uniform(13, 19)
+        hl = L * 0.5
+        hh = H * 0.5
+        bg_fill = (255, 255, 255)
+        ld.rect(-hl, -hh, hl, hh, thickness=stroke, fill=bg_fill)
+        # Lead stubs inside bbox edge
+        stub = 4.0
+        ld.line(-hl - stub, 0, -hl, 0, thickness=stroke)
+        ld.line(hl, 0, hl + stub, 0, thickness=stroke)
+        # Optional internal value text like te_BlockingOscillator.gif
+        if orient == "H" and L >= 42 and rng.random() < 0.25:
+            val_txt = rng.choice(["2k7", "10k", "4k7", "1k", "47k", "100k"])
+            draw_text_pil_or_cv(img, val_txt, int(cx), int(cy), size=max(10, int(H - 3)), bold=False, ink=ink, rng=rng, center=True)
+        bx1, by1, bx2, by2 = ld.box_from_local(-hl - stub - 2, -hh - 3, hl + stub + 2, hh + 3)
+        p0, p1 = ld.pt(-hl - stub, 0), ld.pt(hl + stub, 0)
+        d0, d1 = ld.vec(-1, 0), ld.vec(1, 0)
+        return PlacedSymbol("res", bx1, by1, bx2, by2, [p0, p1], [d0, d1], orient=orient)
+
+    # Zigzag (Pioneer steep 6-peak, US zigzag, or Potentiometer)
+    if variant == "pioneer_zig":
+        n_peaks = rng.choice([5, 6, 6, 6, 7])
+        L = rng.uniform(44, 66)
+        amp = rng.uniform(8.0, 12.5)
+        t = max(2, stroke + rng.choice([0, 1]))
+    elif variant == "pot":
+        n_peaks = rng.choice([6, 7])
+        L = rng.uniform(54, 78)
+        amp = rng.uniform(8.5, 13.0)
+        t = max(2, stroke + rng.choice([0, 1]))
+    else:
+        n_peaks = rng.choice([4, 5, 6])
+        L = rng.uniform(36, 56)
+        amp = rng.uniform(7.5, 11.5)
+        t = max(2, stroke)
+
+    hl = L * 0.5
+    stub = 4.0
+    pts = [(-hl - stub, 0.0), (-hl, 0.0)]
+    step = L / (n_peaks * 2.0)
+    sign = 1.0 if rng.random() < 0.5 else -1.0
+    for i in range(n_peaks):
+        px = -hl + step * (2 * i + 1)
+        pts.append((px, sign * amp))
+        sign = -sign
+    pts.append((hl, 0.0))
+    pts.append((hl + stub, 0.0))
+    ld.polyline(pts, thickness=t)
+
+    by_lo = -amp - 4
+    by_hi = amp + 4
+    if variant == "pot":
+        # Wiper arrow from one side pointing to center of zigzag (like VR1a/VR2a in tile_10)
+        side = rng.choice([-1.0, 1.0])
+        wy_tip = side * (amp + 2.0)
+        wy_out = side * (amp + rng.uniform(16.0, 24.0))
+        ld.line(0.0, wy_out, 0.0, wy_tip, thickness=max(2, stroke))
+        ld.arrow_head(0.0, wy_tip, 0.0, wy_out, length=9.0, width=7.0)
+        if side < 0:
+            by_lo = wy_out - 2
+        else:
+            by_hi = wy_out + 2
+        extra_pins.append((*ld.pt(0.0, wy_out), ld.vec(0.0, side)))
+
+    bx1, by1, bx2, by2 = ld.box_from_local(-hl - stub - 2, by_lo, hl + stub + 2, by_hi)
+    p0, p1 = ld.pt(-hl - stub, 0.0), ld.pt(hl + stub, 0.0)
+    d0, d1 = ld.vec(-1, 0), ld.vec(1, 0)
+    return PlacedSymbol("res", bx1, by1, bx2, by2, [p0, p1], [d0, d1], extra_pins=extra_pins, orient=orient)
+
+
+def render_cap(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    rot = 0 if orient == "H" else 90
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+    if style == "pioneer":
+        variant = rng.choices(["thick", "thin", "var_arrow", "var_tbar"], weights=[0.66, 0.14, 0.10, 0.10])[0]
+    elif style == "classic_gif":
+        variant = rng.choices(["thick", "thin", "var_arrow"], weights=[0.42, 0.50, 0.08])[0]
+    else:
+        variant = rng.choices(["thick", "thin", "var_arrow", "var_tbar"], weights=[0.45, 0.25, 0.15, 0.15])[0]
+
+    plate_h = rng.uniform(22, 36)
+    hh = plate_h * 0.5
+    gap = rng.uniform(7.5, 13.5)
+    hg = gap * 0.5
+    if variant in ("thick", "var_arrow", "var_tbar"):
+        bar_w = rng.uniform(4.5, 8.5)
+    else:
+        bar_w = rng.uniform(2.0, 3.8)
+
+    # Left & right plates
+    ld.rect(-hg - bar_w, -hh, -hg, hh, thickness=0, fill=ink)
+    ld.rect(hg, -hh, hg + bar_w, hh, thickness=0, fill=ink)
+    stub = 4.5
+    ld.line(-hg - bar_w - stub, 0, -hg - bar_w, 0, thickness=stroke)
+    ld.line(hg + bar_w, 0, hg + bar_w + stub, 0, thickness=stroke)
+
+    extra_x = 0.0
+    extra_y = 0.0
+    if variant in ("var_arrow", "var_tbar"):
+        # Diagonal tuning shaft across capacitor plates (matches VC1 / TC1 in tile_02!)
+        s = rng.choice([-1.0, 1.0])
+        ax1, ay1 = -hg - bar_w - 8.0, s * (hh + 8.0)
+        ax2, ay2 = hg + bar_w + 10.0, -s * (hh + 10.0)
+        ld.line(ax1, ay1, ax2, ay2, thickness=max(2, stroke))
+        if variant == "var_arrow":
+            ld.arrow_head(ax2, ay2, ax1, ay1, length=10.0, width=7.5)
+        else:
+            # Flat perpendicular T-bar tip (TC1 trimmer cap style)
+            dx, dy = ax2 - ax1, ay2 - ay1
+            d = math.hypot(dx, dy) or 1.0
+            px, py = -dy / d * 6.5, dx / d * 6.5
+            ld.line(ax2 - px, ay2 - py, ax2 + px, ay2 + py, thickness=max(2, stroke))
+        extra_x = 10.0
+        extra_y = 10.0
+
+    bx1, by1, bx2, by2 = ld.box_from_local(
+        -hg - bar_w - stub - 2 - extra_x * 0.4,
+        -hh - 4 - extra_y,
+        hg + bar_w + stub + 2 + extra_x * 0.4,
+        hh + 4 + extra_y,
+    )
+    p0, p1 = ld.pt(-hg - bar_w - stub, 0.0), ld.pt(hg + bar_w + stub, 0.0)
+    d0, d1 = ld.vec(-1, 0), ld.vec(1, 0)
+    lhint = "varcap" if variant in ("var_arrow", "var_tbar") else ""
+    return PlacedSymbol("cap", bx1, by1, bx2, by2, [p0, p1], [d0, d1], label_hint=lhint, orient=orient)
+
+
+def render_polcap(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    # Polarity can face either way along the axis! kp0 = pos, kp1 = neg.
+    base_rot = 0 if orient == "H" else 90
+    rot = (base_rot + rng.choice([0, 180])) % 360
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+
+    if style == "pioneer":
+        variant = rng.choices(
+            ["pioneer_compact", "pioneer_hatch", "hollow_solid", "curved"],
+            weights=[0.52, 0.30, 0.10, 0.08],
+        )[0]
+    elif style == "classic_gif":
+        variant = rng.choices(
+            ["curved", "hollow_solid", "pioneer_compact", "pioneer_hatch"],
+            weights=[0.46, 0.32, 0.12, 0.10],
+        )[0]
+    else:
+        variant = rng.choices(
+            ["pioneer_compact", "pioneer_hatch", "hollow_solid", "curved"],
+            weights=[0.44, 0.24, 0.16, 0.16],
+        )[0]
+
+    stub = 5.0
+
+    # Positive plate on -x side, negative plate on +x side in local coords
+    if variant == "pioneer_compact":
+        # Authentic compact Pioneer electrolytic (C4, C11, C17, C19, C23, C48, C63!):
+        # Tight 3-5.5px gap, bold 7-10px hatched box (+ side), thick 5-7px solid black bar (- side), tucked '+'
+        plate_h = rng.uniform(22, 32)
+        hh = plate_h * 0.5
+        gap = rng.uniform(3.0, 5.5)
+        hg = gap * 0.5
+        pos_w = rng.uniform(6.5, 9.8)
+        neg_w = rng.uniform(4.8, 7.2)
+        t_box = max(2, stroke)
+        ld.rect(-hg - pos_w, -hh, -hg, hh, thickness=t_box, fill=(255, 255, 255))
+        n_stripes = rng.choice([2, 3, 3])
+        for k in range(n_stripes):
+            ty = -hh + (k + 0.5) * (plate_h / n_stripes)
+            ld.line(-hg - pos_w + 1.0, ty - 3.5, -hg - 1.0, ty + 3.5, thickness=max(2, stroke))
+        ld.rect(hg, -hh, hg + neg_w, hh, thickness=0, fill=ink)
+        ld.line(-hg - pos_w - stub, 0, -hg - pos_w, 0, thickness=stroke)
+        ld.line(hg + neg_w, 0, hg + neg_w + stub, 0, thickness=stroke)
+        plus_side = rng.choice([-1.0, 1.0])
+        ld.plus_sign(-hg - pos_w - rng.uniform(5.0, 8.0), plus_side * (hh * rng.uniform(0.60, 0.85)), arm=rng.uniform(4.0, 5.5), thickness=max(2, stroke))
+        lx_min, lx_max = -hg - pos_w - stub - 3, hg + neg_w + stub + 3
+        p_pos = ld.pt(-hg - pos_w - stub, 0.0)
+        p_neg = ld.pt(hg + neg_w + stub, 0.0)
+    elif variant == "pioneer_hatch":
+        # Slightly wider Pioneer hatched electrolytic
+        plate_h = rng.uniform(24, 36)
+        hh = plate_h * 0.5
+        gap = rng.uniform(6.0, 10.5)
+        hg = gap * 0.5
+        pos_w = rng.uniform(6.5, 9.5)
+        neg_w = rng.uniform(5.0, 7.5)
+        ld.rect(-hg - pos_w, -hh, -hg, hh, thickness=max(2, stroke), fill=(255, 255, 255))
+        n_stripes = rng.choice([2, 3, 4])
+        for k in range(n_stripes):
+            ty = -hh + (k + 0.5) * (plate_h / n_stripes)
+            ld.line(-hg - pos_w + 1, ty - 3.5, -hg - 1, ty + 3.5, thickness=max(2, stroke - 1))
+        ld.rect(hg, -hh, hg + neg_w, hh, thickness=0, fill=ink)
+        ld.line(-hg - pos_w - stub, 0, -hg - pos_w, 0, thickness=stroke)
+        ld.line(hg + neg_w, 0, hg + neg_w + stub, 0, thickness=stroke)
+        plus_side = rng.choice([-1.0, 1.0])
+        ld.plus_sign(-hg - pos_w - 6.0, plus_side * (hh * 0.72), arm=4.5, thickness=max(2, stroke - 1))
+        lx_min, lx_max = -hg - pos_w - stub - 3, hg + neg_w + stub + 3
+        p_pos = ld.pt(-hg - pos_w - stub, 0.0)
+        p_neg = ld.pt(hg + neg_w + stub, 0.0)
+    elif variant == "hollow_solid":
+        # TE PhaseShiftOsc style: hollow white rectangle (+ side) + solid black bar (- side)
+        plate_h = rng.uniform(24, 36)
+        hh = plate_h * 0.5
+        gap = rng.uniform(6.5, 11.5)
+        hg = gap * 0.5
+        pos_w = rng.uniform(5.5, 8.5)
+        neg_w = rng.uniform(5.0, 8.0)
+        ld.rect(-hg - pos_w, -hh, -hg, hh, thickness=max(2, stroke), fill=(255, 255, 255))
+        ld.rect(hg, -hh, hg + neg_w, hh, thickness=0, fill=ink)
+        ld.line(-hg - pos_w - stub, 0, -hg - pos_w, 0, thickness=stroke)
+        ld.line(hg + neg_w, 0, hg + neg_w + stub, 0, thickness=stroke)
+        if rng.random() < 0.75:
+            plus_side = rng.choice([-1.0, 1.0])
+            ld.plus_sign(-hg - pos_w - 6.0, plus_side * (hh * 0.72), arm=4.0, thickness=max(2, stroke - 1))
+        lx_min, lx_max = -hg - pos_w - stub - 3, hg + neg_w + stub + 3
+        p_pos = ld.pt(-hg - pos_w - stub, 0.0)
+        p_neg = ld.pt(hg + neg_w + stub, 0.0)
+    else:
+        # Classic curved-plate electrolytic
+        plate_h = rng.uniform(24, 36)
+        hh = plate_h * 0.5
+        gap = rng.uniform(7.0, 11.5)
+        hg = gap * 0.5
+        bar_w = rng.uniform(2.5, 5.0)
+        ld.rect(-hg - bar_w, -hh, -hg, hh, thickness=0, fill=ink)
+        arc_pts = []
+        for k in range(13):
+            u = -1.0 + 2.0 * k / 12.0
+            ay = u * hh
+            ax = hg + 5.5 * (u * u)
+            arc_pts.append((ax, ay))
+        ld.polyline(arc_pts, thickness=max(2, stroke + 1))
+        ld.line(-hg - bar_w - stub, 0, -hg - bar_w, 0, thickness=stroke)
+        ld.line(hg, 0, hg + 5.5 + stub, 0, thickness=stroke)
+        plus_side = rng.choice([-1.0, 1.0])
+        ld.plus_sign(-hg - bar_w - 6.0, plus_side * (hh * 0.7), arm=4.5, thickness=max(2, stroke - 1))
+        lx_min, lx_max = -hg - bar_w - stub - 3, hg + 5.5 + stub + 3
+        p_pos = ld.pt(-hg - bar_w - stub, 0.0)
+        p_neg = ld.pt(hg + 5.5 + stub, 0.0)
+
+    bx1, by1, bx2, by2 = ld.box_from_local(lx_min, -hh - 6, lx_max, hh + 6)
+    d_pos, d_neg = ld.vec(-1, 0), ld.vec(1, 0)
+    return PlacedSymbol("polcap", bx1, by1, bx2, by2, [p_pos, p_neg], [d_pos, d_neg], orient=orient)
+
+
+def _draw_cursive_coil(ld: LocalDraw, x0: float, x1: float, y_base: float, n_loops: int, amp: float, side: float, stroke: int):
+    """Draw authentic Pioneer cursive open-loop coil (matching L3/L4/T1/T2/T5!)."""
+    span = x1 - x0
+    step = span / max(1, n_loops)
+    # Build smooth parametric prolate cycloid creating tall rounded oval loops that cross cleanly at base
+    pts: List[Tuple[float, float]] = [(x0, y_base)]
+    samples_per_loop = 28
+    total = n_loops * samples_per_loop
+    # Amplitude A > step/(2*pi) creates crisp self-crossing loops at the base
+    retro = step * 0.27
+    for i in range(total + 1):
+        t = i / samples_per_loop  # 0 .. n_loops
+        theta = 2.0 * math.pi * t
+        # Taper retrograde slightly at very start/end so entry/exit leads meet cleanly
+        edge_taper = min(1.0, t / 0.18, (n_loops - t) / 0.18) if n_loops >= 2 else 1.0
+        px = x0 + t * step - retro * edge_taper * math.sin(theta)
+        py = y_base + side * amp * 0.5 * (1.0 - math.cos(theta))
+        pts.append((px, py))
+    pts.append((x1, y_base))
+    ld.polyline(pts, thickness=stroke)
+
+
+def _draw_bump_coil(ld: LocalDraw, x0: float, x1: float, y_base: float, n_bumps: int, amp: float, side: float, stroke: int):
+    """Draw classic scalloped semicircular hump coil."""
+    span = x1 - x0
+    step = span / max(1, n_bumps)
+    pts: List[Tuple[float, float]] = []
+    for k in range(n_bumps):
+        cx = x0 + (k + 0.5) * step
+        rx = step * 0.5
+        for j in range(13):
+            ang = math.pi * (1.0 - j / 12.0)  # pi -> 0
+            px = cx + rx * math.cos(ang)
+            py = y_base + side * amp * math.sin(ang)
+            pts.append((px, py))
+    ld.polyline(pts, thickness=stroke)
+
+
+def render_ind(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    rot = 0 if orient == "H" else 90
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+    if style == "pioneer":
+        variant = rng.choices(["cursive", "bump"], weights=[0.80, 0.20])[0]
+    else:
+        variant = rng.choices(["cursive", "bump"], weights=[0.48, 0.52])[0]
+
+    # Include compact 2-3 loop Pioneer chokes (L1 2.2uH in tile_03, L4 2.2uH in tile_05!) as well as 4-5 loop coils
+    n_loops = rng.choices([2, 3, 4, 5], weights=[0.28, 0.34, 0.24, 0.14])[0] if variant == "cursive" else rng.choice([3, 4, 5])
+    L = n_loops * rng.uniform(13.0, 18.0)
+    L = max(28.0, min(86.0, L))
+    hl = L * 0.5
+    amp = rng.uniform(14.0, 22.0)
+    side = rng.choice([-1.0, 1.0])
+    stub = 4.5
+    ld.line(-hl - stub, 0, -hl, 0, thickness=stroke)
+    ld.line(hl, 0, hl + stub, 0, thickness=stroke)
+
+    if variant == "cursive":
+        _draw_cursive_coil(ld, -hl, hl, 0.0, n_loops, amp, side, max(2, stroke))
+    else:
+        _draw_bump_coil(ld, -hl, hl, 0.0, n_loops, amp, side, max(2, stroke))
+
+    # Optional ferrite core line(s)
+    has_core = rng.random() < 0.30
+    core_extra = 0.0
+    if has_core:
+        cy1 = side * (amp + 5.0)
+        if rng.random() < 0.5:
+            ld.line(-hl + 2, cy1, hl - 2, cy1, thickness=max(2, stroke))
+        else:
+            seg = L / 7.0
+            for k in range(0, 7, 2):
+                ld.line(-hl + k * seg, cy1, min(hl, -hl + (k + 1.2) * seg), cy1, thickness=max(2, stroke))
+        core_extra = 8.0
+
+    y_lo = -amp - 4 - core_extra if side < 0 else -5
+    y_hi = 5 if side < 0 else amp + 4 + core_extra
+    bx1, by1, bx2, by2 = ld.box_from_local(-hl - stub - 2, y_lo, hl + stub + 2, y_hi)
+    p0, p1 = ld.pt(-hl - stub, 0.0), ld.pt(hl + stub, 0.0)
+    d0, d1 = ld.vec(-1, 0), ld.vec(1, 0)
+    return PlacedSymbol("ind", bx1, by1, bx2, by2, [p0, p1], [d0, d1], orient=orient)
+
+
+def render_transformer(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Unified 4-pin transformer (pri1, pri2, sec1, sec2).
+    Includes tall Pioneer RF transformers (T1/T2), shielded asymmetric IF transformers (T4/T5),
+    and classic iron/ferrite-core audio transformers!
+    """
+    rot = 0 if orient == "H" else 90
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+
+    if style == "pioneer":
+        variant = rng.choices(
+            ["pioneer_tall_arrow", "pioneer_asym_rf", "pioneer_double_arrow", "iron_core"],
+            weights=[0.36, 0.30, 0.20, 0.14],
+        )[0]
+    elif style == "classic_gif":
+        variant = rng.choices(
+            ["iron_core", "pioneer_tall_arrow", "pioneer_double_arrow"],
+            weights=[0.62, 0.23, 0.15],
+        )[0]
+    else:
+        variant = rng.choices(
+            ["pioneer_tall_arrow", "pioneer_asym_rf", "pioneer_double_arrow", "iron_core"],
+            weights=[0.32, 0.28, 0.18, 0.22],
+        )[0]
+
+    amp = rng.uniform(14.0, 21.0)
+    core_gap = rng.uniform(14.0, 24.0)
+    y_pri = -(amp + core_gap * 0.5)
+    y_sec = +(amp + core_gap * 0.5)
+    stub = 5.0
+
+    if variant == "pioneer_asym_rf":
+        # Authentic Pioneer RF/IF asymmetric transformer (T2/T4 in tile_02 & tile_03!):
+        # Primary: 6-8 cursive loops; Secondary: compact 2-4 cursive loops coupled across a long arrow shaft!
+        n1 = rng.choice([6, 7, 8])
+        n2 = rng.choice([2, 3, 4])
+        L1 = max(84.0, min(145.0, n1 * rng.uniform(14.0, 18.0)))
+        L2 = max(32.0, min(L1 * 0.65, n2 * rng.uniform(14.0, 17.5)))
+        hl = L1 * 0.5
+        hl2 = L2 * 0.5
+        sec_shift = rng.uniform(-(hl - hl2) * 0.6, (hl - hl2) * 0.6)
+        _draw_cursive_coil(ld, -hl, hl, y_pri, n1, amp, +1.0, max(2, stroke))
+        _draw_cursive_coil(ld, sec_shift - hl2, sec_shift + hl2, y_sec, n2, amp * 0.92, -1.0, max(2, stroke))
+        # Prominent tuning arrow shaft extending clearly beyond coils (teaches arrow tip != antenna!)
+        arrow_ext = rng.uniform(14.0, 26.0)
+        ld.line(-hl - 8, 0.0, hl + arrow_ext, 0.0, thickness=max(2, stroke))
+        ld.arrow_head(hl + arrow_ext + 2, 0.0, -hl, 0.0, length=12.0, width=7.5)
+        # Optional dashed shield can with hollow terminal rings (like T4 in tile_03!)
+        extra_pad_x = 6.0
+        extra_pad_y = 6.0
+        if rng.random() < 0.55:
+            sx1, sy1, sx2, sy2 = -hl - 10, y_pri - 14, hl + arrow_ext + 6, y_sec + 14
+            for (ax, ay, bx, by) in [(sx1, sy1, sx2, sy1), (sx2, sy1, sx2, sy2), (sx2, sy2, sx1, sy2), (sx1, sy2, sx1, sy1)]:
+                dist = math.hypot(bx - ax, by - ay)
+                n_seg = max(4, int(dist / 14))
+                for k in range(0, n_seg, 2):
+                    u0, u1 = k / n_seg, min(1.0, (k + 1.15) / n_seg)
+                    ld.line(ax + (bx - ax) * u0, ay + (by - ay) * u0, ax + (bx - ax) * u1, ay + (by - ay) * u1, thickness=max(2, stroke))
+            extra_pad_x = 12.0
+            extra_pad_y = 16.0
+        ld.line(-hl - stub, y_pri, -hl, y_pri, thickness=stroke)
+        ld.line(hl, y_pri, hl + stub, y_pri, thickness=stroke)
+        ld.line(sec_shift - hl2 - stub, y_sec, sec_shift - hl2, y_sec, thickness=stroke)
+        ld.line(sec_shift + hl2, y_sec, sec_shift + hl2 + stub, y_sec, thickness=stroke)
+        bx1, by1, bx2, by2 = ld.box_from_local(
+            -hl - stub - extra_pad_x,
+            y_pri - extra_pad_y,
+            max(hl + stub, hl + arrow_ext) + extra_pad_x,
+            y_sec + extra_pad_y,
+        )
+        pri1 = ld.pt(-hl - stub, y_pri)
+        pri2 = ld.pt(hl + stub, y_pri)
+        sec1 = ld.pt(sec_shift - hl2 - stub, y_sec)
+        sec2 = ld.pt(sec_shift + hl2 + stub, y_sec)
+        dirs = [ld.vec(-1, 0), ld.vec(1, 0), ld.vec(-1, 0), ld.vec(1, 0)]
+        return PlacedSymbol("transformer", bx1, by1, bx2, by2, [pri1, pri2, sec1, sec2], dirs, orient=orient)
+
+    if variant == "pioneer_tall_arrow":
+        n1 = rng.choice([5, 6, 7, 8, 9])
+        n2 = rng.choice([5, 6, 7, 8])
+        L = max(n1, n2) * rng.uniform(14.5, 18.5)
+        L = max(86.0, min(155.0, L))
+    else:
+        n1 = rng.choice([4, 5, 6, 7])
+        n2 = rng.choice([3, 4, 5, 6])
+        L = max(n1, n2) * rng.uniform(14.0, 19.0)
+        L = max(64.0, min(145.0, L))
+    hl = L * 0.5
+
+    if variant in ("pioneer_tall_arrow", "pioneer_double_arrow"):
+        _draw_cursive_coil(ld, -hl, hl, y_pri, n1, amp, +1.0, max(2, stroke))
+        _draw_cursive_coil(ld, -hl, hl, y_sec, n2, amp, -1.0, max(2, stroke))
+        if variant == "pioneer_tall_arrow":
+            arrow_ext = rng.uniform(12.0, 24.0)
+            ld.line(-hl - 8, 0.0, hl + arrow_ext, 0.0, thickness=max(2, stroke))
+            ld.arrow_head(hl + arrow_ext + 2, 0.0, -hl, 0.0, length=12.0, width=7.5)
+        else:
+            ld.line(-hl - 4, -3.5, hl + 8, -3.5, thickness=max(2, stroke))
+            ld.arrow_head(hl + 10, -3.5, -hl, -3.5, length=9.0, width=6.0)
+            ld.line(hl + 4, 3.5, -hl - 8, 3.5, thickness=max(2, stroke))
+            ld.arrow_head(-hl - 10, 3.5, hl, 3.5, length=9.0, width=6.0)
+    else:
+        _draw_bump_coil(ld, -hl, hl, y_pri, n1, amp, +1.0, max(2, stroke))
+        _draw_bump_coil(ld, -hl, hl, y_sec, n2, amp, -1.0, max(2, stroke))
+        dashed_core = rng.random() < 0.3
+        for cy_bar in (-3.5, 3.5):
+            if dashed_core:
+                seg = L / 7.0
+                for k in range(0, 7, 2):
+                    ld.line(-hl + k * seg, cy_bar, min(hl, -hl + (k + 1.2) * seg), cy_bar, thickness=max(2, stroke))
+            else:
+                ld.line(-hl, cy_bar, hl, cy_bar, thickness=max(2, stroke))
+        if rng.random() < 0.55:
+            dot_x = -hl - 3 if rng.random() < 0.5 else hl + 3
+            ld.circle(dot_x, y_pri + 5, 2.5, thickness=-1)
+            ld.circle(-dot_x if rng.random() < 0.4 else dot_x, y_sec - 5, 2.5, thickness=-1)
+
+    ld.line(-hl - stub, y_pri, -hl, y_pri, thickness=stroke)
+    ld.line(hl, y_pri, hl + stub, y_pri, thickness=stroke)
+    ld.line(-hl - stub, y_sec, -hl, y_sec, thickness=stroke)
+    ld.line(hl, y_sec, hl + stub, y_sec, thickness=stroke)
+
+    extra_pad_x = 4.0
+    extra_pad_y = 5.0
+    if variant == "pioneer_double_arrow" and rng.random() < 0.50:
+        sx1, sy1, sx2, sy2 = -hl - 10, y_pri - 14, hl + 10, y_sec + 14
+        for (ax, ay, bx, by) in [(sx1, sy1, sx2, sy1), (sx2, sy1, sx2, sy2), (sx2, sy2, sx1, sy2), (sx1, sy2, sx1, sy1)]:
+            dist = math.hypot(bx - ax, by - ay)
+            n_seg = max(4, int(dist / 14))
+            for k in range(0, n_seg, 2):
+                u0 = k / n_seg
+                u1 = min(1.0, (k + 1.15) / n_seg)
+                ld.line(ax + (bx - ax) * u0, ay + (by - ay) * u0, ax + (bx - ax) * u1, ay + (by - ay) * u1, thickness=max(2, stroke))
+        extra_pad_x = 12.0
+        extra_pad_y = 16.0
+
+    bx1, by1, bx2, by2 = ld.box_from_local(
+        -hl - stub - extra_pad_x,
+        y_pri - extra_pad_y,
+        hl + stub + extra_pad_x + (14.0 if variant == "pioneer_tall_arrow" else 0.0),
+        y_sec + extra_pad_y,
+    )
+    pri1 = ld.pt(-hl - stub, y_pri)
+    pri2 = ld.pt(hl + stub, y_pri)
+    sec1 = ld.pt(-hl - stub, y_sec)
+    sec2 = ld.pt(hl + stub, y_sec)
+    dirs = [ld.vec(-1, 0), ld.vec(1, 0), ld.vec(-1, 0), ld.vec(1, 0)]
+    return PlacedSymbol("transformer", bx1, by1, bx2, by2, [pri1, pri2, sec1, sec2], dirs, orient=orient)
+
+
+def render_antenna(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Strictly open-ended 1-pin antenna (kp0 = feed terminal at bottom)."""
+    rot = rng.choices([0, 270, 90], weights=[0.78, 0.14, 0.08])[0]
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+    variant = rng.choices(["whip_y", "inv_tri", "dipole_t", "ferrite_rod"], weights=[0.42, 0.25, 0.18, 0.15])[0]
+    t = max(2, stroke)
+
+    if variant == "whip_y":
+        h = rng.uniform(30, 46)
+        w = rng.uniform(22, 34)
+        # Stem from bottom (+h/2) up to top (-h/2)
+        ld.line(0, h * 0.5, 0, -h * 0.5, thickness=t)
+        # Left & right angled prongs meeting middle of stem
+        ld.line(0, h * 0.05, -w * 0.5, -h * 0.5, thickness=t)
+        ld.line(0, h * 0.05, w * 0.5, -h * 0.5, thickness=t)
+        bx1, by1, bx2, by2 = ld.box_from_local(-w * 0.5 - 4, -h * 0.5 - 4, w * 0.5 + 4, h * 0.5 + 3)
+        p0 = ld.pt(0, h * 0.5)
+    elif variant == "inv_tri":
+        h = rng.uniform(32, 46)
+        w = rng.uniform(22, 34)
+        ld.line(0, h * 0.5, 0, -h * 0.5, thickness=t)
+        ld.polyline([(-w * 0.5, -h * 0.5), (w * 0.5, -h * 0.5), (0, h * 0.08)], thickness=t, closed=True)
+        bx1, by1, bx2, by2 = ld.box_from_local(-w * 0.5 - 4, -h * 0.5 - 4, w * 0.5 + 4, h * 0.5 + 3)
+        p0 = ld.pt(0, h * 0.5)
+    elif variant == "dipole_t":
+        h = rng.uniform(28, 42)
+        w = rng.uniform(32, 48)
+        ld.line(0, h * 0.5, 0, -h * 0.35, thickness=t)
+        ld.line(-w * 0.5, -h * 0.35, w * 0.5, -h * 0.35, thickness=t)
+        # Small angled rabbit-ear tips
+        ld.line(-w * 0.5, -h * 0.35, -w * 0.5, -h * 0.5, thickness=t)
+        ld.line(w * 0.5, -h * 0.35, w * 0.5, -h * 0.5, thickness=t)
+        bx1, by1, bx2, by2 = ld.box_from_local(-w * 0.5 - 4, -h * 0.5 - 4, w * 0.5 + 4, h * 0.5 + 3)
+        p0 = ld.pt(0, h * 0.5)
+    else:
+        # Ferrite bar loop antenna with single feed tap
+        h = rng.uniform(36, 52)
+        w = rng.uniform(22, 30)
+        # Solid ferrite rod bar
+        ld.rect(-w * 0.48, -h * 0.45, -w * 0.16, h * 0.25, thickness=t, fill=ink)
+        # Vertical coil bumps alongside rod, top end open/floating, bottom end exits down
+        pts = [(0.0, -h * 0.35)]
+        for k in range(4):
+            y0 = -h * 0.35 + k * (h * 0.55 / 4.0)
+            y1 = -h * 0.35 + (k + 1) * (h * 0.55 / 4.0)
+            ym = 0.5 * (y0 + y1)
+            for j in range(9):
+                ang = -math.pi * 0.5 + math.pi * j / 8.0
+                pts.append((w * 0.05 + w * 0.38 * math.cos(ang), ym + (y1 - y0) * 0.5 * math.sin(ang)))
+        pts.append((0.0, h * 0.5))
+        ld.polyline(pts, thickness=t)
+        bx1, by1, bx2, by2 = ld.box_from_local(-w * 0.52 - 3, -h * 0.48 - 3, w * 0.48 + 4, h * 0.5 + 3)
+        p0 = ld.pt(0, h * 0.5)
+
+    return PlacedSymbol("antenna", bx1, by1, bx2, by2, [p0], [ld.vec(0, 1)], orient="V")
+
+
+def render_diode_or_zener(img, cx, cy, orient, is_zener: bool, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    base_rot = 0 if orient == "H" else 90
+    rot = (base_rot + rng.choice([0, 180])) % 360
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+
+    solid = True if (style == "pioneer" and rng.random() < 0.85) else (rng.random() < 0.60)
+    tri_l = rng.uniform(18, 28)
+    tri_h = rng.uniform(20, 30)
+    hl = tri_l * 0.5
+    hh = tri_h * 0.5
+    bar_t = rng.uniform(3.5, 5.5) if solid else max(2.0, stroke + 0.5)
+    stub = 5.0
+
+    # Anode at -x, Cathode at +x
+    tri_pts = [(-hl, -hh), (-hl, hh), (hl, 0.0)]
+    if solid:
+        ld.fill_poly(tri_pts)
+    else:
+        ld.fill_poly(tri_pts, color=(255, 255, 255))
+        ld.polyline(tri_pts, thickness=max(2, stroke), closed=True)
+
+    # Cathode bar
+    ld.line(hl, -hh, hl, hh, thickness=int(round(bar_t)))
+
+    extra_x = 0.0
+    extra_y = 0.0
+    if is_zener:
+        # Bent angled Z-wings at ends of cathode bar (matches ZD15 & D17 in tile_12!)
+        wing_l = rng.uniform(6.0, 9.5)
+        wing_a = rng.uniform(4.5, 7.5)
+        if rng.random() < 0.78:
+            # S-wing (standard Pioneer Zener style: one wing forward, one back)
+            s = rng.choice([-1.0, 1.0])
+            ld.line(hl, -hh, hl + s * wing_a, -hh - wing_l * 0.55, thickness=max(2, int(round(bar_t * 0.85))))
+            ld.line(hl, hh, hl - s * wing_a, hh + wing_l * 0.55, thickness=max(2, int(round(bar_t * 0.85))))
+        else:
+            # Symmetric wings bent back toward anode
+            ld.line(hl, -hh, hl - wing_a, -hh - wing_l * 0.45, thickness=max(2, int(round(bar_t * 0.85))))
+            ld.line(hl, hh, hl - wing_a, hh + wing_l * 0.45, thickness=max(2, int(round(bar_t * 0.85))))
+        extra_x = wing_a * 0.7
+        extra_y = wing_l * 0.65
+    elif rng.random() < 0.12:
+        # Occasional LED emission arrows (like te_BlockingOscillator.gif)
+        ld.line(2, -hh - 4, 10, -hh - 12, thickness=max(1, stroke - 1))
+        ld.arrow_head(11, -hh - 13, 2, -hh - 4, length=6, width=4.5)
+        ld.line(8, -hh + 1, 16, -hh - 7, thickness=max(1, stroke - 1))
+        ld.arrow_head(17, -hh - 8, 8, -hh + 1, length=6, width=4.5)
+        extra_y = 10.0
+
+    # Lead stubs
+    ld.line(-hl - stub, 0, -hl, 0, thickness=stroke)
+    ld.line(hl, 0, hl + stub, 0, thickness=stroke)
+
+    bx1, by1, bx2, by2 = ld.box_from_local(
+        -hl - stub - 2,
+        -hh - 4 - extra_y,
+        hl + stub + 2 + extra_x,
+        hh + 4 + extra_y,
+    )
+    p_anode = ld.pt(-hl - stub, 0.0)
+    p_cathode = ld.pt(hl + stub, 0.0)
+    d_a, d_c = ld.vec(-1, 0), ld.vec(1, 0)
+    return PlacedSymbol("zener" if is_zener else "diode", bx1, by1, bx2, by2, [p_anode, p_cathode], [d_a, d_c], orient=orient)
+
+
+def render_bjt(img, cx, cy, is_pnp: bool, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Render NPN or PNP BJT with exact B, C, E keypoints in all 4 rotations + mirrors!"""
+    rot = rng.choice([0, 90, 180, 270])
+    flip_y = rng.random() < 0.5
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
+
+    circled = rng.random() < (0.88 if style == "pioneer" else 0.72)
+    r = rng.uniform(28.0, 43.0) if style == "pioneer" else rng.uniform(22.0, 36.0)
+    t_ring = max(2, stroke + (1 if style == "pioneer" else 0))
+
+    if circled:
+        ld.circle(0, 0, r, thickness=t_ring, fill=(255, 255, 255))
+
+    # Local canonical orientation: B enters from left (-x), C exits top-right (+y=-r), E exits bottom-right (+y=+r)
+    bar_x = -r * 0.28
+    bar_h = r * 0.92
+    bar_t = max(4, int(round(r * 0.17)))
+    # Thick solid base bar
+    ld.rect(bar_x - bar_t * 0.5, -bar_h * 0.5, bar_x + bar_t * 0.5, bar_h * 0.5, thickness=0, fill=ink)
+
+    # Base stem from left rim to base bar
+    bx_pin = -r - 3.0
+    ld.line(bx_pin, 0.0, bar_x, 0.0, thickness=max(2, stroke))
+
+    # Collector leg (top, exits straight up at x = +r*0.38 or diagonally out rim then turns vertical)
+    leg_x = r * 0.38
+    leg_y_exit = math.sqrt(max(16.0, r * r - leg_x * leg_x))
+    c_start = (bar_x + bar_t * 0.3, -bar_h * 0.22)
+    c_mid = (leg_x, -leg_y_exit * 0.88)
+    c_pin = (leg_x, -r - 3.0)
+    ld.line(c_start[0], c_start[1], c_mid[0], c_mid[1], thickness=max(2, stroke))
+    ld.line(c_mid[0], c_mid[1], c_pin[0], c_pin[1], thickness=max(2, stroke))
+
+    # Emitter leg (bottom, with unmistakable filled arrow!)
+    e_start = (bar_x + bar_t * 0.3, bar_h * 0.22)
+    e_mid = (leg_x, leg_y_exit * 0.88)
+    e_pin = (leg_x, r + 3.0)
+    ld.line(e_start[0], e_start[1], e_mid[0], e_mid[1], thickness=max(2, stroke))
+    ld.line(e_mid[0], e_mid[1], e_pin[0], e_pin[1], thickness=max(2, stroke))
+
+    # Crisp arrow on Emitter leg
+    arrow_len = max(9.5, r * 0.34)
+    arrow_w = max(7.5, r * 0.26)
+    if not is_pnp:
+        # NPN: arrow points OUTWARD (from base bar toward e_mid)
+        t_pos = 0.82
+        tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
+        ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
+        ld.arrow_head(tx, ty, e_start[0], e_start[1], length=arrow_len, width=arrow_w)
+    else:
+        # PNP: arrow points INWARD (from e_mid toward base bar)
+        t_pos = 0.26
+        tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
+        ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
+        ld.arrow_head(tx, ty, e_mid[0], e_mid[1], length=arrow_len, width=arrow_w)
+
+    pad = 4.0 if circled else 5.0
+    bx1, by1, bx2, by2 = ld.box_from_local(-r - pad, -r - pad, r + pad, r + pad)
+    pB = ld.pt(bx_pin, 0.0)
+    pC = ld.pt(c_pin[0], c_pin[1])
+    pE = ld.pt(e_pin[0], e_pin[1])
+    dirs = [ld.vec(-1, 0), ld.vec(0, -1), ld.vec(0, 1)]
+    return PlacedSymbol("pnp" if is_pnp else "npn", bx1, by1, bx2, by2, [pB, pC, pE], dirs, orient="H")
+
+
+def render_jfet(img, cx, cy, is_pjf: bool, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Render N-JFET or P-JFET matching Pioneer 2SK55 / 2SK30AW (tile_02, tile_08)!
+    Keypoints: G, D, S.
+    """
+    rot = rng.choice([0, 90, 180, 270])
+    flip_y = rng.random() < 0.5
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
+
+    circled = rng.random() < (0.88 if style == "pioneer" else 0.72)
+    r = rng.uniform(28.0, 42.0) if style == "pioneer" else rng.uniform(22.0, 35.0)
+    t_ring = max(2, stroke + (1 if style == "pioneer" else 0))
+
+    if circled:
+        ld.circle(0, 0, r, thickness=t_ring, fill=(255, 255, 255))
+
+    # Channel bar vertical inside circle
+    bar_x = -r * 0.12
+    bar_h = r * 0.92
+    bar_t = max(4, int(round(r * 0.16)))
+    ld.rect(bar_x - bar_t * 0.5, -bar_h * 0.5, bar_x + bar_t * 0.5, bar_h * 0.5, thickness=0, fill=ink)
+
+    # Right-angle Drain (top) and Source (bottom) legs (rectangular U-bracket!)
+    leg_x = r * 0.42
+    d_y = -bar_h * 0.38
+    s_y = +bar_h * 0.38
+    d_pin = (leg_x, -r - 3.0)
+    s_pin = (leg_x, r + 3.0)
+    ld.polyline([(bar_x, d_y), (leg_x, d_y), d_pin], thickness=max(2, stroke))
+    ld.polyline([(bar_x, s_y), (leg_x, s_y), s_pin], thickness=max(2, stroke))
+
+    # Gate stem perpendicular from left rim to channel bar (centered or slightly offset toward S)
+    g_y = rng.choice([0.0, 0.0, s_y * 0.65])
+    g_pin = (-r - 3.0, g_y)
+    ld.line(g_pin[0], g_y, bar_x - bar_t * 0.4, g_y, thickness=max(2, stroke))
+
+    arrow_len = max(9.5, r * 0.34)
+    arrow_w = max(7.5, r * 0.26)
+    if not is_pjf:
+        # NJF: gate arrow points INWARD toward channel bar
+        ld.arrow_head(bar_x - bar_t * 0.5, g_y, g_pin[0], g_y, length=arrow_len, width=arrow_w)
+    else:
+        # PJF: gate arrow points OUTWARD away from channel bar
+        ld.arrow_head(g_pin[0] + r * 0.28, g_y, bar_x, g_y, length=arrow_len, width=arrow_w)
+
+    # Pioneer often puts a tiny 'S' beside source outside circle
+    if style == "pioneer" and rng.random() < 0.45:
+        sx, sy = ld.pt(leg_x + 12, r * 0.72)
+        draw_text_pil_or_cv(img, "S", int(sx), int(sy), size=14, bold=False, ink=ink, rng=rng, center=True)
+
+    pad = 4.0
+    bx1, by1, bx2, by2 = ld.box_from_local(-r - pad, -r - pad, r + pad, r + pad)
+    pG = ld.pt(g_pin[0], g_pin[1])
+    pD = ld.pt(d_pin[0], d_pin[1])
+    pS = ld.pt(s_pin[0], s_pin[1])
+    dirs = [ld.vec(-1, 0), ld.vec(0, -1), ld.vec(0, 1)]
+    return PlacedSymbol("pjf" if is_pjf else "njf", bx1, by1, bx2, by2, [pG, pD, pS], dirs, orient="H")
+
+
+def render_mosfet(img, cx, cy, is_pmos: bool, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Render N-MOSFET or P-MOSFET with insulated gate bar + 3-segment channel + body arrow.
+    Keypoints: G, D, S.
+    """
+    rot = rng.choice([0, 90, 180, 270])
+    flip_y = rng.random() < 0.5
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
+
+    circled = rng.random() < 0.70
+    r = rng.uniform(26.0, 40.0)
+    t = max(2, stroke)
+    if circled:
+        ld.circle(0, 0, r, thickness=t, fill=(255, 255, 255))
+
+    gate_x = -r * 0.42
+    chan_x = -r * 0.18
+    bar_h = r * 0.92
+    # Insulated gate plate + lead
+    ld.line(gate_x, -bar_h * 0.46, gate_x, bar_h * 0.46, thickness=max(3, t + 1))
+    g_y = bar_h * 0.36
+    g_pin = (-r - 3.0, g_y)
+    ld.line(g_pin[0], g_y, gate_x, g_y, thickness=t)
+
+    # 3-segment broken channel bar (enhancement MOSFET)
+    seg_h = bar_h * 0.24
+    for cy_seg in (-bar_h * 0.36, 0.0, bar_h * 0.36):
+        ld.line(chan_x, cy_seg - seg_h * 0.5, chan_x, cy_seg + seg_h * 0.5, thickness=max(3, t + 1))
+
+    # Drain, Source, and wide unmistakable substrate arrow span
+    leg_x = r * 0.48
+    d_y = -bar_h * 0.36
+    s_y = bar_h * 0.36
+    d_pin = (leg_x, -r - 3.0)
+    s_pin = (leg_x, r + 3.0)
+    ld.polyline([(chan_x, d_y), (leg_x, d_y), d_pin], thickness=t)
+    ld.polyline([(chan_x, s_y), (leg_x, s_y), s_pin], thickness=t)
+    ld.polyline([(chan_x, 0.0), (leg_x, 0.0), (leg_x, s_y)], thickness=t)
+
+    arrow_len = max(9.0, r * 0.31)
+    arrow_w = max(7.0, r * 0.24)
+    if not is_pmos:
+        # NMOS: unmistakable arrow pointing INWARD toward channel bar
+        ld.arrow_head(chan_x + 2.0, 0.0, leg_x, 0.0, length=arrow_len, width=arrow_w)
+    else:
+        # PMOS: unmistakable arrow pointing OUTWARD away from channel bar toward leg_x
+        ld.arrow_head(leg_x - 1.5, 0.0, chan_x, 0.0, length=arrow_len, width=arrow_w)
+
+    pad = 4.0
+    bx1, by1, bx2, by2 = ld.box_from_local(-r - pad, -r - pad, r + pad, r + pad)
+    pG = ld.pt(g_pin[0], g_pin[1])
+    pD = ld.pt(d_pin[0], d_pin[1])
+    pS = ld.pt(s_pin[0], s_pin[1])
+    dirs = [ld.vec(-1, 0), ld.vec(0, -1), ld.vec(0, 1)]
+    return PlacedSymbol("pmos" if is_pmos else "nmos", bx1, by1, bx2, by2, [pG, pD, pS], dirs, orient="H")
+
+
+def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Render large Pioneer TA7136P-style OR medium NE5532-style op-amp.
+    Keypoints: in_pos, in_neg, out.
+    """
+    rot = rng.choices([0, 180, 90, 270], weights=[0.58, 0.32, 0.05, 0.05])[0]
+    flip_y = rng.random() < 0.5  # swaps + on top vs - on top
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
+
+    is_pioneer_large = (style == "pioneer" and rng.random() < 0.65) or (style == "mixed_dense" and rng.random() < 0.45)
+    if is_pioneer_large:
+        L = rng.uniform(125, 185)
+        H = rng.uniform(100, 150)
+        t = max(3, stroke + 1)
+    else:
+        L = rng.uniform(62, 112)
+        H = rng.uniform(54, 98)
+        t = max(2, stroke)
+
+    hl = L * 0.5
+    hh = H * 0.5
+    tri_pts = [(-hl, -hh), (-hl, hh), (hl, 0.0)]
+    ld.fill_poly(tri_pts, color=(255, 255, 255))
+    ld.polyline(tri_pts, thickness=t, closed=True)
+
+    # Input pins at flat base (-hl), output pin at apex (+hl) — span both classic (0.48) & wide Pioneer TA7136P (0.68)!
+    in_off = hh * rng.uniform(0.46, 0.70)
+    stub = 6.0
+    ld.line(-hl - stub, -in_off, -hl, -in_off, thickness=stroke)
+    ld.line(-hl - stub, +in_off, -hl, +in_off, thickness=stroke)
+    ld.line(hl, 0.0, hl + stub, 0.0, thickness=stroke)
+
+    # '+' and '-' symbols inside (Pioneer TA7136P sometimes omits +/- and uses pin numbers 1..7!)
+    draw_plus_minus = (not is_pioneer_large) or (rng.random() < 0.55)
+    if draw_plus_minus:
+        pm_arm = max(4.0, H * 0.055)
+        ld.plus_sign(-hl + L * 0.14, -in_off, arm=pm_arm, thickness=max(2, stroke - 1))
+        ld.minus_sign(-hl + L * 0.14, +in_off, arm=pm_arm, thickness=max(2, stroke - 1))
+
+    # Optional RefDes inside triangle (like 'Q10' in tile_09!)
+    if is_pioneer_large and rng.random() < 0.78:
+        tx, ty = ld.pt(-hl * 0.22, 0.0)
+        draw_text_pil_or_cv(img, rng.choice(["Q10", "Q9", "IC1", "IC2", "U1"]), int(tx), int(ty), size=int(H * 0.22), bold=False, ink=ink, rng=rng, center=True)
+
+    # Optional pin numbers & power/comp pins along sloped edges (like tile_09 & esp_p06-f1)
+    extra_pins: List[Tuple[float, float, Tuple[float, float]]] = []
+    if rng.random() < 0.72:
+        # Pin numbers near base & apex
+        for lx, ly, num in [(-hl - 10, -in_off - 10, "1" if is_pioneer_large else "3"),
+                            (-hl - 10, +in_off + 10, "2"),
+                            (hl + 8, -12, "6" if is_pioneer_large else "1")]:
+            px, py = ld.pt(lx, ly)
+            draw_text_pil_or_cv(img, num, int(px), int(py), size=max(11, int(H * 0.14)), bold=False, ink=ink, rng=rng, center=True)
+
+        # Supply / compensation stubs exiting top & bottom sloped edges
+        for sx_frac, top_sign, pnum in [(-0.18, -1.0, "7" if is_pioneer_large else "8"),
+                                         (-0.18, +1.0, "4")]:
+            if rng.random() < 0.75:
+                sx = sx_frac * L
+                # y on triangle sloped edge at x = sx:
+                frac = (sx + hl) / L  # 0 at base, 1 at apex
+                edge_y = top_sign * hh * (1.0 - frac)
+                out_y = top_sign * (hh + 4.0)
+                ld.line(sx, edge_y, sx, out_y, thickness=stroke)
+                extra_pins.append((*ld.pt(sx, out_y), ld.vec(0.0, top_sign)))
+                nx, ny = ld.pt(sx + 10, edge_y + top_sign * 10)
+                draw_text_pil_or_cv(img, pnum, int(nx), int(ny), size=max(11, int(H * 0.13)), bold=False, ink=ink, rng=rng, center=True)
+
+    bx1, by1, bx2, by2 = ld.box_from_local(-hl - stub - 2, -hh - 4, hl + stub + 2, hh + 4)
+    p_pos = ld.pt(-hl - stub, -in_off)
+    p_neg = ld.pt(-hl - stub, +in_off)
+    p_out = ld.pt(hl + stub, 0.0)
+    dirs = [ld.vec(-1, 0), ld.vec(-1, 0), ld.vec(1, 0)]
+    return PlacedSymbol("opamp", bx1, by1, bx2, by2, [p_pos, p_neg, p_out], dirs, extra_pins=extra_pins, orient="H")
+
+
+def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Render multi-pin DIP IC box (like HA1137 in tile_05 or P06 block in esp_p88).
+    4 representative pin keypoints (p0, p1, p2, p3).
+    """
+    horiz = rng.random() < 0.78
+    if horiz:
+        W = rng.uniform(130, 240)
+        H = rng.uniform(76, 126)
+        n_side = rng.randint(4, 7)
+    else:
+        W = rng.uniform(78, 122)
+        H = rng.uniform(125, 210)
+        n_side = rng.randint(4, 6)
+
+    hw, hh = W * 0.5, H * 0.5
+    t = max(3, stroke + (1 if style == "pioneer" else 0))
+    fill = (224, 224, 210) if (style == "classic_gif" and rng.random() < 0.35) else (255, 255, 255)
+    ld = LocalDraw(img, cx, cy, rot_deg=0, ink=ink)
+    ld.rect(-hw, -hh, hw, hh, thickness=t, fill=fill)
+
+    # Part number inside box
+    part = rng.choice(["HA1137", "HA1156W-P", "PA3001", "TA7317P", "uPC577H", "LM386", "NE555", "CA3089", "IC1"])
+    draw_text_pil_or_cv(img, part, int(cx), int(cy), size=max(16, int(min(W, H) * 0.25)), bold=True, ink=ink, rng=rng, center=True)
+
+    # Place pins along both long edges + pin numbers inside box!
+    stub = 6.0
+    all_pins: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    pnum_size = max(11, int(min(W, H) * 0.17))
+
+    if horiz:
+        xs = np.linspace(-hw * 0.78, hw * 0.78, n_side)
+        for i, px in enumerate(xs):
+            # Top pin
+            ld.line(px, -hh, px, -hh - stub, thickness=stroke)
+            all_pins.append((ld.pt(px, -hh - stub), (0.0, -1.0)))
+            draw_text_pil_or_cv(img, str(i + 1), int(cx + px), int(cy - hh + pnum_size * 0.85), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
+        for i, px in enumerate(reversed(xs)):
+            # Bottom pin
+            ld.line(px, hh, px, hh + stub, thickness=stroke)
+            all_pins.append((ld.pt(px, hh + stub), (0.0, 1.0)))
+            draw_text_pil_or_cv(img, str(n_side + i + 1), int(cx + px), int(cy + hh - pnum_size * 0.85), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
+        # Pick 4 corner-most pins in canonical order: top-left, top-right, bottom-right, bottom-left
+        key_indices = [0, n_side - 1, n_side, 2 * n_side - 1]
+    else:
+        ys = np.linspace(-hh * 0.78, hh * 0.78, n_side)
+        for i, py in enumerate(ys):
+            ld.line(-hw, py, -hw - stub, py, thickness=stroke)
+            all_pins.append((ld.pt(-hw - stub, py), (-1.0, 0.0)))
+            draw_text_pil_or_cv(img, str(i + 1), int(cx - hw + pnum_size * 0.85), int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
+        for i, py in enumerate(reversed(ys)):
+            ld.line(hw, py, hw + stub, py, thickness=stroke)
+            all_pins.append((ld.pt(hw + stub, py), (1.0, 0.0)))
+            draw_text_pil_or_cv(img, str(n_side + i + 1), int(cx + hw - pnum_size * 0.85), int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
+        key_indices = [0, n_side - 1, n_side, 2 * n_side - 1]
+
+    k_pins = [all_pins[i][0] for i in key_indices]
+    k_dirs = [all_pins[i][1] for i in key_indices]
+    extra_pins = [(*all_pins[i][0], all_pins[i][1]) for i in range(len(all_pins)) if i not in key_indices]
+
+    if horiz:
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - 3, -hh - stub - 2, hw + 3, hh + stub + 2)
+    else:
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - stub - 2, -hh - 3, hw + stub + 2, hh + 3)
+
+    return PlacedSymbol("ic", bx1, by1, bx2, by2, k_pins, k_dirs, extra_pins=extra_pins, orient="H" if horiz else "V")
+
+
+def render_voltage(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Voltage source: circle with +/- or AC '~', OR multi-plate DC battery (kp0=pos, kp1=neg)."""
+    base_rot = 0 if orient == "H" else 90
+    rot = (base_rot + rng.choice([0, 180])) % 360
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+    variant = rng.choices(["circle_dc", "battery", "circle_ac"], weights=[0.42, 0.43, 0.15])[0]
+    t = max(2, stroke)
+    stub = 5.0
+
+    if variant in ("circle_dc", "circle_ac"):
+        r = rng.uniform(19.0, 29.0)
+        ld.circle(0, 0, r, thickness=t, fill=(255, 255, 255))
+        ld.line(-r - stub, 0, -r, 0, thickness=t)
+        ld.line(r, 0, r + stub, 0, thickness=t)
+        if variant == "circle_dc":
+            ld.plus_sign(-r * 0.45, 0, arm=max(4.0, r * 0.22), thickness=max(2, t - 1))
+            ld.minus_sign(+r * 0.45, 0, arm=max(4.0, r * 0.22), thickness=max(2, t - 1))
+        else:
+            # Crisp sine wave '~' inside circle
+            spts = []
+            for k in range(17):
+                u = -1.0 + 2.0 * k / 16.0
+                spts.append((u * r * 0.55, math.sin(u * math.pi) * r * 0.32))
+            ld.polyline(spts, thickness=max(2, t))
+        bx1, by1, bx2, by2 = ld.box_from_local(-r - stub - 2, -r - 3, r + stub + 2, r + 3)
+        p_pos = ld.pt(-r - stub, 0)
+        p_neg = ld.pt(r + stub, 0)
+    else:
+        # Multi-plate DC battery (1 or 2 cell pairs: long thin '+' plate, short thick '-' plate)
+        n_cells = rng.choice([1, 2])
+        long_h = rng.uniform(28, 38)
+        short_h = long_h * rng.uniform(0.45, 0.56)
+        pitch = rng.uniform(7.5, 11.0)
+        total_w = pitch * (2 * n_cells - 1)
+        x_start = -total_w * 0.5
+        for c_idx in range(n_cells):
+            xp = x_start + c_idx * 2 * pitch
+            xn = xp + pitch
+            # Long thin positive plate
+            ld.line(xp, -long_h * 0.5, xp, long_h * 0.5, thickness=max(2, t))
+            # Short thick negative plate
+            ld.line(xn, -short_h * 0.5, xn, short_h * 0.5, thickness=max(4, t + 2))
+        ld.line(x_start - stub, 0, x_start, 0, thickness=t)
+        ld.line(x_start + total_w, 0, x_start + total_w + stub, 0, thickness=t)
+        ld.plus_sign(x_start - 7, -long_h * 0.36, arm=4.5, thickness=max(2, t - 1))
+        bx1, by1, bx2, by2 = ld.box_from_local(x_start - stub - 5, -long_h * 0.5 - 4, x_start + total_w + stub + 3, long_h * 0.5 + 4)
+        p_pos = ld.pt(x_start - stub, 0)
+        p_neg = ld.pt(x_start + total_w + stub, 0)
+
+    return PlacedSymbol("voltage", bx1, by1, bx2, by2, [p_pos, p_neg], [ld.vec(-1, 0), ld.vec(1, 0)], orient=orient)
+
+
+def render_gnd(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+    """Render ground symbol: Pioneer chassis-rake (////), classic 3-bar earth, or triangle ground.
+    kp0 = gnd terminal at top of stem.
+    """
+    rot = rng.choices([0, 90, 270], weights=[0.90, 0.05, 0.05])[0]
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+
+    if style == "pioneer":
+        variant = rng.choices(["pioneer_rake", "earth_3bar", "triangle"], weights=[0.78, 0.16, 0.06])[0]
+    elif style == "classic_gif":
+        variant = rng.choices(["earth_3bar", "triangle", "pioneer_rake"], weights=[0.62, 0.23, 0.15])[0]
+    else:
+        variant = rng.choices(["pioneer_rake", "earth_3bar", "triangle"], weights=[0.50, 0.35, 0.15])[0]
+
+    t = max(2, stroke)
+    stem_top = -14.0
+    bar_y = 0.0
+    ld.line(0, stem_top, 0, bar_y, thickness=t)
+
+    if variant == "pioneer_rake":
+        # Authentic Pioneer chassis-rake: thick horizontal bar + 3-4 slanted /// teeth!
+        w = rng.uniform(22, 34)
+        hw = w * 0.5
+        ld.line(-hw, bar_y, hw, bar_y, thickness=max(3, t + 1))
+        n_teeth = rng.choice([3, 4])
+        tooth_h = rng.uniform(8.5, 13.0)
+        slant = rng.uniform(4.5, 7.5)
+        for tx in np.linspace(-hw + 2.0, hw - 2.0, n_teeth):
+            ld.line(tx, bar_y, tx - slant, bar_y + tooth_h, thickness=max(2, t))
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - slant - 2, stem_top - 2, hw + 3, bar_y + tooth_h + 3)
+    elif variant == "earth_3bar":
+        w = rng.uniform(22, 34)
+        sp = rng.uniform(4.5, 6.5)
+        ld.line(-w * 0.5, bar_y, w * 0.5, bar_y, thickness=max(2, t))
+        ld.line(-w * 0.32, bar_y + sp, w * 0.32, bar_y + sp, thickness=max(2, t))
+        ld.line(-w * 0.14, bar_y + 2 * sp, w * 0.14, bar_y + 2 * sp, thickness=max(2, t))
+        bx1, by1, bx2, by2 = ld.box_from_local(-w * 0.5 - 3, stem_top - 2, w * 0.5 + 3, bar_y + 2 * sp + 4)
+    else:
+        w = rng.uniform(18, 28)
+        th = rng.uniform(13, 19)
+        pts = [(-w * 0.5, bar_y), (w * 0.5, bar_y), (0, bar_y + th)]
+        if rng.random() < 0.3:
+            ld.fill_poly(pts)
+        else:
+            ld.polyline(pts, thickness=t, closed=True)
+        bx1, by1, bx2, by2 = ld.box_from_local(-w * 0.5 - 3, stem_top - 2, w * 0.5 + 3, bar_y + th + 3)
+
+    p0 = ld.pt(0.0, stem_top)
+    return PlacedSymbol("gnd", bx1, by1, bx2, by2, [p0], [ld.vec(0, -1)], orient="V")
+
+
+# ---------------------------------------------------------------------------
+# Background & Hard-Negative Distractors
+# ---------------------------------------------------------------------------
+
+def draw_halftone_stipple_bands(img: np.ndarray, rng: random.Random):
+    """Draw authentic Pioneer-style regular 2x2 stipple dot shading bands behind circuit ink!"""
+    H, W = img.shape[:2]
+    n_bands = rng.choices([1, 2, 3], weights=[0.40, 0.45, 0.15])[0]
+    dot_step = rng.choice([6, 7, 8])
+    dot_val = rng.randint(10, 55)
+    staggered = rng.random() < 0.78
+    dot_2x2 = rng.random() < 0.75
+    for _ in range(n_bands):
+        vertical = rng.random() < 0.72
+        band_w = rng.randint(52, 118)
+        if vertical:
+            x0 = rng.randint(12, max(13, W - band_w - 12))
+            x1 = min(W, x0 + band_w)
+            y0, y1 = 0, H
+            if rng.random() < 0.25:
+                cv2.line(img, (x0, 0), (x0, H), (25, 25, 25), 2)
+                cv2.line(img, (x1 - 1, 0), (x1 - 1, H), (25, 25, 25), 2)
+        else:
+            y0 = rng.randint(12, max(13, H - band_w - 12))
+            y1 = min(H, y0 + band_w)
+            x0, x1 = 0, W
+
+        yy = np.arange(y0 + 2, y1 - 3, dot_step)
+        xx = np.arange(x0 + 2, x1 - 3, dot_step)
+        if len(yy) == 0 or len(xx) == 0:
+            continue
+
+        def _stamp(ys_arr, xs_arr):
+            if len(ys_arr) == 0 or len(xs_arr) == 0:
+                return
+            img[np.ix_(ys_arr, xs_arr)] = (dot_val, dot_val, dot_val)
+            if dot_2x2:
+                img[np.ix_(np.minimum(H - 1, ys_arr + 1), xs_arr)] = (dot_val, dot_val, dot_val)
+                img[np.ix_(ys_arr, np.minimum(W - 1, xs_arr + 1))] = (dot_val + 20, dot_val + 20, dot_val + 20)
+
+        if staggered:
+            ys_even = yy[::2]
+            ys_odd = yy[1::2]
+            xs_odd = xx + dot_step // 2
+            xs_odd = xs_odd[xs_odd < x1 - 2]
+            _stamp(ys_even, xx)
+            _stamp(ys_odd, xs_odd)
+        else:
+            _stamp(yy, xx)
+
+
+def draw_dashdot_line(img: np.ndarray, x1: int, y1: int, x2: int, y2: int, thickness: int, ink: Tuple[int, int, int]):
+    """Draw authentic Pioneer `- . - . -` PCB module perimeter border line."""
+    dist = math.hypot(x2 - x1, y2 - y1)
+    if dist < 2:
+        return
+    ux, uy = (x2 - x1) / dist, (y2 - y1) / dist
+    pos = 0.0
+    dash_len = 26.0
+    gap = 9.0
+    dot_len = 3.5
+    while pos < dist:
+        e1 = min(dist, pos + dash_len)
+        cv2.line(
+            img,
+            (int(round(x1 + ux * pos)), int(round(y1 + uy * pos))),
+            (int(round(x1 + ux * e1)), int(round(y1 + uy * e1))),
+            ink,
+            thickness,
+            cv2.LINE_AA,
+        )
+        pos = e1 + gap
+        if pos < dist:
+            e2 = min(dist, pos + dot_len)
+            cv2.line(
+                img,
+                (int(round(x1 + ux * pos)), int(round(y1 + uy * pos))),
+                (int(round(x1 + ux * e2)), int(round(y1 + uy * e2))),
+                ink,
+                thickness,
+                cv2.LINE_AA,
+            )
+            pos = e2 + gap
+
+
+def draw_pcb_border_and_distractors(
+    img: np.ndarray,
+    wires: List[WireSeg],
+    occupied_boxes: List[Tuple[float, float, float, float]],
+    style: str,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+) -> List[Tuple[float, float, float]]:
+    """Draw hard-negative non-component distractors (NOT labeled as symbols/junctions):
+      - Dash-dot PCB perimeter borders + hollow terminal pin circles + pin numbers
+      - Coaxial RCA/Phono jack C-circles
+      - Circled test-point labels (A), (B) with pointer arrows
+      - ESP-style pentagon net flags (IN, OUT, +15V, GND)
+    Returns list of `(x, y, radius)` exclusion discs where hollow terminal circles were drawn.
+    """
+    H, W = img.shape[:2]
+    exclusion_discs: List[Tuple[float, float, float]] = []
+
+    def _free(x1, y1, x2, y2, pad=4) -> bool:
+        for bx1, by1, bx2, by2 in occupied_boxes:
+            if not (x2 + pad < bx1 or x1 - pad > bx2 or y2 + pad < by1 or y1 - pad > by2):
+                return False
+        return True
+
+    # 1) Dash-dot PCB border with hollow terminal circles (Pioneer & mixed style)
+    if style in ("pioneer", "mixed_dense") and rng.random() < 0.72:
+        t_border = rng.choice([3, 4])
+        # Choose 1 or 2 edges (left, right, bottom)
+        edges = rng.sample(["left", "right", "bottom"], k=rng.choice([1, 2]))
+        for edge in edges:
+            if edge == "left":
+                bx = rng.randint(24, 52)
+                if not _free(bx - 12, 20, bx + 12, H - 20, pad=0):
+                    bx = 18
+                draw_dashdot_line(img, bx, 0, bx, H, t_border, ink)
+                # Place hollow terminal rings wherever horizontal wires cross border, plus extras
+                ys_hits = [int(round(w.y1)) for w in wires if w.is_h and min(w.x1, w.x2) <= bx <= max(w.x1, w.x2)]
+                extra_ys = rng.sample(range(50, max(60, H - 50), 40), k=min(3, max(1, (H - 100) // 130)))
+                ys_all: List[int] = []
+                for ry in sorted(ys_hits + extra_ys):
+                    if all(abs(ry - y0) > 28 for y0 in ys_all):
+                        ys_all.append(ry)
+                for ry in ys_all:
+                    if not _free(bx - 14, ry - 14, bx + 14, ry + 14, pad=2):
+                        continue
+                    r = rng.randint(8, 12)
+                    cv2.circle(img, (bx, ry), r, (255, 255, 255), -1, cv2.LINE_AA)
+                    cv2.circle(img, (bx, ry), r, ink, max(2, t_border - 1), cv2.LINE_AA)
+                    exclusion_discs.append((float(bx), float(ry), float(r + 6)))
+                    pnum = str(rng.choice([1, 2, 7, 9, 10, 14, 16, 21, 36, 37]))
+                    draw_text_pil_or_cv(img, pnum, bx - r - 14 if bx > 34 else bx + r + 10, ry, size=17, bold=False, ink=ink, rng=rng, center=True)
+            elif edge == "right":
+                bx = W - rng.randint(24, 52)
+                draw_dashdot_line(img, bx, 0, bx, H, t_border, ink)
+                ys = sorted(rng.sample(range(50, max(60, H - 50), 40), k=min(3, max(1, (H - 100) // 130))))
+                for ry in ys:
+                    if not _free(bx - 14, ry - 14, bx + 14, ry + 14, pad=2):
+                        continue
+                    r = rng.randint(8, 12)
+                    cv2.circle(img, (bx, ry), r, (255, 255, 255), -1, cv2.LINE_AA)
+                    cv2.circle(img, (bx, ry), r, ink, max(2, t_border - 1), cv2.LINE_AA)
+                    exclusion_discs.append((float(bx), float(ry), float(r + 6)))
+            elif edge == "bottom":
+                by = H - rng.randint(24, 38)
+                draw_dashdot_line(img, 0, by, W, by, t_border, ink)
+                xs_rings = sorted(rng.sample(range(60, max(70, W - 60), 55), k=min(4, max(1, (W - 120) // 130))))
+                for rx in xs_rings:
+                    if not _free(rx - 14, by - 14, rx + 14, by + 14, pad=2):
+                        continue
+                    r = rng.randint(8, 12)
+                    cv2.circle(img, (rx, by), r, (255, 255, 255), -1, cv2.LINE_AA)
+                    cv2.circle(img, (rx, by), r, ink, max(2, t_border - 1), cv2.LINE_AA)
+                    exclusion_discs.append((float(rx), float(by), float(r + 6)))
+                    pnum = str(rng.choice([1, 2, 7, 9, 10, 14, 16, 22]))
+                    draw_text_pil_or_cv(img, pnum, rx + r + 11, min(H - 10, by + 12), size=16, bold=False, ink=ink, rng=rng, center=True)
+
+    # 2) Coaxial / RCA jack circles on left edge (like tile_02, tile_09, esp_p88!)
+    if rng.random() < 0.35:
+        n_jacks = rng.randint(1, 3)
+        jx = rng.randint(18, 38)
+        for _ in range(n_jacks):
+            jy = rng.randint(60, max(65, H - 60))
+            if not _free(jx - 20, jy - 20, jx + 20, jy + 20, pad=4):
+                continue
+            r_out = rng.randint(14, 20)
+            r_in = rng.randint(6, 9)
+            cv2.ellipse(img, (jx, jy), (r_out, r_out), 0, 35, 325, ink, 3, cv2.LINE_AA)
+            cv2.circle(img, (jx, jy), r_in, (255, 255, 255), -1, cv2.LINE_AA)
+            cv2.circle(img, (jx, jy), r_in, ink, -1 if rng.random() < 0.5 else 2, cv2.LINE_AA)
+            occupied_boxes.append((jx - r_out, jy - r_out, jx + r_out, jy + r_out))
+            exclusion_discs.append((float(jx), float(jy), float(r_out + 4)))
+
+    # 3) Test-point circles (A), (B), (C) — huge hard negative against voltage/npn circles!
+    if rng.random() < 0.45:
+        for tp_lbl in rng.sample(["A", "B", "C", "D", "TP1"], k=rng.randint(1, 2)):
+            for _ in range(12):
+                tx = rng.randint(45, W - 45)
+                ty = rng.randint(45, H - 45)
+                r = rng.randint(14, 21)
+                if _free(tx - r - 4, ty - r - 4, tx + r + 4, ty + r + 4, pad=4):
+                    cv2.circle(img, (tx, ty), r, (255, 255, 255), -1, cv2.LINE_AA)
+                    cv2.circle(img, (tx, ty), r, ink, 3, cv2.LINE_AA)
+                    draw_text_pil_or_cv(img, tp_lbl, tx, ty, size=int(r * 1.15), bold=False, ink=ink, rng=rng, center=True)
+                    occupied_boxes.append((tx - r, ty - r, tx + r, ty + r))
+                    break
+
+    # 4) ESP-style pentagon net flags (IN, OUT, +15V, -15V, GND)
+    if style == "classic_gif" and rng.random() < 0.65:
+        for flag_txt in rng.sample(["IN", "OUT", "+15V", "-15V", "+12V", "GND"], k=rng.randint(2, 4)):
+            for _ in range(10):
+                fx = rng.choice([rng.randint(24, 75), rng.randint(W - 85, W - 28)])
+                fy = rng.randint(35, H - 35)
+                fw, fh = 48, 20
+                if _free(fx - fw // 2, fy - fh // 2, fx + fw // 2, fy + fh // 2, pad=4):
+                    pts = np.array([
+                        [fx - fw // 2, fy - fh // 2],
+                        [fx + fw // 2 - 8, fy - fh // 2],
+                        [fx + fw // 2, fy],
+                        [fx + fw // 2 - 8, fy + fh // 2],
+                        [fx - fw // 2, fy + fh // 2],
+                    ], dtype=np.int32)
+                    cv2.fillPoly(img, [pts], (220, 222, 208), cv2.LINE_AA)
+                    cv2.polylines(img, [pts], True, ink, 2, cv2.LINE_AA)
+                    draw_text_pil_or_cv(img, flag_txt, fx - 2, fy, size=13, bold=False, ink=ink, rng=rng, center=True)
+                    occupied_boxes.append((fx - fw // 2, fy - fh // 2, fx + fw // 2, fy + fh // 2))
+                    break
+
+    # 5) Hard-negative ceramic filter / crystal / block boxes (F1, F2 in tile_03: rect with internal V/slash -> NOT opamp!)
+    if style in ("pioneer", "mixed_dense") and rng.random() < 0.32:
+        for flbl in rng.sample(["F1", "F2", "CF1", "X1"], k=rng.randint(1, 2)):
+            for _ in range(10):
+                fx = rng.randint(60, W - 60)
+                fy = rng.randint(60, H - 60)
+                fw, fh = rng.randint(26, 38), rng.randint(44, 66)
+                if _free(fx - fw // 2 - 4, fy - fh // 2 - 4, fx + fw // 2 + 4, fy + fh // 2 + 4, pad=6):
+                    cv2.rectangle(img, (fx - fw // 2, fy - fh // 2), (fx + fw // 2, fy + fh // 2), (255, 255, 255), -1)
+                    cv2.rectangle(img, (fx - fw // 2, fy - fh // 2), (fx + fw // 2, fy + fh // 2), ink, 3, cv2.LINE_AA)
+                    # Internal V / slash mark like Pioneer F1 ceramic filter!
+                    cv2.line(img, (fx - fw // 2 + 2, fy - fh // 2 + 2), (fx - 2, fy + fh // 2 - 2), ink, 2, cv2.LINE_AA)
+                    cv2.line(img, (fx + fw // 2 - 2, fy - fh // 2 + 2), (fx - 2, fy + fh // 2 - 2), ink, 2, cv2.LINE_AA)
+                    draw_text_pil_or_cv(img, flbl, fx, fy - fh // 2 - 12, size=16, bold=False, ink=ink, rng=rng, center=True)
+                    occupied_boxes.append((fx - fw // 2, fy - fh // 2, fx + fw // 2, fy + fh // 2))
+                    break
+
+    # 6) Hard-negative standalone tuning/signal arrow tips & VC1/TC1/V labels above wire segments (NOT antenna!)
+    if style in ("pioneer", "mixed_dense") and rng.random() < 0.55:
+        for _ in range(rng.randint(1, 3)):
+            ax = rng.randint(60, W - 60)
+            ay = rng.randint(50, H - 60)
+            if _free(ax - 18, ay - 22, ax + 18, ay + 22, pad=4):
+                # Small upward tuning arrow shaft + RefDes ('T1', 'T2') OR 'VC1'/'TC1' right above a stub -> NOT antenna!
+                if rng.random() < 0.50:
+                    cv2.line(img, (ax, ay + 16), (ax, ay - 10), ink, 2, cv2.LINE_AA)
+                    pts = np.array([[ax, ay - 14], [ax - 5, ay - 4], [ax + 5, ay - 4]], dtype=np.int32)
+                    cv2.fillPoly(img, [pts], ink, cv2.LINE_AA)
+                    draw_text_pil_or_cv(img, rng.choice(["T1", "T2", "L2", "VR1"]), ax, ay - 22, size=15, bold=False, ink=ink, rng=rng, center=True)
+                else:
+                    lbl = rng.choice(["VC1", "VC2", "TC1", "TC2", "VR1", "21V", "-32V", "2SC945A", "2SA733"])
+                    draw_text_pil_or_cv(img, lbl, ax, ay, size=rng.randint(16, 21), bold=(len(lbl) >= 5), ink=ink, rng=rng, center=True)
+                occupied_boxes.append((ax - 16, ay - 16, ax + 16, ay + 16))
+
+    return exclusion_discs
+
+
+# ---------------------------------------------------------------------------
+# Exact Geometric Wire Intersection Sweep (100% Recall Junctions & Crossings!)
+# ---------------------------------------------------------------------------
+
+def _merge_collinear_wires(wires: List[WireSeg]) -> Tuple[List[WireSeg], List[WireSeg]]:
+    """Separate orthogonal segments into merged horizontal and vertical lists."""
+    h_groups: Dict[int, List[Tuple[float, float, int, Tuple[int, int, int]]]] = {}
+    v_groups: Dict[int, List[Tuple[float, float, int, Tuple[int, int, int]]]] = {}
+
+    for w in wires:
+        if w.length < 2.0:
+            continue
+        if w.is_h:
+            yk = int(round(w.y1))
+            a, b = min(w.x1, w.x2), max(w.x1, w.x2)
+            h_groups.setdefault(yk, []).append((a, b, w.thickness, w.color))
+        elif w.is_v:
+            xk = int(round(w.x1))
+            a, b = min(w.y1, w.y2), max(w.y1, w.y2)
+            v_groups.setdefault(xk, []).append((a, b, w.thickness, w.color))
+
+    def _merge(groups, horiz: bool) -> List[WireSeg]:
+        out: List[WireSeg] = []
+        for coord, spans in groups.items():
+            spans.sort(key=lambda s: s[0])
+            ca, cb, ct, cc = spans[0]
+            for a, b, t, c in spans[1:]:
+                if a <= cb + 2.5:
+                    cb = max(cb, b)
+                    ct = max(ct, t)
+                else:
+                    if horiz:
+                        out.append(WireSeg(ca, float(coord), cb, float(coord), ct, cc))
+                    else:
+                        out.append(WireSeg(float(coord), ca, float(coord), cb, ct, cc))
+                    ca, cb, ct, cc = a, b, t, c
+            if horiz:
+                out.append(WireSeg(ca, float(coord), cb, float(coord), ct, cc))
+            else:
+                out.append(WireSeg(float(coord), ca, float(coord), cb, ct, cc))
+        return out
+
+    return _merge(h_groups, True), _merge(v_groups, False)
+
+
+def resolve_intersections(
+    img: np.ndarray,
+    wires: List[WireSeg],
+    symbols: List[PlacedSymbol],
+    exclusion_discs: List[Tuple[float, float, float]],
+    style: str,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    forced_crossing_prob: float = 0.62,
+) -> List[Annotation]:
+    """Analytically find EVERY wire T-junction & 4-way crossing outside component bodies,
+    draw solid junction dots (or clean dotless crossings), and emit pixel-exact annotations!
+    """
+    h_segs, v_segs = _merge_collinear_wires(wires)
+    H, W = img.shape[:2]
+
+    def _inside_symbol(x: float, y: float) -> bool:
+        for sym in symbols:
+            # Exclude interiors of symbols (small margin so junctions right outside pins ARE kept!)
+            if (sym.x1 - 2.0) <= x <= (sym.x2 + 2.0) and (sym.y1 - 2.0) <= y <= (sym.y2 + 2.0):
+                return True
+        return False
+
+    def _inside_exclusion(x: float, y: float) -> bool:
+        for ex, ey, er in exclusion_discs:
+            if math.hypot(x - ex, y - ey) <= er:
+                return True
+        return False
+
+    candidates: List[Tuple[float, float, int, int]] = []  # (ix, iy, deg, max_thick)
+    tol = 2.5
+    min_arm = 7.0
+
+    for h in h_segs:
+        hy = h.y1
+        hx1, hx2 = min(h.x1, h.x2), max(h.x1, h.x2)
+        for v in v_segs:
+            vx = v.x1
+            vy1, vy2 = min(v.y1, v.y2), max(v.y1, v.y2)
+            if (hx1 - tol) <= vx <= (hx2 + tol) and (vy1 - tol) <= hy <= (vy2 + tol):
+                if vx < 12 or vx > W - 12 or hy < 12 or hy > H - 12:
+                    continue
+                if _inside_symbol(vx, hy) or _inside_exclusion(vx, hy):
+                    continue
+                arm_l = vx - hx1
+                arm_r = hx2 - vx
+                arm_u = hy - vy1
+                arm_d = vy2 - hy
+                arms = int(arm_l >= min_arm) + int(arm_r >= min_arm) + int(arm_u >= min_arm) + int(arm_d >= min_arm)
+                if arms >= 3:
+                    candidates.append((vx, hy, arms, max(h.thickness, v.thickness)))
+
+    # Deduplicate nearby intersections (within 11px) keeping highest degree
+    candidates.sort(key=lambda c: -c[2])
+    kept: List[Tuple[float, float, int, int]] = []
+    for ix, iy, deg, mt in candidates:
+        if any(math.hypot(ix - kx, iy - ky) < 11.0 for kx, ky, _, _ in kept):
+            continue
+        kept.append((ix, iy, deg, mt))
+
+    anns: List[Annotation] = []
+    for ix, iy, deg, mt in kept:
+        if deg == 4:
+            is_crossing = rng.random() < forced_crossing_prob
+            if is_crossing:
+                # Optional rare semicircular wire-hop arc (~4%)
+                if style == "classic_gif" and rng.random() < 0.05:
+                    hr = 6
+                    cv2.line(img, (int(round(ix - hr)), int(round(iy))), (int(round(ix + hr)), int(round(iy))), (255, 255, 255), mt + 2)
+                    cv2.ellipse(img, (int(round(ix)), int(round(iy))), (hr, hr), 0, 180, 360, ink, max(2, mt), cv2.LINE_AA)
+                box_s = max(26.0, 22.0 + mt * 1.4)
+                hs = box_s * 0.5
+                kps = [(ix, iy, KPT_VIS_VISIBLE)] + [(0.0, 0.0, KPT_VIS_UNUSED)] * (NUM_KEYPOINTS - 1)
+                anns.append(Annotation(CROSSING_CLASS_ID, ix - hs, iy - hs, ix + hs, iy + hs, kps))
+            else:
+                # Solid-dot 4-way junction!
+                dot_r = int(round(max(4.5, min(8.5, mt * 1.15 + rng.uniform(2.5, 4.2)))))
+                cv2.circle(img, (int(round(ix)), int(round(iy))), dot_r, ink, -1, cv2.LINE_AA)
+                box_s = max(22.0, dot_r * 3.4)
+                hs = box_s * 0.5
+                kps = [(ix, iy, KPT_VIS_VISIBLE)] + [(0.0, 0.0, KPT_VIS_UNUSED)] * (NUM_KEYPOINTS - 1)
+                anns.append(Annotation(JUNCTION_CLASS_ID, ix - hs, iy - hs, ix + hs, iy + hs, kps))
+        else:
+            # 3-way T-junction: solid dot most of the time, occasionally clean dotless T!
+            dot_prob = 0.86 if style == "pioneer" else 0.72
+            if rng.random() < dot_prob:
+                dot_r = int(round(max(4.0, min(8.0, mt * 1.10 + rng.uniform(2.2, 3.8)))))
+                cv2.circle(img, (int(round(ix)), int(round(iy))), dot_r, ink, -1, cv2.LINE_AA)
+                box_s = max(22.0, dot_r * 3.4)
+            else:
+                box_s = max(22.0, 18.0 + mt * 1.4)
+            hs = box_s * 0.5
+            kps = [(ix, iy, KPT_VIS_VISIBLE)] + [(0.0, 0.0, KPT_VIS_UNUSED)] * (NUM_KEYPOINTS - 1)
+            anns.append(Annotation(JUNCTION_CLASS_ID, ix - hs, iy - hs, ix + hs, iy + hs, kps))
+
+    return anns
+
+
+# ---------------------------------------------------------------------------
+# Realistic Connected Manhattan Circuit Scene Generator
+# ---------------------------------------------------------------------------
+
+def _boxes_overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float], pad: float = 10.0) -> bool:
+    return not (a[2] + pad < b[0] or a[0] - pad > b[2] or a[3] + pad < b[1] or a[1] - pad > b[3])
+
+
+def _segment_hits_box(x1: float, y1: float, x2: float, y2: float, box: Tuple[float, float, float, float], margin: float = -2.0) -> bool:
+    bx1, by1, bx2, by2 = box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin
+    sx1, sx2 = min(x1, x2), max(x1, x2)
+    sy1, sy2 = min(y1, y2), max(y1, y2)
+    return not (sx2 < bx1 or sx1 > bx2 or sy2 < by1 or sy1 > by2)
+
+
+def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarray, List[Annotation]]:
+    """Generate one complete synthetic schematic tile + exact YOLO-pose annotations."""
+    rng = random.Random(seed)
+
+    if archetype is None:
+        archetype = rng.choices(["pioneer", "classic_gif", "mixed_dense"], weights=[0.55, 0.25, 0.20])[0]
+
+    # Realistic canvas dimensions matching Pioneer hi-res tiles AND GIFs
+    if archetype == "pioneer":
+        W = rng.choice([704, 768, 832, 896, 960])
+        H = rng.choice([576, 640, 704, 768, 832, 896])
+        base_stroke = rng.choices([2, 3], weights=[0.55, 0.45])[0]
+        bus_stroke = rng.choice([5, 6, 7, 8])
+        bg_val = rng.randint(245, 255)
+        ink_val = rng.randint(0, 18)
+    elif archetype == "classic_gif":
+        W = rng.choice([640, 704, 768, 832])
+        H = rng.choice([480, 544, 608, 640, 704])
+        base_stroke = rng.choices([2, 3], weights=[0.78, 0.22])[0]
+        bus_stroke = rng.choice([2, 3, 4])
+        bg_val = rng.randint(250, 255)
+        ink_val = rng.randint(0, 14)
+    else:
+        W = rng.choice([640, 768, 832, 896, 960])
+        H = rng.choice([640, 704, 768, 832, 928])
+        base_stroke = rng.choices([2, 3], weights=[0.60, 0.40])[0]
+        bus_stroke = rng.choice([4, 5, 6, 7])
+        bg_val = rng.randint(244, 255)
+        ink_val = rng.randint(0, 20)
+
+    # Slight warm paper tint on some vintage scans
+    if rng.random() < 0.25:
+        img = np.full((H, W, 3), (bg_val - 6, bg_val - 2, bg_val), dtype=np.uint8)
+    else:
+        img = np.full((H, W, 3), bg_val, dtype=np.uint8)
+    ink = (ink_val, ink_val, ink_val)
+
+    # Layer 0: Pioneer halftone stipple dot bands (underneath everything — higher prob so diodes/polcaps sit inside bands!)
+    if (archetype == "pioneer" and rng.random() < 0.85) or (archetype == "mixed_dense" and rng.random() < 0.65):
+        draw_halftone_stipple_bands(img, rng)
+
+    # Build a randomized non-uniform Manhattan routing grid
+    margin_l = rng.randint(62, 92)
+    margin_r = rng.randint(58, 86)
+    margin_t = rng.randint(54, 82)
+    margin_b = rng.randint(76, 106)
+
+    n_cols = rng.randint(6, 8 if W >= 832 else 7)
+    n_rows = rng.randint(5, 7 if H >= 704 else 6)
+    xs = [margin_l + (W - margin_l - margin_r) * i / (n_cols - 1) + rng.uniform(-10, 10) for i in range(n_cols)]
+    ys = [margin_t + (H - margin_t - margin_b) * j / (n_rows - 1) + rng.uniform(-8, 8) for j in range(n_rows)]
+    xs[0] = max(50.0, xs[0])
+    xs[-1] = min(W - 50.0, xs[-1])
+    ys[0] = max(48.0, ys[0])
+    ys[-1] = min(H - 68.0, ys[-1])
+    xs = sorted(xs)
+    ys = sorted(ys)
+
+    wires: List[WireSeg] = []
+    symbols: List[PlacedSymbol] = []
+    occupied_boxes: List[Tuple[float, float, float, float]] = []
+
+    def _box_hits_any_wire(x1, y1, x2, y2, pad=2.0) -> bool:
+        box = (x1, y1, x2, y2)
+        for w in wires:
+            if _segment_hits_box(w.x1, w.y1, w.x2, w.y2, box, margin=pad):
+                return True
+        return False
+
+    def _can_place(x1, y1, x2, y2, pad=14.0, allow_edge_clip=False, check_wires=False) -> bool:
+        if not allow_edge_clip:
+            if x1 < 26 or y1 < 26 or x2 > W - 26 or y2 > H - 36:
+                return False
+        else:
+            if y1 < 26 or y2 > H - 36:
+                return False
+        for b in occupied_boxes:
+            if _boxes_overlap((x1, y1, x2, y2), b, pad=pad):
+                return False
+        if check_wires and _box_hits_any_wire(x1, y1, x2, y2, pad=2.0):
+            return False
+        return True
+
+    def _add_wire(x1, y1, x2, y2, thickness=base_stroke, color=None):
+        c = ink if color is None else color
+        if math.hypot(x2 - x1, y2 - y1) < 1.5:
+            return
+        wires.append(WireSeg(float(x1), float(y1), float(x2), float(y2), int(thickness), c))
+
+    # Draw power/ground bus rails first (cleanly terminated at corners OR continuing all the way to canvas edge!)
+    has_top_bus = rng.random() < 0.78
+    has_bot_bus = rng.random() < 0.88
+    has_left_bus = (archetype != "classic_gif") and rng.random() < 0.45
+    top_thick = bus_stroke if (has_top_bus and rng.random() < 0.48) else base_stroke
+    bot_thick = bus_stroke if has_bot_bus else base_stroke
+
+    if has_top_bus:
+        tx0 = 0.0 if rng.random() < 0.35 else xs[0]
+        tx1 = float(W) if rng.random() < 0.35 else xs[-1]
+        _add_wire(tx0, ys[0], tx1, ys[0], thickness=top_thick)
+    if has_bot_bus:
+        bx0 = 0.0 if rng.random() < 0.40 else xs[0]
+        bx1 = float(W) if rng.random() < 0.40 else xs[-1]
+        _add_wire(bx0, ys[-1], bx1, ys[-1], thickness=bot_thick)
+    if has_left_bus:
+        ly0 = 0.0 if rng.random() < 0.35 else ys[0]
+        ly1 = float(H) if rng.random() < 0.35 else ys[-1]
+        _add_wire(xs[0], ly0, xs[0], ly1, thickness=bus_stroke)
+
+    # Track which grid cells/edges are used
+    used_h_edges = set()  # (col_i, row_j)
+    used_v_edges = set()  # (col_i, row_j)
+    if has_top_bus:
+        for i in range(n_cols - 1):
+            used_h_edges.add((i, 0))
+    if has_bot_bus:
+        for i in range(n_cols - 1):
+            used_h_edges.add((i, n_rows - 1))
+    if has_left_bus:
+        for j in range(n_rows - 1):
+            used_v_edges.add((0, j))
+
+    # --- STEP A: Place 3..5 active/large multi-pin anchors (balanced across ALL semiconductor & magnetic classes!) ---
+    if archetype == "mixed_dense":
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
+        anchor_weights = [0.09, 0.09, 0.11, 0.12, 0.12, 0.12, 0.11, 0.10, 0.10, 0.04]
+        n_anchors = rng.randint(4, 5)
+    elif archetype == "pioneer":
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer"]
+        anchor_weights = [0.19, 0.16, 0.12, 0.09, 0.08, 0.08, 0.09, 0.09, 0.10]
+        n_anchors = rng.randint(3, 5)
+    else:
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
+        anchor_weights = [0.14, 0.12, 0.10, 0.09, 0.10, 0.10, 0.12, 0.09, 0.08, 0.06]
+        n_anchors = rng.randint(3, 4)
+
+    chosen_anchors = rng.choices(anchor_pool, weights=anchor_weights, k=n_anchors)
+    # Limit to at most 1 giant IC/opamp per tile so scene stays spacious and realistic
+    seen_big = False
+    filtered_anchors = []
+    for a in chosen_anchors:
+        if a in ("ic", "opamp"):
+            if seen_big:
+                a = rng.choice(["npn", "pnp", "njf", "nmos", "transformer"])
+            else:
+                seen_big = True
+        filtered_anchors.append(a)
+
+    # Try placing each anchor on interior grid coordinates (or edge-clipped for IC!)
+    interior_spots = [(xs[i], ys[j]) for i in range(1, n_cols - 1) for j in range(1, n_rows - 1)]
+    rng.shuffle(interior_spots)
+
+    for anchor_type in filtered_anchors:
+        placed = False
+        # Special case: ~28% of DIP ICs placed clipped at left or right border (like HA1137 in tile_05!)
+        if anchor_type == "ic" and rng.random() < 0.28:
+            side = rng.choice(["left", "right"])
+            acx = rng.uniform(20, 65) if side == "left" else W - rng.uniform(20, 65)
+            acy = rng.uniform(H * 0.34, H * 0.66)
+            if _can_place(acx - 115, acy - 68, acx + 115, acy + 68, pad=18.0, allow_edge_clip=True):
+                sym = render_ic(img, acx, acy, archetype, base_stroke, ink, rng)
+                symbols.append(sym)
+                occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+                placed = True
+
+        if not placed:
+            for (acx, acy) in interior_spots:
+                # Estimate footprint before rendering
+                if anchor_type == "ic":
+                    fw, fh = 125, 76
+                elif anchor_type == "opamp":
+                    fw, fh = 100, 82
+                elif anchor_type == "transformer":
+                    fw, fh = 76, 76
+                else:
+                    fw, fh = 48, 48
+                if not _can_place(acx - fw, acy - fh, acx + fw, acy + fh, pad=18.0):
+                    continue
+                if anchor_type == "npn":
+                    sym = render_bjt(img, acx, acy, False, archetype, base_stroke, ink, rng)
+                elif anchor_type == "pnp":
+                    sym = render_bjt(img, acx, acy, True, archetype, base_stroke, ink, rng)
+                elif anchor_type == "njf":
+                    sym = render_jfet(img, acx, acy, False, archetype, base_stroke, ink, rng)
+                elif anchor_type == "pjf":
+                    sym = render_jfet(img, acx, acy, True, archetype, base_stroke, ink, rng)
+                elif anchor_type == "nmos":
+                    sym = render_mosfet(img, acx, acy, False, archetype, base_stroke, ink, rng)
+                elif anchor_type == "pmos":
+                    sym = render_mosfet(img, acx, acy, True, archetype, base_stroke, ink, rng)
+                elif anchor_type == "opamp":
+                    sym = render_opamp(img, acx, acy, archetype, base_stroke, ink, rng)
+                elif anchor_type == "ic":
+                    sym = render_ic(img, acx, acy, archetype, base_stroke, ink, rng)
+                elif anchor_type == "transformer":
+                    sym = render_transformer(img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng)
+                elif anchor_type == "voltage":
+                    sym = render_voltage(img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng)
+                else:
+                    continue
+                symbols.append(sym)
+                occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+                placed = True
+                break
+
+    # Connect EVERY anchor pin cleanly to nearest grid track in its outward direction!
+    def _route_pin_to_track(px: float, py: float, dx: float, dy: float):
+        if px < 4 or px > W - 4 or py < 4 or py > H - 4:
+            return
+        if abs(dx) >= abs(dy):
+            # Horizontal exit -> find nearest vertical grid track in direction dx
+            cands = [x for x in xs if (x - px) * dx >= 14.0]
+            tx = min(cands, key=lambda x: abs(x - px)) if cands else max(20.0, min(W - 20.0, px + dx * rng.uniform(28, 65)))
+            # Stop short if another symbol is in the way
+            for b in occupied_boxes:
+                if _boxes_overlap((px - 1, py - 1, px + 1, py + 1), b, pad=4):
+                    continue
+                if _segment_hits_box(px, py, tx, py, b, margin=2.0):
+                    tx = (b[0] - 12.0) if dx > 0 else (b[2] + 12.0)
+            if (tx - px) * dx >= 6.0:
+                _add_wire(px, py, tx, py, thickness=base_stroke)
+                # Optionally turn vertically toward nearest row track
+                if rng.random() < 0.72:
+                    ty = min(ys, key=lambda y: abs(y - py))
+                    if abs(ty - py) >= 12.0 and not any(_segment_hits_box(tx, py, tx, ty, b, margin=1.0) for b in occupied_boxes):
+                        _add_wire(tx, py, tx, ty, thickness=base_stroke)
+        else:
+            # Vertical exit -> find nearest horizontal grid track in direction dy
+            cands = [y for y in ys if (y - py) * dy >= 14.0]
+            ty = min(cands, key=lambda y: abs(y - py)) if cands else max(20.0, min(H - 20.0, py + dy * rng.uniform(28, 65)))
+            for b in occupied_boxes:
+                if _boxes_overlap((px - 1, py - 1, px + 1, py + 1), b, pad=4):
+                    continue
+                if _segment_hits_box(px, py, px, ty, b, margin=2.0):
+                    ty = (b[1] - 12.0) if dy > 0 else (b[3] + 12.0)
+            if (ty - py) * dy >= 6.0:
+                _add_wire(px, py, px, ty, thickness=base_stroke)
+                if rng.random() < 0.65:
+                    tx = min(xs, key=lambda x: abs(x - px))
+                    if abs(tx - px) >= 12.0 and not any(_segment_hits_box(px, ty, tx, ty, b, margin=1.0) for b in occupied_boxes):
+                        _add_wire(px, ty, tx, ty, thickness=base_stroke)
+
+    for sym in symbols:
+        for (px, py), (dx, dy) in zip(sym.pins, sym.pin_dirs):
+            _route_pin_to_track(px, py, dx, dy)
+        for (px, py, (dx, dy)) in sym.extra_pins:
+            _route_pin_to_track(px, py, dx, dy)
+
+    # --- STEP B: Populate horizontal & vertical grid edges with 2-pin components + wires! ---
+    if archetype == "pioneer":
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
+        twopin_weights = [0.34, 0.24, 0.15, 0.09, 0.08, 0.07, 0.03]
+    elif archetype == "classic_gif":
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
+        twopin_weights = [0.32, 0.21, 0.14, 0.09, 0.09, 0.07, 0.08]
+    else:
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
+        twopin_weights = [0.21, 0.18, 0.14, 0.13, 0.12, 0.13, 0.09]
+
+    def _place_twopin_on_edge(x1, y1, x2, y2, orient: str):
+        span = math.hypot(x2 - x1, y2 - y1)
+        if span < 56.0:
+            if not any(_segment_hits_box(x1, y1, x2, y2, b, margin=1.0) for b in occupied_boxes):
+                _add_wire(x1, y1, x2, y2, thickness=base_stroke)
+            return
+        mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+        if any(_segment_hits_box(x1, y1, x2, y2, b, margin=3.0) for b in occupied_boxes):
+            return
+
+        # 68% place a 2-pin component inline (never overlapping existing wires!), 32% plain wire!
+        if rng.random() < 0.68:
+            ctype = rng.choices(twopin_pool, weights=twopin_weights)[0]
+            if ctype == "ind" and span < 74.0:
+                ctype = rng.choice(["res", "cap", "polcap", "diode", "zener"])
+            if ctype == "voltage" and span < 74.0:
+                ctype = rng.choice(["res", "cap", "zener"])
+
+            fw, fh = (36, 20) if orient == "H" else (20, 36)
+            if ctype == "ind":
+                fw, fh = (44, 24) if orient == "H" else (24, 44)
+            elif ctype == "voltage":
+                fw, fh = (34, 30) if orient == "H" else (30, 34)
+
+            if _can_place(mx - fw, my - fh, mx + fw, my + fh, pad=8.0, check_wires=True):
+                c_ink = (0, 0, 220) if (archetype == "classic_gif" and rng.random() < 0.06) else ink
+                if ctype == "res":
+                    sym = render_res(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
+                elif ctype == "cap":
+                    sym = render_cap(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
+                elif ctype == "polcap":
+                    sym = render_polcap(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
+                elif ctype == "ind":
+                    sym = render_ind(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
+                elif ctype == "diode":
+                    # ~22% chance on long spans: place 2 stacked series bias diodes (like D3+D5 in tile_11!) so model never merges them into a resistor!
+                    if span >= 108.0 and rng.random() < 0.22:
+                        off = rng.uniform(21.0, 27.0)
+                        c1 = (mx - off, my) if orient == "H" else (mx, my - off)
+                        c2 = (mx + off, my) if orient == "H" else (mx, my + off)
+                        if _can_place(min(c1[0], c2[0]) - 22, min(c1[1], c2[1]) - 22, max(c1[0], c2[0]) + 22, max(c1[1], c2[1]) + 22, pad=6.0, check_wires=True):
+                            s1 = render_diode_or_zener(img, c1[0], c1[1], orient, False, archetype, base_stroke, c_ink, rng)
+                            s2 = render_diode_or_zener(img, c2[0], c2[1], orient, False, archetype, base_stroke, c_ink, rng)
+                            symbols.extend([s1, s2])
+                            occupied_boxes.append((s1.x1, s1.y1, s1.x2, s1.y2))
+                            occupied_boxes.append((s2.x1, s2.y1, s2.x2, s2.y2))
+                            if orient == "H":
+                                s1_lo, s1_hi = (s1.pins[0], s1.pins[1]) if s1.pins[0][0] <= s1.pins[1][0] else (s1.pins[1], s1.pins[0])
+                                s2_lo, s2_hi = (s2.pins[0], s2.pins[1]) if s2.pins[0][0] <= s2.pins[1][0] else (s2.pins[1], s2.pins[0])
+                                _add_wire(min(x1, x2), my, s1_lo[0], s1_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s1_hi[0], s1_hi[1], s2_lo[0], s2_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s2_hi[0], s2_hi[1], max(x1, x2), my, thickness=base_stroke, color=c_ink)
+                            else:
+                                s1_lo, s1_hi = (s1.pins[0], s1.pins[1]) if s1.pins[0][1] <= s1.pins[1][1] else (s1.pins[1], s1.pins[0])
+                                s2_lo, s2_hi = (s2.pins[0], s2.pins[1]) if s2.pins[0][1] <= s2.pins[1][1] else (s2.pins[1], s2.pins[0])
+                                _add_wire(mx, min(y1, y2), s1_lo[0], s1_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s1_hi[0], s1_hi[1], s2_lo[0], s2_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s2_hi[0], s2_hi[1], mx, max(y1, y2), thickness=base_stroke, color=c_ink)
+                            return
+                    sym = render_diode_or_zener(img, mx, my, orient, False, archetype, base_stroke, c_ink, rng)
+                elif ctype == "zener":
+                    sym = render_diode_or_zener(img, mx, my, orient, True, archetype, base_stroke, c_ink, rng)
+                else:
+                    sym = render_voltage(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
+                symbols.append(sym)
+                occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+
+                p0, p1 = sym.pins[0], sym.pins[1]
+                if orient == "H":
+                    p_lo, p_hi = (p0, p1) if p0[0] <= p1[0] else (p1, p0)
+                    _add_wire(min(x1, x2), my, p_lo[0], p_lo[1], thickness=base_stroke, color=c_ink)
+                    _add_wire(p_hi[0], p_hi[1], max(x1, x2), my, thickness=base_stroke, color=c_ink)
+                else:
+                    p_lo, p_hi = (p0, p1) if p0[1] <= p1[1] else (p1, p0)
+                    _add_wire(mx, min(y1, y2), p_lo[0], p_lo[1], thickness=base_stroke, color=c_ink)
+                    _add_wire(p_hi[0], p_hi[1], mx, max(y1, y2), thickness=base_stroke, color=c_ink)
+
+                for (epx, epy, (edx, edy)) in sym.extra_pins:
+                    _route_pin_to_track(epx, epy, edx, edy)
+                return
+
+        _add_wire(x1, y1, x2, y2, thickness=base_stroke)
+
+    # Candidate grid edges shuffled for organic density
+    h_edges = [(i, j) for i in range(n_cols - 1) for j in range(n_rows) if (i, j) not in used_h_edges]
+    v_edges = [(i, j) for i in range(n_cols) for j in range(n_rows - 1) if (i, j) not in used_v_edges]
+    rng.shuffle(h_edges)
+    rng.shuffle(v_edges)
+
+    for (i, j) in h_edges[: int(len(h_edges) * rng.uniform(0.58, 0.82))]:
+        _place_twopin_on_edge(xs[i], ys[j], xs[i + 1], ys[j], "H")
+    for (i, j) in v_edges[: int(len(v_edges) * rng.uniform(0.62, 0.86))]:
+        _place_twopin_on_edge(xs[i], ys[j], xs[i], ys[j + 1], "V")
+
+    # --- STEP C: Place Ground symbols (gnd) hanging off bottom/interior wires + Antennas (antenna) at open top/left taps! ---
+    n_gnds = rng.randint(1, 4)
+    gnd_cols = list(range(n_cols))
+    rng.shuffle(gnd_cols)
+    placed_gnds = 0
+    for ci in gnd_cols:
+        if placed_gnds >= n_gnds:
+            break
+        gx = xs[ci] + rng.uniform(-14, 14)
+        gy_rail = ys[-1] if (has_bot_bus and rng.random() < 0.72) else ys[rng.randint(1, n_rows - 1)]
+        gy = gy_rail + rng.uniform(22, 32)
+        if _can_place(gx - 22, gy - 15, gx + 22, gy + 19, pad=8.0, check_wires=True):
+            sym = render_gnd(img, gx, gy, archetype, base_stroke, ink, rng)
+            symbols.append(sym)
+            occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+            _add_wire(sym.pins[0][0], gy_rail, sym.pins[0][0], sym.pins[0][1], thickness=base_stroke)
+            placed_gnds += 1
+
+    # Place 1..2 open-ended antennas (~55% of tiles, either sticking up from an interior/top rail or out left side!)
+    ant_prob = 0.72 if archetype == "mixed_dense" else 0.48
+    if rng.random() < ant_prob:
+        placed_ant = False
+        # Try above interior rails ys[1..2] or top rail ys[0] if sufficient headroom
+        cand_rails = list(range(len(ys) - 1))
+        rng.shuffle(cand_rails)
+        for rj in cand_rails:
+            ay_rail = ys[rj]
+            ay = ay_rail - rng.uniform(28, 38)
+            if ay < 36:
+                continue
+            cand_xs = list(xs)
+            rng.shuffle(cand_xs)
+            for ax_base in cand_xs:
+                ax = ax_base + rng.uniform(-18, 18)
+                if _can_place(ax - 24, ay - 26, ax + 24, ay + 22, pad=8.0, check_wires=True):
+                    sym = render_antenna(img, ax, ay, "V", archetype, base_stroke, ink, rng)
+                    symbols.append(sym)
+                    occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+                    # Connect antenna single pin cleanly straight down/sideways to rail
+                    p0x, p0y = sym.pins[0]
+                    dx, dy = sym.pin_dirs[0]
+                    if abs(dy) >= abs(dx):
+                        _add_wire(p0x, p0y, p0x, ay_rail, thickness=base_stroke)
+                    else:
+                        tx = min(xs, key=lambda x: abs(x - p0x))
+                        _add_wire(p0x, p0y, tx, p0y, thickness=base_stroke)
+                    placed_ant = True
+                    break
+            if placed_ant:
+                break
+
+    # --- STEP D: Add long feedback / cross-bus wires to create rich authentic crossings & T-junctions! ---
+    n_long = rng.randint(6, 11) if archetype != "classic_gif" else rng.randint(4, 7)
+    for _ in range(n_long):
+        if rng.random() < 0.55:
+            ly = rng.uniform(ys[0] + 16, ys[-1] - 16)
+            c0 = rng.randint(0, max(0, n_cols - 3))
+            c1 = rng.randint(c0 + 2, n_cols - 1)
+            lx1 = 0.0 if (c0 == 0 and rng.random() < 0.35) else xs[c0]
+            lx2 = float(W) if (c1 == n_cols - 1 and rng.random() < 0.35) else xs[c1]
+            if not any(_segment_hits_box(lx1, ly, lx2, ly, b, margin=5.0) for b in occupied_boxes):
+                wt = bus_stroke if (archetype != "classic_gif" and rng.random() < 0.28) else base_stroke
+                _add_wire(lx1, ly, lx2, ly, thickness=wt)
+        else:
+            lx = rng.uniform(xs[0] + 16, xs[-1] - 16)
+            r0 = rng.randint(0, max(0, n_rows - 3))
+            r1 = rng.randint(r0 + 2, n_rows - 1)
+            ly1 = 0.0 if (r0 == 0 and rng.random() < 0.35) else ys[r0]
+            ly2 = float(H) if (r1 == n_rows - 1 and rng.random() < 0.35) else ys[r1]
+            if not any(_segment_hits_box(lx, ly1, lx, ly2, b, margin=5.0) for b in occupied_boxes):
+                wt = bus_stroke if (archetype != "classic_gif" and rng.random() < 0.28) else base_stroke
+                _add_wire(lx, ly1, lx, ly2, thickness=wt)
+
+    # --- STEP E: Draw ALL wires onto image ---
+    for w in wires:
+        cv2.line(img, (int(round(w.x1)), int(round(w.y1))), (int(round(w.x2)), int(round(w.y2))), w.color, w.thickness, cv2.LINE_AA)
+
+    # Re-render component interiors/strokes cleanly? No need because wires don't cross occupied_boxes,
+    # EXCEPT small wire endpoints touching pins which look natural!
+
+    # --- STEP F: Draw PCB borders, hollow terminal rings, coaxial jacks, test points, net flags ---
+    exclusion_discs = draw_pcb_border_and_distractors(img, wires, occupied_boxes, archetype, ink, rng)
+
+    # --- STEP G: Exact intersection sweep -> draw solid junction dots + emit junction/crossing annotations! ---
+    cross_prob = 0.72 if archetype == "mixed_dense" else 0.68
+    jc_anns = resolve_intersections(img, wires, symbols, exclusion_discs, archetype, ink, rng, forced_crossing_prob=cross_prob)
+
+    # --- STEP H: Dense realistic component text labels (horizontal AND 90° vertical!) + voltage callouts ---
+    text_boxes: List[Tuple[float, float, float, float]] = list(occupied_boxes)
+
+    def _place_label_near(sym: PlacedSymbol, idx: int):
+        if sym.comp_type in ("gnd",):
+            return
+        ref, val = random_component_label(sym.comp_type, idx, archetype, rng)
+        if not ref and not val:
+            return
+        if sym.comp_type == "ic":
+            # ICs already have part number inside; add voltage readings near pins (like tile_05: 5.6V, 12.8V!)
+            for (px, py) in sym.pins[:2]:
+                if rng.random() < 0.55:
+                    vtxt = rng.choice(["5.6V", "5.4V", "12.8V", "4.2V", "11.4V", "0V"])
+                    draw_text_pil_or_cv(img, vtxt, int(px + 18), int(py - 8), size=14, bold=True, ink=ink, rng=rng, center=True)
+            return
+
+        cx = 0.5 * (sym.x1 + sym.x2)
+        cy = 0.5 * (sym.y1 + sym.y2)
+        if sym.label_hint == "varcap":
+            # Authentic Pioneer RF trimmer labels: upright VC1 / TC1 / TC2 placed directly above top wire!
+            vref = f"{rng.choice(['VC', 'TC'])}{rng.randint(1, 6)}"
+            draw_text_pil_or_cv(img, vref, int(cx), max(14, int(sym.y1 - 14)), size=rng.randint(16, 20), bold=False, vertical=False, ink=ink, rng=rng, center=True)
+            return
+
+        # Determine text orientation: Pioneer frequently rotates vertical component labels 90° CCW!
+        is_vert_sym = sym.orient == "V" and sym.comp_type in ("res", "cap", "polcap", "ind", "diode", "zener")
+        vert_text = is_vert_sym and (rng.random() < (0.72 if archetype == "pioneer" else 0.25))
+        fsize = rng.randint(14, 19) if archetype == "pioneer" else rng.randint(12, 16)
+        if sym.comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+            # RefDes near circle, bold part number slightly below/above (like Q13 / 2SC1312 in tile_01!)
+            dy_off = (sym.y2 - cy) + 14 if rng.random() < 0.65 else -(cy - sym.y1) - 18
+            draw_text_pil_or_cv(img, ref, int(cx), int(cy + dy_off), size=fsize, bold=False, ink=ink, rng=rng, center=True)
+            if val and rng.random() < 0.72:
+                draw_text_pil_or_cv(img, val, int(cx), int(cy + dy_off + (18 if dy_off > 0 else -18)), size=fsize + 3, bold=True, ink=ink, rng=rng, center=True)
+            return
+
+        # Standard 2-pin / transformer / opamp labels placed very close to symbol (clamped cleanly inside frame)
+        if vert_text:
+            lx_l = max(14, int(sym.x1 - 12))
+            lx_r = min(W - 14, int(sym.x2 + 12))
+            if rng.random() < 0.55 and val:
+                draw_text_pil_or_cv(img, ref, lx_l, int(cy), size=fsize, bold=False, vertical=True, ink=ink, rng=rng, center=True)
+                draw_text_pil_or_cv(img, val, lx_r, int(cy), size=fsize, bold=False, vertical=True, ink=ink, rng=rng, center=True)
+            else:
+                txt = f"{ref} {val}".strip()
+                side_x = lx_l if rng.random() < 0.5 else lx_r
+                draw_text_pil_or_cv(img, txt, side_x, int(cy), size=fsize, bold=False, vertical=True, ink=ink, rng=rng, center=True)
+        else:
+            ly_t = max(14, int(sym.y1 - 12))
+            ly_b = min(H - 14, int(sym.y2 + 12))
+            if val and rng.random() < 0.55:
+                draw_text_pil_or_cv(img, ref, int(cx), ly_t, size=fsize, bold=False, ink=ink, rng=rng, center=True)
+                draw_text_pil_or_cv(img, val, int(cx), ly_b, size=fsize, bold=False, ink=ink, rng=rng, center=True)
+            else:
+                txt = f"{ref} {val}".strip()
+                side_y = ly_t if rng.random() < 0.5 else ly_b
+                draw_text_pil_or_cv(img, txt, int(cx), side_y, size=fsize, bold=False, ink=ink, rng=rng, center=True)
+
+    for idx, sym in enumerate(symbols):
+        if rng.random() < 0.90:
+            _place_label_near(sym, idx)
+
+    # Add 2..4 bold node voltage callouts (like '12V', '1V', '-19.2V', '8.4V', '11.4V' with optional arrow!)
+    if archetype in ("pioneer", "mixed_dense"):
+        for _ in range(rng.randint(2, 4)):
+            vx = rng.randint(55, W - 55)
+            vy = rng.randint(45, H - 45)
+            if not any(_boxes_overlap((vx - 26, vy - 12, vx + 26, vy + 12), b, pad=2) for b in text_boxes):
+                vtxt = rng.choice(["12V", "1V", "11.4V", "-19.2V", "8.4V", "-18.5V", "5.6V", "-32V", "-48V", "14V", "21V", "2V"])
+                draw_text_pil_or_cv(img, vtxt, vx, vy, size=rng.randint(15, 20), bold=True, ink=ink, rng=rng, center=True)
+                if rng.random() < 0.40:
+                    # Small voltage callout pointer arrow (like 12V in tile_01!)
+                    ax = vx + rng.choice([-24, 24])
+                    ay = vy + rng.choice([-10, 10])
+                    cv2.line(img, (vx, vy + 4), (ax, ay), ink, 2, cv2.LINE_AA)
+                text_boxes.append((vx - 26, vy - 12, vx + 26, vy + 12))
+
+    # --- STEP I: Collect all annotations (components + junctions + crossings) ---
+    anns: List[Annotation] = []
+    for sym in symbols:
+        cid = CLASS_TO_ID[sym.comp_type]
+        kps: List[Tuple[float, float, int]] = []
+        n_expected = CLASS_PIN_COUNT[sym.comp_type]
+        for k in range(NUM_KEYPOINTS):
+            if k < n_expected and k < len(sym.pins):
+                kps.append((float(sym.pins[k][0]), float(sym.pins[k][1]), KPT_VIS_VISIBLE))
+            else:
+                kps.append((0.0, 0.0, KPT_VIS_UNUSED))
+        anns.append(Annotation(cid, sym.x1, sym.y1, sym.x2, sym.y2, kps))
+    anns.extend(jc_anns)
+
+    # --- STEP J: Scan & Geometric Augmentations (exact bbox + keypoint transforms!) ---
+    img, anns = apply_scan_augmentations(img, anns, archetype, rng)
+    return img, anns
+
+
+def apply_scan_augmentations(
+    img: np.ndarray,
+    anns: List[Annotation],
+    archetype: str,
+    rng: random.Random,
+) -> Tuple[np.ndarray, List[Annotation]]:
+    """Apply realistic vintage scan artifacts & exact geometric transforms to image + labels."""
+    H, W = img.shape[:2]
+
+    # 1) Mild ink bleed (erosion of bright bg = thicker ink) OR slight thinning (~18% each)
+    r_morph = rng.random()
+    if r_morph < 0.16:
+        k = np.ones((2, 2), np.uint8)
+        img = cv2.erode(img, k, iterations=1)
+    elif r_morph < 0.28:
+        k = np.ones((2, 2), np.uint8)
+        img = cv2.dilate(img, k, iterations=1)
+
+    # 2) Faint scan fold crease (~15%)
+    if rng.random() < 0.15:
+        if rng.random() < 0.5:
+            cx = rng.randint(W // 5, 4 * W // 5)
+            cv2.line(img, (cx, 0), (cx + rng.randint(-6, 6), H), (210, 210, 210), rng.choice([1, 2]), cv2.LINE_AA)
+        else:
+            cy = rng.randint(H // 5, 4 * H // 5)
+            cv2.line(img, (0, cy), (W, cy + rng.randint(-6, 6)), (210, 210, 210), rng.choice([1, 2]), cv2.LINE_AA)
+
+    # 3) Slight ±2.0° affine skew/rotation (~45%), transforming ALL bboxes & keypoints exactly!
+    if rng.random() < 0.45:
+        angle = rng.uniform(-2.0, 2.0)
+        M = cv2.getRotationMatrix2D((W * 0.5, H * 0.5), angle, 1.0)
+        bg = int(np.median(img[0, :]))
+        img = cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(bg, bg, bg))
+
+        new_anns: List[Annotation] = []
+        for a in anns:
+            corners = np.array([[a.x1, a.y1, 1.0], [a.x2, a.y1, 1.0], [a.x2, a.y2, 1.0], [a.x1, a.y2, 1.0]])
+            tc = corners @ M.T
+            nx1, ny1 = float(tc[:, 0].min()), float(tc[:, 1].min())
+            nx2, ny2 = float(tc[:, 0].max()), float(tc[:, 1].max())
+            # Slightly counter axis-aligned corner inflation from tiny rotation
+            if abs(angle) > 0.4:
+                bw0, bh0 = a.x2 - a.x1, a.y2 - a.y1
+                cx0, cy0 = 0.5 * (nx1 + nx2), 0.5 * (ny1 + ny2)
+                shrink = 1.0 - 0.012 * abs(angle)
+                hw = max(bw0 * 0.5, 0.5 * (nx2 - nx1) * shrink)
+                hh = max(bh0 * 0.5, 0.5 * (ny2 - ny1) * shrink)
+                nx1, nx2 = cx0 - hw, cx0 + hw
+                ny1, ny2 = cy0 - hh, cy0 + hh
+            nkps = []
+            for kx, ky, kv in a.keypoints:
+                if kv == KPT_VIS_VISIBLE:
+                    tkx = float(M[0, 0] * kx + M[0, 1] * ky + M[0, 2])
+                    tky = float(M[1, 0] * kx + M[1, 1] * ky + M[1, 2])
+                    nkps.append((tkx, tky, kv))
+                else:
+                    nkps.append((0.0, 0.0, KPT_VIS_UNUSED))
+            new_anns.append(Annotation(a.class_id, nx1, ny1, nx2, ny2, nkps))
+        anns = new_anns
+
+    # 4) Occasional edge crop (~20%) so model handles border-clipped partial symbols!
+    if rng.random() < 0.22:
+        dx0 = rng.randint(0, int(W * 0.08))
+        dy0 = rng.randint(0, int(H * 0.08))
+        dx1 = W - rng.randint(0, int(W * 0.08))
+        dy1 = H - rng.randint(0, int(H * 0.08))
+        if (dx1 - dx0) >= 480 and (dy1 - dy0) >= 420:
+            img = img[dy0:dy1, dx0:dx1].copy()
+            shifted: List[Annotation] = []
+            for a in anns:
+                nkps = [
+                    (kx - dx0, ky - dy0, kv) if kv == KPT_VIS_VISIBLE else (0.0, 0.0, KPT_VIS_UNUSED)
+                    for (kx, ky, kv) in a.keypoints
+                ]
+                shifted.append(Annotation(a.class_id, a.x1 - dx0, a.y1 - dy0, a.x2 - dx0, a.y2 - dy0, nkps))
+            anns = shifted
+            H, W = img.shape[:2]
+
+    # 5) Mild Gaussian blur / downsample-upsample / paper grain / JPEG artifacts
+    if rng.random() < 0.35:
+        sigma = rng.uniform(0.35, 0.85)
+        img = cv2.GaussianBlur(img, (3, 3), sigma)
+
+    if rng.random() < 0.28:
+        # Subtle paper grain / scanner noise
+        noise_std = rng.uniform(3.0, 10.0)
+        rng_np = np.random.default_rng(rng.randint(0, 2**31 - 1))
+        noise = rng_np.normal(0.0, noise_std, size=(H, W, 1)).astype(np.float32)
+        img = np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+
+    if rng.random() < 0.30:
+        # Tiny sparse scanner dust specks (1px-2px)
+        n_specks = rng.randint(15, 70)
+        rng_np = np.random.default_rng(rng.randint(0, 2**31 - 1))
+        sxs = rng_np.integers(0, W, size=n_specks)
+        sys_ = rng_np.integers(0, H, size=n_specks)
+        img[sys_, sxs] = (20, 20, 20)
+
+    if rng.random() < 0.32:
+        # Mild JPEG compression artifacts
+        q = rng.randint(68, 92)
+        ok, enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), q])
+        if ok:
+            dec = cv2.imdecode(enc, cv2.IMREAD_COLOR)
+            if dec is not None:
+                img = dec
+
+    # 6) Clamp bboxes & keypoints cleanly to final (W, H) and filter truncated fragments
+    final_anns: List[Annotation] = []
+    for a in anns:
+        orig_area = max(1.0, (a.x2 - a.x1) * (a.y2 - a.y1))
+        cx1 = max(0.0, min(float(W), a.x1))
+        cy1 = max(0.0, min(float(H), a.y1))
+        cx2 = max(0.0, min(float(W), a.x2))
+        cy2 = max(0.0, min(float(H), a.y2))
+        cw, ch = cx2 - cx1, cy2 - cy1
+        if cw < 8.0 or ch < 8.0:
+            continue
+        if (cw * ch) / orig_area < 0.35:
+            continue
+
+        nkps: List[Tuple[float, float, int]] = []
+        any_vis = False
+        for kx, ky, kv in a.keypoints:
+            if kv == KPT_VIS_VISIBLE and 0.0 <= kx <= float(W) and 0.0 <= ky <= float(H):
+                nkps.append((kx, ky, KPT_VIS_VISIBLE))
+                any_vis = True
+            else:
+                nkps.append((0.0, 0.0, KPT_VIS_UNUSED))
+        # Drop junctions/crossings whose center fell outside frame
+        if a.class_id in (JUNCTION_CLASS_ID, CROSSING_CLASS_ID) and not any_vis:
+            continue
+        final_anns.append(Annotation(a.class_id, cx1, cy1, cx2, cy2, nkps))
+
+    return img, final_anns
+
+
+# ---------------------------------------------------------------------------
+# YOLO-Pose Label Formatting & Verification Mosaic
+# ---------------------------------------------------------------------------
+
+def format_yolo_pose_lines(anns: List[Annotation], W: int, H: int) -> List[str]:
+    lines: List[str] = []
+    inv_w = 1.0 / float(W)
+    inv_h = 1.0 / float(H)
+    for a in anns:
+        cx = max(0.0, min(1.0, 0.5 * (a.x1 + a.x2) * inv_w))
+        cy = max(0.0, min(1.0, 0.5 * (a.y1 + a.y2) * inv_h))
+        bw = max(1e-4, min(1.0, (a.x2 - a.x1) * inv_w))
+        bh = max(1e-4, min(1.0, (a.y2 - a.y1) * inv_h))
+        parts = [f"{a.class_id}", f"{cx:.6f}", f"{cy:.6f}", f"{bw:.6f}", f"{bh:.6f}"]
+        for kx, ky, kv in a.keypoints:
+            if kv == KPT_VIS_VISIBLE:
+                parts.append(f"{max(0.0, min(1.0, kx * inv_w)):.6f}")
+                parts.append(f"{max(0.0, min(1.0, ky * inv_h)):.6f}")
+                parts.append(str(KPT_VIS_VISIBLE))
+            else:
+                parts.extend(["0.000000", "0.000000", "0"])
+        lines.append(" ".join(parts))
+    return lines
+
+
+def draw_debug_overlay(img: np.ndarray, anns: List[Annotation]) -> np.ndarray:
+    """Draw color-coded bboxes, class names, and named pin keypoints for visual QC."""
+    vis = img.copy()
+    pin_colors = [(0, 0, 255), (255, 0, 0), (0, 180, 0), (200, 0, 200)]
+    for a in anns:
+        cname = CLASS_NAMES[a.class_id]
+        x1, y1, x2, y2 = int(round(a.x1)), int(round(a.y1)), int(round(a.x2)), int(round(a.y2))
+        if a.class_id == JUNCTION_CLASS_ID:
+            col = (0, 185, 0)
+            cv2.rectangle(vis, (x1, y1), (x2, y2), col, 2)
+            kx, ky, kv = a.keypoints[0]
+            if kv == KPT_VIS_VISIBLE:
+                cv2.circle(vis, (int(round(kx)), int(round(ky))), 4, col, -1)
+        elif a.class_id == CROSSING_CLASS_ID:
+            col = (0, 0, 230)
+            cv2.rectangle(vis, (x1, y1), (x2, y2), col, 2)
+            kx, ky, kv = a.keypoints[0]
+            if kv == KPT_VIS_VISIBLE:
+                ix, iy = int(round(kx)), int(round(ky))
+                cv2.line(vis, (ix - 5, iy - 5), (ix + 5, iy + 5), col, 2)
+                cv2.line(vis, (ix - 5, iy + 5), (ix + 5, iy - 5), col, 2)
+        else:
+            col = (230, 110, 0)
+            cv2.rectangle(vis, (x1, y1), (x2, y2), col, 2)
+            cv2.putText(vis, cname, (x1, max(12, y1 - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
+            pnames = CLASS_PIN_NAMES[cname]
+            for idx, (kx, ky, kv) in enumerate(a.keypoints):
+                if kv == KPT_VIS_VISIBLE:
+                    pc = pin_colors[idx % len(pin_colors)]
+                    ix, iy = int(round(kx)), int(round(ky))
+                    cv2.circle(vis, (ix, iy), 4, pc, -1)
+                    if idx < len(pnames):
+                        cv2.putText(vis, pnames[idx], (ix + 4, iy - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.36, pc, 1, cv2.LINE_AA)
+    return vis
+
+
+def save_sample_mosaic(out_path: Path, base_seed: int = 100001):
+    """Render a 2x2 annotated verification mosaic covering all archetypes."""
+    archetypes = ["pioneer", "pioneer", "classic_gif", "mixed_dense"]
+    cell_w, cell_h = 840, 680
+    panels = []
+    for i, arch in enumerate(archetypes):
+        im, anns = generate_scene(base_seed + i * 17, archetype=arch)
+        vis = draw_debug_overlay(im, anns)
+        # Fit into (cell_w, cell_h) preserving aspect ratio
+        h, w = vis.shape[:2]
+        scale = min(cell_w / w, cell_h / h)
+        nw, nh = int(round(w * scale)), int(round(h * scale))
+        resized = cv2.resize(vis, (nw, nh), interpolation=cv2.INTER_AREA)
+        canvas = np.full((cell_h, cell_w, 3), 240, dtype=np.uint8)
+        ox, oy = (cell_w - nw) // 2, (cell_h - nh) // 2
+        canvas[oy : oy + nh, ox : ox + nw] = resized
+        cv2.putText(canvas, f"{arch} ({len(anns)} objs)", (10, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (30, 30, 30), 2, cv2.LINE_AA)
+        panels.append(canvas)
+
+    top = np.hstack([panels[0], panels[1]])
+    bot = np.hstack([panels[2], panels[3]])
+    grid = np.vstack([top, bot])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_path), grid)
+
+
+# ---------------------------------------------------------------------------
+# Multiprocessing Worker & Main Driver
+# ---------------------------------------------------------------------------
+
+def _worker_generate_one(task: Tuple[int, str, str, str]) -> List[int]:
+    seed, img_path, lbl_path, split = task
+    img, anns = generate_scene(seed)
+    H, W = img.shape[:2]
+    cv2.imwrite(img_path, img, [int(cv2.IMWRITE_PNG_COMPRESSION), 3])
+    lines = format_yolo_pose_lines(anns, W, H)
+    with open(lbl_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    return [a.class_id for a in anns]
+
+
+def write_data_yaml(out_dir: Path):
+    lines = [
+        f"path: {out_dir.resolve()}",
+        "train: images/train",
+        "val: images/val",
+        "",
+        f"kpt_shape: [{NUM_KEYPOINTS}, 3]",
+        "flip_idx: [0, 1, 2, 3]",
+        "",
+        "names:",
+    ]
+    for idx, name in enumerate(CLASS_NAMES):
+        lines.append(f"  {idx}: {name}")
+    (out_dir / "data.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate synthetic vintage schematic YOLOv11-pose dataset.")
+    parser.add_argument("--train", type=int, default=2800, help="Number of training tiles")
+    parser.add_argument("--val", type=int, default=300, help="Number of validation tiles")
+    parser.add_argument("--out", type=str, default=str(REPO_ROOT / "training" / "dataset"), help="Dataset output directory")
+    parser.add_argument("--mosaic", type=str, default=str(REPO_ROOT / "training" / "sample_mosaic.png"), help="2x2 verification mosaic path")
+    parser.add_argument("--workers", type=int, default=max(1, min(12, (os.cpu_count() or 8) - 2)), help="Parallel worker processes")
+    parser.add_argument("--seed", type=int, default=42, help="Base RNG seed")
+    parser.add_argument("--clean", action="store_true", help="Remove existing dataset output dir before generating")
+    args = parser.parse_args()
+
+    out_dir = Path(args.out)
+    if args.clean and out_dir.exists():
+        shutil.rmtree(out_dir)
+
+    for split in ("train", "val"):
+        (out_dir / "images" / split).mkdir(parents=True, exist_ok=True)
+        (out_dir / "labels" / split).mkdir(parents=True, exist_ok=True)
+
+    t0 = time.time()
+    tasks: List[Tuple[int, str, str, str]] = []
+    for i in range(args.train):
+        stem = f"train_{i:05d}"
+        tasks.append((
+            args.seed + i * 31 + 1,
+            str(out_dir / "images" / "train" / f"{stem}.png"),
+            str(out_dir / "labels" / "train" / f"{stem}.txt"),
+            "train",
+        ))
+    for i in range(args.val):
+        stem = f"val_{i:05d}"
+        tasks.append((
+            args.seed + 1_000_000 + i * 37 + 7,
+            str(out_dir / "images" / "val" / f"{stem}.png"),
+            str(out_dir / "labels" / "val" / f"{stem}.txt"),
+            "val",
+        ))
+
+    counts = [0] * len(CLASS_NAMES)
+    total = len(tasks)
+    print(f"Generating {args.train} train + {args.val} val = {total} tiles using {args.workers} workers...")
+
+    if args.workers <= 1:
+        for idx, task in enumerate(tasks, 1):
+            for cid in _worker_generate_one(task):
+                counts[cid] += 1
+            if idx % 250 == 0 or idx == total:
+                print(f"  [{idx}/{total}] elapsed {time.time() - t0:.1f}s", flush=True)
+    else:
+        with mp.Pool(processes=args.workers) as pool:
+            for idx, cids in enumerate(pool.imap_unordered(_worker_generate_one, tasks, chunksize=16), 1):
+                for cid in cids:
+                    counts[cid] += 1
+                if idx % 500 == 0 or idx == total:
+                    print(f"  [{idx}/{total}] elapsed {time.time() - t0:.1f}s", flush=True)
+
+    write_data_yaml(out_dir)
+    save_sample_mosaic(Path(args.mosaic), base_seed=args.seed + 99991)
+
+    dt = time.time() - t0
+    print(f"\nDone in {dt:.1f}s ({total / max(0.1, dt):.1f} tiles/s).")
+    print(f"Dataset YAML: {out_dir / 'data.yaml'}")
+    print(f"Sample mosaic: {args.mosaic}")
+    print("\nPer-class instance counts (train + val):")
+    for cid, name in enumerate(CLASS_NAMES):
+        print(f"  {cid:2d} {name:12s}: {counts[cid]:6d}")
+    print(f"  TOTAL          : {sum(counts):6d}")
+
+
+if __name__ == "__main__":
+    main()

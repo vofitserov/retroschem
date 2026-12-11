@@ -1,0 +1,32 @@
+# Python virtual environments & bytecode
+.venv/
+.venv-train/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Runtime SQLite database & user training upload archive
+data/
+
+# Large generated synthetic training datasets, PyTorch checkpoints & base pretrained weights
+training/dataset/
+training/runs/
+training/*.pt
+runs/
+
+# Legacy low-res tile scratch folders (hi-res tiles & oracle_cache_hires are tracked)
+tests/tile_benchmark/tiles_sx550/
+tests/tile_benchmark/oracle_cache/
+
+# Environment variables & secrets
+.env
+.env.*
+
+# macOS & editor files
+.DS_Store
+.vscode/
+.idea/

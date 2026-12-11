@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RetroSchem — Upload Schematic Image, Render &amp; Download ($1)</title>
+  <link rel="stylesheet" href="/storefront.css" />
+</head>
+<body>
+  <!-- Sticky Top Navigation -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="14" cy="14" r="11" stroke-opacity="0.45" />
+            <path d="M4 14h5l2-5 3 10 3-10 2 5h5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>RetroSchem</strong>
+          <small>AI Schematic Converter &middot; YOLOv11n-Pose + Graph Tracer</small>
+        </span>
+      </a>
+
+      <nav class="nav-actions" aria-label="Primary navigation">
+        <span id="archiveCounterPill" class="pill-stat" title="Schematics stored for future AI training">
+          <span class="dot-live" aria-hidden="true"></span>
+          <span id="statTrainingCount">0</span> stored for training
+        </span>
+        <span id="paymentModePill" class="pill-mode">Loading…</span>
+        <a class="btn btn-ghost btn-sm" href="#archiveSection">Training Archive</a>
+        <a class="btn btn-secondary btn-sm" href="/workbench.html">Open Simulator Workbench</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+    <!-- Hero + Upload Section -->
+    <section class="hero" aria-labelledby="heroHeading">
+      <div class="hero-copy">
+        <div class="eyebrow">5.5 MB Offline YOLOv11n-Pose ONNX &middot; Crossing-Aware Wire Graph</div>
+        <h1 id="heroHeading">Upload any circuit diagram.<br />Inspect live, download for <span class="price-accent">$1</span>.</h1>
+        <p class="hero-sub">
+          Drop a vintage or hand-scanned schematic image. We detect every analog symbol, pin keypoint, junction, and insulated wire crossing, archive your scan for future model training, render the converted schematic interactively, and let you unlock all export formats for a flat <strong>$1.00</strong>.
+        </p>
+
+        <div class="demo-strip" aria-label="Try a built-in Pioneer SX-550 schematic tile">
+          <span class="demo-label">Instant demo:</span>
+          <div id="demoButtons" class="demo-buttons">
+            <button type="button" class="chip-btn" data-demo="tile_01_mic_preamp">Mic Preamp (2SC1312)</button>
+            <button type="button" class="chip-btn" data-demo="tile_08_af_muting">AF Muting (AWM-101)</button>
+            <button type="button" class="chip-btn" data-demo="tile_09_phono_eq_rch">Phono EQ (TA7136P)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Upload Card -->
+      <div class="upload-card">
+        <div id="uploadDropZone" class="upload-dropzone" tabindex="0" role="button" aria-label="Drop a schematic image here or click to choose a file">
+          <input id="schematicFileInput" type="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp,.png,.jpg,.jpeg,.gif,.bmp" hidden />
+          <div id="uploadIdle" class="upload-idle">
+            <div class="upload-glyph" aria-hidden="true">
+              <svg viewBox="0 0 40 40" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="6" y="7" width="28" height="26" rx="5" stroke-opacity="0.4" />
+                <path d="M20 26V14m0 0l-5 5m5-5l5 5" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M12 30h16" stroke-linecap="round" stroke-opacity="0.6" />
+              </svg>
+            </div>
+            <strong>Drop schematic image here</strong>
+            <span class="muted">PNG, JPG, GIF, BMP, or WebP &middot; Up to 20 MB</span>
+            <span class="btn btn-primary btn-sm fake-cta">Choose Schematic Image</span>
+          </div>
+
+          <div id="uploadSelected" class="upload-selected" hidden>
+            <img id="uploadThumb" alt="Selected schematic thumbnail" />
+            <div class="upload-file-meta">
+              <strong id="uploadFileName">schematic.png</strong>
+              <span id="uploadFileInfo" class="muted">Ready to convert</span>
+              <div class="upload-file-actions">
+                <button id="btnOpenCrop" type="button" class="btn btn-ghost btn-xs">Crop Region</button>
+                <button id="btnChangeFile" type="button" class="btn btn-ghost btn-xs">Change Image</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <label class="consent-row">
+          <input id="chkStoreTraining" type="checkbox" checked />
+          <span>
+            <strong>Store image &amp; converted labels for future training</strong>
+            <small>Archives your upload, auto-generated YOLOv11n-pose keypoints, and schematic graph in the training dataset to improve future recognition accuracy.</small>
+          </span>
+        </label>
+
+        <button id="btnConvertNow" type="button" class="btn btn-accent btn-lg btn-full" disabled>
+          Convert &amp; Render Schematic
+        </button>
+
+        <div id="convertProgress" class="progress-bar-wrap" hidden role="status" aria-live="polite">
+          <div class="progress-spinner" aria-hidden="true"></div>
+          <span id="convertProgressText">Running YOLOv11n-pose ONNX + deterministic wire tracer…</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Converted Schematic Viewer + $1 Download Paywall Stage -->
+    <section id="resultStage" class="result-stage" hidden aria-labelledby="resultTitle">
+      <div class="result-header">
+        <div>
+          <div class="result-badges">
+            <span id="badgeTrainingStored" class="status-badge badge-teal">Stored for Future Training</span>
+            <span id="badgePaymentState" class="status-badge badge-amber">Preview Mode &middot; $1.00 to Download</span>
+            <span id="badgeErcState" class="status-badge badge-neutral">ERC --</span>
+          </div>
+          <h2 id="resultTitle">Converted Schematic</h2>
+          <p id="resultSubline" class="muted"></p>
+        </div>
+
+        <div class="result-header-actions">
+          <button id="btnCropActive" type="button" class="btn btn-secondary btn-sm">Crop Subcircuit</button>
+          <button id="btnNewUpload" type="button" class="btn btn-ghost btn-sm">Upload Another</button>
+        </div>
+      </div>
+
+      <!-- KPI Metrics Strip -->
+      <div class="metrics-strip">
+        <div class="metric-tile">
+          <span class="metric-label">Components</span>
+          <strong id="mComps">0</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Electrical Nets</span>
+          <strong id="mNets">0</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Junctions</span>
+          <strong id="mJunctions">0</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Insulated Crossings</span>
+          <strong id="mCrossings">0</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Training Archive ID</span>
+          <strong id="mArchiveId" class="mono">—</strong>
+        </div>
+      </div>
+
+      <div class="result-grid">
+        <!-- LEFT: Interactive Rendered Schematic & Vision Inspection Viewer -->
+        <div class="viewer-panel card">
+          <div class="viewer-toolbar">
+            <div class="seg-tabs" id="viewModeTabs" role="tablist" aria-label="Schematic representation view">
+              <button type="button" class="seg-tab active" data-view="schematic" role="tab" aria-selected="true">Rendered Schematic</button>
+              <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false">AI Detections &amp; Pins</button>
+              <button type="button" class="seg-tab" data-view="wires" role="tab" aria-selected="false">Wire Graph</button>
+              <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false">Original Scan</button>
+            </div>
+
+            <div id="canvasControls" class="canvas-controls">
+              <label class="slider-mini" title="Blend original scan behind the rendered schematic">
+                <span>Ghost</span>
+                <input id="ghostSlider" type="range" min="0" max="80" value="18" />
+              </label>
+              <label class="check-mini">
+                <input id="chkPaperTheme" type="checkbox" />
+                <span>Paper</span>
+              </label>
+              <button id="btnFitCanvas" type="button" class="btn btn-ghost btn-xs">Fit View</button>
+            </div>
+          </div>
+
+          <div class="viewer-stage">
+            <!-- Interactive LTspice-grid Schematic Canvas -->
+            <div id="schematicCanvasWrap" class="canvas-wrap">
+              <canvas id="renderCanvas"></canvas>
+              <div class="viewer-hud">
+                <span id="hudHoverInfo">Scroll to zoom &middot; Drag canvas to pan &middot; Click any component to inspect</span>
+                <span id="hudGridCoords" class="mono"></span>
+              </div>
+            </div>
+
+            <!-- Raster CV/Vision Overlay Image View -->
+            <div id="imageLayerWrap" class="image-layer-wrap" hidden>
+              <img id="layerPreviewImg" alt="Vision layer preview" />
+              <div id="layerLegend" class="layer-legend">
+                <span class="leg-item"><i class="sw sw-blue"></i>Component</span>
+                <span class="leg-item"><i class="sw sw-yellow"></i>Pin Keypoint</span>
+                <span class="leg-item"><i class="sw sw-green"></i>Junction</span>
+                <span class="leg-item"><i class="sw sw-red"></i>Insulated Crossing</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Extracted Components Inventory Table -->
+          <details class="parts-drawer" open>
+            <summary>Recognized Analog Components (<span id="partsCountSpan">0</span>)</summary>
+            <div class="table-wrap">
+              <table class="parts-table">
+                <thead>
+                  <tr>
+                    <th>RefDes</th>
+                    <th>Type</th>
+                    <th>Value / Part #</th>
+                    <th>Rotation</th>
+                    <th>Confidence</th>
+                  </tr>
+                </thead>
+                <tbody id="partsTableBody"></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+
+        <!-- RIGHT: $1.00 Download & Training Confirmation Column -->
+        <aside class="checkout-rail">
+          <!-- Payment & Download Card -->
+          <div class="card pay-card">
+            <div class="pay-card-head">
+              <div>
+                <span class="eyebrow-sm">Full Schematic Export</span>
+                <h3>Download Schematic Files</h3>
+              </div>
+              <div class="price-tag">
+                <span class="price-amt">$1</span>
+                <span class="price-meta">one-time</span>
+              </div>
+            </div>
+
+            <p id="payCardDesc" class="muted">
+              Your schematic is converted and rendered live on the left. Pay <strong>$1.00 USD</strong> once to unlock instant downloads in all 5 engineering formats for this schematic.
+            </p>
+
+            <!-- Locked Call-To-Action -->
+            <div id="lockedCtaBlock" class="cta-block">
+              <button id="btnStartCheckout" type="button" class="btn btn-pay btn-lg btn-full">
+                Unlock &amp; Download All Formats — $1.00
+              </button>
+              <p id="checkoutModeHint" class="micro-note">
+                Instant unlock after payment &middot; Server-verified download token
+              </p>
+            </div>
+
+            <!-- Unlocked Banner -->
+            <div id="unlockedBanner" class="unlocked-banner" hidden>
+              <strong>Unlocked &mdash; Paid $1.00</strong>
+              <span id="unlockedSubtext">All 5 schematic formats are ready to download below.</span>
+            </div>
+
+            <!-- Format List (Locked or Active Download Links) -->
+            <ul id="downloadFormatList" class="format-list" aria-label="Available schematic download formats"></ul>
+
+            <div class="pay-card-footer">
+              <a id="linkOpenWorkbench" class="btn btn-ghost btn-sm btn-full" href="/workbench.html">
+                Open Full Interactive Simulator Workbench &rarr;
+              </a>
+            </div>
+          </div>
+
+          <!-- Training Archive Confirmation Card -->
+          <div class="card training-card">
+            <div class="training-head">
+              <span class="dot-live" aria-hidden="true"></span>
+              <h4>Saved for Future AI Training</h4>
+            </div>
+            <p class="muted small">
+              Original upload, normalized training crop, and auto-labeled YOLOv11n-pose keypoints have been archived on the server for future model training iterations.
+            </p>
+            <dl class="meta-dl">
+              <div>
+                <dt>Archive ID</dt>
+                <dd id="trArchiveId" class="mono">—</dd>
+              </div>
+              <div>
+                <dt>Dataset Path</dt>
+                <dd id="trPath" class="mono">—</dd>
+              </div>
+              <div>
+                <dt>Pose Labels</dt>
+                <dd id="trLabels">0 symbols</dd>
+              </div>
+              <div>
+                <dt>SHA-256</dt>
+                <dd id="trHash" class="mono">—</dd>
+              </div>
+            </dl>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Persistent Training Archive & Recent Conversions Table -->
+    <section id="archiveSection" class="archive-section card" aria-labelledby="archiveHeading">
+      <div class="archive-header">
+        <div>
+          <h2 id="archiveHeading">Stored Schematics &amp; Training Archive</h2>
+          <p class="muted">Every uploaded schematic image and its converted representation is persisted locally in SQLite + filesystem storage for future YOLOv11n-pose training.</p>
+        </div>
+        <div class="archive-totals">
+          <div><strong id="totUploads">0</strong><span>Uploads</span></div>
+          <div><strong id="totTraining">0</strong><span>Training Samples</span></div>
+          <div><strong id="totSymbols">0</strong><span>Labeled Symbols</span></div>
+          <div><strong id="totPaid">0</strong><span>$1 Unlocks</span></div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="archive-table">
+          <thead>
+            <tr>
+              <th>Schematic</th>
+              <th>Dimensions</th>
+              <th>Detected</th>
+              <th>Training Archive</th>
+              <th>Download Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="archiveTableBody">
+            <tr><td colspan="6" class="empty-cell">No schematics uploaded yet. Drop an image above or try a Pioneer SX-550 demo tile.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Native $1.00 Checkout Dialog (Local Test Mode when STRIPE_SECRET_KEY is not set) -->
+  <dialog id="checkoutDialog" class="modal-dialog" aria-labelledby="checkoutTitle">
+    <form id="checkoutForm" class="modal-card" novalidate>
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow-sm">Secure Checkout</span>
+          <h3 id="checkoutTitle">Unlock Schematic Downloads</h3>
+        </div>
+        <button id="btnCloseCheckout" type="button" class="icon-close" aria-label="Close checkout dialog">&times;</button>
+      </div>
+
+      <div class="order-summary">
+        <div>
+          <strong id="chkItemTitle">Converted Schematic Bundle</strong>
+          <span class="muted">LTspice .asc &middot; SPICE .cir &middot; JSON &middot; SVG &middot; ZIP</span>
+        </div>
+        <strong class="order-price">$1.00</strong>
+      </div>
+
+      <div id="demoModeNotice" class="mode-notice">
+        <strong>Test Checkout Mode</strong> &mdash; No real card will be charged. Set <code>STRIPE_SECRET_KEY</code> in the server environment to switch automatically to live Stripe Checkout ($1.00 USD).
+      </div>
+
+      <div class="form-fields">
+        <label class="field">
+          <span>Receipt Email <small class="muted">(optional)</small></span>
+          <input id="chkEmail" type="email" autocomplete="email" placeholder="engineer@example.com" />
+        </label>
+
+        <div class="card-mock-box">
+          <div class="card-mock-row">
+            <span class="muted">Test Card</span>
+            <span class="mono">4242 &bull;&bull;&bull;&bull; &bull;&bull;&bull;&bull; 4242</span>
+          </div>
+          <div class="card-mock-row">
+            <span class="muted">Total Due Today</span>
+            <strong>$1.00 USD</strong>
+          </div>
+        </div>
+      </div>
+
+      <div id="checkoutError" class="form-error" hidden role="alert"></div>
+
+      <div class="modal-foot">
+        <button id="btnCancelCheckout" type="button" class="btn btn-ghost">Cancel</button>
+        <button id="btnConfirmPay" type="submit" class="btn btn-pay">Pay $1.00 &amp; Unlock Downloads</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Crop Subcircuit Dialog -->
+  <dialog id="cropDialog" class="modal-dialog modal-wide" aria-labelledby="cropTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="cropTitle">Crop Subcircuit Region</h3>
+        <button id="btnCloseCrop" type="button" class="icon-close" aria-label="Close crop dialog">&times;</button>
+      </div>
+      <p class="muted">Drag a box over a single circuit stage on a full-page service manual schematic for highest accuracy.</p>
+      <div class="crop-canvas-wrap">
+        <canvas id="cropCanvas"></canvas>
+      </div>
+      <div class="modal-foot">
+        <span id="cropDimsLabel" class="muted mono" style="margin-right:auto;font-size:12px;">Drag on image to select region</span>
+        <button id="btnCancelCrop" type="button" class="btn btn-ghost">Cancel</button>
+        <button id="btnApplyCrop" type="button" class="btn btn-accent" disabled>Convert Cropped Region</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/js/storefront.js"></script>
+</body>
+</html>

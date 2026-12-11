@@ -1,0 +1,449 @@
+"""
+Electrical Rule Check (ERC) Validation Engine & Auto-Fixer for Vintage Analog Schematics.
+
+Checks:
+1. Missing ground reference node ('0' / GND)
+2. Unconnected component pins (floating leads from broken GIF traces)
+3. Single-pin dangling nets
+4. Duplicate reference designators (e.g., two R1s)
+5. Shorted 2-terminal components (both pins on identical net)
+6. Voltage source loops / shorted voltage sources
+7. Missing DC path to ground (capacitively isolated floating islands)
+8. Unparseable or vintage European values (e.g. '4K7' -> auto-normalizable to '4.7k')
+9. Semiconductor pin sanity (e.g., shorted transistor junctions, unknown model warning)
+10. Post-DC checks (reverse-biased electrolytic capacitors, excessive resistor power dissipation)
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict, deque
+from typing import Dict, List, Optional, Set, Tuple
+
+from .models import (
+    ComponentModel,
+    ERCIssue,
+    ERCReport,
+    NetLabelModel,
+    SchematicModel,
+)
+from .netlist import ExtractedTopology, extract_topology
+from .vintage_library import (
+    SYMBOL_LIBRARY,
+    VINTAGE_MODELS,
+    get_world_pins,
+    normalize_vintage_value,
+    parse_spice_value,
+)
+
+
+def run_erc(
+    schematic: SchematicModel,
+    topology: Optional[ExtractedTopology] = None,
+    dc_voltages: Optional[Dict[str, float]] = None,
+) -> ERCReport:
+    """Run full Electrical Rule Check on a schematic and return structured ERCReport."""
+    topo = topology or extract_topology(schematic)
+    issues: List[ERCIssue] = []
+    issue_counter = 1
+
+    def add_issue(
+        severity: str,
+        code: str,
+        message: str,
+        suggestion: str,
+        x: Optional[int] = None,
+        y: Optional[int] = None,
+        component_id: Optional[str] = None,
+        net_name: Optional[str] = None,
+        auto_fixable: bool = False,
+    ) -> None:
+        nonlocal issue_counter
+        issues.append(
+            ERCIssue(
+                id=f"erc_{issue_counter}",
+                severity=severity,  # type: ignore[arg-type]
+                code=code,
+                message=message,
+                suggestion=suggestion,
+                x=x,
+                y=y,
+                component_id=component_id,
+                net_name=net_name,
+                auto_fixable=auto_fixable,
+            )
+        )
+        issue_counter += 1
+
+    # 1. Empty circuit check
+    if not schematic.components:
+        add_issue(
+            "error",
+            "EMPTY_SCHEMATIC",
+            "Schematic contains no electronic components.",
+            "Upload a vintage GIF circuit diagram or place components from the palette.",
+        )
+
+    # 2. Ground node ('0') check
+    has_ground = "0" in topo.net_to_points
+    if schematic.components and not has_ground:
+        add_issue(
+            "error",
+            "NO_GROUND",
+            "No Ground (0 / GND) reference node found in the schematic.",
+            "Place a GND flag on the reference rail (SPICE requires node 0).",
+            auto_fixable=True,
+        )
+
+    # 3. Duplicate RefDes check
+    refdes_map: Dict[str, List[ComponentModel]] = defaultdict(list)
+    for comp in schematic.components:
+        refdes_map[comp.refdes.strip().upper()].append(comp)
+    for ref, comps in refdes_map.items():
+        if len(comps) > 1:
+            for dup in comps[1:]:
+                add_issue(
+                    "error",
+                    "DUPLICATE_REFDES",
+                    f"Duplicate reference designator '{dup.refdes}'.",
+                    "Rename component to a unique designator (or click Auto-Fix).",
+                    x=dup.x,
+                    y=dup.y,
+                    component_id=dup.id,
+                    auto_fixable=True,
+                )
+
+    # 4. Unconnected pins
+    for comp, pin_name, pt in topo.unconnected_pins:
+        add_issue(
+            "error",
+            "UNCONNECTED_PIN",
+            f"Pin '{comp.refdes}.{pin_name}' is not connected to any wire or net.",
+            "Draw a wire to connect this pin, or align the component onto the wire endpoint.",
+            x=pt[0],
+            y=pt[1],
+            component_id=comp.id,
+        )
+
+    # 5. Dangling single-pin nets
+    for net_name, pins in topo.net_to_pins.items():
+        if len(pins) == 1 and net_name != "0":
+            pts = topo.net_to_points.get(net_name, [(0, 0)])
+            add_issue(
+                "warning",
+                "FLOATING_NET",
+                f"Net '{net_name}' connects to only one pin ({pins[0]}).",
+                "Check if a wire from the scanned GIF was broken or an output load is missing.",
+                x=pts[0][0],
+                y=pts[0][1],
+                net_name=net_name,
+            )
+
+    # 6. Component-specific value, short-circuit, and model checks
+    voltage_edges: List[Tuple[ComponentModel, str, str]] = []
+    dc_adj: Dict[str, Set[str]] = defaultdict(set)
+
+    for comp in schematic.components:
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if not sym:
+            continue
+        pmap = topo.component_pin_nets.get(comp.id, {})
+        pin_nets = [pmap.get(p.name, "") for p in sorted(sym.pins, key=lambda p: p.order)]
+
+        # Value syntax checks for passive components
+        if comp.type in ("res", "cap", "polcap", "ind"):
+            val_num = parse_spice_value(comp.value)
+            if val_num is None or val_num <= 0:
+                add_issue(
+                    "error",
+                    "INVALID_VALUE",
+                    f"{comp.refdes} has invalid or non-positive value '{comp.value}'.",
+                    "Set a valid SPICE value (e.g. 10k, 4.7k, 100n, 10u, 10m).",
+                    x=comp.x,
+                    y=comp.y,
+                    component_id=comp.id,
+                )
+            else:
+                norm = normalize_vintage_value(comp.value, comp.type)
+                if norm != comp.value.strip() and any(
+                    ch in comp.value for ch in ("Ω", "ohm", "OHM", "Ohm", "K", "R")
+                ):
+                    add_issue(
+                        "info",
+                        "VINTAGE_NOTATION",
+                        f"{comp.refdes} uses vintage notation '{comp.value}' (parsed as {norm}).",
+                        f"Can auto-normalize to LTspice standard '{norm}'.",
+                        x=comp.x,
+                        y=comp.y,
+                        component_id=comp.id,
+                        auto_fixable=True,
+                    )
+
+        # Shorted 2-pin component check
+        if len(pin_nets) == 2 and pin_nets[0] and pin_nets[0] == pin_nets[1]:
+            sev = "error" if comp.type == "voltage" else "warning"
+            add_issue(
+                sev,
+                "SHORTED_COMPONENT",
+                f"{comp.refdes} has both pins shorted to the same net '{pin_nets[0]}'.",
+                "Remove the shorting wire across this component.",
+                x=comp.x,
+                y=comp.y,
+                component_id=comp.id,
+                net_name=pin_nets[0],
+            )
+
+        # Track voltage source loops
+        if comp.type == "voltage" and len(pin_nets) == 2:
+            voltage_edges.append((comp, pin_nets[0], pin_nets[1]))
+
+        # Transistor / Diode / OpAmp checks
+        if comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+            if len(set(pin_nets)) == 1:
+                add_issue(
+                    "error",
+                    "SHORTED_TRANSISTOR",
+                    f"All three terminals of {comp.refdes} are shorted to '{pin_nets[0]}'.",
+                    "Verify the transistor wiring against the original GIF diagram.",
+                    x=comp.x,
+                    y=comp.y,
+                    component_id=comp.id,
+                )
+            mname = (comp.model or comp.value or "").strip()
+            if mname and mname not in VINTAGE_MODELS:
+                add_issue(
+                    "warning",
+                    "UNKNOWN_MODEL",
+                    f"{comp.refdes} uses model '{mname}' which is not in the built-in vintage library.",
+                    "Select a close vintage substitute (e.g. 2N2222, 2N3904, 2N5457) for accurate simulation.",
+                    x=comp.x,
+                    y=comp.y,
+                    component_id=comp.id,
+                )
+
+        if comp.type in ("diode", "zener"):
+            mname = (comp.model or comp.value or "").strip()
+            if mname and mname not in VINTAGE_MODELS:
+                add_issue(
+                    "warning",
+                    "UNKNOWN_MODEL",
+                    f"{comp.refdes} uses diode model '{mname}' not in the built-in library (will use generic silicon diode).",
+                    "Choose 1N4148, 1N4007, 1N34A, or 1N4733A.",
+                    x=comp.x,
+                    y=comp.y,
+                    component_id=comp.id,
+                )
+
+        # Build DC conduction graph (everything except capacitors conducts some DC)
+        if comp.type != "cap" and comp.type != "polcap":
+            if comp.type == "transformer" and len(pin_nets) == 4:
+                dc_adj[pin_nets[0]].add(pin_nets[1])
+                dc_adj[pin_nets[1]].add(pin_nets[0])
+                dc_adj[pin_nets[2]].add(pin_nets[3])
+                dc_adj[pin_nets[3]].add(pin_nets[2])
+            elif comp.type in ("opamp", "opamp2"):
+                # Opamp output connects to reference via internal stage
+                out_net = pmap.get("OUT")
+                if out_net:
+                    dc_adj[out_net].add("0")
+                    dc_adj["0"].add(out_net)
+                for p in ("IN+", "IN-"):
+                    n = pmap.get(p)
+                    if n:
+                        dc_adj[n].add("0")
+                        dc_adj["0"].add(n)
+            elif comp.type in ("ic", "antenna"):
+                # ICs have internal high-Z bias paths to GND; antennas terminate via 50/300 ohm RF impedance to GND
+                for n in pin_nets:
+                    if n:
+                        dc_adj[n].add("0")
+                        dc_adj["0"].add(n)
+            else:
+                valid_nets = [n for n in pin_nets if n]
+                for i in range(len(valid_nets)):
+                    for j in range(i + 1, len(valid_nets)):
+                        dc_adj[valid_nets[i]].add(valid_nets[j])
+                        dc_adj[valid_nets[j]].add(valid_nets[i])
+
+    # 7. Parallel / loop voltage source detection
+    if len(voltage_edges) >= 2:
+        v_adj: Dict[str, List[Tuple[str, ComponentModel]]] = defaultdict(list)
+        for comp, n1, n2 in voltage_edges:
+            if n1 != n2:
+                v_adj[n1].append((n2, comp))
+                v_adj[n2].append((n1, comp))
+        visited_v: Set[str] = set()
+        for start in list(v_adj.keys()):
+            if start in visited_v:
+                continue
+            parent_map: Dict[str, Optional[str]] = {start: None}
+            q = deque([start])
+            visited_v.add(start)
+            loop_found = False
+            while q and not loop_found:
+                u = q.popleft()
+                for v, vcomp in v_adj[u]:
+                    if v not in visited_v:
+                        visited_v.add(v)
+                        parent_map[v] = u
+                        q.append(v)
+                    elif parent_map.get(u) != v:
+                        add_issue(
+                            "error",
+                            "VOLTAGE_SOURCE_LOOP",
+                            f"Voltage source loop detected involving {vcomp.refdes} between '{u}' and '{v}'.",
+                            "Insert a small series resistance or remove the conflicting parallel voltage source.",
+                            x=vcomp.x,
+                            y=vcomp.y,
+                            component_id=vcomp.id,
+                        )
+                        loop_found = True
+                        break
+
+    # 8. DC path to ground check (detect floating capacitively isolated islands)
+    if has_ground and schematic.components:
+        reachable_dc: Set[str] = {"0"}
+        q = deque(["0"])
+        while q:
+            curr = q.popleft()
+            for nxt in dc_adj.get(curr, ()):
+                if nxt not in reachable_dc:
+                    reachable_dc.add(nxt)
+                    q.append(nxt)
+        for net_name, pins in topo.net_to_pins.items():
+            if net_name not in reachable_dc and len(pins) >= 2:
+                pts = topo.net_to_points.get(net_name, [(0, 0)])
+                add_issue(
+                    "warning",
+                    "NO_DC_PATH",
+                    f"Net '{net_name}' has no DC path to Ground (isolated by capacitors or transformer winding).",
+                    "Add a high-value bleed/bias resistor (e.g. 100k–1Meg) to GND; simulator will add Gmin leakage automatically.",
+                    x=pts[0][0],
+                    y=pts[0][1],
+                    net_name=net_name,
+                )
+
+    # 9. Low-confidence CV detection hints
+    for comp in schematic.components:
+        if comp.confidence < 0.72:
+            add_issue(
+                "info",
+                "LOW_CV_CONFIDENCE",
+                f"{comp.refdes} ({comp.type}) was extracted with {int(comp.confidence * 100)}% CV confidence.",
+                "Toggle the Ghost GIF Underlay to verify its symbol type, orientation, and value.",
+                x=comp.x,
+                y=comp.y,
+                component_id=comp.id,
+            )
+
+    # 10. Optional post-DC operating point sanity checks (electrolytic polarity & power rating!)
+    if dc_voltages:
+        for comp in schematic.components:
+            pmap = topo.component_pin_nets.get(comp.id, {})
+            if comp.type == "polcap":
+                vp = dc_voltages.get(pmap.get("+", "0"), 0.0)
+                vn = dc_voltages.get(pmap.get("-", "0"), 0.0)
+                if vp - vn < -0.5:
+                    add_issue(
+                        "warning",
+                        "REVERSE_POLCAP",
+                        f"Electrolytic capacitor {comp.refdes} is reverse-biased by {vp - vn:.2f} V!",
+                        "Rotate or flip this polarized capacitor by 180° to prevent damage in real hardware.",
+                        x=comp.x,
+                        y=comp.y,
+                        component_id=comp.id,
+                    )
+            elif comp.type == "res":
+                rval = parse_spice_value(comp.value)
+                if rval and rval > 0:
+                    v1 = dc_voltages.get(pmap.get("1", "0"), 0.0)
+                    v2 = dc_voltages.get(pmap.get("2", "0"), 0.0)
+                    pwr = (v1 - v2) ** 2 / rval
+                    if pwr > 0.25:
+                        add_issue(
+                            "warning",
+                            "HIGH_RESISTOR_POWER",
+                            f"Resistor {comp.refdes} dissipates {pwr:.2f} W in DC bias (exceeds vintage 1/4W carbon-comp rating).",
+                            "Use a 1/2W or 1W wirewound/carbon resistor or verify bias resistor values.",
+                            x=comp.x,
+                            y=comp.y,
+                            component_id=comp.id,
+                        )
+
+    err_cnt = sum(1 for i in issues if i.severity == "error")
+    warn_cnt = sum(1 for i in issues if i.severity == "warning")
+    info_cnt = sum(1 for i in issues if i.severity == "info")
+
+    return ERCReport(
+        valid=(err_cnt == 0),
+        error_count=err_cnt,
+        warning_count=warn_cnt,
+        info_count=info_cnt,
+        issues=issues,
+        nets=topo.nets,
+        node_count=len(topo.nets),
+        component_count=len(schematic.components),
+    )
+
+
+def auto_fix_schematic(schematic: SchematicModel) -> Tuple[SchematicModel, List[str]]:
+    """Apply safe deterministic auto-fixes (duplicate RefDes, vintage values, missing GND)."""
+    fixed = schematic.model_copy(deep=True)
+    changes: List[str] = []
+
+    # 1. Fix duplicate RefDes
+    seen_refs: Set[str] = set()
+    prefix_counters: Dict[str, int] = defaultdict(int)
+    for comp in fixed.components:
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        prefix = sym.prefix if sym else "X"
+        ref_up = comp.refdes.strip().upper()
+        if ref_up in seen_refs or not ref_up:
+            prefix_counters[prefix] += 1
+            while f"{prefix}{prefix_counters[prefix]}" in seen_refs:
+                prefix_counters[prefix] += 1
+            new_ref = f"{prefix}{prefix_counters[prefix]}"
+            changes.append(f"Renamed duplicate '{comp.refdes}' -> '{new_ref}'")
+            comp.refdes = new_ref
+            seen_refs.add(new_ref.upper())
+        else:
+            seen_refs.add(ref_up)
+
+    # 2. Normalize vintage European notation (4K7 -> 4.7k, 100uF -> 100u)
+    for comp in fixed.components:
+        if comp.type in ("res", "cap", "polcap", "ind"):
+            norm = normalize_vintage_value(comp.value, comp.type)
+            if norm and norm != comp.value.strip():
+                changes.append(f"Normalized {comp.refdes} value '{comp.value}' -> '{norm}'")
+                comp.value = norm
+
+    # 3. Add ground flag on lowest-Y power return pin if missing GND
+    topo = extract_topology(fixed)
+    if fixed.components and "0" not in topo.net_to_points:
+        # Prefer negative terminal of a voltage source, otherwise bottom-most component pin
+        target_pt: Optional[Tuple[int, int]] = None
+        for comp in fixed.components:
+            if comp.type == "voltage":
+                pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+                neg = next((p for p in pins if p["name"] == "-"), None)
+                if neg:
+                    target_pt = (neg["x"], neg["y"])
+                    break
+        if target_pt is None:
+            all_pts = []
+            for comp in fixed.components:
+                for p in get_world_pins(comp.type, comp.x, comp.y, comp.rotation):
+                    all_pts.append((p["x"], p["y"]))
+            if all_pts:
+                target_pt = max(all_pts, key=lambda p: p[1])
+        if target_pt:
+            fixed.labels.append(
+                NetLabelModel(
+                    id=f"lbl_gnd_{len(fixed.labels) + 1}",
+                    name="0",
+                    x=target_pt[0],
+                    y=target_pt[1],
+                )
+            )
+            changes.append(f"Added Ground (0) flag at ({target_pt[0]}, {target_pt[1]})")
+
+    return fixed, changes

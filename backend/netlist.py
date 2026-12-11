@@ -1,0 +1,330 @@
+"""
+Schematic connectivity extraction (Union-Find net builder respecting LTspice
+wire-crossing vs junction rules) and standard SPICE (.cir) netlist generation.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+import re
+from typing import Dict, List, Optional, Set, Tuple
+
+from .models import ComponentModel, NetInfo, SchematicModel, WireModel
+from .vintage_library import (
+    SYMBOL_LIBRARY,
+    VINTAGE_MODELS,
+    format_si_value,
+    get_world_pins,
+    parse_transformer_value,
+)
+
+
+Point = Tuple[int, int]
+
+
+class _UnionFind:
+    def __init__(self) -> None:
+        self.parent: Dict[Point, Point] = {}
+
+    def add(self, p: Point) -> None:
+        if p not in self.parent:
+            self.parent[p] = p
+
+    def find(self, p: Point) -> Point:
+        self.add(p)
+        root = p
+        while self.parent[root] != root:
+            root = self.parent[root]
+        curr = p
+        while curr != root:
+            nxt = self.parent[curr]
+            self.parent[curr] = root
+            curr = nxt
+        return root
+
+    def union(self, a: Point, b: Point) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.parent[rb] = ra
+
+
+def point_on_segment(p: Point, w: WireModel, tol: int = 2) -> bool:
+    """Return True if point p lies on wire segment w (including endpoints)."""
+    px, py = p
+    x1, y1, x2, y2 = w.x1, w.y1, w.x2, w.y2
+    if px < min(x1, x2) - tol or px > max(x1, x2) + tol:
+        return False
+    if py < min(y1, y2) - tol or py > max(y1, y2) + tol:
+        return False
+    # Cross product distance check for arbitrary/orthogonal segments
+    dx, dy = x2 - x1, y2 - y1
+    seg_len_sq = dx * dx + dy * dy
+    if seg_len_sq == 0:
+        return (px - x1) ** 2 + (py - y1) ** 2 <= tol * tol
+    cross = abs((px - x1) * dy - (py - y1) * dx)
+    return cross * cross <= (tol * tol) * seg_len_sq
+
+
+def is_ground_label(name: str) -> bool:
+    return name.strip().upper() in {"0", "GND", "AGND", "DGND", "EARTH", "COM"}
+
+
+@dataclass
+class ExtractedTopology:
+    point_to_net: Dict[Point, str]
+    component_pin_nets: Dict[str, Dict[str, str]]  # comp.id -> {pin_name: net_name}
+    net_to_pins: Dict[str, List[str]]              # net_name -> ["R1.1", "Q1.B", ...]
+    net_to_points: Dict[str, List[Point]]
+    unconnected_pins: List[Tuple[ComponentModel, str, Point]]
+    nets: List[NetInfo] = field(default_factory=list)
+
+
+def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
+    """
+    Build electrical connectivity from wires, junctions, labels, and component pins.
+    Respects LTspice rule: orthogonal crossing wires do NOT connect unless a
+    junction, wire endpoint, pin, or net label exists at the intersection.
+    """
+    uf = _UnionFind()
+
+    # 1. Add all wire endpoints and connect endpoints of each wire
+    wire_endpoints: Set[Point] = set()
+    for w in schematic.wires:
+        p1 = (int(w.x1), int(w.y1))
+        p2 = (int(w.x2), int(w.y2))
+        uf.union(p1, p2)
+        wire_endpoints.add(p1)
+        wire_endpoints.add(p2)
+
+    # 2. Collect all component pins
+    comp_pins_world: Dict[str, List[Dict]] = {}
+    all_pin_points: Dict[Point, List[Tuple[ComponentModel, str]]] = defaultdict(list)
+    for comp in schematic.components:
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+        comp_pins_world[comp.id] = wpins
+        for p in wpins:
+            pt = (int(p["x"]), int(p["y"]))
+            uf.add(pt)
+            all_pin_points[pt].append((comp, p["name"]))
+
+    # 3. Collect all label / flag points
+    label_points: Dict[Point, List[str]] = defaultdict(list)
+    for lbl in schematic.labels:
+        pt = (int(lbl.x), int(lbl.y))
+        uf.add(pt)
+        norm = "0" if is_ground_label(lbl.name) else lbl.name.strip()
+        label_points[pt].append(norm)
+
+    # 4. Collect all explicit junctions
+    junction_points: Set[Point] = set()
+    for j in schematic.junctions:
+        pt = (int(j.x), int(j.y))
+        uf.add(pt)
+        junction_points.add(pt)
+
+    # 5. Connect pins, wire endpoints, labels, and junctions to any wire they lie on
+    special_points: Set[Point] = (
+        wire_endpoints | set(all_pin_points.keys()) | set(label_points.keys()) | junction_points
+    )
+    for pt in special_points:
+        for w in schematic.wires:
+            if point_on_segment(pt, w):
+                uf.union(pt, (int(w.x1), int(w.y1)))
+
+    # 6. Connect any identical-name global labels (including all ground "0" flags)
+    label_name_to_pts: Dict[str, List[Point]] = defaultdict(list)
+    for pt, names in label_points.items():
+        for name in names:
+            label_name_to_pts[name].append(pt)
+    for name, pts in label_name_to_pts.items():
+        for other in pts[1:]:
+            uf.union(pts[0], other)
+
+    # 7. Assign canonical net names to each connected component
+    root_to_points: Dict[Point, List[Point]] = defaultdict(list)
+    for pt in list(uf.parent.keys()):
+        root_to_points[uf.find(pt)].append(pt)
+
+    root_to_labels: Dict[Point, List[str]] = defaultdict(list)
+    for pt, names in label_points.items():
+        r = uf.find(pt)
+        for n in names:
+            if n not in root_to_labels[r]:
+                root_to_labels[r].append(n)
+
+    root_to_net: Dict[Point, str] = {}
+    used_names: Set[str] = set()
+    auto_idx = 1
+
+    # Deterministic ordering of roots by (y, x)
+    sorted_roots = sorted(root_to_points.keys(), key=lambda p: (p[1], p[0]))
+    for r in sorted_roots:
+        labels = root_to_labels.get(r, [])
+        if "0" in labels:
+            net_name = "0"
+        elif labels:
+            net_name = labels[0]
+        else:
+            while f"N{auto_idx:03d}" in used_names:
+                auto_idx += 1
+            net_name = f"N{auto_idx:03d}"
+            auto_idx += 1
+        root_to_net[r] = net_name
+        used_names.add(net_name)
+
+    point_to_net: Dict[Point, str] = {}
+    net_to_points: Dict[str, List[Point]] = defaultdict(list)
+    for r, pts in root_to_points.items():
+        net_name = root_to_net[r]
+        for pt in pts:
+            point_to_net[pt] = net_name
+        net_to_points[net_name].extend(pts)
+
+    # 8. Map every component pin to its net and identify unconnected pins
+    component_pin_nets: Dict[str, Dict[str, str]] = {}
+    net_to_pins: Dict[str, List[str]] = defaultdict(list)
+    unconnected_pins: List[Tuple[ComponentModel, str, Point]] = []
+
+    for comp in schematic.components:
+        pin_map: Dict[str, str] = {}
+        for p in comp_pins_world.get(comp.id, []):
+            pt = (int(p["x"]), int(p["y"]))
+            net_name = point_to_net[pt]
+            pin_map[p["name"]] = net_name
+            net_to_pins[net_name].append(f"{comp.refdes}.{p['name']}")
+
+            # A pin is considered unconnected if no wire touches it, no label sits on it,
+            # and no other component pin sits on the exact same coordinate.
+            touches_wire = any(point_on_segment(pt, w) for w in schematic.wires)
+            has_label = pt in label_points
+            shared_pin = len(all_pin_points[pt]) > 1
+            if not (touches_wire or has_label or shared_pin):
+                unconnected_pins.append((comp, p["name"], pt))
+        component_pin_nets[comp.id] = pin_map
+
+    nets_list: List[NetInfo] = []
+    for net_name in sorted(net_to_points.keys(), key=lambda n: (n != "0", n)):
+        pts = sorted(set(net_to_points[net_name]))
+        nets_list.append(
+            NetInfo(
+                name=net_name,
+                pins=net_to_pins.get(net_name, []),
+                points=[[p[0], p[1]] for p in pts],
+            )
+        )
+
+    return ExtractedTopology(
+        point_to_net=point_to_net,
+        component_pin_nets=component_pin_nets,
+        net_to_pins=dict(net_to_pins),
+        net_to_points=dict(net_to_points),
+        unconnected_pins=unconnected_pins,
+        nets=nets_list,
+    )
+
+
+def generate_spice_netlist(
+    schematic: SchematicModel,
+    topology: Optional[ExtractedTopology] = None,
+    analysis_directives: Optional[List[str]] = None,
+) -> str:
+    """Generate a clean, standard SPICE (.cir) netlist compatible with LTspice & ngspice."""
+    topo = topology or extract_topology(schematic)
+    lines: List[str] = [
+        f"* {schematic.title}",
+        "* Generated by RetroSchem — Vintage Circuit GIF to LTspice Converter",
+        "",
+    ]
+
+    used_models: Set[str] = set()
+    needs_opamp_sub = False
+
+    for comp in schematic.components:
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if not sym:
+            continue
+        pin_map = topo.component_pin_nets.get(comp.id, {})
+        ordered_pins = sorted(sym.pins, key=lambda p: p.order)
+        nodes = [pin_map.get(p.name, "NC") for p in ordered_pins]
+        val = (comp.value or sym.default_value).strip()
+        model_name = (comp.model or val or sym.default_model or "").strip()
+
+        if comp.type == "res":
+            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
+        elif comp.type in ("cap", "polcap"):
+            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
+        elif comp.type == "ind":
+            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
+        elif comp.type == "transformer":
+            lp, ls, k = parse_transformer_value(val)
+            lp_name = f"L_{comp.refdes}_P"
+            ls_name = f"L_{comp.refdes}_S"
+            wc = comp.annotations.get("winding_count") if comp.annotations else None
+            ct_core = comp.annotations.get("core_type") if comp.annotations else None
+            if wc or ct_core:
+                desc_bits = []
+                if wc:
+                    desc_bits.append(f"{wc}-winding")
+                if ct_core:
+                    desc_bits.append(f"{ct_core}-core")
+                lines.append(f"* Transformer {comp.refdes} ({', '.join(desc_bits)})")
+            lines.append(f"{lp_name} {nodes[0]} {nodes[1]} {format_si_value(lp)}")
+            lines.append(f"{ls_name} {nodes[2]} {nodes[3]} {format_si_value(ls)}")
+            lines.append(f"K_{comp.refdes} {lp_name} {ls_name} {k:.4g}")
+        elif comp.type == "antenna":
+            # 1-pin RF port modeled as weak AC source with 50/75/300 ohm source impedance to GND
+            ann_type = (comp.annotations or {}).get("antenna_type", "")
+            z_ant = "300" if ("300" in val or ann_type == "dipole") else ("75" if "75" in val else "50")
+            src_val = val if re.search(r"(?i)\b(sin|sine|pulse|ac)\b", val) else sym.default_value
+            lines.append(f"* Antenna {comp.refdes} ({val}, Z={z_ant}ohm)")
+            lines.append(f"V_{comp.refdes} N_{comp.refdes}_INT 0 {src_val}")
+            lines.append(f"R_{comp.refdes} N_{comp.refdes}_INT {nodes[0]} {z_ant}")
+        elif comp.type in ("diode", "zener"):
+            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {model_name}")
+            used_models.add(model_name)
+        elif comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+            if comp.type in ("nmos", "pmos"):
+                # 4-terminal MOSFET in SPICE: D G S B (bulk tied to source)
+                lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {nodes[2]} {nodes[2]} {model_name}")
+            else:
+                lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {nodes[2]} {model_name}")
+            used_models.add(model_name)
+        elif comp.type in ("opamp", "opamp2"):
+            lines.append(f"X{comp.refdes} {' '.join(nodes)} {model_name}")
+            used_models.add(model_name)
+            needs_opamp_sub = True
+        elif comp.type == "ic":
+            ic_name = (comp.part_number or val or comp.model or sym.default_model or "IC").strip()
+            lines.append(f"X{comp.refdes} {' '.join(nodes)} {ic_name}")
+            used_models.add(ic_name)
+        elif comp.type in ("voltage", "current"):
+            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
+
+    # Add custom SPICE notes if present
+    for note in schematic.notes:
+        if note.is_spice and note.text.strip():
+            lines.append(note.text.strip())
+
+    # Emit vintage .model cards
+    model_cards: List[str] = []
+    for m in sorted(used_models):
+        info = VINTAGE_MODELS.get(m)
+        if info and info.get("spice_card"):
+            model_cards.append(info["spice_card"])
+
+    if model_cards or needs_opamp_sub:
+        lines.append("")
+        lines.append("* Vintage Semiconductor & IC Models")
+        lines.extend(model_cards)
+        if needs_opamp_sub:
+            lines.append(".lib opamp.sub")
+
+    lines.append("")
+    if analysis_directives:
+        lines.extend(analysis_directives)
+    else:
+        lines.append(".op")
+    lines.append(".backanno")
+    lines.append(".end")
+    return "\n".join(lines) + "\n"

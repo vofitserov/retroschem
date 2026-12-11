@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RetroSchem — Vintage Circuit GIF to LTspice (.asc) & Analog Simulator</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Top Workbench Header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="14" cy="14" r="11" stroke-opacity="0.45" />
+          <path d="M4 14h5l2-5 3 10 3-10 2 5h5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <div>
+        <h1>RetroSchem</h1>
+        <span class="subtitle">Offline GIF &rarr; LTspice <code>.asc</code> &amp; Simulator</span>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="sample-picker">
+        <label for="sampleSelect" class="sr-only">Vintage Sample GIF</label>
+        <select id="sampleSelect" title="Choose a built-in 1970s vintage circuit GIF sample"></select>
+        <button id="btnLoadSampleCV" class="btn btn-secondary" title="Run 100% local OpenCV + RapidOCR extraction on this vintage GIF">
+          Extract Sample GIF
+        </button>
+        <button id="btnLoadSampleRef" class="btn btn-ghost" title="Load clean verified reference schematic + aligned GIF underlay for instant simulation">
+          Load Verified
+        </button>
+      </div>
+
+      <div class="divider-v"></div>
+
+      <label class="btn btn-primary file-trigger" title="Upload a vintage circuit diagram .gif (or PNG/JPG)">
+        <input id="gifFileInput" type="file" accept=".gif,image/gif,image/png,image/jpeg,image/bmp" hidden />
+        Upload GIF
+      </label>
+
+      <button id="btnImportAsc" class="btn btn-ghost" title="Import an existing LTspice .asc schematic">
+        Import .asc
+      </button>
+
+      <div class="divider-v"></div>
+
+      <button id="btnValidate" class="btn btn-secondary" title="Run Electrical Rule Checks (ERC)">
+        ERC Check <span id="ercBadge" class="badge badge-neutral">--</span>
+      </button>
+
+      <button id="btnSimulate" class="btn btn-accent" title="Run DC Operating Point, AC Bode Sweep & Transient Simulation">
+        &#9654; Simulate
+      </button>
+
+      <button id="btnDownloadAsc" class="btn btn-success" title="Download authentic LTspice .asc schematic file">
+        Export .asc
+      </button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column EDA Workbench -->
+  <main class="workbench">
+    <!-- LEFT DOCK: Source GIF Inspector, OpenCV Tuning & Component Palette -->
+    <aside class="panel left-dock">
+      <section class="card">
+        <div class="card-header">
+          <h2>Source Vintage GIF &amp; CV Inspector</h2>
+          <div class="card-header-actions">
+            <button id="btnDownloadVectorSvg" type="button" class="link-mini link-btn" title="Download extracted vector primitives as standalone SVG" hidden>Save SVG</button>
+            <a id="btnDownloadSampleGif" class="link-mini" href="#" download="vintage_circuit.gif" hidden>Save GIF</a>
+          </div>
+        </div>
+
+        <div id="gifDropZone" class="dropzone" tabindex="0" role="button" aria-label="Drop a vintage circuit GIF here or click to upload">
+          <div class="dropzone-empty" id="dropzoneEmpty">
+            <div class="drop-icon">&#128247;</div>
+            <strong>Drop Vintage .GIF Schematic</strong>
+            <span>100% Local Offline OpenCV + OCR &middot; No API Key</span>
+          </div>
+          <div class="preview-wrap" id="previewWrap" hidden>
+            <img id="cvPreviewImg" alt="CV stage preview" />
+            <div class="preview-meta" id="cvMetaStrip"></div>
+          </div>
+        </div>
+
+        <div class="seg-tabs" id="cvLayerTabs" role="tablist" aria-label="Computer vision stage previews">
+          <button class="seg-tab active" data-layer="original" role="tab">Original</button>
+          <button class="seg-tab" data-layer="preprocessed" role="tab">Binarized</button>
+          <button class="seg-tab" data-layer="vectors" role="tab">Vectors</button>
+          <button class="seg-tab" data-layer="wires" role="tab">Wires</button>
+          <button class="seg-tab" data-layer="detections" role="tab">Symbols</button>
+        </div>
+
+        <div id="cvQualityWarn" class="cv-quality-warn" hidden>
+          <span id="cvQualityWarnText"></span>
+        </div>
+
+        <div class="crop-bar">
+          <button id="btnCropSubcircuit" class="btn btn-secondary btn-sm" disabled title="Drag a box over a single module on a large service manual schematic">
+            &#9986; Crop Subcircuit
+          </button>
+          <button id="btnClearCrop" class="btn btn-ghost btn-sm" hidden>Full Sheet</button>
+        </div>
+
+        <details class="cv-tune" open>
+          <summary>OpenCV Extraction Parameters</summary>
+          <div class="tune-grid">
+            <label>
+              <span>Threshold</span>
+              <input id="optThreshold" type="range" min="2" max="28" value="12" />
+              <output id="outThreshold">12</output>
+            </label>
+            <label>
+              <span>Despeckle</span>
+              <input id="optDenoise" type="range" min="0" max="3" value="1" />
+              <output id="outDenoise">1</output>
+            </label>
+            <label>
+              <span>Min Wire px</span>
+              <input id="optMinWire" type="range" min="16" max="54" value="24" />
+              <output id="outMinWire">24</output>
+            </label>
+            <label>
+              <span>Gap Bridge</span>
+              <input id="optGapBridge" type="range" min="0" max="12" value="6" />
+              <output id="outGapBridge">6</output>
+            </label>
+          </div>
+          <div class="tune-checks">
+            <label class="check-inline"><input id="optDeskew" type="checkbox" checked /> Auto-Deskew</label>
+            <label class="check-inline"><input id="optOcr" type="checkbox" checked /> Offline OCR</label>
+          </div>
+          <button id="btnReExtract" class="btn btn-secondary btn-full" disabled>
+            Re-Run Local CV Extraction
+          </button>
+        </details>
+      </section>
+
+      <section class="card palette-card">
+        <div class="card-header">
+          <h2>Vintage Solid-State Palette</h2>
+          <span class="hint">Click to place &middot; R rotate</span>
+        </div>
+        <div id="componentPalette" class="palette-grid"></div>
+      </section>
+    </aside>
+
+    <!-- CENTER: Interactive Schematic Editor Canvas -->
+    <section class="center-stage">
+      <div class="canvas-toolbar">
+        <div class="tool-group" role="toolbar" aria-label="Schematic drawing tools">
+          <button class="tool-btn active" data-tool="select" title="Select / Move (V)">
+            <span class="kbd">V</span> Select
+          </button>
+          <button class="tool-btn" data-tool="wire" title="Draw Orthogonal Wire (W)">
+            <span class="kbd">W</span> Wire
+          </button>
+          <button class="tool-btn" data-tool="junction" title="Toggle 4-Way Junction Dot (J)">
+            <span class="kbd">J</span> Junction
+          </button>
+          <button class="tool-btn" data-tool="gnd" title="Place Ground 0 Flag (G)">
+            <span class="kbd">G</span> GND
+          </button>
+          <button class="tool-btn" data-tool="label" title="Place Named Net Label (L)">
+            <span class="kbd">L</span> Net
+          </button>
+          <button class="tool-btn" data-tool="probe" title="Toggle Oscilloscope Voltage Probe (P)">
+            <span class="kbd">P</span> Probe
+          </button>
+        </div>
+
+        <div class="tool-group">
+          <button id="btnRotate" class="tool-btn" title="Rotate Selected Component 90° (R)">&#8635; R</button>
+          <button id="btnMirror" class="tool-btn" title="Mirror Selected Component (M)">&#8644; M</button>
+          <button id="btnDelete" class="tool-btn" title="Delete Selected (Del)">&#10005; Del</button>
+          <button id="btnUndo" class="tool-btn" title="Undo (Ctrl/Cmd+Z)">&#8617;</button>
+          <button id="btnRedo" class="tool-btn" title="Redo (Ctrl/Cmd+Shift+Z)">&#8618;</button>
+        </div>
+
+        <div class="tool-group overlay-controls">
+          <label class="slider-inline" title="Overlay original vintage GIF directly behind the editable schematic">
+            <span>Ghost GIF</span>
+            <input id="ghostOpacity" type="range" min="0" max="85" value="22" />
+            <output id="outGhost">22%</output>
+          </label>
+          <label class="check-inline" title="Display DC operating point voltages on schematic nets">
+            <input id="toggleDcOverlay" type="checkbox" checked /> DC Bias
+          </label>
+          <label class="check-inline" title="Switch schematic canvas to classic white LTspice paper">
+            <input id="toggleLightCanvas" type="checkbox" /> Paper
+          </label>
+          <button id="btnFitView" class="tool-btn" title="Fit Schematic to Viewport">Fit</button>
+          <button id="btnClearCanvas" class="tool-btn" title="Clear Schematic">Clear</button>
+        </div>
+      </div>
+
+      <div class="canvas-viewport" id="canvasViewport">
+        <canvas id="schematicCanvas"></canvas>
+        <div class="canvas-hud">
+          <span id="hudToolStatus">Mode: Select</span>
+          <span id="hudCoords">X: 0, Y: 0</span>
+          <span id="hudNetHover"></span>
+        </div>
+        <div class="toast" id="toastMsg" role="status" aria-live="polite" hidden></div>
+      </div>
+    </section>
+
+    <!-- RIGHT DOCK: Properties, ERC Validation, Simulator & LTspice Export -->
+    <aside class="panel right-dock">
+      <nav class="dock-tabs" role="tablist">
+        <button class="dock-tab active" data-pane="paneSim" role="tab">Simulator</button>
+        <button class="dock-tab" data-pane="paneErc" role="tab">ERC <span id="ercTabCount" class="pill">0</span></button>
+        <button class="dock-tab" data-pane="paneProps" role="tab">Inspector</button>
+        <button class="dock-tab" data-pane="paneAsc" role="tab">LTspice .asc</button>
+      </nav>
+
+      <!-- PANE 1: SIMULATOR (DC / AC Bode / Transient Oscilloscope) -->
+      <div class="dock-pane active" id="paneSim">
+        <div class="sim-header">
+          <div class="seg-tabs" id="simSubTabs">
+            <button class="seg-tab active" data-simtab="simTran">Transient Scope</button>
+            <button class="seg-tab" data-simtab="simAc">AC Bode</button>
+            <button class="seg-tab" data-simtab="simDc">DC Bias (.op)</button>
+          </div>
+        </div>
+
+        <div class="probe-bar">
+          <span class="probe-title">Probes:</span>
+          <div id="probeChips" class="probe-chips"></div>
+        </div>
+
+        <!-- Transient Scope -->
+        <div class="sim-view active" id="simTran">
+          <div class="sim-controls-row">
+            <label>Stop (ms) <input id="simTranStop" type="number" min="0.1" max="500" step="0.5" value="4" /></label>
+            <label>Steps <input id="simTranSteps" type="number" min="80" max="800" step="40" value="360" /></label>
+            <button id="btnRunTran" class="btn btn-accent btn-sm">Run</button>
+          </div>
+          <div class="plot-box">
+            <canvas id="tranCanvas"></canvas>
+            <div class="plot-readout" id="tranReadout">Run simulation or click a net with Probe (P) to view waveforms.</div>
+          </div>
+          <div id="tranStatsTable" class="mini-stats"></div>
+        </div>
+
+        <!-- AC Bode Plot -->
+        <div class="sim-view" id="simAc">
+          <div class="sim-controls-row">
+            <label>Start Hz <input id="simAcStart" type="number" min="1" max="10000" value="10" /></label>
+            <label>Stop Hz <input id="simAcStop" type="number" min="100" max="10000000" value="1000000" /></label>
+            <button id="btnRunAc" class="btn btn-accent btn-sm">Sweep</button>
+          </div>
+          <div class="plot-box plot-bode">
+            <canvas id="bodeCanvas"></canvas>
+            <div class="plot-readout" id="bodeReadout">AC Small-Signal Magnitude (dB) &amp; Phase (&deg;)</div>
+          </div>
+          <div id="acMetricsTable" class="mini-stats"></div>
+        </div>
+
+        <!-- DC Operating Point -->
+        <div class="sim-view" id="simDc">
+          <div class="dc-summary" id="dcSummary">Run simulation to compute DC node voltages, currents, power &amp; transistor regions.</div>
+          <div class="table-scroll">
+            <table class="data-table" id="dcNodesTable">
+              <thead><tr><th>Net</th><th>DC Voltage</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="dcDevicesTable">
+              <thead><tr><th>Part</th><th>Model / Val</th><th>I (mA)</th><th>P (mW)</th><th>Operating State</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 2: ERC VALIDATION -->
+      <div class="dock-pane" id="paneErc">
+        <div class="pane-actions">
+          <button id="btnRunErcPane" class="btn btn-secondary btn-sm">Re-Validate</button>
+          <button id="btnAutoFix" class="btn btn-primary btn-sm">Auto-Fix Safe Issues</button>
+        </div>
+        <div id="ercSummaryBanner" class="erc-banner neutral">No validation run yet.</div>
+        <div id="ercIssueList" class="issue-list"></div>
+        <details class="nets-details">
+          <summary>Extracted Electrical Nets (<span id="netCountSpan">0</span>)</summary>
+          <div id="netListContainer" class="net-list"></div>
+        </details>
+      </div>
+
+      <!-- PANE 3: COMPONENT & CIRCUIT INSPECTOR -->
+      <div class="dock-pane" id="paneProps">
+        <div class="prop-section">
+          <label class="field">
+            <span>Schematic Title</span>
+            <input id="schTitleInput" type="text" placeholder="Vintage Circuit Title" />
+          </label>
+        </div>
+        <div id="selectedInspector" class="prop-section">
+          <p class="muted">Click any component, net label, or wire on the schematic to inspect or edit its parameters, LTspice model, or source waveform.</p>
+        </div>
+        <details class="ocr-details">
+          <summary>Detected Local OCR Tokens (<span id="ocrCountSpan">0</span>)</summary>
+          <div id="ocrTokenList" class="token-chips"></div>
+        </details>
+      </div>
+
+      <!-- PANE 4: LTSPICE .ASC & SPICE .CIR EXPORT -->
+      <div class="dock-pane" id="paneAsc">
+        <div class="pane-actions">
+          <div class="seg-tabs" id="codeTabs">
+            <button class="seg-tab active" data-code="asc">LTspice .asc</button>
+            <button class="seg-tab" data-code="cir">SPICE .cir</button>
+          </div>
+          <div class="code-btns">
+            <button id="btnCopyCode" class="btn btn-secondary btn-sm">Copy</button>
+            <button id="btnDownloadCode" class="btn btn-success btn-sm">Download</button>
+          </div>
+        </div>
+        <p class="muted small-note">
+          Authentic LTspice IV/XVII/24 <code>Version 4</code> schematic with exact 16-unit grid pin alignment, split 4-way junctions, and embedded vintage <code>.model</code> cards.
+        </p>
+        <pre id="codePreview" class="code-box"></pre>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Native Modal Dialog for Cropping a Subcircuit from Dense Service Manuals -->
+  <dialog id="cropDialog" class="modal-dialog modal-wide">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Crop Subcircuit / Module Region</h3>
+        <button id="btnCloseCrop" type="button" class="icon-close" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted">Drag a rectangle over a single stage (e.g. Phono Amp, Muting Stage, or Power Amp) from a full-chassis vintage service manual. RetroSchem will automatically upscale &amp; extract just that circuit.</p>
+      <div class="crop-canvas-wrap">
+        <canvas id="cropCanvas"></canvas>
+      </div>
+      <div class="modal-foot">
+        <span id="cropDimsLabel" class="muted" style="margin-right:auto;font-family:var(--font-mono);font-size:11px;">Drag on image to select region</span>
+        <button id="btnCancelCrop" type="button" class="btn btn-ghost">Cancel</button>
+        <button id="btnApplyCrop" type="button" class="btn btn-accent" disabled>Extract Selected Region</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog for Importing LTspice .asc -->
+  <dialog id="importAscDialog" class="modal-dialog">
+    <form method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h3>Import LTspice Schematic (.asc)</h3>
+        <button type="submit" value="cancel" class="icon-close" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted">Upload or paste any LTspice <code>Version 4</code> <code>.asc</code> file to edit, validate ERC, and simulate in the browser.</p>
+      <label class="btn btn-secondary btn-sm file-trigger">
+        <input id="ascFileInput" type="file" accept=".asc,.txt" hidden />
+        Choose .asc File
+      </label>
+      <textarea id="ascPasteArea" rows="12" placeholder="Version 4&#10;SHEET 1 880 680&#10;WIRE ..."></textarea>
+      <div class="modal-foot">
+        <button type="submit" value="cancel" class="btn btn-ghost">Cancel</button>
+        <button id="btnConfirmImportAsc" type="button" class="btn btn-primary">Load into Workbench</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

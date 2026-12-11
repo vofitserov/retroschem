@@ -1,0 +1,249 @@
+{
+  "tile_summary": "Single-stage NPN common-emitter amplifier built around 2SC1312 (Q13) with biasing, Miller compensation (C110), emitter feedback/bypass network, and AC-coupled output.",
+  "elements": [
+    {
+      "id": "E1",
+      "type": "cap",
+      "refdes": "C108",
+      "value": "39P",
+      "part_number": null,
+      "cx_norm": 0.31,
+      "cy_norm": 0.1,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E2",
+      "type": "res",
+      "refdes": "R118",
+      "value": "1K",
+      "part_number": null,
+      "cx_norm": 0.54,
+      "cy_norm": 0.1,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E3",
+      "type": "cap",
+      "refdes": "C107",
+      "value": "0.018",
+      "part_number": null,
+      "cx_norm": 0.68,
+      "cy_norm": 0.1,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E4",
+      "type": "res",
+      "refdes": "R120",
+      "value": "62K",
+      "part_number": null,
+      "cx_norm": 0.27,
+      "cy_norm": 0.23,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E5",
+      "type": "res",
+      "refdes": "R121",
+      "value": "51K",
+      "part_number": null,
+      "cx_norm": 0.63,
+      "cy_norm": 0.33,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E6",
+      "type": "res",
+      "refdes": "R11",
+      "value": "560K",
+      "part_number": null,
+      "cx_norm": 0.89,
+      "cy_norm": 0.35,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E7",
+      "type": "polcap",
+      "refdes": "C109",
+      "value": "10/25",
+      "part_number": null,
+      "cx_norm": 0.34,
+      "cy_norm": 0.44,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E8",
+      "type": "npn",
+      "refdes": "Q13",
+      "value": null,
+      "part_number": "2SC1312",
+      "cx_norm": 0.45,
+      "cy_norm": 0.56,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E9",
+      "type": "cap",
+      "refdes": "C110",
+      "value": "100P",
+      "part_number": null,
+      "cx_norm": 0.63,
+      "cy_norm": 0.54,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E10",
+      "type": "res",
+      "refdes": "R123",
+      "value": "300",
+      "part_number": null,
+      "cx_norm": 0.26,
+      "cy_norm": 0.62,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E11",
+      "type": "polcap",
+      "refdes": "C111",
+      "value": "0.1/35",
+      "part_number": null,
+      "cx_norm": 0.63,
+      "cy_norm": 0.71,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E12",
+      "type": "res",
+      "refdes": "R124",
+      "value": "240K",
+      "part_number": null,
+      "cx_norm": 0.41,
+      "cy_norm": 0.83,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E13",
+      "type": "res",
+      "refdes": "R122",
+      "value": "18K",
+      "part_number": null,
+      "cx_norm": 0.89,
+      "cy_norm": 0.78,
+      "is_partial_on_border": false,
+      "winding_count": null
+    }
+  ],
+  "connections": [
+    {
+      "net_id": "N1",
+      "members": [
+        "E1",
+        "E4",
+        "E10",
+        "E12"
+      ],
+      "pin_details": [
+        "C108.1",
+        "R120.1",
+        "R123.1",
+        "R124.1"
+      ]
+    },
+    {
+      "net_id": "N2",
+      "members": [
+        "E1",
+        "E2",
+        "E5",
+        "E8",
+        "E9"
+      ],
+      "pin_details": [
+        "C108.2",
+        "R118.1",
+        "R121.2",
+        "Q13.B",
+        "C110.1"
+      ]
+    },
+    {
+      "net_id": "N3",
+      "members": [
+        "E2",
+        "E3"
+      ],
+      "pin_details": [
+        "R118.2",
+        "C107.1"
+      ]
+    },
+    {
+      "net_id": "N4",
+      "members": [
+        "E4",
+        "E5",
+        "E6",
+        "E7"
+      ],
+      "pin_details": [
+        "R120.2",
+        "R121.1",
+        "R11.1",
+        "C109.+"
+      ]
+    },
+    {
+      "net_id": "N5",
+      "members": [
+        "E7",
+        "E8",
+        "E10"
+      ],
+      "pin_details": [
+        "C109.-",
+        "Q13.E",
+        "R123.2"
+      ]
+    },
+    {
+      "net_id": "N6",
+      "members": [
+        "E6",
+        "E8",
+        "E9",
+        "E11",
+        "E13"
+      ],
+      "pin_details": [
+        "R11.2",
+        "Q13.C",
+        "C110.2",
+        "C111.+",
+        "R122.1"
+      ]
+    },
+    {
+      "net_id": "N7",
+      "members": [
+        "E11",
+        "E12"
+      ],
+      "pin_details": [
+        "C111.-",
+        "R124.2"
+      ]
+    }
+  ]
+}

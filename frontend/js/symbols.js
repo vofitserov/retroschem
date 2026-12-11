@@ -1,0 +1,510 @@
+/**
+ * Authentic LTspice R0..M270 coordinate transforms and crisp vector renderers
+ * for vintage discrete solid-state electronic symbols.
+ */
+
+export const GRID_SIZE = 16;
+
+export const ROTATION_RING = ["R0", "R90", "R180", "R270"];
+export const MIRROR_MAP = {
+  R0: "M0",
+  R90: "M90",
+  R180: "M180",
+  R270: "M270",
+  M0: "R0",
+  M90: "R90",
+  M180: "R180",
+  M270: "R270",
+};
+
+export function snap(val, grid = GRID_SIZE) {
+  return Math.round(val / grid) * grid;
+}
+
+export function transformPoint(dx, dy, rotation = "R0") {
+  const r = (rotation || "R0").toUpperCase();
+  switch (r) {
+    case "R0": return [dx, dy];
+    case "R90": return [-dy, dx];
+    case "R180": return [-dx, -dy];
+    case "R270": return [dy, -dx];
+    case "M0": return [-dx, dy];
+    case "M90": return [-dy, -dx];
+    case "M180": return [dx, -dy];
+    case "M270": return [dy, dx];
+    default: return [dx, dy];
+  }
+}
+
+export function rotateNext(rot = "R0") {
+  const r = (rot || "R0").toUpperCase();
+  const isMir = r.startsWith("M");
+  const deg = parseInt(r.slice(1), 10) || 0;
+  const nextDeg = (deg + 90) % 360;
+  return `${isMir ? "M" : "R"}${nextDeg}`;
+}
+
+export function mirrorToggle(rot = "R0") {
+  return MIRROR_MAP[(rot || "R0").toUpperCase()] || "M0";
+}
+
+export function getWorldPins(comp, symbolLib) {
+  const sym = symbolLib?.[comp.type];
+  if (!sym) return [];
+  return sym.pins.map((p) => {
+    const [tx, ty] = transformPoint(p.dx, p.dy, comp.rotation);
+    return { name: p.name, order: p.order, x: comp.x + tx, y: comp.y + ty };
+  });
+}
+
+export function getWorldBBox(comp, symbolLib) {
+  const sym = symbolLib?.[comp.type];
+  if (!sym) return { x0: comp.x - 16, y0: comp.y - 16, x1: comp.x + 16, y1: comp.y + 16 };
+  const [bx0, by0, bx1, by1] = sym.bbox;
+  const corners = [
+    transformPoint(bx0, by0, comp.rotation),
+    transformPoint(bx1, by0, comp.rotation),
+    transformPoint(bx0, by1, comp.rotation),
+    transformPoint(bx1, by1, comp.rotation),
+  ];
+  const xs = corners.map((c) => comp.x + c[0]);
+  const ys = corners.map((c) => comp.y + c[1]);
+  return {
+    x0: Math.min(...xs),
+    y0: Math.min(...ys),
+    x1: Math.max(...xs),
+    y1: Math.max(...ys),
+  };
+}
+
+/**
+ * Draw a component using exact local LTspice R0 geometry mapped through transformPoint
+ * so rotated/mirrored symbols stay razor-sharp and never distort text.
+ */
+export function drawComponent(ctx, comp, symbolLib, opts = {}) {
+  const {
+    selected = false,
+    hovered = false,
+    lightMode = false,
+    lowConf = false,
+    connectedPinSet = null,
+  } = opts;
+
+  const p = (dx, dy) => {
+    const [tx, ty] = transformPoint(dx, dy, comp.rotation);
+    return [comp.x + tx, comp.y + ty];
+  };
+
+  const line = (x1, y1, x2, y2) => {
+    const [ax, ay] = p(x1, y1);
+    const [bx, by] = p(x2, y2);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+  };
+
+  const poly = (pts, close = false, fill = false) => {
+    if (!pts.length) return;
+    ctx.beginPath();
+    const [sx, sy] = p(pts[0][0], pts[0][1]);
+    ctx.moveTo(sx, sy);
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = p(pts[i][0], pts[i][1]);
+      ctx.lineTo(px, py);
+    }
+    if (close) ctx.closePath();
+    if (fill) ctx.fill();
+    ctx.stroke();
+  };
+
+  const circle = (cx, cy, r) => {
+    const [wx, wy] = p(cx, cy);
+    ctx.beginPath();
+    ctx.arc(wx, wy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+
+  // Selection / confidence halo
+  const bb = getWorldBBox(comp, symbolLib);
+  if (selected || hovered) {
+    ctx.save();
+    ctx.fillStyle = selected ? "rgba(245, 166, 35, 0.14)" : "rgba(45, 212, 191, 0.08)";
+    ctx.strokeStyle = selected ? "#f5a623" : "rgba(45, 212, 191, 0.65)";
+    ctx.lineWidth = selected ? 1.5 : 1;
+    ctx.setLineDash(selected ? [] : [4, 3]);
+    ctx.beginPath();
+    ctx.roundRect(bb.x0 - 8, bb.y0 - 8, bb.x1 - bb.x0 + 16, bb.y1 - bb.y0 + 16, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (lowConf) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(245, 166, 35, 0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(bb.x0 - 6, bb.y0 - 6, bb.x1 - bb.x0 + 12, bb.y1 - bb.y0 + 12);
+    ctx.restore();
+  }
+
+  const strokeColor = selected
+    ? "#fbbf24"
+    : lightMode
+    ? "#143d73"
+    : "#f2c166";
+
+  const bodyFill = lightMode ? "rgba(20, 61, 115, 0.06)" : "rgba(242, 193, 102, 0.06)";
+
+  ctx.save();
+  ctx.strokeStyle = strokeColor;
+  ctx.fillStyle = strokeColor;
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const ct = comp.type;
+  if (ct === "res") {
+    poly([
+      [16, 16], [16, 28],
+      [25, 33], [7, 41], [25, 49], [7, 57], [25, 65], [7, 73], [25, 81],
+      [16, 85], [16, 96],
+    ]);
+  } else if (ct === "cap" || ct === "polcap") {
+    line(16, 0, 16, 27);
+    line(16, 37, 16, 64);
+    line(2, 27, 30, 27);
+    if (ct === "polcap") {
+      // Classic curved negative plate + '+' polarity indicator
+      const pts = [];
+      for (let k = 0; k <= 8; k++) {
+        pts.push([2 + (28 * k) / 8, 41 - 4.5 * Math.sin((Math.PI * k) / 8)]);
+      }
+      poly(pts);
+      ctx.lineWidth = 1.4;
+      line(23, 16, 29, 16);
+      line(26, 13, 26, 19);
+    } else {
+      line(2, 37, 30, 37);
+    }
+  } else if (ct === "ind") {
+    line(16, 16, 16, 24);
+    for (let k = 0; k < 4; k++) {
+      const y0 = 24 + k * 16;
+      const pts = [];
+      for (let t = 0; t <= 8; t++) {
+        pts.push([16 + 10 * Math.sin((Math.PI * t) / 8), y0 + (16 * t) / 8]);
+      }
+      poly(pts);
+    }
+    line(16, 88, 16, 96);
+  } else if (ct === "transformer") {
+    // Primary coil on x=0..16, core lines at x=28,36, secondary coil on x=48..64
+    line(0, 16, 14, 16);
+    line(0, 96, 14, 96);
+    for (let k = 0; k < 4; k++) {
+      const y0 = 16 + k * 20;
+      const pts = [];
+      for (let t = 0; t <= 8; t++) {
+        pts.push([14 + 9 * Math.sin((Math.PI * t) / 8), y0 + (20 * t) / 8]);
+      }
+      poly(pts);
+    }
+    line(29, 20, 29, 92);
+    line(35, 20, 35, 92);
+    line(50, 16, 64, 16);
+    line(50, 96, 64, 96);
+    for (let k = 0; k < 4; k++) {
+      const y0 = 16 + k * 20;
+      const pts = [];
+      for (let t = 0; t <= 8; t++) {
+        pts.push([50 - 9 * Math.sin((Math.PI * t) / 8), y0 + (20 * t) / 8]);
+      }
+      poly(pts);
+    }
+    // Phase dots
+    const [d1x, d1y] = p(8, 26);
+    const [d2x, d2y] = p(56, 26);
+    ctx.beginPath(); ctx.arc(d1x, d1y, 2.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(d2x, d2y, 2.5, 0, Math.PI * 2); ctx.fill();
+  } else if (ct === "diode" || ct === "zener") {
+    line(16, 0, 16, 20);
+    line(16, 44, 16, 64);
+    ctx.fillStyle = bodyFill;
+    if (ct === "diode") {
+      poly([[5, 20], [27, 20], [16, 44]], true, true);
+      line(5, 44, 27, 44);
+    } else {
+      poly([[5, 44], [27, 44], [16, 20]], true, true);
+      line(5, 20, 27, 20);
+      line(5, 20, 1, 14);
+      line(27, 20, 31, 26);
+    }
+  } else if (ct === "npn" || ct === "pnp") {
+    // Classic vintage circled BJT
+    circle(48, 48, 28);
+    line(0, 48, 36, 48);
+    ctx.save();
+    ctx.lineWidth = 3.2;
+    line(36, 28, 36, 68);
+    ctx.restore();
+    line(36, 38, 64, 18);
+    line(64, 18, 64, 0);
+    line(36, 58, 64, 78);
+    line(64, 78, 64, 96);
+    // Emitter arrow
+    ctx.fillStyle = strokeColor;
+    if (ct === "npn") {
+      poly([[58, 74], [48, 72], [53, 65]], true, true);
+    } else {
+      poly([[42, 34], [52, 31], [47, 24]], true, true);
+    }
+  } else if (ct === "njf" || ct === "pjf") {
+    circle(38, 48, 26);
+    ctx.save();
+    ctx.lineWidth = 3;
+    line(30, 24, 30, 72);
+    ctx.restore();
+    line(30, 32, 48, 32);
+    line(48, 32, 48, 0);
+    line(30, 64, 48, 64);
+    line(48, 64, 48, 96);
+    line(0, 64, 30, 64);
+    ctx.fillStyle = strokeColor;
+    if (ct === "njf") {
+      poly([[29, 64], [20, 59], [20, 69]], true, true);
+    } else {
+      poly([[15, 64], [24, 59], [24, 69]], true, true);
+    }
+  } else if (ct === "nmos" || ct === "pmos") {
+    circle(38, 48, 26);
+    line(0, 80, 24, 80);
+    line(24, 28, 24, 80);
+    line(31, 24, 31, 40);
+    line(31, 44, 31, 60);
+    line(31, 64, 31, 80);
+    line(31, 32, 48, 32);
+    line(48, 32, 48, 0);
+    line(31, 72, 48, 72);
+    line(48, 72, 48, 96);
+    line(31, 52, 48, 52);
+    line(48, 52, 48, 72);
+  } else if (ct === "opamp" || ct === "opamp2") {
+    ctx.fillStyle = bodyFill;
+    poly([[-32, 30], [-32, 98], [32, 64]], true, true);
+    if (ct === "opamp2") {
+      line(0, 32, 0, 47);
+      line(0, 81, 0, 96);
+    }
+    // '-' and '+' input glyphs
+    ctx.lineWidth = 1.6;
+    line(-26, 48, -18, 48);
+    line(-26, 80, -18, 80);
+    line(-22, 76, -22, 84);
+  } else if (ct === "ic") {
+    // Classic vintage DIP IC package inside bbox [-32, 16, 48, 80] with top Pin-1 semicircle notch
+    const dipPts = [[-22, 18], [2, 18]];
+    for (let k = 1; k < 10; k++) {
+      const theta = (Math.PI * k) / 10;
+      dipPts.push([8 - 6 * Math.cos(theta), 18 + 6 * Math.sin(theta)]);
+    }
+    dipPts.push([14, 18], [38, 18], [38, 78], [-22, 78]);
+    ctx.fillStyle = bodyFill;
+    poly(dipPts, true, true);
+    // Pin-1 dot marker
+    const [p1x, p1y] = p(-14, 26);
+    ctx.fillStyle = strokeColor;
+    ctx.beginPath();
+    ctx.arc(p1x, p1y, 2, 0, Math.PI * 2);
+    ctx.fill();
+    // 4 lead stubs to pins IN1(-32,32), IN2(-32,64), OUT1(48,32), OUT2(48,64)
+    line(-32, 32, -22, 32);
+    line(-32, 64, -22, 64);
+    line(38, 32, 48, 32);
+    line(38, 64, 48, 64);
+    // Part number / value centered upright inside the DIP package
+    const icText = (comp.part_number || comp.value || comp.model || "IC").trim();
+    if (icText) {
+      const [icx, icy] = p(8, 48);
+      ctx.save();
+      ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = '700 9.5px "SFMono-Regular", Menlo, Consolas, monospace';
+      let label = icText;
+      if (ctx.measureText(label).width > 52) {
+        ctx.font = '700 8px "SFMono-Regular", Menlo, Consolas, monospace';
+        if (ctx.measureText(label).width > 52) {
+          while (label.length > 3 && ctx.measureText(label + "…").width > 52) {
+            label = label.slice(0, -1);
+          }
+          label += "…";
+        }
+      }
+      ctx.fillText(label, icx, icy + 2);
+      ctx.restore();
+    }
+  } else if (ct === "antenna") {
+    // Classic vintage Y-fork / inverted-triangle whip antenna from mast pin (0, 64)
+    // up to top crossbar at y=6 with symmetric diagonal fork arms (-18, 6) & (18, 6)
+    ctx.fillStyle = bodyFill;
+    poly([[-18, 6], [18, 6], [0, 30]], true, true);
+    line(0, 64, 0, 6);
+  } else if (ct === "voltage" || ct === "current") {
+    const cy = ct === "voltage" ? 56 : 40;
+    const pTop = ct === "voltage" ? 16 : 0;
+    const pBot = ct === "voltage" ? 96 : 80;
+    ctx.fillStyle = bodyFill;
+    const [wx, wy] = p(0, cy);
+    ctx.beginPath();
+    ctx.arc(wx, wy, 23, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    line(0, pTop, 0, cy - 23);
+    line(0, cy + 23, 0, pBot);
+    if (ct === "voltage") {
+      ctx.lineWidth = 1.6;
+      line(-5, cy - 11, 5, cy - 11);
+      line(0, cy - 16, 0, cy - 6);
+      line(-5, cy + 11, 5, cy + 11);
+    } else {
+      line(0, cy - 13, 0, cy + 13);
+      poly([[0, cy + 14], [-5, cy + 5], [5, cy + 5]], true, true);
+    }
+  }
+  ctx.restore();
+
+  // Draw pins (unconnected pins show small amber/red square markers to help visual fixing!)
+  const wpins = getWorldPins(comp, symbolLib);
+  for (const pin of wpins) {
+    const key = `${pin.x},${pin.y}`;
+    const isConn = connectedPinSet ? connectedPinSet.has(key) : true;
+    ctx.save();
+    if (!isConn) {
+      ctx.strokeStyle = "#f87171";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(pin.x - 3.5, pin.y - 3.5, 7, 7);
+    } else {
+      ctx.fillStyle = lightMode ? "#0f766e" : "#2dd4bf";
+      ctx.beginPath();
+      ctx.arc(pin.x, pin.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Draw readable upright RefDes, Part Number, Value & Annotation tags
+  ctx.save();
+  const refColor = lightMode ? "#111827" : "#eef4fb";
+  const partColor = lightMode ? "#0f766e" : "#5eead4";
+  const valColor = lightMode ? "#4b5563" : "#8da4be";
+  const tagColor = lightMode ? "#b45309" : "#f5a623";
+
+  const isHoriz = comp.rotation === "R90" || comp.rotation === "R270" || comp.rotation === "M90" || comp.rotation === "M270";
+  const cx = (bb.x0 + bb.x1) / 2;
+  const cy = (bb.y0 + bb.y1) / 2;
+
+  const trunc = (s, max = 22) => (s.length > max ? s.slice(0, max - 2) + "…" : s);
+  const partNum = (comp.part_number || "").trim();
+  const rawVal = (comp.value || "").trim();
+  const modelStr = (comp.model || "").trim();
+  const semiTypes = ["ic", "opamp", "opamp2", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener"];
+
+  const labelLines = [];
+  if (comp.refdes) {
+    labelLines.push({
+      text: comp.refdes,
+      color: refColor,
+      font: '600 11px "SFMono-Regular", Menlo, Consolas, monospace',
+    });
+  }
+
+  if (partNum) {
+    labelLines.push({
+      text: trunc(partNum),
+      color: partColor,
+      font: '600 10.5px "SFMono-Regular", Menlo, Consolas, monospace',
+    });
+    if (rawVal && rawVal.toLowerCase() !== partNum.toLowerCase()) {
+      labelLines.push({
+        text: trunc(rawVal),
+        color: valColor,
+        font: '600 10px "SFMono-Regular", Menlo, Consolas, monospace',
+      });
+    }
+  } else {
+    const valStr = modelStr && semiTypes.includes(ct) ? modelStr : rawVal;
+    if (valStr) {
+      labelLines.push({
+        text: trunc(valStr),
+        color: valColor,
+        font: '600 11px "SFMono-Regular", Menlo, Consolas, monospace',
+      });
+    }
+  }
+
+  if (ct === "transformer" && comp.annotations && Number(comp.annotations.winding_count) > 2) {
+    labelLines.push({
+      text: `${comp.annotations.winding_count}-coil`,
+      color: tagColor,
+      font: '600 9.5px "SFMono-Regular", Menlo, Consolas, monospace',
+    });
+  }
+
+  const lineStep = 12.5;
+  if (isHoriz) {
+    ctx.textAlign = "center";
+    const n = labelLines.length;
+    labelLines.forEach((ln, idx) => {
+      ctx.font = ln.font;
+      ctx.fillStyle = ln.color;
+      ctx.fillText(ln.text, cx, bb.y0 - 3 - (n - 1 - idx) * lineStep);
+    });
+  } else {
+    ctx.textAlign = "left";
+    const n = labelLines.length;
+    const startY = cy - ((n - 1) * lineStep) / 2 + 3.5;
+    labelLines.forEach((ln, idx) => {
+      ctx.font = ln.font;
+      ctx.fillStyle = ln.color;
+      ctx.fillText(ln.text, bb.x1 + 7, startY + idx * lineStep);
+    });
+  }
+  ctx.restore();
+}
+
+export function drawNetLabel(ctx, lbl, { selected = false, lightMode = false } = {}) {
+  const isGnd = ["0", "GND", "AGND", "EARTH"].includes((lbl.name || "").trim().toUpperCase());
+  ctx.save();
+  const color = selected ? "#fbbf24" : isGnd ? (lightMode ? "#047857" : "#34d399") : (lightMode ? "#1d4ed8" : "#60a5fa");
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+
+  if (isGnd) {
+    const { x, y } = lbl;
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x, y + 12);
+    ctx.moveTo(x - 12, y + 12); ctx.lineTo(x + 12, y + 12);
+    ctx.moveTo(x - 8, y + 17); ctx.lineTo(x + 8, y + 17);
+    ctx.moveTo(x - 4, y + 22); ctx.lineTo(x + 4, y + 22);
+    ctx.stroke();
+  } else {
+    ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
+    const tw = ctx.measureText(lbl.name).width;
+    ctx.beginPath();
+    ctx.arc(lbl.x, lbl.y, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = lightMode ? "rgba(255,255,255,0.9)" : "rgba(15, 23, 35, 0.9)";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(lbl.x - tw / 2 - 5, lbl.y - 22, tw + 10, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.fillText(lbl.name, lbl.x, lbl.y - 10);
+  }
+  ctx.restore();
+}

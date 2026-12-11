@@ -1,0 +1,547 @@
+"""
+FastAPI Backend for RetroSchem — Vintage Electronics GIF to LTspice (.asc)
+Converter, ERC Validator, and Analog Circuit Simulator.
+"""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .cv_pipeline import extract_schematic_from_gif
+from .erc_validator import auto_fix_schematic, run_erc
+from .ltspice_asc import export_ltspice_asc, import_ltspice_asc
+from .models import CVOptions, SchematicModel, SimulationRequest
+from .netlist import extract_topology, generate_spice_netlist
+from .sample_circuits import SAMPLE_CIRCUITS, render_vintage_schematic_gif
+from .simulator import run_simulation
+from .storage_payments import SchematicStore
+from .vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS
+
+app = FastAPI(
+    title="RetroSchem — Vintage Circuit Schematic Converter & $1 Download Store",
+    version="2.0.0",
+)
+
+schematic_store = SchematicStore()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class ExportRequest(BaseModel):
+    schematic: SchematicModel
+    sim_directive: Optional[str] = None
+    include_models: bool = True
+
+
+class ImportAscRequest(BaseModel):
+    asc_text: str
+    title: str = "Imported LTspice Schematic"
+
+
+class CheckoutCreateRequest(BaseModel):
+    buyer_email: Optional[str] = None
+
+
+class CheckoutConfirmRequest(BaseModel):
+    order_id: Optional[str] = None
+    buyer_email: Optional[str] = None
+
+
+_DEMO_TILES_DIR = Path(__file__).resolve().parent.parent / "tests" / "tile_benchmark" / "tiles_sx550_hires"
+_DEMO_TILES: Dict[str, Dict[str, str]] = {
+    "tile_01_mic_preamp": {
+        "name": "Pioneer SX-550 Mic Preamp (2SC1312)",
+        "file": "tile_01_mic_preamp.png",
+        "subtitle": "13 elements · 36 connections · 2 insulated crossings",
+    },
+    "tile_08_af_muting": {
+        "name": "Pioneer SX-550 AF Muting (AWM-101)",
+        "file": "tile_08_af_muting.png",
+        "subtitle": "19 elements · JFETs, BJTs, polcaps & chassis GND",
+    },
+    "tile_09_phono_eq_rch": {
+        "name": "Pioneer SX-550 Phono EQ (TA7136P)",
+        "file": "tile_09_phono_eq_rch.png",
+        "subtitle": "24 elements · Op-Amp + RIAA feedback network",
+    },
+}
+
+
+@app.get("/api/health")
+def health() -> Dict[str, Any]:
+    return {
+        "status": "ok",
+        "engine": "Local Offline YOLOv11n-Pose ONNX + Deterministic Graph Tracer + RapidOCR + MNA SPICE",
+        "payment_mode": schematic_store.payment_mode,
+    }
+
+
+@app.get("/api/library")
+def get_library() -> Dict[str, Any]:
+    """Return all supported vintage symbols (with exact LTspice pin coords) and device models."""
+    symbols = {}
+    for key, sym in SYMBOL_LIBRARY.items():
+        symbols[key] = {
+            "comp_type": sym.comp_type,
+            "ltspice_symbol": sym.ltspice_symbol,
+            "display_name": sym.display_name,
+            "prefix": sym.prefix,
+            "category": sym.category,
+            "default_value": sym.default_value,
+            "default_model": sym.default_model,
+            "bbox": list(sym.bbox),
+            "pins": [{"name": p.name, "dx": p.dx, "dy": p.dy, "order": p.order} for p in sym.pins],
+        }
+    return {"symbols": symbols, "models": VINTAGE_MODELS}
+
+
+@app.get("/api/samples")
+def list_samples() -> Dict[str, Any]:
+    items: List[Dict[str, Any]] = []
+    for sid, info in SAMPLE_CIRCUITS.items():
+        items.append({
+            "id": sid,
+            "name": info["name"],
+            "era": info["era"],
+            "description": info["description"],
+            "recommended_probes": info["recommended_probes"],
+            "tran_stop_ms": info["tran_stop_ms"],
+        })
+    return {"samples": items}
+
+
+@app.get("/api/samples/{sample_id}/gif")
+def get_sample_gif(sample_id: str) -> Response:
+    info = SAMPLE_CIRCUITS.get(sample_id)
+    if not info:
+        raise HTTPException(status_code=404, detail="Sample circuit not found")
+    sch = info["builder"]()
+    gif_bytes = render_vintage_schematic_gif(sch)
+    return Response(
+        content=gif_bytes,
+        media_type="image/gif",
+        headers={"Content-Disposition": f'inline; filename="{sample_id}.gif"'},
+    )
+
+
+@app.post("/api/samples/{sample_id}/load")
+def load_sample(
+    sample_id: str,
+    mode: str = "cv",  # "cv" runs the real OpenCV GIF pipeline; "reference" loads verified reference + GIF underlay
+    threshold_offset: int = 12,
+    denoise_strength: int = 1,
+    min_wire_length: int = 24,
+    gap_bridge: int = 6,
+    auto_deskew: bool = True,
+    enable_ocr: bool = True,
+) -> Dict[str, Any]:
+    info = SAMPLE_CIRCUITS.get(sample_id)
+    if not info:
+        raise HTTPException(status_code=404, detail="Sample circuit not found")
+    ref_sch: SchematicModel = info["builder"]()
+    gif_bytes = render_vintage_schematic_gif(ref_sch)
+
+    opts = CVOptions(
+        threshold_offset=threshold_offset,
+        denoise_strength=denoise_strength,
+        min_wire_length=min_wire_length,
+        gap_bridge=gap_bridge,
+        auto_deskew=auto_deskew,
+        enable_ocr=enable_ocr,
+    )
+    cv_res = extract_schematic_from_gif(gif_bytes, filename=f"{sample_id}.gif", options=opts)
+
+    if mode == "reference":
+        # Attach GIF alignment transform (1:1 since rendered directly in schematic coordinates!)
+        ref_sch.image_transform = {
+            "scale": 1.0,
+            "offset_x": 0.0,
+            "offset_y": 0.0,
+            "img_width": ref_sch.sheet_width,
+            "img_height": ref_sch.sheet_height,
+        }
+        chosen_sch = ref_sch
+    else:
+        chosen_sch = cv_res["schematic"]
+
+    topo = extract_topology(chosen_sch)
+    erc = run_erc(chosen_sch, topo)
+    asc = export_ltspice_asc(chosen_sch)
+    cir = generate_spice_netlist(chosen_sch, topo)
+
+    return {
+        "mode": mode,
+        "sample_id": sample_id,
+        "recommended_probes": info["recommended_probes"],
+        "tran_stop_ms": info["tran_stop_ms"],
+        "schematic": chosen_sch.model_dump(),
+        "meta": cv_res["meta"],
+        "ocr_tokens": cv_res["ocr_tokens"],
+        "previews": cv_res["previews"],
+        "vector_summary": cv_res["vector_summary"],
+        "vector_svg": cv_res["vector_svg"],
+        "gif_b64": "data:image/gif;base64," + base64.b64encode(gif_bytes).decode("ascii"),
+        "erc": erc.model_dump(),
+        "asc": asc,
+        "cir": cir,
+    }
+
+
+@app.post("/api/extract")
+async def extract_from_upload(
+    file: UploadFile = File(...),
+    threshold_offset: int = Form(12),
+    denoise_strength: int = Form(1),
+    min_wire_length: int = Form(24),
+    gap_bridge: int = Form(6),
+    auto_deskew: bool = Form(True),
+    enable_ocr: bool = Form(True),
+    grid_scale: float = Form(1.0),
+    crop_x: Optional[float] = Form(None),
+    crop_y: Optional[float] = Form(None),
+    crop_w: Optional[float] = Form(None),
+    crop_h: Optional[float] = Form(None),
+) -> Dict[str, Any]:
+    """Upload a vintage circuit GIF (or PNG/JPG/BMP) and run local OpenCV + RapidOCR extraction."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image exceeds 20 MB limit")
+
+    opts = CVOptions(
+        threshold_offset=threshold_offset,
+        denoise_strength=denoise_strength,
+        min_wire_length=min_wire_length,
+        gap_bridge=gap_bridge,
+        auto_deskew=auto_deskew,
+        enable_ocr=enable_ocr,
+        grid_scale=grid_scale,
+        crop_x=crop_x,
+        crop_y=crop_y,
+        crop_w=crop_w,
+        crop_h=crop_h,
+    )
+    try:
+        cv_res = extract_schematic_from_gif(raw, filename=file.filename or "vintage.gif", options=opts)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to decode or analyze image: {exc}") from exc
+
+    sch: SchematicModel = cv_res["schematic"]
+    topo = extract_topology(sch)
+    erc = run_erc(sch, topo)
+    asc = export_ltspice_asc(sch)
+    cir = generate_spice_netlist(sch, topo)
+
+    mime = "image/gif" if (file.filename or "").lower().endswith(".gif") else (file.content_type or "image/png")
+    underlay_b64 = (
+        cv_res["previews"]["original"]
+        if cv_res["meta"].get("cropped")
+        else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+    )
+    return {
+        "schematic": sch.model_dump(),
+        "meta": cv_res["meta"],
+        "ocr_tokens": cv_res["ocr_tokens"],
+        "previews": cv_res["previews"],
+        "vector_summary": cv_res["vector_summary"],
+        "vector_svg": cv_res["vector_svg"],
+        "gif_b64": underlay_b64,
+        "erc": erc.model_dump(),
+        "asc": asc,
+        "cir": cir,
+    }
+
+
+@app.post("/api/validate")
+def validate_schematic(schematic: SchematicModel) -> Dict[str, Any]:
+    topo = extract_topology(schematic)
+    erc = run_erc(schematic, topo)
+    asc = export_ltspice_asc(schematic)
+    cir = generate_spice_netlist(schematic, topo)
+    return {
+        "erc": erc.model_dump(),
+        "asc": asc,
+        "cir": cir,
+    }
+
+
+@app.post("/api/autofix")
+def autofix_schematic(schematic: SchematicModel) -> Dict[str, Any]:
+    fixed, changes = auto_fix_schematic(schematic)
+    topo = extract_topology(fixed)
+    erc = run_erc(fixed, topo)
+    asc = export_ltspice_asc(fixed)
+    cir = generate_spice_netlist(fixed, topo)
+    return {
+        "schematic": fixed.model_dump(),
+        "changes": changes,
+        "erc": erc.model_dump(),
+        "asc": asc,
+        "cir": cir,
+    }
+
+
+@app.post("/api/simulate")
+def simulate_circuit(req: SimulationRequest) -> Dict[str, Any]:
+    return run_simulation(req)
+
+
+@app.post("/api/export/asc")
+def export_asc_endpoint(req: ExportRequest) -> PlainTextResponse:
+    asc = export_ltspice_asc(req.schematic, sim_directive=req.sim_directive, include_models=req.include_models)
+    return PlainTextResponse(content=asc, media_type="text/plain; charset=utf-8")
+
+
+@app.post("/api/export/cir")
+def export_cir_endpoint(req: ExportRequest) -> PlainTextResponse:
+    directives = [req.sim_directive] if req.sim_directive else None
+    cir = generate_spice_netlist(req.schematic, analysis_directives=directives)
+    return PlainTextResponse(content=cir, media_type="text/plain; charset=utf-8")
+
+
+@app.post("/api/import/asc")
+def import_asc_endpoint(req: ImportAscRequest) -> Dict[str, Any]:
+    sch = import_ltspice_asc(req.asc_text, title=req.title)
+    topo = extract_topology(sch)
+    erc = run_erc(sch, topo)
+    asc = export_ltspice_asc(sch)
+    cir = generate_spice_netlist(sch, topo)
+    return {
+        "schematic": sch.model_dump(),
+        "erc": erc.model_dump(),
+        "asc": asc,
+        "cir": cir,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Storefront API: Upload -> Store for Training -> Render -> $1 Paid Download
+# ---------------------------------------------------------------------------
+
+def _run_and_store_job(
+    raw: bytes,
+    filename: str,
+    *,
+    content_type: Optional[str] = None,
+    store_for_training: bool = True,
+    crop_x: Optional[float] = None,
+    crop_y: Optional[float] = None,
+    crop_w: Optional[float] = None,
+    crop_h: Optional[float] = None,
+) -> Dict[str, Any]:
+    opts = CVOptions(
+        use_vision_model=True,
+        enable_ocr=True,
+        auto_deskew=True,
+        crop_x=crop_x,
+        crop_y=crop_y,
+        crop_w=crop_w,
+        crop_h=crop_h,
+    )
+    try:
+        cv_res = extract_schematic_from_gif(raw, filename=filename, options=opts)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to decode or convert schematic image: {exc}") from exc
+
+    sch: SchematicModel = cv_res["schematic"]
+    topo = extract_topology(sch)
+    erc = run_erc(sch, topo)
+    asc = export_ltspice_asc(sch)
+    cir = generate_spice_netlist(sch, topo)
+
+    mime = "image/gif" if filename.lower().endswith(".gif") else (content_type or "image/png")
+    underlay_b64 = (
+        cv_res["previews"]["original"]
+        if cv_res["meta"].get("cropped")
+        else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+    )
+    return schematic_store.save_conversion_job(
+        raw_bytes=raw,
+        filename=filename,
+        cv_res=cv_res,
+        erc_dict=erc.model_dump(),
+        asc_text=asc,
+        cir_text=cir,
+        underlay_b64=underlay_b64,
+        store_for_training=store_for_training,
+    )
+
+
+@app.get("/api/store/stats")
+def get_store_stats(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
+    """Return training archive stats, payment mode/price, demo tiles, and recent jobs."""
+    archive = schematic_store.list_training_archive(limit=limit)
+    demos = [
+        {"id": tid, "name": info["name"], "subtitle": info["subtitle"]}
+        for tid, info in _DEMO_TILES.items()
+        if (_DEMO_TILES_DIR / info["file"]).exists()
+    ]
+    archive["demo_tiles"] = demos
+    return archive
+
+
+@app.get("/api/training/archive")
+def list_training_archive_endpoint(limit: int = Query(50, ge=1, le=100)) -> Dict[str, Any]:
+    """Return schematics persisted on disk & SQLite for future YOLOv11n-pose training."""
+    return schematic_store.list_training_archive(limit=limit)
+
+
+@app.post("/api/jobs/upload")
+async def upload_and_convert_job(
+    file: UploadFile = File(...),
+    store_for_training: bool = Form(True),
+    crop_x: Optional[float] = Form(None),
+    crop_y: Optional[float] = Form(None),
+    crop_w: Optional[float] = Form(None),
+    crop_h: Optional[float] = Form(None),
+) -> Dict[str, Any]:
+    """
+    Upload any schematic image, persist it to the training archive, convert to schematic
+    representation for live interactive rendering, and gate file downloads behind $1.00.
+    """
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+    if len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image exceeds 20 MB limit")
+
+    return _run_and_store_job(
+        raw,
+        file.filename or "uploaded_schematic.png",
+        content_type=file.content_type,
+        store_for_training=store_for_training,
+        crop_x=crop_x,
+        crop_y=crop_y,
+        crop_w=crop_w,
+        crop_h=crop_h,
+    )
+
+
+@app.post("/api/jobs/demo/{tile_id}")
+def convert_demo_tile_job(tile_id: str, store_for_training: bool = Query(True)) -> Dict[str, Any]:
+    """Run a 1-click conversion on a built-in Pioneer SX-550 hi-res schematic tile."""
+    info = _DEMO_TILES.get(tile_id)
+    if not info:
+        raise HTTPException(status_code=404, detail="Demo tile not found")
+    path = _DEMO_TILES_DIR / info["file"]
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Demo tile image not available")
+    return _run_and_store_job(
+        path.read_bytes(),
+        info["file"],
+        content_type="image/png",
+        store_for_training=store_for_training,
+    )
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job_status(
+    job_id: str,
+    session_id: Optional[str] = Query(None),
+    token: Optional[str] = Query(None),
+) -> Dict[str, Any]:
+    """Load an existing conversion job and optionally verify a returning Stripe Checkout session."""
+    try:
+        if session_id:
+            return schematic_store.verify_stripe_session(job_id, session_id)
+        row = schematic_store.get_job_row(job_id)
+        if row is None:
+            raise KeyError(job_id)
+        import hmac as _hmac
+
+        stored_tok = row["download_token"] or ""
+        token_ok = bool(row["paid"] and token and stored_tok and _hmac.compare_digest(token, stored_tok))
+        return schematic_store.build_job_response(job_id, include_download_token=token_ok)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/jobs/{job_id}/checkout")
+def create_job_checkout(
+    job_id: str,
+    req: CheckoutCreateRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """Create a $1.00 USD checkout session (live Stripe if configured, else local test checkout)."""
+    try:
+        base_url = str(request.base_url).rstrip("/")
+        return schematic_store.create_checkout(job_id, base_url=base_url, buyer_email=req.buyer_email)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/jobs/{job_id}/checkout/confirm")
+def confirm_job_checkout(job_id: str, req: CheckoutConfirmRequest) -> Dict[str, Any]:
+    """Confirm a local test-mode $1.00 payment and unlock all schematic downloads."""
+    try:
+        return schematic_store.confirm_demo_checkout(
+            job_id,
+            order_id=req.order_id,
+            buyer_email=req.buyer_email,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.post("/api/payments/webhook")
+async def stripe_webhook_endpoint(
+    request: Request,
+    stripe_signature: Optional[str] = Header(None, alias="Stripe-Signature"),
+) -> Dict[str, Any]:
+    """Official Stripe webhook handler for `checkout.session.completed`."""
+    payload = await request.body()
+    try:
+        return schematic_store.handle_stripe_webhook(payload, stripe_signature)
+    except PermissionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/jobs/{job_id}/download/{fmt}")
+def download_paid_schematic(
+    job_id: str,
+    fmt: str,
+    token: Optional[str] = Query(None),
+) -> Response:
+    """Server-enforced $1.00 gated schematic download (.asc, .cir, .json, .svg, .zip)."""
+    try:
+        content, media_type, dl_name = schematic_store.get_paid_download(job_id, fmt, token)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{dl_name}"'},
+    )
+
+
+# Serve static frontend SPA
+_FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+if _FRONTEND_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(_FRONTEND_DIR), html=True), name="frontend")

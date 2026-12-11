@@ -1,0 +1,396 @@
+"""
+Authentic LTspice IV / XVII / 24 (.asc) Schematic Exporter and Importer.
+
+Handles:
+- Exact LTspice Version 4 SHEET headers, WIRE segments, FLAG ground/net labels,
+  SYMBOL placements (R0..R270, M0..M270), SYMATTR InstName/Value attributes,
+  and embedded SPICE directives (.model cards + simulation commands).
+- Automatic wire splitting at explicit 4-way junction dots so LTspice renders
+  connected junctions vs non-connected crossing wires accurately.
+- Native LTspice transformer representation (coupled ind pair + K directive).
+- Round-trip .asc parser so saved LTspice schematics can be re-imported,
+  validated, edited, and simulated right inside the web app.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Dict, List, Optional, Tuple
+
+from .models import (
+    ComponentModel,
+    JunctionModel,
+    NetLabelModel,
+    SchematicModel,
+    TextNoteModel,
+    WireModel,
+)
+from .netlist import point_on_segment
+from .vintage_library import (
+    GRID_SIZE,
+    SYMBOL_LIBRARY,
+    VINTAGE_MODELS,
+    format_si_value,
+    get_world_pins,
+    parse_transformer_value,
+    snap_to_grid,
+)
+
+
+def _split_wires_at_junctions(
+    wires: List[WireModel], junctions: List[JunctionModel]
+) -> List[Tuple[int, int, int, int]]:
+    """
+    In LTspice .asc, two crossing wires ONLY connect if split at the intersection.
+    Split any wire passing strictly through an explicit junction dot.
+    """
+    segments: List[Tuple[int, int, int, int]] = [
+        (snap_to_grid(w.x1), snap_to_grid(w.y1), snap_to_grid(w.x2), snap_to_grid(w.y2))
+        for w in wires
+        if not (w.x1 == w.x2 and w.y1 == w.y2)
+    ]
+    j_pts = [(snap_to_grid(j.x), snap_to_grid(j.y)) for j in junctions]
+
+    for jx, jy in j_pts:
+        next_segments: List[Tuple[int, int, int, int]] = []
+        for x1, y1, x2, y2 in segments:
+            tmp = WireModel(id="tmp", x1=x1, y1=y1, x2=x2, y2=y2)
+            is_endpoint = (jx == x1 and jy == y1) or (jx == x2 and jy == y2)
+            if not is_endpoint and point_on_segment((jx, jy), tmp, tol=2):
+                next_segments.append((x1, y1, jx, jy))
+                next_segments.append((jx, jy, x2, y2))
+            else:
+                next_segments.append((x1, y1, x2, y2))
+        segments = next_segments
+
+    # Deduplicate identical segments
+    seen = set()
+    unique: List[Tuple[int, int, int, int]] = []
+    for seg in segments:
+        x1, y1, x2, y2 = seg
+        key = ((x1, y1), (x2, y2)) if (x1, y1) <= (x2, y2) else ((x2, y2), (x1, y1))
+        if key not in seen:
+            seen.add(key)
+            unique.append(seg)
+    return unique
+
+
+def export_ltspice_asc(
+    schematic: SchematicModel,
+    sim_directive: Optional[str] = None,
+    include_models: bool = True,
+) -> str:
+    """Export a SchematicModel to an authentic, LTspice-ready .asc file string."""
+    width = max(880, snap_to_grid(schematic.sheet_width))
+    height = max(680, snap_to_grid(schematic.sheet_height))
+
+    lines: List[str] = [
+        "Version 4",
+        f"SHEET 1 {width} {height}",
+    ]
+
+    # 1. Wires (split cleanly at explicit junctions)
+    for x1, y1, x2, y2 in _split_wires_at_junctions(schematic.wires, schematic.junctions):
+        lines.append(f"WIRE {x1} {y1} {x2} {y2}")
+
+    # 2. Flags (Ground "0" and named net labels)
+    for lbl in schematic.labels:
+        lx = snap_to_grid(lbl.x)
+        ly = snap_to_grid(lbl.y)
+        name = "0" if lbl.name.strip().upper() in {"0", "GND", "AGND", "EARTH"} else lbl.name.strip()
+        lines.append(f"FLAG {lx} {ly} {name}")
+
+    # 3. Symbols
+    used_models: List[str] = []
+    k_directives: List[str] = []
+    extra_comments: List[Tuple[int, int, str]] = []
+    ic_subckts: List[str] = []
+    needs_opamp_lib = False
+    max_y = 64
+
+    for comp in schematic.components:
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if not sym:
+            continue
+        cx = snap_to_grid(comp.x)
+        cy = snap_to_grid(comp.y)
+        rot = (comp.rotation or "R0").upper()
+        val = (comp.value or sym.default_value).strip()
+        model_name = (comp.model or comp.part_number or val or sym.default_model or "").strip()
+        max_y = max(max_y, cy + 128)
+
+        if comp.type == "transformer":
+            # Emit two coupled LTspice inductors aligned to exact P1/P2 and S1/S2 pins
+            lp, ls, k = parse_transformer_value(val)
+            lp_name = f"L_{comp.refdes}_P"
+            ls_name = f"L_{comp.refdes}_S"
+            lines.append(f"SYMBOL ind {cx - 16} {cy} R0")
+            lines.append(f"SYMATTR InstName {lp_name}")
+            lines.append(f"SYMATTR Value {format_si_value(lp)}")
+            lines.append(f"SYMBOL ind {cx + 80} {cy} M0")
+            lines.append(f"SYMATTR InstName {ls_name}")
+            lines.append(f"SYMATTR Value {format_si_value(ls)}")
+            k_directives.append(f"K_{comp.refdes} {lp_name} {ls_name} {k:.4g}")
+            ann = comp.annotations or {}
+            wc = ann.get("winding_count")
+            core_t = ann.get("core_type")
+            if wc or core_t:
+                bits = []
+                if wc:
+                    bits.append(f"{wc}-winding")
+                if core_t:
+                    bits.append(f"{core_t} core")
+                extra_comments.append((cx, max(16, cy - 16), f";Transformer {comp.refdes} ({', '.join(bits)})"))
+            continue
+
+        if comp.type == "antenna":
+            # Emit RF FLAG at the antenna mast pin + TEXT annotation
+            pins = get_world_pins("antenna", cx, cy, rot)
+            rf_x = snap_to_grid(pins[0]["x"]) if pins else cx
+            rf_y = snap_to_grid(pins[0]["y"]) if pins else cy
+            lines.append(f"FLAG {rf_x} {rf_y} {comp.refdes}")
+            extra_comments.append((cx, max(16, cy), f";ANT {comp.refdes} {val}"))
+            continue
+
+        if comp.type == "ic":
+            ic_label = (comp.part_number or comp.model or val or sym.default_model or "IC").strip()
+            lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+            lines.append(f"SYMATTR InstName {comp.refdes}")
+            lines.append(f"SYMATTR Value {ic_label}")
+            ann = comp.annotations or {}
+            ann_bits = [f"{k}={ann[k]}" for k in ("pin_count", "orig_refdes", "shared_legend") if ann.get(k) is not None]
+            ann_str = f" [{', '.join(ann_bits)}]" if ann_bits else ""
+            extra_comments.append((cx, max(16, cy - 16), f";IC {comp.refdes} {ic_label}{ann_str}"))
+            if ic_label not in ic_subckts:
+                ic_subckts.append(ic_label)
+            continue
+
+        lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+        lines.append(f"SYMATTR InstName {comp.refdes}")
+
+        if comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener"):
+            lines.append(f"SYMATTR Value {model_name}")
+            if model_name not in used_models:
+                used_models.append(model_name)
+        elif comp.type == "opamp":
+            lines.append("SYMATTR Value opamp")
+            needs_opamp_lib = True
+        elif comp.type == "opamp2":
+            lines.append(f"SYMATTR Value {model_name}")
+            needs_opamp_lib = True
+        else:
+            lines.append(f"SYMATTR Value {val}")
+
+    # 4. Notes & SPICE Directives
+    directive_x = 32
+    directive_y = max(max_y + 32, height - 160)
+
+    # Title comment
+    safe_title = schematic.title.replace("\n", " ").strip()
+    lines.append(f"TEXT {directive_x} 16 Left 2 ;{safe_title} (RetroSchem GIF->LTspice)")
+
+    for cx_c, cy_c, c_txt in extra_comments:
+        lines.append(f"TEXT {snap_to_grid(cx_c)} {snap_to_grid(cy_c)} Left 2 {c_txt}")
+
+    for note in schematic.notes:
+        prefix = "!" if note.is_spice else ";"
+        txt = note.text.replace("\n", "\\n")
+        lines.append(f"TEXT {snap_to_grid(note.x)} {snap_to_grid(note.y)} Left 2 {prefix}{txt}")
+
+    for kd in k_directives:
+        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{kd}")
+        directive_y += 24
+
+    for ic_name in ic_subckts:
+        safe_ic = re.sub(r"\s+", "_", ic_name)
+        lines.append(
+            f"TEXT {directive_x} {directive_y} Left 2 "
+            f"!.subckt {safe_ic} IN1 IN2 OUT1 OUT2\\nR1 IN1 0 100k\\nR2 IN2 0 100k\\nR3 OUT1 0 10k\\nR4 OUT2 0 10k\\n.ends {safe_ic}"
+        )
+        directive_y += 24
+
+    if sim_directive:
+        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{sim_directive.strip()}")
+        directive_y += 24
+    else:
+        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !.op")
+        directive_y += 24
+
+    if needs_opamp_lib:
+        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !.lib opamp.sub")
+        directive_y += 24
+
+    if include_models:
+        for m in used_models:
+            info = VINTAGE_MODELS.get(m)
+            if info and info.get("spice_card", "").startswith(".model"):
+                lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{info['spice_card']}")
+                directive_y += 24
+
+    return "\n".join(lines) + "\n"
+
+
+# Reverse lookup from LTspice symbol string -> internal comp_type
+_LTSPICE_SYM_TO_TYPE: Dict[str, str] = {
+    "res": "res",
+    "cap": "cap",
+    "polcap": "polcap",
+    "ind": "ind",
+    "ind2": "ind",
+    "diode": "diode",
+    "zener": "zener",
+    "schottky": "diode",
+    "npn": "npn",
+    "npn2": "npn",
+    "pnp": "pnp",
+    "pnp2": "pnp",
+    "njf": "njf",
+    "pjf": "pjf",
+    "nmos": "nmos",
+    "pmos": "pmos",
+    "voltage": "voltage",
+    "current": "current",
+    "opamp": "opamp",
+    "opamps\\opamp": "opamp",
+    "opamp2": "opamp2",
+    "opamps\\opamp2": "opamp2",
+    "opamps\\universalopamp2": "opamp2",
+    "universalopamp2": "opamp2",
+}
+
+
+def import_ltspice_asc(asc_text: str, title: str = "Imported LTspice Schematic") -> SchematicModel:
+    """Parse an LTspice .asc text file back into a SchematicModel."""
+    width, height = 880, 680
+    wires: List[WireModel] = []
+    labels: List[NetLabelModel] = []
+    components: List[ComponentModel] = []
+    notes: List[TextNoteModel] = []
+
+    current_comp: Optional[ComponentModel] = None
+    wire_idx = 1
+    label_idx = 1
+    comp_idx = 1
+    note_idx = 1
+
+    for raw_line in asc_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        if line.startswith("SHEET "):
+            parts = line.split()
+            if len(parts) >= 4:
+                try:
+                    width = int(parts[2])
+                    height = int(parts[3])
+                except ValueError:
+                    pass
+            continue
+
+        if line.startswith("WIRE "):
+            parts = line.split()
+            if len(parts) >= 5:
+                wires.append(
+                    WireModel(
+                        id=f"w{wire_idx}",
+                        x1=int(parts[1]),
+                        y1=int(parts[2]),
+                        x2=int(parts[3]),
+                        y2=int(parts[4]),
+                    )
+                )
+                wire_idx += 1
+            current_comp = None
+            continue
+
+        if line.startswith("FLAG "):
+            parts = line.split(maxsplit=3)
+            if len(parts) >= 4:
+                labels.append(
+                    NetLabelModel(
+                        id=f"lbl{label_idx}",
+                        x=int(parts[1]),
+                        y=int(parts[2]),
+                        name=parts[3].strip(),
+                    )
+                )
+                label_idx += 1
+            current_comp = None
+            continue
+
+        if line.startswith("SYMBOL "):
+            parts = line.split()
+            if len(parts) >= 5:
+                raw_sym = parts[1].lower()
+                comp_type = _LTSPICE_SYM_TO_TYPE.get(raw_sym)
+                if not comp_type:
+                    # Try suffix after backslash (e.g. Opamps\LT1001 -> opamp2)
+                    tail = raw_sym.split("\\")[-1]
+                    comp_type = _LTSPICE_SYM_TO_TYPE.get(tail, "opamp2" if "opamp" in raw_sym else "res")
+                sym_def = SYMBOL_LIBRARY[comp_type]
+                current_comp = ComponentModel(
+                    id=f"c{comp_idx}",
+                    refdes=f"{sym_def.prefix}{comp_idx}",
+                    type=comp_type,
+                    value=sym_def.default_value,
+                    model=sym_def.default_model,
+                    x=int(parts[2]),
+                    y=int(parts[3]),
+                    rotation=parts[4].upper(),
+                    confidence=1.0,
+                )
+                components.append(current_comp)
+                comp_idx += 1
+            continue
+
+        if line.startswith("SYMATTR ") and current_comp is not None:
+            m = re.match(r"^SYMATTR\s+(\S+)\s+(.*)$", line)
+            if m:
+                attr_key, attr_val = m.group(1), m.group(2).strip()
+                if attr_key == "InstName":
+                    current_comp.refdes = attr_val
+                    if current_comp.type == "opamp2" and attr_val.upper().startswith("IC"):
+                        current_comp.type = "ic"
+                elif attr_key == "Value":
+                    current_comp.value = attr_val
+                    if current_comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"):
+                        if attr_val in VINTAGE_MODELS:
+                            current_comp.model = attr_val
+                        if current_comp.type == "ic":
+                            current_comp.part_number = attr_val
+            continue
+
+        if line.startswith("TEXT "):
+            m = re.match(r"^TEXT\s+(-?\d+)\s+(-?\d+)\s+\S+\s+\S+\s+([!;])(.*)$", line)
+            if m:
+                tx, ty, kind, body = int(m.group(1)), int(m.group(2)), m.group(3), m.group(4)
+                notes.append(
+                    TextNoteModel(
+                        id=f"n{note_idx}",
+                        x=tx,
+                        y=ty,
+                        text=body.replace("\\n", "\n"),
+                        is_spice=(kind == "!"),
+                    )
+                )
+                note_idx += 1
+            current_comp = None
+
+    # Reconstruct junction dots where 3+ wire endpoints meet
+    endpoint_counts: Dict[Tuple[int, int], int] = {}
+    for w in wires:
+        for pt in ((w.x1, w.y1), (w.x2, w.y2)):
+            endpoint_counts[pt] = endpoint_counts.get(pt, 0) + 1
+    junctions = [JunctionModel(x=pt[0], y=pt[1]) for pt, cnt in endpoint_counts.items() if cnt >= 3]
+
+    return SchematicModel(
+        title=title,
+        sheet_width=width,
+        sheet_height=height,
+        components=components,
+        wires=wires,
+        junctions=junctions,
+        labels=labels,
+        notes=notes,
+    )

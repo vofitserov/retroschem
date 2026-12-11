@@ -1,0 +1,428 @@
+{
+  "tile_summary": "FM IF amplifier and quadrature detector stage centered on the HA1137 IC with coupled quadrature transformer T5 and associated biasing and decoupling networks.",
+  "elements": [
+    {
+      "id": "E1",
+      "type": "ic",
+      "refdes": null,
+      "value": null,
+      "part_number": "HA1137",
+      "cx_norm": 0.24,
+      "cy_norm": 0.52,
+      "is_partial_on_border": true,
+      "winding_count": null
+    },
+    {
+      "id": "E2",
+      "type": "res",
+      "refdes": "R16",
+      "value": "12K",
+      "part_number": null,
+      "cx_norm": 0.1,
+      "cy_norm": 0.12,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E3",
+      "type": "cap",
+      "refdes": "C18",
+      "value": "0.01",
+      "part_number": null,
+      "cx_norm": 0.04,
+      "cy_norm": 0.26,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E4",
+      "type": "polcap",
+      "refdes": "C19",
+      "value": "6.8/16",
+      "part_number": null,
+      "cx_norm": 0.16,
+      "cy_norm": 0.26,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E5",
+      "type": "polcap",
+      "refdes": "C20",
+      "value": "10/16",
+      "part_number": null,
+      "cx_norm": 0.22,
+      "cy_norm": 0.16,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E6",
+      "type": "cap",
+      "refdes": "C21",
+      "value": "100P",
+      "part_number": null,
+      "cx_norm": 0.28,
+      "cy_norm": 0.26,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E7",
+      "type": "polcap",
+      "refdes": "C22",
+      "value": "0.47/50",
+      "part_number": null,
+      "cx_norm": 0.38,
+      "cy_norm": 0.26,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E8",
+      "type": "gnd",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.28,
+      "cy_norm": 0.38,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E9",
+      "type": "ind",
+      "refdes": "L3",
+      "value": "18uH",
+      "part_number": null,
+      "cx_norm": 0.5,
+      "cy_norm": 0.3,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E10",
+      "type": "res",
+      "refdes": "R19",
+      "value": "16K",
+      "part_number": null,
+      "cx_norm": 0.73,
+      "cy_norm": 0.33,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E11",
+      "type": "transformer",
+      "refdes": "T5",
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.73,
+      "cy_norm": 0.56,
+      "is_partial_on_border": false,
+      "winding_count": 2
+    },
+    {
+      "id": "E12",
+      "type": "res",
+      "refdes": "R20",
+      "value": "2.4K",
+      "part_number": null,
+      "cx_norm": 0.73,
+      "cy_norm": 0.79,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E13",
+      "type": "res",
+      "refdes": "R21",
+      "value": "470",
+      "part_number": null,
+      "cx_norm": 0.85,
+      "cy_norm": 0.35,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E14",
+      "type": "res",
+      "refdes": "R22",
+      "value": "10K",
+      "part_number": null,
+      "cx_norm": 0.85,
+      "cy_norm": 0.65,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E15",
+      "type": "res",
+      "refdes": "R17",
+      "value": "47K",
+      "part_number": null,
+      "cx_norm": 0.06,
+      "cy_norm": 0.77,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E16",
+      "type": "res",
+      "refdes": "R18",
+      "value": "22K",
+      "part_number": null,
+      "cx_norm": 0.1,
+      "cy_norm": 0.77,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E17",
+      "type": "cap",
+      "refdes": "C25",
+      "value": "0.01",
+      "part_number": null,
+      "cx_norm": 0.16,
+      "cy_norm": 0.77,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E18",
+      "type": "cap",
+      "refdes": "C26",
+      "value": "0.047",
+      "part_number": null,
+      "cx_norm": 0.28,
+      "cy_norm": 0.77,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E19",
+      "type": "cap",
+      "refdes": "C27",
+      "value": "0.01",
+      "part_number": null,
+      "cx_norm": 0.38,
+      "cy_norm": 0.77,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E20",
+      "type": "ind",
+      "refdes": "L4",
+      "value": "2.2uH",
+      "part_number": null,
+      "cx_norm": 0.22,
+      "cy_norm": 0.89,
+      "is_partial_on_border": false,
+      "winding_count": null
+    },
+    {
+      "id": "E21",
+      "type": "polcap",
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "cx_norm": 0.04,
+      "cy_norm": 0.9,
+      "is_partial_on_border": false,
+      "winding_count": null
+    }
+  ],
+  "connections": [
+    {
+      "net_id": "N1",
+      "members": [
+        "E1",
+        "E2",
+        "E3",
+        "E4"
+      ],
+      "pin_details": [
+        "E1.5",
+        "E2.2",
+        "E3.1",
+        "E4.+"
+      ]
+    },
+    {
+      "net_id": "GND_TOP",
+      "members": [
+        "E1",
+        "E3",
+        "E4",
+        "E6",
+        "E7",
+        "E8"
+      ],
+      "pin_details": [
+        "E1.4",
+        "E3.2",
+        "E4.-",
+        "E6.2",
+        "E7.-",
+        "E8.1"
+      ]
+    },
+    {
+      "net_id": "N2",
+      "members": [
+        "E1",
+        "E5",
+        "E6"
+      ],
+      "pin_details": [
+        "E1.6",
+        "E5.+",
+        "E6.1"
+      ]
+    },
+    {
+      "net_id": "N3",
+      "members": [
+        "E1",
+        "E7",
+        "E13"
+      ],
+      "pin_details": [
+        "E1.7",
+        "E7.+",
+        "E13.1"
+      ]
+    },
+    {
+      "net_id": "N4",
+      "members": [
+        "E1",
+        "E9"
+      ],
+      "pin_details": [
+        "E1.8",
+        "E9.1"
+      ]
+    },
+    {
+      "net_id": "N5",
+      "members": [
+        "E1",
+        "E9",
+        "E10",
+        "E11"
+      ],
+      "pin_details": [
+        "E1.9",
+        "E9.2",
+        "E10.2",
+        "E11.2"
+      ]
+    },
+    {
+      "net_id": "N6",
+      "members": [
+        "E1",
+        "E10",
+        "E11",
+        "E14",
+        "E19"
+      ],
+      "pin_details": [
+        "E1.10",
+        "E10.1",
+        "E11.1",
+        "E14.2",
+        "E19.1"
+      ]
+    },
+    {
+      "net_id": "N7",
+      "members": [
+        "E11",
+        "E12"
+      ],
+      "pin_details": [
+        "E11.3",
+        "E12.1"
+      ]
+    },
+    {
+      "net_id": "N8",
+      "members": [
+        "E11",
+        "E12"
+      ],
+      "pin_details": [
+        "E11.4",
+        "E12.2"
+      ]
+    },
+    {
+      "net_id": "N9",
+      "members": [
+        "E13",
+        "E14"
+      ],
+      "pin_details": [
+        "E13.2",
+        "E14.1"
+      ]
+    },
+    {
+      "net_id": "N10",
+      "members": [
+        "E1",
+        "E18",
+        "E20"
+      ],
+      "pin_details": [
+        "E1.11",
+        "E18.1",
+        "E20.1"
+      ]
+    },
+    {
+      "net_id": "N11",
+      "members": [
+        "E1",
+        "E15",
+        "E16",
+        "E17"
+      ],
+      "pin_details": [
+        "E1.12",
+        "E15.1",
+        "E16.1",
+        "E17.1"
+      ]
+    },
+    {
+      "net_id": "GND_BOT",
+      "members": [
+        "E15",
+        "E17",
+        "E18",
+        "E19"
+      ],
+      "pin_details": [
+        "E15.2",
+        "E17.2",
+        "E18.2",
+        "E19.2"
+      ]
+    },
+    {
+      "net_id": "N12",
+      "members": [
+        "E16",
+        "E21"
+      ],
+      "pin_details": [
+        "E16.2",
+        "E21.+"
+      ]
+    }
+  ]
+}

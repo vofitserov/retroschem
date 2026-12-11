@@ -1,0 +1,781 @@
+"""
+Persistent Training Dataset Archive & $1.00 Payment Gate for RetroSchem Storefront.
+
+Responsibilities:
+1. Store every uploaded schematic image + cropped training input + auto-generated
+   YOLOv11n-pose 20-class/4-keypoint pseudo-labels + extracted SchematicModel JSON
+   + downloadable LTspice/SPICE/SVG artifacts under `data/training_store/<job_id>/`
+   and index them in SQLite (`data/store.db`) for future model training.
+2. Enforce a server-side $1.00 (100 cents USD) payment gate before releasing any
+   downloadable schematic representation (.asc, .cir, .json, .svg, .zip):
+   - Live Stripe Checkout when `STRIPE_SECRET_KEY` is configured (with HMAC-SHA256
+     webhook verification via `STRIPE_WEBHOOK_SECRET` + session polling on return).
+   - Built-in local Test Checkout mode when `STRIPE_SECRET_KEY` is absent so the
+     full upload -> store -> render -> $1 checkout -> download flow works locally
+     with zero external keys.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import json
+import os
+import secrets
+import sqlite3
+import time
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import cv2
+import httpx
+import numpy as np
+
+from .vision_model.schema import CLASS_TO_ID, NUM_KEYPOINTS
+
+PRICE_CENTS = 100  # $1.00 USD
+PRICE_CURRENCY = "usd"
+PRICE_DISPLAY = "$1.00"
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DATA_DIR = _REPO_ROOT / "data"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _safe_stem(filename: str) -> str:
+    stem = Path(filename or "schematic").stem
+    cleaned = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in stem).strip("_")
+    return (cleaned or "schematic")[:64]
+
+
+def _safe_ext(filename: str) -> str:
+    ext = Path(filename or "").suffix.lower()
+    if ext in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}:
+        return ext
+    return ".png"
+
+
+def _decode_data_url_bytes(data_url: str) -> Optional[bytes]:
+    if not data_url or "," not in data_url:
+        return None
+    import base64
+
+    try:
+        return base64.b64decode(data_url.split(",", 1)[1])
+    except Exception:
+        return None
+
+
+def _build_yolo_pose_labels(cv_res: Dict[str, Any]) -> Tuple[str, int]:
+    """
+    Export detected components + junctions + crossings in standard YOLOv11n-pose
+    format (`class cx cy w h kp0x kp0y v0 ... kp3x kp3y v3`) so stored uploads
+    can be dropped directly into future training rounds.
+    """
+    meta = cv_res.get("meta") or {}
+    img_w = float(max(1, int(meta.get("orig_width") or 1)))
+    img_h = float(max(1, int(meta.get("orig_height") or 1)))
+    sch = cv_res.get("schematic")
+    if sch is None:
+        return "", 0
+
+    lines: List[str] = []
+    comps = sch.components if hasattr(sch, "components") else sch.get("components", [])
+    for comp in comps:
+        ctype = comp.type if hasattr(comp, "type") else comp.get("type", "")
+        if ctype == "opamp2":
+            ctype = "opamp"
+        cls_id = CLASS_TO_ID.get(ctype)
+        bbox = comp.source_bbox if hasattr(comp, "source_bbox") else comp.get("source_bbox")
+        if cls_id is None or not bbox or len(bbox) != 4:
+            continue
+        bx, by, bw, bh = [float(v) for v in bbox]
+        if bw <= 1.0 or bh <= 1.0:
+            continue
+        cx = max(0.0, min(1.0, (bx + bw * 0.5) / img_w))
+        cy = max(0.0, min(1.0, (by + bh * 0.5) / img_h))
+        nw = max(0.001, min(1.0, bw / img_w))
+        nh = max(0.001, min(1.0, bh / img_h))
+
+        # Recover keypoints if stored in annotations, otherwise use bbox edge centers
+        ann = (comp.annotations if hasattr(comp, "annotations") else comp.get("annotations")) or {}
+        ports = ann.get("ports") or []
+        kpts: List[Tuple[float, float, int]] = []
+        for p in ports[:NUM_KEYPOINTS]:
+            if isinstance(p, dict) and "x" in p and "y" in p:
+                kx = max(0.0, min(1.0, float(p["x"]) / img_w))
+                ky = max(0.0, min(1.0, float(p["y"]) / img_h))
+                kpts.append((kx, ky, 2))
+        while len(kpts) < NUM_KEYPOINTS:
+            kpts.append((0.0, 0.0, 0))
+
+        kp_str = " ".join(f"{kx:.6f} {ky:.6f} {vis}" for kx, ky, vis in kpts)
+        lines.append(f"{cls_id} {cx:.6f} {cy:.6f} {nw:.6f} {nh:.6f} {kp_str}")
+
+    return "\n".join(lines) + ("\n" if lines else ""), len(lines)
+
+
+class SchematicStore:
+    """SQLite + filesystem store for uploaded training schematics and $1 payment orders."""
+
+    def __init__(self, data_dir: Optional[Path] = None) -> None:
+        self.data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+        self.training_dir = self.data_dir / "training_store"
+        self.db_path = self.data_dir / "store.db"
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.training_dir.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS jobs (
+                    job_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    file_size_bytes INTEGER NOT NULL,
+                    orig_width INTEGER NOT NULL,
+                    orig_height INTEGER NOT NULL,
+                    cropped INTEGER NOT NULL DEFAULT 0,
+                    store_for_training INTEGER NOT NULL DEFAULT 1,
+                    training_dir TEXT NOT NULL,
+                    yolo_label_count INTEGER NOT NULL DEFAULT 0,
+                    components_count INTEGER NOT NULL DEFAULT 0,
+                    nets_count INTEGER NOT NULL DEFAULT 0,
+                    junctions_count INTEGER NOT NULL DEFAULT 0,
+                    crossings_count INTEGER NOT NULL DEFAULT 0,
+                    erc_valid INTEGER NOT NULL DEFAULT 0,
+                    vision_model_active INTEGER NOT NULL DEFAULT 0,
+                    vision_model_name TEXT,
+                    price_cents INTEGER NOT NULL DEFAULT 100,
+                    paid INTEGER NOT NULL DEFAULT 0,
+                    paid_at TEXT,
+                    payment_provider TEXT,
+                    payment_ref TEXT,
+                    buyer_email TEXT,
+                    download_token TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS payment_orders (
+                    order_id TEXT PRIMARY KEY,
+                    job_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    provider_session_id TEXT,
+                    amount_cents INTEGER NOT NULL,
+                    currency TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    buyer_email TEXT,
+                    completed_at TEXT,
+                    FOREIGN KEY (job_id) REFERENCES jobs(job_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_orders_job ON payment_orders(job_id);
+                """
+            )
+
+    @property
+    def stripe_secret_key(self) -> Optional[str]:
+        key = os.environ.get("STRIPE_SECRET_KEY", "").strip()
+        return key or None
+
+    @property
+    def stripe_webhook_secret(self) -> Optional[str]:
+        sec = os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip()
+        return sec or None
+
+    @property
+    def payment_mode(self) -> str:
+        return "stripe" if self.stripe_secret_key else "demo"
+
+    def save_conversion_job(
+        self,
+        *,
+        raw_bytes: bytes,
+        filename: str,
+        cv_res: Dict[str, Any],
+        erc_dict: Dict[str, Any],
+        asc_text: str,
+        cir_text: str,
+        underlay_b64: str,
+        store_for_training: bool = True,
+    ) -> Dict[str, Any]:
+        """Persist uploaded image, training archive artifacts, and conversion outputs."""
+        job_id = secrets.token_hex(8)
+        created_at = _utc_now_iso()
+        sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        ext = _safe_ext(filename)
+        sch = cv_res["schematic"]
+        sch_dict = sch.model_dump() if hasattr(sch, "model_dump") else dict(sch)
+        meta = cv_res.get("meta") or {}
+
+        job_dir = self.training_dir / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Save raw uploaded schematic image for future training
+        orig_path = job_dir / f"original{ext}"
+        orig_path.write_bytes(raw_bytes)
+
+        # 2. Save normalized training input PNG (cropped ROI if cropped, else decoded PNG)
+        norm_bytes = _decode_data_url_bytes((cv_res.get("previews") or {}).get("original", ""))
+        if norm_bytes:
+            (job_dir / "training_input.png").write_bytes(norm_bytes)
+        else:
+            (job_dir / "training_input.png").write_bytes(raw_bytes)
+
+        # 3. Save auto-generated YOLOv11n-pose pseudo-labels for future training
+        yolo_txt, yolo_count = _build_yolo_pose_labels(cv_res)
+        (job_dir / "yolo_pose_labels.txt").write_text(yolo_txt, encoding="utf-8")
+
+        # 4. Save gated downloadable schematic artifacts on disk (NOT sent to browser until paid!)
+        (job_dir / "schematic.asc").write_text(asc_text, encoding="utf-8")
+        (job_dir / "schematic.cir").write_text(cir_text, encoding="utf-8")
+        (job_dir / "vector.svg").write_text(cv_res.get("vector_svg") or "", encoding="utf-8")
+        (job_dir / "schematic.json").write_text(json.dumps(sch_dict, indent=2), encoding="utf-8")
+
+        # 5. Save preview cache so archived jobs can be re-opened cleanly
+        preview_payload = {
+            "schematic": sch_dict,
+            "meta": meta,
+            "erc": erc_dict,
+            "ocr_tokens": cv_res.get("ocr_tokens") or [],
+            "previews": cv_res.get("previews") or {},
+            "vector_summary": cv_res.get("vector_summary") or {},
+            "gif_b64": underlay_b64,
+        }
+        (job_dir / "preview_cache.json").write_text(json.dumps(preview_payload), encoding="utf-8")
+
+        # 6. Save structured training metadata manifest
+        manifest = {
+            "job_id": job_id,
+            "created_at": created_at,
+            "filename": filename,
+            "sha256": sha256,
+            "store_for_training": bool(store_for_training),
+            "orig_width": int(meta.get("orig_width") or 0),
+            "orig_height": int(meta.get("orig_height") or 0),
+            "cropped": bool(meta.get("cropped")),
+            "components_count": len(sch_dict.get("components", [])),
+            "nets_count": int(erc_dict.get("node_count") or 0),
+            "junctions_count": int(meta.get("vision_junctions") or meta.get("junctions_detected") or 0),
+            "crossings_count": int(meta.get("vision_crossings") or 0),
+            "yolo_label_count": yolo_count,
+            "vision_model_active": bool(meta.get("vision_model_active")),
+            "vision_model_name": meta.get("vision_model_name"),
+            "files": {
+                "original": orig_path.name,
+                "training_input": "training_input.png",
+                "yolo_pose_labels": "yolo_pose_labels.txt",
+                "schematic_json": "schematic.json",
+                "ltspice_asc": "schematic.asc",
+                "spice_cir": "schematic.cir",
+                "vector_svg": "vector.svg",
+            },
+        }
+        (job_dir / "metadata.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO jobs (
+                    job_id, created_at, filename, title, sha256, file_size_bytes,
+                    orig_width, orig_height, cropped, store_for_training, training_dir,
+                    yolo_label_count, components_count, nets_count, junctions_count,
+                    crossings_count, erc_valid, vision_model_active, vision_model_name,
+                    price_cents, paid
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                (
+                    job_id,
+                    created_at,
+                    filename,
+                    sch_dict.get("title") or _safe_stem(filename),
+                    sha256,
+                    len(raw_bytes),
+                    int(meta.get("orig_width") or 0),
+                    int(meta.get("orig_height") or 0),
+                    1 if meta.get("cropped") else 0,
+                    1 if store_for_training else 0,
+                    str(job_dir),
+                    yolo_count,
+                    len(sch_dict.get("components", [])),
+                    int(erc_dict.get("node_count") or 0),
+                    int(meta.get("vision_junctions") or meta.get("junctions_detected") or 0),
+                    int(meta.get("vision_crossings") or 0),
+                    1 if erc_dict.get("valid") else 0,
+                    1 if meta.get("vision_model_active") else 0,
+                    meta.get("vision_model_name"),
+                    PRICE_CENTS,
+                ),
+            )
+
+        return self.build_job_response(job_id, preview_payload=preview_payload)
+
+    def get_job_row(self, job_id: str) -> Optional[sqlite3.Row]:
+        with self._connect() as conn:
+            return conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+
+    def build_job_response(
+        self,
+        job_id: str,
+        *,
+        preview_payload: Optional[Dict[str, Any]] = None,
+        include_download_token: bool = False,
+    ) -> Dict[str, Any]:
+        row = self.get_job_row(job_id)
+        if row is None:
+            raise KeyError(f"Job not found: {job_id}")
+
+        job_dir = Path(row["training_dir"])
+        if preview_payload is None:
+            cache_file = job_dir / "preview_cache.json"
+            if cache_file.exists():
+                preview_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+            else:
+                preview_payload = {}
+
+        paid = bool(row["paid"])
+        token = row["download_token"] if (paid and include_download_token) else None
+
+        download_formats = [
+            {
+                "format": "asc",
+                "label": "LTspice Schematic (.asc)",
+                "ext": ".asc",
+                "description": "Authentic LTspice IV/XVII/24 Version 4 grid schematic with vintage .model cards",
+            },
+            {
+                "format": "cir",
+                "label": "SPICE Netlist (.cir)",
+                "ext": ".cir",
+                "description": "Standard runnable SPICE netlist for LTspice, ngspice, and KiCad",
+            },
+            {
+                "format": "json",
+                "label": "Schematic JSON (.json)",
+                "ext": ".json",
+                "description": "Structured components, pin-to-net topology, bboxes, and metadata",
+            },
+            {
+                "format": "svg",
+                "label": "Vector Drawing (.svg)",
+                "ext": ".svg",
+                "description": "Clean scalable SVG vector primitives extracted from the diagram",
+            },
+            {
+                "format": "zip",
+                "label": "Complete Bundle (.zip)",
+                "ext": ".zip",
+                "description": "All 4 formats (.asc, .cir, .json, .svg) packaged in one archive",
+            },
+        ]
+        for item in download_formats:
+            item["unlocked"] = paid
+            if paid and token:
+                item["url"] = f"/api/jobs/{job_id}/download/{item['format']}?token={token}"
+
+        resp: Dict[str, Any] = {
+            "job_id": job_id,
+            "created_at": row["created_at"],
+            "filename": row["filename"],
+            "title": row["title"],
+            "paid": paid,
+            "paid_at": row["paid_at"],
+            "payment_provider": row["payment_provider"],
+            "payment_mode": self.payment_mode,
+            "price_cents": int(row["price_cents"]),
+            "price_display": PRICE_DISPLAY,
+            "download_token": token,
+            "download_options": download_formats,
+            "training_archive": {
+                "stored": bool(row["store_for_training"]),
+                "archive_id": job_id,
+                "sha256_short": row["sha256"][:12],
+                "yolo_label_count": int(row["yolo_label_count"]),
+                "storage_path": f"data/training_store/{job_id}",
+            },
+            "schematic": preview_payload.get("schematic"),
+            "meta": preview_payload.get("meta"),
+            "erc": preview_payload.get("erc"),
+            "ocr_tokens": preview_payload.get("ocr_tokens", []),
+            "previews": preview_payload.get("previews", {}),
+            "vector_summary": preview_payload.get("vector_summary", {}),
+            "gif_b64": preview_payload.get("gif_b64"),
+        }
+        return resp
+
+    def create_checkout(
+        self,
+        job_id: str,
+        *,
+        base_url: str,
+        buyer_email: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Start a $1.00 payment checkout (live Stripe Checkout if configured, else local test mode)."""
+        row = self.get_job_row(job_id)
+        if row is None:
+            raise KeyError(f"Job not found: {job_id}")
+
+        if row["paid"]:
+            return {
+                "already_paid": True,
+                "mode": row["payment_provider"] or self.payment_mode,
+                "job_id": job_id,
+                "download_token": row["download_token"],
+                "price_cents": int(row["price_cents"]),
+                "price_display": PRICE_DISPLAY,
+            }
+
+        order_id = f"ord_{secrets.token_hex(8)}"
+        created_at = _utc_now_iso()
+        base_clean = base_url.rstrip("/")
+
+        if self.stripe_secret_key:
+            # Official Stripe Checkout Session API ($1.00 one-time payment)
+            form_data = {
+                "mode": "payment",
+                "success_url": f"{base_clean}/?job_id={job_id}&session_id={{CHECKOUT_SESSION_ID}}",
+                "cancel_url": f"{base_clean}/?job_id={job_id}&payment=cancelled",
+                "line_items[0][price_data][currency]": PRICE_CURRENCY,
+                "line_items[0][price_data][unit_amount]": str(int(row["price_cents"])),
+                "line_items[0][price_data][product_data][name]": f"Schematic Download: {row['title']}",
+                "line_items[0][price_data][product_data][description]": (
+                    "Unlock LTspice (.asc), SPICE (.cir), JSON topology, Vector SVG, and ZIP bundle"
+                ),
+                "line_items[0][quantity]": "1",
+                "metadata[job_id]": job_id,
+                "metadata[order_id]": order_id,
+            }
+            if buyer_email:
+                form_data["customer_email"] = buyer_email
+
+            r = httpx.post(
+                "https://api.stripe.com/v1/checkout/sessions",
+                data=form_data,
+                auth=(self.stripe_secret_key, ""),
+                timeout=20.0,
+            )
+            if r.status_code >= 400:
+                raise RuntimeError(f"Stripe Checkout creation failed ({r.status_code}): {r.text[:240]}")
+            sess = r.json()
+            sess_id = sess["id"]
+            checkout_url = sess["url"]
+
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO payment_orders (
+                        order_id, job_id, created_at, provider, provider_session_id,
+                        amount_cents, currency, status, buyer_email
+                    ) VALUES (?, ?, ?, 'stripe', ?, ?, ?, 'pending', ?)
+                    """,
+                    (order_id, job_id, created_at, sess_id, int(row["price_cents"]), PRICE_CURRENCY, buyer_email),
+                )
+
+            return {
+                "already_paid": False,
+                "mode": "stripe",
+                "order_id": order_id,
+                "session_id": sess_id,
+                "checkout_url": checkout_url,
+                "price_cents": int(row["price_cents"]),
+                "price_display": PRICE_DISPLAY,
+            }
+
+        # Built-in Local Test Checkout mode (zero external secrets needed)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO payment_orders (
+                    order_id, job_id, created_at, provider, provider_session_id,
+                    amount_cents, currency, status, buyer_email
+                ) VALUES (?, ?, ?, 'demo', ?, ?, ?, 'pending', ?)
+                """,
+                (order_id, job_id, created_at, order_id, int(row["price_cents"]), PRICE_CURRENCY, buyer_email),
+            )
+
+        return {
+            "already_paid": False,
+            "mode": "demo",
+            "order_id": order_id,
+            "checkout_url": None,
+            "price_cents": int(row["price_cents"]),
+            "price_display": PRICE_DISPLAY,
+        }
+
+    def _mark_job_paid(
+        self,
+        job_id: str,
+        *,
+        provider: str,
+        payment_ref: str,
+        buyer_email: Optional[str] = None,
+        order_id: Optional[str] = None,
+    ) -> str:
+        row = self.get_job_row(job_id)
+        if row is None:
+            raise KeyError(f"Job not found: {job_id}")
+        if row["paid"] and row["download_token"]:
+            return str(row["download_token"])
+
+        token = secrets.token_urlsafe(32)
+        paid_at = _utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE jobs
+                SET paid = 1, paid_at = ?, payment_provider = ?, payment_ref = ?,
+                    buyer_email = COALESCE(?, buyer_email), download_token = ?
+                WHERE job_id = ?
+                """,
+                (paid_at, provider, payment_ref, buyer_email, token, job_id),
+            )
+            if order_id:
+                conn.execute(
+                    """
+                    UPDATE payment_orders
+                    SET status = 'paid', buyer_email = COALESCE(?, buyer_email), completed_at = ?
+                    WHERE order_id = ?
+                    """,
+                    (buyer_email, paid_at, order_id),
+                )
+        return token
+
+    def confirm_demo_checkout(
+        self,
+        job_id: str,
+        *,
+        order_id: Optional[str] = None,
+        buyer_email: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Confirm a $1.00 test-mode order when STRIPE_SECRET_KEY is not configured."""
+        if self.stripe_secret_key:
+            raise PermissionError("Demo payment confirmation is disabled when live STRIPE_SECRET_KEY is configured.")
+
+        row = self.get_job_row(job_id)
+        if row is None:
+            raise KeyError(f"Job not found: {job_id}")
+
+        with self._connect() as conn:
+            if order_id:
+                ord_row = conn.execute(
+                    "SELECT * FROM payment_orders WHERE order_id = ? AND job_id = ?",
+                    (order_id, job_id),
+                ).fetchone()
+            else:
+                ord_row = conn.execute(
+                    "SELECT * FROM payment_orders WHERE job_id = ? ORDER BY created_at DESC LIMIT 1",
+                    (job_id,),
+                ).fetchone()
+
+        if ord_row is None:
+            # Create an implicit order so single-step confirmation is seamless
+            created = self.create_checkout(job_id, base_url="", buyer_email=buyer_email)
+            order_id = created.get("order_id")
+        else:
+            order_id = str(ord_row["order_id"])
+
+        self._mark_job_paid(
+            job_id,
+            provider="demo",
+            payment_ref=f"demo_100c_{order_id}",
+            buyer_email=buyer_email,
+            order_id=order_id,
+        )
+        return self.build_job_response(job_id, include_download_token=True)
+
+    def verify_stripe_session(self, job_id: str, session_id: str) -> Dict[str, Any]:
+        """Verify a returning Stripe Checkout session server-side and unlock downloads if paid."""
+        if not self.stripe_secret_key:
+            raise PermissionError("STRIPE_SECRET_KEY is not configured.")
+
+        r = httpx.get(
+            f"https://api.stripe.com/v1/checkout/sessions/{session_id}",
+            auth=(self.stripe_secret_key, ""),
+            timeout=20.0,
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(f"Could not verify Stripe session ({r.status_code})")
+        sess = r.json()
+        meta_job = (sess.get("metadata") or {}).get("job_id")
+        if meta_job and meta_job != job_id:
+            raise PermissionError("Stripe session does not match this schematic job.")
+
+        if sess.get("payment_status") == "paid":
+            email = (sess.get("customer_details") or {}).get("email") or sess.get("customer_email")
+            order_id = (sess.get("metadata") or {}).get("order_id")
+            self._mark_job_paid(
+                job_id,
+                provider="stripe",
+                payment_ref=str(sess.get("payment_intent") or session_id),
+                buyer_email=email,
+                order_id=order_id,
+            )
+            return self.build_job_response(job_id, include_download_token=True)
+
+        return self.build_job_response(job_id, include_download_token=False)
+
+    def handle_stripe_webhook(self, payload: bytes, sig_header: Optional[str]) -> Dict[str, Any]:
+        """Verify Stripe-Signature HMAC-SHA256 header and process checkout.session.completed."""
+        secret = self.stripe_webhook_secret
+        if secret:
+            if not sig_header:
+                raise PermissionError("Missing Stripe-Signature header")
+            parts: Dict[str, List[str]] = {}
+            for item in sig_header.split(","):
+                if "=" in item:
+                    k, v = item.strip().split("=", 1)
+                    parts.setdefault(k, []).append(v)
+            timestamps = parts.get("t", [])
+            sigs = parts.get("v1", [])
+            if not timestamps or not sigs:
+                raise PermissionError("Malformed Stripe-Signature header")
+            ts = timestamps[0]
+            if abs(time.time() - float(ts)) > 300:
+                raise PermissionError("Stripe webhook timestamp outside tolerance")
+            signed_payload = f"{ts}.".encode("utf-8") + payload
+            expected = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+            if not any(hmac.compare_digest(expected, s) for s in sigs):
+                raise PermissionError("Invalid Stripe webhook signature")
+
+        event = json.loads(payload.decode("utf-8"))
+        etype = event.get("type", "")
+        if etype == "checkout.session.completed":
+            obj = (event.get("data") or {}).get("object") or {}
+            job_id = (obj.get("metadata") or {}).get("job_id")
+            order_id = (obj.get("metadata") or {}).get("order_id")
+            if job_id and obj.get("payment_status") == "paid":
+                email = (obj.get("customer_details") or {}).get("email") or obj.get("customer_email")
+                self._mark_job_paid(
+                    job_id,
+                    provider="stripe",
+                    payment_ref=str(obj.get("payment_intent") or obj.get("id") or "webhook"),
+                    buyer_email=email,
+                    order_id=order_id,
+                )
+                return {"received": True, "unlocked_job_id": job_id}
+        return {"received": True, "event_type": etype}
+
+    def get_paid_download(
+        self,
+        job_id: str,
+        fmt: str,
+        token: Optional[str],
+    ) -> Tuple[bytes, str, str]:
+        """
+        Strictly enforce $1.00 payment before returning downloadable schematic files.
+        Returns (content_bytes, media_type, download_filename).
+        Raises KeyError (404), PermissionError (402), or ValueError (400).
+        """
+        row = self.get_job_row(job_id)
+        if row is None:
+            raise KeyError(f"Job not found: {job_id}")
+
+        stored_token = row["download_token"] or ""
+        if (not row["paid"]) or (not token) or (not stored_token) or (not hmac.compare_digest(str(token), str(stored_token))):
+            raise PermissionError("Payment of $1.00 is required before downloading this schematic.")
+
+        job_dir = Path(row["training_dir"])
+        stem = _safe_stem(row["title"] or row["filename"])
+        fmt_low = fmt.lower().strip()
+
+        if fmt_low == "asc":
+            return (job_dir / "schematic.asc").read_bytes(), "text/plain; charset=utf-8", f"{stem}.asc"
+        if fmt_low == "cir":
+            return (job_dir / "schematic.cir").read_bytes(), "text/plain; charset=utf-8", f"{stem}.cir"
+        if fmt_low == "json":
+            return (job_dir / "schematic.json").read_bytes(), "application/json; charset=utf-8", f"{stem}_schematic.json"
+        if fmt_low == "svg":
+            return (job_dir / "vector.svg").read_bytes(), "image/svg+xml; charset=utf-8", f"{stem}.svg"
+        if fmt_low == "zip":
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr(f"{stem}.asc", (job_dir / "schematic.asc").read_bytes())
+                zf.writestr(f"{stem}.cir", (job_dir / "schematic.cir").read_bytes())
+                zf.writestr(f"{stem}_schematic.json", (job_dir / "schematic.json").read_bytes())
+                zf.writestr(f"{stem}.svg", (job_dir / "vector.svg").read_bytes())
+                zf.writestr(
+                    "README.txt",
+                    (
+                        f"RetroSchem Converted Schematic Bundle\n"
+                        f"Title: {row['title']}\n"
+                        f"Job ID: {job_id}\n"
+                        f"Files included:\n"
+                        f"  - {stem}.asc (LTspice IV/XVII/24 Version 4 schematic)\n"
+                        f"  - {stem}.cir (SPICE netlist)\n"
+                        f"  - {stem}_schematic.json (Structured components & pin-net graph)\n"
+                        f"  - {stem}.svg (Clean vector primitives)\n"
+                    ),
+                )
+            return buf.getvalue(), "application/zip", f"{stem}_bundle.zip"
+
+        raise ValueError(f"Unsupported download format: {fmt}")
+
+    def list_training_archive(self, limit: int = 30) -> Dict[str, Any]:
+        with self._connect() as conn:
+            totals = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_uploads,
+                    SUM(CASE WHEN store_for_training = 1 THEN 1 ELSE 0 END) AS training_samples,
+                    SUM(CASE WHEN paid = 1 THEN 1 ELSE 0 END) AS paid_downloads,
+                    COALESCE(SUM(yolo_label_count), 0) AS total_labeled_symbols
+                FROM jobs
+                """
+            ).fetchone()
+            rows = conn.execute(
+                """
+                SELECT job_id, created_at, filename, title, orig_width, orig_height,
+                       store_for_training, yolo_label_count, components_count, nets_count,
+                       junctions_count, crossings_count, erc_valid, paid, payment_provider
+                FROM jobs
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (max(1, min(100, int(limit))),),
+            ).fetchall()
+
+        return {
+            "payment_mode": self.payment_mode,
+            "price_cents": PRICE_CENTS,
+            "price_display": PRICE_DISPLAY,
+            "total_uploads": int(totals["total_uploads"] or 0),
+            "training_samples": int(totals["training_samples"] or 0),
+            "paid_downloads": int(totals["paid_downloads"] or 0),
+            "total_labeled_symbols": int(totals["total_labeled_symbols"] or 0),
+            "items": [
+                {
+                    "job_id": r["job_id"],
+                    "created_at": r["created_at"],
+                    "filename": r["filename"],
+                    "title": r["title"],
+                    "dimensions": f"{r['orig_width']}x{r['orig_height']}",
+                    "stored_for_training": bool(r["store_for_training"]),
+                    "yolo_label_count": int(r["yolo_label_count"]),
+                    "components_count": int(r["components_count"]),
+                    "nets_count": int(r["nets_count"]),
+                    "junctions_count": int(r["junctions_count"]),
+                    "crossings_count": int(r["crossings_count"]),
+                    "erc_valid": bool(r["erc_valid"]),
+                    "paid": bool(r["paid"]),
+                    "payment_provider": r["payment_provider"],
+                }
+                for r in rows
+            ],
+        }
