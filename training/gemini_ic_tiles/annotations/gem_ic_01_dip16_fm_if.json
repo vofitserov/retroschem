@@ -1,0 +1,635 @@
+{
+  "summary": "Schematic centered on 16-pin DIP IC1 (LA1235) surrounded by biasing resistors, bypass and coupling capacitors (both non-polarized and polarized), an output IF transformer on the right, ground symbols, solid-dot junctions, and dotless wire crossings.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.222,
+      "y0": 0.369,
+      "x1": 0.778,
+      "y1": 0.646,
+      "refdes": "IC1",
+      "part_number": "LA1235",
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.036,
+      "y0": 0.142,
+      "x1": 0.055,
+      "y1": 0.212,
+      "refdes": "R1",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.14,
+      "y0": 0.142,
+      "x1": 0.158,
+      "y1": 0.212,
+      "refdes": "R2",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.259,
+      "y0": 0.142,
+      "x1": 0.278,
+      "y1": 0.212,
+      "refdes": "R3",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.036,
+      "y0": 0.32,
+      "x1": 0.055,
+      "y1": 0.388,
+      "refdes": "R4",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.089,
+      "y0": 0.308,
+      "x1": 0.107,
+      "y1": 0.376,
+      "refdes": "R5",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.195,
+      "y0": 0.784,
+      "x1": 0.214,
+      "y1": 0.858,
+      "refdes": "R3",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.259,
+      "y0": 0.768,
+      "x1": 0.278,
+      "y1": 0.84,
+      "refdes": "R3",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.591,
+      "y0": 0.13,
+      "x1": 0.61,
+      "y1": 0.198,
+      "refdes": "R4",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.657,
+      "y0": 0.14,
+      "x1": 0.676,
+      "y1": 0.215,
+      "refdes": "R6",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.765,
+      "y0": 0.713,
+      "x1": 0.803,
+      "y1": 0.746,
+      "refdes": "R6",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.104,
+      "y0": 0.065,
+      "x1": 0.12,
+      "y1": 0.118,
+      "refdes": "C1",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.186,
+      "y0": 0.172,
+      "x1": 0.218,
+      "y1": 0.2,
+      "refdes": "C1",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.029,
+      "y0": 0.529,
+      "x1": 0.06,
+      "y1": 0.558,
+      "refdes": "C1",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.133,
+      "y0": 0.799,
+      "x1": 0.165,
+      "y1": 0.826,
+      "refdes": "C1",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.626,
+      "y0": 0.065,
+      "x1": 0.641,
+      "y1": 0.118,
+      "refdes": "C5",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.557,
+      "y0": 0.207,
+      "x1": 0.573,
+      "y1": 0.26,
+      "refdes": "C8",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.838,
+      "y0": 0.16,
+      "x1": 0.869,
+      "y1": 0.188,
+      "refdes": "C8",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "cap",
+      "x0": 0.815,
+      "y0": 0.806,
+      "x1": 0.847,
+      "y1": 0.836,
+      "refdes": "C8",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "polcap",
+      "x0": 0.082,
+      "y0": 0.498,
+      "x1": 0.114,
+      "y1": 0.535,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "polcap",
+      "x0": 0.783,
+      "y0": 0.159,
+      "x1": 0.816,
+      "y1": 0.194,
+      "refdes": "C7",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "polcap",
+      "x0": 0.849,
+      "y0": 0.491,
+      "x1": 0.88,
+      "y1": 0.521,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "polcap",
+      "x0": 0.518,
+      "y0": 0.791,
+      "x1": 0.55,
+      "y1": 0.82,
+      "refdes": "C6",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "polcap",
+      "x0": 0.584,
+      "y0": 0.791,
+      "x1": 0.616,
+      "y1": 0.826,
+      "refdes": "C5",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "polcap",
+      "x0": 0.717,
+      "y0": 0.793,
+      "x1": 0.749,
+      "y1": 0.829,
+      "refdes": "C8",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "transformer",
+      "x0": 0.903,
+      "y0": 0.44,
+      "x1": 0.974,
+      "y1": 0.571,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "gnd",
+      "x0": 0.028,
+      "y0": 0.645,
+      "x1": 0.06,
+      "y1": 0.68,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "gnd",
+      "x0": 0.133,
+      "y0": 0.935,
+      "x1": 0.165,
+      "y1": 0.97,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "gnd",
+      "x0": 0.186,
+      "y0": 0.292,
+      "x1": 0.217,
+      "y1": 0.326,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "gnd",
+      "x0": 0.783,
+      "y0": 0.29,
+      "x1": 0.814,
+      "y1": 0.324,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "gnd",
+      "x0": 0.943,
+      "y0": 0.664,
+      "x1": 0.974,
+      "y1": 0.699,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.035,
+      "y0": 0.08,
+      "x1": 0.055,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.139,
+      "y0": 0.08,
+      "x1": 0.159,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.192,
+      "y0": 0.08,
+      "x1": 0.212,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.258,
+      "y0": 0.08,
+      "x1": 0.278,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.59,
+      "y0": 0.08,
+      "x1": 0.61,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.657,
+      "y0": 0.08,
+      "x1": 0.677,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.789,
+      "y0": 0.08,
+      "x1": 0.809,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.843,
+      "y0": 0.08,
+      "x1": 0.863,
+      "y1": 0.102,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.035,
+      "y0": 0.246,
+      "x1": 0.055,
+      "y1": 0.268,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.192,
+      "y0": 0.246,
+      "x1": 0.212,
+      "y1": 0.268,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.258,
+      "y0": 0.246,
+      "x1": 0.278,
+      "y1": 0.268,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.524,
+      "y0": 0.222,
+      "x1": 0.544,
+      "y1": 0.244,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.59,
+      "y0": 0.222,
+      "x1": 0.61,
+      "y1": 0.244,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.789,
+      "y0": 0.243,
+      "x1": 0.809,
+      "y1": 0.265,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.821,
+      "y0": 0.243,
+      "x1": 0.841,
+      "y1": 0.265,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.843,
+      "y0": 0.243,
+      "x1": 0.863,
+      "y1": 0.265,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.035,
+      "y0": 0.42,
+      "x1": 0.055,
+      "y1": 0.442,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.949,
+      "y0": 0.621,
+      "x1": 0.969,
+      "y1": 0.643,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.139,
+      "y0": 0.717,
+      "x1": 0.159,
+      "y1": 0.739,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.194,
+      "y0": 0.717,
+      "x1": 0.214,
+      "y1": 0.739,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.258,
+      "y0": 0.717,
+      "x1": 0.278,
+      "y1": 0.739,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.723,
+      "y0": 0.717,
+      "x1": 0.743,
+      "y1": 0.739,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.821,
+      "y0": 0.717,
+      "x1": 0.841,
+      "y1": 0.739,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.139,
+      "y0": 0.891,
+      "x1": 0.159,
+      "y1": 0.913,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.194,
+      "y0": 0.891,
+      "x1": 0.214,
+      "y1": 0.913,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.258,
+      "y0": 0.891,
+      "x1": 0.278,
+      "y1": 0.913,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.59,
+      "y0": 0.891,
+      "x1": 0.61,
+      "y1": 0.913,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.723,
+      "y0": 0.891,
+      "x1": 0.743,
+      "y1": 0.913,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "junction",
+      "x0": 0.821,
+      "y0": 0.891,
+      "x1": 0.841,
+      "y1": 0.913,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "crossing",
+      "x0": 0.652,
+      "y0": 0.887,
+      "x1": 0.682,
+      "y1": 0.917,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "crossing",
+      "x0": 0.585,
+      "y0": 0.943,
+      "x1": 0.615,
+      "y1": 0.973,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "crossing",
+      "x0": 0.652,
+      "y0": 0.943,
+      "x1": 0.682,
+      "y1": 0.973,
+      "refdes": null,
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

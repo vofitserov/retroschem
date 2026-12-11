@@ -176,15 +176,23 @@ def _filter_and_dedup_vision_detections(
         thr = vision_conf_thresh
         if det.comp_type in ("gnd", "antenna"):
             thr = max(vision_conf_thresh + 0.08, 0.36)
+        elif det.comp_type == "ic":
+            # Real DIP/SIP ICs score >= 0.75; rejecting weak <0.45 boxes prevents border wire-loop FPs
+            thr = max(vision_conf_thresh + 0.17, 0.45)
         if det.confidence < thr:
             continue
         if _is_border_terminal_distractor(det, vg):
             continue
         filtered.append(det)
 
-    # Sort descending by confidence; prioritize unified transformers over standalone inductors
+    # Unify any co-linear wide DIP IC box fragments (e.g. left/right halves of a 16-pin DIP)
+    from backend.vision_model.tiler import merge_collinear_ic_detections
+
+    filtered = merge_collinear_ic_detections(filtered, 0, 0)
+
+    # Sort descending by confidence; prioritize unified transformers & wide ICs over fragments
     filtered.sort(
-        key=lambda d: (1 if d.comp_type == "transformer" and d.confidence >= 0.35 else 0, d.confidence),
+        key=lambda d: (1 if d.comp_type in ("transformer", "ic") and d.confidence >= 0.35 else 0, d.confidence),
         reverse=True,
     )
 
@@ -382,9 +390,18 @@ def _enrich_vision_with_vector(
 
     # Let high-confidence structural vector detections refine weak/borderline vision classes
     vis_conf = float(vis_el.annotations.get("vision_conf", vis_el.confidence))
-    if vis_conf < 0.55 and vec_el.confidence >= 0.85:
+    if vis_conf < 0.58 and vec_el.confidence >= 0.85:
         if vec_el.comp_type == "transformer" and int(vev.get("winding_count", 0)) >= 2:
             vis_el.comp_type = "transformer"
+        elif (
+            vis_el.comp_type == "transformer"
+            and vec_el.comp_type == "ind"
+            and int(vev.get("winding_count", 1)) == 1
+            and vec_el.confidence >= 0.90
+        ):
+            # Single-winding iron/ferrite-core coil confirmed by magnetic_detector (not a 2-winding transformer!)
+            vis_el.annotations.setdefault("type_refined_from", "transformer")
+            vis_el.comp_type = "ind"
         elif vec_el.comp_type == "ic" and int(vev.get("pin_count", 0)) >= 6:
             vis_el.comp_type = "ic"
         elif vec_el.comp_type == "antenna" and vev.get("antenna_type") in (
@@ -473,6 +490,10 @@ def _is_ocr_text_ghost_vision_fp(
             for a in vg.arcs
             if (ex - 6) <= a.cx <= (ex + ew + 6) and (ey - 6) <= a.cy <= (ey + eh + 6)
         )
+        # Reject skinny low-confidence vision-only `ind` FPs (e.g. terminal dot + vertical wire)
+        # that have 0-1 tiny arcs and zero magnetic/vector coil support.
+        if el.confidence < 0.56 and min(ew, eh) <= 18 and arc_hits <= 1:
+            return True
 
     for tok in ocr_tokens:
         if tok.score < 0.44:

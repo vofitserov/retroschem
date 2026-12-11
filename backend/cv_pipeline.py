@@ -52,6 +52,10 @@ from .vector_decomp.graph_tracer import (
     GraphTraceResult,
     trace_and_project_schematic_topology,
 )
+from .vector_decomp.ic_pin_extractor import (
+    bind_traced_nets_to_ic_pins,
+    enrich_ic_elements_with_pins,
+)
 from .vector_decomp.magnetic_detector import detect_magnetic_and_antenna_elements
 from .vector_decomp.ocr_annotator import annotate_elements_with_ocr, extract_ocr_tokens
 from .vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
@@ -640,12 +644,25 @@ def _build_diagnostic_previews(
         cv2.rectangle(det_vis, (bx, by), (bx + bw_b, by + bh_b), col, 2)
 
         # Render pin keypoint dots (magenta/cyan rings for exact pin keypoints)
-        for p in el.ports:
-            if "x" in p and "y" in p:
-                px_i, py_i = int(round(float(p["x"]))), int(round(float(p["y"])))
-                pin_col = (0, 215, 255) if p.get("source") == "vision" else (255, 200, 40)
-                cv2.circle(det_vis, (px_i, py_i), 3, pin_col, -1)
-                cv2.circle(det_vis, (px_i, py_i), 4, (20, 20, 20), 1)
+        ic_pins = (el.annotations or {}).get("ic_pins") or []
+        if ic_pins:
+            for ip in ic_pins:
+                px_i, py_i = int(round(float(ip["x"]))), int(round(float(ip["y"])))
+                pcol = (20, 220, 255) if ip.get("connected", True) else (150, 150, 150)
+                cv2.circle(det_vis, (px_i, py_i), 4, pcol, -1)
+                cv2.circle(det_vis, (px_i, py_i), 5, (20, 20, 20), 1)
+                pnum = str(ip.get("pin", ""))
+                sd = ip.get("side", "T")
+                tx = px_i - 6 if sd in ("T", "B") else (px_i - 18 if sd == "L" else px_i + 7)
+                ty = py_i + 15 if sd == "T" else (py_i - 7 if sd == "B" else py_i + 4)
+                cv2.putText(det_vis, pnum, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (200, 30, 180), 1, cv2.LINE_AA)
+        else:
+            for p in el.ports:
+                if "x" in p and "y" in p:
+                    px_i, py_i = int(round(float(p["x"]))), int(round(float(p["y"])))
+                    pin_col = (0, 215, 255) if p.get("source") == "vision" else (255, 200, 40)
+                    cv2.circle(det_vis, (px_i, py_i), 3, pin_col, -1)
+                    cv2.circle(det_vis, (px_i, py_i), 4, (20, 20, 20), 1)
 
         lbl_parts = [el.refdes or el.comp_type.upper()]
         if el.part_number:
@@ -775,6 +792,10 @@ def extract_schematic_from_gif(
         ocr_tokens=ocr_tokens,
         use_vision_model=bool(opts.use_vision_model),
     )
+
+    # Stage 4c: Snap rectangular DIP IC boxes & extract exact numbered IC / multi-pin op-amp pins
+    # BEFORE wire graph tracing so every numbered pin (`1..16`, `1..14`, `1..7`) traces to its real net!
+    enrich_ic_elements_with_pins(gray, binary, annotated_elements, ocr_tokens=ocr_tokens)
 
     # Stage 5: Compute pixel -> LTspice grid scale so symbols match standard LTspice proportions
     spans = [
@@ -913,6 +934,7 @@ def extract_schematic_from_gif(
         yolo_junctions=yolo_junctions,
         yolo_crossings=yolo_crossings,
     )
+    bind_traced_nets_to_ic_pins(comp_elements, components, trace_result)
 
     # Emit remaining unclaimed domain OCR tokens as helpful non-SPICE schematic notes
     unmatched_notes: List[TextNoteModel] = []

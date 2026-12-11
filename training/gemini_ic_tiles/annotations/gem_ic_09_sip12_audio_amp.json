@@ -1,0 +1,25 @@
+{
+  "summary": "Audio amplifier schematic centered on IC2 (LA4440) with surrounding resistors, polarized and non-polarized capacitors, power supply rail (+12V), ground symbols, and wire junctions.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.193,
+      "y0": 0.215,
+      "x1": 0.815,
+      "y1": 0.473,
+      "refdes": "IC2",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "ic",
+      "x0": 0.193,
+      "y0": 0.215,
+      "x1": 0.815,
+      "y1": 0.473,
+      "refdes": "IC2",
+      "part_number": "LA4440",
+      "pins": []
+    }
+  ]
+}

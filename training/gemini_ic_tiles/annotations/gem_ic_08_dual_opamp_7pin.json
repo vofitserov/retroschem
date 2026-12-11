@@ -1,0 +1,15 @@
+{
+  "summary": "Dual TA7136P op-amp (Q10, Q11) RIAA-style audio amplifier schematic with surrounding resistors, capacitors, polarized capacitors, and 12 solid-dot wire junctions.",
+  "objects": [
+    {
+      "cls": "opamp",
+      "x0": 0.45,
+      "y0": 0.105,
+      "x1": 0.636,
+      "y1": 0.442,
+      "refdes": "Q10, TA7136P",
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

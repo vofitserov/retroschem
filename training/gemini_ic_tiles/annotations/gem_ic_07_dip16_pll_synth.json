@@ -1,0 +1,15 @@
+{
+  "summary": "Schematic tile centered on 16-pin DIP IC4 (TC9122P) with surrounding resistors (R40, R41, R42, R46, R48, R55, and an unlabeled resistor), capacitors (C12, C50, C54, C55), inductor L3, NPN transistor Q2, ground symbols, solid-dot junctions, and dotless wire crossings.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.214,
+      "y0": 0.299,
+      "x1": 0.773,
+      "y1": 0.711,
+      "refdes": "IC4\nTC9122P",
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

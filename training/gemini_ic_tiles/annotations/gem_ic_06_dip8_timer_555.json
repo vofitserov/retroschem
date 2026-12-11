@@ -1,0 +1,15 @@
+{
+  "summary": "NE555 astable multivibrator circuit schematic containing one 8-pin NE555 IC (IC1), three resistors (R1-R3), two non-polarized capacitors (C1-C2), one polarized capacitor (C3), one diode (D1), a VCC (+9V) supply terminal, five ground symbols, ten solid-dot junctions, and two dotless wire crossings.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.384,
+      "y0": 0.289,
+      "x1": 0.602,
+      "y1": 0.686,
+      "refdes": "IC1/U1/NE555_IC1",
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

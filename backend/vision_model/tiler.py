@@ -913,6 +913,120 @@ def _is_unclipped_in_tile(
     return True
 
 
+def merge_collinear_ic_detections(
+    detections: Sequence[VisionDetection],
+    img_w: int,
+    img_h: int,
+    max_gap_px: float = 22.0,
+) -> List[VisionDetection]:
+    """
+    Unify co-linear horizontal or vertical `ic` box fragments (e.g. a wide 750px DIP-16 IC
+    that straddled a tile seam or was split across left/right halves) into ONE single `ic`
+    detection without ever merging distinct adjacent ICs separated by wires/components.
+    """
+    ics = [d for d in detections if d.comp_type == "ic"]
+    others = [d for d in detections if d.comp_type != "ic"]
+    if len(ics) <= 1:
+        return list(detections)
+
+    # Precompute centers of non-IC components so two distinct ICs with a component between them never merge
+    other_centers = [(o.cx, o.cy) for o in others if o.comp_type != "gnd"]
+
+    def _has_component_in_gap(gx0: float, gy0: float, gx1: float, gy1: float) -> bool:
+        if gx1 <= gx0 or gy1 <= gy0:
+            return False
+        for ocx, ocy in other_centers:
+            if gx0 <= ocx <= gx1 and gy0 <= ocy <= gy1:
+                return True
+        return False
+
+    def _can_merge(a: VisionDetection, b: VisionDetection) -> bool:
+        ax0, ay0, aw, ah = a.bbox
+        bx0, by0, bw, bh = b.bbox
+        ax1, ay1 = ax0 + aw, ay0 + ah
+        bx1, by1 = bx0 + bw, by0 + bh
+
+        # Case 1: Horizontal co-linear DIP fragments (same top & bottom edges)
+        y_ov = max(0, min(ay1, by1) - max(ay0, by0))
+        min_h = max(1.0, float(min(ah, bh)))
+        if (
+            y_ov / min_h >= 0.58
+            and abs(ay0 - by0) <= max(38.0, 0.35 * min_h)
+            and abs(ay1 - by1) <= max(38.0, 0.35 * min_h)
+        ):
+            h_gap = max(ax0, bx0) - min(ax1, bx1)
+            if h_gap <= max_gap_px:
+                if h_gap > 4.0 and _has_component_in_gap(
+                    float(min(ax1, bx1)),
+                    float(min(ay0, by0)),
+                    float(max(ax0, bx0)),
+                    float(max(ay1, by1)),
+                ):
+                    return False
+                return True
+
+        # Case 2: Vertical co-linear DIP fragments (same left & right edges)
+        x_ov = max(0, min(ax1, bx1) - max(ax0, bx0))
+        min_w = max(1.0, float(min(aw, bw)))
+        if (
+            x_ov / min_w >= 0.58
+            and abs(ax0 - bx0) <= max(38.0, 0.35 * min_w)
+            and abs(ax1 - bx1) <= max(38.0, 0.35 * min_w)
+        ):
+            v_gap = max(ay0, by0) - min(ay1, by1)
+            if v_gap <= max_gap_px:
+                if v_gap > 4.0 and _has_component_in_gap(
+                    float(min(ax0, bx0)),
+                    float(min(ay1, by1)),
+                    float(max(ax1, bx1)),
+                    float(max(ay0, by0)),
+                ):
+                    return False
+                return True
+
+        return False
+
+    merged = list(ics)
+    changed = True
+    while changed:
+        changed = False
+        n = len(merged)
+        for i in range(n):
+            for j in range(i + 1, n):
+                a, b = merged[i], merged[j]
+                if _can_merge(a, b):
+                    ax0, ay0, aw, ah = a.bbox
+                    bx0, by0, bw, bh = b.bbox
+                    ux0 = max(0, min(ax0, bx0))
+                    uy0 = max(0, min(ay0, by0))
+                    ux1 = min(img_w, max(ax0 + aw, bx0 + bw)) if img_w > 0 else max(ax0 + aw, bx0 + bw)
+                    uy1 = min(img_h, max(ay0 + ah, by0 + bh)) if img_h > 0 else max(ay0 + ah, by0 + bh)
+                    uw, uh = max(1, ux1 - ux0), max(1, uy1 - uy0)
+                    kpts = [
+                        VisionKeypoint(name="p0", x=float(ux0 + 0.1 * uw), y=float(uy0), conf=max(a.confidence, b.confidence)),
+                        VisionKeypoint(name="p1", x=float(ux1 - 0.1 * uw), y=float(uy0), conf=max(a.confidence, b.confidence)),
+                        VisionKeypoint(name="p2", x=float(ux1 - 0.1 * uw), y=float(uy1), conf=max(a.confidence, b.confidence)),
+                        VisionKeypoint(name="p3", x=float(ux0 + 0.1 * uw), y=float(uy1), conf=max(a.confidence, b.confidence)),
+                    ]
+                    merged[i] = VisionDetection(
+                        class_id=a.class_id,
+                        comp_type="ic",
+                        bbox=(ux0, uy0, uw, uh),
+                        cx=0.5 * (ux0 + ux1),
+                        cy=0.5 * (uy0 + uy1),
+                        confidence=float(max(a.confidence, b.confidence)),
+                        rotation="R0" if uw >= uh else "R90",
+                        keypoints=kpts,
+                    )
+                    merged.pop(j)
+                    changed = True
+                    break
+            if changed:
+                break
+
+    return others + merged
+
+
 def _stitch_component_candidates(
     candidates: List[_TileDetectionCandidate],
     img_w: int,
@@ -1083,6 +1197,9 @@ def _stitch_component_candidates(
                 fallback_candidates=None,
             )
             final_dets.extend(rescued)
+
+    # Pass 4: Unify any co-linear wide DIP IC fragments split across tile seams
+    final_dets = merge_collinear_ic_detections(final_dets, img_w, img_h)
 
     return final_dets
 
@@ -1532,4 +1649,5 @@ __all__ = [
     "detect_large_schematic_tiled",
     "detect_non_circuit_blocks",
     "estimate_symbol_scale_and_plan_tiles",
+    "merge_collinear_ic_detections",
 ]

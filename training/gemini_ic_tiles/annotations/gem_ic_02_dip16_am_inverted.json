@@ -1,0 +1,25 @@
+{
+  "summary": "Schematic diagram centered on 16-pin DIP IC Q2 (HA1138) surrounded by bias resistors, coupling and bypass capacitors, 1S2473 diodes, IF transformer T101, polarized electrolytic capacitors, solid-dot junctions, and wire crossings.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.066,
+      "y0": 0.345,
+      "x1": 0.656,
+      "y1": 0.63,
+      "refdes": "Q2",
+      "part_number": null,
+      "pins": []
+    },
+    {
+      "cls": "res",
+      "x0": 0.175,
+      "y0": 0.11,
+      "x1": 0.194,
+      "y1": 0.18,
+      "refdes": "R101",
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

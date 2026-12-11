@@ -735,8 +735,47 @@ def _build_component_body_masks(
             y1 = min(h, by + max(1, bh - 4))
             m[y0:y1, x0:x1] = 255
 
-        else:  # transformer, ic
-            # Cover outer box edges completely so DIP IC outlines & transformer shafts never short pins
+        elif ctype == "ic":
+            # Dynamically expand past thick 4-8px vintage DIP IC frame walls (where ink
+            # coverage stays >= 0.30) so the IC's own outer border NEVER shorts adjacent pins!
+            x0 = max(0, bx - pad_stroke)
+            y0 = max(0, by - pad_stroke)
+            x1 = min(w, bx + bw + pad_stroke)
+            y1 = min(h, by + bh + pad_stroke)
+            max_wall_ext = max(6, int(math.ceil(stroke_w * 3.0)) + 2)
+            hx0, hx1 = max(0, bx + max(2, int(bw * 0.08))), min(w, bx + bw - max(2, int(bw * 0.08)))
+            vy0, vy1 = max(0, by + max(2, int(bh * 0.08))), min(h, by + bh - max(2, int(bh * 0.08)))
+            if hx1 > hx0 + 6:
+                for _ in range(max_wall_ext):
+                    if y0 > 0 and float(np.mean(solid_bin[y0 - 1, hx0:hx1] > 0)) >= 0.30:
+                        y0 -= 1
+                    else:
+                        break
+                for _ in range(max_wall_ext):
+                    if y1 < h and float(np.mean(solid_bin[y1, hx0:hx1] > 0)) >= 0.30:
+                        y1 += 1
+                    else:
+                        break
+            if vy1 > vy0 + 6:
+                for _ in range(max_wall_ext):
+                    if x0 > 0 and float(np.mean(solid_bin[vy0:vy1, x0 - 1] > 0)) >= 0.30:
+                        x0 -= 1
+                    else:
+                        break
+                for _ in range(max_wall_ext):
+                    if x1 < w and float(np.mean(solid_bin[vy0:vy1, x1] > 0)) >= 0.30:
+                        x1 += 1
+                    else:
+                        break
+            # Add 1 extra safety clearance pixel past the thick wall edge
+            y0 = max(0, y0 - 1)
+            y1 = min(h, y1 + 1)
+            x0 = max(0, x0 - 1)
+            x1 = min(w, x1 + 1)
+            m[y0:y1, x0:x1] = 255
+
+        else:  # transformer
+            # Cover outer box edges completely so transformer shafts never short pins
             x0 = max(0, bx - pad_stroke)
             y0 = max(0, by - pad_stroke)
             x1 = min(w, bx + bw + pad_stroke)
@@ -1832,7 +1871,7 @@ def trace_pin_connectivity(
         if not need_rim:
             continue
 
-        pad_roi = 8
+        pad_roi = 18 if el.comp_type == "ic" else 8
         rx0, ry0 = max(0, bx - pad_roi), max(0, by - pad_roi)
         rx1, ry1 = min(w, bx + bw + pad_roi), min(h, by + bh + pad_roi)
         sub_m = el_masks[c_idx][ry0:ry1, rx0:rx1]

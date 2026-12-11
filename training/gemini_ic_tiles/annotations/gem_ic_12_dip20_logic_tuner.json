@@ -1,0 +1,15 @@
+{
+  "summary": "Schematic centered on 20-pin DIP integrated circuit IC5 (uPD1703C) with 5 pull-up resistors, 5 capacitors, 1 diode, 1 NPN transistor, 8 ground symbols, 28 wire junctions, and 9 dotless wire crossings.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.18,
+      "y0": 0.369,
+      "x1": 0.761,
+      "y1": 0.644,
+      "refdes": "IC5",
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

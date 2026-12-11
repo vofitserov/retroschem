@@ -291,12 +291,34 @@ def generate_spice_netlist(
                 lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {nodes[2]} {model_name}")
             used_models.add(model_name)
         elif comp.type in ("opamp", "opamp2"):
+            ic_pins = (comp.annotations or {}).get("ic_pins") or []
+            if len(ic_pins) >= 4:
+                pin_summary = " ".join(
+                    f"pin{p.get('pin')}={p.get('net', 'NC')}"
+                    + (f"({p['voltage']})" if p.get("voltage") else "")
+                    for p in ic_pins
+                )
+                lines.append(f"* OpAmp IC {comp.refdes} {model_name} ({len(ic_pins)} pins): {pin_summary}")
             lines.append(f"X{comp.refdes} {' '.join(nodes)} {model_name}")
             used_models.add(model_name)
             needs_opamp_sub = True
         elif comp.type == "ic":
             ic_name = (comp.part_number or val or comp.model or sym.default_model or "IC").strip()
-            lines.append(f"X{comp.refdes} {' '.join(nodes)} {ic_name}")
+            ic_pins = (comp.annotations or {}).get("ic_pins") or []
+            if ic_pins:
+                pin_summary = " ".join(
+                    f"pin{p.get('pin')}={p.get('net', 'NC')}"
+                    + (f"({p['voltage']})" if p.get("voltage") else "")
+                    for p in ic_pins
+                )
+                lines.append(f"* IC {comp.refdes} {ic_name} ({len(ic_pins)} pins): {pin_summary}")
+                traced_ic_nodes = [str(p.get("net") or "NC") for p in ic_pins]
+                if any(n != "NC" for n in traced_ic_nodes):
+                    lines.append(f"X{comp.refdes} {' '.join(traced_ic_nodes)} {ic_name}")
+                else:
+                    lines.append(f"X{comp.refdes} {' '.join(nodes)} {ic_name}")
+            else:
+                lines.append(f"X{comp.refdes} {' '.join(nodes)} {ic_name}")
             used_models.add(ic_name)
         elif comp.type in ("voltage", "current"):
             lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")

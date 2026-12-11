@@ -1,0 +1,15 @@
+{
+  "summary": "Schematic tile containing two DIP ICs (IC1 uPC577H, IC2 LA1201), resistors (R7, R8, R9, R10, R11, and two partial resistors at top), capacitors (C9 polarized, C10, C11, C12), five ground symbols, two +VCC 9V voltage terminals, 22 solid-dot junctions, and 5 dotless wire crossings.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.106,
+      "y0": 0.3,
+      "x1": 0.328,
+      "y1": 0.602,
+      "refdes": "IC1",
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

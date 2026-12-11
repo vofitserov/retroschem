@@ -104,7 +104,7 @@ def export_ltspice_asc(
     used_models: List[str] = []
     k_directives: List[str] = []
     extra_comments: List[Tuple[int, int, str]] = []
-    ic_subckts: List[str] = []
+    ic_subckts: Dict[str, List[str]] = {}
     needs_opamp_lib = False
     max_y = 64
 
@@ -158,11 +158,18 @@ def export_ltspice_asc(
             lines.append(f"SYMATTR InstName {comp.refdes}")
             lines.append(f"SYMATTR Value {ic_label}")
             ann = comp.annotations or {}
+            ic_pins = ann.get("ic_pins") or []
             ann_bits = [f"{k}={ann[k]}" for k in ("pin_count", "orig_refdes", "shared_legend") if ann.get(k) is not None]
+            if ic_pins:
+                pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
+                ann_bits.append(f"pins=[{pin_nums}]")
             ann_str = f" [{', '.join(ann_bits)}]" if ann_bits else ""
             extra_comments.append((cx, max(16, cy - 16), f";IC {comp.refdes} {ic_label}{ann_str}"))
             if ic_label not in ic_subckts:
-                ic_subckts.append(ic_label)
+                if ic_pins:
+                    ic_subckts[ic_label] = [f"P{p.get('pin', idx + 1)}" for idx, p in enumerate(ic_pins)]
+                else:
+                    ic_subckts[ic_label] = ["IN1", "IN2", "OUT1", "OUT2"]
             continue
 
         lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
@@ -174,9 +181,19 @@ def export_ltspice_asc(
                 used_models.append(model_name)
         elif comp.type == "opamp":
             lines.append("SYMATTR Value opamp")
+            ann = comp.annotations or {}
+            ic_pins = ann.get("ic_pins") or []
+            if len(ic_pins) >= 4:
+                pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
+                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {comp.refdes} {model_name} pins=[{pin_nums}]"))
             needs_opamp_lib = True
         elif comp.type == "opamp2":
             lines.append(f"SYMATTR Value {model_name}")
+            ann = comp.annotations or {}
+            ic_pins = ann.get("ic_pins") or []
+            if len(ic_pins) >= 4:
+                pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
+                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {comp.refdes} {model_name} pins=[{pin_nums}]"))
             needs_opamp_lib = True
         else:
             lines.append(f"SYMATTR Value {val}")
@@ -201,11 +218,13 @@ def export_ltspice_asc(
         lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{kd}")
         directive_y += 24
 
-    for ic_name in ic_subckts:
+    for ic_name, pin_names in ic_subckts.items():
         safe_ic = re.sub(r"\s+", "_", ic_name)
+        pin_hdr = " ".join(pin_names)
+        r_lines = "\\n".join(f"R{idx + 1} {pn} 0 100k" for idx, pn in enumerate(pin_names))
         lines.append(
             f"TEXT {directive_x} {directive_y} Left 2 "
-            f"!.subckt {safe_ic} IN1 IN2 OUT1 OUT2\\nR1 IN1 0 100k\\nR2 IN2 0 100k\\nR3 OUT1 0 10k\\nR4 OUT2 0 10k\\n.ends {safe_ic}"
+            f"!.subckt {safe_ic} {pin_hdr}\\n{r_lines}\\n.ends {safe_ic}"
         )
         directive_y += 24
 

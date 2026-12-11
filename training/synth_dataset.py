@@ -1287,58 +1287,123 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
 
 
 def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
-    """Render multi-pin DIP IC box (like HA1137 in tile_05 or P06 block in esp_p88).
-    4 representative pin keypoints (p0, p1, p2, p3).
+    """Render multi-pin vintage DIP/SIP IC boxes across authentic aspect ratios:
+    - Wide horizontal Pioneer/Japanese DIP-14/16/18/20 (aspect 3.0:1..5.2:1, interior
+      ascending/descending pin numbers 1..16 / 16..1 + exterior DC bias voltages!)
+    - Compact/medium horizontal DIP-8/14 (classic/ESP style)
+    - Wide single-row SIP-8/10/12 audio power ICs (LA4440 / STK style)
+    - Tall vertical DIP-8/14/16 ICs (LM324 / NE555 style)
+    4 representative corner pin keypoints (p0, p1, p2, p3).
     """
-    horiz = rng.random() < 0.78
-    if horiz:
-        W = rng.uniform(130, 240)
-        H = rng.uniform(76, 126)
+    variant = rng.choices(
+        ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip"],
+        weights=[0.52, 0.20, 0.12, 0.16],
+    )[0]
+    horiz = variant != "vert_dip"
+
+    if variant == "wide_dip_h":
+        n_side = rng.choice([7, 8, 8, 9, 10])
+        pitch = rng.uniform(44.0, 74.0)
+        W = min(640.0, max(310.0, pitch * (n_side + 0.45)))
+        H = rng.uniform(96.0, 152.0)
+    elif variant == "med_dip_h":
         n_side = rng.randint(4, 7)
+        W = rng.uniform(155.0, 290.0)
+        H = rng.uniform(82.0, 134.0)
+    elif variant == "sip_h":
+        n_side = rng.choice([8, 9, 10, 12])
+        W = rng.uniform(280.0, 520.0)
+        H = rng.uniform(92.0, 142.0)
     else:
-        W = rng.uniform(78, 122)
-        H = rng.uniform(125, 210)
-        n_side = rng.randint(4, 6)
+        n_side = rng.choice([4, 7, 8])
+        W = rng.uniform(86.0, 148.0)
+        H = rng.uniform(150.0, 320.0)
 
     hw, hh = W * 0.5, H * 0.5
     t = max(3, stroke + (1 if style == "pioneer" else 0))
-    fill = (224, 224, 210) if (style == "classic_gif" and rng.random() < 0.35) else (255, 255, 255)
+    fill = (224, 224, 210) if (style == "classic_gif" and rng.random() < 0.30) else (255, 255, 255)
     ld = LocalDraw(img, cx, cy, rot_deg=0, ink=ink)
     ld.rect(-hw, -hh, hw, hh, thickness=t, fill=fill)
 
-    # Part number inside box
-    part = rng.choice(["HA1137", "HA1156W-P", "PA3001", "TA7317P", "uPC577H", "LM386", "NE555", "CA3089", "IC1"])
-    draw_text_pil_or_cv(img, part, int(cx), int(cy), size=max(16, int(min(W, H) * 0.25)), bold=True, ink=ink, rng=rng, center=True)
+    # RefDes + Part number inside box (just like Q4 HA1137 / Q9 HA1138 / Q5 HA1156W-P / IC1 LA1235)
+    part_choices = [
+        "Q4 HA1137", "Q9 HA1138", "Q5 HA1156W-P", "IC1 LA1235", "IC2 LA3350",
+        "IC3 NE645B", "IC4 TC9122P", "IC2 LA4440", "PA3001", "TA7317P",
+        "uPC577H", "MC1310P", "CA3089", "LM324", "NE555", "AN7112", "uPD1703C",
+    ]
+    part = rng.choice(part_choices)
+    font_sz = max(16, min(32, int(min(W * 0.14, H * 0.26))))
+    draw_text_pil_or_cv(img, part, int(cx), int(cy), size=font_sz, bold=True, ink=ink, rng=rng, center=True)
 
-    # Place pins along both long edges + pin numbers inside box!
+    # Place pins along edges + interior/exterior pin numbers + optional DC bias voltage callouts!
     stub = 6.0
     all_pins: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
-    pnum_size = max(11, int(min(W, H) * 0.17))
+    pnum_size = max(12, min(22, int(min(W, H) * 0.18)))
+    inverted_dip = rng.random() < 0.48  # e.g. HA1138 (16..9 top, 1..8 bottom) & HA1156W-P (14..8 top, 1..7 bottom)
+    draw_voltages = (variant in ("wide_dip_h", "med_dip_h")) and (rng.random() < 0.65)
+    volt_pool = ["1.9V", "2.3V", "2.6V", "3.2V", "4.2V", "4.7V", "5.4V", "5.6V", "8.2V", "10.6V", "11.2V", "12.8V"]
+    v_size = max(11, int(pnum_size * 0.92))
 
-    if horiz:
-        xs = np.linspace(-hw * 0.78, hw * 0.78, n_side)
+    if variant == "sip_h":
+        xs = np.linspace(-hw * 0.84, hw * 0.84, n_side)
+        bottom_side = rng.random() < 0.78
+        sy = hh if bottom_side else -hh
+        dy_out = 1.0 if bottom_side else -1.0
         for i, px in enumerate(xs):
-            # Top pin
+            ld.line(px, sy, px, sy + dy_out * stub, thickness=stroke)
+            all_pins.append((ld.pt(px, sy + dy_out * stub), (0.0, dy_out)))
+            draw_text_pil_or_cv(
+                img, str(i + 1), int(cx + px), int(cy + sy - dy_out * pnum_size * 0.85),
+                size=pnum_size, bold=False, ink=ink, rng=rng, center=True,
+            )
+        # 4 spread anchor pins across the SIP width
+        k0, k1, k2, k3 = 0, max(1, n_side // 3), max(2, (2 * n_side) // 3), n_side - 1
+        key_indices = [k0, k1, k2, k3]
+    elif horiz:
+        xs = np.linspace(-hw * 0.84, hw * 0.84, n_side)
+        top_nums = list(range(2 * n_side, n_side, -1)) if inverted_dip else list(range(1, n_side + 1))
+        bot_nums = list(range(1, n_side + 1)) if inverted_dip else list(range(2 * n_side, n_side, -1))
+        for px, pnum in zip(xs, top_nums):
             ld.line(px, -hh, px, -hh - stub, thickness=stroke)
             all_pins.append((ld.pt(px, -hh - stub), (0.0, -1.0)))
-            draw_text_pil_or_cv(img, str(i + 1), int(cx + px), int(cy - hh + pnum_size * 0.85), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
-        for i, px in enumerate(reversed(xs)):
-            # Bottom pin
-            ld.line(px, hh, px, hh + stub, thickness=stroke)
+            draw_text_pil_or_cv(
+                img, str(pnum), int(cx + px), int(cy - hh + pnum_size * 0.90),
+                size=pnum_size, bold=False, ink=ink, rng=rng, center=True,
+            )
+            if draw_voltages and rng.random() < 0.72:
+                draw_text_pil_or_cv(
+                    img, rng.choice(volt_pool), int(cx + px + 18), int(cy - hh - v_size * 0.95),
+                    size=v_size, bold=True, ink=ink, rng=rng, center=True,
+                )
+        for px, pnum in zip(xs, bot_nums):
+            # Occasionally leave 1 NC pin unwired (like pin 15 on HA1137) while still printing its number
+            if rng.random() > 0.06:
+                ld.line(px, hh, px, hh + stub, thickness=stroke)
             all_pins.append((ld.pt(px, hh + stub), (0.0, 1.0)))
-            draw_text_pil_or_cv(img, str(n_side + i + 1), int(cx + px), int(cy + hh - pnum_size * 0.85), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
-        # Pick 4 corner-most pins in canonical order: top-left, top-right, bottom-right, bottom-left
-        key_indices = [0, n_side - 1, n_side, 2 * n_side - 1]
+            draw_text_pil_or_cv(
+                img, str(pnum), int(cx + px), int(cy + hh - pnum_size * 0.90),
+                size=pnum_size, bold=False, ink=ink, rng=rng, center=True,
+            )
+            if draw_voltages and rng.random() < 0.65:
+                draw_text_pil_or_cv(
+                    img, rng.choice(volt_pool), int(cx + px + 18), int(cy + hh + v_size * 0.95),
+                    size=v_size, bold=True, ink=ink, rng=rng, center=True,
+                )
+        # Canonical 4 corner pins: top-left, top-right, bottom-right, bottom-left
+        key_indices = [0, n_side - 1, 2 * n_side - 1, n_side]
     else:
-        ys = np.linspace(-hh * 0.78, hh * 0.78, n_side)
+        ys = np.linspace(-hh * 0.80, hh * 0.80, n_side)
+        outside_nums = rng.random() < 0.45
         for i, py in enumerate(ys):
             ld.line(-hw, py, -hw - stub, py, thickness=stroke)
             all_pins.append((ld.pt(-hw - stub, py), (-1.0, 0.0)))
-            draw_text_pil_or_cv(img, str(i + 1), int(cx - hw + pnum_size * 0.85), int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
+            nx = int(cx - hw - pnum_size * 0.95) if outside_nums else int(cx - hw + pnum_size * 0.88)
+            draw_text_pil_or_cv(img, str(i + 1), nx, int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
         for i, py in enumerate(reversed(ys)):
             ld.line(hw, py, hw + stub, py, thickness=stroke)
             all_pins.append((ld.pt(hw + stub, py), (1.0, 0.0)))
-            draw_text_pil_or_cv(img, str(n_side + i + 1), int(cx + hw - pnum_size * 0.85), int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
+            nx = int(cx + hw + pnum_size * 0.95) if outside_nums else int(cx + hw - pnum_size * 0.88)
+            draw_text_pil_or_cv(img, str(n_side + i + 1), nx, int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
         key_indices = [0, n_side - 1, n_side, 2 * n_side - 1]
 
     k_pins = [all_pins[i][0] for i in key_indices]
@@ -1985,27 +2050,32 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         for j in range(n_rows - 1):
             used_v_edges.add((0, j))
 
-    # --- STEP A: Place 3..5 active/large multi-pin anchors (balanced across ALL semiconductor & magnetic classes!) ---
+    # --- STEP A: Place 3..5 active/large multi-pin anchors (boosted wide DIP IC coverage!) ---
     if archetype == "mixed_dense":
         anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
-        anchor_weights = [0.09, 0.09, 0.11, 0.12, 0.12, 0.12, 0.11, 0.10, 0.10, 0.04]
+        anchor_weights = [0.08, 0.08, 0.10, 0.11, 0.11, 0.11, 0.11, 0.18, 0.08, 0.04]
         n_anchors = rng.randint(4, 5)
     elif archetype == "pioneer":
         anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer"]
-        anchor_weights = [0.19, 0.16, 0.12, 0.09, 0.08, 0.08, 0.09, 0.09, 0.10]
+        anchor_weights = [0.16, 0.14, 0.10, 0.08, 0.07, 0.07, 0.10, 0.20, 0.08]
         n_anchors = rng.randint(3, 5)
     else:
         anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
-        anchor_weights = [0.14, 0.12, 0.10, 0.09, 0.10, 0.10, 0.12, 0.09, 0.08, 0.06]
+        anchor_weights = [0.12, 0.10, 0.09, 0.08, 0.09, 0.09, 0.12, 0.18, 0.07, 0.06]
         n_anchors = rng.randint(3, 4)
 
     chosen_anchors = rng.choices(anchor_pool, weights=anchor_weights, k=n_anchors)
-    # Limit to at most 1 giant IC/opamp per tile so scene stays spacious and realistic
+    # Place `ic` first so wide 14/16/18/20-pin DIP ICs get prime centered room before smaller parts!
+    chosen_anchors.sort(key=lambda a: 0 if a == "ic" else (1 if a == "opamp" else 2))
+    # Limit to at most 1 giant IC/opamp per tile (except ~15% dual-opamp tiles like TA7136P x2!)
     seen_big = False
     filtered_anchors = []
     for a in chosen_anchors:
         if a in ("ic", "opamp"):
             if seen_big:
+                if a == "opamp" and rng.random() < 0.25:
+                    filtered_anchors.append(a)
+                    continue
                 a = rng.choice(["npn", "pnp", "njf", "nmos", "transformer"])
             else:
                 seen_big = True
@@ -2017,12 +2087,22 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
 
     for anchor_type in filtered_anchors:
         placed = False
-        # Special case: ~28% of DIP ICs placed clipped at left or right border (like HA1137 in tile_05!)
-        if anchor_type == "ic" and rng.random() < 0.28:
+        # ~18% of DIP ICs placed clipped at left or right border (simulating tile boundaries!)
+        if anchor_type == "ic" and rng.random() < 0.18:
             side = rng.choice(["left", "right"])
-            acx = rng.uniform(20, 65) if side == "left" else W - rng.uniform(20, 65)
+            acx = rng.uniform(35, 110) if side == "left" else W - rng.uniform(35, 110)
             acy = rng.uniform(H * 0.34, H * 0.66)
-            if _can_place(acx - 115, acy - 68, acx + 115, acy + 68, pad=18.0, allow_edge_clip=True):
+            if _can_place(acx - 160, acy - 76, acx + 160, acy + 76, pad=16.0, allow_edge_clip=True):
+                sym = render_ic(img, acx, acy, archetype, base_stroke, ink, rng)
+                symbols.append(sym)
+                occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+                placed = True
+
+        # Center-first placement for wide DIP ICs so 400..620px horizontal ICs fit comfortably!
+        if not placed and anchor_type == "ic":
+            acx = W * rng.uniform(0.42, 0.58)
+            acy = H * rng.uniform(0.36, 0.64)
+            if _can_place(acx - 240, acy - 78, acx + 240, acy + 78, pad=12.0, allow_edge_clip=True):
                 sym = render_ic(img, acx, acy, archetype, base_stroke, ink, rng)
                 symbols.append(sym)
                 occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
@@ -2655,12 +2735,136 @@ def write_data_yaml(out_dir: Path):
     (out_dir / "data.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _ingest_gemini_ic_tiles(
+    gemini_dir: Path,
+    out_dir: Path,
+    counts: List[int],
+    copies_per_tile: int = 16,
+    seed: int = 2026,
+) -> Tuple[int, int]:
+    """
+    Mix augmented copies of Gemini-generated + distilled IC training tiles into
+    `out_dir/images/{train,val}` and `out_dir/labels/{train,val}` (crop/pad/scale,
+    stroke erosion/dilation, paper contrast, stipple/scan grain augmentations).
+    """
+    img_dir = gemini_dir / "images"
+    lbl_dir = gemini_dir / "labels_distilled"
+    if not img_dir.is_dir() or not lbl_dir.is_dir():
+        return 0, 0
+
+    rng = random.Random(seed)
+    imgs = sorted(img_dir.glob("*.png"))
+    added_tr, added_val = 0, 0
+
+    for img_p in imgs:
+        lbl_p = lbl_dir / f"{img_p.stem}.txt"
+        if not lbl_p.exists():
+            continue
+        base_bgr = cv2.imread(str(img_p))
+        if base_bgr is None:
+            continue
+        bh, bw = base_bgr.shape[:2]
+        raw_objs = []
+        for ln in lbl_p.read_text(encoding="utf-8").splitlines():
+            parts = ln.strip().split()
+            if len(parts) != 17:
+                continue
+            cid = int(parts[0])
+            cx, cy, w_n, h_n = [float(v) for v in parts[1:5]]
+            kps = [(float(parts[5 + 3 * k]), float(parts[6 + 3 * k]), int(parts[7 + 3 * k])) for k in range(4)]
+            raw_objs.append((cid, cx * bw, cy * bh, w_n * bw, h_n * bh, kps))
+        if not raw_objs:
+            continue
+
+        # Save 1 clean copy to val + `copies_per_tile` diverse augmented copies to train
+        for copy_idx in range(copies_per_tile + 1):
+            is_val = (copy_idx == 0)
+            split = "val" if is_val else "train"
+            if is_val:
+                aug_img = base_bgr.copy()
+                ox, oy, nw, nh = 0, 0, bw, bh
+            else:
+                # Random canvas pad/crop (simulating full-sheet tiling offsets & aspect shifts)
+                pad_l = rng.randint(0, int(bw * 0.14))
+                pad_r = rng.randint(0, int(bw * 0.14))
+                pad_t = rng.randint(0, int(bh * 0.18))
+                pad_b = rng.randint(0, int(bh * 0.18))
+                padded = cv2.copyMakeBorder(base_bgr, pad_t, pad_b, pad_l, pad_r, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                ph, pw = padded.shape[:2]
+                # Mild random crop keeping central IC cleanly inside
+                crop_x0 = rng.randint(0, max(0, int(pw * 0.08)))
+                crop_y0 = rng.randint(0, max(0, int(ph * 0.08)))
+                crop_x1 = pw - rng.randint(0, max(0, int(pw * 0.08)))
+                crop_y1 = ph - rng.randint(0, max(0, int(ph * 0.08)))
+                aug_img = padded[crop_y0:crop_y1, crop_x0:crop_x1].copy()
+                ox = pad_l - crop_x0
+                oy = pad_t - crop_y0
+                nh, nw = aug_img.shape[:2]
+
+                # Vintage ink/scan realism augmentations
+                if rng.random() < 0.35:
+                    # Slight stroke thickening (erode dark ink) like 600 DPI Pioneer scans
+                    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))
+                    aug_img = cv2.erode(aug_img, k, iterations=1)
+                elif rng.random() < 0.25:
+                    aug_img = cv2.GaussianBlur(aug_img, (3, 3), 0.65)
+                if rng.random() < 0.35:
+                    # Faint halftone stipple band overlay
+                    sx0 = rng.randint(0, max(1, nw - 80))
+                    sw = rng.randint(40, min(140, nw - sx0))
+                    aug_img[::5, sx0 : sx0 + sw : 5] = np.minimum(aug_img[::5, sx0 : sx0 + sw : 5], 175)
+                if rng.random() < 0.35:
+                    alpha = rng.uniform(0.90, 1.08)
+                    beta = rng.uniform(-12, 8)
+                    aug_img = np.clip(aug_img.astype(np.float32) * alpha + beta, 0, 255).astype(np.uint8)
+
+            out_lines: List[str] = []
+            for cid, ocx, ocy, obw, obh, kps in raw_objs:
+                x0 = max(0.0, min(float(nw), ocx - obw * 0.5 + ox))
+                y0 = max(0.0, min(float(nh), ocy - obh * 0.5 + oy))
+                x1 = max(0.0, min(float(nw), ocx + obw * 0.5 + ox))
+                y1 = max(0.0, min(float(nh), ocy + obh * 0.5 + oy))
+                if (x1 - x0) < 6.0 or (y1 - y0) < 6.0:
+                    continue
+                ncx = 0.5 * (x0 + x1) / nw
+                ncy = 0.5 * (y0 + y1) / nh
+                nbw = (x1 - x0) / nw
+                nbh = (y1 - y0) / nh
+                kp_tokens = []
+                for kxn, kyn, kv in kps:
+                    if kv > 0:
+                        kx = (kxn * bw + ox) / nw
+                        ky = (kyn * bh + oy) / nh
+                        if 0.0 <= kx <= 1.0 and 0.0 <= ky <= 1.0:
+                            kp_tokens.append(f"{kx:.6f} {ky:.6f} {kv}")
+                        else:
+                            kp_tokens.append("0.000000 0.000000 0")
+                    else:
+                        kp_tokens.append("0.000000 0.000000 0")
+                out_lines.append(f"{cid} {ncx:.6f} {ncy:.6f} {nbw:.6f} {nbh:.6f} " + " ".join(kp_tokens))
+                counts[cid] += 1
+
+            if not out_lines:
+                continue
+            stem = f"gemini_{img_p.stem}_{copy_idx:02d}"
+            cv2.imwrite(str(out_dir / "images" / split / f"{stem}.png"), aug_img)
+            (out_dir / "labels" / split / f"{stem}.txt").write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+            if is_val:
+                added_val += 1
+            else:
+                added_tr += 1
+
+    return added_tr, added_val
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate synthetic vintage schematic YOLOv11-pose dataset.")
     parser.add_argument("--train", type=int, default=2800, help="Number of training tiles")
     parser.add_argument("--val", type=int, default=300, help="Number of validation tiles")
     parser.add_argument("--out", type=str, default=str(REPO_ROOT / "training" / "dataset"), help="Dataset output directory")
     parser.add_argument("--mosaic", type=str, default=str(REPO_ROOT / "training" / "sample_mosaic.png"), help="2x2 verification mosaic path")
+    parser.add_argument("--gemini-ic-dir", type=str, default=str(REPO_ROOT / "training" / "gemini_ic_tiles"), help="Optional Gemini-generated IC tile dir to blend")
+    parser.add_argument("--gemini-copies", type=int, default=18, help="Augmented train copies per Gemini IC tile")
     parser.add_argument("--workers", type=int, default=max(1, min(12, (os.cpu_count() or 8) - 2)), help="Parallel worker processes")
     parser.add_argument("--seed", type=int, default=42, help="Base RNG seed")
     parser.add_argument("--clean", action="store_true", help="Remove existing dataset output dir before generating")
@@ -2710,6 +2914,17 @@ def main():
                     counts[cid] += 1
                 if idx % 500 == 0 or idx == total:
                     print(f"  [{idx}/{total}] elapsed {time.time() - t0:.1f}s", flush=True)
+
+    if args.gemini_ic_dir:
+        gtr, gval = _ingest_gemini_ic_tiles(
+            Path(args.gemini_ic_dir),
+            out_dir,
+            counts,
+            copies_per_tile=args.gemini_copies,
+            seed=args.seed + 777,
+        )
+        if gtr or gval:
+            print(f"  Blended Gemini IC tiles: +{gtr} train, +{gval} val from {args.gemini_ic_dir}")
 
     write_data_yaml(out_dir)
     save_sample_mosaic(Path(args.mosaic), base_seed=args.seed + 99991)

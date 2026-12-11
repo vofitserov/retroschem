@@ -1,0 +1,15 @@
+{
+  "summary": "LM324 quad operational amplifier circuit schematic centered around 14-pin DIP IC U1 (LM324) with 10 resistors, 4 polarized capacitors, 2 diodes, 6 ground symbols, 13 junctions, and 6 dotless wire crossings.",
+  "objects": [
+    {
+      "cls": "ic",
+      "x0": 0.427,
+      "y0": 0.185,
+      "x1": 0.571,
+      "y1": 0.809,
+      "refdes": "U1\nLM324",
+      "part_number": null,
+      "pins": []
+    }
+  ]
+}

@@ -56,8 +56,12 @@ const renderer = new SchematicEditor($("renderCanvas"), {
     if (!sel || sel.kind !== "comp" || !state.currentJob?.schematic) return;
     const comp = state.currentJob.schematic.components.find((c) => c.id === sel.id);
     if (comp) {
+      const icPins = Array.isArray(comp.annotations?.ic_pins) ? comp.annotations.ic_pins : [];
+      const pinStr = icPins.length
+        ? ` · Pins (${icPins.length}): ${icPins.map((q) => q.pin + (q.net && q.net !== "NC" ? `→${q.net}` : (q.connected === false ? "(NC)" : ""))).join(", ")}`
+        : "";
       $("hudHoverInfo").textContent =
-        `Selected: ${comp.refdes} (${comp.type.toUpperCase()}) · Value: ${comp.value}${comp.part_number ? ` · Part: ${comp.part_number}` : ""} · Conf: ${Math.round((comp.confidence || 0) * 100)}%`;
+        `Selected: ${comp.refdes} (${comp.type.toUpperCase()}) · Value: ${comp.value}${comp.part_number ? ` · Part: ${comp.part_number}` : ""}${pinStr} · Conf: ${Math.round((comp.confidence || 0) * 100)}%`;
     }
   },
   onHover: (gx, gy, net) => {
@@ -344,11 +348,21 @@ function renderPartsTable(comps) {
     const valPart = c.part_number && c.part_number !== c.value
       ? `${c.value} (${c.part_number})`
       : (c.part_number || c.value || "—");
+    const icPins = Array.isArray(c.annotations?.ic_pins) ? c.annotations.ic_pins : [];
+    const pinSummaryHtml = icPins.length
+      ? (() => {
+          const pinNums = icPins.map((q) => q.pin).join(",");
+          const tooltip = icPins
+            .map((q) => `Pin ${q.pin} (${q.side}): ${q.net || (q.connected === false ? "NC" : "—")}${q.voltage ? ` [${q.voltage}]` : ""}`)
+            .join("\n");
+          return `<div class="muted" style="font-size:11px;margin-top:2px" title="${escapeHtml(tooltip)}">Pins (${icPins.length}): ${escapeHtml(pinNums)}</div>`;
+        })()
+      : "";
     const confPct = `${Math.round((c.confidence ?? 0) * 100)}%`;
     tr.innerHTML = `
       <td class="mono"><strong>${escapeHtml(c.refdes)}</strong></td>
       <td>${escapeHtml(c.type.toUpperCase())}</td>
-      <td class="mono">${escapeHtml(valPart)}</td>
+      <td class="mono">${escapeHtml(valPart)}${pinSummaryHtml}</td>
       <td class="mono">${escapeHtml(c.rotation || "R0")}</td>
       <td>${escapeHtml(confPct)}</td>
     `;

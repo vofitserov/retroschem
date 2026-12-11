@@ -457,6 +457,22 @@ function renderInspector(sel) {
     `
     : "";
 
+  const icPins = Array.isArray(comp.annotations?.ic_pins) ? comp.annotations.ic_pins : [];
+  const icPinoutHtml = icPins.length
+    ? `
+      <div class="field">
+        <span>Identified Pinout (${icPins.length} pins)</span>
+        <div style="max-height:145px;overflow:auto;border:1px solid rgba(148,163,184,0.22);border-radius:6px;padding:4px 6px;font-size:11px;font-family:monospace">
+          ${icPins.map((p) => {
+            const netTxt = p.net || (p.connected === false ? "NC" : "—");
+            const vTxt = p.voltage ? ` · ${p.voltage}` : "";
+            return `<div style="display:flex;justify-content:space-between;gap:8px;padding:1px 0"><strong>Pin ${escapeHtml(String(p.pin))} (${escapeHtml(String(p.side || ""))})</strong><span class="muted">${escapeHtml(String(netTxt))}${escapeHtml(vTxt)}</span></div>`;
+          }).join("")}
+        </div>
+      </div>
+    `
+    : "";
+
   const sourcePresets = comp.type === "voltage"
     ? `
       <div class="field">
@@ -494,6 +510,7 @@ function renderInspector(sel) {
       </label>
     </div>
     ${annotBadgesHtml}
+    ${icPinoutHtml}
     ${modelHtml}
     ${sourcePresets}
     <div class="field-row">

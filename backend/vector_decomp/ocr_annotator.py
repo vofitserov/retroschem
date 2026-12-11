@@ -2768,8 +2768,8 @@ def annotate_elements_with_ocr(
 
     # --- Pass 2: Shared Multi-Device & Single-Device Callout Legends ---
     # ('Q1, Q2 2SK30AW', 'Q5, Q6 2SA726 x2', 'Q3, Q4 2SC1438 x2', 'D1, D2 1S2473',
-    #  'Q1 2SK55', 'Q2 2SC535', 'Q3 2SC945A', 'Q6 2SC945', 'D2 1S2473')
-    is_single_stage = len(elements) <= 45
+    #  'Q10, Q11 TA7136P1 x2', 'Q1 2SK55', 'Q2 2SC535', 'Q3 2SC945A', 'Q6 2SC945', 'D2 1S2473')
+    is_single_stage = len(elements) <= 85
     shared_pn_toks = [
         t for t in tokens
         if t.role == "part_number" and len(t.refdes_list) >= 2 and t.assigned_element_id is None
@@ -2781,8 +2781,8 @@ def annotate_elements_with_ocr(
 
         # 2a. First bind directly to elements whose already-assigned refdes is in target_refs.
         # Keep radius tight on multi-board full sheets (where Q1/Q2 repeat per board!),
-        # while allowing stage-wide callout legends on single-stage schematics.
-        legend_name_radius = max(search_radius * 5.8, 560.0) if is_single_stage else max(search_radius * 1.8, 175.0)
+        # while allowing stage-wide callout legends (like Q10, Q11 TA7136P1 x2) on single-stage schematics.
+        legend_name_radius = max(search_radius * 8.5, 820.0) if is_single_stage else max(search_radius * 2.4, 240.0)
         single_pn_all = [
             t for t in tokens
             if t.role == "part_number" and len(t.refdes_list) < 2 and t.assigned_element_id is None
@@ -2859,6 +2859,39 @@ def annotate_elements_with_ocr(
             for el in matched_els:
                 _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
                 el.annotations["shared_refdes_group"] = list(target_refs)
+                assigned_scores[el.id].append(pn_tok.score)
+
+    # Also handle multiplicity-tagged part numbers when the companion 'Q10, Q11' line was missed by OCR
+    # (e.g. Pioneer 'TA7136p1x2', '2SA726 x2', '1S2473 x2' -> propagate to up to N nearest compatible devices)
+    mult_pn_toks = [
+        t for t in tokens
+        if t.role == "part_number"
+        and len(t.refdes_list) < 2
+        and t.assigned_element_id is None
+        and re.search(r"(?i)[x×]\s*[2-6]\s*$", (t.raw_text or "").strip())
+    ]
+    for pn_tok in mult_pn_toks:
+        m_cnt = re.search(r"(?i)[x×]\s*([2-6])\s*$", (pn_tok.raw_text or "").strip())
+        if not m_cnt:
+            continue
+        target_n = int(m_cnt.group(1))
+        mult_radius = max(search_radius * 8.5, 820.0) if is_single_stage else max(search_radius * 2.5, 260.0)
+        cands: List[Tuple[float, DetectedElement]] = []
+        for el in elements:
+            if el.part_number is not None:
+                continue
+            compat = _compatibility_weight(pn_tok, el)
+            if compat is None:
+                continue
+            d_ce, geom_d, _ = _token_element_distance(pn_tok, el)
+            if d_ce <= mult_radius:
+                cands.append((geom_d * compat, el))
+        cands.sort(key=lambda x: x[0])
+        chosen = [el for _, el in cands[:target_n]]
+        if chosen:
+            pn_tok.assigned_element_id = ",".join(e.id for e in chosen)
+            for el in chosen:
+                _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
                 assigned_scores[el.id].append(pn_tok.score)
 
     # Also handle single-device callout legends ('Q1 2SK55', 'Q2 2SC535', 'Q3 2SC945A', 'Q6 2SC945', 'D2 1S2473')
@@ -4508,6 +4541,56 @@ def annotate_large_sheet_elements(
         for sub_e, sub_t in sub_clusters:
             if sub_e and sub_t:
                 annotate_elements_with_ocr(sub_e, sub_t, search_radius=eff_radius)
+
+    # Post-cluster shared-legend propagation (e.g. `Q10, Q11 TA7136P1 x2` where Q10 & Q11
+    # fell into adjacent bisected sub-clusters of the same stereo stage)
+    shared_pns = [
+        t for t in tok_list
+        if t.role == "part_number" and len(t.refdes_list) >= 2
+    ]
+    for pn_tok in shared_pns:
+        target_set = {r.upper() for r in pn_tok.refdes_list}
+        for el in el_list:
+            if el.part_number is not None or not el.refdes:
+                continue
+            if el.refdes.upper() not in target_set:
+                continue
+            if _compatibility_weight(pn_tok, el) is None:
+                continue
+            d_ce, _, _ = _token_element_distance(pn_tok, el)
+            if d_ce <= max(eff_radius * 6.5, 850.0):
+                _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
+                el.annotations["shared_refdes_group"] = list(pn_tok.refdes_list)
+
+    # Post-cluster multiplicity-tagged part-number propagation (e.g. `TA7136p1x2` across bisected stereo halves)
+    for pn_tok in tok_list:
+        if pn_tok.role != "part_number":
+            continue
+        m_cnt = re.search(r"(?i)[x×]\s*([2-6])\s*$", (pn_tok.raw_text or "").strip())
+        if not m_cnt:
+            continue
+        target_n = int(m_cnt.group(1))
+        already = [
+            el for el in el_list
+            if el.part_number and el.part_number.upper() == pn_tok.text.upper()
+            and _token_element_distance(pn_tok, el)[0] <= max(eff_radius * 7.5, 900.0)
+        ]
+        if len(already) >= target_n:
+            continue
+        needed = target_n - len(already)
+        cands: List[Tuple[float, DetectedElement]] = []
+        for el in el_list:
+            if el.part_number is not None:
+                continue
+            compat = _compatibility_weight(pn_tok, el)
+            if compat is None:
+                continue
+            d_ce, geom_d, _ = _token_element_distance(pn_tok, el)
+            if d_ce <= max(eff_radius * 7.5, 900.0):
+                cands.append((geom_d * compat, el))
+        cands.sort(key=lambda x: x[0])
+        for _, el in cands[:needed]:
+            _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
 
     # Collect all net / power-rail / ground flags cleanly
     net_flags_out: List[Dict[str, Any]] = []

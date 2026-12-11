@@ -237,6 +237,7 @@ def _vision_result_to_global_elements(
     plus spatially deduplicated (x, y, conf) junctions and crossings in O(N) time.
     """
     from ..vision_model.fusion import TYPE_FAMILY
+    from ..vision_model.tiler import merge_collinear_ic_detections
 
     raw_dets = list(getattr(vision_res, "detections", []) or [])
     filtered = []
@@ -244,12 +245,16 @@ def _vision_result_to_global_elements(
         thr = vision_conf_thresh
         if det.comp_type in ("gnd", "antenna"):
             thr = max(vision_conf_thresh + 0.08, 0.36)
+        elif det.comp_type == "ic":
+            thr = max(vision_conf_thresh + 0.17, 0.45)
         if det.confidence >= thr:
             filtered.append(det)
 
-    # Prioritize unified transformers over standalone inductors, then descending confidence
+    filtered = merge_collinear_ic_detections(filtered, 0, 0)
+
+    # Prioritize unified transformers & ICs over fragments, then descending confidence
     filtered.sort(
-        key=lambda d: (1 if d.comp_type == "transformer" and d.confidence >= 0.35 else 0, d.confidence),
+        key=lambda d: (1 if d.comp_type in ("transformer", "ic") and d.confidence >= 0.35 else 0, d.confidence),
         reverse=True,
     )
 
@@ -1919,10 +1924,22 @@ def _build_large_sheet_previews(
             col = (235, 130, 30)
         cv2.rectangle(det_vis, p0, p1, col, 2)
 
-        for p in el.ports:
-            if "x" in p and "y" in p:
-                pp = _pt(float(p["x"]), float(p["y"]))
-                cv2.circle(det_vis, pp, 2, (0, 215, 255), -1)
+        ic_pins = (el.annotations or {}).get("ic_pins") or []
+        if ic_pins:
+            for ip in ic_pins:
+                pp = _pt(float(ip["x"]), float(ip["y"]))
+                pcol = (20, 220, 255) if ip.get("connected", True) else (150, 150, 150)
+                cv2.circle(det_vis, pp, 2, pcol, -1)
+                pnum = str(ip.get("pin", ""))
+                sd = ip.get("side", "T")
+                tx = pp[0] - 4 if sd in ("T", "B") else (pp[0] - 11 if sd == "L" else pp[0] + 4)
+                ty = pp[1] + 9 if sd == "T" else (pp[1] - 3 if sd == "B" else pp[1] + 3)
+                cv2.putText(det_vis, pnum, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.26, (210, 40, 195), 1, cv2.LINE_AA)
+        else:
+            for p in el.ports:
+                if "x" in p and "y" in p:
+                    pp = _pt(float(p["x"]), float(p["y"]))
+                    cv2.circle(det_vis, pp, 2, (0, 215, 255), -1)
 
         lbl_parts = [el.refdes or el.comp_type.upper()]
         if el.part_number:
@@ -2106,6 +2123,177 @@ def extract_large_schematic(
     # Re-assign stable sequential IDs after any OCR ghost filtering
     for i, el in enumerate(annotated_elements, start=1):
         el.id = f"vis_{i}"
+
+    # ---- Step B2: Fast Local-ROI IC & Multi-Pin Op-Amp Pin-Number Extraction ----
+    # 1. Pre-snap every `ic` box onto its exact ink frame and unify any co-linear fragments
+    #    sharing the exact same top/bottom (or left/right) rails into ONE unified IC.
+    # 2. Extract exact numbered pins (`1..16`, `1..14`, `1..7`) on a tight padded crop per IC
+    #    BEFORE Step C wire tracing so tile-local graph tracing resolves every IC pin's net!
+    from .ic_pin_extractor import (
+        bind_traced_nets_to_ic_pins,
+        extract_ic_pins_and_numbers,
+        has_valid_ic_frame,
+        snap_ic_bbox_to_frame,
+    )
+
+    drop_ic_idxs: List[int] = []
+    for idx, el in enumerate(annotated_elements):
+        if el.comp_type != "ic":
+            continue
+        bx, by, bw, bh = el.bbox
+        enclosed_raw = sum(
+            1
+            for j, other in enumerate(annotated_elements)
+            if j != idx
+            and other.comp_type not in ("ic", "gnd")
+            and (bx + 6) <= other.cx <= (bx + bw - 6)
+            and (by + 6) <= other.cy <= (by + bh - 6)
+        )
+        if enclosed_raw >= 2 and not el.part_number:
+            drop_ic_idxs.append(idx)
+            continue
+        pad_x = max(72, int(bw * 0.50)) if bw >= bh else 72
+        pad_y = max(72, int(bh * 0.50)) if bh > bw else 72
+        rx0, ry0 = max(0, bx - pad_x), max(0, by - pad_y)
+        rx1, ry1 = min(orig_w, bx + bw + pad_x), min(orig_h, by + bh + pad_y)
+        if rx1 - rx0 < 32 or ry1 - ry0 < 28:
+            drop_ic_idxs.append(idx)
+            continue
+        roi_bin = _binarize_tile_fast(gray[ry0:ry1, rx0:rx1], opts)
+        snapped_local = snap_ic_bbox_to_frame(roi_bin, (bx - rx0, by - ry0, bw, bh))
+        sx, sy, sw, sh = snapped_local
+        gx, gy = sx + rx0, sy + ry0
+        enclosed_after = sum(
+            1
+            for j, other in enumerate(annotated_elements)
+            if j != idx
+            and other.comp_type not in ("ic", "gnd")
+            and (gx + 6) <= other.cx <= (gx + sw - 6)
+            and (gy + 6) <= other.cy <= (gy + sh - 6)
+        )
+        if enclosed_after >= 2 and not el.part_number:
+            drop_ic_idxs.append(idx)
+            continue
+        if not has_valid_ic_frame(roi_bin, snapped_local):
+            if not el.part_number or min(sw, sh) < 16 or max(sw, sh) / max(1.0, float(min(sw, sh))) > 9.5:
+                drop_ic_idxs.append(idx)
+                continue
+        el.bbox = (gx, gy, sw, sh)
+        el.cx = gx + 0.5 * sw
+        el.cy = gy + 0.5 * sh
+    for idx in reversed(drop_ic_idxs):
+        annotated_elements.pop(idx)
+
+    # Post-snap co-linear frame unification across full sheet
+    merged_changed = True
+    while merged_changed:
+        merged_changed = False
+        ic_idxs = [idx for idx, e in enumerate(annotated_elements) if e.comp_type == "ic"]
+        for ii in range(len(ic_idxs)):
+            for jj in range(ii + 1, len(ic_idxs)):
+                ia, ib = ic_idxs[ii], ic_idxs[jj]
+                a, b = annotated_elements[ia], annotated_elements[ib]
+                ax0, ay0, aw, ah = a.bbox
+                bx0, by0, bw, bh = b.bbox
+                ax1, ay1 = ax0 + aw, ay0 + ah
+                bx1, by1 = bx0 + bw, by0 + bh
+                same_h = abs(ay0 - by0) <= 14 and abs(ay1 - by1) <= 14 and (max(ax0, bx0) - min(ax1, bx1) <= 28)
+                same_v = abs(ax0 - bx0) <= 14 and abs(ax1 - bx1) <= 14 and (max(ay0, by0) - min(ay1, by1) <= 28)
+                if same_h or same_v:
+                    ux0, uy0 = min(ax0, bx0), min(ay0, by0)
+                    ux1, uy1 = max(ax1, bx1), max(ay1, by1)
+                    a.bbox = (ux0, uy0, ux1 - ux0, uy1 - uy0)
+                    a.cx, a.cy = 0.5 * (ux0 + ux1), 0.5 * (uy0 + uy1)
+                    a.confidence = max(a.confidence, b.confidence)
+                    a.rotation = "R0" if (ux1 - ux0) >= (uy1 - uy0) else "R90"
+                    if not a.part_number and b.part_number:
+                        a.part_number = b.part_number
+                    if not a.refdes and b.refdes:
+                        a.refdes = b.refdes
+                    if not a.value and b.value:
+                        a.value = b.value
+                    annotated_elements.pop(ib)
+                    merged_changed = True
+                    break
+            if merged_changed:
+                break
+
+    for i, el in enumerate(annotated_elements, start=1):
+        el.id = f"vis_{i}"
+
+    for el in annotated_elements:
+        if el.comp_type not in ("ic", "opamp", "opamp2"):
+            continue
+        bx, by, bw, bh = el.bbox
+        pad = 72
+        rx0, ry0 = max(0, bx - pad), max(0, by - pad)
+        rx1, ry1 = min(orig_w, bx + bw + pad), min(orig_h, by + bh + pad)
+        if rx1 - rx0 < 32 or ry1 - ry0 < 28:
+            continue
+        roi_gray = gray[ry0:ry1, rx0:rx1]
+        roi_bin = _binarize_tile_fast(roi_gray, opts)
+
+        # Shift element & nearby OCR tokens into local ROI coordinates
+        local_el = copy.deepcopy(el)
+        local_el.bbox = (bx - rx0, by - ry0, bw, bh)
+        local_el.cx = el.cx - rx0
+        local_el.cy = el.cy - ry0
+        local_toks: List[AnnotatedTextToken] = []
+        for tok in ocr_tokens:
+            if rx0 <= tok.cx <= rx1 and ry0 <= tok.cy <= ry1:
+                lt = copy.deepcopy(tok)
+                tx, ty, tw_t, th_t = lt.bbox
+                lt.bbox = (tx - rx0, ty - ry0, tw_t, th_t)
+                lt.cx -= rx0
+                lt.cy -= ry0
+                local_toks.append(lt)
+
+        l_frame, l_pins = extract_ic_pins_and_numbers(
+            roi_gray,
+            roi_bin,
+            local_el,
+            ocr_tokens=local_toks,
+            snap_bbox=(el.comp_type == "ic"),
+        )
+        if not l_pins:
+            continue
+
+        if el.comp_type == "ic":
+            fx, fy, fw, fh = l_frame
+            el.bbox = (fx + rx0, fy + ry0, fw, fh)
+            el.cx = el.bbox[0] + 0.5 * fw
+            el.cy = el.bbox[1] + 0.5 * fh
+
+        global_pins: List[Dict[str, Any]] = []
+        for p in l_pins:
+            gp = dict(p)
+            gp["x"] = round(float(p["x"]) + rx0, 1)
+            gp["y"] = round(float(p["y"]) + ry0, 1)
+            global_pins.append(gp)
+
+        el.annotations["ic_pins"] = global_pins
+        el.annotations["pin_count"] = len(global_pins)
+        el.vector_evidence["pin_count"] = len(global_pins)
+        if el.comp_type == "ic" or len(global_pins) >= 4:
+            out_off = 8.0 if el.comp_type == "ic" else 0.0
+            pin_ports = []
+            for gp in global_pins:
+                if not gp.get("connected", True):
+                    continue
+                sd = gp["side"]
+                px_p = max(0.0, min(float(orig_w - 1), float(gp["x"]) + (-out_off if sd == "L" else (out_off if sd == "R" else 0.0))))
+                py_p = max(0.0, min(float(orig_h - 1), float(gp["y"]) + (-out_off if sd == "T" else (out_off if sd == "B" else 0.0))))
+                pin_ports.append({
+                    "name": f"pin{gp['pin']}",
+                    "pin": str(gp["pin"]),
+                    "side": sd,
+                    "x": px_p,
+                    "y": py_p,
+                    "source": "ic_pin_extractor",
+                })
+            if pin_ports:
+                el.ports = pin_ports
+                el.annotations["ports"] = [dict(pp) for pp in pin_ports]
 
     # ---- Step C: Tile-Local Crossing-Aware Wire Tracing + Boundary-Portal Global Net Stitching ----
     windows = list(tile_plan.windows)
@@ -2428,6 +2616,7 @@ def extract_large_schematic(
         ocr_tokens=ocr_tokens,
         px_to_sch=px_to_sch,
     )
+    bind_traced_nets_to_ic_pins(ordered_comp_elements, components, projected_trace)
 
     unmatched_notes: List[TextNoteModel] = []
     note_id = 1
