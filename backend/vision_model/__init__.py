@@ -7,6 +7,9 @@ Provides zero-PyTorch ONNX Runtime inference (`VisionDetector`), unified class
 
 from __future__ import annotations
 
+import importlib
+from typing import Any
+
 from backend.vision_model.schema import (
     CLASS_NAMES,
     CLASS_PIN_COUNT,
@@ -28,19 +31,34 @@ from backend.vision_model.schema import (
     VisionResult,
     infer_port_side,
 )
-from backend.vision_model.detector import (
-    DEFAULT_IMGSZ,
-    DEFAULT_WEIGHTS_PATH,
-    VisionDetector,
-    clear_session_cache,
-    detect_schematic,
-    get_detector,
-    infer_rotation_from_keypoints,
-)
-from backend.vision_model.fusion import (
-    FusionResult,
-    fuse_vision_and_vector,
-)
+
+_LAZY_EXPORTS = {
+    # Detector
+    "DEFAULT_IMGSZ": ("backend.vision_model.detector", "DEFAULT_IMGSZ"),
+    "DEFAULT_WEIGHTS_PATH": ("backend.vision_model.detector", "DEFAULT_WEIGHTS_PATH"),
+    "VisionDetector": ("backend.vision_model.detector", "VisionDetector"),
+    "clear_session_cache": ("backend.vision_model.detector", "clear_session_cache"),
+    "detect_schematic": ("backend.vision_model.detector", "detect_schematic"),
+    "get_detector": ("backend.vision_model.detector", "get_detector"),
+    "infer_rotation_from_keypoints": ("backend.vision_model.detector", "infer_rotation_from_keypoints"),
+    # Fusion
+    "FusionResult": ("backend.vision_model.fusion", "FusionResult"),
+    "fuse_vision_and_vector": ("backend.vision_model.fusion", "fuse_vision_and_vector"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_EXPORTS.get(name)
+    if spec is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod_name, attr_name = spec
+    val = getattr(importlib.import_module(mod_name), attr_name)
+    globals()[name] = val
+    return val
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
 
 __all__ = [
     # Schema

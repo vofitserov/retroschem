@@ -13,11 +13,14 @@ const state = {
   symbolLib: {},
   selectedFile: null,
   selectedFileDataUrl: null,
+  selectedFileObjectUrl: null,
   activeCrop: null, // { x, y, w, h } normalized
   currentJob: null,
   activeView: "schematic",
   paymentMode: "demo",
   pendingOrderId: null,
+  pendingGhostSrc: null,
+  pendingGhostFallback: null,
   tokensByJob: loadSavedTokens(),
 };
 
@@ -154,12 +157,14 @@ function handleSelectedFile(file) {
   $("uploadSelected").hidden = false;
   $("btnConvertNow").disabled = false;
 
-  const reader = new FileReader();
-  reader.onload = () => {
-    state.selectedFileDataUrl = reader.result;
-    $("uploadThumb").src = reader.result;
-  };
-  reader.readAsDataURL(file);
+  if (state.selectedFileObjectUrl) {
+    URL.revokeObjectURL(state.selectedFileObjectUrl);
+    state.selectedFileObjectUrl = null;
+  }
+  const objUrl = URL.createObjectURL(file);
+  state.selectedFileObjectUrl = objUrl;
+  state.selectedFileDataUrl = objUrl;
+  $("uploadThumb").src = objUrl;
 }
 
 function setConverting(busy, message = "Running YOLOv11n-pose ONNX + deterministic wire tracer…") {
@@ -242,7 +247,15 @@ async function loadExistingJob(jobId, sessionId = null) {
 
 // --- RENDER CONVERTED SCHEMATIC & PAYWALL STATE ---
 function renderJob(job) {
+  const isNewJob = state.currentJob?.job_id !== job.job_id;
   state.currentJob = job;
+  if (isNewJob) {
+    // Always land on the instant vector Schematic Canvas for a newly opened job so
+    // heavy full-res raster layers (detections/wires) are only fetched when clicked.
+    state.activeView = "schematic";
+    const layerImg = $("layerPreviewImg");
+    if (layerImg) layerImg.removeAttribute("src");
+  }
   state.paymentMode = job.payment_mode || state.paymentMode;
   if (job.paid && job.download_token) {
     saveToken(job.job_id, job.download_token);
@@ -323,11 +336,22 @@ function renderJob(job) {
   $("trLabels").textContent = `${job.training_archive?.yolo_label_count ?? 0} YOLO pose labels`;
   $("trHash").textContent = job.training_archive?.sha256_short || "—";
 
-  // Interactive Schematic Canvas (ALWAYS load maximum-scale native Ghost Underlay!)
+  // Interactive Schematic Canvas (ALWAYS load maximum-scale native Ghost Underlay when Ghost opacity > 0!)
   if (job.schematic) {
     renderer.setLibrary(state.symbolLib);
-    renderer.setGhostImage(getJobOriginalUrl(job), job.gif_b64 || job.previews?.original || null);
-    renderer.setGhostOpacity(parseInt($("ghostSlider").value, 10) / 100);
+    const ghostAlpha = parseInt($("ghostSlider").value, 10) / 100;
+    const ghostPrimary = getJobOriginalUrl(job);
+    const ghostFallback = job.gif_b64 || job.previews?.original || null;
+    renderer.setGhostOpacity(ghostAlpha);
+    if (ghostAlpha > 0) {
+      state.pendingGhostSrc = null;
+      state.pendingGhostFallback = null;
+      renderer.setGhostImage(ghostPrimary, ghostFallback);
+    } else {
+      state.pendingGhostSrc = ghostPrimary;
+      state.pendingGhostFallback = ghostFallback;
+      renderer.setGhostImage(null);
+    }
     renderer.setOverlays({ erc });
     renderer.setSchematic(job.schematic, { fit: true });
     requestAnimationFrame(() => {
@@ -733,7 +757,15 @@ function wireEvents() {
   });
 
   $("ghostSlider").addEventListener("input", () => {
-    renderer.setGhostOpacity(parseInt($("ghostSlider").value, 10) / 100);
+    const alpha = parseInt($("ghostSlider").value, 10) / 100;
+    renderer.setGhostOpacity(alpha);
+    if (alpha > 0 && state.pendingGhostSrc) {
+      const src = state.pendingGhostSrc;
+      const fb = state.pendingGhostFallback;
+      state.pendingGhostSrc = null;
+      state.pendingGhostFallback = null;
+      renderer.setGhostImage(src, fb);
+    }
   });
   $("chkPaperTheme").addEventListener("change", () => {
     renderer.lightMode = $("chkPaperTheme").checked;

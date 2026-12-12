@@ -15,16 +15,45 @@ from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .cv_pipeline import extract_schematic_from_gif
 from .erc_validator import auto_fix_schematic, run_erc
 from .fullres_previews import FullResAssetCache
 from .ltspice_asc import export_ltspice_asc, import_ltspice_asc
 from .models import CVOptions, SchematicModel, SimulationRequest
 from .netlist import extract_topology, generate_spice_netlist
 from .sample_circuits import SAMPLE_CIRCUITS, render_vintage_schematic_gif
-from .simulator import run_simulation
 from .storage_payments import SchematicStore
 from .vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS
+
+
+def _get_extract_schematic_from_gif():
+    fn = globals().get("extract_schematic_from_gif")
+    if fn is not None:
+        return fn
+    from .cv_pipeline import extract_schematic_from_gif as _extract
+
+    return _extract
+
+
+def _get_run_simulation():
+    fn = globals().get("run_simulation")
+    if fn is not None:
+        return fn
+    from .simulator import run_simulation as _sim
+
+    return _sim
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy backwards-compatible exports for heavy CV/simulation symbols."""
+    if name == "extract_schematic_from_gif":
+        from .cv_pipeline import extract_schematic_from_gif as _extract
+
+        return _extract
+    if name == "run_simulation":
+        from .simulator import run_simulation as _sim
+
+        return _sim
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 app = FastAPI(
     title="RetroSchem — Vintage Circuit Schematic Converter & $1 Download Store",
@@ -94,6 +123,15 @@ def _resolve_demo_tile_path(info: Dict[str, str]) -> Path:
     if "path" in info and info["path"]:
         return Path(info["path"])
     return _DEMO_TILES_DIR / info["file"]
+
+
+def _list_available_demo_tiles() -> List[Dict[str, str]]:
+    """Return lightweight demo tile metadata using stat() only — never reads/decodes image bytes."""
+    return [
+        {"id": tid, "name": info["name"], "subtitle": info["subtitle"]}
+        for tid, info in _DEMO_TILES.items()
+        if _resolve_demo_tile_path(info).exists()
+    ]
 
 
 @app.get("/api/health")
@@ -169,19 +207,10 @@ def load_sample(
         raise HTTPException(status_code=404, detail="Sample circuit not found")
     ref_sch: SchematicModel = info["builder"]()
     gif_bytes = render_vintage_schematic_gif(ref_sch)
-
-    opts = CVOptions(
-        threshold_offset=threshold_offset,
-        denoise_strength=denoise_strength,
-        min_wire_length=min_wire_length,
-        gap_bridge=gap_bridge,
-        auto_deskew=auto_deskew,
-        enable_ocr=enable_ocr,
-    )
-    cv_res = extract_schematic_from_gif(gif_bytes, filename=f"{sample_id}.gif", options=opts)
+    gif_data_url = "data:image/gif;base64," + base64.b64encode(gif_bytes).decode("ascii")
 
     if mode == "reference":
-        # Attach GIF alignment transform (1:1 since rendered directly in schematic coordinates!)
+        # Fast path: verified reference schematic + rendered GIF underlay without loading ONNX/RapidOCR
         ref_sch.image_transform = {
             "scale": 1.0,
             "offset_x": 0.0,
@@ -190,8 +219,36 @@ def load_sample(
             "img_height": ref_sch.sheet_height,
         }
         chosen_sch = ref_sch
+        meta_dict: Dict[str, Any] = {
+            "format": "GIF",
+            "mode": "reference",
+            "orig_width": max(760, ref_sch.sheet_width),
+            "orig_height": max(480, ref_sch.sheet_height),
+            "components_detected": len(ref_sch.components),
+            "wire_segments_detected": len(ref_sch.wires),
+            "ocr_tokens_detected": 0,
+            "cropped": False,
+        }
+        ocr_tokens: List[Any] = []
+        previews_dict: Dict[str, str] = {"original": gif_data_url}
+        vector_summary: Dict[str, Any] = {}
+        vector_svg = ""
     else:
+        opts = CVOptions(
+            threshold_offset=threshold_offset,
+            denoise_strength=denoise_strength,
+            min_wire_length=min_wire_length,
+            gap_bridge=gap_bridge,
+            auto_deskew=auto_deskew,
+            enable_ocr=enable_ocr,
+        )
+        cv_res = _get_extract_schematic_from_gif()(gif_bytes, filename=f"{sample_id}.gif", options=opts)
         chosen_sch = cv_res["schematic"]
+        meta_dict = cv_res["meta"]
+        ocr_tokens = cv_res["ocr_tokens"]
+        previews_dict = cv_res["previews"]
+        vector_summary = cv_res["vector_summary"]
+        vector_svg = cv_res["vector_svg"]
 
     topo = extract_topology(chosen_sch)
     erc = run_erc(chosen_sch, topo)
@@ -203,9 +260,9 @@ def load_sample(
         filename=f"{sample_id}.gif",
         content_type="image/gif",
         schematic=chosen_sch.model_dump(),
-        meta=cv_res["meta"],
-        vector_svg=cv_res.get("vector_svg") or "",
-        previews=cv_res.get("previews") or {},
+        meta=meta_dict,
+        vector_svg=vector_svg or "",
+        previews=previews_dict,
     )
 
     return {
@@ -215,13 +272,13 @@ def load_sample(
         "recommended_probes": info["recommended_probes"],
         "tran_stop_ms": info["tran_stop_ms"],
         "schematic": chosen_sch.model_dump(),
-        "meta": cv_res["meta"],
-        "ocr_tokens": cv_res["ocr_tokens"],
-        "previews": cv_res["previews"],
+        "meta": meta_dict,
+        "ocr_tokens": ocr_tokens,
+        "previews": previews_dict,
         "preview_urls": asset_cache.build_preview_urls(asset_id),
-        "vector_summary": cv_res["vector_summary"],
-        "vector_svg": cv_res["vector_svg"],
-        "gif_b64": "data:image/gif;base64," + base64.b64encode(gif_bytes).decode("ascii"),
+        "vector_summary": vector_summary,
+        "vector_svg": vector_svg,
+        "gif_b64": gif_data_url,
         "erc": erc.model_dump(),
         "asc": asc,
         "cir": cir,
@@ -264,7 +321,7 @@ async def extract_from_upload(
         crop_h=crop_h,
     )
     try:
-        cv_res = extract_schematic_from_gif(raw, filename=file.filename or "vintage.gif", options=opts)
+        cv_res = _get_extract_schematic_from_gif()(raw, filename=file.filename or "vintage.gif", options=opts)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to decode or analyze image: {exc}") from exc
 
@@ -365,7 +422,7 @@ def autofix_schematic(schematic: SchematicModel) -> Dict[str, Any]:
 
 @app.post("/api/simulate")
 def simulate_circuit(req: SimulationRequest) -> Dict[str, Any]:
-    return run_simulation(req)
+    return _get_run_simulation()(req)
 
 
 @app.post("/api/export/asc")
@@ -421,7 +478,7 @@ def _run_and_store_job(
         crop_h=crop_h,
     )
     try:
-        cv_res = extract_schematic_from_gif(raw, filename=filename, options=opts)
+        cv_res = _get_extract_schematic_from_gif()(raw, filename=filename, options=opts)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to decode or convert schematic image: {exc}") from exc
 
@@ -459,13 +516,20 @@ def _run_and_store_job(
 def get_store_stats(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
     """Return training archive stats, payment mode/price, demo tiles, and recent jobs."""
     archive = schematic_store.list_training_archive(limit=limit)
-    demos = [
-        {"id": tid, "name": info["name"], "subtitle": info["subtitle"]}
-        for tid, info in _DEMO_TILES.items()
-        if _resolve_demo_tile_path(info).exists()
-    ]
-    archive["demo_tiles"] = demos
+    archive["demo_tiles"] = _list_available_demo_tiles()
     return archive
+
+
+@app.get("/api/demo-tiles")
+def list_demo_tiles_endpoint() -> Dict[str, Any]:
+    """Return lightweight built-in demo tile metadata without loading or decoding any image bytes."""
+    return {"demo_tiles": _list_available_demo_tiles()}
+
+
+@app.get("/api/jobs")
+def list_jobs_endpoint(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
+    """Return lightweight metadata for recent conversion jobs from SQLite (zero image reads/base64)."""
+    return schematic_store.list_training_archive(limit=limit)
 
 
 @app.get("/api/training/archive")
@@ -527,6 +591,7 @@ def get_job_status(
     job_id: str,
     session_id: Optional[str] = Query(None),
     token: Optional[str] = Query(None),
+    include_previews: bool = Query(False),
 ) -> Dict[str, Any]:
     """Load an existing conversion job and optionally verify a returning Stripe Checkout session."""
     try:
@@ -539,7 +604,11 @@ def get_job_status(
 
         stored_tok = row["download_token"] or ""
         token_ok = bool(row["paid"] and token and stored_tok and _hmac.compare_digest(token, stored_tok))
-        return schematic_store.build_job_response(job_id, include_download_token=token_ok)
+        return schematic_store.build_job_response(
+            job_id,
+            include_download_token=token_ok,
+            include_inline_previews=include_previews,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}") from exc
     except PermissionError as exc:

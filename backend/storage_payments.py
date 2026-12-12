@@ -31,16 +31,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import cv2
-import httpx
-import numpy as np
-
 from .fullres_previews import (
     build_job_preview_urls,
     get_job_fullres_layer,
     render_fullres_layer,
 )
-from .vision_model.schema import CLASS_TO_ID, NUM_KEYPOINTS
 
 PRICE_CENTS = 100  # $1.00 USD
 PRICE_CURRENCY = "usd"
@@ -84,6 +79,8 @@ def _build_yolo_pose_labels(cv_res: Dict[str, Any]) -> Tuple[str, int]:
     format (`class cx cy w h kp0x kp0y v0 ... kp3x kp3y v3`) so stored uploads
     can be dropped directly into future training rounds.
     """
+    from .vision_model.schema import CLASS_TO_ID, NUM_KEYPOINTS
+
     meta = cv_res.get("meta") or {}
     img_w = float(max(1, int(meta.get("orig_width") or 1)))
     img_h = float(max(1, int(meta.get("orig_height") or 1)))
@@ -269,7 +266,16 @@ class SchematicStore:
         (job_dir / "vector.svg").write_text(cv_res.get("vector_svg") or "", encoding="utf-8")
         (job_dir / "schematic.json").write_text(json.dumps(sch_dict, indent=2), encoding="utf-8")
 
-        # 5. Save preview cache so archived jobs can be re-opened cleanly
+        # 5. Save lightweight view metadata (zero base64 blobs) + preview cache for backwards compat
+        view_meta_payload = {
+            "meta": meta,
+            "erc": erc_dict,
+            "ocr_tokens": cv_res.get("ocr_tokens") or [],
+            "vector_summary": cv_res.get("vector_summary") or {},
+            "crop_box": list(crop_box) if crop_box else None,
+        }
+        (job_dir / "job_view.json").write_text(json.dumps(view_meta_payload), encoding="utf-8")
+
         preview_payload = {
             "schematic": sch_dict,
             "meta": meta,
@@ -348,7 +354,11 @@ class SchematicStore:
                 ),
             )
 
-        return self.build_job_response(job_id, preview_payload=preview_payload)
+        return self.build_job_response(
+            job_id,
+            preview_payload=preview_payload,
+            include_inline_previews=True,
+        )
 
     def get_job_row(self, job_id: str) -> Optional[sqlite3.Row]:
         with self._connect() as conn:
@@ -360,18 +370,28 @@ class SchematicStore:
         *,
         preview_payload: Optional[Dict[str, Any]] = None,
         include_download_token: bool = False,
+        include_inline_previews: Optional[bool] = None,
     ) -> Dict[str, Any]:
         row = self.get_job_row(job_id)
         if row is None:
             raise KeyError(f"Job not found: {job_id}")
 
+        if include_inline_previews is None:
+            include_inline_previews = preview_payload is not None
+
         job_dir = Path(row["training_dir"])
         if preview_payload is None:
-            cache_file = job_dir / "preview_cache.json"
-            if cache_file.exists():
-                preview_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+            view_file = job_dir / "job_view.json"
+            sch_file = job_dir / "schematic.json"
+            if (not include_inline_previews) and view_file.exists() and sch_file.exists():
+                preview_payload = json.loads(view_file.read_text(encoding="utf-8"))
+                preview_payload["schematic"] = json.loads(sch_file.read_text(encoding="utf-8"))
             else:
-                preview_payload = {}
+                cache_file = job_dir / "preview_cache.json"
+                if cache_file.exists():
+                    preview_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+                else:
+                    preview_payload = {}
 
         paid = bool(row["paid"])
         token = row["download_token"] if (paid and include_download_token) else None
@@ -437,10 +457,10 @@ class SchematicStore:
             "meta": preview_payload.get("meta"),
             "erc": preview_payload.get("erc"),
             "ocr_tokens": preview_payload.get("ocr_tokens", []),
-            "previews": preview_payload.get("previews", {}),
+            "previews": preview_payload.get("previews", {}) if include_inline_previews else {},
             "preview_urls": build_job_preview_urls(job_id),
             "vector_summary": preview_payload.get("vector_summary", {}),
-            "gif_b64": preview_payload.get("gif_b64"),
+            "gif_b64": preview_payload.get("gif_b64") if include_inline_previews else None,
         }
         return resp
 
@@ -495,6 +515,8 @@ class SchematicStore:
             }
             if buyer_email:
                 form_data["customer_email"] = buyer_email
+
+            import httpx
 
             r = httpx.post(
                 "https://api.stripe.com/v1/checkout/sessions",
@@ -635,6 +657,8 @@ class SchematicStore:
         """Verify a returning Stripe Checkout session server-side and unlock downloads if paid."""
         if not self.stripe_secret_key:
             raise PermissionError("STRIPE_SECRET_KEY is not configured.")
+
+        import httpx
 
         r = httpx.get(
             f"https://api.stripe.com/v1/checkout/sessions/{session_id}",

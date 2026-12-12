@@ -14,7 +14,8 @@ const state = {
   samples: [],
   currentSampleId: null,
   uploadedFile: null,      // Original File object for re-running local OpenCV extraction
-  fullImageDataUrl: null,  // Uncropped image for interactive Subcircuit Crop dialog
+  fullImageDataUrl: null,  // Uncropped image URL for interactive Subcircuit Crop dialog
+  _fullImageObjectUrl: null,
   activeCrop: null,        // { x, y, w, h } normalized 0..1
   previews: {},            // { original, preprocessed, vectors, wires, detections } base64 fallbacks
   previewUrls: {},         // { original, preprocessed, vectors, wires, detections } full native-res URLs
@@ -827,17 +828,29 @@ async function initApp() {
     sel.appendChild(opt);
   }
 
-  // Load the iconic 1974 2N2222 Common-Emitter Preamp sample (verified + GIF underlay) on startup
-  // so user immediately sees the full vintage GIF underlay, schematic, ERC, Bode & scope!
-  if (state.samples.length) {
-    await loadSample(state.samples[0].id, "reference", true);
+  // Do NOT auto-load sample GIFs or run CV/ONNX/RapidOCR/SPICE on initial page open;
+  // load only when the user explicitly clicks a button, uploads a file, or passes ?sample=<id>.
+  const params = new URLSearchParams(window.location.search);
+  const requestedSample = params.get("sample");
+  if (requestedSample && state.samples.some((s) => s.id === requestedSample)) {
+    sel.value = requestedSample;
+    const requestedMode = params.get("mode") === "cv" ? "cv" : "reference";
+    await loadSample(requestedSample, requestedMode, requestedMode === "reference");
+  } else {
+    editor.render();
+    $("hudToolStatus").textContent = "Ready — Upload a GIF or click Extract Sample / Load Verified";
   }
 }
 
 async function loadSample(sampleId, mode = "cv", autoSim = false) {
   state.currentSampleId = sampleId;
   state.uploadedFile = null;
+  if (state._fullImageObjectUrl) {
+    URL.revokeObjectURL(state._fullImageObjectUrl);
+    state._fullImageObjectUrl = null;
+  }
   state.fullImageDataUrl = null;
+  state.activeLayer = mode === "reference" ? "original" : "detections";
   const opts = getCVOptions();
   const qs = new URLSearchParams({
     mode,
@@ -890,9 +903,11 @@ async function uploadAndExtractFile(file, cropRect = null) {
   $("btnClearCrop").hidden = !cropRect;
 
   if (!cropRect) {
-    const reader = new FileReader();
-    reader.onload = () => { state.fullImageDataUrl = reader.result; };
-    reader.readAsDataURL(file);
+    if (state._fullImageObjectUrl) {
+      URL.revokeObjectURL(state._fullImageObjectUrl);
+    }
+    state._fullImageObjectUrl = URL.createObjectURL(file);
+    state.fullImageDataUrl = state._fullImageObjectUrl;
   }
 
   const opts = getCVOptions();

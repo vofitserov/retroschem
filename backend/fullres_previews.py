@@ -34,16 +34,32 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
-import cv2
-import numpy as np
-from PIL import Image
+if TYPE_CHECKING:
+    import numpy as np
 
-# Support ultra-high-resolution vintage service-manual scans (e.g. 10200x13200 = 134.6 MP)
-# without triggering Pillow DecompressionBombWarning.
-if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
-    Image.MAX_IMAGE_PIXELS = 300_000_000
+
+def _get_cv2():
+    import cv2
+
+    return cv2
+
+
+def _get_np():
+    import numpy as np
+
+    return np
+
+
+def _get_pil_image():
+    from PIL import Image
+
+    # Support ultra-high-resolution vintage service-manual scans (e.g. 10200x13200 = 134.6 MP)
+    # without triggering Pillow DecompressionBombWarning.
+    if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
+        Image.MAX_IMAGE_PIXELS = 300_000_000
+    return Image
 
 VALID_LAYERS: Tuple[str, ...] = (
     "original",
@@ -95,6 +111,41 @@ def parse_png_dimensions(png_bytes: bytes) -> Optional[Tuple[int, int]]:
     return int(w), int(h)
 
 
+def parse_jpeg_dimensions(jpeg_bytes: bytes) -> Optional[Tuple[int, int]]:
+    """Fast pure-Python JPEG SOF marker dimension reader without importing PIL or decoding pixels."""
+    n = len(jpeg_bytes)
+    if n < 4 or jpeg_bytes[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 3 < n:
+        if jpeg_bytes[i] != 0xFF:
+            i += 1
+            continue
+        while i < n and jpeg_bytes[i] == 0xFF:
+            i += 1
+        if i >= n:
+            break
+        marker = jpeg_bytes[i]
+        i += 1
+        if marker in (0xD8, 0xD9) or (0xD0 <= marker <= 0xD7) or marker == 0x01:
+            continue
+        if marker == 0xDA:  # Start of Scan — no SOF beyond this
+            break
+        if i + 2 > n:
+            break
+        seg_len = struct.unpack(">H", jpeg_bytes[i : i + 2])[0]
+        if seg_len < 2 or i + seg_len > n:
+            break
+        # SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            if i + 7 <= n:
+                h, w = struct.unpack(">HH", jpeg_bytes[i + 3 : i + 7])
+                return int(w), int(h)
+            break
+        i += seg_len
+    return None
+
+
 def decode_data_url_bytes(data_url: Optional[str]) -> Optional[bytes]:
     if not data_url or "," not in data_url:
         return None
@@ -136,6 +187,9 @@ def _apply_crop_bgr(
 def _apply_page_rotation_bgr(bgr: np.ndarray, page_rotation_deg: int) -> np.ndarray:
     """Apply CCW 90°/180°/270° page orientation correction matching cv_pipeline."""
     d = int(page_rotation_deg or 0) % 360
+    if d == 0:
+        return bgr
+    cv2 = _get_cv2()
     if d == 90:
         return cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
     if d == 180:
@@ -154,6 +208,8 @@ def decode_native_bgr(
     Decode raw uploaded bytes at 100% native resolution into an OpenCV BGR array
     (flattening any alpha transparency onto white), applying optional normalized ROI crop.
     """
+    cv2 = _get_cv2()
+    np = _get_np()
     # Fast OpenCV path for standard non-GIF rasters (avoids PIL overhead on 65MP scans)
     is_gif = raw_bytes[:6] in (b"GIF87a", b"GIF89a")
     bgr: Optional[np.ndarray] = None
@@ -175,6 +231,7 @@ def decode_native_bgr(
                     bgr = np.clip(comp, 0, 255).astype(np.uint8)
 
     if bgr is None:
+        Image = _get_pil_image()
         with Image.open(io.BytesIO(raw_bytes)) as im:
             n_frames = getattr(im, "n_frames", 1)
             best_rgb = None
@@ -196,6 +253,8 @@ def decode_native_bgr(
 
 
 def _native_gray_from_bgr(bgr: np.ndarray) -> np.ndarray:
+    cv2 = _get_cv2()
+    np = _get_np()
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     if float(np.median(gray[::4, ::4])) < 115.0:
         gray = 255 - gray
@@ -203,6 +262,7 @@ def _native_gray_from_bgr(bgr: np.ndarray) -> np.ndarray:
 
 
 def _encode_bgr_jpeg(bgr: np.ndarray, quality: int = 94) -> bytes:
+    cv2 = _get_cv2()
     ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
     if not ok:
         raise RuntimeError("Failed to encode full-resolution JPEG image")
@@ -210,11 +270,15 @@ def _encode_bgr_jpeg(bgr: np.ndarray, quality: int = 94) -> bytes:
 
 
 def _parse_image_dimensions(img_bytes: bytes) -> Optional[Tuple[int, int]]:
-    """Read image (width, height) from PNG IHDR or PIL header without pixel decoding."""
+    """Read image (width, height) from PNG IHDR, JPEG SOF, or PIL header without pixel decoding."""
     pdims = parse_png_dimensions(img_bytes)
     if pdims is not None:
         return pdims
+    jdims = parse_jpeg_dimensions(img_bytes)
+    if jdims is not None:
+        return jdims
     try:
+        Image = _get_pil_image()
         with Image.open(io.BytesIO(img_bytes)) as im:
             w, h = im.size
             return int(w), int(h)
@@ -223,6 +287,7 @@ def _parse_image_dimensions(img_bytes: bytes) -> Optional[Tuple[int, int]]:
 
 
 def _encode_bgr_png(bgr: np.ndarray, compress_level: int = 1) -> bytes:
+    cv2 = _get_cv2()
     ok, buf = cv2.imencode(".png", bgr, [cv2.IMWRITE_PNG_COMPRESSION, compress_level])
     if not ok:
         raise RuntimeError("Failed to encode full-resolution PNG image")
@@ -234,6 +299,7 @@ def _encode_palette_png(index_map: np.ndarray, rgb_palette: Sequence[Tuple[int, 
     Encode a single-channel uint8 palette index image into an ultra-fast, compact
     lossless indexed PNG via PIL (encodes 9527x6806 in ~60-80ms at ~1-3 MB!).
     """
+    Image = _get_pil_image()
     flat: List[int] = []
     for r, g, b in rgb_palette:
         flat.extend((int(r), int(g), int(b)))
@@ -260,7 +326,12 @@ def _inspect_raw_passthrough(
     if png_dims is not None:
         return raw_bytes, "image/png", png_dims[0], png_dims[1]
 
+    jpeg_dims = parse_jpeg_dimensions(raw_bytes)
+    if jpeg_dims is not None:
+        return raw_bytes, "image/jpeg", jpeg_dims[0], jpeg_dims[1]
+
     try:
+        Image = _get_pil_image()
         with Image.open(io.BytesIO(raw_bytes)) as im:
             fmt = (im.format or "").upper()
             w, h = im.size
@@ -404,6 +475,7 @@ def _derive_insulated_crossings(
                 c_grid.setdefault((gx, gy), []).append((bx, by, bx + bw, by + bh))
 
     # Vectorized intersection detection via numpy (chunked to keep memory tiny)
+    np = _get_np()
     h_arr = np.asarray(h_segs, dtype=np.float32)  # (Nh, 3): x0, x1, y
     v_arr = np.asarray(v_segs, dtype=np.float32)  # (Nv, 3): x, y0, y1
     margin = 5.0
@@ -477,6 +549,8 @@ def _render_preprocessed_fullres(
     meta: Dict[str, Any],
 ) -> bytes:
     """Render full-native-resolution blueprint phosphor binarized view as compact palette PNG."""
+    cv2 = _get_cv2()
+    np = _get_np()
     h, w = gray.shape[:2]
     _, bin_full = cv2.threshold(gray, 215, 255, cv2.THRESH_BINARY_INV)
     idx = (bin_full > 0).astype(np.uint8)
@@ -504,6 +578,8 @@ def _render_vectors_fullres(
     components: Sequence[Dict[str, Any]],
 ) -> bytes:
     """Render full-native-resolution vector decomposition primitives as compact palette PNG."""
+    cv2 = _get_cv2()
+    np = _get_np()
     idx = np.zeros((orig_h, orig_w), dtype=np.uint8)
     s = max(1.0, float(max(orig_w, orig_h)) / 2400.0)
     wire_t = max(2, min(4, int(round(1.0 * s))))
@@ -574,6 +650,8 @@ def _render_wires_fullres(
     crossings: Sequence[Tuple[int, int]],
 ) -> bytes:
     """Render full-native-resolution Wire Graph (wires, green junctions, red crossings) as palette PNG."""
+    cv2 = _get_cv2()
+    np = _get_np()
     h, w = gray.shape[:2]
     _, bin_full = cv2.threshold(gray, 215, 255, cv2.THRESH_BINARY_INV)
     idx = (bin_full > 0).astype(np.uint8)
@@ -619,6 +697,7 @@ def _render_detections_fullres(
     native-resolution grayscale schematic pixels (e.g. 9527x6806) with properly
     scaled boxes, pin keypoints, numbered IC pins, junctions, crossings, and modules.
     """
+    cv2 = _get_cv2()
     h, w = gray.shape[:2]
     det_vis = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 
@@ -992,13 +1071,23 @@ class FullResAssetCache:
 
     def __init__(self, max_sessions: int = 16, base_dir: Optional[Path] = None) -> None:
         self.max_sessions = max(2, int(max_sessions))
-        if base_dir is not None:
-            self.base_dir = Path(base_dir)
-            self.base_dir.mkdir(parents=True, exist_ok=True)
-        else:
-            self.base_dir = Path(tempfile.mkdtemp(prefix="retroschem_fullres_"))
         self._lock = threading.Lock()
         self._sessions: "OrderedDict[str, _AssetSession]" = OrderedDict()
+        if base_dir is not None:
+            self._base_dir: Optional[Path] = Path(base_dir)
+            self._base_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            # Lazily allocate temp dir on first session registration so server cold start
+            # performs zero filesystem mutations.
+            self._base_dir = None
+
+    @property
+    def base_dir(self) -> Path:
+        if self._base_dir is None:
+            with self._lock:
+                if self._base_dir is None:
+                    self._base_dir = Path(tempfile.mkdtemp(prefix="retroschem_fullres_"))
+        return self._base_dir
 
     def register_session(
         self,

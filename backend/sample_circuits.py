@@ -16,10 +16,6 @@ import io
 import math
 from typing import Any, Dict, List, Tuple
 
-import cv2
-import numpy as np
-from PIL import Image
-
 from .models import (
     ComponentModel,
     JunctionModel,
@@ -382,6 +378,10 @@ def render_vintage_schematic_gif(schematic: SchematicModel, add_scan_grain: bool
     diagram (warm paper tint, US zig-zag resistors, circled BJTs/JFETs, curved electrolytics,
     filled junction dots, crisp vintage monospace RefDes & values).
     """
+    import cv2
+    import numpy as np
+    from PIL import Image
+
     w = max(760, schematic.sheet_width)
     h = max(480, schematic.sheet_height)
 
