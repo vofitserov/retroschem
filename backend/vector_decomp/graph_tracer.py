@@ -11,6 +11,8 @@ guarantee (zero false shorts at crossings, zero grid-quantization splits).
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+import heapq
 import math
 import re
 from collections import defaultdict, deque
@@ -2502,42 +2504,16 @@ def trace_and_project_schematic_topology(
                             same_wires.append((ex, ey, tx, ty))
                             break
 
-    # Emit JunctionModels ONLY at true same-net intersections (never touching foreign wires/pins!)
-    sch_wires = [
+    # 4. Build NetLabelModels (grounds & OCR rail flags) BEFORE overshoot trimming so
+    #    every wire-anchored ground/net label coordinate is protected and never orphaned.
+    #    First check if the projected label already sits on a same-net wire (dist == 0)
+    #    so it never snaps away onto a nearby 16-unit overshoot tip!
+    raw_wires = [
         WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
         for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
     ]
-    wire_net_by_idx = [n for (_, _, _, _, n) in accepted_wires]
+    raw_wire_nets = [n for (_, _, _, _, n) in accepted_wires]
 
-    sch_junctions: List[JunctionModel] = []
-    seen_junc_pts: Set[Tuple[int, int]] = set()
-    for i in range(len(accepted_wires)):
-        x1a, y1a, x2a, y2a, na = accepted_wires[i]
-        if y1a != y2a:
-            continue
-        for j in range(len(accepted_wires)):
-            x1b, y1b, x2b, y2b, nb = accepted_wires[j]
-            if x1b != x2b or na != nb:
-                continue
-            ix_s, iy_s = x1b, y1a
-            if min(x1a, x2a) <= ix_s <= max(x1a, x2a) and min(y1b, y2b) <= iy_s <= max(y1b, y2b):
-                h_int = min(x1a, x2a) < ix_s < max(x1a, x2a)
-                v_int = min(y1b, y2b) < iy_s < max(y1b, y2b)
-                if not (h_int or v_int):
-                    continue
-                if (ix_s, iy_s) in seen_junc_pts:
-                    continue
-                if pin_coord_to_tnet.get((ix_s, iy_s), na) != na:
-                    continue
-                foreign_at_pt = any(
-                    wire_net_by_idx[k] != na and point_on_segment((ix_s, iy_s), sch_wires[k], tol=2)
-                    for k in range(len(sch_wires))
-                )
-                if not foreign_at_pt:
-                    seen_junc_pts.add((ix_s, iy_s))
-                    sch_junctions.append(JunctionModel(x=ix_s, y=iy_s))
-
-    # 4. Build NetLabelModels (grounds, OCR rail flags, + topology-unifying pin labels)
     labels: List[NetLabelModel] = []
     placed_label_keys: Set[Tuple[str, int, int]] = set()
     lbl_id_num = 1
@@ -2565,17 +2541,22 @@ def trace_and_project_schematic_topology(
             else px_to_sch(g.cx, float(g.bbox[1]))
         )
         best_pt = (gx, gy)
-        best_d = 48.0
-        for sw, wn in zip(sch_wires, wire_net_by_idx):
-            if wn != "0":
-                continue
-            for pt in ((sw.x1, sw.y1), (sw.x2, sw.y2)):
-                d = math.hypot(pt[0] - gx, pt[1] - gy)
-                if d < best_d:
-                    best_d = d
-                    best_pt = pt
+        on_gnd_wire = any(
+            wn == "0" and point_on_segment(best_pt, sw, tol=2)
+            for sw, wn in zip(raw_wires, raw_wire_nets)
+        )
+        if not on_gnd_wire:
+            best_d = 48.0
+            for sw, wn in zip(raw_wires, raw_wire_nets):
+                if wn != "0":
+                    continue
+                for pt in ((sw.x1, sw.y1), (sw.x2, sw.y2)):
+                    d = math.hypot(pt[0] - gx, pt[1] - gy)
+                    if d < best_d:
+                        best_d = d
+                        best_pt = pt
         if pin_coord_to_tnet.get(best_pt, "0") == "0" and not any(
-            wn != "0" and point_on_segment(best_pt, sw, tol=2) for sw, wn in zip(sch_wires, wire_net_by_idx)
+            wn != "0" and point_on_segment(best_pt, sw, tol=2) for sw, wn in zip(raw_wires, raw_wire_nets)
         ):
             _add_label("0", best_pt[0], best_pt[1])
         else:
@@ -2595,15 +2576,20 @@ def trace_and_project_schematic_topology(
             used_non_global_flag_names.add(lname.upper())
 
         best_pt = (lx, ly)
-        best_d = 64.0
-        for sw, wn in zip(sch_wires, wire_net_by_idx):
-            if target_tnet is not None and wn != target_tnet:
-                continue
-            for pt in ((sw.x1, sw.y1), (sw.x2, sw.y2)):
-                d = math.hypot(pt[0] - lx, pt[1] - ly)
-                if d < best_d:
-                    best_d = d
-                    best_pt = pt
+        on_target_wire = any(
+            (target_tnet is None or wn == target_tnet) and point_on_segment(best_pt, sw, tol=2)
+            for sw, wn in zip(raw_wires, raw_wire_nets)
+        )
+        if not on_target_wire:
+            best_d = 64.0
+            for sw, wn in zip(raw_wires, raw_wire_nets):
+                if target_tnet is not None and wn != target_tnet:
+                    continue
+                for pt in ((sw.x1, sw.y1), (sw.x2, sw.y2)):
+                    d = math.hypot(pt[0] - lx, pt[1] - ly)
+                    if d < best_d:
+                        best_d = d
+                        best_pt = pt
 
         collides_foreign = (
             target_tnet is not None
@@ -2611,13 +2597,13 @@ def trace_and_project_schematic_topology(
                 (best_pt in pin_coord_to_tnet and pin_coord_to_tnet[best_pt] != target_tnet)
                 or any(
                     wn != target_tnet and point_on_segment(best_pt, sw, tol=2)
-                    for sw, wn in zip(sch_wires, wire_net_by_idx)
+                    for sw, wn in zip(raw_wires, raw_wire_nets)
                 )
             )
         )
         if collides_foreign:
             best_pt = (lx, ly)
-            if any(point_on_segment(best_pt, sw, tol=2) for sw in sch_wires) or best_pt in pin_coord_to_tnet:
+            if any(point_on_segment(best_pt, sw, tol=2) for sw in raw_wires) or best_pt in pin_coord_to_tnet:
                 continue
 
         lid = _add_label(lname, best_pt[0], best_pt[1])
@@ -2631,6 +2617,24 @@ def trace_and_project_schematic_topology(
                 ):
                     tok.assigned_element_id = lid
                     break
+
+    # Trim dead-end overshoot stubs past T-junctions & L-corners while protecting ALL pins & labels,
+    # then rebuild WireModels and emit crisp JunctionModels ONLY at true degree >= 3 intersections!
+    protected_points: Set[Tuple[int, int]] = set(pin_coord_to_tnet.keys())
+    for lbl in labels:
+        protected_points.add((int(lbl.x), int(lbl.y)))
+
+    accepted_wires = _trim_junction_overshoot_stubs(
+        accepted_wires,
+        protected_points,
+        two_pin_bodies=two_pin_bodies,
+        pin_points=set(pin_coord_to_tnet.keys()),
+    )
+    sch_wires = [
+        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
+        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
+    ]
+    sch_junctions = _emit_clean_same_net_junctions(accepted_wires, pin_coord_to_tnet)
 
     # 5. Final Topology Verification Pass via extract_topology
     #    Guarantees exact 1-to-1 pin-net fidelity (zero grid shorts, zero grid splits)!
@@ -2724,6 +2728,483 @@ def trace_and_project_schematic_topology(
                 _add_label(emit_name, rep_pt[0], rep_pt[1])
 
     return sch_wires, sch_junctions, labels, trace
+
+
+# ---------------------------------------------------------------------------
+# Junction Overshoot Stub Trimmer & Clean Same-Net Junction Emitter
+# ---------------------------------------------------------------------------
+
+def _trim_junction_overshoot_stubs(
+    accepted_wires: Sequence[Tuple[int, int, int, int, str]],
+    protected_points: Set[Tuple[int, int]],
+    *,
+    two_pin_bodies: Sequence[Tuple[Tuple[int, int], Tuple[int, int]]] = (),
+    pin_points: Optional[Set[Tuple[int, int]]] = None,
+    max_overshoot_len: int = 64,
+    max_whisker_len: int = 32,
+    max_crossbar_arm_len: int = 64,
+    max_pin_overshoot_len: int = 16,
+) -> List[Tuple[int, int, int, int, str]]:
+    """
+    Deterministically trim dead-end overshoot stubs protruding past same-net
+    3-wire T-junctions, 2-wire L-corners, and 2-pin component bodies without
+    ever breaking electrical topology or creating cross-net shorts.
+
+    Guarantees:
+    - Every point in `protected_points` (component pins + net/ground labels)
+      stays strictly covered by its net's wires (never orphaned).
+    - Every true 4-wire connected junction (all 4 arms leading to pins, labels,
+      or connected branches) keeps all 4 arms intact.
+    - Dead-end collinear overshoots (<= `max_overshoot_len`) past intersections,
+      dead-end crossbar hats, short perpendicular whiskers (<= `max_whisker_len`),
+      and dead-end 2-pin body intrusions are trimmed smoothly back to the junction
+      or pin, and collinear same-net edges are merged cleanly into maximal segments.
+    - Runs in O(W log W) via per-net bisect spatial indexing + priority heap so
+      9,000-wire large schematics complete in milliseconds.
+    """
+    if not accepted_wires:
+        return []
+
+    # 1. Global foreign-wire spatial index (ensures trimming never exposes a new
+    #    endpoint sitting on a foreign-net wire).
+    all_h_by_y: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+    all_v_by_x: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+    wires_by_net: Dict[str, List[Tuple[int, int, int, int]]] = {}
+    passthrough_diag: List[Tuple[int, int, int, int, str]] = []
+
+    for x1, y1, x2, y2, net_name in accepted_wires:
+        if x1 == x2 and y1 == y2:
+            continue
+        if y1 == y2:
+            lo, hi = (x1, x2) if x1 <= x2 else (x2, x1)
+            all_h_by_y[y1].append((lo, hi, net_name))
+            wires_by_net.setdefault(net_name, []).append((lo, y1, hi, y1))
+        elif x1 == x2:
+            lo, hi = (y1, y2) if y1 <= y2 else (y2, y1)
+            all_v_by_x[x1].append((lo, hi, net_name))
+            wires_by_net.setdefault(net_name, []).append((x1, lo, x1, hi))
+        else:
+            passthrough_diag.append((x1, y1, x2, y2, net_name))
+
+    def _touches_foreign(pt: Tuple[int, int], net_name: str) -> bool:
+        px, py = pt
+        for yy in (py - 2, py - 1, py, py + 1, py + 2):
+            for lo, hi, fnet in all_h_by_y.get(yy, ()):
+                if fnet != net_name and lo - 2 <= px <= hi + 2:
+                    return True
+        for xx in (px - 2, px - 1, px, px + 1, px + 2):
+            for lo, hi, fnet in all_v_by_x.get(xx, ()):
+                if fnet != net_name and lo - 2 <= py <= hi + 2:
+                    return True
+        return False
+
+    # 2. Pre-bucket protected points and 2-pin component bodies for O(1) lookup
+    prot_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    prot_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    for px, py in protected_points:
+        prot_by_y[py].append((px, py))
+        prot_by_x[px].append((px, py))
+
+    pin_set: Set[Tuple[int, int]] = set(pin_points) if pin_points is not None else set()
+    body_intrusions_by_pin: Dict[Tuple[int, int], List[Tuple[str, int, int]]] = defaultdict(list)
+    for (px1, py1), (px2, py2) in two_pin_bodies:
+        if py1 == py2 and px1 != px2:
+            lo, hi = (px1, px2) if px1 < px2 else (px2, px1)
+            body_intrusions_by_pin[(px1, py1)].append(("H", lo, hi))
+            body_intrusions_by_pin[(px2, py2)].append(("H", lo, hi))
+        elif px1 == px2 and py1 != py2:
+            lo, hi = (py1, py2) if py1 < py2 else (py2, py1)
+            body_intrusions_by_pin[(px1, py1)].append(("V", lo, hi))
+            body_intrusions_by_pin[(px2, py2)].append(("V", lo, hi))
+
+    def _is_body_intrusion(v: Tuple[int, int], u: Tuple[int, int]) -> bool:
+        for axis, lo, hi in body_intrusions_by_pin.get(v, ()):
+            if axis == "H" and u[1] == v[1] and lo < u[0] < hi:
+                return True
+            if axis == "V" and u[0] == v[0] and lo < u[1] < hi:
+                return True
+        return False
+
+    trimmed_output: List[Tuple[int, int, int, int, str]] = []
+
+    # 3. Per-net planarization, priority-ordered dead-end pruning, & maximal merging
+    for net_name, segs in wires_by_net.items():
+        # 3a. Merge collinear overlapping/touching segments first
+        h_raw: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        v_raw: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        for x1, y1, x2, y2 in segs:
+            if y1 == y2:
+                h_raw[y1].append((x1, x2))
+            else:
+                v_raw[x1].append((y1, y2))
+
+        merged_h: List[Tuple[int, int, int]] = []  # (x0, x1, y)
+        for y, ivals in sorted(h_raw.items()):
+            ivals.sort()
+            c0, c1 = ivals[0]
+            for n0, n1 in ivals[1:]:
+                if n0 <= c1:
+                    if n1 > c1:
+                        c1 = n1
+                else:
+                    merged_h.append((c0, c1, y))
+                    c0, c1 = n0, n1
+            merged_h.append((c0, c1, y))
+
+        merged_v: List[Tuple[int, int, int]] = []  # (x, y0, y1)
+        v_by_x: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
+        for x, ivals in sorted(v_raw.items()):
+            ivals.sort()
+            c0, c1 = ivals[0]
+            for n0, n1 in ivals[1:]:
+                if n0 <= c1:
+                    if n1 > c1:
+                        c1 = n1
+                else:
+                    vi = len(merged_v)
+                    merged_v.append((x, c0, c1))
+                    v_by_x[x].append((c0, c1, vi))
+                    c0, c1 = n0, n1
+            vi = len(merged_v)
+            merged_v.append((x, c0, c1))
+            v_by_x[x].append((c0, c1, vi))
+
+        # 3b. Split at all same-net HxV intersections & protected points (bisect O(N log N))
+        h_splits: List[Set[int]] = [{x0, x1} for x0, x1, _ in merged_h]
+        v_splits: List[Set[int]] = [{y0, y1} for _, y0, y1 in merged_v]
+        net_protected: Set[Tuple[int, int]] = set()
+        sorted_vx = sorted(v_by_x.keys())
+
+        for hi, (x0, x1, y) in enumerate(merged_h):
+            lo_idx = bisect_left(sorted_vx, x0)
+            hi_idx = bisect_right(sorted_vx, x1)
+            for vx in sorted_vx[lo_idx:hi_idx]:
+                for vy0, vy1, vi in v_by_x[vx]:
+                    if vy0 <= y <= vy1:
+                        h_splits[hi].add(vx)
+                        v_splits[vi].add(y)
+            for yy in (y - 2, y - 1, y, y + 1, y + 2):
+                for px, _ in prot_by_y.get(yy, ()):
+                    if x0 - 2 <= px <= x1 + 2:
+                        cx = min(max(px, x0), x1)
+                        h_splits[hi].add(cx)
+                        net_protected.add((cx, y))
+
+        for vi, (x, y0, y1) in enumerate(merged_v):
+            for xx in (x - 2, x - 1, x, x + 1, x + 2):
+                for _, py in prot_by_x.get(xx, ()):
+                    if y0 - 2 <= py <= y1 + 2:
+                        cy = min(max(py, y0), y1)
+                        v_splits[vi].add(cy)
+                        net_protected.add((x, cy))
+
+        # 3c. Build planar orthogonal adjacency graph
+        adj: Dict[Tuple[int, int], Set[Tuple[int, int]]] = defaultdict(set)
+        for hi, (_, _, y) in enumerate(merged_h):
+            xs = sorted(h_splits[hi])
+            for xa, xb in zip(xs, xs[1:]):
+                if xa != xb:
+                    a, b = (xa, y), (xb, y)
+                    adj[a].add(b)
+                    adj[b].add(a)
+        for vi, (x, _, _) in enumerate(merged_v):
+            ys = sorted(v_splits[vi])
+            for ya, yb in zip(ys, ys[1:]):
+                if ya != yb:
+                    a, b = (x, ya), (x, yb)
+                    adj[a].add(b)
+                    adj[b].add(a)
+
+        # Track which axes ("H"/"V") had a collinear overshoot trimmed at each vertex
+        trimmed_axes: Dict[Tuple[int, int], Set[str]] = defaultdict(set)
+
+        def _maybe_contract(node: Tuple[int, int]) -> None:
+            if node in net_protected or len(adj.get(node, ())) != 2:
+                return
+            a, b = tuple(adj[node])
+            if (a[0] == node[0] == b[0]) or (a[1] == node[1] == b[1]):
+                adj[a].discard(node)
+                adj[b].discard(node)
+                if a != b:
+                    adj[a].add(b)
+                    adj[b].add(a)
+                del adj[node]
+                trimmed_axes.pop(node, None)
+
+        def _classify_leaf(
+            u: Tuple[int, int],
+        ) -> Optional[Tuple[int, int, Tuple[int, int], Tuple[int, int], int]]:
+            nbrs = adj.get(u)
+            if not nbrs or len(nbrs) != 1 or u in net_protected:
+                return None
+            v = next(iter(nbrs))
+            vnbrs = adj.get(v)
+            if not vnbrs or len(vnbrs) < 2:
+                return None
+            seg_len = abs(u[0] - v[0]) + abs(u[1] - v[1])
+            if seg_len <= 0:
+                return None
+
+            axis = "H" if u[1] == v[1] else "V"
+            dx = u[0] - v[0]
+            dy = u[1] - v[1]
+            has_opposite = any(
+                (o[0] - v[0]) * dx + (o[1] - v[1]) * dy < 0
+                for o in vnbrs
+                if o != u
+            )
+
+            if not _touches_foreign(v, net_name):
+                # Cat 0: Dead-end stub intruding strictly into a 2-pin component body past its pin v
+                if seg_len <= max_overshoot_len and _is_body_intrusion(v, u):
+                    return (seg_len, 0, u, v, 0)
+
+                # Cat 1: Collinear overshoot past a junction / corner (deg(v) >= 3)
+                if len(vnbrs) >= 3 and has_opposite and seg_len <= max_overshoot_len:
+                    return (seg_len, 1, u, v, 1)
+
+                # Cat 2: Residual dead-end arm along the SAME axis as a trimmed overshoot at v
+                #        (cleanly removes 100%-dead-end crossbar hats & crossing smudges while
+                #         keeping every real perpendicular branch intact!)
+                if (
+                    axis in trimmed_axes.get(v, ())
+                    and (not has_opposite)
+                    and seg_len <= max_crossbar_arm_len
+                ):
+                    return (seg_len, 2, u, v, 2)
+
+                # Cat 3: Short dead-end perpendicular whisker off a straight-through wire (deg(v) >= 3)
+                if len(vnbrs) >= 3 and (not has_opposite) and seg_len <= max_whisker_len:
+                    others = [o for o in vnbrs if o != u]
+                    has_straight_through = False
+                    for i_o in range(len(others)):
+                        for j_o in range(i_o + 1, len(others)):
+                            a, b = others[i_o], others[j_o]
+                            if (a[0] == v[0] == b[0] and (a[1] - v[1]) * (b[1] - v[1]) < 0) or (
+                                a[1] == v[1] == b[1] and (a[0] - v[0]) * (b[0] - v[0]) < 0
+                            ):
+                                has_straight_through = True
+                                break
+                        if has_straight_through:
+                            break
+                    if has_straight_through:
+                        return (seg_len, 3, u, v, 3)
+
+                # Cat 4: Tiny 1-grid-cell collinear overshoot straight past a component pin (deg(v) == 2)
+                if (
+                    v in pin_set
+                    and len(vnbrs) == 2
+                    and has_opposite
+                    and seg_len <= max_pin_overshoot_len
+                ):
+                    return (seg_len, 4, u, v, 4)
+
+            # Cat 5: Short dead-end L-hook overshoot chain (u -> unprotected deg-2 corner(s) -> branch b)
+            #        where the chain exits a deg>=3 junction/corner `b` collinearly (e.g. when a pin shifts
+            #        1 grid cell leaving a 16+32u dead-end hook sticking past the true corner).
+            if len(vnbrs) == 2 and v not in net_protected and seg_len < max_overshoot_len:
+                prev_pt = u
+                cur_pt = v
+                total_len = seg_len
+                while (
+                    cur_pt not in net_protected
+                    and len(adj.get(cur_pt, ())) == 2
+                    and total_len <= max_overshoot_len
+                ):
+                    n_a, n_b = tuple(adj[cur_pt])
+                    nxt_pt = n_b if n_a == prev_pt else n_a
+                    total_len += abs(nxt_pt[0] - cur_pt[0]) + abs(nxt_pt[1] - cur_pt[1])
+                    prev_pt, cur_pt = cur_pt, nxt_pt
+                if total_len <= max_overshoot_len:
+                    bnbrs = adj.get(cur_pt, ())
+                    if len(bnbrs) >= 3 and not _touches_foreign(cur_pt, net_name):
+                        bdx = prev_pt[0] - cur_pt[0]
+                        bdy = prev_pt[1] - cur_pt[1]
+                        b_has_opp = any(
+                            (o[0] - cur_pt[0]) * bdx + (o[1] - cur_pt[1]) * bdy < 0
+                            for o in bnbrs
+                            if o != prev_pt
+                        )
+                        if b_has_opp:
+                            return (total_len, 5, u, cur_pt, 5)
+
+            return None
+
+        def _collect_reachable_leaves(start: Tuple[int, int]) -> List[Tuple[int, int]]:
+            """Collect `start` plus any dead-end leaf reachable via short unprotected deg-2 chains."""
+            out: List[Tuple[int, int]] = []
+            if start not in adj:
+                return out
+            out.append(start)
+            for nb in list(adj.get(start, ())):
+                out.append(nb)
+                if nb not in net_protected and len(adj.get(nb, ())) == 2:
+                    prev_pt, cur_pt = start, nb
+                    walked = abs(nb[0] - start[0]) + abs(nb[1] - start[1])
+                    while (
+                        cur_pt not in net_protected
+                        and len(adj.get(cur_pt, ())) == 2
+                        and walked <= max_overshoot_len
+                    ):
+                        n_a, n_b = tuple(adj[cur_pt])
+                        nxt_pt = n_b if n_a == prev_pt else n_a
+                        walked += abs(nxt_pt[0] - cur_pt[0]) + abs(nxt_pt[1] - cur_pt[1])
+                        prev_pt, cur_pt = cur_pt, nxt_pt
+                    if cur_pt in adj and len(adj[cur_pt]) == 1:
+                        out.append(cur_pt)
+            return out
+
+        # 3d. Priority-ordered iterative pruning (shortest overshoot first -> deterministic)
+        heap: List[Tuple[int, int, Tuple[int, int], Tuple[int, int], int]] = []
+        for node in list(adj.keys()):
+            item = _classify_leaf(node)
+            if item is not None:
+                heapq.heappush(heap, item)
+
+        while heap:
+            item = heapq.heappop(heap)
+            _, _, u, v, cat = item
+            cur = _classify_leaf(u)
+            if cur != item:
+                continue
+
+            if cat == 5:
+                # Prune entire unprotected dead-end L-hook chain from u back to branch v
+                prev_pt = u
+                cur_pt = next(iter(adj[u]))
+                del adj[u]
+                trimmed_axes.pop(u, None)
+                while cur_pt != v:
+                    n_a, n_b = tuple(adj[cur_pt])
+                    nxt_pt = n_b if n_a == prev_pt else n_a
+                    del adj[cur_pt]
+                    trimmed_axes.pop(cur_pt, None)
+                    prev_pt, cur_pt = cur_pt, nxt_pt
+                axis = "H" if prev_pt[1] == v[1] else "V"
+                adj[v].discard(prev_pt)
+                trimmed_axes[v].add(axis)
+            else:
+                axis = "H" if u[1] == v[1] else "V"
+                adj[v].discard(u)
+                del adj[u]
+                trimmed_axes.pop(u, None)
+                if cat == 1:
+                    trimmed_axes[v].add(axis)
+
+            recheck_seeds = list(adj.get(v, ()))
+            recheck_seeds.append(v)
+            _maybe_contract(v)
+
+            seen_cands: Set[Tuple[int, int]] = set()
+            for seed in recheck_seeds:
+                for cand in _collect_reachable_leaves(seed):
+                    if cand not in seen_cands and cand in adj:
+                        seen_cands.add(cand)
+                        nxt = _classify_leaf(cand)
+                        if nxt is not None:
+                            heapq.heappush(heap, nxt)
+
+        # 3e. Reconstruct maximal clean orthogonal wires from the pruned planar graph
+        h_edges: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        v_edges: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        for u, nbrs in adj.items():
+            for v in nbrs:
+                if u < v:
+                    if u[1] == v[1]:
+                        h_edges[u[1]].append((u[0], v[0]))
+                    elif u[0] == v[0]:
+                        v_edges[u[0]].append((u[1], v[1]))
+
+        for y, ivals in sorted(h_edges.items()):
+            ivals.sort()
+            c0, c1 = ivals[0]
+            for n0, n1 in ivals[1:]:
+                if n0 <= c1:
+                    if n1 > c1:
+                        c1 = n1
+                else:
+                    trimmed_output.append((c0, y, c1, y, net_name))
+                    c0, c1 = n0, n1
+            trimmed_output.append((c0, y, c1, y, net_name))
+
+        for x, ivals in sorted(v_edges.items()):
+            ivals.sort()
+            c0, c1 = ivals[0]
+            for n0, n1 in ivals[1:]:
+                if n0 <= c1:
+                    if n1 > c1:
+                        c1 = n1
+                else:
+                    trimmed_output.append((x, c0, x, c1, net_name))
+                    c0, c1 = n0, n1
+            trimmed_output.append((x, c0, x, c1, net_name))
+
+    trimmed_output.extend(passthrough_diag)
+    return trimmed_output
+
+
+def _emit_clean_same_net_junctions(
+    accepted_wires: Sequence[Tuple[int, int, int, int, str]],
+    pin_coord_to_tnet: Dict[Tuple[int, int], str],
+) -> List[JunctionModel]:
+    """
+    Emit `JunctionModel` dots ONLY at true same-net degree >= 3 intersections
+    (3-wire T-junctions and 4-wire connected crosses), NEVER at smooth 2-wire
+    L-corners and NEVER touching foreign wires or pins. Runs in O(W log W).
+    """
+    all_h_by_y: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+    all_v_by_x: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+    h_by_net: Dict[str, List[Tuple[int, int, int]]] = defaultdict(list)
+    v_by_net: Dict[str, Dict[int, List[Tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
+
+    for x1, y1, x2, y2, net_name in accepted_wires:
+        if y1 == y2 and x1 != x2:
+            lo, hi = (x1, x2) if x1 <= x2 else (x2, x1)
+            all_h_by_y[y1].append((lo, hi, net_name))
+            h_by_net[net_name].append((lo, hi, y1))
+        elif x1 == x2 and y1 != y2:
+            lo, hi = (y1, y2) if y1 <= y2 else (y2, y1)
+            all_v_by_x[x1].append((lo, hi, net_name))
+            v_by_net[net_name][x1].append((lo, hi))
+
+    def _point_has_foreign_wire(pt: Tuple[int, int], net_name: str) -> bool:
+        px, py = pt
+        for yy in (py - 2, py - 1, py, py + 1, py + 2):
+            for lo, hi, fnet in all_h_by_y.get(yy, ()):
+                if fnet != net_name and lo - 2 <= px <= hi + 2:
+                    return True
+        for xx in (px - 2, px - 1, px, px + 1, px + 2):
+            for lo, hi, fnet in all_v_by_x.get(xx, ()):
+                if fnet != net_name and lo - 2 <= py <= hi + 2:
+                    return True
+        return False
+
+    sch_junctions: List[JunctionModel] = []
+    seen_junc_pts: Set[Tuple[int, int]] = set()
+    for net_name, net_h in h_by_net.items():
+        net_v_map = v_by_net.get(net_name)
+        if not net_v_map:
+            continue
+        sorted_vx = sorted(net_v_map.keys())
+        for hx0, hx1, hy in net_h:
+            lo_idx = bisect_left(sorted_vx, hx0)
+            hi_idx = bisect_right(sorted_vx, hx1)
+            for vx in sorted_vx[lo_idx:hi_idx]:
+                for vy0, vy1 in net_v_map[vx]:
+                    if vy0 <= hy <= vy1:
+                        h_int = hx0 < vx < hx1
+                        v_int = vy0 < hy < vy1
+                        if not (h_int or v_int):
+                            continue
+                        pt = (vx, hy)
+                        if pt in seen_junc_pts:
+                            continue
+                        if pin_coord_to_tnet.get(pt, net_name) != net_name:
+                            continue
+                        if not _point_has_foreign_wire(pt, net_name):
+                            seen_junc_pts.add(pt)
+                            sch_junctions.append(JunctionModel(x=vx, y=hy))
+    return sch_junctions
 
 
 # ---------------------------------------------------------------------------
@@ -2955,6 +3436,7 @@ def project_trace_to_schematic_grid(
             pins_by_x[pt[0]].append((pt[1], tn))
 
     # 3. Spatial indexes for O(1) conflict checking on orthogonal wires
+    two_pin_bodies: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
     h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     for comp in components:
@@ -2962,6 +3444,7 @@ def project_trace_to_schematic_grid(
         if len(wpins) == 2:
             px1, py1 = int(wpins[0]["x"]), int(wpins[0]["y"])
             px2, py2 = int(wpins[1]["x"]), int(wpins[1]["y"])
+            two_pin_bodies.append(((px1, py1), (px2, py2)))
             if py1 == py2:
                 h_bodies_by_y[py1].append((min(px1, px2), max(px1, px2)))
             elif px1 == px2:
@@ -3126,36 +3609,18 @@ def project_trace_to_schematic_grid(
                             _try_add_wire(ex, ey, tx, ty, tnet)
                             break
 
-    # Emit JunctionModels ONLY at true same-net intersections (grouped by net -> O(N))
-    sch_wires = [
-        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
-        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
-    ]
+    def _point_on_same_net_wire(pt: Tuple[int, int], net_name: Optional[str]) -> bool:
+        px, py = pt
+        for x_lo, x_hi, wnet in h_wires_by_y.get(py, ()):
+            if (net_name is None or wnet == net_name) and x_lo - 2 <= px <= x_hi + 2:
+                return True
+        for y_lo, y_hi, wnet in v_wires_by_x.get(px, ()):
+            if (net_name is None or wnet == net_name) and y_lo - 2 <= py <= y_hi + 2:
+                return True
+        return False
 
-    sch_junctions: List[JunctionModel] = []
-    seen_junc_pts: Set[Tuple[int, int]] = set()
-    for net_name, nw_list in wires_by_net.items():
-        net_h = [(min(x1, x2), max(x1, x2), y1) for x1, y1, x2, y2 in nw_list if y1 == y2]
-        net_v = [(x1, min(y1, y2), max(y1, y2)) for x1, y1, x2, y2 in nw_list if x1 == x2]
-        if not net_h or not net_v:
-            continue
-        for hx0, hx1, hy in net_h:
-            for vx, vy0, vy1 in net_v:
-                if hx0 <= vx <= hx1 and vy0 <= hy <= vy1:
-                    h_int = hx0 < vx < hx1
-                    v_int = vy0 < hy < vy1
-                    if not (h_int or v_int):
-                        continue
-                    pt = (vx, hy)
-                    if pt in seen_junc_pts:
-                        continue
-                    if pin_coord_to_tnet.get(pt, net_name) != net_name:
-                        continue
-                    if not _point_has_foreign_wire(pt, net_name):
-                        seen_junc_pts.add(pt)
-                        sch_junctions.append(JunctionModel(x=vx, y=hy))
-
-    # 4. Build NetLabelModels (grounds, OCR rail flags, + topology-unifying pin labels)
+    # 4. Build NetLabelModels (grounds & OCR rail flags) BEFORE overshoot trimming so
+    #    every wire-anchored ground/net label coordinate is protected and never orphaned.
     labels: List[NetLabelModel] = []
     placed_label_keys: Set[Tuple[str, int, int]] = set()
     lbl_id_num = 1
@@ -3184,13 +3649,14 @@ def project_trace_to_schematic_grid(
             else px_to_sch(g.cx, float(g.bbox[1]))
         )
         best_pt = (gx, gy)
-        best_d = 48.0
-        for x1, y1, x2, y2 in gnd_wires:
-            for pt in ((x1, y1), (x2, y2)):
-                d = math.hypot(pt[0] - gx, pt[1] - gy)
-                if d < best_d:
-                    best_d = d
-                    best_pt = pt
+        if not _point_on_same_net_wire(best_pt, "0"):
+            best_d = 48.0
+            for x1, y1, x2, y2 in gnd_wires:
+                for pt in ((x1, y1), (x2, y2)):
+                    d = math.hypot(pt[0] - gx, pt[1] - gy)
+                    if d < best_d:
+                        best_d = d
+                        best_pt = pt
         if pin_coord_to_tnet.get(best_pt, "0") == "0" and not _point_has_foreign_wire(best_pt, "0"):
             _add_label("0", best_pt[0], best_pt[1])
         else:
@@ -3211,13 +3677,14 @@ def project_trace_to_schematic_grid(
 
         cand_wires = wires_by_net.get(target_tnet, []) if target_tnet is not None else []
         best_pt = (lx, ly)
-        best_d = 64.0
-        for x1, y1, x2, y2 in cand_wires:
-            for pt in ((x1, y1), (x2, y2)):
-                d = math.hypot(pt[0] - lx, pt[1] - ly)
-                if d < best_d:
-                    best_d = d
-                    best_pt = pt
+        if not _point_on_same_net_wire(best_pt, target_tnet):
+            best_d = 64.0
+            for x1, y1, x2, y2 in cand_wires:
+                for pt in ((x1, y1), (x2, y2)):
+                    d = math.hypot(pt[0] - lx, pt[1] - ly)
+                    if d < best_d:
+                        best_d = d
+                        best_pt = pt
 
         collides_foreign = (
             target_tnet is not None
@@ -3242,6 +3709,24 @@ def project_trace_to_schematic_grid(
                 ):
                     tok.assigned_element_id = lid
                     break
+
+    # Trim dead-end overshoot stubs past T-junctions & L-corners while protecting ALL pins & labels,
+    # then rebuild WireModels and emit crisp JunctionModels ONLY at true degree >= 3 intersections!
+    protected_points: Set[Tuple[int, int]] = set(pin_coord_to_tnet.keys())
+    for lbl in labels:
+        protected_points.add((int(lbl.x), int(lbl.y)))
+
+    accepted_wires = _trim_junction_overshoot_stubs(
+        accepted_wires,
+        protected_points,
+        two_pin_bodies=two_pin_bodies,
+        pin_points=set(pin_coord_to_tnet.keys()),
+    )
+    sch_wires = [
+        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
+        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
+    ]
+    sch_junctions = _emit_clean_same_net_junctions(accepted_wires, pin_coord_to_tnet)
 
     # 5. Fast Indexed Topology Verification Pass (exact match to extract_topology)
     point_to_net = _fast_indexed_point_to_net(components, sch_wires, sch_junctions, labels)

@@ -1,0 +1,198 @@
+{
+  "audit_summary": "Verified all 21 Pass-1 detections against Image 1. All resistors, potentiometers, ceramic capacitors, electrolytic capacitors, and NPN transistors (TR502, TR504, TR506) are accurately classified and tightly bounded. Correctly ignored fuse F801, star marker, dashed outlines, and gang markers. No additions, removals, reclassifications, or coordinate adjustments required.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 91,
+      "xmin": 36,
+      "ymax": 113,
+      "xmax": 74,
+      "refdes": "R502",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 81,
+      "xmin": 88,
+      "ymax": 117,
+      "xmax": 117,
+      "refdes": "C502",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 32,
+      "xmin": 204,
+      "ymax": 69,
+      "xmax": 232,
+      "refdes": "C506",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 59,
+      "xmin": 244,
+      "ymax": 144,
+      "xmax": 321,
+      "refdes": "TR502",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "res",
+      "ymin": 40,
+      "xmin": 381,
+      "ymax": 61,
+      "xmax": 417,
+      "refdes": "R512",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 131,
+      "xmin": 368,
+      "ymax": 215,
+      "xmax": 446,
+      "refdes": "TR504",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "npn",
+      "ymin": 59,
+      "xmin": 466,
+      "ymax": 144,
+      "xmax": 544,
+      "refdes": "TR506",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 31,
+      "xmin": 588,
+      "ymax": 67,
+      "xmax": 618,
+      "refdes": "C514",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 60,
+      "xmin": 667,
+      "ymax": 102,
+      "xmax": 686,
+      "refdes": "R526",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 104,
+      "xmin": 566,
+      "ymax": 144,
+      "xmax": 585,
+      "refdes": "R514",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 144,
+      "xmin": 645,
+      "ymax": 192,
+      "xmax": 691,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 151,
+      "xmin": 766,
+      "ymax": 179,
+      "xmax": 799,
+      "refdes": "C516",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 148,
+      "xmin": 853,
+      "ymax": 192,
+      "xmax": 893,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 202,
+      "xmin": 297,
+      "ymax": 243,
+      "xmax": 316,
+      "refdes": "R504",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 216,
+      "xmin": 353,
+      "ymax": 253,
+      "xmax": 381,
+      "refdes": "C508",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 279,
+      "xmin": 517,
+      "ymax": 323,
+      "xmax": 537,
+      "refdes": "R508",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 216,
+      "xmin": 591,
+      "ymax": 252,
+      "xmax": 621,
+      "refdes": "C512",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 221,
+      "xmin": 764,
+      "ymax": 243,
+      "xmax": 804,
+      "refdes": "R525",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 294,
+      "xmin": 738,
+      "ymax": 316,
+      "xmax": 778,
+      "refdes": "R522",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 965,
+      "xmin": 105,
+      "ymax": 1000,
+      "xmax": 134,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 969,
+      "xmin": 173,
+      "ymax": 992,
+      "xmax": 211,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

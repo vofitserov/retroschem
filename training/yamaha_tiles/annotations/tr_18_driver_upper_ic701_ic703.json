@@ -1,0 +1,198 @@
+{
+  "audit_summary": "All 21 Pass-1 annotations were verified against the clean tile. Every visible component (2 opamp ICs, 6 resistors including VR701, 7 ceramic capacitors, and 6 electrolytic capacitors) is accurately detected, correctly classified, and tightly bounded, with no missed symbols or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 243,
+      "xmin": 196,
+      "ymax": 281,
+      "xmax": 223,
+      "refdes": "C713",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 253,
+      "xmin": 472,
+      "ymax": 279,
+      "xmax": 506,
+      "refdes": "R717",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 308,
+      "xmin": 441,
+      "ymax": 342,
+      "xmax": 472,
+      "refdes": "C717",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 308,
+      "xmin": 514,
+      "ymax": 342,
+      "xmax": 544,
+      "refdes": "C721",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 312,
+      "xmin": 56,
+      "ymax": 622,
+      "xmax": 376,
+      "refdes": "IC701",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 315,
+      "xmin": 586,
+      "ymax": 622,
+      "xmax": 904,
+      "refdes": "IC703",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 443,
+      "xmin": 513,
+      "ymax": 478,
+      "xmax": 543,
+      "refdes": "C725",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 443,
+      "xmin": 934,
+      "ymax": 478,
+      "xmax": 965,
+      "refdes": "C727",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 556,
+      "xmin": 514,
+      "ymax": 591,
+      "xmax": 544,
+      "refdes": "C723",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 575,
+      "xmin": 209,
+      "ymax": 615,
+      "xmax": 235,
+      "refdes": "C715",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 575,
+      "xmin": 343,
+      "ymax": 613,
+      "xmax": 371,
+      "refdes": "C719",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 651,
+      "xmin": 339,
+      "ymax": 676,
+      "xmax": 375,
+      "refdes": "R719",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 718,
+      "xmin": 196,
+      "ymax": 746,
+      "xmax": 242,
+      "refdes": "VR701",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 718,
+      "xmin": 279,
+      "ymax": 744,
+      "xmax": 315,
+      "refdes": "R709",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 718,
+      "xmin": 387,
+      "ymax": 744,
+      "xmax": 423,
+      "refdes": "R711",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 778,
+      "xmin": 238,
+      "ymax": 816,
+      "xmax": 265,
+      "refdes": "C707",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 778,
+      "xmin": 375,
+      "ymax": 816,
+      "xmax": 403,
+      "refdes": "C709",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 845,
+      "xmin": 339,
+      "ymax": 883,
+      "xmax": 366,
+      "refdes": "C711",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 845,
+      "xmin": 983,
+      "ymax": 880,
+      "xmax": 1000,
+      "refdes": "C733",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 851,
+      "xmin": 388,
+      "ymax": 878,
+      "xmax": 424,
+      "refdes": "R713",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 858,
+      "xmin": 630,
+      "ymax": 893,
+      "xmax": 658,
+      "refdes": "C735",
+      "part_number": null
+    }
+  ]
+}

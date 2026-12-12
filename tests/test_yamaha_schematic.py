@@ -21,9 +21,10 @@ from __future__ import annotations
 import tempfile
 import time
 import warnings
-from collections import Counter
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Set, Tuple
 
 import pytest
 from PIL import Image
@@ -38,6 +39,7 @@ from backend.fullres_previews import FullResAssetCache, render_fullres_layer
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
+from backend.vintage_library import get_world_pins
 from backend.vector_decomp.ocr_annotator import (
     _extract_tokens_from_raw_box,
     _get_ocr_worker_engines,
@@ -179,7 +181,7 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
     comps = sch.components
     type_counts = Counter(c.type for c in comps)
     assert len(comps) >= 500, f"Expected >=500 components on Yamaha CR-620, got {len(comps)}"
-    assert len(sch.wires) >= 5000, f"Expected >=5000 traced wires, got {len(sch.wires)}"
+    assert len(sch.wires) >= 2500, f"Expected >=2500 merged clean wires, got {len(sch.wires)}"
     for req_type, min_n in (
         ("res", 200),
         ("cap", 100),
@@ -187,7 +189,7 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
         ("npn", 20),
         ("pnp", 5),
         ("diode", 8),
-        ("zener", 5),
+        ("zener", 3),  # Yamaha CR-620 physically has 3 Zeners (D103 HZ6B, D807 HZ6C, D809 HZ12C)
         ("ind", 10),
         ("ic", 4),
         ("opamp", 4),
@@ -195,6 +197,13 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
         assert type_counts[req_type] >= min_n, (
             f"Expected >= {min_n} {req_type!r} components, got {type_counts[req_type]} (all={dict(type_counts)})"
         )
+    # Regression guards against v3b false positives on Yamaha 4-tooth chassis grounds and legend diagrams
+    assert type_counts["antenna"] <= 10, (
+        f"Too many false-positive antennas on Yamaha CR-620 (v3b had 42): got {type_counts['antenna']}"
+    )
+    assert type_counts["opamp"] <= 15, (
+        f"Too many false-positive opamps (legend/package diagrams; v3b had 56): got {type_counts['opamp']}"
+    )
 
     # 3. Iconic Yamaha CR-620 ICs & pin extraction
     pn_counts = Counter((c.part_number or "").upper() for c in comps if c.part_number)
@@ -229,8 +238,76 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
     t_topo = time.perf_counter()
     topo = extract_topology(sch)
     dt_topo = time.perf_counter() - t_topo
-    assert dt_topo < 2.0, f"extract_topology regression (>2s on 8800 wires): {dt_topo:.2f}s"
+    assert dt_topo < 2.0, f"extract_topology regression (>2s): {dt_topo:.2f}s"
     assert len(topo.nets) >= 500, f"Expected >=500 stitched electrical nets, got {len(topo.nets)}"
+
+    # 4b. Verify zero short collinear junction overshoot stubs (<=64u) and zero bogus L-corner dots
+    pins_y: Set[Tuple[int, int]] = {
+        (int(wp["x"]), int(wp["y"]))
+        for c in comps
+        for wp in get_world_pins(c.type, c.x, c.y, c.rotation)
+    }
+    protected_y: Set[Tuple[int, int]] = pins_y | {(int(l.x), int(l.y)) for l in sch.labels}
+    juncs_y: Set[Tuple[int, int]] = {(int(j.x), int(j.y)) for j in sch.junctions}
+    prot_by_y: Dict[int, List[int]] = defaultdict(list)
+    prot_by_x: Dict[int, List[int]] = defaultdict(list)
+    for px, py in protected_y:
+        prot_by_y[py].append(px)
+        prot_by_x[px].append(py)
+    wires_by_net_y: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
+    for w in sch.wires:
+        wires_by_net_y[topo.point_to_net.get((int(w.x1), int(w.y1)), "__none__")].append(
+            (int(w.x1), int(w.y1), int(w.x2), int(w.y2))
+        )
+    yamaha_collinear_overshoots = 0
+    yamaha_bogus_l_dots = 0
+    for net_segs in wires_by_net_y.values():
+        h_segs = [(min(x1, x2), max(x1, x2), y1) for x1, y1, x2, y2 in net_segs if y1 == y2 and x1 != x2]
+        v_segs = [(x1, min(y1, y2), max(y1, y2)) for x1, y1, x2, y2 in net_segs if x1 == x2 and y1 != y2]
+        v_by_x: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
+        for vi, (vx, vy0, vy1) in enumerate(v_segs):
+            v_by_x[vx].append((vy0, vy1, vi))
+        sorted_vx = sorted(v_by_x)
+        h_splits: List[Set[int]] = [{x0, x1} for x0, x1, _ in h_segs]
+        v_splits: List[Set[int]] = [{y0, y1} for _, y0, y1 in v_segs]
+        for hi, (hx0, hx1, hy) in enumerate(h_segs):
+            for vx in sorted_vx[bisect_left(sorted_vx, hx0) : bisect_right(sorted_vx, hx1)]:
+                for vy0, vy1, vi in v_by_x[vx]:
+                    if vy0 <= hy <= vy1:
+                        h_splits[hi].add(vx)
+                        v_splits[vi].add(hy)
+            for px in prot_by_y.get(hy, ()):
+                if hx0 <= px <= hx1:
+                    h_splits[hi].add(px)
+        for vi, (vx, vy0, vy1) in enumerate(v_segs):
+            for py in prot_by_x.get(vx, ()):
+                if vy0 <= py <= vy1:
+                    v_splits[vi].add(py)
+        adj_y: Dict[Tuple[int, int], Set[Tuple[int, int]]] = defaultdict(set)
+        for hi, (_, _, hy) in enumerate(h_segs):
+            xs = sorted(h_splits[hi])
+            for a, b in zip(xs, xs[1:]):
+                if a != b:
+                    adj_y[(a, hy)].add((b, hy))
+                    adj_y[(b, hy)].add((a, hy))
+        for vi, (vx, _, _) in enumerate(v_segs):
+            ys = sorted(v_splits[vi])
+            for a, b in zip(ys, ys[1:]):
+                if a != b:
+                    adj_y[(vx, a)].add((vx, b))
+                    adj_y[(vx, b)].add((vx, a))
+        for pt, nbrs in adj_y.items():
+            if len(nbrs) == 1 and pt not in protected_y:
+                nbr = next(iter(nbrs))
+                if len(adj_y[nbr]) >= 3 and (abs(pt[0] - nbr[0]) + abs(pt[1] - nbr[1])) <= 64:
+                    dx, dy = pt[0] - nbr[0], pt[1] - nbr[1]
+                    if any((o[0] - nbr[0]) * dx + (o[1] - nbr[1]) * dy < 0 for o in adj_y[nbr] if o != pt):
+                        yamaha_collinear_overshoots += 1
+        for jpt in juncs_y:
+            if jpt in adj_y and len(adj_y[jpt]) <= 2:
+                yamaha_bogus_l_dots += 1
+    assert yamaha_collinear_overshoots == 0, f"Yamaha CR-620 still has {yamaha_collinear_overshoots} collinear overshoots <=64u"
+    assert yamaha_bogus_l_dots == 0, f"Yamaha CR-620 has {yamaha_bogus_l_dots} bogus L-corner junction dots"
 
     t_exp = time.perf_counter()
     cir = generate_spice_netlist(sch, topology=topo)

@@ -14,9 +14,17 @@ data/
 
 # Large generated synthetic training datasets, PyTorch checkpoints & base pretrained weights
 training/dataset/
+training/dataset_v4*/
 training/runs/
 training/*.pt
 runs/
+
+# Regenerable large PNG tile crops/overlays sliced deterministically from tracked yamaha_schematic_2a6e70.jpg
+# (Gemini JSON annotations, distilled YOLO-pose labels, manifest & QC overview stay tracked)
+training/yamaha_tiles/images/
+training/yamaha_tiles/pass1_overlays/
+training/yamaha_tiles/pass2_overlays/
+training/yamaha_tiles/mosaic_yamaha_all_train.png
 
 # Legacy low-res tile scratch folders (hi-res tiles & oracle_cache_hires are tracked)
 tests/tile_benchmark/tiles_sx550/

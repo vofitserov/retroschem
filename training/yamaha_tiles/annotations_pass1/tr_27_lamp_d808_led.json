@@ -1,0 +1,23 @@
+{
+  "summary": "Power supply indicator LED (D808 SLP141B) with current-limiting resistor R816 and dial/meter illumination lamp circuit.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 303,
+      "xmin": 424,
+      "ymax": 345,
+      "xmax": 444,
+      "refdes": "R816",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 509,
+      "xmin": 409,
+      "ymax": 561,
+      "xmax": 459,
+      "refdes": "D808",
+      "part_number": null
+    }
+  ]
+}

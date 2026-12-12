@@ -1,0 +1,131 @@
+{
+  "summary": "Power amplifier output stage showing output inductor L702, Zobel and feedback resistors/capacitors (R722-R728, C730, C732, C737, R901, R902), protection relay contacts, and headphone output dropping resistors (R729-R732).",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 151,
+      "xmin": 124,
+      "ymax": 180,
+      "xmax": 161,
+      "refdes": "C732",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 205,
+      "xmin": 132,
+      "ymax": 248,
+      "xmax": 155,
+      "refdes": "R728",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 229,
+      "xmin": 558,
+      "ymax": 260,
+      "xmax": 593,
+      "refdes": "C737",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 279,
+      "xmin": 122,
+      "ymax": 309,
+      "xmax": 160,
+      "refdes": "C730",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 280,
+      "xmin": 71,
+      "ymax": 323,
+      "xmax": 94,
+      "refdes": "R724",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 407,
+      "xmin": 148,
+      "ymax": 433,
+      "xmax": 213,
+      "refdes": "L702",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 444,
+      "xmin": 70,
+      "ymax": 488,
+      "xmax": 94,
+      "refdes": "R722",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 495,
+      "xmin": 171,
+      "ymax": 517,
+      "xmax": 212,
+      "refdes": "R726",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 653,
+      "xmin": 217,
+      "ymax": 697,
+      "xmax": 237,
+      "refdes": "R902",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 653,
+      "xmin": 287,
+      "ymax": 697,
+      "xmax": 307,
+      "refdes": "R901",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 697,
+      "xmin": 837,
+      "ymax": 719,
+      "xmax": 878,
+      "refdes": "R729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 755,
+      "xmin": 837,
+      "ymax": 777,
+      "xmax": 878,
+      "refdes": "R730",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 900,
+      "xmin": 837,
+      "ymax": 922,
+      "xmax": 878,
+      "refdes": "R731",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 956,
+      "xmin": 837,
+      "ymax": 978,
+      "xmax": 878,
+      "refdes": "R732",
+      "part_number": null
+    }
+  ]
+}

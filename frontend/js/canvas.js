@@ -793,29 +793,50 @@ export class SchematicEditor {
       }
     }
 
-    // 2. Wires
+    // 2. Wires (smooth round joins & caps; batch base wires to eliminate corner alpha seams)
     const wireBaseColor = this.lightMode ? "#0b6b45" : "#2dd4bf";
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = wireBaseColor;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    const highlightedWires = [];
     for (const w of this.schematic.wires) {
       const isSel = this.selected?.kind === "wire" && this.selected.id === w.id;
       const net = this.pointToNet.get(`${w.x1},${w.y1}`);
       const probeCol = net && this.activeProbes.includes(net) ? this.probeColors[net] : null;
-      ctx.save();
-      ctx.strokeStyle = isSel ? "#fbbf24" : probeCol || wireBaseColor;
-      ctx.lineWidth = isSel ? 3.2 : probeCol ? 2.8 : 2.1;
-      ctx.lineCap = "round";
+      if (isSel || probeCol) {
+        highlightedWires.push({ w, isSel, probeCol });
+        continue;
+      }
+      ctx.moveTo(w.x1, w.y1);
+      ctx.lineTo(w.x2, w.y2);
+    }
+    ctx.stroke();
+
+    for (const { w, isSel, probeCol } of highlightedWires) {
+      ctx.strokeStyle = isSel ? "#fbbf24" : probeCol;
+      ctx.lineWidth = isSel ? 3.2 : 2.8;
       ctx.beginPath();
       ctx.moveTo(w.x1, w.y1);
       ctx.lineTo(w.x2, w.y2);
       ctx.stroke();
-      ctx.restore();
     }
+    ctx.restore();
 
-    // 3. Explicit Junction Dots (+ automatic T-junction dots for visual clarity)
+    // 3. Explicit Junction Dots (deduplicated, crisp dots matching probed net color when active)
     ctx.save();
-    ctx.fillStyle = wireBaseColor;
+    const drawnJuncs = new Set();
     for (const j of this.schematic.junctions) {
+      const jKey = `${j.x},${j.y}`;
+      if (drawnJuncs.has(jKey)) continue;
+      drawnJuncs.add(jKey);
+      const net = this.pointToNet.get(jKey);
+      const probeCol = net && this.activeProbes.includes(net) ? this.probeColors[net] : null;
+      ctx.fillStyle = probeCol || wireBaseColor;
       ctx.beginPath();
-      ctx.arc(j.x, j.y, 4.2, 0, Math.PI * 2);
+      ctx.arc(j.x, j.y, probeCol ? 4.5 : 4.2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -926,6 +947,8 @@ export class SchematicEditor {
       ctx.save();
       ctx.strokeStyle = "#f5a623";
       ctx.lineWidth = 2;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.moveTo(x1, y1);

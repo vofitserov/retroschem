@@ -1,0 +1,77 @@
+{
+  "summary": "Power amplifier output stage showing emitter resistors R721/R723, output inductor L701 with parallel damping resistor R725, Zobel network C729/R727/C731, protection relay contacts, decoupling capacitor C739, and speaker selector switch SW701.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 224,
+      "xmin": 72,
+      "ymax": 274,
+      "xmax": 97,
+      "refdes": "R721",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 208,
+      "xmin": 167,
+      "ymax": 232,
+      "xmax": 212,
+      "refdes": "R725",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 293,
+      "xmin": 154,
+      "ymax": 321,
+      "xmax": 218,
+      "refdes": "L701",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 414,
+      "xmin": 72,
+      "ymax": 465,
+      "xmax": 97,
+      "refdes": "R723",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 414,
+      "xmin": 127,
+      "ymax": 446,
+      "xmax": 162,
+      "refdes": "C729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 471,
+      "xmin": 134,
+      "ymax": 518,
+      "xmax": 156,
+      "refdes": "R727",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 549,
+      "xmin": 127,
+      "ymax": 582,
+      "xmax": 162,
+      "refdes": "C731",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 844,
+      "xmin": 559,
+      "ymax": 877,
+      "xmax": 595,
+      "refdes": "C739",
+      "part_number": null
+    }
+  ]
+}

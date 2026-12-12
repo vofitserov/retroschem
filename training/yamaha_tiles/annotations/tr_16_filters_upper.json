@@ -1,0 +1,108 @@
+{
+  "audit_summary": "Verified all 11 Pass-1 detections against the clean schematic tile. All resistors (R601, R603, R605, R606, R607), potentiometers (VR601, VR602), and film capacitors (C601, C602, C603, C605) are accurately classified and tightly bounded. No missed full components, false positives, or misclassifications were found (severely truncated single-plate edge fragments of C606 at the bottom edge and C607/C609 at the right edge were intentionally excluded).",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 196,
+      "xmin": 702,
+      "ymax": 230,
+      "xmax": 736,
+      "refdes": "C603",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 268,
+      "xmin": 708,
+      "ymax": 318,
+      "xmax": 732,
+      "refdes": "R605",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 332,
+      "xmin": 645,
+      "ymax": 382,
+      "xmax": 676,
+      "refdes": "VR602",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 432,
+      "xmin": 834,
+      "ymax": 460,
+      "xmax": 877,
+      "refdes": "R607",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 458,
+      "xmin": 644,
+      "ymax": 508,
+      "xmax": 668,
+      "refdes": "R601",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 525,
+      "xmin": 138,
+      "ymax": 662,
+      "xmax": 176,
+      "refdes": "VR601",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 704,
+      "xmin": 707,
+      "ymax": 755,
+      "xmax": 732,
+      "refdes": "R603",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 717,
+      "xmin": 887,
+      "ymax": 749,
+      "xmax": 920,
+      "refdes": "C605",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 724,
+      "xmin": 638,
+      "ymax": 756,
+      "xmax": 672,
+      "refdes": "C601",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 946,
+      "xmin": 706,
+      "ymax": 996,
+      "xmax": 731,
+      "refdes": "R606",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 962,
+      "xmin": 638,
+      "ymax": 994,
+      "xmax": 671,
+      "refdes": "C602",
+      "part_number": null
+    }
+  ]
+}

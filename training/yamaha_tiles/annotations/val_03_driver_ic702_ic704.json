@@ -1,0 +1,198 @@
+{
+  "audit_summary": "All 21 Pass-1 detections verified as complete, accurately classified, and tightly bounded (2 opamps IC702/IC704, 6 resistors including VR702, 7 plain caps, and 6 hatched electrolytic polcaps); no missed components, false positives, misclassifications, or shifted boxes found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 97,
+      "xmin": 344,
+      "ymax": 138,
+      "xmax": 370,
+      "refdes": "C712",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 101,
+      "xmin": 386,
+      "ymax": 131,
+      "xmax": 424,
+      "refdes": "R714",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 74,
+      "xmin": 629,
+      "ymax": 114,
+      "xmax": 661,
+      "refdes": "C736",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 95,
+      "xmin": 982,
+      "ymax": 136,
+      "xmax": 1000,
+      "refdes": "C734",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 163,
+      "xmin": 229,
+      "ymax": 205,
+      "xmax": 257,
+      "refdes": "C708",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 163,
+      "xmin": 369,
+      "ymax": 204,
+      "xmax": 397,
+      "refdes": "C710",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 233,
+      "xmin": 204,
+      "ymax": 265,
+      "xmax": 250,
+      "refdes": "VR702",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 235,
+      "xmin": 272,
+      "ymax": 263,
+      "xmax": 310,
+      "refdes": "R710",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 234,
+      "xmin": 364,
+      "ymax": 263,
+      "xmax": 401,
+      "refdes": "R712",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 302,
+      "xmin": 341,
+      "ymax": 331,
+      "xmax": 378,
+      "refdes": "R720",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 362,
+      "xmin": 208,
+      "ymax": 405,
+      "xmax": 237,
+      "refdes": "C716",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 362,
+      "xmin": 338,
+      "ymax": 404,
+      "xmax": 366,
+      "refdes": "C720",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 377,
+      "xmin": 513,
+      "ymax": 416,
+      "xmax": 545,
+      "refdes": "C724",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 357,
+      "xmin": 56,
+      "ymax": 680,
+      "xmax": 386,
+      "refdes": "IC702",
+      "part_number": "IG02950"
+    },
+    {
+      "cls": "opamp",
+      "ymin": 357,
+      "xmin": 585,
+      "ymax": 682,
+      "xmax": 918,
+      "refdes": "IC704",
+      "part_number": "IG02980"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 502,
+      "xmin": 512,
+      "ymax": 541,
+      "xmax": 544,
+      "refdes": "C726",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 500,
+      "xmin": 935,
+      "ymax": 537,
+      "xmax": 967,
+      "refdes": "C728",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 698,
+      "xmin": 204,
+      "ymax": 740,
+      "xmax": 232,
+      "refdes": "C714",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 649,
+      "xmin": 440,
+      "ymax": 686,
+      "xmax": 471,
+      "refdes": "C718",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 657,
+      "xmin": 513,
+      "ymax": 695,
+      "xmax": 544,
+      "refdes": "C722",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 709,
+      "xmin": 474,
+      "ymax": 738,
+      "xmax": 511,
+      "refdes": "R718",
+      "part_number": null
+    }
+  ]
+}

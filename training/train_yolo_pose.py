@@ -361,6 +361,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cls-gain", type=float, default=0.8)
     parser.add_argument("--pose-gain", type=float, default=12.0)
     parser.add_argument("--warmup-epochs", type=float, default=2.0)
+    parser.add_argument("--hsv-h", type=float, default=0.0)
+    parser.add_argument("--hsv-s", type=float, default=0.10)
+    parser.add_argument("--hsv-v", type=float, default=0.25)
     parser.add_argument(
         "--cache",
         type=str,
@@ -460,9 +463,9 @@ def main() -> None:
         close_mosaic=min(args.close_mosaic, max(1, args.epochs // 4)),
         mixup=0.0,
         copy_paste=0.0,
-        hsv_h=0.0,
-        hsv_s=0.10,
-        hsv_v=0.25,
+        hsv_h=args.hsv_h,
+        hsv_s=args.hsv_s,
+        hsv_v=args.hsv_v,
         erasing=0.0,
         # Balanced loss gains for crisp boxes, fine-grained symbol classes, and pin keypoints
         box=7.5,

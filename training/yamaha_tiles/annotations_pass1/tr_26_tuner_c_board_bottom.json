@@ -1,0 +1,86 @@
+{
+  "summary": "Tuner C Board (6) DIN tape jack resistor network (R437-R442) and chassis ground connections, plus an upper 2.2M bleeder resistor to ground.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 106,
+      "xmin": 787,
+      "ymax": 154,
+      "xmax": 810,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 239,
+      "xmin": 781,
+      "ymax": 263,
+      "xmax": 816,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 586,
+      "xmin": 493,
+      "ymax": 612,
+      "xmax": 539,
+      "refdes": "R439",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 659,
+      "xmin": 492,
+      "ymax": 686,
+      "xmax": 539,
+      "refdes": "R440",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 758,
+      "xmin": 145,
+      "ymax": 811,
+      "xmax": 171,
+      "refdes": "R437",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 758,
+      "xmin": 223,
+      "ymax": 810,
+      "xmax": 248,
+      "refdes": "R438",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 757,
+      "xmin": 380,
+      "ymax": 810,
+      "xmax": 405,
+      "refdes": "R442",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 757,
+      "xmin": 460,
+      "ymax": 810,
+      "xmax": 485,
+      "refdes": "R441",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 948,
+      "xmin": 293,
+      "ymax": 985,
+      "xmax": 334,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

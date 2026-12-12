@@ -1,0 +1,18 @@
+{
+  "audit_summary": "Verified Pass-1 annotations: #0 polcap (100/6.3) is accurately classified and tightly boxed. No missed components; TUNING METER and board terminals are correctly excluded.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 130,
+      "xmin": 9,
+      "ymax": 164,
+      "xmax": 45,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

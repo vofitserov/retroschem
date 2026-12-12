@@ -1,0 +1,72 @@
+{
+  "audit_summary": "All 7 Pass-1 detections (C301, C302, R302, R311, L301, and 2 chassis ground combs) are verified as accurate in class and tightly bounded; no missed components, false positives, or misclassifications found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 368,
+      "xmin": 292,
+      "ymax": 397,
+      "xmax": 326,
+      "refdes": "C301",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 464,
+      "xmin": 294,
+      "ymax": 485,
+      "xmax": 328,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 447,
+      "xmin": 356,
+      "ymax": 476,
+      "xmax": 390,
+      "refdes": "C302",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 433,
+      "xmin": 494,
+      "ymax": 476,
+      "xmax": 515,
+      "refdes": "R302",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 575,
+      "xmin": 300,
+      "ymax": 617,
+      "xmax": 321,
+      "refdes": "R311",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 570,
+      "xmin": 363,
+      "ymax": 626,
+      "xmax": 391,
+      "refdes": "L301",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 570,
+      "xmin": 671,
+      "ymax": 590,
+      "xmax": 705,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

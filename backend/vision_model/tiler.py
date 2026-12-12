@@ -410,9 +410,13 @@ def _estimate_symbol_span_with_detector(
     if not results:
         return None
 
-    # Collect native symbol spans grouped by scale and by spatial patch
+    # Collect native symbol spans grouped by scale and by (patch, class-size-bucket)
+    # Separating long resistors (`res`) from compact passives (`cap`/`polcap`/`diode`)
+    # eliminates bimodal median cliffs when a patch flips from 49% to 51% capacitors.
     strict_by_scale: Dict[int, List[float]] = {ps: [] for ps in unique_scales}
     strict_by_patch: Dict[int, List[float]] = defaultdict(list)
+    strict_res_by_patch: Dict[int, List[float]] = defaultdict(list)
+    strict_compact_by_patch: Dict[int, List[float]] = defaultdict(list)
     relaxed_spans: List[float] = []
     any_comp_spans: List[float] = []
 
@@ -428,6 +432,10 @@ def _estimate_symbol_span_with_detector(
                 if det.confidence >= 0.30:
                     strict_by_scale[ps].append(span)
                     strict_by_patch[p_idx].append(span)
+                    if det.comp_type == "res":
+                        strict_res_by_patch[p_idx].append(span)
+                    else:
+                        strict_compact_by_patch[p_idx].append(span)
                 elif det.confidence >= 0.25:
                     relaxed_spans.append(span)
             elif det.comp_type not in ("ic", "transformer", "opamp"):
@@ -444,12 +452,25 @@ def _estimate_symbol_span_with_detector(
                 return float(np.median(s_a))
             if len(s_b) >= max(6, 3 * len(s_a)):
                 return float(np.median(s_b))
-        # Equal-weight median across spatial patches so dense power stages don't outweigh RF stages
-        patch_medians = [
-            float(np.median(vals))
-            for vals in strict_by_patch.values()
-            if vals
-        ]
+        # Equal-weight, class-balanced median across spatial patches so dense power stages
+        # don't outweigh RF stages and bimodal res/cap ratios don't cause 18px scale cliffs.
+        patch_medians: List[float] = []
+        for p_idx, vals in strict_by_patch.items():
+            if not vals:
+                continue
+            r_vals = strict_res_by_patch.get(p_idx)
+            c_vals = strict_compact_by_patch.get(p_idx)
+            if r_vals and c_vals:
+                r_med = float(np.median(r_vals))
+                c_med = float(np.median(c_vals))
+                # Only stratify when long resistors and compact passives form a genuinely
+                # bimodal gap (>=1.35x); on unimodal sheets preserve the exact raw median.
+                if max(r_med, c_med) >= 1.35 * max(1.0, min(r_med, c_med)):
+                    patch_medians.append(0.45 * r_med + 0.55 * c_med)
+                else:
+                    patch_medians.append(float(np.median(vals)))
+            else:
+                patch_medians.append(float(np.median(vals)))
         if patch_medians:
             return float(np.median(patch_medians))
         return float(np.median([v for _, vals in non_empty_scales for v in vals]))
@@ -1537,30 +1558,63 @@ def _merge_adjacent_rects(
     if not rects:
         return []
 
-    # Pass 1: Horizontal merge for same-band rows
-    sorted_h = sorted(rects, key=lambda r: (r[1], r[3], r[0]))
-    merged_h: List[Tuple[int, int, int, int]] = []
-    for x0, y0, x1, y1 in sorted_h:
-        if merged_h:
-            px0, py0, px1, py1 = merged_h[-1]
-            if abs(y0 - py0) <= 4 and abs(y1 - py1) <= 4 and x0 <= px1 + gap_px:
-                merged_h[-1] = (min(px0, x0), min(py0, y0), max(px1, x1), max(py1, y1))
-                continue
-        merged_h.append((x0, y0, x1, y1))
+    # Pass 1: Horizontal merge for same-band rows.
+    # Sort by x0 before y1 and require symmetric interval adjacency (x0 <= px1+gap AND px0 <= x1+gap)
+    # so a right-side trimmed tile (y1 slightly smaller) can NEVER merge across the full sheet with x0=0.
+    cur = list(rects)
+    changed = True
+    while changed:
+        changed = False
+        cur.sort(key=lambda r: (r[1], r[0], r[3]))
+        merged_h: List[Tuple[int, int, int, int]] = []
+        for x0, y0, x1, y1 in cur:
+            merged = False
+            for i in range(len(merged_h) - 1, -1, -1):
+                px0, py0, px1, py1 = merged_h[i]
+                if y0 - py0 > 4:
+                    break
+                if (
+                    abs(y0 - py0) <= 4
+                    and abs(y1 - py1) <= 4
+                    and x0 <= px1 + gap_px
+                    and px0 <= x1 + gap_px
+                ):
+                    merged_h[i] = (min(px0, x0), min(py0, y0), max(px1, x1), max(py1, y1))
+                    merged = True
+                    changed = True
+                    break
+            if not merged:
+                merged_h.append((x0, y0, x1, y1))
+        cur = merged_h
 
-    # Pass 2: Vertical merge for aligned columns
-    sorted_v = sorted(merged_h, key=lambda r: (r[0], r[2], r[1]))
-    merged_v: List[Tuple[int, int, int, int]] = []
-    for x0, y0, x1, y1 in sorted_v:
-        if merged_v:
-            px0, py0, px1, py1 = merged_v[-1]
-            if abs(x0 - px0) <= 4 and abs(x1 - px1) <= 4 and y0 <= py1 + gap_px:
-                merged_v[-1] = (min(px0, x0), min(py0, y0), max(px1, x1), max(py1, y1))
-                continue
-        merged_v.append((x0, y0, x1, y1))
+    # Pass 2: Vertical merge for aligned columns (same symmetric adjacency guard).
+    changed = True
+    while changed:
+        changed = False
+        cur.sort(key=lambda r: (r[0], r[1], r[2]))
+        merged_v: List[Tuple[int, int, int, int]] = []
+        for x0, y0, x1, y1 in cur:
+            merged = False
+            for i in range(len(merged_v) - 1, -1, -1):
+                px0, py0, px1, py1 = merged_v[i]
+                if x0 - px0 > 4:
+                    break
+                if (
+                    abs(x0 - px0) <= 4
+                    and abs(x1 - px1) <= 4
+                    and y0 <= py1 + gap_px
+                    and py0 <= y1 + gap_px
+                ):
+                    merged_v[i] = (min(px0, x0), min(py0, y0), max(px1, x1), max(py1, y1))
+                    merged = True
+                    changed = True
+                    break
+            if not merged:
+                merged_v.append((x0, y0, x1, y1))
+        cur = merged_v
 
-    merged_v.sort(key=lambda r: (r[1], r[0]))
-    return merged_v
+    cur.sort(key=lambda r: (r[1], r[0]))
+    return cur
 
 
 def detect_non_circuit_blocks(

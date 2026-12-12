@@ -1,0 +1,320 @@
+{
+  "summary": "FM muting control stage containing NPN and PNP switching transistors (TR109-TR117), biasing resistors, trimmer potentiometer VR103, electrolytic capacitors C133 and C134, and chassis ground connections.",
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 0,
+      "xmin": 377,
+      "ymax": 52,
+      "xmax": 451,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 108,
+      "xmin": 100,
+      "ymax": 128,
+      "xmax": 134,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 108,
+      "xmin": 179,
+      "ymax": 128,
+      "xmax": 213,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 106,
+      "xmin": 419,
+      "ymax": 127,
+      "xmax": 454,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 137,
+      "xmin": 873,
+      "ymax": 160,
+      "xmax": 916,
+      "refdes": "R149",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 164,
+      "xmin": 30,
+      "ymax": 214,
+      "xmax": 52,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 174,
+      "xmin": 87,
+      "ymax": 208,
+      "xmax": 121,
+      "refdes": "C133",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 164,
+      "xmin": 154,
+      "ymax": 214,
+      "xmax": 177,
+      "refdes": "R141",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 192,
+      "xmin": 229,
+      "ymax": 274,
+      "xmax": 304,
+      "refdes": "TR112",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 164,
+      "xmin": 667,
+      "ymax": 214,
+      "xmax": 689,
+      "refdes": "R146",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 192,
+      "xmin": 903,
+      "ymax": 273,
+      "xmax": 978,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 220,
+      "xmin": 488,
+      "ymax": 245,
+      "xmax": 533,
+      "refdes": "R145",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 239,
+      "xmin": 667,
+      "ymax": 289,
+      "xmax": 689,
+      "refdes": "R147",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 262,
+      "xmin": 30,
+      "ymax": 311,
+      "xmax": 52,
+      "refdes": "R139",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 294,
+      "xmin": 106,
+      "ymax": 376,
+      "xmax": 181,
+      "refdes": "TR111",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 292,
+      "xmin": 616,
+      "ymax": 373,
+      "xmax": 691,
+      "refdes": "TR114",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 355,
+      "xmin": 0,
+      "ymax": 437,
+      "xmax": 58,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 377,
+      "xmin": 411,
+      "ymax": 427,
+      "xmax": 432,
+      "refdes": "R143",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 407,
+      "xmin": 830,
+      "ymax": 456,
+      "xmax": 851,
+      "refdes": "R150",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 427,
+      "xmin": 208,
+      "ymax": 460,
+      "xmax": 243,
+      "refdes": "C134",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 420,
+      "xmin": 620,
+      "ymax": 502,
+      "xmax": 693,
+      "refdes": "TR115",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 465,
+      "xmin": 90,
+      "ymax": 546,
+      "xmax": 165,
+      "refdes": "TR110",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 464,
+      "xmin": 405,
+      "ymax": 545,
+      "xmax": 480,
+      "refdes": "TR113",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 492,
+      "xmin": 714,
+      "ymax": 515,
+      "xmax": 758,
+      "refdes": "R148",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 463,
+      "xmin": 779,
+      "ymax": 544,
+      "xmax": 853,
+      "refdes": "TR117",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 533,
+      "xmin": 151,
+      "ymax": 589,
+      "xmax": 189,
+      "refdes": "VR103",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 539,
+      "xmin": 279,
+      "ymax": 588,
+      "xmax": 301,
+      "refdes": "R142",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 533,
+      "xmin": 543,
+      "ymax": 582,
+      "xmax": 565,
+      "refdes": "R144",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 620,
+      "xmin": 87,
+      "ymax": 640,
+      "xmax": 121,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 620,
+      "xmin": 148,
+      "ymax": 640,
+      "xmax": 182,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 620,
+      "xmin": 211,
+      "ymax": 640,
+      "xmax": 245,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 620,
+      "xmin": 273,
+      "ymax": 640,
+      "xmax": 307,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 620,
+      "xmin": 404,
+      "ymax": 640,
+      "xmax": 438,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 618,
+      "xmin": 823,
+      "ymax": 639,
+      "xmax": 857,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 768,
+      "xmin": 30,
+      "ymax": 818,
+      "xmax": 52,
+      "refdes": "R151",
+      "part_number": null
+    }
+  ]
+}

@@ -290,6 +290,38 @@ def test_tiler_non_circuit_legend_block_detection():
     assert bx1 == 2440 and by0 == 0 and by1 == 1000
 
 
+def test_merge_adjacent_rects_does_not_bridge_trimmed_disjoint_tiles():
+    """A right-side trimmed tile (y1 smaller by <=4px) must never merge across a gap with x0=0."""
+    from backend.vision_model.tiler import _merge_adjacent_rects
+
+    # Reproduces the exact Yamaha row-7 geometry: far-left block (0..794), middle block (4039..4718),
+    # and two adjacent right-hand blocks where the rightmost block is trimmed by 4px on y1.
+    raw = [
+        (0, 4693, 794, 5372),
+        (4039, 4693, 4718, 5372),
+        (9271, 4693, 9950, 5372),
+        (9925, 4693, 10604, 5368),
+    ]
+    merged = _merge_adjacent_rects(raw, gap_px=32)
+    assert merged == [
+        (0, 4693, 794, 5372),
+        (4039, 4693, 4718, 5372),
+        (9271, 4693, 10604, 5372),
+    ], f"Disjoint row blocks must not bridge across circuit tiles, got {merged}"
+
+    # Symmetric vertical case: bottom block trimmed by 4px on x1 must not bridge with y0=0.
+    raw_v = [
+        (1000, 0, 1700, 700),
+        (1000, 3000, 1700, 3700),
+        (1000, 3680, 1696, 4400),
+    ]
+    merged_v = _merge_adjacent_rects(raw_v, gap_px=32)
+    assert merged_v == [
+        (1000, 0, 1700, 700),
+        (1000, 3000, 1700, 4400),
+    ], f"Disjoint column blocks must not bridge across circuit tiles, got {merged_v}"
+
+
 # ===========================================================================
 # 2. Unit Tests for @local-ocr (Detect-First Local OCR & Spatial Partitioning)
 # ===========================================================================

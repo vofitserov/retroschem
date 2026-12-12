@@ -1,0 +1,131 @@
+{
+  "summary": "MPX low-pass filter modules T201 and T202 with muting transistors TR202 and TR203, associated resistors R231 through R238, and chassis grounds.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 320,
+      "xmin": 0,
+      "ymax": 344,
+      "xmax": 34,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 376,
+      "xmin": 0,
+      "ymax": 400,
+      "xmax": 39,
+      "refdes": "R231",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 345,
+      "xmin": 138,
+      "ymax": 432,
+      "xmax": 226,
+      "refdes": "T201",
+      "part_number": "GE20021"
+    },
+    {
+      "cls": "res",
+      "ymin": 376,
+      "xmin": 323,
+      "ymax": 400,
+      "xmax": 366,
+      "refdes": "R235",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 424,
+      "xmin": 260,
+      "ymax": 466,
+      "xmax": 284,
+      "refdes": "R233",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 409,
+      "xmin": 395,
+      "ymax": 486,
+      "xmax": 474,
+      "refdes": "TR202",
+      "part_number": "2SD655"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 524,
+      "xmin": 40,
+      "ymax": 546,
+      "xmax": 75,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 532,
+      "xmin": 260,
+      "ymax": 574,
+      "xmax": 284,
+      "refdes": "R234",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 522,
+      "xmin": 396,
+      "ymax": 599,
+      "xmax": 475,
+      "refdes": "TR203",
+      "part_number": "2SD655"
+    },
+    {
+      "cls": "res",
+      "ymin": 596,
+      "xmin": 0,
+      "ymax": 620,
+      "xmax": 42,
+      "refdes": "R232",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 565,
+      "xmin": 138,
+      "ymax": 650,
+      "xmax": 226,
+      "refdes": "T202",
+      "part_number": "GE20021"
+    },
+    {
+      "cls": "res",
+      "ymin": 596,
+      "xmin": 323,
+      "ymax": 620,
+      "xmax": 366,
+      "refdes": "R236",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 654,
+      "xmin": 488,
+      "ymax": 696,
+      "xmax": 513,
+      "refdes": "R237",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 654,
+      "xmin": 555,
+      "ymax": 696,
+      "xmax": 580,
+      "refdes": "R238",
+      "part_number": null
+    }
+  ]
+}

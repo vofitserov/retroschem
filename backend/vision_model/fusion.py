@@ -390,18 +390,25 @@ def _enrich_vision_with_vector(
 
     # Let high-confidence structural vector detections refine weak/borderline vision classes
     vis_conf = float(vis_el.annotations.get("vision_conf", vis_el.confidence))
-    if vis_conf < 0.58 and vec_el.confidence >= 0.85:
+    bw_v, bh_v = vis_el.bbox[2], vis_el.bbox[3]
+    elong = float(max(bw_v, bh_v)) / max(1.0, float(min(bw_v, bh_v)))
+    single_coil_confirmed = (
+        vis_el.comp_type == "transformer"
+        and vec_el.comp_type == "ind"
+        and int(vev.get("winding_count", 1)) == 1
+        and len(vev.get("coil_bboxes") or []) <= 1
+        and vec_el.confidence >= 0.90
+        and (vis_conf < 0.58 or (vis_conf < 0.85 and vec_el.confidence >= 0.92 and elong >= 1.85))
+    )
+    if single_coil_confirmed:
+        # Single-winding iron/ferrite-core coil confirmed by magnetic_detector (not a 2-winding transformer!)
+        vis_el.annotations.setdefault("type_refined_from", "transformer")
+        vis_el.comp_type = "ind"
+        vis_el.annotations["winding_count"] = 1
+        vis_el.vector_evidence["winding_count"] = 1
+    elif vis_conf < 0.58 and vec_el.confidence >= 0.85:
         if vec_el.comp_type == "transformer" and int(vev.get("winding_count", 0)) >= 2:
             vis_el.comp_type = "transformer"
-        elif (
-            vis_el.comp_type == "transformer"
-            and vec_el.comp_type == "ind"
-            and int(vev.get("winding_count", 1)) == 1
-            and vec_el.confidence >= 0.90
-        ):
-            # Single-winding iron/ferrite-core coil confirmed by magnetic_detector (not a 2-winding transformer!)
-            vis_el.annotations.setdefault("type_refined_from", "transformer")
-            vis_el.comp_type = "ind"
         elif vec_el.comp_type == "ic" and int(vev.get("pin_count", 0)) >= 6:
             vis_el.comp_type = "ic"
         elif vec_el.comp_type == "antenna" and vev.get("antenna_type") in (

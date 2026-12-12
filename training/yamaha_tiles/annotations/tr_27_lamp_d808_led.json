@@ -1,0 +1,27 @@
+{
+  "audit_summary": "Verified Pass-1 labels: R816 resistor and D808 (SLP141B) LED/diode are accurately classified and tightly boxed. Confirmed the four meter/pointer lamps on the right are properly excluded and no other electronic components are present in the tile. Added legible part number SLP141B to D808.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 303,
+      "xmin": 424,
+      "ymax": 345,
+      "xmax": 444,
+      "refdes": "R816",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 509,
+      "xmin": 409,
+      "ymax": 561,
+      "xmax": 459,
+      "refdes": "D808",
+      "part_number": "SLP141B"
+    }
+  ]
+}

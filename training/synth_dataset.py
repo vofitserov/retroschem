@@ -721,37 +721,60 @@ def render_ind(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> P
     ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
     if style == "pioneer":
         variant = rng.choices(["cursive", "bump"], weights=[0.80, 0.20])[0]
+    elif style == "classic_gif":
+        variant = rng.choices(["cursive", "bump"], weights=[0.25, 0.75])[0]
     else:
         variant = rng.choices(["cursive", "bump"], weights=[0.48, 0.52])[0]
 
-    # Include compact 2-3 loop Pioneer chokes (L1 2.2uH in tile_03, L4 2.2uH in tile_05!) as well as 4-5 loop coils
-    n_loops = rng.choices([2, 3, 4, 5], weights=[0.28, 0.34, 0.24, 0.14])[0] if variant == "cursive" else rng.choice([3, 4, 5])
-    L = n_loops * rng.uniform(13.0, 18.0)
-    L = max(28.0, min(86.0, L))
-    hl = L * 0.5
-    amp = rng.uniform(14.0, 22.0)
+    # Include compact 2-3 loop Pioneer chokes, classic_gif 4-bump thin iron-core chokes (te_BuckRegulator 10mH!),
+    # and standard 4-5 loop coils
+    is_thin_gif_choke = (style == "classic_gif" and variant == "bump" and rng.random() < 0.65)
+    if is_thin_gif_choke:
+        n_loops = rng.choice([3, 4, 4, 5])
+        L = n_loops * rng.uniform(9.5, 14.5)
+        L = max(32.0, min(68.0, L))
+        hl = L * 0.5
+        amp = rng.uniform(8.5, 14.5)
+        coil_t = rng.choice([1, 2])
+    else:
+        n_loops = rng.choices([2, 3, 4, 5], weights=[0.28, 0.34, 0.24, 0.14])[0] if variant == "cursive" else rng.choice([3, 4, 5])
+        L = n_loops * rng.uniform(13.0, 18.0)
+        L = max(28.0, min(86.0, L))
+        hl = L * 0.5
+        amp = rng.uniform(14.0, 22.0)
+        coil_t = max(2, stroke)
     side = rng.choice([-1.0, 1.0])
     stub = 4.5
-    ld.line(-hl - stub, 0, -hl, 0, thickness=stroke)
-    ld.line(hl, 0, hl + stub, 0, thickness=stroke)
+    ld.line(-hl - stub, 0, -hl, 0, thickness=coil_t if is_thin_gif_choke else stroke)
+    ld.line(hl, 0, hl + stub, 0, thickness=coil_t if is_thin_gif_choke else stroke)
 
     if variant == "cursive":
-        _draw_cursive_coil(ld, -hl, hl, 0.0, n_loops, amp, side, max(2, stroke))
+        _draw_cursive_coil(ld, -hl, hl, 0.0, n_loops, amp, side, coil_t)
     else:
-        _draw_bump_coil(ld, -hl, hl, 0.0, n_loops, amp, side, max(2, stroke))
+        _draw_bump_coil(ld, -hl, hl, 0.0, n_loops, amp, side, coil_t)
 
-    # Optional ferrite core line(s)
-    has_core = rng.random() < 0.30
+    # Optional ferrite/iron core line(s) — include 2 parallel bars (e.g. te_BuckRegulator 10mH & Yamaha chokes!)
+    has_core = rng.random() < (0.78 if is_thin_gif_choke else (0.45 if style in ("classic_gif", "yamaha") else 0.32))
     core_extra = 0.0
     if has_core:
-        cy1 = side * (amp + 5.0)
-        if rng.random() < 0.5:
-            ld.line(-hl + 2, cy1, hl - 2, cy1, thickness=max(2, stroke))
+        gap1 = rng.uniform(2.5, 4.0) if is_thin_gif_choke else 5.0
+        gap2 = rng.uniform(2.5, 3.8) if is_thin_gif_choke else 4.5
+        cy1 = side * (amp + gap1)
+        core_style = rng.choices(["double_bar", "single_bar", "dashed"], weights=[0.68 if is_thin_gif_choke else 0.45, 0.22, 0.10 if is_thin_gif_choke else 0.25])[0]
+        bar_t = coil_t if is_thin_gif_choke else max(2, stroke)
+        if core_style == "double_bar":
+            cy2 = side * (amp + gap1 + gap2)
+            ld.line(-hl + 1, cy1, hl - 1, cy1, thickness=bar_t)
+            ld.line(-hl + 1, cy2, hl - 1, cy2, thickness=bar_t)
+            core_extra = gap1 + gap2 + 3.0
+        elif core_style == "single_bar":
+            ld.line(-hl + 2, cy1, hl - 2, cy1, thickness=bar_t)
+            core_extra = gap1 + 3.0
         else:
             seg = L / 7.0
             for k in range(0, 7, 2):
-                ld.line(-hl + k * seg, cy1, min(hl, -hl + (k + 1.2) * seg), cy1, thickness=max(2, stroke))
-        core_extra = 8.0
+                ld.line(-hl + k * seg, cy1, min(hl, -hl + (k + 1.2) * seg), cy1, thickness=bar_t)
+            core_extra = gap1 + 3.0
 
     y_lo = -amp - 4 - core_extra if side < 0 else -5
     y_hi = 5 if side < 0 else amp + 4 + core_extra
@@ -972,12 +995,12 @@ def render_diode_or_zener(img, cx, cy, orient, is_zener: bool, style, stroke, in
     rot = (base_rot + rng.choice([0, 180])) % 360
     ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
 
-    solid = True if (style == "pioneer" and rng.random() < 0.85) else (rng.random() < 0.60)
+    solid = True if (style in ("pioneer", "yamaha") and rng.random() < 0.88) else (rng.random() < 0.60)
     tri_l = rng.uniform(18, 28)
     tri_h = rng.uniform(20, 30)
     hl = tri_l * 0.5
     hh = tri_h * 0.5
-    bar_t = rng.uniform(3.5, 5.5) if solid else max(2.0, stroke + 0.5)
+    bar_t = rng.uniform(4.0, 5.5) if (solid or style == "yamaha") else max(2.0, stroke + 0.5)
     stub = 5.0
 
     # Anode at -x, Cathode at +x
@@ -988,26 +1011,35 @@ def render_diode_or_zener(img, cx, cy, orient, is_zener: bool, style, stroke, in
         ld.fill_poly(tri_pts, color=(255, 255, 255))
         ld.polyline(tri_pts, thickness=max(2, stroke), closed=True)
 
-    # Cathode bar
-    ld.line(hl, -hh, hl, hh, thickness=int(round(bar_t)))
+    # Cathode bar (slightly wider on Yamaha zeners like D103/D807/D809)
+    bar_hh = hh * (1.15 if (is_zener and style == "yamaha") else 1.0)
+    ld.line(hl, -bar_hh, hl, bar_hh, thickness=int(round(bar_t)))
 
     extra_x = 0.0
     extra_y = 0.0
     if is_zener:
-        # Bent angled Z-wings at ends of cathode bar (matches ZD15 & D17 in tile_12!)
-        wing_l = rng.uniform(6.0, 9.5)
-        wing_a = rng.uniform(4.5, 7.5)
-        if rng.random() < 0.78:
-            # S-wing (standard Pioneer Zener style: one wing forward, one back)
+        # Bent angled Z-wings at ends of cathode bar (matches Pioneer ZD15 & bold 45° Yamaha HZ6B/HZ6C/HZ12C!)
+        if style == "yamaha":
+            wing_l = rng.uniform(10.0, 15.0)
+            wing_a = rng.uniform(8.0, 13.0)
             s = rng.choice([-1.0, 1.0])
-            ld.line(hl, -hh, hl + s * wing_a, -hh - wing_l * 0.55, thickness=max(2, int(round(bar_t * 0.85))))
-            ld.line(hl, hh, hl - s * wing_a, hh + wing_l * 0.55, thickness=max(2, int(round(bar_t * 0.85))))
+            wt = max(3, int(round(bar_t * 0.90)))
+            ld.line(hl, -bar_hh, hl + s * wing_a, -bar_hh - wing_l * 0.65, thickness=wt)
+            ld.line(hl, bar_hh, hl - s * wing_a, bar_hh + wing_l * 0.65, thickness=wt)
         else:
-            # Symmetric wings bent back toward anode
-            ld.line(hl, -hh, hl - wing_a, -hh - wing_l * 0.45, thickness=max(2, int(round(bar_t * 0.85))))
-            ld.line(hl, hh, hl - wing_a, hh + wing_l * 0.45, thickness=max(2, int(round(bar_t * 0.85))))
-        extra_x = wing_a * 0.7
-        extra_y = wing_l * 0.65
+            wing_l = rng.uniform(6.0, 9.5)
+            wing_a = rng.uniform(4.5, 7.5)
+            if rng.random() < 0.78:
+                # S-wing (standard Pioneer Zener style: one wing forward, one back)
+                s = rng.choice([-1.0, 1.0])
+                ld.line(hl, -bar_hh, hl + s * wing_a, -bar_hh - wing_l * 0.55, thickness=max(2, int(round(bar_t * 0.85))))
+                ld.line(hl, bar_hh, hl - s * wing_a, bar_hh + wing_l * 0.55, thickness=max(2, int(round(bar_t * 0.85))))
+            else:
+                # Symmetric wings bent back toward anode
+                ld.line(hl, -bar_hh, hl - wing_a, -bar_hh - wing_l * 0.45, thickness=max(2, int(round(bar_t * 0.85))))
+                ld.line(hl, bar_hh, hl - wing_a, bar_hh + wing_l * 0.45, thickness=max(2, int(round(bar_t * 0.85))))
+        extra_x = wing_a * 0.85
+        extra_y = wing_l * 0.75 + (bar_hh - hh)
     elif rng.random() < 0.12:
         # Occasional LED emission arrows (like te_BlockingOscillator.gif)
         ld.line(2, -hh - 4, 10, -hh - 12, thickness=max(1, stroke - 1))
@@ -1038,17 +1070,17 @@ def render_bjt(img, cx, cy, is_pnp: bool, style, stroke, ink, rng: random.Random
     flip_y = rng.random() < 0.5
     ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
 
-    circled = rng.random() < (0.88 if style == "pioneer" else 0.72)
-    r = rng.uniform(28.0, 43.0) if style == "pioneer" else rng.uniform(22.0, 36.0)
-    t_ring = max(2, stroke + (1 if style == "pioneer" else 0))
+    circled = rng.random() < (0.96 if style == "yamaha" else (0.88 if style == "pioneer" else 0.72))
+    r = rng.uniform(35.0, 46.0) if style == "yamaha" else (rng.uniform(28.0, 43.0) if style == "pioneer" else rng.uniform(22.0, 36.0))
+    t_ring = rng.choice([4, 5, 6]) if style == "yamaha" else max(2, stroke + (1 if style == "pioneer" else 0))
 
     if circled:
         ld.circle(0, 0, r, thickness=t_ring, fill=(255, 255, 255))
 
     # Local canonical orientation: B enters from left (-x), C exits top-right (+y=-r), E exits bottom-right (+y=+r)
-    bar_x = -r * 0.28
-    bar_h = r * 0.92
-    bar_t = max(4, int(round(r * 0.17)))
+    bar_x = -r * (0.34 if style == "yamaha" else 0.28)
+    bar_h = r * (0.96 if style == "yamaha" else 0.92)
+    bar_t = max(5, int(round(r * 0.14))) if style == "yamaha" else max(4, int(round(r * 0.17)))
     # Thick solid base bar
     ld.rect(bar_x - bar_t * 0.5, -bar_h * 0.5, bar_x + bar_t * 0.5, bar_h * 0.5, thickness=0, fill=ink)
 
@@ -1056,37 +1088,67 @@ def render_bjt(img, cx, cy, is_pnp: bool, style, stroke, ink, rng: random.Random
     bx_pin = -r - 3.0
     ld.line(bx_pin, 0.0, bar_x, 0.0, thickness=max(2, stroke))
 
-    # Collector leg (top, exits straight up at x = +r*0.38 or diagonally out rim then turns vertical)
-    leg_x = r * 0.38
-    leg_y_exit = math.sqrt(max(16.0, r * r - leg_x * leg_x))
-    c_start = (bar_x + bar_t * 0.3, -bar_h * 0.22)
-    c_mid = (leg_x, -leg_y_exit * 0.88)
-    c_pin = (leg_x, -r - 3.0)
-    ld.line(c_start[0], c_start[1], c_mid[0], c_mid[1], thickness=max(2, stroke))
-    ld.line(c_mid[0], c_mid[1], c_pin[0], c_pin[1], thickness=max(2, stroke))
+    if style == "yamaha" and rng.random() < 0.88:
+        # Authentic Yamaha JIS circled BJT: straight diagonal C/E legs all the way to the thick circle rim!
+        leg_x = r * rng.uniform(0.54, 0.68)
+        leg_y_exit = math.sqrt(max(16.0, r * r - leg_x * leg_x))
+        c_start = (bar_x + bar_t * 0.3, -bar_h * 0.16)
+        c_mid = (leg_x, -leg_y_exit)
+        c_pin = (leg_x, -r - 3.0)
+        ld.line(c_start[0], c_start[1], c_mid[0], c_mid[1], thickness=max(2, stroke))
+        ld.line(c_mid[0], c_mid[1], c_pin[0], c_pin[1], thickness=max(2, stroke))
 
-    # Emitter leg (bottom, with unmistakable filled arrow!)
-    e_start = (bar_x + bar_t * 0.3, bar_h * 0.22)
-    e_mid = (leg_x, leg_y_exit * 0.88)
-    e_pin = (leg_x, r + 3.0)
-    ld.line(e_start[0], e_start[1], e_mid[0], e_mid[1], thickness=max(2, stroke))
-    ld.line(e_mid[0], e_mid[1], e_pin[0], e_pin[1], thickness=max(2, stroke))
+        e_start = (bar_x + bar_t * 0.3, bar_h * 0.16)
+        e_mid = (leg_x, leg_y_exit)
+        e_pin = (leg_x, r + 3.0)
+        ld.line(e_start[0], e_start[1], e_mid[0], e_mid[1], thickness=max(2, stroke))
+        ld.line(e_mid[0], e_mid[1], e_pin[0], e_pin[1], thickness=max(2, stroke))
 
-    # Crisp arrow on Emitter leg
-    arrow_len = max(9.5, r * 0.34)
-    arrow_w = max(7.5, r * 0.26)
-    if not is_pnp:
-        # NPN: arrow points OUTWARD (from base bar toward e_mid)
-        t_pos = 0.82
-        tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
-        ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
-        ld.arrow_head(tx, ty, e_start[0], e_start[1], length=arrow_len, width=arrow_w)
+        # Crisp filled Yamaha arrow sitting cleanly midway along the straight emitter leg!
+        arrow_len = max(10.0, r * rng.uniform(0.28, 0.35))
+        arrow_w = max(8.0, r * rng.uniform(0.22, 0.28))
+        if not is_pnp:
+            t_pos = rng.uniform(0.64, 0.80)
+            tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
+            ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
+            ld.arrow_head(tx, ty, e_start[0], e_start[1], length=arrow_len, width=arrow_w)
+        else:
+            t_pos = rng.uniform(0.34, 0.50)
+            tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
+            ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
+            ld.arrow_head(tx, ty, e_mid[0], e_mid[1], length=arrow_len, width=arrow_w)
     else:
-        # PNP: arrow points INWARD (from e_mid toward base bar)
-        t_pos = 0.26
-        tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
-        ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
-        ld.arrow_head(tx, ty, e_mid[0], e_mid[1], length=arrow_len, width=arrow_w)
+        # Collector leg (top, exits straight up at x = +r*0.38 or diagonally out rim then turns vertical)
+        leg_x = r * 0.38
+        leg_y_exit = math.sqrt(max(16.0, r * r - leg_x * leg_x))
+        c_start = (bar_x + bar_t * 0.3, -bar_h * 0.22)
+        c_mid = (leg_x, -leg_y_exit * 0.88)
+        c_pin = (leg_x, -r - 3.0)
+        ld.line(c_start[0], c_start[1], c_mid[0], c_mid[1], thickness=max(2, stroke))
+        ld.line(c_mid[0], c_mid[1], c_pin[0], c_pin[1], thickness=max(2, stroke))
+
+        # Emitter leg (bottom, with unmistakable filled arrow!)
+        e_start = (bar_x + bar_t * 0.3, bar_h * 0.22)
+        e_mid = (leg_x, leg_y_exit * 0.88)
+        e_pin = (leg_x, r + 3.0)
+        ld.line(e_start[0], e_start[1], e_mid[0], e_mid[1], thickness=max(2, stroke))
+        ld.line(e_mid[0], e_mid[1], e_pin[0], e_pin[1], thickness=max(2, stroke))
+
+        # Crisp arrow on Emitter leg
+        arrow_len = max(9.5, r * 0.34)
+        arrow_w = max(7.5, r * 0.26)
+        if not is_pnp:
+            # NPN: arrow points OUTWARD (from base bar toward e_mid)
+            t_pos = 0.82
+            tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
+            ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
+            ld.arrow_head(tx, ty, e_start[0], e_start[1], length=arrow_len, width=arrow_w)
+        else:
+            # PNP: arrow points INWARD (from e_mid toward base bar)
+            t_pos = 0.26
+            tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
+            ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
+            ld.arrow_head(tx, ty, e_mid[0], e_mid[1], length=arrow_len, width=arrow_w)
 
     pad = 4.0 if circled else 5.0
     bx1, by1, bx2, by2 = ld.box_from_local(-r - pad, -r - pad, r + pad, r + pad)
@@ -1219,8 +1281,17 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
     flip_y = rng.random() < 0.5  # swaps + on top vs - on top
     ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
 
-    is_pioneer_large = (style == "pioneer" and rng.random() < 0.65) or (style == "mixed_dense" and rng.random() < 0.45)
-    if is_pioneer_large:
+    is_yamaha_driver = (style == "yamaha" and rng.random() < 0.58)
+    is_pioneer_large = (not is_yamaha_driver) and (
+        (style == "pioneer" and rng.random() < 0.65)
+        or (style == "mixed_dense" and rng.random() < 0.45)
+        or (style == "yamaha")
+    )
+    if is_yamaha_driver:
+        L = rng.uniform(195, 275)
+        H = rng.uniform(155, 215)
+        t = max(3, stroke)
+    elif is_pioneer_large:
         L = rng.uniform(125, 185)
         H = rng.uniform(100, 150)
         t = max(3, stroke + 1)
@@ -1249,14 +1320,31 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
         ld.plus_sign(-hl + L * 0.14, -in_off, arm=pm_arm, thickness=max(2, stroke - 1))
         ld.minus_sign(-hl + L * 0.14, +in_off, arm=pm_arm, thickness=max(2, stroke - 1))
 
-    # Optional RefDes inside triangle (like 'Q10' in tile_09!)
-    if is_pioneer_large and rng.random() < 0.78:
+    # Optional RefDes inside triangle (like 'Q10' in tile_09 or 'IC701 IG02950' in Yamaha!)
+    if is_yamaha_driver:
+        tx, ty = ld.pt(-hl * 0.25, -hh * 0.14)
+        tx2, ty2 = ld.pt(-hl * 0.22, +hh * 0.16)
+        draw_text_pil_or_cv(img, rng.choice(["IC701", "IC702", "IC703", "IC704"]), int(tx), int(ty), size=max(16, int(H * 0.14)), bold=False, ink=ink, rng=rng, center=True)
+        draw_text_pil_or_cv(img, rng.choice(["IG02950", "IG02980"]), int(tx2), int(ty2), size=max(16, int(H * 0.13)), bold=False, ink=ink, rng=rng, center=True)
+    elif is_pioneer_large and rng.random() < 0.78:
         tx, ty = ld.pt(-hl * 0.22, 0.0)
         draw_text_pil_or_cv(img, rng.choice(["Q10", "Q9", "IC1", "IC2", "U1"]), int(tx), int(ty), size=int(H * 0.22), bold=False, ink=ink, rng=rng, center=True)
 
-    # Optional pin numbers & power/comp pins along sloped edges (like tile_09 & esp_p06-f1)
+    # Optional pin numbers & power/comp pins along sloped edges (like tile_09, esp_p06-f1, & Yamaha IG02950/80)
     extra_pins: List[Tuple[float, float, Tuple[float, float]]] = []
-    if rng.random() < 0.72:
+    if is_yamaha_driver:
+        for sx_frac, top_sign, pnum in [(-0.36, -1.0, "15"), (-0.12, -1.0, "7"), (0.14, -1.0, "8"),
+                                        (-0.32, +1.0, "9"), (-0.06, +1.0, "12"), (0.18, +1.0, "11")]:
+            if rng.random() < 0.78:
+                sx = sx_frac * L
+                frac = (sx + hl) / L
+                edge_y = top_sign * hh * (1.0 - frac)
+                out_y = top_sign * (hh + 5.0)
+                ld.line(sx, edge_y, sx, out_y, thickness=stroke)
+                extra_pins.append((*ld.pt(sx, out_y), ld.vec(0.0, top_sign)))
+                nx, ny = ld.pt(sx + 10, edge_y + top_sign * 10)
+                draw_text_pil_or_cv(img, pnum, int(nx), int(ny), size=14, bold=False, ink=ink, rng=rng, center=True)
+    elif rng.random() < 0.72:
         # Pin numbers near base & apex
         for lx, ly, num in [(-hl - 10, -in_off - 10, "1" if is_pioneer_large else "3"),
                             (-hl - 10, +in_off + 10, "2"),
@@ -1295,25 +1383,37 @@ def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymb
     - Tall vertical DIP-8/14/16 ICs (LM324 / NE555 style)
     4 representative corner pin keypoints (p0, p1, p2, p3).
     """
-    variant = rng.choices(
-        ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip"],
-        weights=[0.52, 0.20, 0.12, 0.16],
-    )[0]
+    if style == "yamaha":
+        variant = rng.choices(
+            ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip"],
+            weights=[0.42, 0.16, 0.34, 0.08],
+        )[0]
+    else:
+        variant = rng.choices(
+            ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip"],
+            weights=[0.52, 0.20, 0.12, 0.16],
+        )[0]
     horiz = variant != "vert_dip"
 
     if variant == "wide_dip_h":
         n_side = rng.choice([7, 8, 8, 9, 10])
         pitch = rng.uniform(44.0, 74.0)
         W = min(640.0, max(310.0, pitch * (n_side + 0.45)))
-        H = rng.uniform(96.0, 152.0)
+        H = rng.uniform(76.0, 148.0) if style == "yamaha" else rng.uniform(96.0, 152.0)
     elif variant == "med_dip_h":
         n_side = rng.randint(4, 7)
         W = rng.uniform(155.0, 290.0)
         H = rng.uniform(82.0, 134.0)
     elif variant == "sip_h":
-        n_side = rng.choice([8, 9, 10, 12])
-        W = rng.uniform(280.0, 520.0)
-        H = rng.uniform(92.0, 142.0)
+        if style == "yamaha" and rng.random() < 0.78:
+            # Flat thin Yamaha SIP-7 IC (exact match for IC101/IC102 uPC577H ~300x48 px!)
+            n_side = rng.choice([6, 7, 7, 8])
+            W = rng.uniform(240.0, 355.0)
+            H = rng.uniform(42.0, 74.0)
+        else:
+            n_side = rng.choice([8, 9, 10, 12])
+            W = rng.uniform(280.0, 520.0)
+            H = rng.uniform(92.0, 142.0)
     else:
         n_side = rng.choice([4, 7, 8])
         W = rng.uniform(86.0, 148.0)
@@ -1330,6 +1430,7 @@ def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymb
         "Q4 HA1137", "Q9 HA1138", "Q5 HA1156W-P", "IC1 LA1235", "IC2 LA3350",
         "IC3 NE645B", "IC4 TC9122P", "IC2 LA4440", "PA3001", "TA7317P",
         "uPC577H", "MC1310P", "CA3089", "LM324", "NE555", "AN7112", "uPD1703C",
+        "IC301 LA1240", "IC201 IG02920", "IC101 uPC577H", "IC102 uPC577H",
     ]
     part = rng.choice(part_choices)
     font_sz = max(16, min(32, int(min(W * 0.14, H * 0.26))))
@@ -1475,9 +1576,12 @@ def render_gnd(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSym
     kp0 = gnd terminal at top of stem.
     """
     rot = rng.choices([0, 90, 270], weights=[0.90, 0.05, 0.05])[0]
-    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+    gnd_ink = (205, 85, 30) if (style == "yamaha" and rng.random() < 0.25) else ink
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=gnd_ink)
 
-    if style == "pioneer":
+    if style == "yamaha":
+        variant = rng.choices(["yamaha_comb", "pioneer_rake", "earth_3bar"], weights=[0.80, 0.14, 0.06])[0]
+    elif style == "pioneer":
         variant = rng.choices(["pioneer_rake", "earth_3bar", "triangle"], weights=[0.78, 0.16, 0.06])[0]
     elif style == "classic_gif":
         variant = rng.choices(["earth_3bar", "triangle", "pioneer_rake"], weights=[0.62, 0.23, 0.15])[0]
@@ -1485,11 +1589,22 @@ def render_gnd(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSym
         variant = rng.choices(["pioneer_rake", "earth_3bar", "triangle"], weights=[0.50, 0.35, 0.15])[0]
 
     t = max(2, stroke)
-    stem_top = -14.0
+    stem_top = -rng.uniform(12.0, 20.0) if variant == "yamaha_comb" else -14.0
     bar_y = 0.0
     ld.line(0, stem_top, 0, bar_y, thickness=t)
 
-    if variant == "pioneer_rake":
+    if variant == "yamaha_comb":
+        # Compact Yamaha 4-5 tooth chassis ground comb (thick bar + tight short slanted //// teeth)
+        w = rng.uniform(18, 28)
+        hw = w * 0.5
+        ld.line(-hw, bar_y, hw, bar_y, thickness=max(3, t + 1))
+        n_teeth = rng.choice([4, 4, 5])
+        tooth_h = rng.uniform(6.5, 10.5)
+        slant = rng.uniform(3.5, 5.5)
+        for tx in np.linspace(-hw + 1.0, hw - 1.0, n_teeth):
+            ld.line(tx, bar_y, tx - slant, bar_y + tooth_h, thickness=max(2, t))
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - slant - 2, stem_top - 2, hw + 3, bar_y + tooth_h + 3)
+    elif variant == "pioneer_rake":
         # Authentic Pioneer chassis-rake: thick horizontal bar + 3-4 slanted /// teeth!
         w = rng.uniform(22, 34)
         hw = w * 0.5
@@ -1630,8 +1745,8 @@ def draw_pcb_border_and_distractors(
                 return False
         return True
 
-    # 1) Dash-dot PCB border with hollow terminal circles (Pioneer & mixed style)
-    if style in ("pioneer", "mixed_dense") and rng.random() < 0.72:
+    # 1) Dash-dot PCB border with hollow terminal circles (Pioneer, mixed & Yamaha style)
+    if style in ("pioneer", "mixed_dense", "yamaha") and rng.random() < (0.55 if style == "yamaha" else 0.72):
         t_border = rng.choice([3, 4])
         # Choose 1 or 2 edges (left, right, bottom)
         edges = rng.sample(["left", "right", "bottom"], k=rng.choice([1, 2]))
@@ -1936,7 +2051,14 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         archetype = rng.choices(["pioneer", "classic_gif", "mixed_dense"], weights=[0.55, 0.25, 0.20])[0]
 
     # Realistic canvas dimensions matching Pioneer hi-res tiles AND GIFs
-    if archetype == "pioneer":
+    if archetype == "yamaha":
+        W = rng.choice([896, 960, 1024, 1088])
+        H = rng.choice([832, 896, 960, 1024])
+        base_stroke = rng.choices([2, 3], weights=[0.65, 0.35])[0]
+        bus_stroke = rng.choice([3, 4, 5])
+        bg_val = rng.randint(248, 255)
+        ink_val = rng.randint(0, 18)
+    elif archetype == "pioneer":
         W = rng.choice([704, 768, 832, 896, 960])
         H = rng.choice([576, 640, 704, 768, 832, 896])
         base_stroke = rng.choices([2, 3], weights=[0.55, 0.45])[0]
@@ -1958,8 +2080,10 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         bg_val = rng.randint(244, 255)
         ink_val = rng.randint(0, 20)
 
-    # Slight warm paper tint on some vintage scans
-    if rng.random() < 0.25:
+    # Slight warm cream paper tint (authentic on vintage Yamaha/Pioneer scans)
+    if archetype == "yamaha" and rng.random() < 0.72:
+        img = np.full((H, W, 3), (bg_val - rng.randint(6, 14), bg_val - rng.randint(1, 5), bg_val), dtype=np.uint8)
+    elif rng.random() < 0.25:
         img = np.full((H, W, 3), (bg_val - 6, bg_val - 2, bg_val), dtype=np.uint8)
     else:
         img = np.full((H, W, 3), bg_val, dtype=np.uint8)
@@ -2051,7 +2175,12 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
             used_v_edges.add((0, j))
 
     # --- STEP A: Place 3..5 active/large multi-pin anchors (boosted wide DIP IC coverage!) ---
-    if archetype == "mixed_dense":
+    if archetype == "yamaha":
+        # Boost PNP, IC, OpAmp & Transformer in Yamaha synthetic tiles to balance real-tile skew!
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer"]
+        anchor_weights = [0.18, 0.28, 0.05, 0.03, 0.03, 0.03, 0.14, 0.16, 0.10]
+        n_anchors = rng.randint(4, 6)
+    elif archetype == "mixed_dense":
         anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
         anchor_weights = [0.08, 0.08, 0.10, 0.11, 0.11, 0.11, 0.11, 0.18, 0.08, 0.04]
         n_anchors = rng.randint(4, 5)
@@ -2192,7 +2321,10 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
             _route_pin_to_track(px, py, dx, dy)
 
     # --- STEP B: Populate horizontal & vertical grid edges with 2-pin components + wires! ---
-    if archetype == "pioneer":
+    if archetype == "yamaha":
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
+        twopin_weights = [0.30, 0.21, 0.15, 0.08, 0.08, 0.16, 0.02]
+    elif archetype == "pioneer":
         twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
         twopin_weights = [0.34, 0.24, 0.15, 0.09, 0.08, 0.07, 0.03]
     elif archetype == "classic_gif":
@@ -2297,7 +2429,7 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         _place_twopin_on_edge(xs[i], ys[j], xs[i], ys[j + 1], "V")
 
     # --- STEP C: Place Ground symbols (gnd) hanging off bottom/interior wires + Antennas (antenna) at open top/left taps! ---
-    n_gnds = rng.randint(1, 4)
+    n_gnds = rng.randint(3, 6) if archetype == "yamaha" else rng.randint(1, 4)
     gnd_cols = list(range(n_cols))
     rng.shuffle(gnd_cols)
     placed_gnds = 0
@@ -2315,7 +2447,7 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
             placed_gnds += 1
 
     # Place 1..2 open-ended antennas (~55% of tiles, either sticking up from an interior/top rail or out left side!)
-    ant_prob = 0.72 if archetype == "mixed_dense" else 0.48
+    ant_prob = 0.12 if archetype == "yamaha" else (0.72 if archetype == "mixed_dense" else 0.48)
     if rng.random() < ant_prob:
         placed_ant = False
         # Try above interior rails ys[1..2] or top rail ys[0] if sufficient headroom
@@ -2369,7 +2501,59 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
                 wt = bus_stroke if (archetype != "classic_gif" and rng.random() < 0.28) else base_stroke
                 _add_wire(lx, ly1, lx, ly2, thickness=wt)
 
-    # --- STEP E: Draw ALL wires onto image ---
+    # --- STEP E: Draw ALL wires onto image (plus Yamaha translucent colored signal-rail overlays!) ---
+    if archetype == "yamaha":
+        # Yamaha service manuals print translucent colored signal path stripes along wires + stage border boxes
+        rail_palette = [
+            (75, 75, 235),    # red/coral
+            (150, 130, 240),  # pink
+            (225, 140, 60),   # blue
+            (90, 185, 85),    # green
+            (195, 95, 180),   # purple
+            (60, 165, 240),   # orange/yellow
+        ]
+        overlay = img.copy()
+        drew_overlay = False
+        chosen_rail_col = rng.choice(rail_palette)
+        for w in wires:
+            seg_len = math.hypot(w.x2 - w.x1, w.y2 - w.y1)
+            if seg_len >= 70.0 and rng.random() < 0.36:
+                rcol = chosen_rail_col if rng.random() < 0.65 else rng.choice(rail_palette)
+                rw = rng.randint(7, 13)
+                cv2.line(overlay, (int(round(w.x1)), int(round(w.y1))), (int(round(w.x2)), int(round(w.y2))), rcol, rw, cv2.LINE_AA)
+                drew_overlay = True
+        if drew_overlay:
+            alpha = rng.uniform(0.32, 0.50)
+            cv2.addWeighted(overlay, alpha, img, 1.0 - alpha, 0.0, dst=img)
+        # Colored stage enclosure frame line near one edge (~55% of Yamaha tiles)
+        if rng.random() < 0.55:
+            fcol = rng.choice([(45, 50, 210), (185, 65, 170), (200, 95, 40), (60, 160, 60)])
+            ft = rng.choice([3, 4])
+            edge = rng.choice(["left", "right", "top", "bottom"])
+            if edge == "left":
+                fx = rng.randint(14, 42)
+                cv2.line(img, (fx, 0), (fx, H), fcol, ft, cv2.LINE_AA)
+            elif edge == "right":
+                fx = W - rng.randint(14, 42)
+                cv2.line(img, (fx, 0), (fx, H), fcol, ft, cv2.LINE_AA)
+            elif edge == "top":
+                fy = rng.randint(14, 38)
+                cv2.line(img, (0, fy), (W, fy), fcol, ft, cv2.LINE_AA)
+            else:
+                fy = H - rng.randint(14, 38)
+                cv2.line(img, (0, fy), (W, fy), fcol, ft, cv2.LINE_AA)
+        # Occasional unlabeled diagonal cross-coupled X wire pair (hard negative vs false opamp triangles!)
+        if rng.random() < 0.25:
+            for _ in range(8):
+                xx = rng.randint(120, max(121, W - 260))
+                yy = rng.randint(120, max(121, H - 240))
+                xw, xh = rng.randint(100, 170), rng.randint(90, 150)
+                if _can_place(xx, yy, xx + xw, yy + xh, pad=6.0):
+                    cv2.line(img, (xx, yy), (xx + xw, yy + xh), ink, base_stroke, cv2.LINE_AA)
+                    cv2.line(img, (xx + xw, yy), (xx, yy + xh), ink, base_stroke, cv2.LINE_AA)
+                    occupied_boxes.append((float(xx), float(yy), float(xx + xw), float(yy + xh)))
+                    break
+
     for w in wires:
         cv2.line(img, (int(round(w.x1)), int(round(w.y1))), (int(round(w.x2)), int(round(w.y2))), w.color, w.thickness, cv2.LINE_AA)
 
@@ -2447,14 +2631,20 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
             _place_label_near(sym, idx)
 
     # Add 2..4 bold node voltage callouts (like '12V', '1V', '-19.2V', '8.4V', '11.4V' with optional arrow!)
-    if archetype in ("pioneer", "mixed_dense"):
-        for _ in range(rng.randint(2, 4)):
+    if archetype in ("pioneer", "mixed_dense", "yamaha"):
+        n_vcall = rng.randint(4, 8) if archetype == "yamaha" else rng.randint(2, 4)
+        for _ in range(n_vcall):
             vx = rng.randint(55, W - 55)
             vy = rng.randint(45, H - 45)
             if not any(_boxes_overlap((vx - 26, vy - 12, vx + 26, vy + 12), b, pad=2) for b in text_boxes):
-                vtxt = rng.choice(["12V", "1V", "11.4V", "-19.2V", "8.4V", "-18.5V", "5.6V", "-32V", "-48V", "14V", "21V", "2V"])
-                draw_text_pil_or_cv(img, vtxt, vx, vy, size=rng.randint(15, 20), bold=True, ink=ink, rng=rng, center=True)
-                if rng.random() < 0.40:
+                if archetype == "yamaha":
+                    vtxt = rng.choice(["0.1", "9.6", "10.7", "10.3", "38.7", "-38.5", "-2.9", "41.2", "3.0", "0", "0.6", "-0.5", "2.8", "13.2"])
+                    v_ink = (40, 45, 215) if rng.random() < 0.85 else ink
+                else:
+                    vtxt = rng.choice(["12V", "1V", "11.4V", "-19.2V", "8.4V", "-18.5V", "5.6V", "-32V", "-48V", "14V", "21V", "2V"])
+                    v_ink = ink
+                draw_text_pil_or_cv(img, vtxt, vx, vy, size=rng.randint(15, 20), bold=True, ink=v_ink, rng=rng, center=True)
+                if archetype != "yamaha" and rng.random() < 0.40:
                     # Small voltage callout pointer arrow (like 12V in tile_01!)
                     ax = vx + rng.choice([-24, 24])
                     ay = vy + rng.choice([-10, 10])
@@ -2578,9 +2768,9 @@ def apply_scan_augmentations(
         sys_ = rng_np.integers(0, H, size=n_specks)
         img[sys_, sxs] = (20, 20, 20)
 
-    if rng.random() < 0.32:
-        # Mild JPEG compression artifacts
-        q = rng.randint(68, 92)
+    if rng.random() < (0.62 if archetype == "yamaha" else 0.32):
+        # Mild JPEG compression artifacts (matches Yamaha CR-620 JPEG scan texture)
+        q = rng.randint(68, 88) if archetype == "yamaha" else rng.randint(68, 92)
         ok, enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), q])
         if ok:
             dec = cv2.imdecode(enc, cv2.IMREAD_COLOR)

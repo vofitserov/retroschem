@@ -1,0 +1,243 @@
+{
+  "audit_summary": "Added the missed partial transformer T301 at the bottom-left edge. All 25 Pass-1 detections (capacitors, inductors, transformers, and chassis grounds) were verified as accurate in class and tightly localized.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 29,
+      "ymax": 28,
+      "xmax": 63,
+      "refdes": "VC2",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 77,
+      "ymax": 28,
+      "xmax": 111,
+      "refdes": "TC1",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 115,
+      "xmin": 29,
+      "ymax": 139,
+      "xmax": 66,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 115,
+      "xmin": 76,
+      "ymax": 139,
+      "xmax": 112,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 191,
+      "ymax": 28,
+      "xmax": 226,
+      "refdes": "VC4",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 114,
+      "xmin": 191,
+      "ymax": 138,
+      "xmax": 227,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 240,
+      "ymax": 28,
+      "xmax": 275,
+      "refdes": "TC2",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 114,
+      "xmin": 239,
+      "ymax": 138,
+      "xmax": 275,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 0,
+      "xmin": 348,
+      "ymax": 44,
+      "xmax": 373,
+      "refdes": "L5",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 400,
+      "ymax": 28,
+      "xmax": 434,
+      "refdes": "VC",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 456,
+      "ymax": 28,
+      "xmax": 490,
+      "refdes": "TC3",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 113,
+      "xmin": 456,
+      "ymax": 137,
+      "xmax": 492,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 511,
+      "ymax": 25,
+      "xmax": 546,
+      "refdes": "C10",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 568,
+      "ymax": 25,
+      "xmax": 602,
+      "refdes": "C9",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 436,
+      "xmin": 139,
+      "ymax": 472,
+      "xmax": 174,
+      "refdes": "C303",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 675,
+      "xmin": 138,
+      "ymax": 699,
+      "xmax": 173,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 354,
+      "xmin": 273,
+      "ymax": 396,
+      "xmax": 305,
+      "refdes": "C305",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 372,
+      "xmin": 444,
+      "ymax": 524,
+      "xmax": 541,
+      "refdes": "T302",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 395,
+      "xmin": 653,
+      "ymax": 433,
+      "xmax": 687,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 372,
+      "xmin": 700,
+      "ymax": 521,
+      "xmax": 787,
+      "refdes": "T303",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 391,
+      "xmin": 811,
+      "ymax": 433,
+      "xmax": 843,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 390,
+      "xmin": 854,
+      "ymax": 425,
+      "xmax": 916,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 405,
+      "xmin": 927,
+      "ymax": 519,
+      "xmax": 955,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 690,
+      "xmin": 943,
+      "ymax": 715,
+      "xmax": 979,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 928,
+      "xmin": 591,
+      "ymax": 964,
+      "xmax": 626,
+      "refdes": "C314",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 919,
+      "xmin": 40,
+      "ymax": 1000,
+      "xmax": 104,
+      "refdes": "T301",
+      "part_number": null
+    }
+  ]
+}
