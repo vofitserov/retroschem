@@ -59,12 +59,14 @@ from ..vintage_library import (
     snap_to_grid,
     transform_point,
 )
+from .external_ports import ExternalPort, detect_external_edge_ports
 from .graph_tracer import (
     GraphTraceResult,
     PinTouch,
     TraceSegment,
     TracedCrossing,
     TracedJunction,
+    build_grid_aligned_ic_geometry,
     is_global_rail_flag_name,
     project_trace_to_schematic_grid,
     trace_pin_connectivity,
@@ -109,6 +111,7 @@ class TileTraceOutput:
     element_id_by_local_idx: List[str] = field(default_factory=list)
     portals: List[BoundaryPortal] = field(default_factory=list)
     corridor_only: bool = False
+    external_ports: List[ExternalPort] = field(default_factory=list)
 
 
 @dataclass
@@ -988,6 +991,8 @@ def _globalize_tile_trace(trace: GraphTraceResult, x0: int, y0: int) -> GraphTra
         crossing_zones=[(zx + x0, zy + y0, rx, ry) for zx, zy, rx, ry in trace.crossing_zones],
         net_to_comp_indices={k: set(v) for k, v in trace.net_to_comp_indices.items()},
         two_pin_is_horiz=dict(trace.two_pin_is_horiz),
+        repair_stats=dict(getattr(trace, "repair_stats", {}) or {}),
+        dotted_counts=dict(getattr(trace, "dotted_counts", {}) or {}),
     )
 
 
@@ -1040,6 +1045,28 @@ def trace_tile_local(
     )
     vg_local = _build_fast_tile_vg(no_text_bin, stroke_w, local_els)
 
+    # Detect board-edge terminal posts inside non-corridor active tiles using already-extracted
+    # native-resolution OCR tokens (fast & thread-safe; boundary wires filtered to outer sheet edges)
+    local_ext_ports: List[ExternalPort] = []
+    if not corridor_only:
+        raw_tile_ports = detect_external_edge_ports(
+            tile_gray,
+            binary,
+            local_els,
+            local_toks,
+            vg=vg_local,
+            enable_local_ocr=False,
+        )
+        for p in raw_tile_ports:
+            gx_p = float(p.x) + x0
+            gy_p = float(p.y) + y0
+            if not (core_x0 <= gx_p <= core_x1 and core_y0 <= gy_p <= core_y1):
+                continue
+            if p.kind == "boundary_wire":
+                continue
+            local_ext_ports.append(p)
+            local_flags.append(p.to_net_flag_dict())
+
     local_trace = trace_pin_connectivity(
         no_text_bin=no_text_bin,
         vg=vg_local,
@@ -1048,6 +1075,8 @@ def trace_tile_local(
         yolo_crossings=local_cross,
         net_flags=local_flags,
         ocr_tokens=local_toks,
+        gray=tile_gray,
+        external_ports=local_ext_ports,
     )
 
     if corridor_only and local_trace.traced_segments:
@@ -1080,6 +1109,23 @@ def trace_tile_local(
 
     el_id_by_local_idx = [el.id for el in local_trace.comp_elements]
     global_trace = _globalize_tile_trace(local_trace, x0, y0)
+    global_ext_ports = [
+        ExternalPort(
+            x=round(float(p.x) + x0, 1),
+            y=round(float(p.y) + y0, 1),
+            pin_number=p.pin_number,
+            label_name=p.label_name,
+            edge_side=p.edge_side,
+            wire_dir=p.wire_dir,
+            confidence=p.confidence,
+            kind=p.kind,
+            raw_text=p.raw_text,
+            center_x=round(float(p.center_x) + x0, 1),
+            center_y=round(float(p.center_y) + y0, 1),
+            radius=p.radius,
+        )
+        for p in local_ext_ports
+    ]
 
     return TileTraceOutput(
         tile_id=tile_id,
@@ -1095,6 +1141,7 @@ def trace_tile_local(
         element_id_by_local_idx=el_id_by_local_idx,
         portals=portals,
         corridor_only=corridor_only,
+        external_ports=global_ext_ports,
     )
 
 
@@ -2114,6 +2161,7 @@ def extract_large_schematic(
             tile_windows=tile_plan.windows,
             target_tile_px=max(800, min(1152, int(tile_plan.tile_size))),
             max_workers=max_workers,
+            bgr=bgr_work,
         )
         elements, _ = _filter_ocr_text_ghosts_spatial(elements, ocr_tokens)
         _reconcile_polcap_diode_spatial(elements, ocr_tokens)
@@ -2177,9 +2225,32 @@ def extract_large_schematic(
             drop_ic_idxs.append(idx)
             continue
         if not has_valid_ic_frame(roi_bin, snapped_local):
-            if not el.part_number or min(sw, sh) < 16 or max(sw, sh) / max(1.0, float(min(sw, sh))) > 9.5:
-                drop_ic_idxs.append(idx)
-                continue
+            # Preserve high-confidence shaded/badged vintage DIP ICs (e.g. Toshiba
+            # pink-halftone packages whose circled pin badges break solid outer
+            # frame coverage down to ~60-68%) when they enclose no discrete parts.
+            inner_pink_frac = 0.0
+            if bgr_work is not None and sw >= 48 and sh >= 48:
+                in_bgr = bgr_work[
+                    max(0, gy + 12) : min(orig_h, gy + sh - 12),
+                    max(0, gx + 12) : min(orig_w, gx + sw - 12),
+                ]
+                if in_bgr.size > 0:
+                    inner_pink_frac = float(
+                        np.mean(
+                            (in_bgr[:, :, 2].astype(np.int16) - in_bgr[:, :, 1].astype(np.int16)) >= 12
+                        )
+                    )
+            is_shaded_badged_ic = (
+                el.confidence >= 0.80
+                and enclosed_after == 0
+                and min(sw, sh) >= 60
+                and (max(sw, sh) / max(1.0, float(min(sw, sh)))) <= 6.5
+                and (inner_pink_frac >= 0.15 or (el.confidence >= 0.85 and min(sw, sh) >= 120))
+            )
+            if not is_shaded_badged_ic:
+                if not el.part_number or min(sw, sh) < 16 or max(sw, sh) / max(1.0, float(min(sw, sh))) > 9.5:
+                    drop_ic_idxs.append(idx)
+                    continue
         el.bbox = (gx, gy, sw, sh)
         el.cx = gx + 0.5 * sw
         el.cy = gy + 0.5 * sh
@@ -2233,6 +2304,68 @@ def extract_large_schematic(
         if rx1 - rx0 < 32 or ry1 - ry0 < 28:
             continue
         roi_gray = gray[ry0:ry1, rx0:rx1]
+        # On pink/red halftone-shaded IC packages (e.g. Toshiba service manuals), the red
+        # channel cleanly strips halftone shading while keeping black pin leads & text crisp.
+        if bgr_work is not None and bw >= 48 and bh >= 48:
+            in_bgr_ic = bgr_work[
+                max(0, by + 10) : min(orig_h, by + bh - 10),
+                max(0, bx + 10) : min(orig_w, bx + bw - 10),
+            ]
+            if in_bgr_ic.size > 0:
+                pink_ic_frac = float(
+                    np.mean(
+                        (in_bgr_ic[:, :, 2].astype(np.int16) - in_bgr_ic[:, :, 1].astype(np.int16)) >= 12
+                    )
+                )
+                if pink_ic_frac >= 0.15:
+                    roi_gray = bgr_work[ry0:ry1, rx0:rx1, 2]
+
+        # Scaled interior OCR fallback for oversized shaded ICs (>=520px) whose giant display
+        # part numbers (~80-140px tall, e.g. Toshiba "Q103 HA11211") exceed native 1x DBNet scale.
+        if opts.enable_ocr and el.comp_type == "ic" and not el.part_number and max(bw, bh) >= 520 and min(bw, bh) >= 100:
+            try:
+                from .ocr_annotator import _extract_tokens_from_raw_box, _get_ocr_worker_engines
+
+                inner_ch = (
+                    bgr_work[by : by + bh, bx : bx + bw, 2]
+                    if bgr_work is not None
+                    else gray[by : by + bh, bx : bx + bw]
+                )
+                if inner_ch.size > 0:
+                    sc_ic = min(0.50, 480.0 / float(max(bw, bh)))
+                    sm_ch = cv2.resize(inner_ch, (0, 0), fx=sc_ic, fy=sc_ic, interpolation=cv2.INTER_AREA)
+                    eng_list = _get_ocr_worker_engines(1)
+                    if eng_list:
+                        raw_res, _ = eng_list[0](cv2.cvtColor(sm_ch, cv2.COLOR_GRAY2BGR))
+                        for item in raw_res or []:
+                            if len(item) < 3:
+                                continue
+                            poly_i, txt_i, sc_raw = item[0], str(item[1] or ""), float(item[2] or 0.0)
+                            if not txt_i.strip() or sc_raw < 0.40:
+                                continue
+                            xs_p = [float(pt[0]) / sc_ic for pt in poly_i]
+                            ys_p = [float(pt[1]) / sc_ic for pt in poly_i]
+                            tx0 = int(round(bx + min(xs_p)))
+                            ty0 = int(round(by + min(ys_p)))
+                            tw_i = max(4, int(round(max(xs_p) - min(xs_p))))
+                            th_i = max(4, int(round(max(ys_p) - min(ys_p))))
+                            for sub_t in _extract_tokens_from_raw_box(txt_i, tx0, ty0, tw_i, th_i, sc_raw):
+                                if (
+                                    sub_t.role == "part_number"
+                                    and not el.part_number
+                                    and sub_t.comp_hint in ("ic", "opamp", "opamp2", None)
+                                ):
+                                    el.part_number = sub_t.text
+                                    el.value = sub_t.text
+                                    el.annotations["ocr_confidence"] = max(
+                                        float(el.annotations.get("ocr_confidence", 0.0)),
+                                        round(sub_t.score, 3),
+                                    )
+                                elif sub_t.role == "refdes" and not el.refdes:
+                                    el.refdes = sub_t.text
+            except Exception:
+                pass
+
         roi_bin = _binarize_tile_fast(roi_gray, opts)
 
         # Shift element & nearby OCR tokens into local ROI coordinates
@@ -2438,6 +2571,47 @@ def extract_large_schematic(
         else:
             tile_outputs = [_run_one_tile(job) for job in trace_jobs]
 
+    # Aggregate tile external board-edge ports (spatially deduplicated with unique LTspice names)
+    # plus Pass-2 wire repair & dotted-outline suppression stats across all traced tiles.
+    raw_global_ext_ports: List[ExternalPort] = []
+    agg_repair_stats: Dict[str, int] = defaultdict(int)
+    agg_dotted_counts: Dict[str, int] = defaultdict(int)
+    for to in tile_outputs:
+        raw_global_ext_ports.extend(to.external_ports)
+        for k, v in (getattr(to.trace, "repair_stats", None) or {}).items():
+            agg_repair_stats[k] += int(v)
+        for k, v in (getattr(to.trace, "dotted_counts", None) or {}).items():
+            agg_dotted_counts[k] += int(v)
+
+    global_ext_ports: List[ExternalPort] = []
+    raw_global_ext_ports.sort(key=lambda p: (-float(p.confidence), int(p.y // 32), int(p.x)))
+    for p in raw_global_ext_ports:
+        if any(math.hypot(p.x - q.x, p.y - q.y) <= 24.0 for q in global_ext_ports):
+            continue
+        global_ext_ports.append(p)
+    if global_ext_ports:
+        # Ensure unique non-global port label names across the full sheet
+        p_counts: Dict[str, int] = defaultdict(int)
+        for p in global_ext_ports:
+            if not _is_large_sheet_global_rail(p.label_name, p.label_name.upper() in ("0", "GND", "EARTH")):
+                p_counts[p.label_name.upper()] += 1
+        p_seen: Dict[str, int] = defaultdict(int)
+        for p in global_ext_ports:
+            k_up = p.label_name.upper()
+            if p_counts.get(k_up, 0) > 1:
+                p_seen[k_up] += 1
+                p.label_name = f"{p.label_name}_{p_seen[k_up]}"
+        ext_dicts = [p.to_net_flag_dict() for p in global_ext_ports]
+        merged_flags_ls: List[Dict[str, Any]] = []
+        for nf in net_flags:
+            nx, ny = float(nf["cx"]), float(nf["cy"])
+            is_gnd_nf = bool(nf.get("is_ground"))
+            if any((not is_gnd_nf) and math.hypot(nx - ed["cx"], ny - ed["cy"]) <= 32.0 for ed in ext_dicts):
+                continue
+            merged_flags_ls.append(nf)
+        merged_flags_ls.extend(ext_dicts)
+        net_flags = merged_flags_ls
+
     # Stitch all tile traces into a unified global electrical connectivity graph
     stitched = stitch_tile_traces(
         tile_outputs=tile_outputs,
@@ -2550,22 +2724,22 @@ def extract_large_schematic(
         if old_idx in global_trace.two_pin_is_horiz:
             remapped_two_pin[new_idx] = global_trace.two_pin_is_horiz[old_idx]
 
-        components.append(
-            ComponentModel(
-                id=f"c{comp_id_num}",
-                refdes=refdes,
-                type=ctype,
-                value=value,
-                model=model_name,
-                part_number=part_number,
-                x=sx,
-                y=sy,
-                rotation=el.rotation,
-                confidence=round(float(el.confidence), 2),
-                source_bbox=[int(bx), int(by), int(bw_b), int(bh_b)],
-                annotations=ann,
-            )
+        comp = ComponentModel(
+            id=f"c{comp_id_num}",
+            refdes=refdes,
+            type=ctype,
+            value=value,
+            model=model_name,
+            part_number=part_number,
+            x=sx,
+            y=sy,
+            rotation=el.rotation,
+            confidence=round(float(el.confidence), 2),
+            source_bbox=[int(bx), int(by), int(bw_b), int(bh_b)],
+            annotations=ann,
         )
+        build_grid_aligned_ic_geometry(el, comp, px_to_sch)
+        components.append(comp)
         ordered_comp_elements.append(el)
         comp_id_num += 1
 
@@ -2737,6 +2911,21 @@ def extract_large_schematic(
             "vision_crossings": vision_cross_count,
             "traced_junctions": len(projected_trace.traced_junctions),
             "traced_crossings": len(projected_trace.traced_crossings),
+            "external_ports_detected": len(global_ext_ports),
+            "external_ports": [
+                {
+                    "name": p.label_name,
+                    "pin_number": p.pin_number,
+                    "edge_side": p.edge_side,
+                    "kind": p.kind,
+                    "x": p.x,
+                    "y": p.y,
+                    "confidence": p.confidence,
+                }
+                for p in global_ext_ports
+            ],
+            "wire_repair_stats": dict(agg_repair_stats),
+            "dotted_outlines_suppressed": dict(agg_dotted_counts),
             "quality_warning": None,
         },
         "ocr_tokens": [

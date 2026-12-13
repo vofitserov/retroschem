@@ -1,0 +1,113 @@
+{
+  "summary": "IF transformer stage centered on double-tuned IF module T103 with detector/clamping diode D101, resistors R116 and R117, tuning capacitors, and chassis ground returns.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 0,
+      "xmin": 654,
+      "ymax": 29,
+      "xmax": 699,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 57,
+      "xmin": 846,
+      "ymax": 86,
+      "xmax": 892,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 56,
+      "xmin": 720,
+      "ymax": 105,
+      "xmax": 763,
+      "refdes": "D101",
+      "part_number": "1S1555"
+    },
+    {
+      "cls": "cap",
+      "ymin": 144,
+      "xmin": 978,
+      "ymax": 182,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 171,
+      "xmin": 798,
+      "ymax": 210,
+      "xmax": 872,
+      "refdes": "R116",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 436,
+      "xmin": 220,
+      "ymax": 469,
+      "xmax": 254,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 381,
+      "xmin": 341,
+      "ymax": 552,
+      "xmax": 443,
+      "refdes": "T103",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 381,
+      "xmin": 604,
+      "ymax": 552,
+      "xmax": 706,
+      "refdes": "T103",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 433,
+      "xmin": 792,
+      "ymax": 467,
+      "xmax": 829,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 586,
+      "xmin": 496,
+      "ymax": 617,
+      "xmax": 547,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 586,
+      "xmin": 721,
+      "ymax": 616,
+      "xmax": 769,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 608,
+      "xmin": 284,
+      "ymax": 701,
+      "xmax": 320,
+      "refdes": "R117",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,225 @@
+{
+  "audit_summary": "Verified all 24 Pass-1 detections across all four quadrants of the tile. All classes (2 gnd, 1 ic, 8 res, 9 cap, 4 polcap), reference designators, part numbers, and tight bounding boxes are accurate with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 62,
+      "xmin": 725,
+      "ymax": 86,
+      "xmax": 764,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 291,
+      "xmin": 325,
+      "ymax": 325,
+      "xmax": 362,
+      "refdes": "C314",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 397,
+      "xmin": 279,
+      "ymax": 434,
+      "xmax": 313,
+      "refdes": "C312",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 399,
+      "xmin": 672,
+      "ymax": 443,
+      "xmax": 697,
+      "refdes": "R308",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 404,
+      "xmin": 144,
+      "ymax": 429,
+      "xmax": 187,
+      "refdes": "R304",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 409,
+      "xmin": 472,
+      "ymax": 444,
+      "xmax": 511,
+      "refdes": "C316",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 411,
+      "xmin": 581,
+      "ymax": 445,
+      "xmax": 620,
+      "refdes": "C319",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 428,
+      "xmin": 30,
+      "ymax": 463,
+      "xmax": 68,
+      "refdes": "C308",
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 510,
+      "xmin": 0,
+      "ymax": 590,
+      "xmax": 520,
+      "refdes": "IC301",
+      "part_number": "LA1240"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 547,
+      "xmin": 580,
+      "ymax": 571,
+      "xmax": 619,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 659,
+      "xmin": 443,
+      "ymax": 696,
+      "xmax": 476,
+      "refdes": "C315",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 719,
+      "xmin": 723,
+      "ymax": 745,
+      "xmax": 767,
+      "refdes": "R309",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 766,
+      "xmin": 113,
+      "ymax": 813,
+      "xmax": 138,
+      "refdes": "R303",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 809,
+      "xmin": 297,
+      "ymax": 846,
+      "xmax": 332,
+      "refdes": "C313",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 814,
+      "xmin": 217,
+      "ymax": 840,
+      "xmax": 262,
+      "refdes": "R305",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 814,
+      "xmin": 720,
+      "ymax": 840,
+      "xmax": 764,
+      "refdes": "R310",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 882,
+      "xmin": 572,
+      "ymax": 919,
+      "xmax": 606,
+      "refdes": "C318",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 888,
+      "xmin": 293,
+      "ymax": 913,
+      "xmax": 336,
+      "refdes": "R306",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 940,
+      "xmin": 667,
+      "ymax": 975,
+      "xmax": 706,
+      "refdes": "C321",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 958,
+      "xmin": 333,
+      "ymax": 1000,
+      "xmax": 358,
+      "refdes": "R307",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 958,
+      "xmin": 473,
+      "ymax": 994,
+      "xmax": 511,
+      "refdes": "C317",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 959,
+      "xmin": 33,
+      "ymax": 995,
+      "xmax": 73,
+      "refdes": "C309",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 959,
+      "xmin": 180,
+      "ymax": 994,
+      "xmax": 219,
+      "refdes": "C311",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 960,
+      "xmin": 108,
+      "ymax": 995,
+      "xmax": 148,
+      "refdes": "C310",
+      "part_number": null
+    }
+  ]
+}

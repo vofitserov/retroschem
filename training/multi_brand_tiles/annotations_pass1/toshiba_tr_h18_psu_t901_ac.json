@@ -1,0 +1,23 @@
+{
+  "summary": "AC mains power input stage featuring power transformer T901, fuse F901, power switch S901, and spark-suppression capacitor C901.",
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 248,
+      "xmin": 116,
+      "ymax": 863,
+      "xmax": 290,
+      "refdes": "T901",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 675,
+      "xmin": 645,
+      "ymax": 706,
+      "xmax": 680,
+      "refdes": "C901",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "summary": "Power supply decoupling network for the +Bp and -Bp rails featuring dropping resistors R421 and R422, electrolytic filter capacitors C407 and C408, chassis ground, an adjacent resistor and potentiometer stage, and the S101 muting switch.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 554,
+      "xmin": 930,
+      "ymax": 649,
+      "xmax": 967,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 663,
+      "xmin": 855,
+      "ymax": 757,
+      "xmax": 892,
+      "refdes": "R421",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 733,
+      "xmin": 551,
+      "ymax": 830,
+      "xmax": 588,
+      "refdes": "R422",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 750,
+      "xmin": 931,
+      "ymax": 845,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 867,
+      "xmin": 628,
+      "ymax": 927,
+      "xmax": 688,
+      "refdes": "C408",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 865,
+      "xmin": 774,
+      "ymax": 924,
+      "xmax": 840,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 954,
+      "xmin": 688,
+      "ymax": 988,
+      "xmax": 749,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "summary": "Tuning meter connection stage showing a 100uF/6.3V decoupling electrolytic capacitor connected across the TM/TE board terminals leading to the tuning meter.",
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 130,
+      "xmin": 9,
+      "ymax": 164,
+      "xmax": 45,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

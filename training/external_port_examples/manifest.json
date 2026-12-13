@@ -1,0 +1,605 @@
+{
+  "total_examples": 8,
+  "total_ports": 50,
+  "by_brand": {
+    "pioneer": 4,
+    "toshiba": 2,
+    "yamaha": 2
+  },
+  "examples": [
+    {
+      "id": "pioneer_mut_pins_20_26",
+      "brand": "pioneer",
+      "image": "images/pioneer_mut_pins_20_26.png",
+      "source_schematic": "tests/real_circuits/360edf-tuner.png",
+      "source_crop_xywh": [
+        2400,
+        2120,
+        2550,
+        560
+      ],
+      "width": 2550,
+      "height": 560,
+      "notes": "Pioneer SX-550 Tuner board top dash-dot edge pins: 25 S.MET, 26 MUT, MUT 27, 34 MET, 20 MET, T.P. 31",
+      "ports": [
+        {
+          "x": 257.0,
+          "y": 279.5,
+          "radius": 10.0,
+          "pin_number": "25",
+          "label": "25 S.MET",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 647.6,
+          "y": 279.1,
+          "radius": 10.6,
+          "pin_number": "26",
+          "label": "26 MUT",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 1367.0,
+          "y": 281.6,
+          "radius": 10.4,
+          "pin_number": "27",
+          "label": "MUT 27",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 1476.6,
+          "y": 279.5,
+          "radius": 10.6,
+          "pin_number": "34",
+          "label": "34 MET",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 1650.4,
+          "y": 281.0,
+          "radius": 10.3,
+          "pin_number": "20",
+          "label": "20 MET",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 2256.9,
+          "y": 284.0,
+          "radius": 10.3,
+          "pin_number": "31",
+          "label": "T.P. 31",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        }
+      ],
+      "ground_truth": "ground_truth/pioneer_mut_pins_20_26.json"
+    },
+    {
+      "id": "pioneer_af_mut_awm101",
+      "brand": "pioneer",
+      "image": "images/pioneer_af_mut_awm101.png",
+      "source_schematic": "tests/real_circuits/360edf-tuner.png",
+      "source_crop_xywh": [
+        5980,
+        960,
+        1220,
+        1140
+      ],
+      "width": 1220,
+      "height": 1140,
+      "notes": "Pioneer SX-550 AF MUT ASS'Y AWM-101 full dash-dot module frame with numbered pins 1..10 + lower board edge pins 3, 28",
+      "ports": [
+        {
+          "x": 126.0,
+          "y": 150.0,
+          "radius": 10.4,
+          "pin_number": "8",
+          "label": "8",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 126.2,
+          "y": 200.2,
+          "radius": 10.8,
+          "pin_number": "6",
+          "label": "6",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 128.5,
+          "y": 245.5,
+          "radius": 10.8,
+          "pin_number": "4",
+          "label": "4",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 127.5,
+          "y": 300.0,
+          "radius": 10.7,
+          "pin_number": "5",
+          "label": "5",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 877.5,
+          "y": 91.2,
+          "radius": 9.9,
+          "pin_number": "3",
+          "label": "3",
+          "edge_side": "T",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 164.8,
+          "y": 829.1,
+          "radius": 11.2,
+          "pin_number": "2",
+          "label": "2",
+          "edge_side": "B",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 285.6,
+          "y": 830.4,
+          "radius": 10.7,
+          "pin_number": "1",
+          "label": "1",
+          "edge_side": "B",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 472.4,
+          "y": 831.1,
+          "radius": 10.6,
+          "pin_number": "7",
+          "label": "7",
+          "edge_side": "B",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 750.8,
+          "y": 831.7,
+          "radius": 10.8,
+          "pin_number": "10",
+          "label": "10",
+          "edge_side": "B",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 965.8,
+          "y": 831.6,
+          "radius": 10.8,
+          "pin_number": "9",
+          "label": "9",
+          "edge_side": "B",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 365.5,
+          "y": 1032.8,
+          "radius": 9.7,
+          "pin_number": "3",
+          "label": "3",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 474.6,
+          "y": 1032.4,
+          "radius": 10.6,
+          "pin_number": "28",
+          "label": "28",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        }
+      ],
+      "ground_truth": "ground_truth/pioneer_af_mut_awm101.json"
+    },
+    {
+      "id": "pioneer_left_edge_14_19",
+      "brand": "pioneer",
+      "image": "images/pioneer_left_edge_14_19.png",
+      "source_schematic": "tests/real_circuits/360edf-tuner.png",
+      "source_crop_xywh": [
+        860,
+        3420,
+        820,
+        1200
+      ],
+      "width": 820,
+      "height": 1200,
+      "notes": "Pioneer SX-550 Mic Preamp left dash-dot board edge pins 15, 17, 16, 14, 19",
+      "ports": [
+        {
+          "x": 310.0,
+          "y": 147.8,
+          "radius": 10.2,
+          "pin_number": "15",
+          "label": "15",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 311.5,
+          "y": 219.0,
+          "radius": 10.5,
+          "pin_number": "17",
+          "label": "17",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 312.4,
+          "y": 275.8,
+          "radius": 9.9,
+          "pin_number": "16",
+          "label": "16",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 310.9,
+          "y": 907.9,
+          "radius": 10.4,
+          "pin_number": "14",
+          "label": "14",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 314.0,
+          "y": 961.1,
+          "radius": 10.4,
+          "pin_number": "19",
+          "label": "19",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        }
+      ],
+      "ground_truth": "ground_truth/pioneer_left_edge_14_19.json"
+    },
+    {
+      "id": "pioneer_pwr_edge_35_38",
+      "brand": "pioneer",
+      "image": "images/pioneer_pwr_edge_35_38.png",
+      "source_schematic": "tests/real_circuits/360edf-tuner.png",
+      "source_crop_xywh": [
+        6680,
+        3720,
+        1240,
+        540
+      ],
+      "width": 1240,
+      "height": 540,
+      "notes": "Pioneer SX-550 Power Amp / AF ASS'Y dash-dot edge pins 38, 37, 36, 35 and PSU pin 19",
+      "ports": [
+        {
+          "x": 184.5,
+          "y": 411.9,
+          "radius": 10.5,
+          "pin_number": "19",
+          "label": "19",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 571.1,
+          "y": 280.4,
+          "radius": 10.4,
+          "pin_number": "38",
+          "label": "38",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 758.4,
+          "y": 278.6,
+          "radius": 10.9,
+          "pin_number": "37",
+          "label": "37",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 1013.7,
+          "y": 277.3,
+          "radius": 10.3,
+          "pin_number": "36",
+          "label": "36",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 1105.7,
+          "y": 278.0,
+          "radius": 11.1,
+          "pin_number": "35",
+          "label": "35",
+          "edge_side": "BOARD",
+          "kind": "terminal_post"
+        }
+      ],
+      "ground_truth": "ground_truth/pioneer_pwr_edge_35_38.json"
+    },
+    {
+      "id": "toshiba_ant_j001_300_75_g",
+      "brand": "toshiba",
+      "image": "images/toshiba_ant_j001_300_75_g.png",
+      "source_schematic": "tests/real_circuits/toshiba_sa725_schematic.jpg",
+      "source_crop_xywh": [
+        680,
+        1420,
+        1240,
+        1480
+      ],
+      "width": 1240,
+      "height": 1480,
+      "notes": "Toshiba SA-725 J001 external antenna terminal strip (300, 300(75), G, AM-EXT) + bold dashed Front End border",
+      "ports": [
+        {
+          "x": 629.0,
+          "y": 301.0,
+          "radius": 25.5,
+          "pin_number": "300",
+          "label": "300",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 630.1,
+          "y": 611.4,
+          "radius": 25.4,
+          "pin_number": "75",
+          "label": "300 (75)",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 625.6,
+          "y": 925.0,
+          "radius": 25.5,
+          "pin_number": "G",
+          "label": "G",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 626.4,
+          "y": 1233.1,
+          "radius": 25.1,
+          "pin_number": null,
+          "label": "AM-EXT",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        }
+      ],
+      "ground_truth": "ground_truth/toshiba_ant_j001_300_75_g.json"
+    },
+    {
+      "id": "toshiba_psu_n901_n904",
+      "brand": "toshiba",
+      "image": "images/toshiba_psu_n901_n904.png",
+      "source_schematic": "tests/real_circuits/toshiba_sa725_schematic.jpg",
+      "source_crop_xywh": [
+        9100,
+        1220,
+        3300,
+        800
+      ],
+      "width": 3300,
+      "height": 800,
+      "notes": "Toshiba SA-725 PSU +B_FM / +B_R boundary wires & pilot lamp external rails N901..N904 + dashed enclosure lines",
+      "ports": [
+        {
+          "x": 52.0,
+          "y": 395.0,
+          "radius": 8.0,
+          "pin_number": null,
+          "label": "+BR",
+          "edge_side": "L",
+          "kind": "boundary_wire"
+        },
+        {
+          "x": 270.0,
+          "y": 298.0,
+          "radius": 8.0,
+          "pin_number": null,
+          "label": "+BFM",
+          "edge_side": "BOARD",
+          "kind": "boundary_wire"
+        },
+        {
+          "x": 897.5,
+          "y": 395.0,
+          "radius": 10.0,
+          "pin_number": "N901",
+          "label": "N901",
+          "edge_side": "T",
+          "kind": "boundary_wire"
+        },
+        {
+          "x": 1525.5,
+          "y": 395.0,
+          "radius": 10.0,
+          "pin_number": "N902",
+          "label": "N902",
+          "edge_side": "T",
+          "kind": "boundary_wire"
+        },
+        {
+          "x": 2254.5,
+          "y": 395.0,
+          "radius": 10.0,
+          "pin_number": "N903",
+          "label": "N903",
+          "edge_side": "T",
+          "kind": "boundary_wire"
+        },
+        {
+          "x": 2918.0,
+          "y": 395.0,
+          "radius": 10.0,
+          "pin_number": "N904",
+          "label": "N904",
+          "edge_side": "T",
+          "kind": "boundary_wire"
+        }
+      ],
+      "ground_truth": "ground_truth/toshiba_psu_n901_n904.json"
+    },
+    {
+      "id": "yamaha_main_right_edge_posts",
+      "brand": "yamaha",
+      "image": "images/yamaha_main_right_edge_posts.png",
+      "source_schematic": "tests/real_circuits/yamaha_schematic_2a6e70.jpg",
+      "source_crop_xywh": [
+        9400,
+        4680,
+        950,
+        1220
+      ],
+      "width": 950,
+      "height": 1220,
+      "notes": "Yamaha CR-620 MAIN board right edge terminal posts AL, AR, E, E + dashed SW701 gang line",
+      "ports": [
+        {
+          "x": 555.3,
+          "y": 606.0,
+          "radius": 12.0,
+          "pin_number": null,
+          "label": "AL",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 551.6,
+          "y": 1023.7,
+          "radius": 11.7,
+          "pin_number": null,
+          "label": "AR",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 552.3,
+          "y": 1080.7,
+          "radius": 12.1,
+          "pin_number": null,
+          "label": "E",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 553.1,
+          "y": 1133.8,
+          "radius": 12.3,
+          "pin_number": null,
+          "label": "E",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        }
+      ],
+      "ground_truth": "ground_truth/yamaha_main_right_edge_posts.json"
+    },
+    {
+      "id": "yamaha_tuner_left_edge_posts",
+      "brand": "yamaha",
+      "image": "images/yamaha_tuner_left_edge_posts.png",
+      "source_schematic": "tests/real_circuits/yamaha_schematic_2a6e70.jpg",
+      "source_crop_xywh": [
+        580,
+        1500,
+        1040,
+        1450
+      ],
+      "width": 1040,
+      "height": 1450,
+      "notes": "Yamaha CR-620 TUNER 2/6 module with bold dash-dot border, left antenna terminals (300, E, AM) and right edge posts (FM, FM, E, AM)",
+      "ports": [
+        {
+          "x": 237.7,
+          "y": 796.9,
+          "radius": 11.4,
+          "pin_number": "300",
+          "label": "300",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 238.5,
+          "y": 936.5,
+          "radius": 11.1,
+          "pin_number": "300",
+          "label": "300",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 240.5,
+          "y": 1072.2,
+          "radius": 11.3,
+          "pin_number": null,
+          "label": "E",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 240.1,
+          "y": 1208.5,
+          "radius": 11.2,
+          "pin_number": null,
+          "label": "AM",
+          "edge_side": "L",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 880.0,
+          "y": 643.5,
+          "radius": 11.9,
+          "pin_number": null,
+          "label": "FM",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 881.0,
+          "y": 794.7,
+          "radius": 11.4,
+          "pin_number": null,
+          "label": "FM",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 880.5,
+          "y": 917.3,
+          "radius": 12.0,
+          "pin_number": null,
+          "label": "E",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        },
+        {
+          "x": 886.5,
+          "y": 1297.7,
+          "radius": 11.7,
+          "pin_number": null,
+          "label": "AM",
+          "edge_side": "R",
+          "kind": "terminal_post"
+        }
+      ],
+      "ground_truth": "ground_truth/yamaha_tuner_left_edge_posts.json"
+    }
+  ]
+}

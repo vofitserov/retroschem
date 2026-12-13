@@ -1,0 +1,63 @@
+{
+  "audit_summary": "Audited all four quadrants against the clean schematic tile. All 6 Pass-1 detections (3 capacitors, 2 IF transformers, and 1 resistor) are accurately classified and tightly bounded, with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 59,
+      "xmin": 438,
+      "ymax": 95,
+      "xmax": 480,
+      "refdes": "C118",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 516,
+      "xmin": 674,
+      "ymax": 551,
+      "xmax": 714,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 456,
+      "xmin": 817,
+      "ymax": 645,
+      "xmax": 939,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 610,
+      "xmin": 139,
+      "ymax": 800,
+      "xmax": 260,
+      "refdes": "T102",
+      "part_number": "RT7111"
+    },
+    {
+      "cls": "cap",
+      "ymin": 666,
+      "xmin": 362,
+      "ymax": 702,
+      "xmax": 403,
+      "refdes": "C117",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 687,
+      "xmin": 750,
+      "ymax": 783,
+      "xmax": 792,
+      "refdes": "R117",
+      "part_number": null
+    }
+  ]
+}

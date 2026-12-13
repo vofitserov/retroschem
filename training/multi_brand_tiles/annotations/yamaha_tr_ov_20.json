@@ -1,0 +1,108 @@
+{
+  "audit_summary": "Verified all 11 Pass-1 detections against the clean schematic tile; all classes, bounding boxes, reference designators, and part numbers are accurate and tight, with no missed complete components or false positives (SW101-3 switch and heavily truncated edge arc at far left are properly excluded).",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "diode",
+      "ymin": 42,
+      "xmin": 656,
+      "ymax": 113,
+      "xmax": 725,
+      "refdes": "D204",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "diode",
+      "ymin": 44,
+      "xmin": 730,
+      "ymax": 113,
+      "xmax": 799,
+      "refdes": "D205",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "diode",
+      "ymin": 45,
+      "xmin": 803,
+      "ymax": 115,
+      "xmax": 872,
+      "refdes": "D206",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "res",
+      "ymin": 135,
+      "xmin": 825,
+      "ymax": 187,
+      "xmax": 850,
+      "refdes": "R241",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 207,
+      "xmin": 281,
+      "ymax": 232,
+      "xmax": 332,
+      "refdes": "R228",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 408,
+      "xmin": 14,
+      "ymax": 444,
+      "xmax": 44,
+      "refdes": "C235",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 819,
+      "xmin": 755,
+      "ymax": 909,
+      "xmax": 844,
+      "refdes": "TR806",
+      "part_number": "2SD669(C,D) or 2SC1624"
+    },
+    {
+      "cls": "res",
+      "ymin": 907,
+      "xmin": 929,
+      "ymax": 934,
+      "xmax": 978,
+      "refdes": "R815",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 944,
+      "xmin": 684,
+      "ymax": 979,
+      "xmax": 725,
+      "refdes": "C820",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 946,
+      "xmin": 778,
+      "ymax": 980,
+      "xmax": 817,
+      "refdes": "C819",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 945,
+      "xmin": 871,
+      "ymax": 980,
+      "xmax": 910,
+      "refdes": "C817",
+      "part_number": null
+    }
+  ]
+}

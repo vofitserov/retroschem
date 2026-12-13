@@ -1,0 +1,77 @@
+{
+  "summary": "Loudness control and high/low filter input network (MAIN 1/4) with switching resistors, capacitors, and loudness potentiometer.",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 482,
+      "xmin": 588,
+      "ymax": 517,
+      "xmax": 630,
+      "refdes": "C603",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 551,
+      "xmin": 598,
+      "ymax": 607,
+      "xmax": 625,
+      "refdes": "R605",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 583,
+      "xmin": 939,
+      "ymax": 609,
+      "xmax": 985,
+      "refdes": "R609",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 617,
+      "xmin": 525,
+      "ymax": 668,
+      "xmax": 553,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 668,
+      "xmin": 921,
+      "ymax": 708,
+      "xmax": 955,
+      "refdes": "C607",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 722,
+      "xmin": 743,
+      "ymax": 748,
+      "xmax": 789,
+      "refdes": "R607",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 748,
+      "xmin": 525,
+      "ymax": 800,
+      "xmax": 551,
+      "refdes": "R601",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 847,
+      "xmin": 956,
+      "ymax": 899,
+      "xmax": 982,
+      "refdes": "R705",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,194 @@
+{
+  "summary": "FM IF amplifier and quadrature detector stage centered on the 16-pin HA1137 IC (Q4) with surrounding biasing resistors, decoupling capacitors, and RF choke inductors.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 235,
+      "xmin": 371,
+      "ymax": 297,
+      "xmax": 399,
+      "refdes": "R15",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 236,
+      "xmin": 623,
+      "ymax": 295,
+      "xmax": 650,
+      "refdes": "R16",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 271,
+      "xmin": 715,
+      "ymax": 300,
+      "xmax": 745,
+      "refdes": "C20",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 325,
+      "xmin": 423,
+      "ymax": 357,
+      "xmax": 451,
+      "refdes": "C16",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 346,
+      "xmin": 667,
+      "ymax": 376,
+      "xmax": 696,
+      "refdes": "C19",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 345,
+      "xmin": 759,
+      "ymax": 373,
+      "xmax": 792,
+      "refdes": "C21",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 347,
+      "xmin": 844,
+      "ymax": 377,
+      "xmax": 874,
+      "refdes": "C22",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 351,
+      "xmin": 569,
+      "ymax": 379,
+      "xmax": 601,
+      "refdes": "C18",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 366,
+      "xmin": 494,
+      "ymax": 401,
+      "xmax": 522,
+      "refdes": "C17",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 371,
+      "xmin": 315,
+      "ymax": 399,
+      "xmax": 369,
+      "refdes": "R14",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 370,
+      "xmin": 924,
+      "ymax": 401,
+      "xmax": 985,
+      "refdes": "L3",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 433,
+      "xmin": 756,
+      "ymax": 461,
+      "xmax": 796,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 461,
+      "xmin": 263,
+      "ymax": 617,
+      "xmax": 935,
+      "refdes": "Q4",
+      "part_number": "HA1137"
+    },
+    {
+      "cls": "res",
+      "ymin": 693,
+      "xmin": 588,
+      "ymax": 750,
+      "xmax": 615,
+      "refdes": "R17",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 693,
+      "xmin": 623,
+      "ymax": 750,
+      "xmax": 650,
+      "refdes": "R18",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 706,
+      "xmin": 538,
+      "ymax": 733,
+      "xmax": 569,
+      "refdes": "C23",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 706,
+      "xmin": 667,
+      "ymax": 734,
+      "xmax": 698,
+      "refdes": "C25",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 706,
+      "xmin": 759,
+      "ymax": 734,
+      "xmax": 790,
+      "refdes": "C26",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 706,
+      "xmin": 843,
+      "ymax": 734,
+      "xmax": 874,
+      "refdes": "C27",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 784,
+      "xmin": 717,
+      "ymax": 842,
+      "xmax": 745,
+      "refdes": "L4",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 795,
+      "xmin": 575,
+      "ymax": 828,
+      "xmax": 603,
+      "refdes": "C24",
+      "part_number": null
+    }
+  ]
+}

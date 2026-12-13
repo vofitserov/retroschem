@@ -1,0 +1,108 @@
+{
+  "audit_summary": "Verified all 11 Pass-1 detections against the clean tile. Every component (TR204 NPN, R239, R240, R241, R243, R244, D204, D205, D206, and two chassis grounds) is accurately classified and tightly bounded with no missed components and no false positives. Added part_number 2SC1815 to TR204.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 125,
+      "xmin": 113,
+      "ymax": 205,
+      "xmax": 192,
+      "refdes": "TR204",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "res",
+      "ymin": 211,
+      "xmin": 165,
+      "ymax": 252,
+      "xmax": 187,
+      "refdes": "R239",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 210,
+      "xmin": 229,
+      "ymax": 252,
+      "xmax": 250,
+      "refdes": "R240",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 314,
+      "xmin": 494,
+      "ymax": 333,
+      "xmax": 529,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 360,
+      "xmin": 145,
+      "ymax": 421,
+      "xmax": 206,
+      "refdes": "D204",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "diode",
+      "ymin": 360,
+      "xmin": 210,
+      "ymax": 421,
+      "xmax": 271,
+      "refdes": "D205",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "diode",
+      "ymin": 361,
+      "xmin": 275,
+      "ymax": 422,
+      "xmax": 335,
+      "refdes": "D206",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "res",
+      "ymin": 448,
+      "xmin": 294,
+      "ymax": 489,
+      "xmax": 315,
+      "refdes": "R241",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 812,
+      "xmin": 875,
+      "ymax": 833,
+      "xmax": 916,
+      "refdes": "R243",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 857,
+      "xmin": 970,
+      "ymax": 899,
+      "xmax": 991,
+      "refdes": "R244",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 936,
+      "xmin": 964,
+      "ymax": 956,
+      "xmax": 998,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

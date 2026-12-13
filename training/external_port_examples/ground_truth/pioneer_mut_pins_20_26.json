@@ -1,0 +1,71 @@
+{
+  "id": "pioneer_mut_pins_20_26",
+  "brand": "pioneer",
+  "image": "images/pioneer_mut_pins_20_26.png",
+  "source_schematic": "tests/real_circuits/360edf-tuner.png",
+  "source_crop_xywh": [
+    2400,
+    2120,
+    2550,
+    560
+  ],
+  "width": 2550,
+  "height": 560,
+  "notes": "Pioneer SX-550 Tuner board top dash-dot edge pins: 25 S.MET, 26 MUT, MUT 27, 34 MET, 20 MET, T.P. 31",
+  "ports": [
+    {
+      "x": 257.0,
+      "y": 279.5,
+      "radius": 10.0,
+      "pin_number": "25",
+      "label": "25 S.MET",
+      "edge_side": "BOARD",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 647.6,
+      "y": 279.1,
+      "radius": 10.6,
+      "pin_number": "26",
+      "label": "26 MUT",
+      "edge_side": "BOARD",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 1367.0,
+      "y": 281.6,
+      "radius": 10.4,
+      "pin_number": "27",
+      "label": "MUT 27",
+      "edge_side": "BOARD",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 1476.6,
+      "y": 279.5,
+      "radius": 10.6,
+      "pin_number": "34",
+      "label": "34 MET",
+      "edge_side": "BOARD",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 1650.4,
+      "y": 281.0,
+      "radius": 10.3,
+      "pin_number": "20",
+      "label": "20 MET",
+      "edge_side": "BOARD",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 2256.9,
+      "y": 284.0,
+      "radius": 10.3,
+      "pin_number": "31",
+      "label": "T.P. 31",
+      "edge_side": "BOARD",
+      "kind": "terminal_post"
+    }
+  ]
+}

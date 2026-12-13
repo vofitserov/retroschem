@@ -1,0 +1,62 @@
+{
+  "id": "pioneer_left_edge_14_19",
+  "brand": "pioneer",
+  "image": "images/pioneer_left_edge_14_19.png",
+  "source_schematic": "tests/real_circuits/360edf-tuner.png",
+  "source_crop_xywh": [
+    860,
+    3420,
+    820,
+    1200
+  ],
+  "width": 820,
+  "height": 1200,
+  "notes": "Pioneer SX-550 Mic Preamp left dash-dot board edge pins 15, 17, 16, 14, 19",
+  "ports": [
+    {
+      "x": 310.0,
+      "y": 147.8,
+      "radius": 10.2,
+      "pin_number": "15",
+      "label": "15",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 311.5,
+      "y": 219.0,
+      "radius": 10.5,
+      "pin_number": "17",
+      "label": "17",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 312.4,
+      "y": 275.8,
+      "radius": 9.9,
+      "pin_number": "16",
+      "label": "16",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 310.9,
+      "y": 907.9,
+      "radius": 10.4,
+      "pin_number": "14",
+      "label": "14",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 314.0,
+      "y": 961.1,
+      "radius": 10.4,
+      "pin_number": "19",
+      "label": "19",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    }
+  ]
+}

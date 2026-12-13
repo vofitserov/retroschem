@@ -1,0 +1,221 @@
+{
+  "summary": "Power amplifier pre-driver stage centered on triangular IC701 (IG02950) with surrounding feedback, compensation, and bias adjustment network including VR701, electrolytic capacitors C703, C707, C713, C715, and associated resistors and ceramic capacitors.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 290,
+      "xmin": 81,
+      "ymax": 315,
+      "xmax": 128,
+      "refdes": "R701",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 282,
+      "xmin": 146,
+      "ymax": 323,
+      "xmax": 180,
+      "refdes": "C703",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 212,
+      "xmin": 600,
+      "ymax": 253,
+      "xmax": 634,
+      "refdes": "C713",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 221,
+      "xmin": 954,
+      "ymax": 247,
+      "xmax": 1000,
+      "refdes": "R717",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 278,
+      "xmin": 914,
+      "ymax": 314,
+      "xmax": 953,
+      "refdes": "C717",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 282,
+      "xmin": 418,
+      "ymax": 605,
+      "xmax": 831,
+      "refdes": "IC701",
+      "part_number": "IG02950"
+    },
+    {
+      "cls": "res",
+      "ymin": 388,
+      "xmin": 0,
+      "ymax": 412,
+      "xmax": 34,
+      "refdes": "R609",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 478,
+      "xmin": 28,
+      "ymax": 520,
+      "xmax": 62,
+      "refdes": "C609",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 543,
+      "xmin": 241,
+      "ymax": 581,
+      "xmax": 281,
+      "refdes": "C705",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 556,
+      "xmin": 616,
+      "ymax": 599,
+      "xmax": 650,
+      "refdes": "C715",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 556,
+      "xmin": 787,
+      "ymax": 597,
+      "xmax": 822,
+      "refdes": "C719",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 636,
+      "xmin": 783,
+      "ymax": 661,
+      "xmax": 829,
+      "refdes": "R719",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 674,
+      "xmin": 7,
+      "ymax": 721,
+      "xmax": 32,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 723,
+      "xmin": 121,
+      "ymax": 759,
+      "xmax": 159,
+      "refdes": "C701",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 722,
+      "xmin": 184,
+      "ymax": 770,
+      "xmax": 209,
+      "refdes": "R703",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 722,
+      "xmin": 249,
+      "ymax": 770,
+      "xmax": 274,
+      "refdes": "R707",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 701,
+      "xmin": 608,
+      "ymax": 732,
+      "xmax": 662,
+      "refdes": "VR701",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 706,
+      "xmin": 706,
+      "ymax": 731,
+      "xmax": 753,
+      "refdes": "R709",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 706,
+      "xmin": 845,
+      "ymax": 732,
+      "xmax": 892,
+      "refdes": "R711",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 767,
+      "xmin": 653,
+      "ymax": 809,
+      "xmax": 687,
+      "refdes": "C707",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 767,
+      "xmin": 829,
+      "ymax": 808,
+      "xmax": 864,
+      "refdes": "C709",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 837,
+      "xmin": 783,
+      "ymax": 878,
+      "xmax": 817,
+      "refdes": "C711",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 845,
+      "xmin": 847,
+      "ymax": 871,
+      "xmax": 893,
+      "refdes": "R713",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 892,
+      "xmin": 5,
+      "ymax": 940,
+      "xmax": 31,
+      "refdes": "R715",
+      "part_number": null
+    }
+  ]
+}

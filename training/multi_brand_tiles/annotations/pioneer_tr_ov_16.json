@@ -1,0 +1,81 @@
+{
+  "audit_summary": "Verified all 8 Pass-1 detections against the clean schematic tile; all component classes, reference designators, part numbers, and tight bounding boxes are accurate with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 85,
+      "xmin": 37,
+      "ymax": 152,
+      "xmax": 64,
+      "refdes": "R30",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 240,
+      "xmin": 86,
+      "ymax": 323,
+      "xmax": 171,
+      "refdes": "Q6",
+      "part_number": "2SC945"
+    },
+    {
+      "cls": "diode",
+      "ymin": 237,
+      "xmin": 222,
+      "ymax": 268,
+      "xmax": 259,
+      "refdes": "D2",
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "res",
+      "ymin": 332,
+      "xmin": 226,
+      "ymax": 397,
+      "xmax": 255,
+      "refdes": "R31",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 396,
+      "xmin": 711,
+      "ymax": 424,
+      "xmax": 753,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 580,
+      "xmin": 123,
+      "ymax": 612,
+      "xmax": 155,
+      "refdes": "C33",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 677,
+      "xmin": 107,
+      "ymax": 706,
+      "xmax": 172,
+      "refdes": "R32",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 954,
+      "xmin": 459,
+      "ymax": 979,
+      "xmax": 492,
+      "refdes": "C2",
+      "part_number": null
+    }
+  ]
+}

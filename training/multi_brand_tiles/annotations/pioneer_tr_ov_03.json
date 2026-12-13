@@ -1,0 +1,243 @@
+{
+  "audit_summary": "Audited all 26 Pass-1 detections against the clean schematic tile across all four quadrants. All resistors (including potentiometer VR1 and partial right-edge R29), plain capacitors, polarized electrolytic capacitors (C30, C31, C42), diode D1 (1S2473), NPN transistor Q7 (emitter arrow pointing outward), IC Q5 (HA1156W-P), and chassis ground symbols are accurately classified with tight bounding boxes, and no missed components or false positives were found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 88,
+      "xmin": 473,
+      "ymax": 166,
+      "xmax": 524,
+      "refdes": "VR1",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 153,
+      "xmin": 427,
+      "ymax": 181,
+      "xmax": 462,
+      "refdes": "C28",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 150,
+      "xmin": 621,
+      "ymax": 179,
+      "xmax": 682,
+      "refdes": "R26",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 184,
+      "xmin": 680,
+      "ymax": 213,
+      "xmax": 716,
+      "refdes": "C30",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 194,
+      "xmin": 481,
+      "ymax": 236,
+      "xmax": 511,
+      "refdes": "R25",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 207,
+      "xmin": 637,
+      "ymax": 240,
+      "xmax": 667,
+      "refdes": "C31",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 225,
+      "xmin": 332,
+      "ymax": 260,
+      "xmax": 365,
+      "refdes": "D1",
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "res",
+      "ymin": 305,
+      "xmin": 279,
+      "ymax": 370,
+      "xmax": 310,
+      "refdes": "R24",
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 313,
+      "xmin": 450,
+      "ymax": 463,
+      "xmax": 1000,
+      "refdes": "Q5",
+      "part_number": "HA1156W-P"
+    },
+    {
+      "cls": "res",
+      "ymin": 336,
+      "xmin": 183,
+      "ymax": 403,
+      "xmax": 214,
+      "refdes": "R23",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 377,
+      "xmin": 389,
+      "ymax": 405,
+      "xmax": 423,
+      "refdes": "C29",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 410,
+      "xmin": 274,
+      "ymax": 439,
+      "xmax": 320,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 539,
+      "xmin": 983,
+      "ymax": 606,
+      "xmax": 1000,
+      "refdes": "R29",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 587,
+      "xmin": 775,
+      "ymax": 659,
+      "xmax": 807,
+      "refdes": "R27",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 587,
+      "xmin": 886,
+      "ymax": 659,
+      "xmax": 918,
+      "refdes": "R28",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 600,
+      "xmin": 245,
+      "ymax": 628,
+      "xmax": 280,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 646,
+      "xmin": 242,
+      "ymax": 676,
+      "xmax": 282,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 755,
+      "xmin": 412,
+      "ymax": 790,
+      "xmax": 440,
+      "refdes": "C34",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 797,
+      "xmin": 779,
+      "ymax": 859,
+      "xmax": 811,
+      "refdes": "R39",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 798,
+      "xmin": 602,
+      "ymax": 860,
+      "xmax": 633,
+      "refdes": "R37",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 829,
+      "xmin": 679,
+      "ymax": 858,
+      "xmax": 713,
+      "refdes": "C40",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 844,
+      "xmin": 479,
+      "ymax": 874,
+      "xmax": 514,
+      "refdes": "C36",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 880,
+      "xmin": 730,
+      "ymax": 915,
+      "xmax": 761,
+      "refdes": "C42",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 917,
+      "xmin": 534,
+      "ymax": 999,
+      "xmax": 619,
+      "refdes": "Q7",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 944,
+      "xmin": 355,
+      "ymax": 974,
+      "xmax": 402,
+      "refdes": "R33",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 945,
+      "xmin": 439,
+      "ymax": 974,
+      "xmax": 486,
+      "refdes": "R35",
+      "part_number": null
+    }
+  ]
+}

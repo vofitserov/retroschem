@@ -452,9 +452,9 @@ class VisionDetector:
         jc_iou_threshold: float = 0.30,
         cross_class_iou_threshold: float = 0.72,
         jc_min_dist_px: float = 12.0,
-        tile_trigger_px: int = 1200,
+        tile_trigger_px: int = 1100,
         tile_size: int = 896,
-        tile_overlap: float = 0.25,
+        tile_overlap: float = 0.28,
     ) -> None:
         self.weights_path: Path = (
             Path(weights_path) if weights_path is not None else DEFAULT_WEIGHTS_PATH
@@ -942,6 +942,9 @@ class VisionDetector:
             return VisionResult(model_name=meta["model_name"])
 
         img_h_in, img_w_in = image.shape[:2]
+        t_trigger_eff = self.tile_trigger_px if tile_trigger_px is None else int(tile_trigger_px)
+        t_overlap_eff = self.tile_overlap if tile_overlap is None else float(tile_overlap)
+
         if (
             auto_scale_tiling
             and force_tiling is not False
@@ -960,6 +963,99 @@ class VisionDetector:
                 jc_iou_threshold=jc_iou_threshold,
             )
             return vision_res
+
+        # Medium-dense schematics (1100..2200px): run one fast scale/density probe and,
+        # whenever the sheet exceeds ~1.18x symbol-calibrated training tile scale OR holds
+        # >=38 dense components, split into symbol-scale-matched overlapping tiles (overlap
+        # ~0.28..0.30, tile_size in [640..1360]) with Keep-Core stitching so the detector
+        # always sees small circuits with ~10-25 elements per tile instead of cramming 50+
+        # elements into one 640x640 forward pass (and without naive seam-clipping FPs!).
+        if (
+            auto_scale_tiling
+            and force_tiling is not True
+            and force_tiling is not False
+            and tile_size is None
+            and t_trigger_eff < max(img_h_in, img_w_in) <= 2200
+        ):
+            probe_res = self.detect(
+                image,
+                conf_threshold=conf_threshold,
+                junction_conf_threshold=junction_conf_threshold,
+                crossing_conf_threshold=crossing_conf_threshold,
+                iou_threshold=iou_threshold,
+                jc_iou_threshold=jc_iou_threshold,
+                force_tiling=False,
+                auto_scale_tiling=False,
+            )
+            if probe_res is not None:
+                from backend.vision_model.tiler import (
+                    _SCALE_PROBE_CLASSES,
+                    _estimate_symbol_span_fallback,
+                    build_medium_tile_plan,
+                    detect_large_schematic_tiled,
+                )
+
+                strict_spans = [
+                    float(max(d.bbox[2], d.bbox[3]))
+                    for d in probe_res.detections
+                    if d.comp_type in _SCALE_PROBE_CLASSES
+                    and d.confidence >= 0.30
+                    and max(d.bbox[2], d.bbox[3]) >= 8
+                ]
+                if len(strict_spans) >= 3:
+                    est_sym = float(np.median(strict_spans))
+                else:
+                    relaxed_spans = [
+                        float(max(d.bbox[2], d.bbox[3]))
+                        for d in probe_res.detections
+                        if d.comp_type not in ("ic", "transformer", "opamp")
+                        and max(d.bbox[2], d.bbox[3]) >= 8
+                    ]
+                    if len(relaxed_spans) >= 3:
+                        est_sym = float(np.median(relaxed_spans))
+                    else:
+                        est_sym = _estimate_symbol_span_fallback(
+                            image, [(img_w_in // 2, img_h_in // 2)]
+                        )
+
+                # Floor medium tile scale at 832px on larger medium scans (>1400px) so
+                # upscaled low-res full-page overviews (tiny 15-22px symbols) do not
+                # over-zoom into 640px JPEG-artifact tiles, while dense 1100..1400px
+                # crops still tighten cleanly to ~768..832px overlapping windows.
+                max_dim = max(img_h_in, img_w_in)
+                med_floor = 832 if max_dim > 1400 else 768
+                cal_tile_size = int(min(1360, max(med_floor, int(round(18.0 * est_sym)))))
+                n_probe_dets = len(probe_res.detections)
+                needs_split = (max_dim > int(round(cal_tile_size * 1.18))) or (n_probe_dets >= 38)
+                if not needs_split:
+                    return probe_res
+
+                # If dense (>=38 comps) yet cal_tile_size was near max_dim, tighten tile_size so it splits cleanly
+                eff_tile_size = cal_tile_size
+                if n_probe_dets >= 38 and eff_tile_size >= int(round(max_dim * 0.85)):
+                    eff_tile_size = max(med_floor, min(1360, int(round(max_dim * 0.68))))
+                med_plan = build_medium_tile_plan(
+                    img_w_in,
+                    img_h_in,
+                    est_sym,
+                    tile_size_override=eff_tile_size,
+                    overlap=max(0.28, min(0.32, t_overlap_eff)),
+                    min_tile_px=med_floor,
+                    max_tile_px=1360,
+                )
+                if med_plan.total_tiles <= 1:
+                    return probe_res
+                vision_res, _ = detect_large_schematic_tiled(
+                    image,
+                    self,
+                    plan=med_plan,
+                    conf_threshold=conf_threshold,
+                    junction_conf_threshold=junction_conf_threshold,
+                    crossing_conf_threshold=crossing_conf_threshold,
+                    iou_threshold=iou_threshold,
+                    jc_iou_threshold=jc_iou_threshold,
+                )
+                return vision_res
 
         t0 = time.perf_counter()
         rgb = _to_rgb(image)

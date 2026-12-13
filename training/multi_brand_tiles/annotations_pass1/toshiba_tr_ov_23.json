@@ -1,0 +1,149 @@
+{
+  "summary": "FM/AM front-end tuning and trimmer capacitor banks (C004/TC04/C119 and C005/TC05) alongside supply decoupling components (C101, R102) near the shield boundary and ceramic filter Z102.",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 34,
+      "xmin": 0,
+      "ymax": 74,
+      "xmax": 31,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 61,
+      "ymax": 104,
+      "xmax": 106,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 121,
+      "xmin": 0,
+      "ymax": 151,
+      "xmax": 31,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 121,
+      "xmin": 52,
+      "ymax": 151,
+      "xmax": 111,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 45,
+      "xmin": 401,
+      "ymax": 77,
+      "xmax": 461,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 53,
+      "xmin": 966,
+      "ymax": 85,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 184,
+      "xmin": 924,
+      "ymax": 226,
+      "xmax": 1000,
+      "refdes": "R102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 343,
+      "xmin": 750,
+      "ymax": 383,
+      "xmax": 798,
+      "refdes": "C101",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 429,
+      "xmin": 743,
+      "ymax": 461,
+      "xmax": 800,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 638,
+      "xmin": 52,
+      "ymax": 743,
+      "xmax": 123,
+      "refdes": "C004",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 641,
+      "xmin": 134,
+      "ymax": 738,
+      "xmax": 206,
+      "refdes": "TC04",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 678,
+      "xmin": 215,
+      "ymax": 716,
+      "xmax": 261,
+      "refdes": "C119",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 654,
+      "xmin": 435,
+      "ymax": 753,
+      "xmax": 502,
+      "refdes": "C005",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 653,
+      "xmin": 517,
+      "ymax": 747,
+      "xmax": 589,
+      "refdes": "TC05",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 863,
+      "xmin": 123,
+      "ymax": 896,
+      "xmax": 188,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 861,
+      "xmin": 509,
+      "ymax": 895,
+      "xmax": 569,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

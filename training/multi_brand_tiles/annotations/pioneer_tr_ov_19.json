@@ -1,0 +1,63 @@
+{
+  "audit_summary": "All 6 Pass-1 detections (4 resistors R86, R82, R83, R87 and 2 chassis ground combs) are accurately classified and tightly bounded. No missed components or false positives were found; the DIN jack and terminal pins are properly excluded.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 214,
+      "xmin": 908,
+      "ymax": 244,
+      "xmax": 977,
+      "refdes": "R86",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 287,
+      "xmin": 691,
+      "ymax": 317,
+      "xmax": 757,
+      "refdes": "R82",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 346,
+      "xmin": 691,
+      "ymax": 375,
+      "xmax": 757,
+      "refdes": "R83",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 415,
+      "xmin": 962,
+      "ymax": 445,
+      "xmax": 1000,
+      "refdes": "R87",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 475,
+      "xmin": 616,
+      "ymax": 509,
+      "xmax": 658,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 610,
+      "xmin": 833,
+      "ymax": 640,
+      "xmax": 875,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

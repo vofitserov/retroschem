@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from .erc_validator import auto_fix_schematic, run_erc
 from .fullres_previews import FullResAssetCache
-from .ltspice_asc import export_ltspice_asc, import_ltspice_asc
+from .ltspice_asc import export_ltspice_asc, export_ltspice_asy_files, import_ltspice_asc
 from .models import CVOptions, SchematicModel, SimulationRequest
 from .netlist import extract_topology, generate_spice_netlist
 from .sample_circuits import SAMPLE_CIRCUITS, render_vintage_schematic_gif
@@ -330,6 +330,7 @@ async def extract_from_upload(
     topo = extract_topology(sch)
     erc = run_erc(sch, topo)
     asc = export_ltspice_asc(sch)
+    asy_files = export_ltspice_asy_files(sch)
     cir = generate_spice_netlist(sch, topo)
 
     crop_box = (
@@ -366,6 +367,7 @@ async def extract_from_upload(
         "gif_b64": underlay_b64,
         "erc": erc.model_dump(),
         "asc": asc,
+        "asy_files": asy_files,
         "cir": cir,
     }
 
@@ -396,10 +398,12 @@ def validate_schematic(schematic: SchematicModel) -> Dict[str, Any]:
     topo = extract_topology(schematic)
     erc = run_erc(schematic, topo)
     asc = export_ltspice_asc(schematic)
+    asy_files = export_ltspice_asy_files(schematic)
     cir = generate_spice_netlist(schematic, topo)
     return {
         "erc": erc.model_dump(),
         "asc": asc,
+        "asy_files": asy_files,
         "cir": cir,
     }
 
@@ -410,12 +414,14 @@ def autofix_schematic(schematic: SchematicModel) -> Dict[str, Any]:
     topo = extract_topology(fixed)
     erc = run_erc(fixed, topo)
     asc = export_ltspice_asc(fixed)
+    asy_files = export_ltspice_asy_files(fixed)
     cir = generate_spice_netlist(fixed, topo)
     return {
         "schematic": fixed.model_dump(),
         "changes": changes,
         "erc": erc.model_dump(),
         "asc": asc,
+        "asy_files": asy_files,
         "cir": cir,
     }
 
@@ -429,6 +435,12 @@ def simulate_circuit(req: SimulationRequest) -> Dict[str, Any]:
 def export_asc_endpoint(req: ExportRequest) -> PlainTextResponse:
     asc = export_ltspice_asc(req.schematic, sim_directive=req.sim_directive, include_models=req.include_models)
     return PlainTextResponse(content=asc, media_type="text/plain; charset=utf-8")
+
+
+@app.post("/api/export/asy")
+def export_asy_endpoint(req: ExportRequest) -> Dict[str, Any]:
+    """Export auto-generated LTspice `.asy` custom symbol files for multi-pin ICs."""
+    return {"asy_files": export_ltspice_asy_files(req.schematic)}
 
 
 @app.post("/api/export/cir")
@@ -486,6 +498,7 @@ def _run_and_store_job(
     topo = extract_topology(sch)
     erc = run_erc(sch, topo)
     asc = export_ltspice_asc(sch)
+    asy_files = export_ltspice_asy_files(sch)
     cir = generate_spice_netlist(sch, topo)
 
     mime = "image/gif" if filename.lower().endswith(".gif") else (content_type or "image/png")
@@ -509,6 +522,7 @@ def _run_and_store_job(
         underlay_b64=underlay_b64,
         store_for_training=store_for_training,
         crop_box=crop_box,
+        asy_files=asy_files,
     )
 
 

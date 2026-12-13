@@ -1,0 +1,23 @@
+{
+  "summary": "Bottom-right corner of a preamp/tone module frame near the VR3 volume control line, containing a 4.7K resistor, a chassis ground symbol, and transistor part-number callouts.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 202,
+      "xmin": 0,
+      "ymax": 229,
+      "xmax": 64,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 461,
+      "xmin": 81,
+      "ymax": 490,
+      "xmax": 124,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

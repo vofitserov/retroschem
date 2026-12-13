@@ -1,0 +1,221 @@
+{
+  "summary": "FM stereo multiplex decoder stage centered around the 14-pin HA1156W-P integrated circuit (Q5) with its VCO adjustment potentiometer, PLL filter capacitors, bias resistors, and output de-emphasis RC network.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 273,
+      "xmin": 952,
+      "ymax": 333,
+      "xmax": 976,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 275,
+      "xmin": 280,
+      "ymax": 347,
+      "xmax": 325,
+      "refdes": "VR1",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 330,
+      "xmin": 408,
+      "ymax": 357,
+      "xmax": 462,
+      "refdes": "R26",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 334,
+      "xmin": 242,
+      "ymax": 358,
+      "xmax": 270,
+      "refdes": "C28",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 359,
+      "xmin": 774,
+      "ymax": 390,
+      "xmax": 798,
+      "refdes": "C32",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 362,
+      "xmin": 462,
+      "ymax": 388,
+      "xmax": 493,
+      "refdes": "C30",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 369,
+      "xmin": 289,
+      "ymax": 410,
+      "xmax": 312,
+      "refdes": "R25",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 382,
+      "xmin": 423,
+      "ymax": 412,
+      "xmax": 449,
+      "refdes": "C31",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 398,
+      "xmin": 157,
+      "ymax": 430,
+      "xmax": 185,
+      "refdes": "D1",
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "res",
+      "ymin": 470,
+      "xmin": 112,
+      "ymax": 529,
+      "xmax": 138,
+      "refdes": "R24",
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 479,
+      "xmin": 260,
+      "ymax": 615,
+      "xmax": 870,
+      "refdes": "Q5",
+      "part_number": "HA1156W-P"
+    },
+    {
+      "cls": "res",
+      "ymin": 499,
+      "xmin": 27,
+      "ymax": 559,
+      "xmax": 54,
+      "refdes": "R23",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 537,
+      "xmin": 208,
+      "ymax": 561,
+      "xmax": 236,
+      "refdes": "C29",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 567,
+      "xmin": 105,
+      "ymax": 591,
+      "xmax": 146,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 678,
+      "xmin": 727,
+      "ymax": 734,
+      "xmax": 753,
+      "refdes": "R29",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 731,
+      "xmin": 546,
+      "ymax": 791,
+      "xmax": 573,
+      "refdes": "R27",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 731,
+      "xmin": 641,
+      "ymax": 791,
+      "xmax": 668,
+      "refdes": "R28",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 740,
+      "xmin": 81,
+      "ymax": 763,
+      "xmax": 109,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 781,
+      "xmin": 78,
+      "ymax": 806,
+      "xmax": 114,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 880,
+      "xmin": 228,
+      "ymax": 911,
+      "xmax": 251,
+      "refdes": "C34",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 919,
+      "xmin": 550,
+      "ymax": 973,
+      "xmax": 575,
+      "refdes": "R39",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 920,
+      "xmin": 395,
+      "ymax": 974,
+      "xmax": 420,
+      "refdes": "R37",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 948,
+      "xmin": 461,
+      "ymax": 972,
+      "xmax": 490,
+      "refdes": "C40",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 961,
+      "xmin": 286,
+      "ymax": 985,
+      "xmax": 315,
+      "refdes": "C36",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "summary": "Voltage regulator section featuring NPN pass transistor TR806 with bias resistor R815, three electrolytic bypass capacitors (C820, C819, C817) to chassis ground, and part of muting switch SW101-3.",
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 199,
+      "xmin": 754,
+      "ymax": 289,
+      "xmax": 844,
+      "refdes": "TR806",
+      "part_number": "2SD669(C,D) or 2SC1624"
+    },
+    {
+      "cls": "res",
+      "ymin": 287,
+      "xmin": 928,
+      "ymax": 313,
+      "xmax": 979,
+      "refdes": "R815",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 323,
+      "xmin": 686,
+      "ymax": 360,
+      "xmax": 726,
+      "refdes": "C820",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 325,
+      "xmin": 779,
+      "ymax": 362,
+      "xmax": 819,
+      "refdes": "C819",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 324,
+      "xmin": 872,
+      "ymax": 361,
+      "xmax": 912,
+      "refdes": "C817",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 388,
+      "xmin": 688,
+      "ymax": 412,
+      "xmax": 728,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 387,
+      "xmin": 779,
+      "ymax": 411,
+      "xmax": 819,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 388,
+      "xmin": 871,
+      "ymax": 412,
+      "xmax": 911,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

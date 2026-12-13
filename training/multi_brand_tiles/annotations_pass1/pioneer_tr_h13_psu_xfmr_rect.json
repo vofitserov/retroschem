@@ -1,0 +1,23 @@
+{
+  "summary": "AC mains power input section (220/240V 50/60 Hz) showing the power receptacle with chassis ground, across-the-line capacitor C9, and power switch contacts S1-b.",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 384,
+      "xmin": 42,
+      "ymax": 407,
+      "xmax": 67,
+      "refdes": "C9",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 412,
+      "xmin": 412,
+      "ymax": 442,
+      "xmax": 448,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

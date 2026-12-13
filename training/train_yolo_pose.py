@@ -140,6 +140,22 @@ def compress_onnx_weights_fp16(
     for cnode in reversed(cast_nodes):
         model.graph.node.insert(0, cnode)
 
+    # Sanitize ONNX metadata so no local filesystem paths (e.g. /Users/.../data.yaml) leak into exported weights
+    clean_desc = "RetroSchem YOLOv11n-pose circuit symbol, pin-keypoint, junction & crossing detector v5"
+    found_desc = False
+    for prop in model.metadata_props:
+        if prop.key == "description":
+            prop.value = clean_desc
+            found_desc = True
+        elif "/Users/" in prop.value or "/home/" in prop.value or "C:\\" in prop.value:
+            prop.value = "sanitized"
+    if not found_desc:
+        entry = model.metadata_props.add()
+        entry.key = "description"
+        entry.value = clean_desc
+    if "/Users/" in (model.doc_string or "") or "/home/" in (model.doc_string or ""):
+        model.doc_string = ""
+
     onnx.checker.check_model(model)
     out_onnx_path.parent.mkdir(parents=True, exist_ok=True)
     onnx.save(model, str(out_onnx_path))

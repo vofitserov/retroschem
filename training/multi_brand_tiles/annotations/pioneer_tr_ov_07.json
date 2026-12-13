@@ -1,0 +1,144 @@
+{
+  "audit_summary": "All 15 Pass-1 detections (9 resistors including potentiometers VR1b and VR2b, 3 non-polarized capacitors, 2 polarized electrolytic capacitors, and 1 ground comb) are accurately classified and tightly bounded. Switch S3, pin badges, signal arrow R, and off-tile text labels are properly excluded. No components were missed or required adjustment.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 110,
+      "xmin": 668,
+      "ymax": 173,
+      "xmax": 699,
+      "refdes": "R4",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 136,
+      "xmin": 919,
+      "ymax": 200,
+      "xmax": 949,
+      "refdes": "R10",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 145,
+      "xmin": 557,
+      "ymax": 171,
+      "xmax": 596,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 180,
+      "xmin": 471,
+      "ymax": 208,
+      "xmax": 505,
+      "refdes": "C6",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 206,
+      "xmin": 723,
+      "ymax": 240,
+      "xmax": 750,
+      "refdes": "C10",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 284,
+      "xmin": 472,
+      "ymax": 366,
+      "xmax": 526,
+      "refdes": "VR1b",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 284,
+      "xmin": 668,
+      "ymax": 367,
+      "xmax": 726,
+      "refdes": "VR2b",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 310,
+      "xmin": 802,
+      "ymax": 341,
+      "xmax": 865,
+      "refdes": "R6",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 306,
+      "xmin": 974,
+      "ymax": 341,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 407,
+      "xmin": 728,
+      "ymax": 442,
+      "xmax": 755,
+      "refdes": "C8",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 465,
+      "xmin": 471,
+      "ymax": 493,
+      "xmax": 504,
+      "refdes": "C4",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 461,
+      "xmin": 868,
+      "ymax": 525,
+      "xmax": 898,
+      "refdes": "R8",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 485,
+      "xmin": 669,
+      "ymax": 550,
+      "xmax": 699,
+      "refdes": "R2",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 486,
+      "xmin": 763,
+      "ymax": 550,
+      "xmax": 793,
+      "refdes": "R71",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 620,
+      "xmin": 464,
+      "ymax": 648,
+      "xmax": 502,
+      "refdes": "C2",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "summary": "FM IF amplifier coupling and decoupling network featuring ceramic filter Z102, RF chokes L101 and L103, bypass capacitors C101, C102, and C105, and biasing resistors R102, R104, R106, and R107.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 20,
+      "xmin": 454,
+      "ymax": 115,
+      "xmax": 497,
+      "refdes": "R104",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 53,
+      "xmin": 364,
+      "ymax": 85,
+      "xmax": 424,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 174,
+      "xmin": 611,
+      "ymax": 224,
+      "xmax": 732,
+      "refdes": "L101",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 184,
+      "xmin": 323,
+      "ymax": 225,
+      "xmax": 419,
+      "refdes": "R102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 250,
+      "xmin": 550,
+      "ymax": 287,
+      "xmax": 597,
+      "refdes": "C102",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 276,
+      "xmin": 453,
+      "ymax": 371,
+      "xmax": 497,
+      "refdes": "R106",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 326,
+      "xmin": 544,
+      "ymax": 356,
+      "xmax": 600,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 345,
+      "xmin": 148,
+      "ymax": 383,
+      "xmax": 194,
+      "refdes": "C101",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 430,
+      "xmin": 141,
+      "ymax": 460,
+      "xmax": 196,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 495,
+      "xmin": 826,
+      "ymax": 617,
+      "xmax": 874,
+      "refdes": "L103",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 640,
+      "xmin": 760,
+      "ymax": 685,
+      "xmax": 800,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 707,
+      "xmin": 365,
+      "ymax": 738,
+      "xmax": 422,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 712,
+      "xmin": 674,
+      "ymax": 743,
+      "xmax": 729,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 900,
+      "xmin": 488,
+      "ymax": 1000,
+      "xmax": 531,
+      "refdes": "R107",
+      "part_number": null
+    }
+  ]
+}

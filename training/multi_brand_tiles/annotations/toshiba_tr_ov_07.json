@@ -1,0 +1,63 @@
+{
+  "audit_summary": "Verified all 5 Pass-1 boxes (2 gnd, 2 polcap, 1 res) as accurate and tight. Added 1 missed edge-truncated triangular opamp symbol with circled pins 16 and 14 on the right edge.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 0,
+      "xmin": 856,
+      "ymax": 25,
+      "xmax": 917,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 118,
+      "xmin": 875,
+      "ymax": 165,
+      "xmax": 914,
+      "refdes": "C501",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 305,
+      "xmin": 794,
+      "ymax": 350,
+      "xmax": 833,
+      "refdes": "C502",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 377,
+      "xmin": 870,
+      "ymax": 460,
+      "xmax": 909,
+      "refdes": "R502",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 530,
+      "xmin": 860,
+      "ymax": 562,
+      "xmax": 922,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 240,
+      "xmin": 932,
+      "ymax": 557,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

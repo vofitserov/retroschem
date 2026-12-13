@@ -1,0 +1,180 @@
+{
+  "audit_summary": "Verified all 19 Pass-1 component detections across all four quadrants. Every resistor, polarized and non-polarized capacitor, diode, and chassis ground comb is accurately classified and tightly framed. Voltage callouts (0.05V, 1.7V, 2.1V, 2.2V), dashed shield lines, and the N202 SIG METER are properly excluded. No missed complete symbols, misclassifications, false positives, or loose boxes were found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 0,
+      "xmin": 926,
+      "ymax": 29,
+      "xmax": 972,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 4,
+      "xmin": 215,
+      "ymax": 52,
+      "xmax": 255,
+      "refdes": "D201",
+      "part_number": "1S1555"
+    },
+    {
+      "cls": "res",
+      "ymin": 19,
+      "xmin": 399,
+      "ymax": 123,
+      "xmax": 456,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 29,
+      "xmin": 523,
+      "ymax": 111,
+      "xmax": 558,
+      "refdes": "R217",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 60,
+      "xmin": 339,
+      "ymax": 91,
+      "xmax": 375,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 85,
+      "xmin": 43,
+      "ymax": 165,
+      "xmax": 76,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 120,
+      "xmin": 575,
+      "ymax": 177,
+      "xmax": 626,
+      "refdes": "C214",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 153,
+      "xmin": 223,
+      "ymax": 238,
+      "xmax": 255,
+      "refdes": "R215",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 154,
+      "xmin": 336,
+      "ymax": 181,
+      "xmax": 377,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 175,
+      "xmin": 407,
+      "ymax": 256,
+      "xmax": 440,
+      "refdes": "R216",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 253,
+      "xmin": 280,
+      "ymax": 301,
+      "xmax": 321,
+      "refdes": "D202",
+      "part_number": "1S1555"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 278,
+      "xmin": 96,
+      "ymax": 339,
+      "xmax": 139,
+      "refdes": "C114",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 300,
+      "xmin": 400,
+      "ymax": 328,
+      "xmax": 442,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 373,
+      "xmin": 98,
+      "ymax": 401,
+      "xmax": 141,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 488,
+      "xmin": 120,
+      "ymax": 523,
+      "xmax": 193,
+      "refdes": "R124",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 528,
+      "xmin": 341,
+      "ymax": 591,
+      "xmax": 386,
+      "refdes": "C134",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 530,
+      "xmin": 629,
+      "ymax": 558,
+      "xmax": 675,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 580,
+      "xmin": 154,
+      "ymax": 628,
+      "xmax": 195,
+      "refdes": "D106",
+      "part_number": "1S1555"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 652,
+      "xmin": 337,
+      "ymax": 681,
+      "xmax": 380,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

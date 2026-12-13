@@ -1,0 +1,392 @@
+{
+  "summary": "Power supply rectifier and dual-polarity (+31.5V, +14V, -32V) voltage regulator stage connected to the power transformer secondary windings.",
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 0,
+      "xmin": 904,
+      "ymax": 512,
+      "xmax": 976,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 34,
+      "xmin": 631,
+      "ymax": 66,
+      "xmax": 661,
+      "refdes": "D11",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 38,
+      "xmin": 440,
+      "ymax": 63,
+      "xmax": 489,
+      "refdes": "R47",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 46,
+      "xmin": 304,
+      "ymax": 121,
+      "xmax": 369,
+      "refdes": "Q13",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 72,
+      "xmin": 408,
+      "ymax": 131,
+      "xmax": 431,
+      "refdes": "R44",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 83,
+      "xmin": 52,
+      "ymax": 141,
+      "xmax": 73,
+      "refdes": "R54",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 102,
+      "xmin": 558,
+      "ymax": 128,
+      "xmax": 585,
+      "refdes": "C39",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 105,
+      "xmin": 172,
+      "ymax": 163,
+      "xmax": 194,
+      "refdes": "R51",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 106,
+      "xmin": 126,
+      "ymax": 163,
+      "xmax": 148,
+      "refdes": "R53",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 106,
+      "xmin": 210,
+      "ymax": 163,
+      "xmax": 232,
+      "refdes": "R50",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 144,
+      "xmin": 282,
+      "ymax": 174,
+      "xmax": 304,
+      "refdes": "C41",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 148,
+      "xmin": 352,
+      "ymax": 174,
+      "xmax": 404,
+      "refdes": "R45",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 190,
+      "xmin": 275,
+      "ymax": 264,
+      "xmax": 340,
+      "refdes": "Q14",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 216,
+      "xmin": 670,
+      "ymax": 248,
+      "xmax": 700,
+      "refdes": "D13",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 217,
+      "xmin": 718,
+      "ymax": 243,
+      "xmax": 748,
+      "refdes": "C37",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 223,
+      "xmin": 406,
+      "ymax": 251,
+      "xmax": 433,
+      "refdes": "C40",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 268,
+      "xmin": 517,
+      "ymax": 324,
+      "xmax": 540,
+      "refdes": "R56",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 274,
+      "xmin": 51,
+      "ymax": 334,
+      "xmax": 75,
+      "refdes": "R55",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 274,
+      "xmin": 173,
+      "ymax": 333,
+      "xmax": 196,
+      "refdes": "R52",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 275,
+      "xmin": 440,
+      "ymax": 302,
+      "xmax": 467,
+      "refdes": "C45",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 283,
+      "xmin": 123,
+      "ymax": 311,
+      "xmax": 150,
+      "refdes": "C43",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 288,
+      "xmin": 632,
+      "ymax": 320,
+      "xmax": 663,
+      "refdes": "D12",
+      "part_number": null
+    },
+    {
+      "cls": "zener",
+      "ymin": 330,
+      "xmin": 323,
+      "ymax": 362,
+      "xmax": 353,
+      "refdes": "ZD15",
+      "part_number": "WZ-140"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 338,
+      "xmin": 208,
+      "ymax": 366,
+      "xmax": 235,
+      "refdes": "C42",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 340,
+      "xmin": 640,
+      "ymax": 370,
+      "xmax": 663,
+      "refdes": "C36",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 398,
+      "xmin": 558,
+      "ymax": 425,
+      "xmax": 585,
+      "refdes": "C46",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 446,
+      "xmin": 670,
+      "ymax": 477,
+      "xmax": 701,
+      "refdes": "D14",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 452,
+      "xmin": 622,
+      "ymax": 477,
+      "xmax": 650,
+      "refdes": "C38",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 479,
+      "xmin": 306,
+      "ymax": 553,
+      "xmax": 371,
+      "refdes": "Q15",
+      "part_number": "2SD313"
+    },
+    {
+      "cls": "res",
+      "ymin": 572,
+      "xmin": 249,
+      "ymax": 598,
+      "xmax": 302,
+      "refdes": "R71",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 578,
+      "xmin": 674,
+      "ymax": 637,
+      "xmax": 698,
+      "refdes": "R57",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 645,
+      "xmin": 122,
+      "ymax": 670,
+      "xmax": 175,
+      "refdes": "R60",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 656,
+      "xmin": 503,
+      "ymax": 731,
+      "xmax": 569,
+      "refdes": "Q16",
+      "part_number": "2SA816"
+    },
+    {
+      "cls": "res",
+      "ymin": 674,
+      "xmin": 674,
+      "ymax": 730,
+      "xmax": 698,
+      "refdes": "R58",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 694,
+      "xmin": 208,
+      "ymax": 720,
+      "xmax": 261,
+      "refdes": "R61",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 734,
+      "xmin": 611,
+      "ymax": 759,
+      "xmax": 663,
+      "refdes": "R59",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 741,
+      "xmin": 149,
+      "ymax": 798,
+      "xmax": 173,
+      "refdes": "R62",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 755,
+      "xmin": 56,
+      "ymax": 782,
+      "xmax": 83,
+      "refdes": "C50",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 763,
+      "xmin": 441,
+      "ymax": 819,
+      "xmax": 465,
+      "refdes": "R64",
+      "part_number": null
+    },
+    {
+      "cls": "zener",
+      "ymin": 775,
+      "xmin": 520,
+      "ymax": 809,
+      "xmax": 551,
+      "refdes": "D17",
+      "part_number": "BZ-320"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 775,
+      "xmin": 671,
+      "ymax": 802,
+      "xmax": 698,
+      "refdes": "C47",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 778,
+      "xmin": 580,
+      "ymax": 805,
+      "xmax": 607,
+      "refdes": "C48",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 869,
+      "xmin": 839,
+      "ymax": 896,
+      "xmax": 873,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,410 @@
+{
+  "summary": "Stereo RIAA phono equalizer amplifier stage using dual operational amplifier Q301 (RC4558P-L) with dual-channel input/output coupling, RC feedback networks, and power supply decoupling.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 40,
+      "xmin": 791,
+      "ymax": 121,
+      "xmax": 815,
+      "refdes": "R313",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 174,
+      "xmin": 842,
+      "ymax": 212,
+      "xmax": 870,
+      "refdes": "C313",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 174,
+      "xmin": 956,
+      "ymax": 212,
+      "xmax": 982,
+      "refdes": "C314",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 176,
+      "xmin": 622,
+      "ymax": 217,
+      "xmax": 649,
+      "refdes": "C307",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 177,
+      "xmin": 519,
+      "ymax": 219,
+      "xmax": 545,
+      "refdes": "C305",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 214,
+      "xmin": 345,
+      "ymax": 290,
+      "xmax": 374,
+      "refdes": "R305",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 241,
+      "xmin": 889,
+      "ymax": 263,
+      "xmax": 930,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 305,
+      "xmin": 491,
+      "ymax": 340,
+      "xmax": 557,
+      "refdes": "R307",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 305,
+      "xmin": 608,
+      "ymax": 340,
+      "xmax": 672,
+      "refdes": "R309",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 381,
+      "xmin": 227,
+      "ymax": 405,
+      "xmax": 265,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 381,
+      "xmin": 341,
+      "ymax": 405,
+      "xmax": 377,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 429,
+      "xmin": 790,
+      "ymax": 469,
+      "xmax": 819,
+      "refdes": "C309",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 438,
+      "xmin": 386,
+      "ymax": 711,
+      "xmax": 751,
+      "refdes": "Q301",
+      "part_number": "RC4558P-L"
+    },
+    {
+      "cls": "res",
+      "ymin": 479,
+      "xmin": 844,
+      "ymax": 553,
+      "xmax": 874,
+      "refdes": "R311",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 496,
+      "xmin": 80,
+      "ymax": 536,
+      "xmax": 110,
+      "refdes": "C301",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 496,
+      "xmin": 159,
+      "ymax": 530,
+      "xmax": 224,
+      "refdes": "R301",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 498,
+      "xmin": 951,
+      "ymax": 526,
+      "xmax": 983,
+      "refdes": "C311",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 536,
+      "xmin": 136,
+      "ymax": 560,
+      "xmax": 168,
+      "refdes": "C315",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 543,
+      "xmin": 272,
+      "ymax": 616,
+      "xmax": 300,
+      "refdes": "R303",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 546,
+      "xmin": 0,
+      "ymax": 619,
+      "xmax": 22,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 571,
+      "xmin": 134,
+      "ymax": 595,
+      "xmax": 170,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 572,
+      "xmin": 840,
+      "ymax": 596,
+      "xmax": 879,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 572,
+      "xmin": 946,
+      "ymax": 596,
+      "xmax": 985,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 636,
+      "xmin": 0,
+      "ymax": 661,
+      "xmax": 27,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 636,
+      "xmin": 266,
+      "ymax": 659,
+      "xmax": 306,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 689,
+      "xmin": 82,
+      "ymax": 728,
+      "xmax": 111,
+      "refdes": "C302",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 691,
+      "xmin": 159,
+      "ymax": 725,
+      "xmax": 224,
+      "refdes": "R302",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 734,
+      "xmin": 136,
+      "ymax": 759,
+      "xmax": 168,
+      "refdes": "C316",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 735,
+      "xmin": 0,
+      "ymax": 809,
+      "xmax": 25,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 737,
+      "xmin": 270,
+      "ymax": 811,
+      "xmax": 299,
+      "refdes": "R304",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 775,
+      "xmin": 134,
+      "ymax": 799,
+      "xmax": 170,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 780,
+      "xmin": 787,
+      "ymax": 819,
+      "xmax": 816,
+      "refdes": "C310",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 783,
+      "xmin": 610,
+      "ymax": 818,
+      "xmax": 675,
+      "refdes": "R310",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 784,
+      "xmin": 496,
+      "ymax": 820,
+      "xmax": 563,
+      "refdes": "R308",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 825,
+      "xmin": 0,
+      "ymax": 849,
+      "xmax": 29,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 829,
+      "xmin": 259,
+      "ymax": 855,
+      "xmax": 301,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 831,
+      "xmin": 859,
+      "ymax": 905,
+      "xmax": 886,
+      "refdes": "R312",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 834,
+      "xmin": 348,
+      "ymax": 909,
+      "xmax": 376,
+      "refdes": "R306",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 847,
+      "xmin": 953,
+      "ymax": 878,
+      "xmax": 985,
+      "refdes": "C312",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 901,
+      "xmin": 509,
+      "ymax": 942,
+      "xmax": 537,
+      "refdes": "C306",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 901,
+      "xmin": 623,
+      "ymax": 941,
+      "xmax": 651,
+      "refdes": "C308",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 923,
+      "xmin": 947,
+      "ymax": 948,
+      "xmax": 987,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 924,
+      "xmin": 849,
+      "ymax": 949,
+      "xmax": 891,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 933,
+      "xmin": 64,
+      "ymax": 959,
+      "xmax": 105,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 977,
+      "xmin": 338,
+      "ymax": 1000,
+      "xmax": 381,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

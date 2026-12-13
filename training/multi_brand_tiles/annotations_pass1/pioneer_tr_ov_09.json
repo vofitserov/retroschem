@@ -1,0 +1,347 @@
+{
+  "summary": "Stereo tone control amplifier stage featuring balance and tone potentiometers feeding dual two-transistor complementary-feedback amplifier channels (Q14/Q16 and Q15/Q17), with a small portion of an adjacent preamplifier stage visible at the top-left.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 58,
+      "xmin": 1,
+      "ymax": 118,
+      "xmax": 31,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 72,
+      "xmin": 66,
+      "ymax": 99,
+      "xmax": 99,
+      "refdes": "C41",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 18,
+      "xmin": 128,
+      "ymax": 49,
+      "xmax": 155,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 56,
+      "xmin": 176,
+      "ymax": 114,
+      "xmax": 207,
+      "refdes": "R40",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 398,
+      "xmin": 560,
+      "ymax": 455,
+      "xmax": 590,
+      "refdes": "R110",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 421,
+      "xmin": 185,
+      "ymax": 480,
+      "xmax": 217,
+      "refdes": "R100",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 451,
+      "xmin": 779,
+      "ymax": 515,
+      "xmax": 810,
+      "refdes": "R116",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 459,
+      "xmin": 457,
+      "ymax": 493,
+      "xmax": 486,
+      "refdes": "C97",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 493,
+      "xmin": 560,
+      "ymax": 550,
+      "xmax": 589,
+      "refdes": "R108",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 500,
+      "xmin": 390,
+      "ymax": 527,
+      "xmax": 432,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 511,
+      "xmin": 184,
+      "ymax": 536,
+      "xmax": 218,
+      "refdes": "C91",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 542,
+      "xmin": 487,
+      "ymax": 576,
+      "xmax": 516,
+      "refdes": "C95",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 563,
+      "xmin": 1,
+      "ymax": 669,
+      "xmax": 46,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 569,
+      "xmin": 618,
+      "ymax": 598,
+      "xmax": 676,
+      "refdes": "R112",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 578,
+      "xmin": 493,
+      "ymax": 663,
+      "xmax": 579,
+      "refdes": "Q14",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 586,
+      "xmin": 295,
+      "ymax": 672,
+      "xmax": 346,
+      "refdes": "VR3a",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 600,
+      "xmin": 423,
+      "ymax": 634,
+      "xmax": 450,
+      "refdes": "C93",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 606,
+      "xmin": 363,
+      "ymax": 635,
+      "xmax": 404,
+      "refdes": "R102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 612,
+      "xmin": 679,
+      "ymax": 638,
+      "xmax": 711,
+      "refdes": "C101",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 638,
+      "xmin": 714,
+      "ymax": 722,
+      "xmax": 799,
+      "refdes": "Q16",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 639,
+      "xmin": 145,
+      "ymax": 664,
+      "xmax": 180,
+      "refdes": "C89",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 686,
+      "xmin": 455,
+      "ymax": 749,
+      "xmax": 486,
+      "refdes": "R104",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 707,
+      "xmin": 558,
+      "ymax": 771,
+      "xmax": 590,
+      "refdes": "R106",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 717,
+      "xmin": 148,
+      "ymax": 776,
+      "xmax": 179,
+      "refdes": "R98",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 745,
+      "xmin": 779,
+      "ymax": 794,
+      "xmax": 810,
+      "refdes": "R114",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 751,
+      "xmin": 656,
+      "ymax": 779,
+      "xmax": 689,
+      "refdes": "C99",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 822,
+      "xmin": 779,
+      "ymax": 871,
+      "xmax": 810,
+      "refdes": "R115",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 827,
+      "xmin": 558,
+      "ymax": 891,
+      "xmax": 589,
+      "refdes": "R107",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 830,
+      "xmin": 147,
+      "ymax": 889,
+      "xmax": 178,
+      "refdes": "R99",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 831,
+      "xmin": 656,
+      "ymax": 859,
+      "xmax": 689,
+      "refdes": "C100",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 834,
+      "xmin": 455,
+      "ymax": 896,
+      "xmax": 486,
+      "refdes": "R105",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 894,
+      "xmin": 1,
+      "ymax": 993,
+      "xmax": 48,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 906,
+      "xmin": 714,
+      "ymax": 991,
+      "xmax": 799,
+      "refdes": "Q17",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 950,
+      "xmin": 147,
+      "ymax": 976,
+      "xmax": 180,
+      "refdes": "C90",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 953,
+      "xmin": 491,
+      "ymax": 1000,
+      "xmax": 576,
+      "refdes": "Q15",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 955,
+      "xmin": 295,
+      "ymax": 1000,
+      "xmax": 345,
+      "refdes": "VR3b",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 976,
+      "xmin": 423,
+      "ymax": 1000,
+      "xmax": 450,
+      "refdes": "C94",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 983,
+      "xmin": 356,
+      "ymax": 1000,
+      "xmax": 400,
+      "refdes": "R103",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "audit_summary": "Verified all 9 Pass-1 detections against the clean schematic tile; all classes (including polarized cap C235, PNP transistor TR205, diode D202, resistors, capacitor, and chassis ground combs) and bounding boxes are accurate with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 531,
+      "ymax": 38,
+      "xmax": 566,
+      "refdes": "C209",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 74,
+      "xmin": 187,
+      "ymax": 122,
+      "xmax": 213,
+      "refdes": "R215",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 207,
+      "xmin": 903,
+      "ymax": 232,
+      "xmax": 950,
+      "refdes": "R228",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 327,
+      "xmin": 307,
+      "ymax": 364,
+      "xmax": 351,
+      "refdes": "D202",
+      "part_number": "1S1555 / 1S2473"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 408,
+      "xmin": 634,
+      "ymax": 444,
+      "xmax": 665,
+      "refdes": "C235",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 469,
+      "xmin": 557,
+      "ymax": 557,
+      "xmax": 645,
+      "refdes": "TR205",
+      "part_number": "2SA1015 / 2SA999"
+    },
+    {
+      "cls": "res",
+      "ymin": 796,
+      "xmin": 590,
+      "ymax": 844,
+      "xmax": 614,
+      "refdes": "R242",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 850,
+      "xmin": 69,
+      "ymax": 876,
+      "xmax": 110,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 859,
+      "xmin": 581,
+      "ymax": 884,
+      "xmax": 621,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

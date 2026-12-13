@@ -69,8 +69,8 @@
     "bjt_base_only": 2,
     "ic_sip_leads": 1
   },
-  "mosaic_primary": "/Users/vofitserov/CircutConverter/training/yamaha_tiles/mosaic_yamaha_distilled.png",
-  "mosaic_train_extra": "/Users/vofitserov/CircutConverter/training/yamaha_tiles/mosaic_yamaha_all_train.png",
+  "mosaic_primary": "training/yamaha_tiles/mosaic_yamaha_distilled.png",
+  "mosaic_train_extra": "training/yamaha_tiles/mosaic_yamaha_all_train.png",
   "per_tile": [
     {
       "tile_id": "tr_01_ant_balun_input",

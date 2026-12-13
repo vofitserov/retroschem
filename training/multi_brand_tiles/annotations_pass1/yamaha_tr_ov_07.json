@@ -1,0 +1,176 @@
+{
+  "summary": "Tone control amplifier stage featuring NPN transistors TR503 and TR505, dual potentiometer networks, coupling capacitors, and biasing resistors.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 572,
+      "xmin": 896,
+      "ymax": 598,
+      "xmax": 944,
+      "refdes": "R529",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 625,
+      "xmin": 206,
+      "ymax": 675,
+      "xmax": 232,
+      "refdes": "R507",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 637,
+      "xmin": 433,
+      "ymax": 664,
+      "xmax": 482,
+      "refdes": "R521",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 638,
+      "xmin": 898,
+      "ymax": 665,
+      "xmax": 946,
+      "refdes": "R527",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 703,
+      "xmin": 285,
+      "ymax": 744,
+      "xmax": 322,
+      "refdes": "C511",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 705,
+      "xmin": 21,
+      "ymax": 745,
+      "xmax": 56,
+      "refdes": "C507",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 712,
+      "xmin": 486,
+      "ymax": 740,
+      "xmax": 535,
+      "refdes": "R517",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 747,
+      "xmin": 41,
+      "ymax": 839,
+      "xmax": 131,
+      "refdes": "TR503",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 771,
+      "xmin": 371,
+      "ymax": 818,
+      "xmax": 398,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 771,
+      "xmin": 599,
+      "ymax": 818,
+      "xmax": 626,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 782,
+      "xmin": 484,
+      "ymax": 817,
+      "xmax": 523,
+      "refdes": "C515",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 794,
+      "xmin": 262,
+      "ymax": 845,
+      "xmax": 288,
+      "refdes": "R513",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 813,
+      "xmin": 148,
+      "ymax": 905,
+      "xmax": 238,
+      "refdes": "TR505",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 854,
+      "xmin": 371,
+      "ymax": 904,
+      "xmax": 397,
+      "refdes": "R518",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 891,
+      "xmin": 286,
+      "ymax": 932,
+      "xmax": 322,
+      "refdes": "C513",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 901,
+      "xmin": 51,
+      "ymax": 928,
+      "xmax": 100,
+      "refdes": "R515",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 944,
+      "xmin": 920,
+      "ymax": 994,
+      "xmax": 946,
+      "refdes": "R525",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 952,
+      "xmin": 868,
+      "ymax": 989,
+      "xmax": 907,
+      "refdes": "C519",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 975,
+      "xmin": 51,
+      "ymax": 1000,
+      "xmax": 99,
+      "refdes": "R511",
+      "part_number": null
+    }
+  ]
+}

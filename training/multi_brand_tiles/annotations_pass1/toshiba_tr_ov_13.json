@@ -1,0 +1,149 @@
+{
+  "summary": "FM-IF amplifier biasing, decoupling, and IF transformer stage showing resistors, decoupling and electrolytic capacitors, chassis grounds, choke L101, and IF transformer T101.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 365,
+      "xmin": 743,
+      "ymax": 405,
+      "xmax": 827,
+      "refdes": "R110",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 444,
+      "xmin": 472,
+      "ymax": 476,
+      "xmax": 513,
+      "refdes": "C106",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 444,
+      "xmin": 608,
+      "ymax": 481,
+      "xmax": 656,
+      "refdes": "C107",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 451,
+      "xmin": 5,
+      "ymax": 551,
+      "xmax": 46,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 462,
+      "xmin": 845,
+      "ymax": 560,
+      "xmax": 886,
+      "refdes": "R111",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 489,
+      "xmin": 91,
+      "ymax": 522,
+      "xmax": 132,
+      "refdes": "C103",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 534,
+      "xmin": 465,
+      "ymax": 563,
+      "xmax": 518,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 534,
+      "xmin": 600,
+      "ymax": 562,
+      "xmax": 657,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 574,
+      "xmin": 0,
+      "ymax": 606,
+      "xmax": 47,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 574,
+      "xmin": 76,
+      "ymax": 606,
+      "xmax": 133,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 622,
+      "xmin": 926,
+      "ymax": 667,
+      "xmax": 959,
+      "refdes": "C108",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 711,
+      "xmin": 593,
+      "ymax": 752,
+      "xmax": 680,
+      "refdes": "R108",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 779,
+      "xmin": 10,
+      "ymax": 826,
+      "xmax": 129,
+      "refdes": "L101",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 802,
+      "xmin": 615,
+      "ymax": 844,
+      "xmax": 650,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 809,
+      "xmin": 926,
+      "ymax": 852,
+      "xmax": 959,
+      "refdes": "C109",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 882,
+      "xmin": 533,
+      "ymax": 1000,
+      "xmax": 691,
+      "refdes": "T101",
+      "part_number": null
+    }
+  ]
+}

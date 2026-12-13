@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .models import (
     ComponentModel,
@@ -135,6 +135,151 @@ def _split_wires_at_junctions(
     return unique
 
 
+def _sanitize_ltspice_symbol_name(raw: str) -> str:
+    """Return a clean filesystem- and LTspice-safe `.asy` symbol stem."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (raw or "").strip()).strip("_")
+    return cleaned[:48] or "IC"
+
+
+def _resolve_custom_symbol_specs(
+    schematic: SchematicModel,
+) -> Tuple[Dict[str, str], Dict[str, Dict[str, Any]]]:
+    """
+    Assign deterministic, collision-free LTspice `.asy` symbol names to every
+    component carrying `custom_pins`. Components with identical part name AND
+    identical pin/bbox geometry share one `.asy` symbol; instances with distinct
+    pinouts (e.g. mirrored dual op-amp packages) receive distinct suffixed names.
+    """
+    comp_id_to_sym: Dict[str, str] = {}
+    sym_specs: Dict[str, Dict[str, Any]] = {}
+    sym_sigs: Dict[str, Tuple[Any, ...]] = {}
+
+    for comp in schematic.components:
+        cpins = getattr(comp, "custom_pins", None)
+        if not cpins:
+            continue
+
+        ordered_pins = sorted(
+            cpins,
+            key=lambda p: (int(p.get("order", 9999)), str(p.get("name", ""))),
+        )
+        cb = getattr(comp, "custom_bbox", None)
+        if cb and len(cb) == 4:
+            bx0, by0, bx1, by1 = (
+                snap_to_grid(int(cb[0])),
+                snap_to_grid(int(cb[1])),
+                snap_to_grid(int(cb[2])),
+                snap_to_grid(int(cb[3])),
+            )
+        else:
+            dxs = [snap_to_grid(int(p["dx"])) for p in ordered_pins]
+            dys = [snap_to_grid(int(p["dy"])) for p in ordered_pins]
+            bx0, bx1 = min(dxs), max(dxs)
+            by0, by1 = min(dys), max(dys)
+            if bx1 - bx0 < 32:
+                bx0 -= 16
+                bx1 += 16
+            if by1 - by0 < 32:
+                by0 -= 16
+                by1 += 16
+
+        norm_pins: List[Dict[str, Any]] = []
+        for idx, p in enumerate(ordered_pins, start=1):
+            dx = snap_to_grid(int(p["dx"]))
+            dy = snap_to_grid(int(p["dy"]))
+            side = str(p.get("side") or "").upper()
+            if side not in ("T", "B", "L", "R"):
+                dists = {
+                    "T": abs(dy - by0),
+                    "B": abs(dy - by1),
+                    "L": abs(dx - bx0),
+                    "R": abs(dx - bx1),
+                }
+                side = min(dists, key=dists.get)  # type: ignore[arg-type]
+            norm_pins.append({
+                "name": str(p.get("name", idx)),
+                "dx": dx,
+                "dy": dy,
+                "order": idx,
+                "side": side,
+                "connected": bool(p.get("connected", True)),
+            })
+
+        sig = (
+            (bx0, by0, bx1, by1),
+            tuple((p["name"], p["dx"], p["dy"], p["order"], p["side"]) for p in norm_pins),
+        )
+        raw_label = (comp.part_number or comp.model or comp.value or comp.refdes or "IC").strip()
+        base_name = _sanitize_ltspice_symbol_name(raw_label)
+
+        sym_name = base_name
+        if sym_name in sym_sigs and sym_sigs[sym_name] != sig:
+            ref_tag = _sanitize_ltspice_symbol_name(comp.refdes or comp.id)
+            cand = f"{base_name}_{ref_tag}"
+            suffix = 2
+            while cand in sym_sigs and sym_sigs[cand] != sig:
+                cand = f"{base_name}_{ref_tag}_{suffix}"
+                suffix += 1
+            sym_name = cand
+
+        comp_id_to_sym[comp.id] = sym_name
+        if sym_name not in sym_specs:
+            sym_sigs[sym_name] = sig
+            sym_specs[sym_name] = {
+                "sym_name": sym_name,
+                "value": raw_label or sym_name,
+                "bbox": (bx0, by0, bx1, by1),
+                "pins": norm_pins,
+            }
+
+    return comp_id_to_sym, sym_specs
+
+
+def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
+    """
+    Generate authentic LTspice `Version 4` / `SymbolType BLOCK` `.asy` symbol files
+    for every multi-pin IC (and multi-pin op-amp) carrying `custom_pins`.
+
+    Returns `{ "<symbol_name>.asy": asy_content }` whose `PIN dx dy` coordinates
+    match the corresponding `SYMBOL <symbol_name> <cx> <cy> <rot>` placements in
+    `export_ltspice_asc(schematic)` bit-for-bit.
+    """
+    _, sym_specs = _resolve_custom_symbol_specs(schematic)
+    justify_map = {"T": "TOP", "B": "BOTTOM", "L": "LEFT", "R": "RIGHT"}
+    asy_files: Dict[str, str] = {}
+
+    for sym_name, spec in sym_specs.items():
+        bx0, by0, bx1, by1 = spec["bbox"]
+        cx = snap_to_grid(0.5 * (bx0 + bx1))
+        cy = snap_to_grid(0.5 * (by0 + by1))
+        pins = spec["pins"]
+        val_label = spec["value"]
+
+        lines: List[str] = [
+            "Version 4",
+            "SymbolType BLOCK",
+            f"RECTANGLE Normal {bx0} {by0} {bx1} {by1}",
+            f"WINDOW 0 {cx} {by0 - 16} Bottom 2",
+            f"WINDOW 3 {cx} {cy} Center 2",
+            "SYMATTR Prefix X",
+            f"SYMATTR Value {val_label}",
+            f"SYMATTR Description RetroSchem auto-generated multi-pin IC symbol ({len(pins)} pins)",
+        ]
+        for p in pins:
+            just = justify_map.get(p["side"], "LEFT")
+            lines.append(f"PIN {p['dx']} {p['dy']} {just} 8")
+            lines.append(f"PINATTR PinName {p['name']}")
+            lines.append(f"PINATTR SpiceOrder {p['order']}")
+
+        asy_files[f"{sym_name}.asy"] = "\n".join(lines) + "\n"
+
+    return asy_files
+
+
+# Convenient alias
+export_ltspice_asy_map = export_ltspice_asy_files
+
+
 def export_ltspice_asc(
     schematic: SchematicModel,
     sim_directive: Optional[str] = None,
@@ -143,6 +288,7 @@ def export_ltspice_asc(
     """Export a SchematicModel to an authentic, LTspice-ready .asc file string."""
     width = max(880, snap_to_grid(schematic.sheet_width))
     height = max(680, snap_to_grid(schematic.sheet_height))
+    comp_id_to_sym, sym_specs = _resolve_custom_symbol_specs(schematic)
 
     lines: List[str] = [
         "Version 4",
@@ -212,24 +358,37 @@ def export_ltspice_asc(
             extra_comments.append((cx, max(16, cy), f";ANT {comp.refdes} {val}"))
             continue
 
-        if comp.type == "ic":
+        if comp.type == "ic" or (comp.id in comp_id_to_sym and comp.type in ("opamp", "opamp2")):
             ic_label = (comp.part_number or comp.model or val or sym.default_model or "IC").strip()
-            lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+            custom_sym = comp_id_to_sym.get(comp.id)
+            sym_ref = custom_sym if custom_sym else sym.ltspice_symbol
+            lines.append(f"SYMBOL {sym_ref} {cx} {cy} {rot}")
             lines.append(f"SYMATTR InstName {comp.refdes}")
             lines.append(f"SYMATTR Value {ic_label}")
             ann = comp.annotations or {}
             ic_pins = ann.get("ic_pins") or []
             ann_bits = [f"{k}={ann[k]}" for k in ("pin_count", "orig_refdes", "shared_legend") if ann.get(k) is not None]
-            if ic_pins:
+            if comp.custom_pins:
+                ordered_cp = sorted(
+                    comp.custom_pins,
+                    key=lambda p: (int(p.get("order", 9999)), str(p.get("name", ""))),
+                )
+                pin_nums = ",".join(str(p.get("name", "")) for p in ordered_cp)
+                ann_bits.append(f"pins=[{pin_nums}]")
+                subckt_pins = [f"P{p.get('name', idx + 1)}" for idx, p in enumerate(ordered_cp)]
+            elif ic_pins:
                 pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
                 ann_bits.append(f"pins=[{pin_nums}]")
+                subckt_pins = [f"P{p.get('pin', idx + 1)}" for idx, p in enumerate(ic_pins)]
+            else:
+                subckt_pins = ["IN1", "IN2", "OUT1", "OUT2"]
             ann_str = f" [{', '.join(ann_bits)}]" if ann_bits else ""
-            extra_comments.append((cx, max(16, cy - 16), f";IC {comp.refdes} {ic_label}{ann_str}"))
+            tag_prefix = ";IC" if comp.type == "ic" else ";OpAmp"
+            extra_comments.append((cx, max(16, cy - 16), f"{tag_prefix} {comp.refdes} {ic_label}{ann_str}"))
             if ic_label not in ic_subckts:
-                if ic_pins:
-                    ic_subckts[ic_label] = [f"P{p.get('pin', idx + 1)}" for idx, p in enumerate(ic_pins)]
-                else:
-                    ic_subckts[ic_label] = ["IN1", "IN2", "OUT1", "OUT2"]
+                ic_subckts[ic_label] = subckt_pins
+            if comp.custom_bbox and len(comp.custom_bbox) == 4:
+                max_y = max(max_y, cy + max(abs(int(comp.custom_bbox[1])), abs(int(comp.custom_bbox[3]))) + 48)
             continue
 
         lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
@@ -404,9 +563,10 @@ def import_ltspice_asc(asc_text: str, title: str = "Imported LTspice Schematic")
                 raw_sym = parts[1].lower()
                 comp_type = _LTSPICE_SYM_TO_TYPE.get(raw_sym)
                 if not comp_type:
-                    # Try suffix after backslash (e.g. Opamps\LT1001 -> opamp2)
+                    # Try suffix after backslash (e.g. Opamps\LT1001 -> opamp2);
+                    # unknown custom BLOCK symbols (e.g. HA1137, TA7136P) import as `ic`.
                     tail = raw_sym.split("\\")[-1]
-                    comp_type = _LTSPICE_SYM_TO_TYPE.get(tail, "opamp2" if "opamp" in raw_sym else "res")
+                    comp_type = _LTSPICE_SYM_TO_TYPE.get(tail, "opamp2" if "opamp" in raw_sym else "ic")
                 sym_def = SYMBOL_LIBRARY[comp_type]
                 current_comp = ComponentModel(
                     id=f"c{comp_idx}",

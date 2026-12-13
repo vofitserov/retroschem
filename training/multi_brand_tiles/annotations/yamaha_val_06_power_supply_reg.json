@@ -1,0 +1,306 @@
+{
+  "audit_summary": "Verified all 33 Pass-1 annotations against the original schematic tile. Every complete component symbol (5 transistors, 1 diode, 1 zener, 13 resistors, 2 non-polarized capacitors, and 11 polarized electrolytic capacitors) is accurately detected, correctly classified, and tightly bounded. No missed complete components, false positives, or coordinate errors were found; semiconductor part numbers were populated where legible.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 103,
+      "xmin": 224,
+      "ymax": 179,
+      "xmax": 300,
+      "refdes": "TR801",
+      "part_number": "2SD669"
+    },
+    {
+      "cls": "diode",
+      "ymin": 148,
+      "xmin": 600,
+      "ymax": 180,
+      "xmax": 636,
+      "refdes": "D804",
+      "part_number": "W03B"
+    },
+    {
+      "cls": "npn",
+      "ymin": 151,
+      "xmin": 698,
+      "ymax": 225,
+      "xmax": 773,
+      "refdes": "TR805",
+      "part_number": "2SD667"
+    },
+    {
+      "cls": "res",
+      "ymin": 177,
+      "xmin": 457,
+      "ymax": 220,
+      "xmax": 480,
+      "refdes": "R811",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 200,
+      "xmin": 329,
+      "ymax": 235,
+      "xmax": 358,
+      "refdes": "C805",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 258,
+      "xmin": 724,
+      "ymax": 303,
+      "xmax": 747,
+      "refdes": "R813",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 261,
+      "xmin": 520,
+      "ymax": 289,
+      "xmax": 554,
+      "refdes": "C811",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 273,
+      "xmin": 389,
+      "ymax": 301,
+      "xmax": 423,
+      "refdes": "C809",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 283,
+      "xmin": 66,
+      "ymax": 306,
+      "xmax": 108,
+      "refdes": "R801",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 283,
+      "xmin": 171,
+      "ymax": 306,
+      "xmax": 214,
+      "refdes": "R803",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 296,
+      "xmin": 457,
+      "ymax": 341,
+      "xmax": 480,
+      "refdes": "R810",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 310,
+      "xmin": 783,
+      "ymax": 339,
+      "xmax": 817,
+      "refdes": "C816",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 325,
+      "xmin": 675,
+      "ymax": 348,
+      "xmax": 718,
+      "refdes": "R812",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 334,
+      "xmin": 304,
+      "ymax": 409,
+      "xmax": 379,
+      "refdes": "TR803",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 385,
+      "xmin": 15,
+      "ymax": 414,
+      "xmax": 49,
+      "refdes": "C803",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 385,
+      "xmin": 640,
+      "ymax": 414,
+      "xmax": 674,
+      "refdes": "C814",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 385,
+      "xmin": 717,
+      "ymax": 414,
+      "xmax": 751,
+      "refdes": "C815",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 389,
+      "xmin": 244,
+      "ymax": 416,
+      "xmax": 278,
+      "refdes": "C807",
+      "part_number": null
+    },
+    {
+      "cls": "zener",
+      "ymin": 474,
+      "xmin": 383,
+      "ymax": 517,
+      "xmax": 428,
+      "refdes": "D807",
+      "part_number": "HZ6C"
+    },
+    {
+      "cls": "cap",
+      "ymin": 480,
+      "xmin": 244,
+      "ymax": 508,
+      "xmax": 278,
+      "refdes": "C808",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 498,
+      "xmin": 15,
+      "ymax": 527,
+      "xmax": 49,
+      "refdes": "C804",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 514,
+      "xmin": 525,
+      "ymax": 558,
+      "xmax": 548,
+      "refdes": "R807",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 514,
+      "xmin": 579,
+      "ymax": 558,
+      "xmax": 603,
+      "refdes": "R808",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 517,
+      "xmin": 299,
+      "ymax": 592,
+      "xmax": 373,
+      "refdes": "TR804",
+      "part_number": "2SA999"
+    },
+    {
+      "cls": "res",
+      "ymin": 550,
+      "xmin": 393,
+      "ymax": 594,
+      "xmax": 416,
+      "refdes": "R805",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 599,
+      "xmin": 56,
+      "ymax": 623,
+      "xmax": 98,
+      "refdes": "R802",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 599,
+      "xmin": 169,
+      "ymax": 623,
+      "xmax": 212,
+      "refdes": "R804",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 611,
+      "xmin": 639,
+      "ymax": 640,
+      "xmax": 673,
+      "refdes": "C812",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 678,
+      "xmin": 330,
+      "ymax": 712,
+      "xmax": 360,
+      "refdes": "C806",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 689,
+      "xmin": 574,
+      "ymax": 718,
+      "xmax": 608,
+      "refdes": "C810",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 697,
+      "xmin": 526,
+      "ymax": 742,
+      "xmax": 549,
+      "refdes": "R806",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 725,
+      "xmin": 456,
+      "ymax": 769,
+      "xmax": 479,
+      "refdes": "R809",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 734,
+      "xmin": 223,
+      "ymax": 808,
+      "xmax": 298,
+      "refdes": "TR802",
+      "part_number": "2SB649"
+    }
+  ]
+}

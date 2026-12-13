@@ -1,0 +1,36 @@
+{
+  "audit_summary": "Audited all quadrants of the tile. All 3 Pass-1 detections (R402, R446, C404) are accurately classified and tightly bounded. Switch assemblies (S402-2 and left switch contacts), signal-flow arrow, and orphaned labels (C403, C211) were correctly excluded. No changes needed.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 399,
+      "xmin": 842,
+      "ymax": 441,
+      "xmax": 938,
+      "refdes": "R402",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 637,
+      "xmin": 695,
+      "ymax": 730,
+      "xmax": 734,
+      "refdes": "R446",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 708,
+      "xmin": 853,
+      "ymax": 740,
+      "xmax": 896,
+      "refdes": "C404",
+      "part_number": null
+    }
+  ]
+}

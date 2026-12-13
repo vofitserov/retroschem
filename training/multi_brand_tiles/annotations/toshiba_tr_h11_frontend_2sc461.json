@@ -1,0 +1,162 @@
+{
+  "audit_summary": "Verified all 17 Pass-1 detections across the entire tile. Every component (1 inductor, 7 capacitors including variable/trimmer caps, 2 resistors, 1 partially visible NPN transistor, and 6 chassis grounds) is accurately classified and tightly bounded with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "ind",
+      "ymin": 27,
+      "xmin": 57,
+      "ymax": 292,
+      "xmax": 106,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 108,
+      "xmin": 197,
+      "ymax": 221,
+      "xmax": 260,
+      "refdes": "C001",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 113,
+      "xmin": 269,
+      "ymax": 217,
+      "xmax": 337,
+      "refdes": "TC03",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 150,
+      "xmin": 346,
+      "ymax": 192,
+      "xmax": 390,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 6,
+      "xmin": 424,
+      "ymax": 53,
+      "xmax": 458,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 187,
+      "xmin": 487,
+      "ymax": 290,
+      "xmax": 524,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 102,
+      "xmin": 562,
+      "ymax": 142,
+      "xmax": 602,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 278,
+      "xmin": 558,
+      "ymax": 318,
+      "xmax": 601,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 0,
+      "xmin": 614,
+      "ymax": 129,
+      "xmax": 782,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 205,
+      "xmin": 702,
+      "ymax": 309,
+      "xmax": 740,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 2,
+      "xmin": 843,
+      "ymax": 44,
+      "xmax": 883,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 371,
+      "xmin": 197,
+      "ymax": 409,
+      "xmax": 249,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 376,
+      "xmin": 478,
+      "ymax": 413,
+      "xmax": 533,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 377,
+      "xmin": 553,
+      "ymax": 412,
+      "xmax": 604,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 378,
+      "xmin": 690,
+      "ymax": 413,
+      "xmax": 743,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 378,
+      "xmin": 765,
+      "ymax": 412,
+      "xmax": 814,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 517,
+      "xmin": 267,
+      "ymax": 554,
+      "xmax": 320,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

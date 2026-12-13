@@ -1,0 +1,239 @@
+{
+  "summary": "FM IF amplifier and quadrature detector stage centered on the HA1137 IC and T5 detector transformer with associated decoupling capacitors, inductors, and muting/bias resistors.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 234,
+      "xmin": 136,
+      "ymax": 292,
+      "xmax": 160,
+      "refdes": "R16",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 270,
+      "xmin": 229,
+      "ymax": 299,
+      "xmax": 257,
+      "refdes": "C20",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 368,
+      "xmin": 6,
+      "ymax": 402,
+      "xmax": 29,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 351,
+      "xmin": 81,
+      "ymax": 377,
+      "xmax": 110,
+      "refdes": "C18",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 348,
+      "xmin": 179,
+      "ymax": 375,
+      "xmax": 208,
+      "refdes": "C19",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 347,
+      "xmin": 275,
+      "ymax": 373,
+      "xmax": 304,
+      "refdes": "C21",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 348,
+      "xmin": 360,
+      "ymax": 376,
+      "xmax": 390,
+      "refdes": "C22",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 371,
+      "xmin": 440,
+      "ymax": 402,
+      "xmax": 500,
+      "refdes": "L3",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 401,
+      "xmin": 634,
+      "ymax": 429,
+      "xmax": 685,
+      "refdes": "R19",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 393,
+      "xmin": 745,
+      "ymax": 460,
+      "xmax": 769,
+      "refdes": "R21",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 435,
+      "xmin": 272,
+      "ymax": 460,
+      "xmax": 309,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 460,
+      "xmin": 0,
+      "ymax": 618,
+      "xmax": 452,
+      "refdes": null,
+      "part_number": "HA1137"
+    },
+    {
+      "cls": "cap",
+      "ymin": 474,
+      "xmin": 646,
+      "ymax": 508,
+      "xmax": 671,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 532,
+      "xmin": 606,
+      "ymax": 612,
+      "xmax": 714,
+      "refdes": "T5",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 514,
+      "xmin": 955,
+      "ymax": 581,
+      "xmax": 982,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 596,
+      "xmin": 743,
+      "ymax": 663,
+      "xmax": 769,
+      "refdes": "R22",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 635,
+      "xmin": 646,
+      "ymax": 668,
+      "xmax": 671,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 693,
+      "xmin": 100,
+      "ymax": 754,
+      "xmax": 124,
+      "refdes": "R17",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 693,
+      "xmin": 135,
+      "ymax": 755,
+      "xmax": 161,
+      "refdes": "R18",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 706,
+      "xmin": 48,
+      "ymax": 732,
+      "xmax": 77,
+      "refdes": "C23",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 706,
+      "xmin": 180,
+      "ymax": 732,
+      "xmax": 209,
+      "refdes": "C25",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 706,
+      "xmin": 274,
+      "ymax": 733,
+      "xmax": 304,
+      "refdes": "C26",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 705,
+      "xmin": 359,
+      "ymax": 731,
+      "xmax": 389,
+      "refdes": "C27",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 719,
+      "xmin": 632,
+      "ymax": 747,
+      "xmax": 685,
+      "refdes": "R20",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 785,
+      "xmin": 230,
+      "ymax": 837,
+      "xmax": 257,
+      "refdes": "L4",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 796,
+      "xmin": 87,
+      "ymax": 828,
+      "xmax": 111,
+      "refdes": "C24",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "audit_summary": "Verified all 9 Pass-1 detections (7 resistors and 2 chassis grounds). All symbols are correctly classified and tightly framed, and no missed components or false positives were found; switches (S4, S5), DIN connector, and RCA jacks are properly excluded.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 213,
+      "xmin": 305,
+      "ymax": 243,
+      "xmax": 375,
+      "refdes": "R86",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 252,
+      "xmin": 794,
+      "ymax": 321,
+      "xmax": 824,
+      "refdes": "R91",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 286,
+      "xmin": 86,
+      "ymax": 317,
+      "xmax": 153,
+      "refdes": "R82",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 287,
+      "xmin": 590,
+      "ymax": 317,
+      "xmax": 650,
+      "refdes": "R89",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 290,
+      "xmin": 946,
+      "ymax": 355,
+      "xmax": 974,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 345,
+      "xmin": 86,
+      "ymax": 376,
+      "xmax": 153,
+      "refdes": "R83",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 415,
+      "xmin": 361,
+      "ymax": 446,
+      "xmax": 432,
+      "refdes": "R87",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 477,
+      "xmin": 15,
+      "ymax": 507,
+      "xmax": 56,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 612,
+      "xmin": 232,
+      "ymax": 639,
+      "xmax": 272,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

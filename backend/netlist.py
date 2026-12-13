@@ -97,14 +97,19 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
         wire_endpoints.add(p1)
         wire_endpoints.add(p2)
 
-    # 2. Collect all component pins
+    # 2. Collect all component pins (honoring dynamic per-instance `custom_pins`)
     comp_pins_world: Dict[str, List[Dict]] = {}
     all_pin_points: Dict[Point, List[Tuple[ComponentModel, str]]] = defaultdict(list)
+    nc_candidate_points: Set[Point] = set()
     for comp in schematic.components:
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
         comp_pins_world[comp.id] = wpins
         for p in wpins:
             pt = (int(p["x"]), int(p["y"]))
+            if p.get("connected") is False:
+                # Intentional NC pin: only enters connectivity graph if physically wired/labeled
+                nc_candidate_points.add(pt)
+                continue
             uf.add(pt)
             all_pin_points[pt].append((comp, p["name"]))
 
@@ -143,7 +148,11 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
             diag_wires.append((w, p1))
 
     special_points: Set[Point] = (
-        wire_endpoints | set(all_pin_points.keys()) | set(label_points.keys()) | junction_points
+        wire_endpoints
+        | set(all_pin_points.keys())
+        | set(label_points.keys())
+        | junction_points
+        | nc_candidate_points
     )
     points_touching_wire: Set[Point] = set()
     for pt in special_points:
@@ -230,16 +239,22 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
         pin_map: Dict[str, str] = {}
         for p in comp_pins_world.get(comp.id, []):
             pt = (int(p["x"]), int(p["y"]))
+            touches_wire = pt in points_touching_wire
+            has_label = pt in label_points
+            shared_pin = len(all_pin_points.get(pt, ())) > 1
+            is_connected = touches_wire or has_label or shared_pin
+
+            # Skip intentional NC pins (`connected=False` in `custom_pins`) unless the user
+            # explicitly wired/labeled them on the schematic — prevents spurious ERC errors!
+            if p.get("connected") is False and not is_connected:
+                pin_map[p["name"]] = "NC"
+                continue
+
             net_name = point_to_net[pt]
             pin_map[p["name"]] = net_name
             net_to_pins[net_name].append(f"{comp.refdes}.{p['name']}")
 
-            # A pin is considered unconnected if no wire touches it, no label sits on it,
-            # and no other component pin sits on the exact same coordinate.
-            touches_wire = pt in points_touching_wire
-            has_label = pt in label_points
-            shared_pin = len(all_pin_points[pt]) > 1
-            if not (touches_wire or has_label or shared_pin):
+            if not is_connected:
                 unconnected_pins.append((comp, p["name"], pt))
         component_pin_nets[comp.id] = pin_map
 
@@ -332,20 +347,58 @@ def generate_spice_netlist(
             used_models.add(model_name)
         elif comp.type in ("opamp", "opamp2"):
             ic_pins = (comp.annotations or {}).get("ic_pins") or []
-            if len(ic_pins) >= 4:
-                pin_summary = " ".join(
-                    f"pin{p.get('pin')}={p.get('net', 'NC')}"
-                    + (f"({p['voltage']})" if p.get("voltage") else "")
-                    for p in ic_pins
+            volt_by_pin = {
+                str(p.get("pin", "")): p.get("voltage")
+                for p in ic_pins
+                if p.get("voltage")
+            }
+            if comp.custom_pins:
+                ordered_cp = sorted(
+                    comp.custom_pins,
+                    key=lambda p: (int(p.get("order", 9999)), str(p.get("name", ""))),
                 )
-                lines.append(f"* OpAmp IC {comp.refdes} {model_name} ({len(ic_pins)} pins): {pin_summary}")
-            lines.append(f"X{comp.refdes} {' '.join(nodes)} {model_name}")
-            used_models.add(model_name)
-            needs_opamp_sub = True
+                live_nodes = [pin_map.get(str(p.get("name", "")), "NC") for p in ordered_cp]
+                pin_summary = " ".join(
+                    f"pin{p.get('name')}={live_nodes[idx]}"
+                    + (f"({volt_by_pin[str(p.get('name'))]})" if str(p.get("name")) in volt_by_pin else "")
+                    for idx, p in enumerate(ordered_cp)
+                )
+                lines.append(f"* OpAmp IC {comp.refdes} {model_name} ({len(ordered_cp)} pins): {pin_summary}")
+                lines.append(f"X{comp.refdes} {' '.join(live_nodes)} {model_name}")
+                used_models.add(model_name)
+            else:
+                if len(ic_pins) >= 4:
+                    pin_summary = " ".join(
+                        f"pin{p.get('pin')}={p.get('net', 'NC')}"
+                        + (f"({p['voltage']})" if p.get("voltage") else "")
+                        for p in ic_pins
+                    )
+                    lines.append(f"* OpAmp IC {comp.refdes} {model_name} ({len(ic_pins)} pins): {pin_summary}")
+                lines.append(f"X{comp.refdes} {' '.join(nodes)} {model_name}")
+                used_models.add(model_name)
+                needs_opamp_sub = True
         elif comp.type == "ic":
             ic_name = (comp.part_number or val or comp.model or sym.default_model or "IC").strip()
             ic_pins = (comp.annotations or {}).get("ic_pins") or []
-            if ic_pins:
+            volt_by_pin = {
+                str(p.get("pin", "")): p.get("voltage")
+                for p in ic_pins
+                if p.get("voltage")
+            }
+            if comp.custom_pins:
+                ordered_cp = sorted(
+                    comp.custom_pins,
+                    key=lambda p: (int(p.get("order", 9999)), str(p.get("name", ""))),
+                )
+                live_nodes = [pin_map.get(str(p.get("name", "")), "NC") for p in ordered_cp]
+                pin_summary = " ".join(
+                    f"pin{p.get('name')}={live_nodes[idx]}"
+                    + (f"({volt_by_pin[str(p.get('name'))]})" if str(p.get("name")) in volt_by_pin else "")
+                    for idx, p in enumerate(ordered_cp)
+                )
+                lines.append(f"* IC {comp.refdes} {ic_name} ({len(ordered_cp)} pins): {pin_summary}")
+                lines.append(f"X{comp.refdes} {' '.join(live_nodes)} {ic_name}")
+            elif ic_pins:
                 pin_summary = " ".join(
                     f"pin{p.get('pin')}={p.get('net', 'NC')}"
                     + (f"({p['voltage']})" if p.get("voltage") else "")

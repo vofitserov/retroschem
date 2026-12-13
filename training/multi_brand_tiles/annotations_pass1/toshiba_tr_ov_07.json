@@ -1,0 +1,50 @@
+{
+  "summary": "Input coupling and biasing components (C501, C502, R502, and chassis grounds) feeding the left border pins of an output power amplifier hybrid IC.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 0,
+      "xmin": 856,
+      "ymax": 25,
+      "xmax": 917,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 118,
+      "xmin": 875,
+      "ymax": 165,
+      "xmax": 914,
+      "refdes": "C501",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 305,
+      "xmin": 794,
+      "ymax": 350,
+      "xmax": 833,
+      "refdes": "C502",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 377,
+      "xmin": 870,
+      "ymax": 460,
+      "xmax": 909,
+      "refdes": "R502",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 530,
+      "xmin": 860,
+      "ymax": 562,
+      "xmax": 922,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

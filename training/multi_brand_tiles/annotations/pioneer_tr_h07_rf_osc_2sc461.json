@@ -1,0 +1,72 @@
+{
+  "audit_summary": "Verified all 7 Pass-1 detections against the clean schematic tile. All components (L1, AM BAR ANT transformer, L5, VC5, TC5, and two chassis ground combs) are accurately classified and tightly bounded; no missed components or false positives were found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "ind",
+      "ymin": 160,
+      "xmin": 0,
+      "ymax": 198,
+      "xmax": 41,
+      "refdes": "L1",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 78,
+      "xmin": 315,
+      "ymax": 119,
+      "xmax": 347,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 350,
+      "xmin": 23,
+      "ymax": 634,
+      "xmax": 90,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 510,
+      "xmin": 212,
+      "ymax": 548,
+      "xmax": 266,
+      "refdes": "L5",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 565,
+      "xmin": 269,
+      "ymax": 660,
+      "xmax": 303,
+      "refdes": "VC5",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 574,
+      "xmin": 314,
+      "ymax": 658,
+      "xmax": 349,
+      "refdes": "TC5",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 728,
+      "xmin": 313,
+      "ymax": 768,
+      "xmax": 346,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

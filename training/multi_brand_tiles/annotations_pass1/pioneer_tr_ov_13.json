@@ -1,0 +1,95 @@
+{
+  "summary": "AUX and MIC input jacks, selector switch contacts, and associated RC input/feedback network components.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 28,
+      "xmin": 511,
+      "ymax": 60,
+      "xmax": 553,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 238,
+      "xmin": 336,
+      "ymax": 272,
+      "xmax": 380,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 495,
+      "xmin": 129,
+      "ymax": 524,
+      "xmax": 169,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 544,
+      "xmin": 242,
+      "ymax": 573,
+      "xmax": 311,
+      "refdes": "R127",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 749,
+      "xmin": 521,
+      "ymax": 787,
+      "xmax": 553,
+      "refdes": "C108",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 754,
+      "xmin": 676,
+      "ymax": 785,
+      "xmax": 738,
+      "refdes": "R118",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 750,
+      "xmin": 789,
+      "ymax": 787,
+      "xmax": 820,
+      "refdes": "C107",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 842,
+      "xmin": 477,
+      "ymax": 871,
+      "xmax": 537,
+      "refdes": "R120",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 890,
+      "xmin": 752,
+      "ymax": 952,
+      "xmax": 782,
+      "refdes": "R121",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 911,
+      "xmin": 945,
+      "ymax": 974,
+      "xmax": 976,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

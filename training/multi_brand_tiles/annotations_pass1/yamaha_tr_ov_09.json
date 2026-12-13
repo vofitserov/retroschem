@@ -1,0 +1,158 @@
+{
+  "summary": "Stereo loudness control (VR602), high filter (SW601-1), and low filter (SW601-2) passive RC network stages.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 525,
+      "ymax": 47,
+      "xmax": 552,
+      "refdes": "VR602",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 49,
+      "xmin": 922,
+      "ymax": 88,
+      "xmax": 957,
+      "refdes": "C607",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 102,
+      "xmin": 738,
+      "ymax": 128,
+      "xmax": 786,
+      "refdes": "R607",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 132,
+      "xmin": 524,
+      "ymax": 180,
+      "xmax": 550,
+      "refdes": "R601",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 229,
+      "xmin": 956,
+      "ymax": 277,
+      "xmax": 981,
+      "refdes": "R705",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 378,
+      "xmin": 597,
+      "ymax": 425,
+      "xmax": 624,
+      "refdes": "R603",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 391,
+      "xmin": 802,
+      "ymax": 426,
+      "xmax": 839,
+      "refdes": "C605",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 398,
+      "xmin": 518,
+      "ymax": 433,
+      "xmax": 556,
+      "refdes": "C601",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 437,
+      "xmin": 955,
+      "ymax": 484,
+      "xmax": 981,
+      "refdes": "R715",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 581,
+      "xmin": 955,
+      "ymax": 628,
+      "xmax": 981,
+      "refdes": "R716",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 628,
+      "xmin": 597,
+      "ymax": 676,
+      "xmax": 623,
+      "refdes": "R606",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 640,
+      "xmin": 518,
+      "ymax": 676,
+      "xmax": 556,
+      "refdes": "C602",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 667,
+      "xmin": 801,
+      "ymax": 702,
+      "xmax": 838,
+      "refdes": "C606",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 820,
+      "xmin": 954,
+      "ymax": 867,
+      "xmax": 980,
+      "refdes": "R706",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 883,
+      "xmin": 526,
+      "ymax": 930,
+      "xmax": 552,
+      "refdes": "R602",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 920,
+      "xmin": 738,
+      "ymax": 946,
+      "xmax": 786,
+      "refdes": "R608",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 977,
+      "xmin": 919,
+      "ymax": 1000,
+      "xmax": 955,
+      "refdes": "C608",
+      "part_number": null
+    }
+  ]
+}

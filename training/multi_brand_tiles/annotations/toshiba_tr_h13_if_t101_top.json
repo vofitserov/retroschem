@@ -1,0 +1,126 @@
+{
+  "audit_summary": "Verified all 13 Pass-1 detections across all four quadrants. All classes (res, cap, polcap, gnd, transformer), reference designators, and tight bounding boxes are accurate. Red boxed 5.6V callouts and severely truncated border fragments (IC pin slivers at top edge, L102 top sliver and lower T101 cap stubs at bottom edge) are properly excluded. No additions, removals, reclassifications, or coordinate adjustments required.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 308,
+      "xmin": 424,
+      "ymax": 349,
+      "xmax": 498,
+      "refdes": "R110",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 385,
+      "xmin": 199,
+      "ymax": 420,
+      "xmax": 234,
+      "refdes": "C106",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 386,
+      "xmin": 314,
+      "ymax": 423,
+      "xmax": 354,
+      "refdes": "C107",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 405,
+      "xmin": 512,
+      "ymax": 502,
+      "xmax": 545,
+      "refdes": "R111",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 475,
+      "xmin": 191,
+      "ymax": 504,
+      "xmax": 238,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 475,
+      "xmin": 305,
+      "ymax": 504,
+      "xmax": 355,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 563,
+      "xmin": 579,
+      "ymax": 606,
+      "xmax": 608,
+      "refdes": "C108",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 650,
+      "xmin": 301,
+      "ymax": 689,
+      "xmax": 375,
+      "refdes": "R108",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 739,
+      "xmin": 319,
+      "ymax": 783,
+      "xmax": 348,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 745,
+      "xmin": 579,
+      "ymax": 789,
+      "xmax": 608,
+      "refdes": "C109",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 816,
+      "xmin": 249,
+      "ymax": 947,
+      "xmax": 383,
+      "refdes": "T101",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 816,
+      "xmin": 686,
+      "ymax": 844,
+      "xmax": 735,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 867,
+      "xmin": 823,
+      "ymax": 901,
+      "xmax": 858,
+      "refdes": "C110",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "audit_summary": "Verified all quadrants of the schematic tile. Both Pass-1 detections (C9 capacitor and chassis ground symbol on the AC mains receptacle) are correctly classified and tightly bounded. No missed target components or false positives found; switches (S1-b and top switches) and the AC receptacle are appropriately excluded.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 384,
+      "xmin": 42,
+      "ymax": 407,
+      "xmax": 67,
+      "refdes": "C9",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 412,
+      "xmin": 412,
+      "ymax": 442,
+      "xmax": 448,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

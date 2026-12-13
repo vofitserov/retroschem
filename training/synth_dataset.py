@@ -728,14 +728,14 @@ def render_ind(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> P
 
     # Include compact 2-3 loop Pioneer chokes, classic_gif 4-bump thin iron-core chokes (te_BuckRegulator 10mH!),
     # and standard 4-5 loop coils
-    is_thin_gif_choke = (style == "classic_gif" and variant == "bump" and rng.random() < 0.65)
+    is_thin_gif_choke = (style == "classic_gif" and variant == "bump" and rng.random() < 0.80)
     if is_thin_gif_choke:
-        n_loops = rng.choice([3, 4, 4, 5])
-        L = n_loops * rng.uniform(9.5, 14.5)
-        L = max(32.0, min(68.0, L))
+        n_loops = rng.choice([3, 4, 4, 4, 5])
+        L = n_loops * rng.uniform(8.5, 13.5)
+        L = max(30.0, min(64.0, L))
         hl = L * 0.5
-        amp = rng.uniform(8.5, 14.5)
-        coil_t = rng.choice([1, 2])
+        amp = rng.uniform(5.5, 11.5)
+        coil_t = rng.choice([1, 1, 2])
     else:
         n_loops = rng.choices([2, 3, 4, 5], weights=[0.28, 0.34, 0.24, 0.14])[0] if variant == "cursive" else rng.choice([3, 4, 5])
         L = n_loops * rng.uniform(13.0, 18.0)
@@ -754,13 +754,13 @@ def render_ind(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> P
         _draw_bump_coil(ld, -hl, hl, 0.0, n_loops, amp, side, coil_t)
 
     # Optional ferrite/iron core line(s) — include 2 parallel bars (e.g. te_BuckRegulator 10mH & Yamaha chokes!)
-    has_core = rng.random() < (0.78 if is_thin_gif_choke else (0.45 if style in ("classic_gif", "yamaha") else 0.32))
+    has_core = rng.random() < (0.88 if is_thin_gif_choke else (0.45 if style in ("classic_gif", "yamaha") else 0.32))
     core_extra = 0.0
     if has_core:
-        gap1 = rng.uniform(2.5, 4.0) if is_thin_gif_choke else 5.0
-        gap2 = rng.uniform(2.5, 3.8) if is_thin_gif_choke else 4.5
+        gap1 = rng.uniform(2.0, 3.5) if is_thin_gif_choke else 5.0
+        gap2 = rng.uniform(2.0, 3.2) if is_thin_gif_choke else 4.5
         cy1 = side * (amp + gap1)
-        core_style = rng.choices(["double_bar", "single_bar", "dashed"], weights=[0.68 if is_thin_gif_choke else 0.45, 0.22, 0.10 if is_thin_gif_choke else 0.25])[0]
+        core_style = rng.choices(["double_bar", "single_bar", "dashed"], weights=[0.82 if is_thin_gif_choke else 0.45, 0.13, 0.05 if is_thin_gif_choke else 0.25])[0]
         bar_t = coil_t if is_thin_gif_choke else max(2, stroke)
         if core_style == "double_bar":
             cy2 = side * (amp + gap1 + gap2)
@@ -1104,16 +1104,16 @@ def render_bjt(img, cx, cy, is_pnp: bool, style, stroke, ink, rng: random.Random
         ld.line(e_start[0], e_start[1], e_mid[0], e_mid[1], thickness=max(2, stroke))
         ld.line(e_mid[0], e_mid[1], e_pin[0], e_pin[1], thickness=max(2, stroke))
 
-        # Crisp filled Yamaha arrow sitting cleanly midway along the straight emitter leg!
-        arrow_len = max(10.0, r * rng.uniform(0.28, 0.35))
-        arrow_w = max(8.0, r * rng.uniform(0.22, 0.28))
+        # Crisp filled Yamaha/JIS arrow sitting cleanly along the straight emitter leg
+        arrow_len = max(7.5, r * rng.uniform(0.22, 0.34))
+        arrow_w = max(6.5, r * rng.uniform(0.18, 0.27))
         if not is_pnp:
-            t_pos = rng.uniform(0.64, 0.80)
+            t_pos = rng.uniform(0.62, 0.82)
             tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
             ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
             ld.arrow_head(tx, ty, e_start[0], e_start[1], length=arrow_len, width=arrow_w)
         else:
-            t_pos = rng.uniform(0.34, 0.50)
+            t_pos = rng.uniform(0.14, 0.42)
             tx = e_start[0] + (e_mid[0] - e_start[0]) * t_pos
             ty = e_start[1] + (e_mid[1] - e_start[1]) * t_pos
             ld.arrow_head(tx, ty, e_mid[0], e_mid[1], length=arrow_len, width=arrow_w)
@@ -1721,6 +1721,93 @@ def draw_dashdot_line(img: np.ndarray, x1: int, y1: int, x2: int, y2: int, thick
             pos = e2 + gap
 
 
+def draw_dashed_line(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    thickness: int,
+    ink: Tuple[int, int, int],
+    dash_len: float = 16.0,
+    gap_len: float = 10.0,
+):
+    """Draw periodic `- - - - -` dashed subcircuit/shield enclosure line."""
+    dist = math.hypot(x2 - x1, y2 - y1)
+    if dist < 2:
+        return
+    ux, uy = (x2 - x1) / dist, (y2 - y1) / dist
+    pos = 0.0
+    while pos < dist:
+        e1 = min(dist, pos + dash_len)
+        cv2.line(
+            img,
+            (int(round(x1 + ux * pos)), int(round(y1 + uy * pos))),
+            (int(round(x1 + ux * e1)), int(round(y1 + uy * e1))),
+            ink,
+            thickness,
+            cv2.LINE_AA,
+        )
+        pos = e1 + gap_len
+
+
+def draw_dotted_line(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    radius: int,
+    ink: Tuple[int, int, int],
+    step: float = 10.0,
+):
+    """Draw periodic `· · · · ·` dotted subcircuit/shield border line."""
+    dist = math.hypot(x2 - x1, y2 - y1)
+    if dist < 2:
+        return
+    ux, uy = (x2 - x1) / dist, (y2 - y1) / dist
+    pos = 0.0
+    r = max(1, int(radius))
+    while pos <= dist:
+        px = int(round(x1 + ux * pos))
+        py = int(round(y1 + uy * pos))
+        cv2.circle(img, (px, py), r, ink, -1, cv2.LINE_AA)
+        pos += step
+
+
+def draw_enclosure_box(
+    img: np.ndarray,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    kind: str,
+    thickness: int,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+):
+    """Draw a dotted, dashed, or dash-dot enclosure rectangle (hard background clutter)."""
+    if kind == "dotted":
+        step = rng.uniform(8.0, 14.0)
+        r = max(1, min(3, thickness // 2 + 1))
+        draw_dotted_line(img, x0, y0, x1, y0, r, ink, step=step)
+        draw_dotted_line(img, x0, y1, x1, y1, r, ink, step=step)
+        draw_dotted_line(img, x0, y0, x0, y1, r, ink, step=step)
+        draw_dotted_line(img, x1, y0, x1, y1, r, ink, step=step)
+    elif kind == "dashed":
+        dl = rng.uniform(11.0, 22.0)
+        gl = rng.uniform(7.0, 14.0)
+        draw_dashed_line(img, x0, y0, x1, y0, thickness, ink, dash_len=dl, gap_len=gl)
+        draw_dashed_line(img, x0, y1, x1, y1, thickness, ink, dash_len=dl, gap_len=gl)
+        draw_dashed_line(img, x0, y0, x0, y1, thickness, ink, dash_len=dl, gap_len=gl)
+        draw_dashed_line(img, x1, y0, x1, y1, thickness, ink, dash_len=dl, gap_len=gl)
+    else:
+        draw_dashdot_line(img, x0, y0, x1, y0, thickness, ink)
+        draw_dashdot_line(img, x0, y1, x1, y1, thickness, ink)
+        draw_dashdot_line(img, x0, y0, x0, y1, thickness, ink)
+        draw_dashdot_line(img, x1, y0, x1, y1, thickness, ink)
+
+
 def draw_pcb_border_and_distractors(
     img: np.ndarray,
     wires: List[WireSeg],
@@ -1745,57 +1832,135 @@ def draw_pcb_border_and_distractors(
                 return False
         return True
 
-    # 1) Dash-dot PCB border with hollow terminal circles (Pioneer, mixed & Yamaha style)
-    if style in ("pioneer", "mixed_dense", "yamaha") and rng.random() < (0.55 if style == "yamaha" else 0.72):
-        t_border = rng.choice([3, 4])
-        # Choose 1 or 2 edges (left, right, bottom)
-        edges = rng.sample(["left", "right", "bottom"], k=rng.choice([1, 2]))
+    # 1) Dash-dot / dashed / dotted PCB border with hollow circular OR square external terminal pads + pin numbers
+    border_prob = 0.96 if style == "partial_board" else (0.55 if style == "yamaha" else 0.72)
+    if style in ("pioneer", "mixed_dense", "yamaha", "partial_board") and rng.random() < border_prob:
+        t_border = rng.choice([2, 3, 4])
+        border_kind = rng.choices(["dashdot", "dashed", "dotted"], weights=[0.45, 0.35, 0.20])[0]
+        all_edges = ["left", "right", "top", "bottom"] if style == "partial_board" else ["left", "right", "bottom"]
+        k_edges = rng.choice([2, 3]) if style == "partial_board" else rng.choice([1, 2])
+        edges = rng.sample(all_edges, k=min(len(all_edges), k_edges))
+
+        def _draw_border_seg(x1_: int, y1_: int, x2_: int, y2_: int):
+            if border_kind == "dotted":
+                draw_dotted_line(img, x1_, y1_, x2_, y2_, max(1, t_border // 2), ink, step=rng.uniform(9.0, 14.0))
+            elif border_kind == "dashed":
+                draw_dashed_line(img, x1_, y1_, x2_, y2_, t_border, ink, dash_len=rng.uniform(14.0, 24.0), gap_len=rng.uniform(8.0, 14.0))
+            else:
+                draw_dashdot_line(img, x1_, y1_, x2_, y2_, t_border, ink)
+
+        def _draw_terminal_pad(px: int, py: int, r: int, square: bool, stub_dx: int, stub_dy: int):
+            # Optional wire stub extending outward/inward to match real partial-schematic board terminals
+            if stub_dx != 0 or stub_dy != 0:
+                ex = max(0, min(W - 1, px + stub_dx))
+                ey = max(0, min(H - 1, py + stub_dy))
+                cv2.line(img, (px, py), (ex, ey), ink, max(2, t_border - 1), cv2.LINE_AA)
+            if square:
+                cv2.rectangle(img, (px - r, py - r), (px + r, py + r), (255, 255, 255), -1)
+                cv2.rectangle(img, (px - r, py - r), (px + r, py + r), ink, max(2, t_border - 1), cv2.LINE_AA)
+            else:
+                cv2.circle(img, (px, py), r, (255, 255, 255), -1, cv2.LINE_AA)
+                cv2.circle(img, (px, py), r, ink, max(2, t_border - 1), cv2.LINE_AA)
+            exclusion_discs.append((float(px), float(py), float(r + 6)))
+
+        pin_labels_pool = [
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "14", "15", "16", "17", "19",
+            "20", "21", "22", "23", "25", "26", "27", "28", "31", "34", "35", "36", "37", "38",
+            "IN", "OUT", "+B", "GND", "25 MUT", "26 MUT", "300", "75", "AL", "AR",
+        ]
+        use_square_pads = (style == "partial_board") and (rng.random() < 0.30)
+
         for edge in edges:
             if edge == "left":
-                bx = rng.randint(24, 52)
+                bx = rng.randint(28, 58)
                 if not _free(bx - 12, 20, bx + 12, H - 20, pad=0):
-                    bx = 18
-                draw_dashdot_line(img, bx, 0, bx, H, t_border, ink)
-                # Place hollow terminal rings wherever horizontal wires cross border, plus extras
-                ys_hits = [int(round(w.y1)) for w in wires if w.is_h and min(w.x1, w.x2) <= bx <= max(w.x1, w.x2)]
-                extra_ys = rng.sample(range(50, max(60, H - 50), 40), k=min(3, max(1, (H - 100) // 130)))
+                    bx = 20
+                _draw_border_seg(bx, 0, bx, H)
+                ys_hits = [int(round(w.y1)) for w in wires if w.is_h and min(w.x1, w.x2) <= bx + 45]
+                extra_ys = rng.sample(range(50, max(60, H - 50), 40), k=min(4, max(1, (H - 100) // 115)))
                 ys_all: List[int] = []
                 for ry in sorted(ys_hits + extra_ys):
-                    if all(abs(ry - y0) > 28 for y0 in ys_all):
+                    if all(abs(ry - y0) > 30 for y0 in ys_all):
                         ys_all.append(ry)
-                for ry in ys_all:
+                for ry in ys_all[:6]:
                     if not _free(bx - 14, ry - 14, bx + 14, ry + 14, pad=2):
                         continue
-                    r = rng.randint(8, 12)
-                    cv2.circle(img, (bx, ry), r, (255, 255, 255), -1, cv2.LINE_AA)
-                    cv2.circle(img, (bx, ry), r, ink, max(2, t_border - 1), cv2.LINE_AA)
-                    exclusion_discs.append((float(bx), float(ry), float(r + 6)))
-                    pnum = str(rng.choice([1, 2, 7, 9, 10, 14, 16, 21, 36, 37]))
-                    draw_text_pil_or_cv(img, pnum, bx - r - 14 if bx > 34 else bx + r + 10, ry, size=17, bold=False, ink=ink, rng=rng, center=True)
+                    r = rng.randint(7, 12)
+                    stub = rng.randint(18, 42) if style == "partial_board" else 0
+                    _draw_terminal_pad(bx, ry, r, use_square_pads, -bx if rng.random() < 0.55 else stub, 0)
+                    pnum = rng.choice(pin_labels_pool)
+                    lx = bx - r - 16 if bx > 38 else bx + r + 16
+                    draw_text_pil_or_cv(img, pnum, lx, ry - 2, size=16, bold=False, ink=ink, rng=rng, center=True)
             elif edge == "right":
-                bx = W - rng.randint(24, 52)
-                draw_dashdot_line(img, bx, 0, bx, H, t_border, ink)
-                ys = sorted(rng.sample(range(50, max(60, H - 50), 40), k=min(3, max(1, (H - 100) // 130))))
-                for ry in ys:
+                bx = W - rng.randint(28, 58)
+                _draw_border_seg(bx, 0, bx, H)
+                ys_hits = [int(round(w.y1)) for w in wires if w.is_h and max(w.x1, w.x2) >= bx - 45]
+                extra_ys = rng.sample(range(50, max(60, H - 50), 40), k=min(4, max(1, (H - 100) // 115)))
+                ys_all = []
+                for ry in sorted(ys_hits + extra_ys):
+                    if all(abs(ry - y0) > 30 for y0 in ys_all):
+                        ys_all.append(ry)
+                for ry in ys_all[:6]:
                     if not _free(bx - 14, ry - 14, bx + 14, ry + 14, pad=2):
                         continue
-                    r = rng.randint(8, 12)
-                    cv2.circle(img, (bx, ry), r, (255, 255, 255), -1, cv2.LINE_AA)
-                    cv2.circle(img, (bx, ry), r, ink, max(2, t_border - 1), cv2.LINE_AA)
-                    exclusion_discs.append((float(bx), float(ry), float(r + 6)))
-            elif edge == "bottom":
-                by = H - rng.randint(24, 38)
-                draw_dashdot_line(img, 0, by, W, by, t_border, ink)
-                xs_rings = sorted(rng.sample(range(60, max(70, W - 60), 55), k=min(4, max(1, (W - 120) // 130))))
+                    r = rng.randint(7, 12)
+                    _draw_terminal_pad(bx, ry, r, use_square_pads, (W - bx) if rng.random() < 0.55 else 0, 0)
+                    pnum = rng.choice(pin_labels_pool)
+                    lx = bx + r + 16 if bx < W - 40 else bx - r - 18
+                    draw_text_pil_or_cv(img, pnum, lx, ry - 2, size=16, bold=False, ink=ink, rng=rng, center=True)
+            elif edge == "top":
+                by = rng.randint(28, 50)
+                _draw_border_seg(0, by, W, by)
+                xs_rings = sorted(rng.sample(range(65, max(75, W - 65), 55), k=min(5, max(1, (W - 130) // 125))))
                 for rx in xs_rings:
                     if not _free(rx - 14, by - 14, rx + 14, by + 14, pad=2):
                         continue
-                    r = rng.randint(8, 12)
-                    cv2.circle(img, (rx, by), r, (255, 255, 255), -1, cv2.LINE_AA)
-                    cv2.circle(img, (rx, by), r, ink, max(2, t_border - 1), cv2.LINE_AA)
-                    exclusion_discs.append((float(rx), float(by), float(r + 6)))
-                    pnum = str(rng.choice([1, 2, 7, 9, 10, 14, 16, 22]))
-                    draw_text_pil_or_cv(img, pnum, rx + r + 11, min(H - 10, by + 12), size=16, bold=False, ink=ink, rng=rng, center=True)
+                    r = rng.randint(7, 12)
+                    _draw_terminal_pad(rx, by, r, use_square_pads, 0, -by if rng.random() < 0.55 else 0)
+                    pnum = rng.choice(pin_labels_pool)
+                    draw_text_pil_or_cv(img, pnum, rx + r + 14, max(12, by - 12), size=16, bold=False, ink=ink, rng=rng, center=True)
+            elif edge == "bottom":
+                by = H - rng.randint(26, 44)
+                _draw_border_seg(0, by, W, by)
+                xs_rings = sorted(rng.sample(range(60, max(70, W - 60), 55), k=min(5, max(1, (W - 120) // 125))))
+                for rx in xs_rings:
+                    if not _free(rx - 14, by - 14, rx + 14, by + 14, pad=2):
+                        continue
+                    r = rng.randint(7, 12)
+                    _draw_terminal_pad(rx, by, r, use_square_pads, 0, (H - by) if rng.random() < 0.55 else 0)
+                    pnum = rng.choice(pin_labels_pool)
+                    draw_text_pil_or_cv(img, pnum, rx + r + 12, min(H - 10, by + 12), size=16, bold=False, ink=ink, rng=rng, center=True)
+
+    # 1b) Internal dotted / dashed subcircuit & shield enclosure frames (hard background clutter — NEVER components/wires!)
+    encl_prob = 0.85 if style == "partial_board" else (0.45 if style in ("pioneer", "yamaha", "mixed_dense") else 0.18)
+    if rng.random() < encl_prob:
+        n_boxes = rng.randint(1, 2)
+        for _ in range(n_boxes):
+            ew = rng.randint(150, min(360, max(160, W // 2)))
+            eh = rng.randint(130, min(320, max(140, H // 2)))
+            ex0 = rng.randint(36, max(37, W - ew - 36))
+            ey0 = rng.randint(36, max(37, H - eh - 36))
+            ekind = rng.choices(["dashed", "dotted", "dashdot"], weights=[0.45, 0.35, 0.20])[0]
+            ethick = rng.choice([2, 3])
+            draw_enclosure_box(img, ex0, ey0, ex0 + ew, ey0 + eh, ekind, ethick, ink, rng)
+            if rng.random() < 0.55:
+                elbl = rng.choice(["SHIELD", "RF BLOCK", "AF MUT", "IF CAN", "TUNER 1/6", "MAIN 1/4"])
+                draw_text_pil_or_cv(img, elbl, ex0 + ew // 2, max(14, ey0 - 12), size=15, bold=True, ink=ink, rng=rng, center=True)
+
+    # 1c) Toshiba-style red boxed DC voltage callouts (`[30V]`, `[0V]`, `[-1.25V]`) as hard-negative background clutter!
+    if style in ("partial_board", "yamaha") and rng.random() < (0.75 if style == "partial_board" else 0.25):
+        red_ink = (45, 45, 220)
+        for _ in range(rng.randint(2, 5)):
+            vx = rng.randint(60, max(61, W - 60))
+            vy = rng.randint(45, max(46, H - 45))
+            if _free(vx - 30, vy - 15, vx + 30, vy + 15, pad=3):
+                vtxt = rng.choice(["30V", "29.5V", "0V", "-1.25V", "14.5V", "5.6V", "13V", "1.9V", "-30V"])
+                bw_v = max(36, len(vtxt) * 10 + 10)
+                bh_v = 22
+                cv2.rectangle(img, (vx - bw_v // 2, vy - bh_v // 2), (vx + bw_v // 2, vy + bh_v // 2), (255, 255, 255), -1)
+                cv2.rectangle(img, (vx - bw_v // 2, vy - bh_v // 2), (vx + bw_v // 2, vy + bh_v // 2), red_ink, 2, cv2.LINE_AA)
+                draw_text_pil_or_cv(img, vtxt, vx, vy, size=14, bold=True, ink=red_ink, rng=rng, center=True)
+                occupied_boxes.append((vx - bw_v // 2, vy - bh_v // 2, vx + bw_v // 2, vy + bh_v // 2))
 
     # 2) Coaxial / RCA jack circles on left edge (like tile_02, tile_09, esp_p88!)
     if rng.random() < 0.35:
@@ -1846,6 +2011,46 @@ def draw_pcb_border_and_distractors(
                     cv2.polylines(img, [pts], True, ink, 2, cv2.LINE_AA)
                     draw_text_pil_or_cv(img, flag_txt, fx - 2, fy, size=13, bold=False, ink=ink, rng=rng, center=True)
                     occupied_boxes.append((fx - fw // 2, fy - fh // 2, fx + fw // 2, fy + fh // 2))
+                    break
+
+    # 4b) Hard-negative SPST / toggle / slide switches (vertical & horizontal -> NOT ind/res/diode!)
+    if style in ("classic_gif", "pioneer", "partial_board") and rng.random() < (0.80 if style == "classic_gif" else 0.30):
+        for _ in range(rng.randint(1, 3)):
+            for _try in range(10):
+                vert = rng.random() < 0.62
+                sw_len = rng.randint(22, 44)
+                sx = rng.randint(55, max(56, W - 65))
+                sy = rng.randint(55, max(56, H - 65))
+                hw = 16 if vert else (sw_len // 2 + 12)
+                hh = (sw_len // 2 + 12) if vert else 16
+                if _free(sx - hw, sy - hh, sx + hw, sy + hh, pad=6):
+                    t_sw = rng.choice([2, 3])
+                    r_dot = rng.randint(2, 4)
+                    bg_fill = (255, 255, 255)
+                    if vert:
+                        p1, p2 = (sx, sy - sw_len // 2), (sx, sy + sw_len // 2)
+                        cv2.line(img, (sx, sy - sw_len // 2 - 10), p1, ink, t_sw, cv2.LINE_AA)
+                        cv2.line(img, p2, (sx, sy + sw_len // 2 + 10), ink, t_sw, cv2.LINE_AA)
+                        lever_dx = rng.choice([-1, 1]) * rng.randint(8, 15)
+                        cv2.line(img, p2, (sx + lever_dx, sy - sw_len // 2 + 2), ink, t_sw, cv2.LINE_AA)
+                        if rng.random() < 0.45:
+                            # Tiny contact blade / wiper tick
+                            cv2.line(img, (sx - 4, sy - sw_len // 2 + 3), (sx + 4, sy - sw_len // 2 + 3), ink, max(1, t_sw - 1), cv2.LINE_AA)
+                        lbl_x, lbl_y = sx + (20 if lever_dx < 0 else -22), sy
+                    else:
+                        p1, p2 = (sx - sw_len // 2, sy), (sx + sw_len // 2, sy)
+                        cv2.line(img, (sx - sw_len // 2 - 10, sy), p1, ink, t_sw, cv2.LINE_AA)
+                        cv2.line(img, p2, (sx + sw_len // 2 + 10, sy), ink, t_sw, cv2.LINE_AA)
+                        lever_dy = rng.choice([-1, 1]) * rng.randint(8, 15)
+                        cv2.line(img, p1, (sx + sw_len // 2 - 2, sy + lever_dy), ink, t_sw, cv2.LINE_AA)
+                        lbl_x, lbl_y = sx, sy + (18 if lever_dy < 0 else -18)
+                    for px, py in (p1, p2):
+                        cv2.circle(img, (px, py), r_dot, bg_fill, -1, cv2.LINE_AA)
+                        cv2.circle(img, (px, py), r_dot, ink, max(1, t_sw - 1), cv2.LINE_AA)
+                        exclusion_discs.append((float(px), float(py), float(r_dot + 5)))
+                    sw_lbl = rng.choice(["on/off", "S1", "SW1", "POWER", "S2", "SW"])
+                    draw_text_pil_or_cv(img, sw_lbl, lbl_x, lbl_y, size=13, bold=False, ink=ink, rng=rng, center=True)
+                    occupied_boxes.append((sx - hw, sy - hh, sx + hw, sy + hh))
                     break
 
     # 5) Hard-negative ceramic filter / crystal / block boxes (F1, F2 in tile_03: rect with internal V/slash -> NOT opamp!)
@@ -2058,6 +2263,13 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         bus_stroke = rng.choice([3, 4, 5])
         bg_val = rng.randint(248, 255)
         ink_val = rng.randint(0, 18)
+    elif archetype == "partial_board":
+        W = rng.choice([768, 832, 896, 960, 1024])
+        H = rng.choice([640, 704, 768, 832, 896])
+        base_stroke = rng.choices([2, 3], weights=[0.55, 0.45])[0]
+        bus_stroke = rng.choice([4, 5, 6])
+        bg_val = rng.randint(245, 255)
+        ink_val = rng.randint(0, 18)
     elif archetype == "pioneer":
         W = rng.choice([704, 768, 832, 896, 960])
         H = rng.choice([576, 640, 704, 768, 832, 896])
@@ -2066,10 +2278,10 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         bg_val = rng.randint(245, 255)
         ink_val = rng.randint(0, 18)
     elif archetype == "classic_gif":
-        W = rng.choice([640, 704, 768, 832])
-        H = rng.choice([480, 544, 608, 640, 704])
-        base_stroke = rng.choices([2, 3], weights=[0.78, 0.22])[0]
-        bus_stroke = rng.choice([2, 3, 4])
+        W = rng.choice([576, 640, 704, 768])
+        H = rng.choice([416, 448, 512, 576])
+        base_stroke = rng.choices([1, 2], weights=[0.45, 0.55])[0]
+        bus_stroke = rng.choice([2, 3])
         bg_val = rng.randint(250, 255)
         ink_val = rng.randint(0, 14)
     else:
@@ -2184,6 +2396,10 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
         anchor_weights = [0.08, 0.08, 0.10, 0.11, 0.11, 0.11, 0.11, 0.18, 0.08, 0.04]
         n_anchors = rng.randint(4, 5)
+    elif archetype == "partial_board":
+        anchor_pool = ["npn", "pnp", "njf", "nmos", "opamp", "ic", "transformer"]
+        anchor_weights = [0.22, 0.20, 0.10, 0.08, 0.14, 0.14, 0.12]
+        n_anchors = rng.randint(2, 4)
     elif archetype == "pioneer":
         anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer"]
         anchor_weights = [0.16, 0.14, 0.10, 0.08, 0.07, 0.07, 0.10, 0.20, 0.08]
@@ -2329,7 +2545,7 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         twopin_weights = [0.34, 0.24, 0.15, 0.09, 0.08, 0.07, 0.03]
     elif archetype == "classic_gif":
         twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
-        twopin_weights = [0.32, 0.21, 0.14, 0.09, 0.09, 0.07, 0.08]
+        twopin_weights = [0.24, 0.16, 0.10, 0.30, 0.08, 0.06, 0.06]
     else:
         twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
         twopin_weights = [0.21, 0.18, 0.14, 0.13, 0.12, 0.13, 0.09]
@@ -2347,14 +2563,18 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
         # 68% place a 2-pin component inline (never overlapping existing wires!), 32% plain wire!
         if rng.random() < 0.68:
             ctype = rng.choices(twopin_pool, weights=twopin_weights)[0]
-            if ctype == "ind" and span < 74.0:
+            min_ind_span = 52.0 if archetype == "classic_gif" else 74.0
+            if ctype == "ind" and span < min_ind_span:
                 ctype = rng.choice(["res", "cap", "polcap", "diode", "zener"])
             if ctype == "voltage" and span < 74.0:
                 ctype = rng.choice(["res", "cap", "zener"])
 
             fw, fh = (36, 20) if orient == "H" else (20, 36)
             if ctype == "ind":
-                fw, fh = (44, 24) if orient == "H" else (24, 44)
+                if archetype == "classic_gif":
+                    fw, fh = (32, 16) if orient == "H" else (16, 32)
+                else:
+                    fw, fh = (44, 24) if orient == "H" else (24, 44)
             elif ctype == "voltage":
                 fw, fh = (34, 30) if orient == "H" else (30, 34)
 
@@ -2748,8 +2968,22 @@ def apply_scan_augmentations(
             anns = shifted
             H, W = img.shape[:2]
 
-    # 5) Mild Gaussian blur / downsample-upsample / paper grain / JPEG artifacts
-    if rng.random() < 0.35:
+    # 5) Mild Gaussian blur / low-res overview downsample-upsample / paper grain / JPEG artifacts
+    lowres_overview = (
+        archetype in ("pioneer", "classic_gif", "mixed_dense")
+        and rng.random() < (0.24 if archetype == "pioneer" else 0.18)
+    )
+    if lowres_overview:
+        # Simulates upscaled low-res JPEG service manual overviews (e.g. 1024px -> 1850px)
+        ds = rng.uniform(0.48, 0.65)
+        small = cv2.resize(img, (max(64, int(round(W * ds))), max(64, int(round(H * ds)))), interpolation=cv2.INTER_AREA)
+        ok_lr, enc_lr = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), rng.randint(52, 74)])
+        if ok_lr:
+            dec_lr = cv2.imdecode(enc_lr, cv2.IMREAD_COLOR)
+            if dec_lr is not None:
+                small = dec_lr
+        img = cv2.resize(small, (W, H), interpolation=cv2.INTER_LINEAR)
+    elif rng.random() < 0.35:
         sigma = rng.uniform(0.35, 0.85)
         img = cv2.GaussianBlur(img, (3, 3), sigma)
 

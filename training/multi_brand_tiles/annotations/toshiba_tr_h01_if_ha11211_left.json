@@ -1,0 +1,153 @@
+{
+  "audit_summary": "All 16 Pass-1 component detections (3 resistors, 4 capacitors, 2 inductors, 1 transformer, 1 IC Q103/HA11211, and 5 ground combs) were verified against the clean tile. Ceramic filter Z102, red boxed voltage callouts, dashed shield lines, and the top-edge cut-off single capacitor line were properly excluded. No additions, removals, reclassifications, or coordinate adjustments were needed.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 160,
+      "ymax": 86,
+      "xmax": 196,
+      "refdes": "R106",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 45,
+      "xmin": 232,
+      "ymax": 74,
+      "xmax": 276,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 0,
+      "xmin": 697,
+      "ymax": 130,
+      "xmax": 841,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 165,
+      "xmin": 597,
+      "ymax": 216,
+      "xmax": 691,
+      "refdes": "L102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 173,
+      "xmin": 765,
+      "ymax": 215,
+      "xmax": 794,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 212,
+      "xmin": 455,
+      "ymax": 327,
+      "xmax": 494,
+      "refdes": "L103",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 283,
+      "xmin": 739,
+      "ymax": 320,
+      "xmax": 810,
+      "refdes": "R109",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 351,
+      "xmin": 405,
+      "ymax": 392,
+      "xmax": 434,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 415,
+      "xmin": 95,
+      "ymax": 446,
+      "xmax": 135,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 420,
+      "xmin": 335,
+      "ymax": 449,
+      "xmax": 377,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 471,
+      "xmin": 381,
+      "ymax": 990,
+      "xmax": 1000,
+      "refdes": "Q103",
+      "part_number": "HA11211"
+    },
+    {
+      "cls": "res",
+      "ymin": 605,
+      "xmin": 188,
+      "ymax": 696,
+      "xmax": 223,
+      "refdes": "R107",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 775,
+      "xmin": 187,
+      "ymax": 808,
+      "xmax": 222,
+      "refdes": "C104",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 839,
+      "xmin": 181,
+      "ymax": 868,
+      "xmax": 223,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 918,
+      "xmin": 272,
+      "ymax": 952,
+      "xmax": 307,
+      "refdes": "C124",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 978,
+      "xmin": 268,
+      "ymax": 1000,
+      "xmax": 309,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

@@ -147,7 +147,18 @@ def run_erc(
         if not sym:
             continue
         pmap = topo.component_pin_nets.get(comp.id, {})
-        pin_nets = [pmap.get(p.name, "") for p in sorted(sym.pins, key=lambda p: p.order)]
+        if comp.custom_pins:
+            ordered_cp = sorted(
+                comp.custom_pins,
+                key=lambda p: (int(p.get("order", 9999)), str(p.get("name", ""))),
+            )
+            pin_nets = [
+                pmap.get(str(p.get("name", "")), "")
+                for p in ordered_cp
+                if pmap.get(str(p.get("name", "")), "") not in ("", "NC")
+            ]
+        else:
+            pin_nets = [pmap.get(p.name, "") for p in sorted(sym.pins, key=lambda p: p.order)]
 
         # Value syntax checks for passive components
         if comp.type in ("res", "cap", "polcap", "ind"):
@@ -241,20 +252,26 @@ def run_erc(
                 dc_adj[pin_nets[2]].add(pin_nets[3])
                 dc_adj[pin_nets[3]].add(pin_nets[2])
             elif comp.type in ("opamp", "opamp2"):
-                # Opamp output connects to reference via internal stage
-                out_net = pmap.get("OUT")
-                if out_net:
-                    dc_adj[out_net].add("0")
-                    dc_adj["0"].add(out_net)
-                for p in ("IN+", "IN-"):
-                    n = pmap.get(p)
-                    if n:
-                        dc_adj[n].add("0")
-                        dc_adj["0"].add(n)
+                if comp.custom_pins:
+                    for n in pin_nets:
+                        if n and n != "NC":
+                            dc_adj[n].add("0")
+                            dc_adj["0"].add(n)
+                else:
+                    # Opamp output connects to reference via internal stage
+                    out_net = pmap.get("OUT")
+                    if out_net:
+                        dc_adj[out_net].add("0")
+                        dc_adj["0"].add(out_net)
+                    for p in ("IN+", "IN-"):
+                        n = pmap.get(p)
+                        if n:
+                            dc_adj[n].add("0")
+                            dc_adj["0"].add(n)
             elif comp.type in ("ic", "antenna"):
                 # ICs have internal high-Z bias paths to GND; antennas terminate via 50/300 ohm RF impedance to GND
                 for n in pin_nets:
-                    if n:
+                    if n and n != "NC":
                         dc_adj[n].add("0")
                         dc_adj["0"].add(n)
             else:
@@ -423,7 +440,7 @@ def auto_fix_schematic(schematic: SchematicModel) -> Tuple[SchematicModel, List[
         target_pt: Optional[Tuple[int, int]] = None
         for comp in fixed.components:
             if comp.type == "voltage":
-                pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+                pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
                 neg = next((p for p in pins if p["name"] == "-"), None)
                 if neg:
                     target_pt = (neg["x"], neg["y"])
@@ -431,7 +448,9 @@ def auto_fix_schematic(schematic: SchematicModel) -> Tuple[SchematicModel, List[
         if target_pt is None:
             all_pts = []
             for comp in fixed.components:
-                for p in get_world_pins(comp.type, comp.x, comp.y, comp.rotation):
+                for p in get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins):
+                    if p.get("connected") is False:
+                        continue
                     all_pts.append((p["x"], p["y"]))
             if all_pts:
                 target_pt = max(all_pts, key=lambda p: p[1])

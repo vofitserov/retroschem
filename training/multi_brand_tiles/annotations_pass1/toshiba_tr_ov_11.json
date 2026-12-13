@@ -1,0 +1,203 @@
+{
+  "summary": "FM mixer/output transistor stage inside a shielded front-end box coupled through IF transformer IFT 1 and terminating resistor R101 to 10.7 MHz ceramic filter Z101 and IF input resistors.",
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 261,
+      "xmin": 29,
+      "ymax": 444,
+      "xmax": 209,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 286,
+      "xmin": 445,
+      "ymax": 494,
+      "xmax": 565,
+      "refdes": "IFT 1",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 371,
+      "xmin": 363,
+      "ymax": 408,
+      "xmax": 410,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 376,
+      "xmin": 754,
+      "ymax": 467,
+      "xmax": 794,
+      "refdes": "R101",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 412,
+      "xmin": 0,
+      "ymax": 449,
+      "xmax": 25,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 462,
+      "xmin": 216,
+      "ymax": 553,
+      "xmax": 256,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 493,
+      "xmin": 140,
+      "ymax": 526,
+      "xmax": 180,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 498,
+      "xmin": 888,
+      "ymax": 530,
+      "xmax": 951,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 499,
+      "xmin": 0,
+      "ymax": 529,
+      "xmax": 32,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 542,
+      "xmin": 740,
+      "ymax": 574,
+      "xmax": 807,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 551,
+      "xmin": 979,
+      "ymax": 630,
+      "xmax": 1000,
+      "refdes": "R103",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 565,
+      "xmin": 408,
+      "ymax": 601,
+      "xmax": 455,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 575,
+      "xmin": 134,
+      "ymax": 602,
+      "xmax": 181,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 575,
+      "xmin": 204,
+      "ymax": 603,
+      "xmax": 266,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 614,
+      "xmin": 61,
+      "ymax": 705,
+      "xmax": 105,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 639,
+      "xmin": 0,
+      "ymax": 675,
+      "xmax": 30,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 650,
+      "xmin": 400,
+      "ymax": 680,
+      "xmax": 459,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 656,
+      "xmin": 966,
+      "ymax": 687,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 726,
+      "xmin": 0,
+      "ymax": 755,
+      "xmax": 30,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 726,
+      "xmin": 50,
+      "ymax": 755,
+      "xmax": 110,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 789,
+      "xmin": 926,
+      "ymax": 828,
+      "xmax": 1000,
+      "refdes": "R102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 948,
+      "xmin": 752,
+      "ymax": 984,
+      "xmax": 796,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "summary": "Tape REC OUT and PLAY RCA jack interface section with signal-routing and load resistors R411 through R415.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 33,
+      "xmin": 456,
+      "ymax": 117,
+      "xmax": 496,
+      "refdes": "R411",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 133,
+      "xmin": 532,
+      "ymax": 215,
+      "xmax": 571,
+      "refdes": "R412",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 247,
+      "xmin": 776,
+      "ymax": 284,
+      "xmax": 864,
+      "refdes": "R413",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 489,
+      "xmin": 773,
+      "ymax": 528,
+      "xmax": 862,
+      "refdes": "R414",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 798,
+      "xmin": 909,
+      "ymax": 881,
+      "xmax": 948,
+      "refdes": "R415",
+      "part_number": null
+    }
+  ]
+}

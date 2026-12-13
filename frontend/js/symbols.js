@@ -49,12 +49,48 @@ export function mirrorToggle(rot = "R0") {
 }
 
 export function getWorldPins(comp, symbolLib) {
+  if (Array.isArray(comp?.custom_pins) && comp.custom_pins.length > 0) {
+    return comp.custom_pins.map((p, idx) => {
+      const [tx, ty] = transformPoint(Number(p.dx) || 0, Number(p.dy) || 0, comp.rotation);
+      return {
+        name: String(p.name ?? idx + 1),
+        order: Number(p.order ?? idx + 1),
+        side: p.side || null,
+        connected: p.connected !== false,
+        x: comp.x + tx,
+        y: comp.y + ty,
+      };
+    });
+  }
   const sym = symbolLib?.[comp.type];
   if (!sym) return [];
   return sym.pins.map((p) => {
     const [tx, ty] = transformPoint(p.dx, p.dy, comp.rotation);
     return { name: p.name, order: p.order, x: comp.x + tx, y: comp.y + ty };
   });
+}
+
+function getCustomBBoxLocal(comp) {
+  if (Array.isArray(comp?.custom_bbox) && comp.custom_bbox.length === 4) {
+    return [
+      Number(comp.custom_bbox[0]),
+      Number(comp.custom_bbox[1]),
+      Number(comp.custom_bbox[2]),
+      Number(comp.custom_bbox[3]),
+    ];
+  }
+  if (Array.isArray(comp?.custom_pins) && comp.custom_pins.length > 0) {
+    const dxs = comp.custom_pins.map((p) => Number(p.dx) || 0);
+    const dys = comp.custom_pins.map((p) => Number(p.dy) || 0);
+    let x0 = Math.min(...dxs);
+    let x1 = Math.max(...dxs);
+    let y0 = Math.min(...dys);
+    let y1 = Math.max(...dys);
+    if (x1 - x0 < 32) { x0 -= 16; x1 += 16; }
+    if (y1 - y0 < 32) { y0 -= 16; y1 += 16; }
+    return [x0, y0, x1, y1];
+  }
+  return null;
 }
 
 function getDynamicIcDims(comp) {
@@ -103,6 +139,24 @@ function getDynamicIcDims(comp) {
 }
 
 export function getWorldBBox(comp, symbolLib) {
+  const customBox = getCustomBBoxLocal(comp);
+  if (customBox) {
+    const [bx0, by0, bx1, by1] = customBox;
+    const corners = [
+      transformPoint(bx0, by0, comp.rotation),
+      transformPoint(bx1, by0, comp.rotation),
+      transformPoint(bx0, by1, comp.rotation),
+      transformPoint(bx1, by1, comp.rotation),
+    ];
+    const xs = corners.map((c) => comp.x + c[0]);
+    const ys = corners.map((c) => comp.y + c[1]);
+    return {
+      x0: Math.min(...xs),
+      y0: Math.min(...ys),
+      x1: Math.max(...xs),
+      y1: Math.max(...ys),
+    };
+  }
   const sym = symbolLib?.[comp.type];
   if (!sym) return { x0: comp.x - 16, y0: comp.y - 16, x1: comp.x + 16, y1: comp.y + 16 };
   const dynIc = getDynamicIcDims(comp);
@@ -211,7 +265,124 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
   ctx.lineJoin = "round";
 
   const ct = comp.type;
-  if (ct === "res") {
+  const hasCustomIc =
+    (ct === "ic" || ct === "opamp" || ct === "opamp2") &&
+    Array.isArray(comp.custom_pins) &&
+    comp.custom_pins.length > 0;
+  let renderedCenteredIcLabel = false;
+
+  if (hasCustomIc) {
+    // First-class grid-aligned multi-pin IC / hybrid op-amp package using exact `custom_bbox` & `custom_pins`!
+    const [x0, y0, x1, y1] = getCustomBBoxLocal(comp);
+    const bodyW = Math.max(32, x1 - x0);
+    const bodyH = Math.max(32, y1 - y0);
+    const isHorizBody = bodyW >= bodyH;
+
+    ctx.fillStyle = bodyFill;
+    poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, true);
+
+    // Pin-1 semicircle notch mapped through local transformPoint so R90/R180/M0 rotate cleanly
+    const notchR = Math.max(4, Math.min(7, Math.min(bodyW, bodyH) * 0.12));
+    const notchPts = [];
+    if (isHorizBody) {
+      const cyN = (y0 + y1) / 2;
+      for (let k = 0; k <= 8; k++) {
+        const theta = -Math.PI / 2 + (Math.PI * k) / 8;
+        notchPts.push([x0 + notchR * Math.cos(theta), cyN + notchR * Math.sin(theta)]);
+      }
+    } else {
+      const cxN = (x0 + x1) / 2;
+      for (let k = 0; k <= 8; k++) {
+        const theta = (Math.PI * k) / 8;
+        notchPts.push([cxN - notchR * Math.cos(theta), y0 + notchR * Math.sin(theta)]);
+      }
+    }
+    poly(notchPts, false, false);
+
+    // Draw every numbered pin directly at its exact grid-aligned `(dx, dy)` edge coordinate
+    ctx.save();
+    ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const cp of comp.custom_pins) {
+      const dx = Number(cp.dx) || 0;
+      const dy = Number(cp.dy) || 0;
+      let side = (cp.side || "").toUpperCase();
+      if (!["T", "B", "L", "R"].includes(side)) {
+        const dT = Math.abs(dy - y0);
+        const dB = Math.abs(dy - y1);
+        const dL = Math.abs(dx - x0);
+        const dR = Math.abs(dx - x1);
+        const m = Math.min(dT, dB, dL, dR);
+        side = m === dT ? "T" : m === dB ? "B" : m === dL ? "L" : "R";
+      }
+      const inx = side === "L" ? 1 : side === "R" ? -1 : 0;
+      const iny = side === "T" ? 1 : side === "B" ? -1 : 0;
+      const isConnPin = cp.connected !== false;
+
+      if (isConnPin) {
+        // Subtle crisp inward lead tick on the package border
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.6;
+        line(dx, dy, dx + inx * 3, dy + iny * 3);
+      } else {
+        // Subtle dim '×' right on intentional NC pin coordinate
+        const [wx, wy] = p(dx, dy);
+        ctx.strokeStyle = lightMode ? "rgba(100, 116, 139, 0.72)" : "rgba(148, 163, 184, 0.65)";
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(wx - 3.5, wy - 3.5);
+        ctx.lineTo(wx + 3.5, wy + 3.5);
+        ctx.moveTo(wx + 3.5, wy - 3.5);
+        ctx.lineTo(wx - 3.5, wy + 3.5);
+        ctx.stroke();
+      }
+
+      // Pin number right inside the package edge
+      const [wtx, wty] = p(dx + inx * 11, dy + iny * 11);
+      ctx.fillStyle = isConnPin
+        ? (lightMode ? "#9a3412" : "#fde68a")
+        : (lightMode ? "#64748b" : "#94a3b8");
+      ctx.fillText(String(cp.name ?? ""), wtx, wty);
+    }
+    ctx.restore();
+
+    // Centered RefDes & Part Number inside the IC package body
+    const refStr = (comp.refdes || "").trim();
+    const pnStr = (comp.part_number || comp.model || comp.value || "IC").trim();
+    const [icx, icy] = p((x0 + x1) / 2, (y0 + y1) / 2);
+    if (bodyW >= 60 && bodyH >= 48) {
+      renderedCenteredIcLabel = true;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const maxLabelW = Math.max(36, (isHorizBody ? bodyW : bodyH) - 28);
+      const fitText = (txt, fontPx) => {
+        ctx.font = `700 ${fontPx}px "SFMono-Regular", Menlo, Consolas, monospace`;
+        let s = txt;
+        if (ctx.measureText(s).width > maxLabelW && fontPx > 8.5) {
+          ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+        }
+        if (ctx.measureText(s).width > maxLabelW) {
+          while (s.length > 3 && ctx.measureText(s + "…").width > maxLabelW) {
+            s = s.slice(0, -1);
+          }
+          s += "…";
+        }
+        return s;
+      };
+      if (refStr && pnStr && refStr.toLowerCase() !== pnStr.toLowerCase()) {
+        ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
+        ctx.fillText(fitText(refStr, 11), icx, icy - 7);
+        ctx.fillStyle = lightMode ? "#0f766e" : "#5eead4";
+        ctx.fillText(fitText(pnStr, 10.5), icx, icy + 7);
+      } else {
+        ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
+        ctx.fillText(fitText(pnStr || refStr, 11), icx, icy);
+      }
+      ctx.restore();
+    }
+  } else if (ct === "res") {
     poly([
       [16, 16], [16, 28],
       [25, 33], [7, 41], [25, 49], [7, 57], [25, 65], [7, 73], [25, 81],
@@ -553,11 +724,13 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
   ctx.restore();
 
   // Draw pins (unconnected pins show small amber/red square markers to help visual fixing!)
-  const hasDynIc = Boolean(getDynamicIcDims(comp));
+  const hasDynIc = !hasCustomIc && Boolean(getDynamicIcDims(comp));
   const wpins = hasDynIc ? [] : getWorldPins(comp, symbolLib);
   for (const pin of wpins) {
     const key = `${pin.x},${pin.y}`;
     const isConn = connectedPinSet ? connectedPinSet.has(key) : true;
+    // Intentional NC pin (`connected === false` in custom_pins) already renders a subtle dim '×'
+    if (pin.connected === false && !isConn) continue;
     ctx.save();
     if (!isConn) {
       ctx.strokeStyle = "#f87171";
@@ -570,6 +743,11 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  // Skip external side text if already cleanly rendered centered inside a custom IC body
+  if (renderedCenteredIcLabel) {
+    return;
   }
 
   // Draw readable upright RefDes, Part Number, Value & Annotation tags

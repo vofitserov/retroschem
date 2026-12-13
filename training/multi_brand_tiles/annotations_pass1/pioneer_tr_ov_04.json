@@ -1,0 +1,257 @@
+{
+  "summary": "Dual-channel stereo active low-pass filter and buffer stage built around matched PNP transistors Q7 and Q8 with symmetric RC networks and electrolytic output coupling capacitors.",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 246,
+      "ymax": 25,
+      "xmax": 279,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 776,
+      "ymax": 58,
+      "xmax": 806,
+      "refdes": "R27",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 886,
+      "ymax": 56,
+      "xmax": 916,
+      "refdes": "R28",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 42,
+      "xmin": 242,
+      "ymax": 74,
+      "xmax": 281,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 153,
+      "xmin": 412,
+      "ymax": 188,
+      "xmax": 440,
+      "refdes": "C34",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 198,
+      "xmin": 779,
+      "ymax": 257,
+      "xmax": 810,
+      "refdes": "R39",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 200,
+      "xmin": 603,
+      "ymax": 258,
+      "xmax": 633,
+      "refdes": "R37",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 227,
+      "xmin": 678,
+      "ymax": 255,
+      "xmax": 713,
+      "refdes": "C40",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 242,
+      "xmin": 479,
+      "ymax": 270,
+      "xmax": 514,
+      "refdes": "C36",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 279,
+      "xmin": 729,
+      "ymax": 314,
+      "xmax": 761,
+      "refdes": "C42",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 314,
+      "xmin": 534,
+      "ymax": 398,
+      "xmax": 620,
+      "refdes": "Q7",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 342,
+      "xmin": 355,
+      "ymax": 372,
+      "xmax": 401,
+      "refdes": "R33",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 343,
+      "xmin": 442,
+      "ymax": 373,
+      "xmax": 488,
+      "refdes": "R35",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 408,
+      "xmin": 466,
+      "ymax": 444,
+      "xmax": 494,
+      "refdes": "C38",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 412,
+      "xmin": 718,
+      "ymax": 442,
+      "xmax": 783,
+      "refdes": "R41",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 442,
+      "xmin": 603,
+      "ymax": 487,
+      "xmax": 634,
+      "refdes": "R43",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 487,
+      "xmin": 467,
+      "ymax": 523,
+      "xmax": 495,
+      "refdes": "C39",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 491,
+      "xmin": 720,
+      "ymax": 520,
+      "xmax": 785,
+      "refdes": "R42",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 542,
+      "xmin": 537,
+      "ymax": 626,
+      "xmax": 622,
+      "refdes": "Q8",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 567,
+      "xmin": 332,
+      "ymax": 598,
+      "xmax": 394,
+      "refdes": "R34",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 569,
+      "xmin": 441,
+      "ymax": 599,
+      "xmax": 479,
+      "refdes": "R36",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 617,
+      "xmin": 730,
+      "ymax": 651,
+      "xmax": 759,
+      "refdes": "C43",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 645,
+      "xmin": 485,
+      "ymax": 673,
+      "xmax": 520,
+      "refdes": "C37",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 654,
+      "xmin": 779,
+      "ymax": 710,
+      "xmax": 809,
+      "refdes": "R40",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 661,
+      "xmin": 603,
+      "ymax": 718,
+      "xmax": 634,
+      "refdes": "R38",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 674,
+      "xmin": 667,
+      "ymax": 701,
+      "xmax": 703,
+      "refdes": "C41",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 719,
+      "xmin": 405,
+      "ymax": 754,
+      "xmax": 435,
+      "refdes": "C35",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 900,
+      "xmin": 10,
+      "ymax": 930,
+      "xmax": 49,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

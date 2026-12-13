@@ -245,7 +245,7 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
     pins_y: Set[Tuple[int, int]] = {
         (int(wp["x"]), int(wp["y"]))
         for c in comps
-        for wp in get_world_pins(c.type, c.x, c.y, c.rotation)
+        for wp in get_world_pins(c.type, c.x, c.y, c.rotation, custom_pins=c.custom_pins)
     }
     protected_y: Set[Tuple[int, int]] = pins_y | {(int(l.x), int(l.y)) for l in sch.labels}
     juncs_y: Set[Tuple[int, int]] = {(int(j.x), int(j.y)) for j in sch.junctions}

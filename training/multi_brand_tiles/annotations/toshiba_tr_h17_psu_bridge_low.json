@@ -1,0 +1,135 @@
+{
+  "audit_summary": "All 14 Pass-1 detections (4 diodes, 2 zener diodes, 4 resistors, and 4 polarized capacitors) are verified accurate in class, tight bounding box coordinates, reference designators, and part numbers. No missed components or false positives found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "diode",
+      "ymin": 0,
+      "xmin": 379,
+      "ymax": 56,
+      "xmax": 431,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 0,
+      "xmin": 502,
+      "ymax": 54,
+      "xmax": 554,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 287,
+      "xmin": 389,
+      "ymax": 327,
+      "xmax": 419,
+      "refdes": "C909",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 285,
+      "xmin": 507,
+      "ymax": 326,
+      "xmax": 536,
+      "refdes": "C910",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 411,
+      "xmin": 370,
+      "ymax": 442,
+      "xmax": 439,
+      "refdes": "R905",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 411,
+      "xmin": 490,
+      "ymax": 442,
+      "xmax": 559,
+      "refdes": "R906",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 466,
+      "xmin": 326,
+      "ymax": 550,
+      "xmax": 359,
+      "refdes": "R907",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 461,
+      "xmin": 571,
+      "ymax": 546,
+      "xmax": 604,
+      "refdes": "R908",
+      "part_number": null
+    },
+    {
+      "cls": "zener",
+      "ymin": 574,
+      "xmin": 373,
+      "ymax": 626,
+      "xmax": 420,
+      "refdes": "D903",
+      "part_number": "RD22F"
+    },
+    {
+      "cls": "zener",
+      "ymin": 570,
+      "xmin": 499,
+      "ymax": 625,
+      "xmax": 547,
+      "refdes": "D904",
+      "part_number": "RD22F"
+    },
+    {
+      "cls": "diode",
+      "ymin": 662,
+      "xmin": 320,
+      "ymax": 710,
+      "xmax": 362,
+      "refdes": "D905",
+      "part_number": "1S1555"
+    },
+    {
+      "cls": "diode",
+      "ymin": 674,
+      "xmin": 566,
+      "ymax": 723,
+      "xmax": 608,
+      "refdes": "D906",
+      "part_number": "1S1555"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 761,
+      "xmin": 386,
+      "ymax": 804,
+      "xmax": 418,
+      "refdes": "C911",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 758,
+      "xmin": 505,
+      "ymax": 802,
+      "xmax": 536,
+      "refdes": "C912",
+      "part_number": null
+    }
+  ]
+}

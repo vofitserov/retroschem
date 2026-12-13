@@ -1,0 +1,36 @@
+{
+  "audit_summary": "Audited all four quadrants; all 3 Pass-1 detections (#0 gnd, #1 res R242, #2 gnd) are accurate, properly classified, and tightly bounded. No missed components or false positives found (switches SW101-1/2/3 and block borders are correctly excluded).",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 232,
+      "xmin": 70,
+      "ymax": 256,
+      "xmax": 108,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 174,
+      "xmin": 590,
+      "ymax": 226,
+      "xmax": 613,
+      "refdes": "R242",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 239,
+      "xmin": 581,
+      "ymax": 263,
+      "xmax": 619,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

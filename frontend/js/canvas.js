@@ -81,6 +81,7 @@ export class SchematicEditor {
 
     this.selected = null; // { kind: "comp"|"wire"|"label", id }
     this.hoveredCompId = null;
+    this.hoveredPin = null; // { comp, pin }
     this.mouseWorld = { x: 0, y: 0 };
     this.mouseGrid = { x: 0, y: 0 };
     this.dragging = null;
@@ -378,7 +379,29 @@ export class SchematicEditor {
     return null;
   }
 
+  _findPinAt(wx, wy, maxDist = 11) {
+    let best = null;
+    let bestD = maxDist;
+    for (const c of this.schematic.components) {
+      const pins = getWorldPins(c, this.symbolLib);
+      for (const pin of pins) {
+        const d = Math.hypot(wx - pin.x, wy - pin.y);
+        if (d < bestD) {
+          bestD = d;
+          best = { comp: c, pin, dist: d };
+        }
+      }
+    }
+    return best;
+  }
+
   _findNetAt(wx, wy) {
+    // Check exact component pins first (including every custom IC pin!)
+    const pinHit = this._findPinAt(wx, wy, 14);
+    if (pinHit) {
+      const pNet = this.pointToNet.get(`${pinHit.pin.x},${pinHit.pin.y}`);
+      if (pNet) return pNet;
+    }
     // Check nearest mapped net point within 18 units or wire belonging to a net
     let bestNet = null;
     let bestD = 20;
@@ -480,21 +503,24 @@ export class SchematicEditor {
       }
 
       if (this.tool === "wire") {
+        const snapPin = this._findPinAt(wpt.x, wpt.y, 11);
+        const wx = snapPin ? snapPin.pin.x : gx;
+        const wy = snapPin ? snapPin.pin.y : gy;
         if (!this.wireStart) {
-          this.wireStart = { x: gx, y: gy };
+          this.wireStart = { x: wx, y: wy };
         } else {
           const sx0 = this.wireStart.x;
           const sy0 = this.wireStart.y;
-          if (sx0 !== gx || sy0 !== gy) {
+          if (sx0 !== wx || sy0 !== wy) {
             this.pushUndo();
-            if (sx0 === gx || sy0 === gy) {
-              this.schematic.wires.push({ id: this.nextId("w"), x1: sx0, y1: sy0, x2: gx, y2: gy });
+            if (sx0 === wx || sy0 === wy) {
+              this.schematic.wires.push({ id: this.nextId("w"), x1: sx0, y1: sy0, x2: wx, y2: wy });
             } else {
               // Orthogonal L-bend routing
-              const mx = this.wireFlipBend ? sx0 : gx;
-              const my = this.wireFlipBend ? gy : sy0;
+              const mx = this.wireFlipBend ? sx0 : wx;
+              const my = this.wireFlipBend ? wy : sy0;
               this.schematic.wires.push({ id: this.nextId("w"), x1: sx0, y1: sy0, x2: mx, y2: my });
-              this.schematic.wires.push({ id: this.nextId("w"), x1: mx, y1: my, x2: gx, y2: gy });
+              this.schematic.wires.push({ id: this.nextId("w"), x1: mx, y1: my, x2: wx, y2: wy });
             }
             this.cb.onChange?.(this.schematic);
           }
@@ -630,6 +656,10 @@ export class SchematicEditor {
 
       const hit = this._hitTest(wpt.x, wpt.y);
       this.hoveredCompId = hit?.kind === "comp" ? hit.id : null;
+      this.hoveredPin = this._findPinAt(wpt.x, wpt.y, 11);
+      if (this.tool === "wire" && this.hoveredPin) {
+        this.mouseGrid = { x: this.hoveredPin.pin.x, y: this.hoveredPin.pin.y };
+      }
       const hoverNet = this._findNetAt(wpt.x, wpt.y);
       this.cb.onHover?.(this.mouseGrid.x, this.mouseGrid.y, hoverNet);
       this.render();
@@ -937,6 +967,43 @@ export class SchematicEditor {
       ctx.beginPath();
       ctx.arc(this.highlightPoint.x, this.highlightPoint.y, 24, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // 8b. Hovered Pin Snap Ring & Tooltip (works natively on all custom IC pins!)
+    if (this.hoveredPin && !this.dragging && !this.panning) {
+      const { comp, pin } = this.hoveredPin;
+      const pinNet = this.pointToNet.get(`${pin.x},${pin.y}`);
+      const isNc = pin.connected === false && !pinNet;
+      const tag = pinNet
+        ? `${comp.refdes}.${pin.name} (${pinNet})`
+        : isNc
+        ? `${comp.refdes}.${pin.name} (NC)`
+        : `${comp.refdes}.${pin.name}`;
+      ctx.save();
+      ctx.strokeStyle = this.lightMode ? "#0284c7" : "#38bdf8";
+      ctx.fillStyle = this.lightMode ? "rgba(2, 132, 199, 0.16)" : "rgba(56, 189, 248, 0.20)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(pin.x, pin.y, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 9.5px "SFMono-Regular", Menlo, Consolas, monospace';
+      const tw = ctx.measureText(tag).width;
+      const bx = pin.x - tw / 2 - 5;
+      const by = pin.y - 24;
+      ctx.fillStyle = this.lightMode ? "rgba(255, 255, 255, 0.94)" : "rgba(11, 18, 28, 0.92)";
+      ctx.strokeStyle = this.lightMode ? "#0284c7" : "#38bdf8";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw + 10, 15, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = this.lightMode ? "#0369a1" : "#7dd3fc";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, pin.x, by + 7.5);
       ctx.restore();
     }
 

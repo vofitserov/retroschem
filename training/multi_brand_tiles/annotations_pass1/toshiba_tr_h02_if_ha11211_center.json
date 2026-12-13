@@ -1,0 +1,158 @@
+{
+  "summary": "AM/FM IF detector and amplifier stage centered around the 18-pin HA11211 integrated circuit (Q103) with surrounding RF choke coils, IF transformer tank circuit, decoupling capacitors, and chassis grounds.",
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 0,
+      "xmin": 415,
+      "ymax": 122,
+      "xmax": 555,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 38,
+      "xmin": 938,
+      "ymax": 76,
+      "xmax": 974,
+      "refdes": "C110",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 159,
+      "xmin": 314,
+      "ymax": 208,
+      "xmax": 412,
+      "refdes": "L102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 165,
+      "xmin": 480,
+      "ymax": 210,
+      "xmax": 509,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 205,
+      "xmin": 181,
+      "ymax": 323,
+      "xmax": 219,
+      "refdes": "L103",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 269,
+      "xmin": 872,
+      "ymax": 316,
+      "xmax": 902,
+      "refdes": "C111",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 277,
+      "xmin": 454,
+      "ymax": 316,
+      "xmax": 524,
+      "refdes": "R109",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 345,
+      "xmin": 130,
+      "ymax": 390,
+      "xmax": 162,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 414,
+      "xmin": 66,
+      "ymax": 446,
+      "xmax": 107,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 468,
+      "xmin": 109,
+      "ymax": 990,
+      "xmax": 866,
+      "refdes": "Q103",
+      "part_number": "HA11211"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 470,
+      "xmin": 939,
+      "ymax": 500,
+      "xmax": 978,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 491,
+      "xmin": 878,
+      "ymax": 529,
+      "xmax": 913,
+      "refdes": "C112",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 791,
+      "xmin": 933,
+      "ymax": 827,
+      "xmax": 968,
+      "refdes": "C113",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 881,
+      "xmin": 931,
+      "ymax": 909,
+      "xmax": 971,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 917,
+      "xmin": 3,
+      "ymax": 952,
+      "xmax": 39,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 923,
+      "xmin": 872,
+      "ymax": 952,
+      "xmax": 913,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 975,
+      "xmin": 0,
+      "ymax": 1000,
+      "xmax": 41,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "audit_summary": "Verified all 8 Pass-1 detections (C603, R605, R609, 20KB potentiometer, C607, R607, R601, R705) with no false positives or misclassifications. Added 1 missed partially truncated capacitor at the right border next to C607, and slightly tightened the vertical bounds on R605 and R705.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 2,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 482,
+      "xmin": 588,
+      "ymax": 517,
+      "xmax": 630,
+      "refdes": "C603",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 555,
+      "xmin": 599,
+      "ymax": 604,
+      "xmax": 624,
+      "refdes": "R605",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 583,
+      "xmin": 939,
+      "ymax": 609,
+      "xmax": 985,
+      "refdes": "R609",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 617,
+      "xmin": 525,
+      "ymax": 668,
+      "xmax": 553,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 668,
+      "xmin": 921,
+      "ymax": 708,
+      "xmax": 955,
+      "refdes": "C607",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 669,
+      "xmin": 978,
+      "ymax": 707,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 722,
+      "xmin": 743,
+      "ymax": 748,
+      "xmax": 789,
+      "refdes": "R607",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 748,
+      "xmin": 525,
+      "ymax": 800,
+      "xmax": 551,
+      "refdes": "R601",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 851,
+      "xmin": 957,
+      "ymax": 897,
+      "xmax": 981,
+      "refdes": "R705",
+      "part_number": null
+    }
+  ]
+}

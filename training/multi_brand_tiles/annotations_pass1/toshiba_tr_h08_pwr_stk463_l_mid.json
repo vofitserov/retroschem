@@ -1,0 +1,149 @@
+{
+  "summary": "Power amplifier stage featuring one channel of the STK-463 hybrid power IC with input coupling, negative feedback network, bias resistors, and output ground connections.",
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 60,
+      "xmin": 411,
+      "ymax": 98,
+      "xmax": 446,
+      "refdes": "C501",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 224,
+      "xmin": 333,
+      "ymax": 262,
+      "xmax": 369,
+      "refdes": "C502",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 156,
+      "xmin": 463,
+      "ymax": 454,
+      "xmax": 968,
+      "refdes": null,
+      "part_number": "STK-463"
+    },
+    {
+      "cls": "res",
+      "ymin": 288,
+      "xmin": 406,
+      "ymax": 359,
+      "xmax": 440,
+      "refdes": "R502",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 423,
+      "xmin": 400,
+      "ymax": 450,
+      "xmax": 454,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 441,
+      "xmin": 844,
+      "ymax": 514,
+      "xmax": 879,
+      "refdes": "R508",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 532,
+      "xmin": 622,
+      "ymax": 569,
+      "xmax": 655,
+      "refdes": "C504",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 534,
+      "xmin": 742,
+      "ymax": 566,
+      "xmax": 824,
+      "refdes": "R506",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 529,
+      "xmin": 958,
+      "ymax": 568,
+      "xmax": 994,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 640,
+      "xmin": 766,
+      "ymax": 671,
+      "xmax": 848,
+      "refdes": "R510",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 728,
+      "xmin": 551,
+      "ymax": 760,
+      "xmax": 594,
+      "refdes": "C508",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 817,
+      "xmin": 555,
+      "ymax": 891,
+      "xmax": 591,
+      "refdes": "R504",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 873,
+      "xmin": 789,
+      "ymax": 905,
+      "xmax": 873,
+      "refdes": "R514",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 935,
+      "xmin": 405,
+      "ymax": 966,
+      "xmax": 461,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 935,
+      "xmin": 545,
+      "ymax": 962,
+      "xmax": 599,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 935,
+      "xmin": 689,
+      "ymax": 962,
+      "xmax": 744,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

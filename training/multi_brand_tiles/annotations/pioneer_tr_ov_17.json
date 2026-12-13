@@ -1,0 +1,63 @@
+{
+  "audit_summary": "Verified all 6 Pass-1 detections (R32 resistor, C2 and C1 capacitors, and 3 chassis ground symbols). All bounding boxes are tight and correctly classified; no missed components or false positives found (S3 at bottom-right is a switch and properly excluded).",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 74,
+      "xmin": 106,
+      "ymax": 106,
+      "xmax": 171,
+      "refdes": "R32",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 353,
+      "xmin": 459,
+      "ymax": 378,
+      "xmax": 492,
+      "refdes": "C2",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 397,
+      "xmin": 457,
+      "ymax": 423,
+      "xmax": 496,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 462,
+      "xmin": 458,
+      "ymax": 487,
+      "xmax": 491,
+      "refdes": "C1",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 504,
+      "xmin": 457,
+      "ymax": 533,
+      "xmax": 496,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 737,
+      "xmin": 460,
+      "ymax": 767,
+      "xmax": 506,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

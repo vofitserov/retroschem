@@ -1,0 +1,45 @@
+{
+  "audit_summary": "Verified all four resistors (R729, R730, R731, R732) have accurate classes, refdes, and tight bounding boxes. Confirmed headphone jacks (JK701, JK702), safety triangle icons, and PCB wire terminals (+B1, +B2, -B1, 4) are properly excluded. No additions, removals, reclassifications, or adjustments needed.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 201,
+      "xmin": 374,
+      "ymax": 225,
+      "xmax": 416,
+      "refdes": "R729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 265,
+      "xmin": 374,
+      "ymax": 289,
+      "xmax": 416,
+      "refdes": "R730",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 428,
+      "xmin": 374,
+      "ymax": 452,
+      "xmax": 416,
+      "refdes": "R731",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 491,
+      "xmin": 374,
+      "ymax": 516,
+      "xmax": 416,
+      "refdes": "R732",
+      "part_number": null
+    }
+  ]
+}

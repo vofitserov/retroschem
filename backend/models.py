@@ -18,6 +18,8 @@ class ComponentModel(BaseModel):
     rotation: str = "R0"  # R0, R90, R180, R270, M0, M90, M180, M270
     confidence: float = 1.0
     source_bbox: Optional[List[int]] = None  # [x, y, w, h] in original GIF image coords
+    custom_pins: Optional[List[Dict[str, Any]]] = None  # [{name, dx, dy, order, side, connected}] on 16-unit grid relative to (x, y)
+    custom_bbox: Optional[List[int]] = None  # [bx0, by0, bx1, by1] local 16-unit-grid body box relative to (x, y)
     params: Dict[str, Any] = Field(default_factory=dict)
     annotations: Dict[str, Any] = Field(default_factory=dict)
 

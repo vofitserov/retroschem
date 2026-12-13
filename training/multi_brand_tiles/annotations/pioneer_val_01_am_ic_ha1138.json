@@ -1,0 +1,333 @@
+{
+  "audit_summary": "Added 1 missed partially-clipped horizontal resistor at the top edge [0, 376, 13, 423]. Tightened 1 bounding box (#27 transformer T6) vertically to frame the windings closely without excess lead wire. Verified all 35 Pass-1 detections: all classes (including 6 polarized electrolytic capacitors, 2 variable capacitors, 2 diodes, 2 transformers, 1 DIP IC, resistors, and plain capacitors) and coordinates are accurate with 0 false positives and 0 misclassifications.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 1,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 376,
+      "ymax": 13,
+      "xmax": 423,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 22,
+      "xmin": 303,
+      "ymax": 52,
+      "xmax": 330,
+      "refdes": "C44",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 29,
+      "xmin": 632,
+      "ymax": 54,
+      "xmax": 680,
+      "refdes": "R49",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 105,
+      "xmin": 665,
+      "ymax": 128,
+      "xmax": 690,
+      "refdes": "C59",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 106,
+      "xmin": 711,
+      "ymax": 132,
+      "xmax": 736,
+      "refdes": "C60",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 117,
+      "xmin": 405,
+      "ymax": 144,
+      "xmax": 431,
+      "refdes": "C55",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 117,
+      "xmin": 495,
+      "ymax": 144,
+      "xmax": 521,
+      "refdes": "C56",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 118,
+      "xmin": 597,
+      "ymax": 144,
+      "xmax": 622,
+      "refdes": "C57",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 132,
+      "xmin": 791,
+      "ymax": 184,
+      "xmax": 811,
+      "refdes": "R52",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 148,
+      "xmin": 524,
+      "ymax": 203,
+      "xmax": 544,
+      "refdes": "R48",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 164,
+      "xmin": 715,
+      "ymax": 217,
+      "xmax": 734,
+      "refdes": "R51",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 171,
+      "xmin": 353,
+      "ymax": 196,
+      "xmax": 401,
+      "refdes": "R45",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 173,
+      "xmin": 432,
+      "ymax": 198,
+      "xmax": 478,
+      "refdes": "R46",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 222,
+      "xmin": 626,
+      "ymax": 244,
+      "xmax": 673,
+      "refdes": "R50",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 250,
+      "xmin": 744,
+      "ymax": 273,
+      "xmax": 769,
+      "refdes": "C61",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 253,
+      "xmin": 140,
+      "ymax": 281,
+      "xmax": 163,
+      "refdes": "C106",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 258,
+      "xmin": 593,
+      "ymax": 285,
+      "xmax": 615,
+      "refdes": "C58",
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 331,
+      "xmin": 228,
+      "ymax": 457,
+      "xmax": 842,
+      "refdes": "Q9",
+      "part_number": "HA1138"
+    },
+    {
+      "cls": "cap",
+      "ymin": 362,
+      "xmin": 35,
+      "ymax": 390,
+      "xmax": 57,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 396,
+      "xmin": 4,
+      "ymax": 548,
+      "xmax": 114,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 550,
+      "xmin": 319,
+      "ymax": 574,
+      "xmax": 345,
+      "refdes": "C49",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 552,
+      "xmin": 34,
+      "ymax": 580,
+      "xmax": 56,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 552,
+      "xmin": 595,
+      "ymax": 580,
+      "xmax": 616,
+      "refdes": "C51",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 579,
+      "xmin": 711,
+      "ymax": 603,
+      "xmax": 737,
+      "refdes": "C53",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 579,
+      "xmin": 789,
+      "ymax": 603,
+      "xmax": 815,
+      "refdes": "C54",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 624,
+      "xmin": 641,
+      "ymax": 648,
+      "xmax": 667,
+      "refdes": "C52",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 686,
+      "xmin": 833,
+      "ymax": 709,
+      "xmax": 879,
+      "refdes": "R44",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 751,
+      "xmin": 223,
+      "ymax": 779,
+      "xmax": 244,
+      "refdes": "C48",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 774,
+      "xmin": 295,
+      "ymax": 856,
+      "xmax": 356,
+      "refdes": "T6",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 787,
+      "xmin": 158,
+      "ymax": 842,
+      "xmax": 187,
+      "refdes": "TC4",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 787,
+      "xmin": 192,
+      "ymax": 842,
+      "xmax": 222,
+      "refdes": "VC4",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 788,
+      "xmin": 640,
+      "ymax": 817,
+      "xmax": 668,
+      "refdes": "D3",
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "diode",
+      "ymin": 788,
+      "xmin": 680,
+      "ymax": 817,
+      "xmax": 708,
+      "refdes": "D4",
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "cap",
+      "ymin": 793,
+      "xmin": 54,
+      "ymax": 816,
+      "xmax": 81,
+      "refdes": "C46",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 804,
+      "xmin": 121,
+      "ymax": 828,
+      "xmax": 147,
+      "refdes": "C47",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 869,
+      "xmin": 425,
+      "ymax": 893,
+      "xmax": 452,
+      "refdes": "C50",
+      "part_number": null
+    }
+  ]
+}

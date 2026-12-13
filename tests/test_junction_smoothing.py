@@ -47,7 +47,7 @@ def _analyze_wire_graph(sch: SchematicModel) -> Dict[str, object]:
     pins: Set[Tuple[int, int]] = set()
     body_intrusions_by_pin: Dict[Tuple[int, int], List[Tuple[str, int, int]]] = defaultdict(list)
     for comp in sch.components:
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
         for wp in wpins:
             pins.add((int(wp["x"]), int(wp["y"])))
         if len(wpins) == 2:

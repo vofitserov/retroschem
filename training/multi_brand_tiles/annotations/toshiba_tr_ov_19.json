@@ -1,0 +1,27 @@
+{
+  "audit_summary": "Verified all Pass-1 detections against the schematic tile. Both resistors (R401 and R445) are correctly classified with tight bounding boxes. Remaining elements are switches (S401-1, S401-2, S402-1, S403), signal-path shading/arrow, wires, and off-tile labels; no components were missed and no changes were needed.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 608,
+      "xmin": 862,
+      "ymax": 645,
+      "xmax": 955,
+      "refdes": "R401",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 919,
+      "xmin": 693,
+      "ymax": 1000,
+      "xmax": 731,
+      "refdes": "R445",
+      "part_number": null
+    }
+  ]
+}

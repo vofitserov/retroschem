@@ -1,0 +1,167 @@
+{
+  "summary": "Balance control (VR2), volume control (VR3), loudness network (S6b, R98-R101, C89, C90, C92), and tape/selector switch routing (S4, S5) with pull-down/isolation resistors.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 601,
+      "ymax": 64,
+      "xmax": 659,
+      "refdes": "VR2a",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 35,
+      "xmin": 748,
+      "ymax": 63,
+      "xmax": 783,
+      "refdes": "C89",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 891,
+      "ymax": 67,
+      "xmax": 948,
+      "refdes": "VR3a",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 6,
+      "xmin": 958,
+      "ymax": 34,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 111,
+      "xmin": 751,
+      "ymax": 175,
+      "xmax": 780,
+      "refdes": "R98",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 225,
+      "xmin": 750,
+      "ymax": 289,
+      "xmax": 780,
+      "refdes": "R99",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 296,
+      "xmin": 600,
+      "ymax": 390,
+      "xmax": 649,
+      "refdes": "VR2b",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 349,
+      "xmin": 749,
+      "ymax": 374,
+      "xmax": 782,
+      "refdes": "C90",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 356,
+      "xmin": 891,
+      "ymax": 444,
+      "xmax": 947,
+      "refdes": "VR3b",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 382,
+      "xmin": 957,
+      "ymax": 410,
+      "xmax": 1000,
+      "refdes": "R103",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 455,
+      "xmin": 819,
+      "ymax": 481,
+      "xmax": 853,
+      "refdes": "C92",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 509,
+      "xmin": 820,
+      "ymax": 571,
+      "xmax": 850,
+      "refdes": "R101",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 566,
+      "xmin": 970,
+      "ymax": 596,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 805,
+      "xmin": 602,
+      "ymax": 832,
+      "xmax": 665,
+      "refdes": "R96",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 854,
+      "xmin": 191,
+      "ymax": 920,
+      "xmax": 222,
+      "refdes": "R91",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 890,
+      "xmin": 0,
+      "ymax": 918,
+      "xmax": 46,
+      "refdes": "R89",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 893,
+      "xmin": 344,
+      "ymax": 960,
+      "xmax": 374,
+      "refdes": "R88",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 893,
+      "xmin": 471,
+      "ymax": 960,
+      "xmax": 501,
+      "refdes": "R90",
+      "part_number": null
+    }
+  ]
+}

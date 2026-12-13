@@ -1,0 +1,131 @@
+{
+  "summary": "FM Front End RF amplifier stage featuring a 3SK45 MOSFET, coupled RF input and interstage transformers, variable tuning capacitors C002, TC01, and C003, bypass capacitor, resistor, and chassis grounds.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 126,
+      "xmin": 684,
+      "ymax": 166,
+      "xmax": 763,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "nmos",
+      "ymin": 128,
+      "xmin": 533,
+      "ymax": 304,
+      "xmax": 696,
+      "refdes": null,
+      "part_number": "3SK45"
+    },
+    {
+      "cls": "transformer",
+      "ymin": 217,
+      "xmin": 155,
+      "ymax": 444,
+      "xmax": 260,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 218,
+      "xmin": 769,
+      "ymax": 453,
+      "xmax": 874,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 270,
+      "xmin": 344,
+      "ymax": 376,
+      "xmax": 407,
+      "refdes": "C002",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 273,
+      "xmin": 418,
+      "ymax": 370,
+      "xmax": 485,
+      "refdes": "TC01",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 309,
+      "xmin": 963,
+      "ymax": 380,
+      "xmax": 1000,
+      "refdes": "C003",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 312,
+      "xmin": 494,
+      "ymax": 345,
+      "xmax": 531,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 439,
+      "xmin": 617,
+      "ymax": 471,
+      "xmax": 670,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 485,
+      "xmin": 960,
+      "ymax": 516,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 486,
+      "xmin": 346,
+      "ymax": 518,
+      "xmax": 401,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 708,
+      "xmin": 137,
+      "ymax": 742,
+      "xmax": 192,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 794,
+      "xmin": 765,
+      "ymax": 823,
+      "xmax": 804,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 859,
+      "xmin": 758,
+      "ymax": 891,
+      "xmax": 811,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

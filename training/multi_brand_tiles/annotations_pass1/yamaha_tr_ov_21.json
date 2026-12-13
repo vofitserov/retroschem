@@ -1,0 +1,140 @@
+{
+  "summary": "Input amplifier stage of the Tone Control section featuring three 2SC1815 NPN transistors (TR501, TR503, TR505) with associated biasing resistors, coupling capacitors, and a partial volume/tone potentiometer on the left.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 844,
+      "xmin": 85,
+      "ymax": 888,
+      "xmax": 112,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 843,
+      "xmin": 285,
+      "ymax": 869,
+      "xmax": 327,
+      "refdes": "R501",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 837,
+      "xmin": 348,
+      "ymax": 877,
+      "xmax": 383,
+      "refdes": "C501",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 895,
+      "xmin": 475,
+      "ymax": 934,
+      "xmax": 509,
+      "refdes": "C505",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 697,
+      "xmin": 580,
+      "ymax": 740,
+      "xmax": 606,
+      "refdes": "R503",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 814,
+      "xmin": 523,
+      "ymax": 904,
+      "xmax": 611,
+      "refdes": "TR501",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "cap",
+      "ymin": 705,
+      "xmin": 642,
+      "ymax": 744,
+      "xmax": 675,
+      "refdes": "C507",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 748,
+      "xmin": 661,
+      "ymax": 838,
+      "xmax": 750,
+      "refdes": "TR503",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "res",
+      "ymin": 902,
+      "xmin": 670,
+      "ymax": 927,
+      "xmax": 716,
+      "refdes": "R515",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 976,
+      "xmin": 670,
+      "ymax": 1000,
+      "xmax": 716,
+      "refdes": "R511",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 627,
+      "xmin": 827,
+      "ymax": 673,
+      "xmax": 853,
+      "refdes": "R507",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 814,
+      "xmin": 770,
+      "ymax": 904,
+      "xmax": 858,
+      "refdes": "TR505",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 702,
+      "xmin": 907,
+      "ymax": 743,
+      "xmax": 941,
+      "refdes": "C511",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 800,
+      "xmin": 882,
+      "ymax": 845,
+      "xmax": 907,
+      "refdes": "R513",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 891,
+      "xmin": 907,
+      "ymax": 932,
+      "xmax": 941,
+      "refdes": "C513",
+      "part_number": null
+    }
+  ]
+}

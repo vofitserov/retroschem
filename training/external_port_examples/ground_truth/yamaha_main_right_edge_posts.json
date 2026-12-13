@@ -1,0 +1,53 @@
+{
+  "id": "yamaha_main_right_edge_posts",
+  "brand": "yamaha",
+  "image": "images/yamaha_main_right_edge_posts.png",
+  "source_schematic": "tests/real_circuits/yamaha_schematic_2a6e70.jpg",
+  "source_crop_xywh": [
+    9400,
+    4680,
+    950,
+    1220
+  ],
+  "width": 950,
+  "height": 1220,
+  "notes": "Yamaha CR-620 MAIN board right edge terminal posts AL, AR, E, E + dashed SW701 gang line",
+  "ports": [
+    {
+      "x": 555.3,
+      "y": 606.0,
+      "radius": 12.0,
+      "pin_number": null,
+      "label": "AL",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 551.6,
+      "y": 1023.7,
+      "radius": 11.7,
+      "pin_number": null,
+      "label": "AR",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 552.3,
+      "y": 1080.7,
+      "radius": 12.1,
+      "pin_number": null,
+      "label": "E",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 553.1,
+      "y": 1133.8,
+      "radius": 12.3,
+      "pin_number": null,
+      "label": "E",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    }
+  ]
+}

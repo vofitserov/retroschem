@@ -1,0 +1,230 @@
+{
+  "summary": "FM stereo multiplex decoder stage built around IC Q201 (uPC1161) with surrounding bias/filter resistors, capacitors, chassis grounds, and output low-pass filter block L201/L202.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 16,
+      "xmin": 905,
+      "ymax": 46,
+      "xmax": 974,
+      "refdes": "R219",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 78,
+      "xmin": 676,
+      "ymax": 106,
+      "xmax": 710,
+      "refdes": "C217",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 78,
+      "xmin": 843,
+      "ymax": 106,
+      "xmax": 878,
+      "refdes": "C216",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 95,
+      "xmin": 226,
+      "ymax": 166,
+      "xmax": 256,
+      "refdes": "R203",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 103,
+      "xmin": 342,
+      "ymax": 173,
+      "xmax": 372,
+      "refdes": "R204",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 133,
+      "xmin": 668,
+      "ymax": 157,
+      "xmax": 712,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 133,
+      "xmin": 837,
+      "ymax": 157,
+      "xmax": 880,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 193,
+      "xmin": 266,
+      "ymax": 252,
+      "xmax": 344,
+      "refdes": "R221",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 209,
+      "xmin": 616,
+      "ymax": 242,
+      "xmax": 645,
+      "refdes": "C210",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 210,
+      "xmin": 690,
+      "ymax": 239,
+      "xmax": 756,
+      "refdes": "R208",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 212,
+      "xmin": 379,
+      "ymax": 241,
+      "xmax": 447,
+      "refdes": "R206",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 292,
+      "xmin": 398,
+      "ymax": 326,
+      "xmax": 424,
+      "refdes": "C206",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 357,
+      "xmin": 621,
+      "ymax": 391,
+      "xmax": 648,
+      "refdes": "C209",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 358,
+      "xmin": 686,
+      "ymax": 388,
+      "xmax": 751,
+      "refdes": "R207",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 362,
+      "xmin": 265,
+      "ymax": 391,
+      "xmax": 333,
+      "refdes": "R205",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 434,
+      "xmin": 397,
+      "ymax": 469,
+      "xmax": 424,
+      "refdes": "C205",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 470,
+      "xmin": 728,
+      "ymax": 493,
+      "xmax": 768,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 473,
+      "xmin": 161,
+      "ymax": 498,
+      "xmax": 200,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 512,
+      "xmin": 110,
+      "ymax": 540,
+      "xmax": 144,
+      "refdes": "C202",
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 513,
+      "xmin": 160,
+      "ymax": 914,
+      "xmax": 779,
+      "refdes": "Q201",
+      "part_number": "uPC1161"
+    },
+    {
+      "cls": "ind",
+      "ymin": 539,
+      "xmin": 867,
+      "ymax": 831,
+      "xmax": 1000,
+      "refdes": "L201/L202",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 698,
+      "xmin": 1,
+      "ymax": 732,
+      "xmax": 30,
+      "refdes": "C201",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 755,
+      "xmin": 787,
+      "ymax": 783,
+      "xmax": 822,
+      "refdes": "C215",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 927,
+      "xmin": 621,
+      "ymax": 958,
+      "xmax": 650,
+      "refdes": "C203",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 928,
+      "xmin": 840,
+      "ymax": 996,
+      "xmax": 871,
+      "refdes": "R209",
+      "part_number": null
+    }
+  ]
+}

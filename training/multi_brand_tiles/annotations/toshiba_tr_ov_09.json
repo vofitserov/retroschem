@@ -1,0 +1,81 @@
+{
+  "audit_summary": "Verified all 7 Pass-1 detections (4 resistors, 2 polarized capacitors, 1 ground) as true positives with correct classes; added 1 missed truncated resistor (R423) at the bottom-right edge and slightly tightened the bottom edge of Pass-1 #0 res.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 1,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 554,
+      "xmin": 930,
+      "ymax": 644,
+      "xmax": 967,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 663,
+      "xmin": 855,
+      "ymax": 757,
+      "xmax": 892,
+      "refdes": "R421",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 733,
+      "xmin": 551,
+      "ymax": 830,
+      "xmax": 588,
+      "refdes": "R422",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 750,
+      "xmin": 931,
+      "ymax": 845,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 867,
+      "xmin": 628,
+      "ymax": 927,
+      "xmax": 688,
+      "refdes": "C408",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 865,
+      "xmin": 774,
+      "ymax": 924,
+      "xmax": 840,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 954,
+      "xmin": 688,
+      "ymax": 988,
+      "xmax": 749,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 955,
+      "xmin": 933,
+      "ymax": 1000,
+      "xmax": 968,
+      "refdes": "R423",
+      "part_number": null
+    }
+  ]
+}

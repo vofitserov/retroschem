@@ -1,0 +1,225 @@
+{
+  "audit_summary": "Verified all 24 Pass-1 annotations against the clean schematic tile. Every resistor, non-polarized capacitor, polarized electrolytic capacitor, dual PNP transistor (Q1 2SA798), and diode (D1) is accurately classified and tightly bounded, with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 20,
+      "xmin": 158,
+      "ymax": 59,
+      "xmax": 214,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 58,
+      "xmin": 657,
+      "ymax": 152,
+      "xmax": 685,
+      "refdes": "R15",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 120,
+      "xmin": 279,
+      "ymax": 206,
+      "xmax": 307,
+      "refdes": "R5",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 142,
+      "xmin": 146,
+      "ymax": 229,
+      "xmax": 174,
+      "refdes": "R1",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 148,
+      "xmin": 229,
+      "ymax": 232,
+      "xmax": 257,
+      "refdes": "R70",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 258,
+      "xmin": 604,
+      "ymax": 300,
+      "xmax": 634,
+      "refdes": "C15",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 267,
+      "xmin": 198,
+      "ymax": 306,
+      "xmax": 225,
+      "refdes": "C7",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 297,
+      "xmin": 502,
+      "ymax": 380,
+      "xmax": 529,
+      "refdes": "R13",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 342,
+      "xmin": 147,
+      "ymax": 442,
+      "xmax": 196,
+      "refdes": "VR2",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 366,
+      "xmin": 610,
+      "ymax": 437,
+      "xmax": 658,
+      "refdes": "Q1",
+      "part_number": "2SA798"
+    },
+    {
+      "cls": "pnp",
+      "ymin": 366,
+      "xmin": 696,
+      "ymax": 437,
+      "xmax": 744,
+      "refdes": "Q1",
+      "part_number": "2SA798"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 375,
+      "xmin": 421,
+      "ymax": 417,
+      "xmax": 449,
+      "refdes": "C11",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 375,
+      "xmin": 908,
+      "ymax": 414,
+      "xmax": 965,
+      "refdes": "R21",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 489,
+      "xmin": 814,
+      "ymax": 574,
+      "xmax": 842,
+      "refdes": "R17",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 504,
+      "xmin": 201,
+      "ymax": 543,
+      "xmax": 228,
+      "refdes": "C9",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 577,
+      "xmin": 377,
+      "ymax": 661,
+      "xmax": 405,
+      "refdes": "R9",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 587,
+      "xmin": 504,
+      "ymax": 672,
+      "xmax": 531,
+      "refdes": "R11",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 602,
+      "xmin": 149,
+      "ymax": 687,
+      "xmax": 176,
+      "refdes": "R3",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 611,
+      "xmin": 561,
+      "ymax": 649,
+      "xmax": 593,
+      "refdes": "C13",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 627,
+      "xmin": 852,
+      "ymax": 664,
+      "xmax": 908,
+      "refdes": "R23",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 700,
+      "xmin": 916,
+      "ymax": 783,
+      "xmax": 943,
+      "refdes": "R65",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 732,
+      "xmin": 814,
+      "ymax": 769,
+      "xmax": 845,
+      "refdes": "C17",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 838,
+      "xmin": 913,
+      "ymax": 882,
+      "xmax": 946,
+      "refdes": "D1",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 841,
+      "xmin": 965,
+      "ymax": 880,
+      "xmax": 995,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

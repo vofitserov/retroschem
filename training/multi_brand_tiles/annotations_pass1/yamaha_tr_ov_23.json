@@ -1,0 +1,23 @@
+{
+  "summary": "Speaker selector switch SW701 (positions A+B) and output terminals (AL, AR, E, BL) with two electrolytic decoupling capacitors C737 and C739.",
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 477,
+      "xmin": 74,
+      "ymax": 514,
+      "xmax": 113,
+      "refdes": "C739",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 916,
+      "xmin": 73,
+      "ymax": 953,
+      "xmax": 111,
+      "refdes": "C737",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "summary": "Power supply series voltage regulator stage using NPN pass transistor Q901 (2SC496-Y), zener reference diode D907 (02Z15A), rectifier diode D902 (1S1885), filter capacitors, and part of bridge rectifier D901 (M4C-41).",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 196,
+      "xmin": 593,
+      "ymax": 225,
+      "xmax": 629,
+      "refdes": "C904",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 248,
+      "xmin": 577,
+      "ymax": 289,
+      "xmax": 634,
+      "refdes": "D902",
+      "part_number": "1S1885"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 314,
+      "xmin": 418,
+      "ymax": 342,
+      "xmax": 466,
+      "refdes": "C905",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 333,
+      "xmin": 563,
+      "ymax": 364,
+      "xmax": 657,
+      "refdes": "R903",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 382,
+      "xmin": 410,
+      "ymax": 406,
+      "xmax": 466,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 442,
+      "xmin": 482,
+      "ymax": 567,
+      "xmax": 657,
+      "refdes": "Q901",
+      "part_number": "2SC496-Y"
+    },
+    {
+      "cls": "cap",
+      "ymin": 457,
+      "xmin": 755,
+      "ymax": 485,
+      "xmax": 799,
+      "refdes": "C908",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 493,
+      "xmin": 879,
+      "ymax": 516,
+      "xmax": 936,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "zener",
+      "ymin": 598,
+      "xmin": 662,
+      "ymax": 651,
+      "xmax": 722,
+      "refdes": "D907",
+      "part_number": "02Z15A"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 602,
+      "xmin": 756,
+      "ymax": 630,
+      "xmax": 802,
+      "refdes": "C906",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 624,
+      "xmin": 509,
+      "ymax": 651,
+      "xmax": 554,
+      "refdes": "C907",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 693,
+      "xmin": 498,
+      "ymax": 716,
+      "xmax": 554,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 693,
+      "xmin": 660,
+      "ymax": 716,
+      "xmax": 723,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 692,
+      "xmin": 745,
+      "ymax": 716,
+      "xmax": 801,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 896,
+      "xmin": 586,
+      "ymax": 946,
+      "xmax": 659,
+      "refdes": "D901",
+      "part_number": "M4C-41"
+    },
+    {
+      "cls": "diode",
+      "ymin": 905,
+      "xmin": 749,
+      "ymax": 956,
+      "xmax": 823,
+      "refdes": "D901",
+      "part_number": "M4C-41"
+    }
+  ]
+}

@@ -1,0 +1,225 @@
+{
+  "audit_summary": "Audited all 23 Pass-1 boxes against the clean schematic; all 23 Pass-1 detections have accurate classes and tight bounding boxes. Added 1 missed partially-visible NPN transistor at the bottom-left edge.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 171,
+      "xmin": 423,
+      "ymax": 341,
+      "xmax": 593,
+      "refdes": null,
+      "part_number": "2SC535"
+    },
+    {
+      "cls": "transformer",
+      "ymin": 194,
+      "xmin": 815,
+      "ymax": 387,
+      "xmax": 929,
+      "refdes": "IFT 1",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 232,
+      "xmin": 174,
+      "ymax": 275,
+      "xmax": 208,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 274,
+      "xmin": 738,
+      "ymax": 309,
+      "xmax": 783,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 301,
+      "xmin": 305,
+      "ymax": 417,
+      "xmax": 350,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 313,
+      "xmin": 382,
+      "ymax": 347,
+      "xmax": 419,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 322,
+      "xmin": 16,
+      "ymax": 407,
+      "xmax": 79,
+      "refdes": "TC02",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 352,
+      "xmin": 90,
+      "ymax": 387,
+      "xmax": 136,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 359,
+      "xmin": 600,
+      "ymax": 445,
+      "xmax": 637,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 387,
+      "xmin": 529,
+      "ymax": 422,
+      "xmax": 565,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 396,
+      "xmin": 376,
+      "ymax": 423,
+      "xmax": 426,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 457,
+      "xmin": 782,
+      "ymax": 491,
+      "xmax": 828,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 467,
+      "xmin": 522,
+      "ymax": 492,
+      "xmax": 566,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 467,
+      "xmin": 590,
+      "ymax": 492,
+      "xmax": 646,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 503,
+      "xmin": 454,
+      "ymax": 589,
+      "xmax": 495,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 528,
+      "xmin": 381,
+      "ymax": 560,
+      "xmax": 424,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 538,
+      "xmin": 775,
+      "ymax": 565,
+      "xmax": 829,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 598,
+      "xmin": 310,
+      "ymax": 685,
+      "xmax": 348,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 609,
+      "xmin": 374,
+      "ymax": 636,
+      "xmax": 425,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 609,
+      "xmin": 444,
+      "ymax": 636,
+      "xmax": 500,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 785,
+      "xmin": 93,
+      "ymax": 871,
+      "xmax": 131,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 884,
+      "xmin": 0,
+      "ymax": 919,
+      "xmax": 49,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 954,
+      "xmin": 15,
+      "ymax": 1000,
+      "xmax": 165,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 957,
+      "xmin": 168,
+      "ymax": 987,
+      "xmax": 207,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

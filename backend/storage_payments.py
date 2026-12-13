@@ -218,6 +218,7 @@ class SchematicStore:
         underlay_b64: str,
         store_for_training: bool = True,
         crop_box: Optional[Tuple[float, float, float, float]] = None,
+        asy_files: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """Persist uploaded image, training archive artifacts, and conversion outputs."""
         job_id = secrets.token_hex(8)
@@ -266,6 +267,22 @@ class SchematicStore:
         (job_dir / "vector.svg").write_text(cv_res.get("vector_svg") or "", encoding="utf-8")
         (job_dir / "schematic.json").write_text(json.dumps(sch_dict, indent=2), encoding="utf-8")
 
+        # 4b. Persist any auto-generated LTspice custom multi-pin IC `.asy` symbol files
+        resolved_asy: Dict[str, str] = dict(asy_files) if asy_files else {}
+        if not resolved_asy and hasattr(sch, "components"):
+            from .ltspice_asc import export_ltspice_asy_files
+
+            resolved_asy = export_ltspice_asy_files(sch)
+        saved_asy_names: List[str] = []
+        if resolved_asy:
+            sym_dir = job_dir / "symbols"
+            sym_dir.mkdir(parents=True, exist_ok=True)
+            for fname, asy_content in sorted(resolved_asy.items()):
+                safe_fname = Path(fname).name
+                if safe_fname.endswith(".asy"):
+                    (sym_dir / safe_fname).write_text(asy_content, encoding="utf-8")
+                    saved_asy_names.append(safe_fname)
+
         # 5. Save lightweight view metadata (zero base64 blobs) + preview cache for backwards compat
         view_meta_payload = {
             "meta": meta,
@@ -313,6 +330,7 @@ class SchematicStore:
                 "yolo_pose_labels": "yolo_pose_labels.txt",
                 "schematic_json": "schematic.json",
                 "ltspice_asc": "schematic.asc",
+                "ltspice_asy": saved_asy_names,
                 "spice_cir": "schematic.cir",
                 "vector_svg": "vector.svg",
             },
@@ -760,11 +778,35 @@ class SchematicStore:
             return (job_dir / "vector.svg").read_bytes(), "image/svg+xml; charset=utf-8", f"{stem}.svg"
         if fmt_low == "zip":
             buf = io.BytesIO()
+            asy_entries: List[Tuple[str, bytes]] = []
+            sym_dir = job_dir / "symbols"
+            if sym_dir.is_dir():
+                for p_asy in sorted(sym_dir.glob("*.asy")):
+                    asy_entries.append((p_asy.name, p_asy.read_bytes()))
+            else:
+                sch_json_path = job_dir / "schematic.json"
+                if sch_json_path.exists():
+                    try:
+                        from .ltspice_asc import export_ltspice_asy_files
+                        from .models import SchematicModel
+
+                        sch_obj = SchematicModel.model_validate(json.loads(sch_json_path.read_text(encoding="utf-8")))
+                        for fname, content in sorted(export_ltspice_asy_files(sch_obj).items()):
+                            asy_entries.append((Path(fname).name, content.encode("utf-8")))
+                    except Exception:
+                        pass
+
             with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr(f"{stem}.asc", (job_dir / "schematic.asc").read_bytes())
+                for asy_name, asy_bytes in asy_entries:
+                    zf.writestr(asy_name, asy_bytes)
                 zf.writestr(f"{stem}.cir", (job_dir / "schematic.cir").read_bytes())
                 zf.writestr(f"{stem}_schematic.json", (job_dir / "schematic.json").read_bytes())
                 zf.writestr(f"{stem}.svg", (job_dir / "vector.svg").read_bytes())
+                asy_readme = "".join(
+                    f"  - {asy_name} (LTspice custom multi-pin IC symbol — keep alongside {stem}.asc)\n"
+                    for asy_name, _ in asy_entries
+                )
                 zf.writestr(
                     "README.txt",
                     (
@@ -773,6 +815,7 @@ class SchematicStore:
                         f"Job ID: {job_id}\n"
                         f"Files included:\n"
                         f"  - {stem}.asc (LTspice IV/XVII/24 Version 4 schematic)\n"
+                        f"{asy_readme}"
                         f"  - {stem}.cir (SPICE netlist)\n"
                         f"  - {stem}_schematic.json (Structured components & pin-net graph)\n"
                         f"  - {stem}.svg (Clean vector primitives)\n"

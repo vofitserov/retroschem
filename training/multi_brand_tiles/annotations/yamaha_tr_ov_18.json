@@ -1,0 +1,36 @@
+{
+  "audit_summary": "Audited all four quadrants of the tile. All three Pass-1 detections (C737 polcap, R729 res, and R730 res) are accurately classified with tight bounding boxes. The multi-pole switch, JK701 headphone jack, terminal circles, and safety triangle icons are correctly excluded, and no other electronic components are present.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 296,
+      "xmin": 73,
+      "ymax": 334,
+      "xmax": 111,
+      "refdes": "C737",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 820,
+      "xmin": 372,
+      "ymax": 845,
+      "xmax": 417,
+      "refdes": "R729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 885,
+      "xmin": 373,
+      "ymax": 910,
+      "xmax": 417,
+      "refdes": "R730",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "id": "yamaha_tuner_left_edge_posts",
+  "brand": "yamaha",
+  "image": "images/yamaha_tuner_left_edge_posts.png",
+  "source_schematic": "tests/real_circuits/yamaha_schematic_2a6e70.jpg",
+  "source_crop_xywh": [
+    580,
+    1500,
+    1040,
+    1450
+  ],
+  "width": 1040,
+  "height": 1450,
+  "notes": "Yamaha CR-620 TUNER 2/6 module with bold dash-dot border, left antenna terminals (300, E, AM) and right edge posts (FM, FM, E, AM)",
+  "ports": [
+    {
+      "x": 237.7,
+      "y": 796.9,
+      "radius": 11.4,
+      "pin_number": "300",
+      "label": "300",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 238.5,
+      "y": 936.5,
+      "radius": 11.1,
+      "pin_number": "300",
+      "label": "300",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 240.5,
+      "y": 1072.2,
+      "radius": 11.3,
+      "pin_number": null,
+      "label": "E",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 240.1,
+      "y": 1208.5,
+      "radius": 11.2,
+      "pin_number": null,
+      "label": "AM",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 880.0,
+      "y": 643.5,
+      "radius": 11.9,
+      "pin_number": null,
+      "label": "FM",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 881.0,
+      "y": 794.7,
+      "radius": 11.4,
+      "pin_number": null,
+      "label": "FM",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 880.5,
+      "y": 917.3,
+      "radius": 12.0,
+      "pin_number": null,
+      "label": "E",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 886.5,
+      "y": 1297.7,
+      "radius": 11.7,
+      "pin_number": null,
+      "label": "AM",
+      "edge_side": "R",
+      "kind": "terminal_post"
+    }
+  ]
+}

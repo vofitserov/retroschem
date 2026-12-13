@@ -1,0 +1,41 @@
+{
+  "summary": "Interconnect wiring and the input coupling electrolytic capacitors (C501, C502, C511) with chassis ground inside the dashed shield boundary of the power amplifier stage.",
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 527,
+      "xmin": 945,
+      "ymax": 571,
+      "xmax": 983,
+      "refdes": "C511",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 598,
+      "xmin": 856,
+      "ymax": 628,
+      "xmax": 914,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 721,
+      "xmin": 876,
+      "ymax": 767,
+      "xmax": 913,
+      "refdes": "C501",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 907,
+      "xmin": 794,
+      "ymax": 953,
+      "xmax": 832,
+      "refdes": "C502",
+      "part_number": null
+    }
+  ]
+}

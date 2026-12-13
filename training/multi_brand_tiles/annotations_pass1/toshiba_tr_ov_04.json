@@ -1,0 +1,122 @@
+{
+  "summary": "Audio amplifier input and power-supply decoupling stage featuring an op-amp, coupling and filter capacitors, biasing/dropping resistors, chassis grounds, and a muting switch.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 60,
+      "xmin": 858,
+      "ymax": 149,
+      "xmax": 892,
+      "refdes": "R421",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 131,
+      "xmin": 552,
+      "ymax": 224,
+      "xmax": 588,
+      "refdes": "R422",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 148,
+      "xmin": 932,
+      "ymax": 234,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 263,
+      "xmin": 628,
+      "ymax": 323,
+      "xmax": 687,
+      "refdes": "C408",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 262,
+      "xmin": 775,
+      "ymax": 320,
+      "xmax": 840,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 352,
+      "xmin": 688,
+      "ymax": 384,
+      "xmax": 748,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 354,
+      "xmin": 932,
+      "ymax": 436,
+      "xmax": 966,
+      "refdes": "R423",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 482,
+      "xmin": 746,
+      "ymax": 526,
+      "xmax": 782,
+      "refdes": "C423",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 613,
+      "xmin": 140,
+      "ymax": 650,
+      "xmax": 236,
+      "refdes": "R405",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 593,
+      "xmin": 480,
+      "ymax": 651,
+      "xmax": 546,
+      "refdes": "C405",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 666,
+      "xmin": 628,
+      "ymax": 758,
+      "xmax": 665,
+      "refdes": "R419",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 803,
+      "xmin": 615,
+      "ymax": 833,
+      "xmax": 670,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 554,
+      "xmin": 760,
+      "ymax": 882,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

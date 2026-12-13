@@ -1,0 +1,59 @@
+{
+  "summary": "Tape monitor switches (S4, S5), tape record/playback jack array (150mV R/L channels), associated series resistors, and chassis ground connection.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 200,
+      "xmin": 601,
+      "ymax": 231,
+      "xmax": 671,
+      "refdes": "R96",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 250,
+      "xmin": 190,
+      "ymax": 323,
+      "xmax": 222,
+      "refdes": "R91",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 287,
+      "xmin": 0,
+      "ymax": 319,
+      "xmax": 48,
+      "refdes": "R89",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 290,
+      "xmin": 342,
+      "ymax": 360,
+      "xmax": 374,
+      "refdes": "R88",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 290,
+      "xmin": 470,
+      "ymax": 360,
+      "xmax": 501,
+      "refdes": "R90",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 460,
+      "xmin": 682,
+      "ymax": 491,
+      "xmax": 725,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

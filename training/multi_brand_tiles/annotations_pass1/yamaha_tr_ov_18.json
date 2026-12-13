@@ -1,0 +1,32 @@
+{
+  "summary": "Speaker selector switch and headphone jack (JK701) output stage with series resistors R729/R730 and electrolytic capacitor C737.",
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 296,
+      "xmin": 73,
+      "ymax": 334,
+      "xmax": 111,
+      "refdes": "C737",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 820,
+      "xmin": 372,
+      "ymax": 845,
+      "xmax": 417,
+      "refdes": "R729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 885,
+      "xmin": 373,
+      "ymax": 910,
+      "xmax": 417,
+      "refdes": "R730",
+      "part_number": null
+    }
+  ]
+}

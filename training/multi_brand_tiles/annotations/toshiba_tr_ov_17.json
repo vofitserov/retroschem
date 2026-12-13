@@ -1,0 +1,8 @@
+{
+  "audit_summary": "Verified tile contains only routing wires, a red boxed -20V callout, partial text labels, and two switches (S401-1 SELECTOR and S403 MODE), none of which belong to the target component classes. Confirmed Pass-1 empty detection list is accurate.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": []
+}

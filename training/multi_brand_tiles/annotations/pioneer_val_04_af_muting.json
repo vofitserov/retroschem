@@ -1,0 +1,198 @@
+{
+  "audit_summary": "Verified all 21 Pass-1 detections across the entire AWM-101 tile and surrounding borders. All components (2 njf, 1 npn, 1 pnp, 10 res, 2 cap, 3 polcap, 1 diode, 1 gnd) are accurately classified with tight bounding boxes, and no missed components or false positives were found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "njf",
+      "ymin": 227,
+      "xmin": 130,
+      "ymax": 299,
+      "xmax": 199,
+      "refdes": "Q2",
+      "part_number": "2SK30AW"
+    },
+    {
+      "cls": "cap",
+      "ymin": 268,
+      "xmin": 214,
+      "ymax": 291,
+      "xmax": 241,
+      "refdes": "C2",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 355,
+      "xmin": 293,
+      "ymax": 407,
+      "xmax": 314,
+      "refdes": "R3",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 355,
+      "xmin": 537,
+      "ymax": 407,
+      "xmax": 558,
+      "refdes": "R6",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 371,
+      "xmin": 154,
+      "ymax": 423,
+      "xmax": 176,
+      "refdes": "R1",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 470,
+      "xmin": 620,
+      "ymax": 542,
+      "xmax": 691,
+      "refdes": "Q4",
+      "part_number": "2SA733"
+    },
+    {
+      "cls": "npn",
+      "ymin": 471,
+      "xmin": 379,
+      "ymax": 544,
+      "xmax": 451,
+      "refdes": "Q3",
+      "part_number": "2SC945A"
+    },
+    {
+      "cls": "res",
+      "ymin": 497,
+      "xmin": 293,
+      "ymax": 549,
+      "xmax": 314,
+      "refdes": "R4",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 497,
+      "xmin": 468,
+      "ymax": 519,
+      "xmax": 517,
+      "refdes": "R5",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 501,
+      "xmin": 155,
+      "ymax": 553,
+      "xmax": 176,
+      "refdes": "R2",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 503,
+      "xmin": 246,
+      "ymax": 528,
+      "xmax": 272,
+      "refdes": "C3",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 547,
+      "xmin": 749,
+      "ymax": 599,
+      "xmax": 770,
+      "refdes": "R8",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 547,
+      "xmin": 792,
+      "ymax": 599,
+      "xmax": 813,
+      "refdes": "R9",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 557,
+      "xmin": 433,
+      "ymax": 578,
+      "xmax": 482,
+      "refdes": "R7",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 589,
+      "xmin": 534,
+      "ymax": 612,
+      "xmax": 561,
+      "refdes": "C4",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 590,
+      "xmin": 702,
+      "ymax": 613,
+      "xmax": 728,
+      "refdes": "C5",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 612,
+      "xmin": 215,
+      "ymax": 633,
+      "xmax": 241,
+      "refdes": "C1",
+      "part_number": null
+    },
+    {
+      "cls": "njf",
+      "ymin": 619,
+      "xmin": 129,
+      "ymax": 691,
+      "xmax": 199,
+      "refdes": "Q1",
+      "part_number": "2SK30AW"
+    },
+    {
+      "cls": "diode",
+      "ymin": 667,
+      "xmin": 789,
+      "ymax": 690,
+      "xmax": 816,
+      "refdes": "D1",
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 762,
+      "xmin": 607,
+      "ymax": 783,
+      "xmax": 636,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 977,
+      "xmin": 807,
+      "ymax": 1000,
+      "xmax": 868,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

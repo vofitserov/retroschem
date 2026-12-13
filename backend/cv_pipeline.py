@@ -53,8 +53,10 @@ from .models import (
     WireModel,
 )
 from .vector_decomp.element_classifier import classify_vector_elements
+from .vector_decomp.external_ports import detect_external_edge_ports
 from .vector_decomp.graph_tracer import (
     GraphTraceResult,
+    build_grid_aligned_ic_geometry,
     trace_and_project_schematic_topology,
 )
 from .vector_decomp.ic_pin_extractor import (
@@ -524,7 +526,7 @@ def _snap_wires_to_components(
     all_pins: List[Tuple[int, int]] = []
     two_pin_bodies: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
     for comp in components:
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
         for p in wpins:
             all_pins.append((p["x"], p["y"]))
         if len(wpins) == 2:
@@ -954,6 +956,7 @@ def extract_schematic_from_gif(
             binary,
             is_dense_sheet=is_dense_sheet,
             min_wire_length=opts.min_wire_length,
+            bgr=bgr,
         )
     else:
         ocr_tokens = []
@@ -997,6 +1000,30 @@ def extract_schematic_from_gif(
     # Stage 4c: Snap rectangular DIP IC boxes & extract exact numbered IC / multi-pin op-amp pins
     # BEFORE wire graph tracing so every numbered pin (`1..16`, `1..14`, `1..7`) traces to its real net!
     enrich_ic_elements_with_pins(gray, binary, annotated_elements, ocr_tokens=ocr_tokens)
+
+    # Stage 4d: Detect external board-edge terminal posts & labeled partial-schematic boundary ports
+    external_ports = detect_external_edge_ports(
+        gray,
+        binary,
+        annotated_elements,
+        ocr_tokens,
+        vg=vg,
+        enable_local_ocr=bool(opts.enable_ocr),
+    )
+    if external_ports:
+        merged_flags: List[Dict[str, Any]] = []
+        ext_dicts = [p.to_net_flag_dict() for p in external_ports]
+        for nf in net_flags:
+            nx, ny = float(nf["cx"]), float(nf["cy"])
+            is_gnd_nf = bool(nf.get("is_ground"))
+            dup_ext = any(
+                (not is_gnd_nf) and math.hypot(nx - ed["cx"], ny - ed["cy"]) <= 32.0
+                for ed in ext_dicts
+            )
+            if not dup_ext:
+                merged_flags.append(nf)
+        merged_flags.extend(ext_dicts)
+        net_flags = merged_flags
 
     # Stage 5: Compute pixel -> LTspice grid scale so symbols match standard LTspice proportions
     spans = [
@@ -1103,22 +1130,22 @@ def extract_schematic_from_gif(
             int(round(bh_b / resize_scale)),
         ]
 
-        components.append(
-            ComponentModel(
-                id=f"c{comp_id_num}",
-                refdes=refdes,
-                type=ctype,
-                value=value,
-                model=model_name,
-                part_number=part_number,
-                x=sx,
-                y=sy,
-                rotation=el.rotation,
-                confidence=round(float(el.confidence), 2),
-                source_bbox=orig_bbox,
-                annotations=ann,
-            )
+        comp = ComponentModel(
+            id=f"c{comp_id_num}",
+            refdes=refdes,
+            type=ctype,
+            value=value,
+            model=model_name,
+            part_number=part_number,
+            x=sx,
+            y=sy,
+            rotation=el.rotation,
+            confidence=round(float(el.confidence), 2),
+            source_bbox=orig_bbox,
+            annotations=ann,
         )
+        build_grid_aligned_ic_geometry(el, comp, px_to_sch)
+        components.append(comp)
         comp_elements.append(el)
         comp_id_num += 1
 
@@ -1134,6 +1161,8 @@ def extract_schematic_from_gif(
         px_to_sch=px_to_sch,
         yolo_junctions=yolo_junctions,
         yolo_crossings=yolo_crossings,
+        gray=gray,
+        external_ports=external_ports,
     )
     bind_traced_nets_to_ic_pins(comp_elements, components, trace_result)
 
@@ -1229,6 +1258,21 @@ def extract_schematic_from_gif(
             "vision_crossings": vision_cross_count,
             "traced_junctions": len(trace_result.traced_junctions),
             "traced_crossings": len(trace_result.traced_crossings),
+            "external_ports_detected": len(external_ports),
+            "external_ports": [
+                {
+                    "name": p.label_name,
+                    "pin_number": p.pin_number,
+                    "edge_side": p.edge_side,
+                    "kind": p.kind,
+                    "x": p.x,
+                    "y": p.y,
+                    "confidence": p.confidence,
+                }
+                for p in external_ports
+            ],
+            "wire_repair_stats": dict(trace_result.repair_stats),
+            "dotted_outlines_suppressed": dict(trace_result.dotted_counts),
             "quality_warning": quality_warning,
         },
         "ocr_tokens": [

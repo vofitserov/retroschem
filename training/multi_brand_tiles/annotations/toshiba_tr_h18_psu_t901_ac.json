@@ -1,0 +1,27 @@
+{
+  "audit_summary": "Verified Pass-1 annotations against the original schematic tile. Both T901 (transformer) and C901 (cap) are accurately classified with tight bounding boxes. Non-target items (fuse F901, switch S901, jack J901, connector pin circles 1-5, and heavily clipped edge fragments on the far left) were properly excluded. No changes needed.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 248,
+      "xmin": 116,
+      "ymax": 863,
+      "xmax": 290,
+      "refdes": "T901",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 675,
+      "xmin": 645,
+      "ymax": 706,
+      "xmax": 680,
+      "refdes": "C901",
+      "part_number": null
+    }
+  ]
+}

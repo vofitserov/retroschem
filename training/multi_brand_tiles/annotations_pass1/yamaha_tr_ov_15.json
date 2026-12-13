@@ -1,0 +1,32 @@
+{
+  "summary": "Switch section showing RX MODE (SW101-1), FUNCTION (SW101-2), and MUTING (SW101-3) switches with resistor R242 and chassis grounds above the power driver stage boundary.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 232,
+      "xmin": 70,
+      "ymax": 256,
+      "xmax": 108,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 174,
+      "xmin": 590,
+      "ymax": 226,
+      "xmax": 613,
+      "refdes": "R242",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 239,
+      "xmin": 581,
+      "ymax": 263,
+      "xmax": 619,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

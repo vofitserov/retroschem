@@ -1,0 +1,14 @@
+{
+  "summary": "Protection diode D107 (1S1555) connected across the N202 signal meter circuit along with surrounding signal and power routing lines.",
+  "objects": [
+    {
+      "cls": "diode",
+      "ymin": 343,
+      "xmin": 339,
+      "ymax": 399,
+      "xmax": 394,
+      "refdes": "D107",
+      "part_number": "1S1555"
+    }
+  ]
+}

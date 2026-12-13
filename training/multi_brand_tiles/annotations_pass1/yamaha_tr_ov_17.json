@@ -1,0 +1,41 @@
+{
+  "summary": "Headphone output stage showing headphone jacks JK701 and JK702 with series dropping resistors R729 through R732 and power supply wiring rails.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 201,
+      "xmin": 374,
+      "ymax": 225,
+      "xmax": 416,
+      "refdes": "R729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 265,
+      "xmin": 374,
+      "ymax": 289,
+      "xmax": 416,
+      "refdes": "R730",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 428,
+      "xmin": 374,
+      "ymax": 452,
+      "xmax": 416,
+      "refdes": "R731",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 491,
+      "xmin": 374,
+      "ymax": 516,
+      "xmax": 416,
+      "refdes": "R732",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,3062 @@
+{
+  "total_tiles": 172,
+  "train_tiles": 150,
+  "val_tiles": 22,
+  "total_labels": 6595,
+  "train_total_labels": 5201,
+  "val_total_labels": 1394,
+  "total_class_counts": {
+    "junction": 3233,
+    "res": 957,
+    "crossing": 877,
+    "cap": 557,
+    "gnd": 351,
+    "polcap": 287,
+    "npn": 84,
+    "diode": 76,
+    "ind": 51,
+    "transformer": 34,
+    "pnp": 29,
+    "ic": 22,
+    "opamp": 22,
+    "zener": 10,
+    "njf": 5
+  },
+  "train_class_counts": {
+    "junction": 2537,
+    "crossing": 759,
+    "res": 746,
+    "cap": 424,
+    "gnd": 285,
+    "polcap": 208,
+    "npn": 59,
+    "diode": 55,
+    "ind": 45,
+    "transformer": 24,
+    "ic": 18,
+    "pnp": 18,
+    "opamp": 16,
+    "zener": 6,
+    "njf": 1
+  },
+  "val_class_counts": {
+    "junction": 696,
+    "res": 211,
+    "cap": 133,
+    "crossing": 118,
+    "polcap": 79,
+    "gnd": 66,
+    "npn": 25,
+    "diode": 21,
+    "pnp": 11,
+    "transformer": 10,
+    "opamp": 6,
+    "ind": 6,
+    "ic": 4,
+    "njf": 4,
+    "zener": 4
+  },
+  "by_brand_class_counts": {
+    "toshiba": {
+      "junction": 886,
+      "res": 217,
+      "crossing": 193,
+      "gnd": 159,
+      "cap": 141,
+      "polcap": 70,
+      "diode": 20,
+      "ind": 19,
+      "transformer": 17,
+      "opamp": 10,
+      "npn": 8,
+      "ic": 7,
+      "zener": 3,
+      "njf": 1
+    },
+    "pioneer": {
+      "junction": 1005,
+      "res": 359,
+      "crossing": 331,
+      "cap": 188,
+      "polcap": 90,
+      "gnd": 50,
+      "npn": 22,
+      "diode": 20,
+      "pnp": 19,
+      "ind": 13,
+      "transformer": 10,
+      "ic": 9,
+      "njf": 3,
+      "opamp": 2,
+      "zener": 2
+    },
+    "yamaha": {
+      "junction": 1342,
+      "res": 381,
+      "crossing": 353,
+      "cap": 228,
+      "gnd": 142,
+      "polcap": 127,
+      "npn": 54,
+      "diode": 36,
+      "ind": 19,
+      "opamp": 10,
+      "pnp": 10,
+      "transformer": 7,
+      "ic": 6,
+      "zener": 5,
+      "njf": 1
+    }
+  },
+  "keypoint_sources": {
+    "teacher": 1779,
+    "gnd_stem": 351,
+    "ink_exits": 168,
+    "masked_uncertain": 99,
+    "xfmr_exits": 24,
+    "ic_dip_leads": 14,
+    "opamp_tri": 12,
+    "diode_ink": 11,
+    "toshiba_opamp_box": 10,
+    "bjt_base_only": 9,
+    "toshiba_ic_box": 7,
+    "ic_sip_leads": 1
+  },
+  "per_tile": [
+    {
+      "tile_id": "toshiba_tr_h01_if_ha11211_left",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 16,
+      "crossings": 0,
+      "total": 32,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "res": 3,
+        "gnd": 5,
+        "ind": 2,
+        "cap": 4,
+        "junction": 16
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h02_if_ha11211_center",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 18,
+      "junctions": 18,
+      "crossings": 0,
+      "total": 36,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "gnd": 6,
+        "cap": 5,
+        "ind": 2,
+        "polcap": 2,
+        "res": 1,
+        "junction": 18
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h03_if_ha11211_right",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 17,
+      "junctions": 23,
+      "crossings": 2,
+      "total": 42,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "cap": 3,
+        "ind": 2,
+        "polcap": 2,
+        "res": 4,
+        "gnd": 4,
+        "junction": 23,
+        "crossing": 2
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h04_tone_rc4558_upper",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 22,
+      "junctions": 31,
+      "crossings": 9,
+      "total": 62,
+      "classes": {
+        "opamp": 1,
+        "res": 11,
+        "cap": 5,
+        "polcap": 4,
+        "gnd": 1,
+        "junction": 31,
+        "crossing": 9
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h05_tone_rc4558_center",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 29,
+      "junctions": 42,
+      "crossings": 5,
+      "total": 76,
+      "classes": {
+        "opamp": 1,
+        "res": 14,
+        "cap": 7,
+        "polcap": 5,
+        "gnd": 2,
+        "junction": 42,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h06_tone_rc4558_lower",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 32,
+      "junctions": 33,
+      "crossings": 5,
+      "total": 70,
+      "classes": {
+        "opamp": 1,
+        "cap": 8,
+        "res": 13,
+        "polcap": 3,
+        "gnd": 7,
+        "junction": 33,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h07_pwr_stk463_l_top",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 21,
+      "crossings": 3,
+      "total": 38,
+      "classes": {
+        "opamp": 1,
+        "gnd": 3,
+        "polcap": 4,
+        "res": 5,
+        "cap": 1,
+        "junction": 21,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h08_pwr_stk463_l_mid",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 22,
+      "crossings": 3,
+      "total": 41,
+      "classes": {
+        "opamp": 1,
+        "polcap": 4,
+        "res": 6,
+        "gnd": 4,
+        "cap": 1,
+        "junction": 22,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h09_pwr_stk463_l_low",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 16,
+      "crossings": 0,
+      "total": 30,
+      "classes": {
+        "opamp": 1,
+        "res": 6,
+        "gnd": 4,
+        "cap": 1,
+        "polcap": 2,
+        "junction": 16
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h10_frontend_2sc535",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 24,
+      "junctions": 19,
+      "crossings": 0,
+      "total": 43,
+      "classes": {
+        "transformer": 1,
+        "npn": 2,
+        "cap": 9,
+        "ind": 1,
+        "res": 5,
+        "gnd": 6,
+        "junction": 19
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h11_frontend_2sc461",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 17,
+      "junctions": 13,
+      "crossings": 1,
+      "total": 31,
+      "classes": {
+        "ind": 1,
+        "cap": 7,
+        "res": 2,
+        "npn": 1,
+        "gnd": 6,
+        "junction": 13,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h12_fm_if_q101",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 19,
+      "junctions": 17,
+      "crossings": 4,
+      "total": 40,
+      "classes": {
+        "npn": 1,
+        "res": 6,
+        "cap": 4,
+        "gnd": 7,
+        "ind": 1,
+        "junction": 17,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h13_if_t101_top",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 13,
+      "junctions": 17,
+      "crossings": 11,
+      "total": 41,
+      "classes": {
+        "transformer": 1,
+        "res": 3,
+        "cap": 4,
+        "polcap": 2,
+        "gnd": 3,
+        "junction": 17,
+        "crossing": 11
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h14_am_if_q102",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 14,
+      "crossings": 4,
+      "total": 32,
+      "classes": {
+        "transformer": 1,
+        "ind": 4,
+        "npn": 1,
+        "cap": 3,
+        "res": 3,
+        "gnd": 2,
+        "junction": 14,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h15_am_t103_left",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 12,
+      "junctions": 10,
+      "crossings": 7,
+      "total": 29,
+      "classes": {
+        "transformer": 2,
+        "gnd": 4,
+        "diode": 1,
+        "cap": 3,
+        "res": 2,
+        "junction": 10,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h16_mpx_diodes",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 19,
+      "junctions": 18,
+      "crossings": 5,
+      "total": 42,
+      "classes": {
+        "gnd": 6,
+        "diode": 3,
+        "res": 6,
+        "cap": 1,
+        "polcap": 3,
+        "junction": 18,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h17_psu_bridge_low",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 25,
+      "crossings": 7,
+      "total": 46,
+      "classes": {
+        "diode": 4,
+        "polcap": 4,
+        "res": 4,
+        "zener": 2,
+        "junction": 25,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_h18_psu_t901_ac",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 2,
+      "junctions": 19,
+      "crossings": 1,
+      "total": 22,
+      "classes": {
+        "transformer": 1,
+        "cap": 1,
+        "junction": 19,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_hn01_pkg_bjts",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn02_pkg_rc4558_upc",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn03_title_banner",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn04_switch_table",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn05_sp_terminals",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn06_footer_fig",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "toshiba_tr_ov_01",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 13,
+      "junctions": 18,
+      "crossings": 1,
+      "total": 32,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "cap": 4,
+        "res": 2,
+        "ind": 3,
+        "polcap": 1,
+        "gnd": 1,
+        "junction": 18,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_02",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 8,
+      "crossings": 0,
+      "total": 22,
+      "classes": {
+        "ic": 1,
+        "cap": 4,
+        "gnd": 6,
+        "res": 2,
+        "diode": 1,
+        "junction": 8
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_03",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 12,
+      "crossings": 1,
+      "total": 29,
+      "classes": {
+        "ic": 1,
+        "res": 5,
+        "gnd": 5,
+        "ind": 2,
+        "cap": 3,
+        "junction": 12,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_04",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 15,
+      "junctions": 20,
+      "crossings": 3,
+      "total": 38,
+      "classes": {
+        "opamp": 1,
+        "res": 8,
+        "polcap": 3,
+        "gnd": 2,
+        "cap": 1,
+        "junction": 20,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_05",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 11,
+      "junctions": 14,
+      "crossings": 5,
+      "total": 30,
+      "classes": {
+        "res": 8,
+        "cap": 3,
+        "junction": 14,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_06",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 1,
+      "junctions": 12,
+      "crossings": 1,
+      "total": 14,
+      "classes": {
+        "diode": 1,
+        "junction": 12,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_07",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 6,
+      "junctions": 9,
+      "crossings": 1,
+      "total": 16,
+      "classes": {
+        "opamp": 1,
+        "gnd": 2,
+        "polcap": 2,
+        "res": 1,
+        "junction": 9,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_08",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 5,
+      "junctions": 19,
+      "crossings": 0,
+      "total": 24,
+      "classes": {
+        "gnd": 1,
+        "res": 2,
+        "cap": 2,
+        "junction": 19
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_09",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 22,
+      "crossings": 13,
+      "total": 43,
+      "classes": {
+        "res": 5,
+        "polcap": 2,
+        "gnd": 1,
+        "junction": 22,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_10",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 13,
+      "junctions": 18,
+      "crossings": 3,
+      "total": 34,
+      "classes": {
+        "res": 7,
+        "cap": 3,
+        "polcap": 2,
+        "gnd": 1,
+        "junction": 18,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_11",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 22,
+      "junctions": 14,
+      "crossings": 2,
+      "total": 38,
+      "classes": {
+        "transformer": 1,
+        "npn": 1,
+        "cap": 6,
+        "res": 5,
+        "gnd": 9,
+        "junction": 14,
+        "crossing": 2
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_12",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 4,
+      "junctions": 9,
+      "crossings": 4,
+      "total": 17,
+      "classes": {
+        "polcap": 3,
+        "gnd": 1,
+        "junction": 9,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_13",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 17,
+      "junctions": 17,
+      "crossings": 6,
+      "total": 40,
+      "classes": {
+        "transformer": 1,
+        "npn": 1,
+        "res": 4,
+        "cap": 4,
+        "polcap": 2,
+        "gnd": 4,
+        "ind": 1,
+        "junction": 17,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_14",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 7,
+      "junctions": 16,
+      "crossings": 3,
+      "total": 26,
+      "classes": {
+        "res": 1,
+        "diode": 2,
+        "gnd": 3,
+        "polcap": 1,
+        "junction": 16,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_15",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 2,
+      "junctions": 14,
+      "crossings": 6,
+      "total": 22,
+      "classes": {
+        "res": 1,
+        "gnd": 1,
+        "junction": 14,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_16",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 15,
+      "crossings": 4,
+      "total": 27,
+      "classes": {
+        "res": 6,
+        "cap": 2,
+        "junction": 15,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_17",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 0,
+      "junctions": 6,
+      "crossings": 1,
+      "total": 7,
+      "classes": {
+        "junction": 6,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_18",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 14,
+      "crossings": 3,
+      "total": 25,
+      "classes": {
+        "res": 6,
+        "gnd": 1,
+        "cap": 1,
+        "junction": 14,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_19",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 2,
+      "junctions": 12,
+      "crossings": 5,
+      "total": 19,
+      "classes": {
+        "res": 2,
+        "junction": 12,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_20",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 4,
+      "junctions": 13,
+      "crossings": 10,
+      "total": 27,
+      "classes": {
+        "res": 3,
+        "cap": 1,
+        "junction": 13,
+        "crossing": 10
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_21",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 4,
+      "junctions": 14,
+      "crossings": 17,
+      "total": 35,
+      "classes": {
+        "res": 2,
+        "cap": 2,
+        "junction": 14,
+        "crossing": 17
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_22",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 6,
+      "junctions": 11,
+      "crossings": 5,
+      "total": 22,
+      "classes": {
+        "transformer": 2,
+        "cap": 3,
+        "res": 1,
+        "junction": 11,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_23",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 17,
+      "junctions": 7,
+      "crossings": 1,
+      "total": 25,
+      "classes": {
+        "cap": 7,
+        "res": 2,
+        "gnd": 8,
+        "junction": 7,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_24",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 3,
+      "junctions": 13,
+      "crossings": 5,
+      "total": 21,
+      "classes": {
+        "res": 2,
+        "cap": 1,
+        "junction": 13,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_25",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 0,
+      "junctions": 10,
+      "crossings": 1,
+      "total": 11,
+      "classes": {
+        "junction": 10,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_tr_ov_26",
+      "brand": "toshiba",
+      "split": "train",
+      "hard_negative": false,
+      "components": 6,
+      "junctions": 12,
+      "crossings": 7,
+      "total": 25,
+      "classes": {
+        "res": 6,
+        "junction": 12,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "toshiba_val_01_mpx_upc1161",
+      "brand": "toshiba",
+      "split": "val",
+      "hard_negative": false,
+      "components": 24,
+      "junctions": 35,
+      "crossings": 5,
+      "total": 64,
+      "classes": {
+        "ic": 1,
+        "res": 9,
+        "cap": 5,
+        "polcap": 5,
+        "gnd": 4,
+        "junction": 35,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "toshiba_val_02_eq_rc4558",
+      "brand": "toshiba",
+      "split": "val",
+      "hard_negative": false,
+      "components": 46,
+      "junctions": 35,
+      "crossings": 1,
+      "total": 82,
+      "classes": {
+        "opamp": 1,
+        "res": 15,
+        "polcap": 6,
+        "cap": 8,
+        "gnd": 16,
+        "junction": 35,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_val_03_pwr_stk463_r",
+      "brand": "toshiba",
+      "split": "val",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 26,
+      "crossings": 2,
+      "total": 44,
+      "classes": {
+        "opamp": 1,
+        "gnd": 2,
+        "res": 8,
+        "polcap": 2,
+        "cap": 3,
+        "junction": 26,
+        "crossing": 2
+      }
+    },
+    {
+      "tile_id": "toshiba_val_04_frontend_rf",
+      "brand": "toshiba",
+      "split": "val",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 16,
+      "crossings": 0,
+      "total": 30,
+      "classes": {
+        "transformer": 2,
+        "res": 1,
+        "njf": 1,
+        "cap": 5,
+        "gnd": 5,
+        "junction": 16
+      }
+    },
+    {
+      "tile_id": "toshiba_val_05_if_t104_diodes",
+      "brand": "toshiba",
+      "split": "val",
+      "hard_negative": false,
+      "components": 32,
+      "junctions": 25,
+      "crossings": 1,
+      "total": 58,
+      "classes": {
+        "transformer": 1,
+        "polcap": 3,
+        "res": 8,
+        "gnd": 11,
+        "cap": 4,
+        "diode": 5,
+        "junction": 25,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "toshiba_val_06_psu_reg",
+      "brand": "toshiba",
+      "split": "val",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 26,
+      "crossings": 9,
+      "total": 51,
+      "classes": {
+        "cap": 2,
+        "diode": 3,
+        "polcap": 3,
+        "res": 1,
+        "gnd": 5,
+        "npn": 1,
+        "zener": 1,
+        "junction": 26,
+        "crossing": 9
+      }
+    },
+    {
+      "tile_id": "toshiba_val_07_hn_pkg_left",
+      "brand": "toshiba",
+      "split": "val",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "pioneer_tr_h01_ha1137_left",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 30,
+      "crossings": 13,
+      "total": 64,
+      "classes": {
+        "ic": 1,
+        "res": 5,
+        "polcap": 4,
+        "cap": 8,
+        "ind": 2,
+        "gnd": 1,
+        "junction": 30,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h02_ha1137_center",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 28,
+      "junctions": 40,
+      "crossings": 13,
+      "total": 81,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "res": 9,
+        "polcap": 4,
+        "cap": 10,
+        "ind": 2,
+        "gnd": 1,
+        "junction": 40,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h03_ha1137_right",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 26,
+      "junctions": 42,
+      "crossings": 24,
+      "total": 92,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "res": 8,
+        "polcap": 4,
+        "cap": 9,
+        "ind": 2,
+        "gnd": 1,
+        "junction": 42,
+        "crossing": 24
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h04_ha1156_left",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 24,
+      "junctions": 30,
+      "crossings": 21,
+      "total": 75,
+      "classes": {
+        "ic": 1,
+        "res": 11,
+        "cap": 6,
+        "polcap": 3,
+        "diode": 1,
+        "gnd": 2,
+        "junction": 30,
+        "crossing": 21
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h05_ha1156_center",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 23,
+      "junctions": 29,
+      "crossings": 21,
+      "total": 73,
+      "classes": {
+        "ic": 1,
+        "res": 11,
+        "cap": 5,
+        "polcap": 4,
+        "diode": 1,
+        "npn": 1,
+        "junction": 29,
+        "crossing": 21
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h06_ha1156_right",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 18,
+      "crossings": 14,
+      "total": 48,
+      "classes": {
+        "ic": 1,
+        "res": 8,
+        "polcap": 4,
+        "diode": 1,
+        "npn": 1,
+        "cap": 1,
+        "junction": 18,
+        "crossing": 14
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h07_rf_osc_2sc461",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 7,
+      "junctions": 10,
+      "crossings": 1,
+      "total": 18,
+      "classes": {
+        "transformer": 1,
+        "ind": 2,
+        "gnd": 2,
+        "cap": 2,
+        "junction": 10,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h08_mic_preamp",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 15,
+      "junctions": 17,
+      "crossings": 6,
+      "total": 38,
+      "classes": {
+        "gnd": 1,
+        "res": 8,
+        "cap": 3,
+        "polcap": 2,
+        "npn": 1,
+        "junction": 17,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h09_pwr_upper_l",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 24,
+      "junctions": 27,
+      "crossings": 5,
+      "total": 56,
+      "classes": {
+        "res": 14,
+        "cap": 4,
+        "pnp": 2,
+        "polcap": 3,
+        "diode": 1,
+        "junction": 27,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h10_pwr_upper_r",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 29,
+      "junctions": 27,
+      "crossings": 5,
+      "total": 61,
+      "classes": {
+        "res": 14,
+        "npn": 3,
+        "polcap": 3,
+        "diode": 3,
+        "pnp": 3,
+        "cap": 3,
+        "junction": 27,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h11_tone_vol_top",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 45,
+      "junctions": 39,
+      "crossings": 3,
+      "total": 87,
+      "classes": {
+        "res": 22,
+        "pnp": 3,
+        "cap": 11,
+        "gnd": 4,
+        "polcap": 4,
+        "npn": 1,
+        "junction": 39,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h12_tone_vol_bot",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 41,
+      "junctions": 46,
+      "crossings": 6,
+      "total": 93,
+      "classes": {
+        "res": 22,
+        "cap": 7,
+        "polcap": 5,
+        "pnp": 2,
+        "npn": 2,
+        "gnd": 3,
+        "junction": 46,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_h13_psu_xfmr_rect",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 2,
+      "junctions": 3,
+      "crossings": 0,
+      "total": 5,
+      "classes": {
+        "cap": 1,
+        "gnd": 1,
+        "junction": 3
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_hn01_title_banner",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn02_notes_res_cap",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn03_blank_top_r",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn04_blank_bot_l",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn05_blank_bot_r",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn06_sp_jacks_r",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "pioneer_tr_ov_01",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 45,
+      "crossings": 15,
+      "total": 81,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "cap": 6,
+        "polcap": 1,
+        "ind": 1,
+        "res": 7,
+        "diode": 1,
+        "gnd": 3,
+        "junction": 45,
+        "crossing": 15
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_02",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 5,
+      "junctions": 18,
+      "crossings": 12,
+      "total": 35,
+      "classes": {
+        "cap": 1,
+        "gnd": 2,
+        "res": 2,
+        "junction": 18,
+        "crossing": 12
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_03",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 26,
+      "junctions": 35,
+      "crossings": 23,
+      "total": 84,
+      "classes": {
+        "ic": 1,
+        "res": 12,
+        "cap": 6,
+        "polcap": 3,
+        "diode": 1,
+        "gnd": 2,
+        "npn": 1,
+        "junction": 35,
+        "crossing": 23
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_04",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 28,
+      "junctions": 33,
+      "crossings": 11,
+      "total": 72,
+      "classes": {
+        "cap": 9,
+        "res": 13,
+        "gnd": 2,
+        "polcap": 2,
+        "pnp": 2,
+        "junction": 33,
+        "crossing": 11
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_05",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 26,
+      "crossings": 6,
+      "total": 46,
+      "classes": {
+        "res": 10,
+        "cap": 2,
+        "polcap": 2,
+        "junction": 26,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_06",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 17,
+      "junctions": 19,
+      "crossings": 3,
+      "total": 39,
+      "classes": {
+        "res": 9,
+        "polcap": 2,
+        "cap": 4,
+        "gnd": 2,
+        "junction": 19,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_07",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 15,
+      "junctions": 12,
+      "crossings": 5,
+      "total": 32,
+      "classes": {
+        "res": 8,
+        "gnd": 1,
+        "cap": 4,
+        "polcap": 2,
+        "junction": 12,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_08",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 1,
+      "junctions": 5,
+      "crossings": 7,
+      "total": 13,
+      "classes": {
+        "gnd": 1,
+        "junction": 5,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_09",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 38,
+      "junctions": 34,
+      "crossings": 3,
+      "total": 75,
+      "classes": {
+        "res": 21,
+        "cap": 6,
+        "polcap": 6,
+        "gnd": 1,
+        "pnp": 2,
+        "npn": 2,
+        "junction": 34,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_10",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 18,
+      "junctions": 27,
+      "crossings": 9,
+      "total": 54,
+      "classes": {
+        "res": 14,
+        "cap": 3,
+        "gnd": 1,
+        "junction": 27,
+        "crossing": 9
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_11",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 9,
+      "junctions": 21,
+      "crossings": 14,
+      "total": 44,
+      "classes": {
+        "res": 7,
+        "gnd": 2,
+        "junction": 21,
+        "crossing": 14
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_12",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 6,
+      "junctions": 23,
+      "crossings": 16,
+      "total": 45,
+      "classes": {
+        "res": 6,
+        "junction": 23,
+        "crossing": 16
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_13",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 11,
+      "junctions": 16,
+      "crossings": 8,
+      "total": 35,
+      "classes": {
+        "gnd": 3,
+        "res": 5,
+        "cap": 2,
+        "polcap": 1,
+        "junction": 16,
+        "crossing": 8
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_14",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 20,
+      "junctions": 16,
+      "crossings": 1,
+      "total": 37,
+      "classes": {
+        "gnd": 1,
+        "cap": 6,
+        "res": 12,
+        "polcap": 1,
+        "junction": 16,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_15",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 6,
+      "junctions": 19,
+      "crossings": 12,
+      "total": 37,
+      "classes": {
+        "res": 5,
+        "gnd": 1,
+        "junction": 19,
+        "crossing": 12
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_16",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 9,
+      "crossings": 6,
+      "total": 23,
+      "classes": {
+        "res": 3,
+        "npn": 1,
+        "diode": 1,
+        "gnd": 1,
+        "polcap": 1,
+        "cap": 1,
+        "junction": 9,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_17",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 6,
+      "junctions": 8,
+      "crossings": 1,
+      "total": 15,
+      "classes": {
+        "res": 1,
+        "cap": 2,
+        "gnd": 3,
+        "junction": 8,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_18",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 3,
+      "junctions": 3,
+      "crossings": 0,
+      "total": 6,
+      "classes": {
+        "res": 2,
+        "gnd": 1,
+        "junction": 3
+      }
+    },
+    {
+      "tile_id": "pioneer_tr_ov_19",
+      "brand": "pioneer",
+      "split": "train",
+      "hard_negative": false,
+      "components": 6,
+      "junctions": 4,
+      "crossings": 1,
+      "total": 11,
+      "classes": {
+        "res": 4,
+        "gnd": 2,
+        "junction": 4,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "pioneer_val_01_am_ic_ha1138",
+      "brand": "pioneer",
+      "split": "val",
+      "hard_negative": false,
+      "components": 36,
+      "junctions": 51,
+      "crossings": 14,
+      "total": 101,
+      "classes": {
+        "ic": 1,
+        "transformer": 2,
+        "res": 9,
+        "polcap": 6,
+        "cap": 16,
+        "diode": 2,
+        "junction": 51,
+        "crossing": 14
+      }
+    },
+    {
+      "tile_id": "pioneer_val_02_phono_ta7136p",
+      "brand": "pioneer",
+      "split": "val",
+      "hard_negative": false,
+      "components": 51,
+      "junctions": 55,
+      "crossings": 6,
+      "total": 112,
+      "classes": {
+        "opamp": 2,
+        "polcap": 8,
+        "res": 20,
+        "cap": 18,
+        "gnd": 3,
+        "junction": 55,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "pioneer_val_03_rf_frontend",
+      "brand": "pioneer",
+      "split": "val",
+      "hard_negative": false,
+      "components": 42,
+      "junctions": 49,
+      "crossings": 5,
+      "total": 96,
+      "classes": {
+        "transformer": 3,
+        "cap": 22,
+        "res": 11,
+        "njf": 1,
+        "npn": 2,
+        "ind": 3,
+        "junction": 49,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "pioneer_val_04_af_muting",
+      "brand": "pioneer",
+      "split": "val",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 19,
+      "crossings": 1,
+      "total": 41,
+      "classes": {
+        "njf": 2,
+        "cap": 2,
+        "res": 10,
+        "pnp": 1,
+        "npn": 1,
+        "polcap": 3,
+        "diode": 1,
+        "gnd": 1,
+        "junction": 19,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "pioneer_val_05_pwr_amp_lower",
+      "brand": "pioneer",
+      "split": "val",
+      "hard_negative": false,
+      "components": 35,
+      "junctions": 33,
+      "crossings": 17,
+      "total": 85,
+      "classes": {
+        "diode": 3,
+        "polcap": 3,
+        "res": 18,
+        "cap": 4,
+        "pnp": 3,
+        "npn": 3,
+        "ind": 1,
+        "junction": 33,
+        "crossing": 17
+      }
+    },
+    {
+      "tile_id": "pioneer_val_06_psu_reg",
+      "brand": "pioneer",
+      "split": "val",
+      "hard_negative": false,
+      "components": 43,
+      "junctions": 67,
+      "crossings": 3,
+      "total": 113,
+      "classes": {
+        "transformer": 1,
+        "diode": 4,
+        "res": 18,
+        "npn": 3,
+        "polcap": 9,
+        "cap": 4,
+        "zener": 2,
+        "pnp": 1,
+        "gnd": 1,
+        "junction": 67,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "pioneer_val_07_hn_switch_table",
+      "brand": "pioneer",
+      "split": "val",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_01_ant_balun_input",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 7,
+      "junctions": 17,
+      "crossings": 8,
+      "total": 32,
+      "classes": {
+        "cap": 2,
+        "gnd": 2,
+        "res": 2,
+        "ind": 1,
+        "junction": 17,
+        "crossing": 8
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_02_frontend_rf_fet",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 43,
+      "junctions": 19,
+      "crossings": 0,
+      "total": 62,
+      "classes": {
+        "ind": 6,
+        "cap": 18,
+        "njf": 1,
+        "res": 1,
+        "gnd": 17,
+        "junction": 19
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_03_frontend_ic1_tr101",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 14,
+      "crossings": 3,
+      "total": 38,
+      "classes": {
+        "opamp": 1,
+        "res": 7,
+        "cap": 6,
+        "gnd": 6,
+        "npn": 1,
+        "junction": 14,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_04_if_tr102_tr104_d104",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 35,
+      "junctions": 32,
+      "crossings": 7,
+      "total": 74,
+      "classes": {
+        "res": 12,
+        "cap": 8,
+        "gnd": 9,
+        "diode": 2,
+        "npn": 3,
+        "polcap": 1,
+        "junction": 32,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_05_if_ic101_t101",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 31,
+      "junctions": 29,
+      "crossings": 6,
+      "total": 66,
+      "classes": {
+        "ic": 1,
+        "diode": 1,
+        "cap": 11,
+        "gnd": 6,
+        "npn": 1,
+        "res": 7,
+        "ind": 3,
+        "polcap": 1,
+        "junction": 29,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_06_disc_tr201_mpx_in",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 3,
+      "crossings": 5,
+      "total": 16,
+      "classes": {
+        "res": 3,
+        "npn": 1,
+        "cap": 2,
+        "gnd": 2,
+        "junction": 3,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_07_am_coils_t302_t303",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 26,
+      "junctions": 20,
+      "crossings": 3,
+      "total": 49,
+      "classes": {
+        "transformer": 3,
+        "cap": 13,
+        "gnd": 7,
+        "ind": 3,
+        "junction": 20,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_08_am_ic301_la1240",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 38,
+      "junctions": 37,
+      "crossings": 4,
+      "total": 79,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "cap": 11,
+        "res": 9,
+        "polcap": 5,
+        "gnd": 11,
+        "junction": 37,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_09_if_muting_left",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 26,
+      "junctions": 16,
+      "crossings": 8,
+      "total": 50,
+      "classes": {
+        "res": 9,
+        "cap": 2,
+        "gnd": 8,
+        "zener": 1,
+        "npn": 3,
+        "polcap": 3,
+        "junction": 16,
+        "crossing": 8
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_10_mpx_lpf_tr202_tr203",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 12,
+      "junctions": 16,
+      "crossings": 0,
+      "total": 28,
+      "classes": {
+        "gnd": 2,
+        "res": 8,
+        "npn": 2,
+        "junction": 16
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_11_mpx_lower_diodes",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 25,
+      "junctions": 34,
+      "crossings": 14,
+      "total": 73,
+      "classes": {
+        "res": 9,
+        "diode": 2,
+        "polcap": 3,
+        "cap": 3,
+        "gnd": 7,
+        "pnp": 1,
+        "junction": 34,
+        "crossing": 14
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_12_mpx_tr204_d204_d206",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 11,
+      "junctions": 5,
+      "crossings": 3,
+      "total": 19,
+      "classes": {
+        "npn": 1,
+        "res": 5,
+        "gnd": 2,
+        "diode": 3,
+        "junction": 5,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_13_tuning_meter_area",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 1,
+      "junctions": 2,
+      "crossings": 0,
+      "total": 3,
+      "classes": {
+        "polcap": 1,
+        "junction": 2
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_14_equalizer_upper",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 32,
+      "junctions": 35,
+      "crossings": 4,
+      "total": 71,
+      "classes": {
+        "res": 18,
+        "cap": 6,
+        "polcap": 5,
+        "npn": 3,
+        "junction": 35,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_15_tone_upper",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 33,
+      "junctions": 31,
+      "crossings": 4,
+      "total": 68,
+      "classes": {
+        "res": 18,
+        "cap": 7,
+        "polcap": 5,
+        "npn": 3,
+        "junction": 31,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_16_filters_upper",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 11,
+      "junctions": 24,
+      "crossings": 2,
+      "total": 37,
+      "classes": {
+        "cap": 4,
+        "res": 7,
+        "junction": 24,
+        "crossing": 2
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_17_filters_lower",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 11,
+      "junctions": 9,
+      "crossings": 5,
+      "total": 25,
+      "classes": {
+        "polcap": 1,
+        "res": 8,
+        "cap": 2,
+        "junction": 9,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_18_driver_upper_ic701_ic703",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 34,
+      "crossings": 13,
+      "total": 68,
+      "classes": {
+        "opamp": 2,
+        "polcap": 6,
+        "res": 6,
+        "cap": 7,
+        "junction": 34,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_19_driver_ic701_close",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 24,
+      "junctions": 28,
+      "crossings": 13,
+      "total": 65,
+      "classes": {
+        "opamp": 1,
+        "res": 12,
+        "polcap": 4,
+        "cap": 7,
+        "junction": 28,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_20_driver_ic703_close",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 27,
+      "crossings": 17,
+      "total": 60,
+      "classes": {
+        "opamp": 1,
+        "res": 5,
+        "cap": 6,
+        "ind": 1,
+        "polcap": 3,
+        "junction": 27,
+        "crossing": 17
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_21_driver_l701_out_upper",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 37,
+      "crossings": 6,
+      "total": 51,
+      "classes": {
+        "res": 4,
+        "ind": 1,
+        "cap": 2,
+        "polcap": 1,
+        "junction": 37,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_22_driver_l702_out_lower",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 30,
+      "crossings": 12,
+      "total": 56,
+      "classes": {
+        "cap": 2,
+        "res": 10,
+        "polcap": 1,
+        "ind": 1,
+        "junction": 30,
+        "crossing": 12
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_23_protect_circuit",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 28,
+      "junctions": 27,
+      "crossings": 9,
+      "total": 64,
+      "classes": {
+        "res": 9,
+        "diode": 6,
+        "npn": 3,
+        "polcap": 5,
+        "pnp": 1,
+        "cap": 4,
+        "junction": 27,
+        "crossing": 9
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_24_psu_d803_bridges_left",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 14,
+      "junctions": 15,
+      "crossings": 10,
+      "total": 39,
+      "classes": {
+        "transformer": 1,
+        "cap": 5,
+        "diode": 6,
+        "polcap": 1,
+        "gnd": 1,
+        "junction": 15,
+        "crossing": 10
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_25_power_xfmr_ac",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 1,
+      "junctions": 2,
+      "crossings": 1,
+      "total": 4,
+      "classes": {
+        "res": 1,
+        "junction": 2,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_26_tuner_c_board_bottom",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 9,
+      "junctions": 15,
+      "crossings": 1,
+      "total": 25,
+      "classes": {
+        "res": 7,
+        "gnd": 2,
+        "junction": 15,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_27_lamp_d808_led",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 2,
+      "junctions": 22,
+      "crossings": 3,
+      "total": 27,
+      "classes": {
+        "res": 1,
+        "diode": 1,
+        "junction": 22,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_28_textnote_wirebus",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 0,
+      "junctions": 1,
+      "crossings": 0,
+      "total": 1,
+      "classes": {
+        "junction": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_29_mpx_tr806_d809_zener",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 12,
+      "junctions": 15,
+      "crossings": 7,
+      "total": 34,
+      "classes": {
+        "res": 3,
+        "npn": 1,
+        "polcap": 3,
+        "zener": 1,
+        "gnd": 4,
+        "junction": 15,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_hn_01_legend_semi_top",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_02_legend_semi_mid",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_03_legend_semi_bot1",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_04_legend_semi_bot2",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_05_legend_wire_colors",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_06_table_fuse_cap",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_07_table_res_legend",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_01",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 24,
+      "junctions": 30,
+      "crossings": 7,
+      "total": 61,
+      "classes": {
+        "ic": 1,
+        "gnd": 2,
+        "cap": 9,
+        "res": 8,
+        "polcap": 4,
+        "junction": 30,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_02",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 20,
+      "junctions": 26,
+      "crossings": 6,
+      "total": 52,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "gnd": 2,
+        "cap": 7,
+        "res": 6,
+        "polcap": 3,
+        "junction": 26,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_03",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 9,
+      "junctions": 28,
+      "crossings": 13,
+      "total": 50,
+      "classes": {
+        "cap": 1,
+        "res": 3,
+        "diode": 1,
+        "polcap": 1,
+        "pnp": 1,
+        "gnd": 2,
+        "junction": 28,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_04",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 31,
+      "junctions": 26,
+      "crossings": 13,
+      "total": 70,
+      "classes": {
+        "npn": 3,
+        "res": 9,
+        "cap": 6,
+        "gnd": 11,
+        "polcap": 2,
+        "junction": 26,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_05",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 0,
+      "junctions": 29,
+      "crossings": 9,
+      "total": 38,
+      "classes": {
+        "junction": 29,
+        "crossing": 9
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_06",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 15,
+      "junctions": 13,
+      "crossings": 3,
+      "total": 31,
+      "classes": {
+        "diode": 3,
+        "res": 5,
+        "gnd": 2,
+        "npn": 1,
+        "zener": 1,
+        "polcap": 3,
+        "junction": 13,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_07",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 19,
+      "junctions": 26,
+      "crossings": 3,
+      "total": 48,
+      "classes": {
+        "res": 12,
+        "polcap": 3,
+        "cap": 2,
+        "npn": 2,
+        "junction": 26,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_08",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 13,
+      "crossings": 1,
+      "total": 30,
+      "classes": {
+        "opamp": 1,
+        "polcap": 4,
+        "res": 7,
+        "cap": 4,
+        "junction": 13,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_09",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 17,
+      "junctions": 21,
+      "crossings": 9,
+      "total": 47,
+      "classes": {
+        "res": 11,
+        "cap": 6,
+        "junction": 21,
+        "crossing": 9
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_10",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 16,
+      "junctions": 26,
+      "crossings": 8,
+      "total": 50,
+      "classes": {
+        "opamp": 2,
+        "polcap": 4,
+        "res": 5,
+        "cap": 5,
+        "junction": 26,
+        "crossing": 8
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_11",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 18,
+      "junctions": 23,
+      "crossings": 0,
+      "total": 41,
+      "classes": {
+        "res": 8,
+        "cap": 5,
+        "polcap": 2,
+        "npn": 3,
+        "junction": 23
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_12",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 0,
+      "junctions": 45,
+      "crossings": 4,
+      "total": 49,
+      "classes": {
+        "junction": 45,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_13",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 14,
+      "crossings": 4,
+      "total": 39,
+      "classes": {
+        "cap": 5,
+        "res": 6,
+        "polcap": 3,
+        "gnd": 7,
+        "junction": 14,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_14",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 13,
+      "junctions": 11,
+      "crossings": 1,
+      "total": 25,
+      "classes": {
+        "res": 3,
+        "gnd": 5,
+        "npn": 1,
+        "zener": 1,
+        "polcap": 3,
+        "junction": 11,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_15",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 3,
+      "junctions": 6,
+      "crossings": 1,
+      "total": 10,
+      "classes": {
+        "gnd": 2,
+        "res": 1,
+        "junction": 6,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_16",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 3,
+      "crossings": 2,
+      "total": 13,
+      "classes": {
+        "npn": 1,
+        "res": 3,
+        "gnd": 1,
+        "diode": 3,
+        "junction": 3,
+        "crossing": 2
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_17",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 4,
+      "junctions": 18,
+      "crossings": 6,
+      "total": 28,
+      "classes": {
+        "res": 4,
+        "junction": 18,
+        "crossing": 6
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_18",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 3,
+      "junctions": 19,
+      "crossings": 8,
+      "total": 30,
+      "classes": {
+        "polcap": 1,
+        "res": 2,
+        "junction": 19,
+        "crossing": 8
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_19",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 7,
+      "crossings": 1,
+      "total": 16,
+      "classes": {
+        "npn": 1,
+        "res": 1,
+        "polcap": 3,
+        "gnd": 3,
+        "junction": 7,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_20",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 11,
+      "junctions": 14,
+      "crossings": 7,
+      "total": 32,
+      "classes": {
+        "diode": 3,
+        "res": 3,
+        "polcap": 4,
+        "npn": 1,
+        "junction": 14,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_21",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 15,
+      "junctions": 16,
+      "crossings": 2,
+      "total": 33,
+      "classes": {
+        "res": 7,
+        "polcap": 3,
+        "cap": 2,
+        "npn": 3,
+        "junction": 16,
+        "crossing": 2
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_22",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 9,
+      "junctions": 12,
+      "crossings": 3,
+      "total": 24,
+      "classes": {
+        "cap": 3,
+        "res": 6,
+        "junction": 12,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_23",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 2,
+      "junctions": 32,
+      "crossings": 11,
+      "total": 45,
+      "classes": {
+        "polcap": 2,
+        "junction": 32,
+        "crossing": 11
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_24",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 11,
+      "junctions": 11,
+      "crossings": 4,
+      "total": 26,
+      "classes": {
+        "res": 3,
+        "npn": 1,
+        "polcap": 2,
+        "pnp": 1,
+        "cap": 2,
+        "diode": 2,
+        "junction": 11,
+        "crossing": 4
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_25",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 1,
+      "junctions": 2,
+      "crossings": 0,
+      "total": 3,
+      "classes": {
+        "gnd": 1,
+        "junction": 2
+      }
+    },
+    {
+      "tile_id": "yamaha_tr_ov_26",
+      "brand": "yamaha",
+      "split": "train",
+      "hard_negative": false,
+      "components": 8,
+      "junctions": 16,
+      "crossings": 5,
+      "total": 29,
+      "classes": {
+        "res": 4,
+        "ind": 1,
+        "cap": 3,
+        "junction": 16,
+        "crossing": 5
+      }
+    },
+    {
+      "tile_id": "yamaha_val_01_if_ic102_disc",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": false,
+      "components": 34,
+      "junctions": 38,
+      "crossings": 7,
+      "total": 79,
+      "classes": {
+        "ic": 1,
+        "transformer": 1,
+        "res": 8,
+        "diode": 2,
+        "cap": 11,
+        "polcap": 1,
+        "ind": 2,
+        "gnd": 8,
+        "junction": 38,
+        "crossing": 7
+      }
+    },
+    {
+      "tile_id": "yamaha_val_02_mpx_ic201",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": false,
+      "components": 38,
+      "junctions": 74,
+      "crossings": 13,
+      "total": 125,
+      "classes": {
+        "ic": 1,
+        "polcap": 5,
+        "res": 21,
+        "cap": 10,
+        "gnd": 1,
+        "junction": 74,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "yamaha_val_03_driver_ic702_ic704",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 33,
+      "crossings": 13,
+      "total": 67,
+      "classes": {
+        "opamp": 2,
+        "cap": 7,
+        "res": 6,
+        "polcap": 6,
+        "junction": 33,
+        "crossing": 13
+      }
+    },
+    {
+      "tile_id": "yamaha_val_04_equalizer_lower",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": false,
+      "components": 22,
+      "junctions": 23,
+      "crossings": 1,
+      "total": 46,
+      "classes": {
+        "res": 10,
+        "cap": 6,
+        "polcap": 3,
+        "npn": 3,
+        "junction": 23,
+        "crossing": 1
+      }
+    },
+    {
+      "tile_id": "yamaha_val_05_tone_lower",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": false,
+      "components": 21,
+      "junctions": 21,
+      "crossings": 2,
+      "total": 44,
+      "classes": {
+        "res": 11,
+        "polcap": 3,
+        "cap": 4,
+        "npn": 3,
+        "junction": 21,
+        "crossing": 2
+      }
+    },
+    {
+      "tile_id": "yamaha_val_06_power_supply_reg",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": false,
+      "components": 33,
+      "junctions": 46,
+      "crossings": 3,
+      "total": 82,
+      "classes": {
+        "npn": 3,
+        "diode": 1,
+        "res": 13,
+        "polcap": 11,
+        "cap": 2,
+        "zener": 1,
+        "pnp": 2,
+        "junction": 46,
+        "crossing": 3
+      }
+    },
+    {
+      "tile_id": "yamaha_val_07_if_muting_right",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": false,
+      "components": 35,
+      "junctions": 24,
+      "crossings": 15,
+      "total": 74,
+      "classes": {
+        "npn": 6,
+        "gnd": 9,
+        "res": 14,
+        "polcap": 2,
+        "pnp": 4,
+        "junction": 24,
+        "crossing": 15
+      }
+    },
+    {
+      "tile_id": "yamaha_val_08_hn_legend_semi",
+      "brand": "yamaha",
+      "split": "val",
+      "hard_negative": true,
+      "components": 0,
+      "junctions": 0,
+      "crossings": 0,
+      "total": 0
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "audit_summary": "Verified Pass-1 resistor (#0) and chassis ground (#1) boxes as accurate and tightly framed. Added 1 missed vertical resistor (R111) partially visible at the top edge.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 202,
+      "xmin": 0,
+      "ymax": 229,
+      "xmax": 64,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 461,
+      "xmin": 81,
+      "ymax": 490,
+      "xmax": 124,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 559,
+      "ymax": 26,
+      "xmax": 586,
+      "refdes": "R111",
+      "part_number": null
+    }
+  ]
+}

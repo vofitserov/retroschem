@@ -1,0 +1,63 @@
+{
+  "audit_summary": "Verified all 5 Pass-1 resistor boxes (R411, R412, R413, R414, R415) as accurate and tightly framed. Added 1 missed partially visible vertical resistor along the bottom-right edge next to R415. Confirmed RCA jacks (J402-J406) and text labels are properly excluded.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 33,
+      "xmin": 456,
+      "ymax": 117,
+      "xmax": 496,
+      "refdes": "R411",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 133,
+      "xmin": 532,
+      "ymax": 215,
+      "xmax": 571,
+      "refdes": "R412",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 247,
+      "xmin": 776,
+      "ymax": 284,
+      "xmax": 864,
+      "refdes": "R413",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 489,
+      "xmin": 773,
+      "ymax": 528,
+      "xmax": 862,
+      "refdes": "R414",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 798,
+      "xmin": 909,
+      "ymax": 881,
+      "xmax": 948,
+      "refdes": "R415",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 821,
+      "xmin": 985,
+      "ymax": 893,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

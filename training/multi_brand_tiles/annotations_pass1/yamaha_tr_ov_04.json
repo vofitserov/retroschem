@@ -1,0 +1,257 @@
+{
+  "summary": "FM IF amplifier and ceramic filter coupling stage featuring NPN transistor TR102 (2SC1815), biasing resistors, decoupling capacitors, and chassis ground connections.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 21,
+      "xmin": 902,
+      "ymax": 64,
+      "xmax": 928,
+      "refdes": "R116",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 24,
+      "xmin": 229,
+      "ymax": 113,
+      "xmax": 317,
+      "refdes": "TR102",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "res",
+      "ymin": 68,
+      "xmin": 544,
+      "ymax": 111,
+      "xmax": 570,
+      "refdes": "R112",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 98,
+      "xmin": 902,
+      "ymax": 144,
+      "xmax": 928,
+      "refdes": "R117",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 123,
+      "xmin": 386,
+      "ymax": 162,
+      "xmax": 419,
+      "refdes": "C107",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 243,
+      "xmin": 755,
+      "ymax": 282,
+      "xmax": 789,
+      "refdes": "C112",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 306,
+      "xmin": 289,
+      "ymax": 353,
+      "xmax": 316,
+      "refdes": "R110",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 306,
+      "xmin": 654,
+      "ymax": 351,
+      "xmax": 681,
+      "refdes": "R114",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 308,
+      "xmin": 142,
+      "ymax": 354,
+      "xmax": 168,
+      "refdes": "R107",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 312,
+      "xmin": 200,
+      "ymax": 347,
+      "xmax": 238,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 316,
+      "xmin": 447,
+      "ymax": 350,
+      "xmax": 485,
+      "refdes": "C108",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 71,
+      "ymax": 450,
+      "xmax": 109,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 137,
+      "ymax": 450,
+      "xmax": 175,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 202,
+      "ymax": 450,
+      "xmax": 240,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 284,
+      "ymax": 450,
+      "xmax": 322,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 331,
+      "ymax": 450,
+      "xmax": 369,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 448,
+      "ymax": 450,
+      "xmax": 486,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 493,
+      "ymax": 450,
+      "xmax": 531,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 427,
+      "xmin": 648,
+      "ymax": 450,
+      "xmax": 686,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 472,
+      "xmin": 606,
+      "ymax": 510,
+      "xmax": 640,
+      "refdes": "C110",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 476,
+      "xmin": 779,
+      "ymax": 516,
+      "xmax": 814,
+      "refdes": "C113",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 535,
+      "xmin": 545,
+      "ymax": 581,
+      "xmax": 573,
+      "refdes": "R113",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 566,
+      "xmin": 895,
+      "ymax": 601,
+      "xmax": 935,
+      "refdes": "C138",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 666,
+      "xmin": 895,
+      "ymax": 689,
+      "xmax": 934,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 670,
+      "xmin": 712,
+      "ymax": 693,
+      "xmax": 751,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 949,
+      "xmin": 109,
+      "ymax": 985,
+      "xmax": 149,
+      "refdes": "C128",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 972,
+      "xmin": 279,
+      "ymax": 999,
+      "xmax": 326,
+      "refdes": "R131",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 972,
+      "xmin": 668,
+      "ymax": 999,
+      "xmax": 714,
+      "refdes": "R133",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "audit_summary": "Verified Pass-1 detection: the single vertical resistor at the bottom-left is accurately classified and tightly bounded. No missed components, false positives, or misclassifications found in this tile.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 924,
+      "xmin": 13,
+      "ymax": 961,
+      "xmax": 37,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

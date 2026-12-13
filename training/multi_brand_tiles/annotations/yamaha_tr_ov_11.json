@@ -1,0 +1,171 @@
+{
+  "audit_summary": "Verified all 18 Pass-1 detections against the clean tile; all component classes (res, cap, polcap, npn), reference designators, part numbers, and tight bounding boxes are accurate. Correctly excluded the PJ402-1 phono jack, legend icons, and heavily cropped edge slivers at the far left and far right borders.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 428,
+      "xmin": 200,
+      "ymax": 476,
+      "xmax": 224,
+      "refdes": "R405",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 426,
+      "xmin": 548,
+      "ymax": 476,
+      "xmax": 573,
+      "refdes": "R413",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 590,
+      "xmin": 321,
+      "ymax": 629,
+      "xmax": 355,
+      "refdes": "C409",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 593,
+      "xmin": 604,
+      "ymax": 633,
+      "xmax": 640,
+      "refdes": "C413",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 596,
+      "xmin": 683,
+      "ymax": 622,
+      "xmax": 729,
+      "refdes": "R419",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 640,
+      "xmin": 395,
+      "ymax": 729,
+      "xmax": 481,
+      "refdes": "TR403",
+      "part_number": "2SC1815(Y,GR)"
+    },
+    {
+      "cls": "npn",
+      "ymin": 705,
+      "xmin": 142,
+      "ymax": 796,
+      "xmax": 230,
+      "refdes": "TR401",
+      "part_number": "2SC2240(GR,BL) or 2SC2300"
+    },
+    {
+      "cls": "npn",
+      "ymin": 704,
+      "xmin": 492,
+      "ymax": 794,
+      "xmax": 581,
+      "refdes": "TR405",
+      "part_number": "2SC1815(Y,GR)"
+    },
+    {
+      "cls": "res",
+      "ymin": 714,
+      "xmin": 375,
+      "ymax": 762,
+      "xmax": 401,
+      "refdes": "R427",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 786,
+      "xmin": 244,
+      "ymax": 826,
+      "xmax": 279,
+      "refdes": "C415",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 786,
+      "xmin": 324,
+      "ymax": 826,
+      "xmax": 359,
+      "refdes": "C419",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 847,
+      "xmin": 669,
+      "ymax": 895,
+      "xmax": 695,
+      "refdes": "R417",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 854,
+      "xmin": 717,
+      "ymax": 890,
+      "xmax": 757,
+      "refdes": "C421",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 868,
+      "xmin": 235,
+      "ymax": 893,
+      "xmax": 282,
+      "refdes": "R421",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 868,
+      "xmin": 320,
+      "ymax": 893,
+      "xmax": 366,
+      "refdes": "R425",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 937,
+      "xmin": 153,
+      "ymax": 977,
+      "xmax": 188,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 937,
+      "xmin": 323,
+      "ymax": 977,
+      "xmax": 358,
+      "refdes": "C417",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 942,
+      "xmin": 233,
+      "ymax": 968,
+      "xmax": 280,
+      "refdes": "R423",
+      "part_number": null
+    }
+  ]
+}

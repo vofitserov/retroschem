@@ -1,0 +1,32 @@
+{
+  "summary": "Tape monitor switch section (S402-2) with associated coupling resistors (R402, R446) and filter capacitor (C404).",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 399,
+      "xmin": 842,
+      "ymax": 441,
+      "xmax": 938,
+      "refdes": "R402",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 637,
+      "xmin": 695,
+      "ymax": 730,
+      "xmax": 734,
+      "refdes": "R446",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 708,
+      "xmin": 853,
+      "ymax": 740,
+      "xmax": 896,
+      "refdes": "C404",
+      "part_number": null
+    }
+  ]
+}

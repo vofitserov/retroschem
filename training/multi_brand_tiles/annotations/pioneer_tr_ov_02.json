@@ -1,0 +1,54 @@
+{
+  "audit_summary": "Verified all 5 Pass-1 detections (C105 cap, 2 gnd combs, R33 and R34 resistors). All classes and bounding boxes are accurate and tight; rotary switches S8 2/2 F and S8 2/2 R are properly excluded and no components were missed.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 0,
+      "xmin": 848,
+      "ymax": 24,
+      "xmax": 883,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 44,
+      "xmin": 844,
+      "ymax": 74,
+      "xmax": 885,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 342,
+      "xmin": 956,
+      "ymax": 371,
+      "xmax": 1000,
+      "refdes": "R33",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 568,
+      "xmin": 933,
+      "ymax": 597,
+      "xmax": 996,
+      "refdes": "R34",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 900,
+      "xmin": 612,
+      "ymax": 926,
+      "xmax": 650,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "audit_summary": "Verified all 5 Pass-1 annotations (gnd, R433, R434, C421, C422). All classes, reference designators, and tight bounding boxes are accurate. Confirmed no missed components and properly excluded voltage callouts, switch S405, dashed shield lines, and cropped edge fragments.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 507,
+      "xmin": 869,
+      "ymax": 544,
+      "xmax": 931,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 613,
+      "xmin": 190,
+      "ymax": 652,
+      "xmax": 287,
+      "refdes": "R433",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 793,
+      "xmin": 195,
+      "ymax": 832,
+      "xmax": 292,
+      "refdes": "R434",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 900,
+      "xmin": 242,
+      "ymax": 945,
+      "xmax": 281,
+      "refdes": "C421",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 901,
+      "xmin": 575,
+      "ymax": 945,
+      "xmax": 615,
+      "refdes": "C422",
+      "part_number": null
+    }
+  ]
+}

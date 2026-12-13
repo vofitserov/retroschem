@@ -1,0 +1,81 @@
+{
+  "audit_summary": "All 8 Pass-1 detections (1 NPN transistor TR204, 3 resistors R239/R240/R241, 3 circled diodes/LEDs D204/D205/D206, and 1 chassis ground) are accurately classified and tightly bounded with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 400,
+      "xmin": 0,
+      "ymax": 492,
+      "xmax": 87,
+      "refdes": "TR204",
+      "part_number": "2SC1815"
+    },
+    {
+      "cls": "res",
+      "ymin": 493,
+      "xmin": 57,
+      "ymax": 537,
+      "xmax": 84,
+      "refdes": "R239",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 493,
+      "xmin": 130,
+      "ymax": 536,
+      "xmax": 156,
+      "refdes": "R240",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 611,
+      "xmin": 434,
+      "ymax": 634,
+      "xmax": 472,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 664,
+      "xmin": 36,
+      "ymax": 733,
+      "xmax": 106,
+      "refdes": "D204",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "diode",
+      "ymin": 664,
+      "xmin": 111,
+      "ymax": 733,
+      "xmax": 179,
+      "refdes": "D205",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "diode",
+      "ymin": 665,
+      "xmin": 184,
+      "ymax": 734,
+      "xmax": 251,
+      "refdes": "D206",
+      "part_number": "SLP-14"
+    },
+    {
+      "cls": "res",
+      "ymin": 763,
+      "xmin": 204,
+      "ymax": 807,
+      "xmax": 230,
+      "refdes": "R241",
+      "part_number": null
+    }
+  ]
+}

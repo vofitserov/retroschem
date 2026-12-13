@@ -1,0 +1,63 @@
+{
+  "audit_summary": "All 6 Pass-1 resistor detections (R86, R91, R82, R89, and two edge-adjacent resistors) are accurate with tight bounding boxes. No missed components, misclassifications, or false positives were found; switches (S8, S4, S5) and the DIN jack are correctly excluded.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 817,
+      "xmin": 306,
+      "ymax": 844,
+      "xmax": 374,
+      "refdes": "R86",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 854,
+      "xmin": 795,
+      "ymax": 917,
+      "xmax": 824,
+      "refdes": "R91",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 890,
+      "xmin": 87,
+      "ymax": 917,
+      "xmax": 151,
+      "refdes": "R82",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 890,
+      "xmin": 589,
+      "ymax": 916,
+      "xmax": 651,
+      "refdes": "R89",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 895,
+      "xmin": 946,
+      "ymax": 959,
+      "xmax": 974,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 948,
+      "xmin": 87,
+      "ymax": 976,
+      "xmax": 151,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

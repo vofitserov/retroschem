@@ -1,0 +1,50 @@
+{
+  "summary": "Output stage around op-amp Q401 (RC4558P-L) showing feedback/output resistors R433 and R434, switch S405 with coupling/compensation capacitors C421 and C422, and a chassis ground connection on the right.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 507,
+      "xmin": 869,
+      "ymax": 544,
+      "xmax": 931,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 613,
+      "xmin": 190,
+      "ymax": 652,
+      "xmax": 287,
+      "refdes": "R433",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 793,
+      "xmin": 195,
+      "ymax": 832,
+      "xmax": 292,
+      "refdes": "R434",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 900,
+      "xmin": 242,
+      "ymax": 945,
+      "xmax": 281,
+      "refdes": "C421",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 901,
+      "xmin": 575,
+      "ymax": 945,
+      "xmax": 615,
+      "refdes": "C422",
+      "part_number": null
+    }
+  ]
+}

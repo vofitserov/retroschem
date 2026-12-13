@@ -1,0 +1,18 @@
+{
+  "audit_summary": "Verified the entire tile; the single chassis ground symbol (#0 gnd) is accurately classified and tightly bounded, and no other target components (excluding the SW101-1 switch and border/bus lines) are present.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 231,
+      "xmin": 688,
+      "ymax": 257,
+      "xmax": 729,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

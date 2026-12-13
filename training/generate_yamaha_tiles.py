@@ -160,16 +160,18 @@ def _ensure_ssl_certs() -> None:
             pass
 
 
-def _build_client(project: Optional[str] = None, location: str = "global"):
+def _build_client(project: Optional[str] = None, location: str = "global", timeout_ms: int = 90_000):
     _ensure_ssl_certs()
     from google import genai
+    from google.genai import types
 
+    http_opts = types.HttpOptions(timeout=int(timeout_ms)) if timeout_ms and timeout_ms > 0 else None
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     gcp_project = project or os.environ.get("GOOGLE_CLOUD_PROJECT")
     if gcp_project and not api_key:
-        return genai.Client(enterprise=True, project=gcp_project, location=location)
+        return genai.Client(enterprise=True, project=gcp_project, location=location, http_options=http_opts)
     if api_key:
-        return genai.Client(api_key=api_key)
+        return genai.Client(api_key=api_key, http_options=http_opts)
     raise RuntimeError("Set GOOGLE_CLOUD_PROJECT (with ADC) or GEMINI_API_KEY to run Gemini annotation.")
 
 

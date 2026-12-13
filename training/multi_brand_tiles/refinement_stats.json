@@ -1,0 +1,1247 @@
+{
+  "model": "gemini-4-neon",
+  "elapsed_sec": 87.3,
+  "total_targets": 172,
+  "errors": [],
+  "by_status": {
+    "cached": 143,
+    "hard_negative_empty": 22,
+    "annotated": 7
+  },
+  "total_p1_objects": 2458,
+  "total_p2_objects": 2485,
+  "tiles": [
+    {
+      "tile_id": "pioneer_tr_h01_ha1137_left",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 21,
+      "p2": 21
+    },
+    {
+      "tile_id": "pioneer_tr_h02_ha1137_center",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 28,
+      "p2": 28
+    },
+    {
+      "tile_id": "pioneer_tr_h03_ha1137_right",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 26,
+      "p2": 26
+    },
+    {
+      "tile_id": "pioneer_tr_h04_ha1156_left",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 24,
+      "p2": 24
+    },
+    {
+      "tile_id": "pioneer_tr_h05_ha1156_center",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 23,
+      "p2": 23
+    },
+    {
+      "tile_id": "pioneer_tr_h06_ha1156_right",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "pioneer_tr_h07_rf_osc_2sc461",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 7,
+      "p2": 7
+    },
+    {
+      "tile_id": "pioneer_tr_h08_mic_preamp",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 14,
+      "p2": 15
+    },
+    {
+      "tile_id": "pioneer_tr_h09_pwr_upper_l",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 24,
+      "p2": 24
+    },
+    {
+      "tile_id": "pioneer_tr_h10_pwr_upper_r",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 29,
+      "p2": 29
+    },
+    {
+      "tile_id": "pioneer_tr_h11_tone_vol_top",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 45,
+      "p2": 45
+    },
+    {
+      "tile_id": "pioneer_tr_h12_tone_vol_bot",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 41,
+      "p2": 41
+    },
+    {
+      "tile_id": "pioneer_tr_h13_psu_xfmr_rect",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 2,
+      "p2": 2
+    },
+    {
+      "tile_id": "pioneer_tr_hn01_title_banner",
+      "brand": "pioneer",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn02_notes_res_cap",
+      "brand": "pioneer",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn03_blank_top_r",
+      "brand": "pioneer",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn04_blank_bot_l",
+      "brand": "pioneer",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn05_blank_bot_r",
+      "brand": "pioneer",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "pioneer_tr_hn06_sp_jacks_r",
+      "brand": "pioneer",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "pioneer_tr_ov_01",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 20,
+      "p2": 21
+    },
+    {
+      "tile_id": "pioneer_tr_ov_02",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 5,
+      "p2": 5
+    },
+    {
+      "tile_id": "pioneer_tr_ov_03",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 26,
+      "p2": 26
+    },
+    {
+      "tile_id": "pioneer_tr_ov_04",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 28,
+      "p2": 28
+    },
+    {
+      "tile_id": "pioneer_tr_ov_05",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "pioneer_tr_ov_06",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 17,
+      "p2": 17
+    },
+    {
+      "tile_id": "pioneer_tr_ov_07",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 15,
+      "p2": 15
+    },
+    {
+      "tile_id": "pioneer_tr_ov_08",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 1,
+      "p2": 1
+    },
+    {
+      "tile_id": "pioneer_tr_ov_09",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 38,
+      "p2": 38
+    },
+    {
+      "tile_id": "pioneer_tr_ov_10",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 18,
+      "p2": 18
+    },
+    {
+      "tile_id": "pioneer_tr_ov_11",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 9,
+      "p2": 9
+    },
+    {
+      "tile_id": "pioneer_tr_ov_12",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 6,
+      "p2": 6
+    },
+    {
+      "tile_id": "pioneer_tr_ov_13",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 10,
+      "p2": 11
+    },
+    {
+      "tile_id": "pioneer_tr_ov_14",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 19,
+      "p2": 20
+    },
+    {
+      "tile_id": "pioneer_tr_ov_15",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 6,
+      "p2": 6
+    },
+    {
+      "tile_id": "pioneer_tr_ov_16",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 8,
+      "p2": 8
+    },
+    {
+      "tile_id": "pioneer_tr_ov_17",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 6,
+      "p2": 6
+    },
+    {
+      "tile_id": "pioneer_tr_ov_18",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 2,
+      "p2": 3
+    },
+    {
+      "tile_id": "pioneer_tr_ov_19",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 6,
+      "p2": 6
+    },
+    {
+      "tile_id": "pioneer_val_01_am_ic_ha1138",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 35,
+      "p2": 36
+    },
+    {
+      "tile_id": "pioneer_val_02_phono_ta7136p",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 51,
+      "p2": 51
+    },
+    {
+      "tile_id": "pioneer_val_03_rf_frontend",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 42,
+      "p2": 42
+    },
+    {
+      "tile_id": "pioneer_val_04_af_muting",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 21,
+      "p2": 21
+    },
+    {
+      "tile_id": "pioneer_val_05_pwr_amp_lower",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 35,
+      "p2": 35
+    },
+    {
+      "tile_id": "pioneer_val_06_psu_reg",
+      "brand": "pioneer",
+      "status": "cached",
+      "p1": 43,
+      "p2": 43
+    },
+    {
+      "tile_id": "pioneer_val_07_hn_switch_table",
+      "brand": "pioneer",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_h01_if_ha11211_left",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "toshiba_tr_h02_if_ha11211_center",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 17,
+      "p2": 18
+    },
+    {
+      "tile_id": "toshiba_tr_h03_if_ha11211_right",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 17,
+      "p2": 17
+    },
+    {
+      "tile_id": "toshiba_tr_h04_tone_rc4558_upper",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 22,
+      "p2": 22
+    },
+    {
+      "tile_id": "toshiba_tr_h05_tone_rc4558_center",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 29,
+      "p2": 29
+    },
+    {
+      "tile_id": "toshiba_tr_h06_tone_rc4558_lower",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 32,
+      "p2": 32
+    },
+    {
+      "tile_id": "toshiba_tr_h07_pwr_stk463_l_top",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "toshiba_tr_h08_pwr_stk463_l_mid",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "toshiba_tr_h09_pwr_stk463_l_low",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 13,
+      "p2": 14
+    },
+    {
+      "tile_id": "toshiba_tr_h10_frontend_2sc535",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 23,
+      "p2": 24
+    },
+    {
+      "tile_id": "toshiba_tr_h11_frontend_2sc461",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 17,
+      "p2": 17
+    },
+    {
+      "tile_id": "toshiba_tr_h12_fm_if_q101",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 19,
+      "p2": 19
+    },
+    {
+      "tile_id": "toshiba_tr_h13_if_t101_top",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 13,
+      "p2": 13
+    },
+    {
+      "tile_id": "toshiba_tr_h14_am_if_q102",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "toshiba_tr_h15_am_t103_left",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 12,
+      "p2": 12
+    },
+    {
+      "tile_id": "toshiba_tr_h16_mpx_diodes",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 19,
+      "p2": 19
+    },
+    {
+      "tile_id": "toshiba_tr_h17_psu_bridge_low",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "toshiba_tr_h18_psu_t901_ac",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 2,
+      "p2": 2
+    },
+    {
+      "tile_id": "toshiba_tr_hn01_pkg_bjts",
+      "brand": "toshiba",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn02_pkg_rc4558_upc",
+      "brand": "toshiba",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn03_title_banner",
+      "brand": "toshiba",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn04_switch_table",
+      "brand": "toshiba",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn05_sp_terminals",
+      "brand": "toshiba",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_hn06_footer_fig",
+      "brand": "toshiba",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_ov_01",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 13,
+      "p2": 13
+    },
+    {
+      "tile_id": "toshiba_tr_ov_02",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "toshiba_tr_ov_03",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 14,
+      "p2": 16
+    },
+    {
+      "tile_id": "toshiba_tr_ov_04",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 13,
+      "p2": 15
+    },
+    {
+      "tile_id": "toshiba_tr_ov_05",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 11,
+      "p2": 11
+    },
+    {
+      "tile_id": "toshiba_tr_ov_06",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 1,
+      "p2": 1
+    },
+    {
+      "tile_id": "toshiba_tr_ov_07",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 5,
+      "p2": 6
+    },
+    {
+      "tile_id": "toshiba_tr_ov_08",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 5,
+      "p2": 5
+    },
+    {
+      "tile_id": "toshiba_tr_ov_09",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 7,
+      "p2": 8
+    },
+    {
+      "tile_id": "toshiba_tr_ov_10",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 13,
+      "p2": 13
+    },
+    {
+      "tile_id": "toshiba_tr_ov_11",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 22,
+      "p2": 22
+    },
+    {
+      "tile_id": "toshiba_tr_ov_12",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 4,
+      "p2": 4
+    },
+    {
+      "tile_id": "toshiba_tr_ov_13",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 16,
+      "p2": 17
+    },
+    {
+      "tile_id": "toshiba_tr_ov_14",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 7,
+      "p2": 7
+    },
+    {
+      "tile_id": "toshiba_tr_ov_15",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 2,
+      "p2": 2
+    },
+    {
+      "tile_id": "toshiba_tr_ov_16",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 8,
+      "p2": 8
+    },
+    {
+      "tile_id": "toshiba_tr_ov_17",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_ov_18",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 7,
+      "p2": 8
+    },
+    {
+      "tile_id": "toshiba_tr_ov_19",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 2,
+      "p2": 2
+    },
+    {
+      "tile_id": "toshiba_tr_ov_20",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 4,
+      "p2": 4
+    },
+    {
+      "tile_id": "toshiba_tr_ov_21",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 4,
+      "p2": 4
+    },
+    {
+      "tile_id": "toshiba_tr_ov_22",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 6,
+      "p2": 6
+    },
+    {
+      "tile_id": "toshiba_tr_ov_23",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 16,
+      "p2": 17
+    },
+    {
+      "tile_id": "toshiba_tr_ov_24",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 3,
+      "p2": 3
+    },
+    {
+      "tile_id": "toshiba_tr_ov_25",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "toshiba_tr_ov_26",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 5,
+      "p2": 6
+    },
+    {
+      "tile_id": "toshiba_val_01_mpx_upc1161",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 25,
+      "p2": 24
+    },
+    {
+      "tile_id": "toshiba_val_02_eq_rc4558",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 45,
+      "p2": 46
+    },
+    {
+      "tile_id": "toshiba_val_03_pwr_stk463_r",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "toshiba_val_04_frontend_rf",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "toshiba_val_05_if_t104_diodes",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 31,
+      "p2": 32
+    },
+    {
+      "tile_id": "toshiba_val_06_psu_reg",
+      "brand": "toshiba",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "toshiba_val_07_hn_pkg_left",
+      "brand": "toshiba",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_01_ant_balun_input",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 7,
+      "p2": 7
+    },
+    {
+      "tile_id": "yamaha_tr_02_frontend_rf_fet",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 43,
+      "p2": 43
+    },
+    {
+      "tile_id": "yamaha_tr_03_frontend_ic1_tr101",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 21,
+      "p2": 21
+    },
+    {
+      "tile_id": "yamaha_tr_04_if_tr102_tr104_d104",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 35,
+      "p2": 35
+    },
+    {
+      "tile_id": "yamaha_tr_05_if_ic101_t101",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 29,
+      "p2": 31
+    },
+    {
+      "tile_id": "yamaha_tr_06_disc_tr201_mpx_in",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 8,
+      "p2": 8
+    },
+    {
+      "tile_id": "yamaha_tr_07_am_coils_t302_t303",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 25,
+      "p2": 26
+    },
+    {
+      "tile_id": "yamaha_tr_08_am_ic301_la1240",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 38,
+      "p2": 38
+    },
+    {
+      "tile_id": "yamaha_tr_09_if_muting_left",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 26,
+      "p2": 26
+    },
+    {
+      "tile_id": "yamaha_tr_10_mpx_lpf_tr202_tr203",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 14,
+      "p2": 12
+    },
+    {
+      "tile_id": "yamaha_tr_11_mpx_lower_diodes",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 25,
+      "p2": 25
+    },
+    {
+      "tile_id": "yamaha_tr_12_mpx_tr204_d204_d206",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 11,
+      "p2": 11
+    },
+    {
+      "tile_id": "yamaha_tr_13_tuning_meter_area",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 1,
+      "p2": 1
+    },
+    {
+      "tile_id": "yamaha_tr_14_equalizer_upper",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 32,
+      "p2": 32
+    },
+    {
+      "tile_id": "yamaha_tr_15_tone_upper",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 32,
+      "p2": 33
+    },
+    {
+      "tile_id": "yamaha_tr_16_filters_upper",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 11,
+      "p2": 11
+    },
+    {
+      "tile_id": "yamaha_tr_17_filters_lower",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 11,
+      "p2": 11
+    },
+    {
+      "tile_id": "yamaha_tr_18_driver_upper_ic701_ic703",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 21,
+      "p2": 21
+    },
+    {
+      "tile_id": "yamaha_tr_19_driver_ic701_close",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 24,
+      "p2": 24
+    },
+    {
+      "tile_id": "yamaha_tr_20_driver_ic703_close",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "yamaha_tr_21_driver_l701_out_upper",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 8,
+      "p2": 8
+    },
+    {
+      "tile_id": "yamaha_tr_22_driver_l702_out_lower",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "yamaha_tr_23_protect_circuit",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 28,
+      "p2": 28
+    },
+    {
+      "tile_id": "yamaha_tr_24_psu_d803_bridges_left",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 14,
+      "p2": 14
+    },
+    {
+      "tile_id": "yamaha_tr_25_power_xfmr_ac",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 1,
+      "p2": 1
+    },
+    {
+      "tile_id": "yamaha_tr_26_tuner_c_board_bottom",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 9,
+      "p2": 9
+    },
+    {
+      "tile_id": "yamaha_tr_27_lamp_d808_led",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 2,
+      "p2": 2
+    },
+    {
+      "tile_id": "yamaha_tr_28_textnote_wirebus",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_29_mpx_tr806_d809_zener",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 12,
+      "p2": 12
+    },
+    {
+      "tile_id": "yamaha_tr_hn_01_legend_semi_top",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_02_legend_semi_mid",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_03_legend_semi_bot1",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_04_legend_semi_bot2",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_05_legend_wire_colors",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_06_table_fuse_cap",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_hn_07_table_res_legend",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_01",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 24,
+      "p2": 24
+    },
+    {
+      "tile_id": "yamaha_tr_ov_02",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 20,
+      "p2": 20
+    },
+    {
+      "tile_id": "yamaha_tr_ov_03",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 9,
+      "p2": 9
+    },
+    {
+      "tile_id": "yamaha_tr_ov_04",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 28,
+      "p2": 31
+    },
+    {
+      "tile_id": "yamaha_tr_ov_05",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_06",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 15,
+      "p2": 15
+    },
+    {
+      "tile_id": "yamaha_tr_ov_07",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 19,
+      "p2": 19
+    },
+    {
+      "tile_id": "yamaha_tr_ov_08",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "yamaha_tr_ov_09",
+      "brand": "yamaha",
+      "status": "annotated",
+      "p1": 17,
+      "p2": 17,
+      "added": 0,
+      "removed": 0,
+      "reclassified": 0,
+      "adjusted": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_10",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 16,
+      "p2": 16
+    },
+    {
+      "tile_id": "yamaha_tr_ov_11",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 18,
+      "p2": 18
+    },
+    {
+      "tile_id": "yamaha_tr_ov_12",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 0,
+      "p2": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_13",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 21,
+      "p2": 21
+    },
+    {
+      "tile_id": "yamaha_tr_ov_14",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 12,
+      "p2": 13
+    },
+    {
+      "tile_id": "yamaha_tr_ov_15",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 3,
+      "p2": 3
+    },
+    {
+      "tile_id": "yamaha_tr_ov_16",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 8,
+      "p2": 8
+    },
+    {
+      "tile_id": "yamaha_tr_ov_17",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 4,
+      "p2": 4
+    },
+    {
+      "tile_id": "yamaha_tr_ov_18",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 3,
+      "p2": 3
+    },
+    {
+      "tile_id": "yamaha_tr_ov_19",
+      "brand": "yamaha",
+      "status": "annotated",
+      "p1": 8,
+      "p2": 8,
+      "added": 0,
+      "removed": 0,
+      "reclassified": 0,
+      "adjusted": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_20",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 11,
+      "p2": 11
+    },
+    {
+      "tile_id": "yamaha_tr_ov_21",
+      "brand": "yamaha",
+      "status": "annotated",
+      "p1": 15,
+      "p2": 15,
+      "added": 0,
+      "removed": 0,
+      "reclassified": 0,
+      "adjusted": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_22",
+      "brand": "yamaha",
+      "status": "annotated",
+      "p1": 8,
+      "p2": 9,
+      "added": 1,
+      "removed": 0,
+      "reclassified": 0,
+      "adjusted": 2
+    },
+    {
+      "tile_id": "yamaha_tr_ov_23",
+      "brand": "yamaha",
+      "status": "annotated",
+      "p1": 2,
+      "p2": 2,
+      "added": 0,
+      "removed": 0,
+      "reclassified": 0,
+      "adjusted": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_24",
+      "brand": "yamaha",
+      "status": "annotated",
+      "p1": 11,
+      "p2": 11,
+      "added": 0,
+      "removed": 0,
+      "reclassified": 0,
+      "adjusted": 0
+    },
+    {
+      "tile_id": "yamaha_tr_ov_25",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 1,
+      "p2": 1
+    },
+    {
+      "tile_id": "yamaha_tr_ov_26",
+      "brand": "yamaha",
+      "status": "annotated",
+      "p1": 8,
+      "p2": 8,
+      "added": 0,
+      "removed": 0,
+      "reclassified": 0,
+      "adjusted": 0
+    },
+    {
+      "tile_id": "yamaha_val_01_if_ic102_disc",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 34,
+      "p2": 34
+    },
+    {
+      "tile_id": "yamaha_val_02_mpx_ic201",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 38,
+      "p2": 38
+    },
+    {
+      "tile_id": "yamaha_val_03_driver_ic702_ic704",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 21,
+      "p2": 21
+    },
+    {
+      "tile_id": "yamaha_val_04_equalizer_lower",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 22,
+      "p2": 22
+    },
+    {
+      "tile_id": "yamaha_val_05_tone_lower",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 21,
+      "p2": 21
+    },
+    {
+      "tile_id": "yamaha_val_06_power_supply_reg",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 33,
+      "p2": 33
+    },
+    {
+      "tile_id": "yamaha_val_07_if_muting_right",
+      "brand": "yamaha",
+      "status": "cached",
+      "p1": 35,
+      "p2": 35
+    },
+    {
+      "tile_id": "yamaha_val_08_hn_legend_semi",
+      "brand": "yamaha",
+      "status": "hard_negative_empty",
+      "p1": 0,
+      "p2": 0
+    }
+  ]
+}

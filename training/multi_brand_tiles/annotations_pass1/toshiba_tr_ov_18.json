@@ -1,0 +1,68 @@
+{
+  "summary": "Audio mode, muting, and tape monitor switching stage with coupling resistors, a shunt capacitor, chassis ground, and volume/balance potentiometer connections.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 174,
+      "xmin": 543,
+      "ymax": 257,
+      "xmax": 584,
+      "refdes": "R223",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 364,
+      "xmin": 531,
+      "ymax": 395,
+      "xmax": 590,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 607,
+      "xmin": 260,
+      "ymax": 645,
+      "xmax": 351,
+      "refdes": "R401",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 612,
+      "xmin": 745,
+      "ymax": 650,
+      "xmax": 836,
+      "refdes": "R405",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 693,
+      "xmin": 401,
+      "ymax": 732,
+      "xmax": 446,
+      "refdes": "C401",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 897,
+      "xmin": 555,
+      "ymax": 1000,
+      "xmax": 638,
+      "refdes": "R437",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 919,
+      "xmin": 89,
+      "ymax": 1000,
+      "xmax": 129,
+      "refdes": "R445",
+      "part_number": null
+    }
+  ]
+}

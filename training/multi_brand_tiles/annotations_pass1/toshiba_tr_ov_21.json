@@ -1,0 +1,41 @@
+{
+  "summary": "A signal routing and RC network section featuring series resistors R212 and R214 alongside parallel coupling or bypass capacitors C212 and C211 near switch contacts.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 456,
+      "ymax": 82,
+      "xmax": 493,
+      "refdes": "R212",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 229,
+      "xmin": 462,
+      "ymax": 315,
+      "xmax": 497,
+      "refdes": "R214",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 807,
+      "xmin": 452,
+      "ymax": 841,
+      "xmax": 497,
+      "refdes": "C212",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 807,
+      "xmin": 529,
+      "ymax": 841,
+      "xmax": 574,
+      "refdes": "C211",
+      "part_number": null
+    }
+  ]
+}

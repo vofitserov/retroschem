@@ -1,0 +1,27 @@
+{
+  "audit_summary": "Verified all Pass-1 annotations against the clean schematic tile. R223 (res) and the chassis ground comb (gnd) are accurately classified and tightly bounded. Switches S403 and S101 are properly excluded. No missed components or false positives found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 776,
+      "xmin": 543,
+      "ymax": 859,
+      "xmax": 583,
+      "refdes": "R223",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 966,
+      "xmin": 531,
+      "ymax": 996,
+      "xmax": 590,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

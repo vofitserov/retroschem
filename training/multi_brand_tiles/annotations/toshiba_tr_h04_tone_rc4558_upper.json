@@ -1,0 +1,207 @@
+{
+  "audit_summary": "Verified all 22 Pass-1 detections against the clean schematic tile. Every resistor, capacitor, polarized electrolytic capacitor, chassis ground symbol, and the partial RC4558 op-amp is accurately detected, correctly classified, and tightly bounded, with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 318,
+      "xmin": 467,
+      "ymax": 398,
+      "xmax": 498,
+      "refdes": "R425",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 324,
+      "xmin": 648,
+      "ymax": 357,
+      "xmax": 684,
+      "refdes": "C417",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 392,
+      "xmin": 649,
+      "ymax": 476,
+      "xmax": 682,
+      "refdes": "R429",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 411,
+      "xmin": 517,
+      "ymax": 451,
+      "xmax": 548,
+      "refdes": "C411",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 415,
+      "xmin": 406,
+      "ymax": 500,
+      "xmax": 437,
+      "refdes": "R421",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 478,
+      "xmin": 160,
+      "ymax": 564,
+      "xmax": 192,
+      "refdes": "R422",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 479,
+      "xmin": 626,
+      "ymax": 562,
+      "xmax": 683,
+      "refdes": "R443",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 495,
+      "xmin": 467,
+      "ymax": 572,
+      "xmax": 525,
+      "refdes": "R441",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 583,
+      "xmin": 650,
+      "ymax": 665,
+      "xmax": 683,
+      "refdes": "R427",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 605,
+      "xmin": 517,
+      "ymax": 646,
+      "xmax": 547,
+      "refdes": "C409",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 609,
+      "xmin": 340,
+      "ymax": 650,
+      "xmax": 372,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 612,
+      "xmin": 222,
+      "ymax": 652,
+      "xmax": 254,
+      "refdes": "C408",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 673,
+      "xmin": 468,
+      "ymax": 756,
+      "xmax": 499,
+      "refdes": "R423",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 677,
+      "xmin": 271,
+      "ymax": 705,
+      "xmax": 321,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 713,
+      "xmin": 648,
+      "ymax": 746,
+      "xmax": 686,
+      "refdes": "C415",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 730,
+      "xmin": 527,
+      "ymax": 763,
+      "xmax": 565,
+      "refdes": "C413",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 794,
+      "xmin": 317,
+      "ymax": 833,
+      "xmax": 348,
+      "refdes": "C423",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 835,
+      "xmin": 575,
+      "ymax": 870,
+      "xmax": 650,
+      "refdes": "R431",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 859,
+      "xmin": 329,
+      "ymax": 1000,
+      "xmax": 722,
+      "refdes": "Q401",
+      "part_number": "RC4558"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 908,
+      "xmin": 103,
+      "ymax": 945,
+      "xmax": 133,
+      "refdes": "C405",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 909,
+      "xmin": 845,
+      "ymax": 945,
+      "xmax": 921,
+      "refdes": "R433",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 953,
+      "xmin": 224,
+      "ymax": 1000,
+      "xmax": 255,
+      "refdes": "R419",
+      "part_number": null
+    }
+  ]
+}

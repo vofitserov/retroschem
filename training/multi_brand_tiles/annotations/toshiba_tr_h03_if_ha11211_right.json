@@ -1,0 +1,162 @@
+{
+  "audit_summary": "All 17 Pass-1 detections were verified against the clean tile; every component class, reference designator, part number, and tight bounding box is accurate with no missed symbols or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 0,
+      "xmin": 232,
+      "ymax": 108,
+      "xmax": 376,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 25,
+      "xmin": 780,
+      "ymax": 62,
+      "xmax": 813,
+      "refdes": "C110",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 147,
+      "xmin": 127,
+      "ymax": 197,
+      "xmax": 226,
+      "refdes": "L102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 153,
+      "xmin": 301,
+      "ymax": 197,
+      "xmax": 332,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 194,
+      "xmin": 0,
+      "ymax": 312,
+      "xmax": 28,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 258,
+      "xmin": 707,
+      "ymax": 304,
+      "xmax": 740,
+      "refdes": "C111",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 259,
+      "xmin": 843,
+      "ymax": 300,
+      "xmax": 921,
+      "refdes": "R201",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 265,
+      "xmin": 271,
+      "ymax": 305,
+      "xmax": 348,
+      "refdes": "R109",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 354,
+      "xmin": 966,
+      "ymax": 450,
+      "xmax": 998,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 458,
+      "xmin": 0,
+      "ymax": 991,
+      "xmax": 703,
+      "refdes": "Q103",
+      "part_number": "HA11211"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 464,
+      "xmin": 778,
+      "ymax": 493,
+      "xmax": 821,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 484,
+      "xmin": 716,
+      "ymax": 521,
+      "xmax": 751,
+      "refdes": "C112",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 758,
+      "xmin": 843,
+      "ymax": 845,
+      "xmax": 879,
+      "refdes": "R127",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 786,
+      "xmin": 773,
+      "ymax": 824,
+      "xmax": 809,
+      "refdes": "C113",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 878,
+      "xmin": 838,
+      "ymax": 906,
+      "xmax": 879,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 879,
+      "xmin": 769,
+      "ymax": 908,
+      "xmax": 812,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 922,
+      "xmin": 709,
+      "ymax": 951,
+      "xmax": 752,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

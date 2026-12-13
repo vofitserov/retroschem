@@ -1,0 +1,53 @@
+{
+  "id": "toshiba_ant_j001_300_75_g",
+  "brand": "toshiba",
+  "image": "images/toshiba_ant_j001_300_75_g.png",
+  "source_schematic": "tests/real_circuits/toshiba_sa725_schematic.jpg",
+  "source_crop_xywh": [
+    680,
+    1420,
+    1240,
+    1480
+  ],
+  "width": 1240,
+  "height": 1480,
+  "notes": "Toshiba SA-725 J001 external antenna terminal strip (300, 300(75), G, AM-EXT) + bold dashed Front End border",
+  "ports": [
+    {
+      "x": 629.0,
+      "y": 301.0,
+      "radius": 25.5,
+      "pin_number": "300",
+      "label": "300",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 630.1,
+      "y": 611.4,
+      "radius": 25.4,
+      "pin_number": "75",
+      "label": "300 (75)",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 625.6,
+      "y": 925.0,
+      "radius": 25.5,
+      "pin_number": "G",
+      "label": "G",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    },
+    {
+      "x": 626.4,
+      "y": 1233.1,
+      "radius": 25.1,
+      "pin_number": null,
+      "label": "AM-EXT",
+      "edge_side": "L",
+      "kind": "terminal_post"
+    }
+  ]
+}

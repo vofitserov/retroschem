@@ -1,0 +1,18 @@
+{
+  "audit_summary": "Verified all four quadrants of the tile. Pass-1 detection #0 (diode D107, 1S1555) is correctly classified and tightly framed. No missed components, misclassifications, or false positives were found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "diode",
+      "ymin": 343,
+      "xmin": 339,
+      "ymax": 399,
+      "xmax": 394,
+      "refdes": "D107",
+      "part_number": "1S1555"
+    }
+  ]
+}

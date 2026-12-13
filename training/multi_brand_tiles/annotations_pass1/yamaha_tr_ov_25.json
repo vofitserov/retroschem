@@ -1,0 +1,14 @@
+{
+  "summary": "This tile shows the SW101-1 RX MODE (LOCAL/DX) switch with a single chassis ground connection above the Filters/Loudness and Pre Driver section border.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 231,
+      "xmin": 688,
+      "ymax": 257,
+      "xmax": 729,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "audit_summary": "All 8 Pass-1 detections (6 resistors including potentiometer R438 and 2 non-polarized capacitors) are accurately classified and tightly bounded. No missed components or false positives were found; switch contacts and the tiny clipped resistor fragment at the top-right border were correctly excluded.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 42,
+      "xmin": 404,
+      "ymax": 136,
+      "xmax": 446,
+      "refdes": "R403",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 398,
+      "xmin": 240,
+      "ymax": 440,
+      "xmax": 335,
+      "refdes": "R402",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 404,
+      "xmin": 734,
+      "ymax": 443,
+      "xmax": 825,
+      "refdes": "R406",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 465,
+      "xmin": 397,
+      "ymax": 500,
+      "xmax": 441,
+      "refdes": "C402",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 603,
+      "xmin": 550,
+      "ymax": 701,
+      "xmax": 630,
+      "refdes": "R438",
+      "part_number": "V254B"
+    },
+    {
+      "cls": "res",
+      "ymin": 637,
+      "xmin": 90,
+      "ymax": 729,
+      "xmax": 131,
+      "refdes": "R446",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 707,
+      "xmin": 249,
+      "ymax": 741,
+      "xmax": 293,
+      "refdes": "C404",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 797,
+      "xmin": 397,
+      "ymax": 893,
+      "xmax": 438,
+      "refdes": "R404",
+      "part_number": null
+    }
+  ]
+}

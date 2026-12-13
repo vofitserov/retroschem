@@ -555,7 +555,9 @@ def estimate_symbol_scale_and_plan_tiles(
     *,
     overlap: float = 0.28,
     min_tile_px: int = 640,
-    max_tile_px: int = 1280,
+    max_tile_px: int = 1360,
+    skip_empty: bool = True,
+    estimated_symbol_px_override: Optional[float] = None,
 ) -> LargeSheetTilePlan:
     """
     Auto-calibrate schematic symbol scale and construct an ink-gated overlapping
@@ -598,7 +600,9 @@ def estimate_symbol_scale_and_plan_tiles(
 
     # Quick check for completely blank sheets
     sheet_ink = _rect_mean_from_integral(ink_ii, 0, 0, sw, sh)
-    if sheet_ink < 1e-4:
+    if estimated_symbol_px_override is not None and estimated_symbol_px_override > 0.0:
+        est_span = float(estimated_symbol_px_override)
+    elif sheet_ink < 1e-4:
         est_span = 52.0
     else:
         centers = _find_top_activity_centers(
@@ -614,7 +618,10 @@ def estimate_symbol_scale_and_plan_tiles(
         else:
             est_span = _estimate_symbol_span_fallback(image, centers)
 
-    tile_size = int(min(max_t, max(min_t, int(round(18.0 * est_span)))))
+    # Snap calibrated tile size to a multiple of 16 (YOLO P4 stride) to avoid
+    # single-pixel scale jitter across checkpoints while staying within <=8px of 18*S.
+    raw_tile = int(round((18.0 * est_span) / 16.0)) * 16
+    tile_size = int(min(max_t, max(min_t, raw_tile)))
 
     # Step 2: Lay out overlapping grid covering full native image
     tw = min(tile_size, img_w)
@@ -686,7 +693,9 @@ def estimate_symbol_scale_and_plan_tiles(
     skipped_count = 0
 
     for r, c, x0, y0, x1, y1, cx0, cy0, cx1, cy1, ink_d, edge_d in raw_entries:
-        if rows == 1 and cols == 1:
+        if not skip_empty:
+            is_active = True
+        elif rows == 1 and cols == 1:
             is_active = bool(ink_d >= 0.001 and edge_d >= 0.001)
         else:
             is_active = bool(ink_d >= ink_gate and edge_d >= edge_gate)
@@ -726,6 +735,101 @@ def estimate_symbol_scale_and_plan_tiles(
         windows=windows,
         active_count=active_count,
         skipped_count=skipped_count,
+    )
+
+
+def build_medium_tile_plan(
+    img_w: int,
+    img_h: int,
+    estimated_symbol_px: float,
+    *,
+    tile_size_override: Optional[int] = None,
+    overlap: float = 0.28,
+    min_tile_px: int = 640,
+    max_tile_px: int = 1360,
+) -> LargeSheetTilePlan:
+    """
+    Construct a symbol-scale-calibrated overlapping tile plan with Keep-Core bounds
+    for medium-dense schematics (1100..2200px) without full-sheet ink-gating overhead.
+    """
+    eff_overlap = float(np.clip(overlap, 0.05, 0.49))
+    min_t = max(64, int(min_tile_px))
+    max_t = max(min_t, int(max_tile_px))
+    est_span = max(16.0, float(estimated_symbol_px))
+    if tile_size_override is not None:
+        tile_size = int(min(max_t, max(min_t, int(tile_size_override))))
+    else:
+        raw_tile = int(round((18.0 * est_span) / 16.0)) * 16
+        tile_size = int(min(max_t, max(min_t, raw_tile)))
+
+    tw = min(tile_size, img_w)
+    th = min(tile_size, img_h)
+    stride_x = max(64, int(round(tw * (1.0 - eff_overlap))))
+    stride_y = max(64, int(round(th * (1.0 - eff_overlap))))
+
+    xs: List[int] = []
+    x = 0
+    while True:
+        if x + tw >= img_w:
+            xs.append(max(0, img_w - tw))
+            break
+        xs.append(x)
+        x += stride_x
+
+    ys: List[int] = []
+    y = 0
+    while True:
+        if y + th >= img_h:
+            ys.append(max(0, img_h - th))
+            break
+        ys.append(y)
+        y += stride_y
+
+    xs = list(dict.fromkeys(xs))
+    ys = list(dict.fromkeys(ys))
+    rows, cols = len(ys), len(xs)
+    inset_x = int(round(tw * eff_overlap * 0.45))
+    inset_y = int(round(th * eff_overlap * 0.45))
+
+    windows: List[TileWindow] = []
+    for r, y0 in enumerate(ys):
+        y1 = min(img_h, y0 + th)
+        cy0 = 0 if r == 0 else min(y1 - 1, y0 + inset_y)
+        cy1 = img_h if r == rows - 1 else max(cy0 + 1, y1 - inset_y)
+        for c, x0 in enumerate(xs):
+            x1 = min(img_w, x0 + tw)
+            cx0 = 0 if c == 0 else min(x1 - 1, x0 + inset_x)
+            cx1 = img_w if c == cols - 1 else max(cx0 + 1, x1 - inset_x)
+            windows.append(
+                TileWindow(
+                    tile_id=f"med_r{r:02d}_c{c:02d}",
+                    row=r,
+                    col=c,
+                    x0=x0,
+                    y0=y0,
+                    x1=x1,
+                    y1=y1,
+                    core_x0=cx0,
+                    core_y0=cy0,
+                    core_x1=cx1,
+                    core_y1=cy1,
+                    ink_density=0.1,
+                    edge_density=0.1,
+                    active=True,
+                )
+            )
+
+    return LargeSheetTilePlan(
+        img_width=img_w,
+        img_height=img_h,
+        estimated_symbol_px=round(est_span, 2),
+        tile_size=tile_size,
+        overlap=eff_overlap,
+        rows=rows,
+        cols=cols,
+        windows=windows,
+        active_count=len(windows),
+        skipped_count=0,
     )
 
 

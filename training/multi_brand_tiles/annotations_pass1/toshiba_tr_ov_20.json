@@ -1,0 +1,41 @@
+{
+  "summary": "Input selector switch (S401-2) and tape monitor switch (S402-2) routing stage with coupling/load resistors (R445, R402) and capacitor (C403).",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 3,
+      "xmin": 861,
+      "ymax": 42,
+      "xmax": 956,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 315,
+      "xmin": 691,
+      "ymax": 405,
+      "xmax": 731,
+      "refdes": "R445",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 395,
+      "xmin": 845,
+      "ymax": 433,
+      "xmax": 891,
+      "refdes": "C403",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 840,
+      "xmin": 842,
+      "ymax": 881,
+      "xmax": 939,
+      "refdes": "R402",
+      "part_number": null
+    }
+  ]
+}

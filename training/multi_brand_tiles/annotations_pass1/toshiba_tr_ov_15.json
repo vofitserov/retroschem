@@ -1,0 +1,23 @@
+{
+  "summary": "Mode switch (S403) and muting switch (S101) section with a 100k pull-down resistor (R223) tied to chassis ground below horizontal bus lines.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 776,
+      "xmin": 543,
+      "ymax": 859,
+      "xmax": 583,
+      "refdes": "R223",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 966,
+      "xmin": 531,
+      "ymax": 996,
+      "xmax": 590,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

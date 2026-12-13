@@ -1,0 +1,144 @@
+{
+  "audit_summary": "Verified all 14 Pass-1 detections (resistors, capacitors, polarized capacitors, and NPN transistor Q13 2SC1312) as accurately classified and tightly bounded. Added 1 missed partial chassis ground comb symbol at the top-left edge.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 0,
+      "xmin": 33,
+      "ymax": 12,
+      "xmax": 68,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 31,
+      "xmin": 145,
+      "ymax": 55,
+      "xmax": 208,
+      "refdes": "R127",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 211,
+      "xmin": 434,
+      "ymax": 240,
+      "xmax": 463,
+      "refdes": "C108",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 214,
+      "xmin": 593,
+      "ymax": 239,
+      "xmax": 653,
+      "refdes": "R118",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 212,
+      "xmin": 710,
+      "ymax": 240,
+      "xmax": 738,
+      "refdes": "C107",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 292,
+      "xmin": 387,
+      "ymax": 316,
+      "xmax": 447,
+      "refdes": "R120",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 331,
+      "xmin": 673,
+      "ymax": 385,
+      "xmax": 700,
+      "refdes": "R121",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 350,
+      "xmin": 872,
+      "ymax": 404,
+      "xmax": 900,
+      "refdes": "R11",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 411,
+      "xmin": 452,
+      "ymax": 435,
+      "xmax": 486,
+      "refdes": "C109",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 458,
+      "xmin": 511,
+      "ymax": 530,
+      "xmax": 597,
+      "refdes": "Q13",
+      "part_number": "2SC1312"
+    },
+    {
+      "cls": "cap",
+      "ymin": 468,
+      "xmin": 671,
+      "ymax": 491,
+      "xmax": 705,
+      "refdes": "C110",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 516,
+      "xmin": 384,
+      "ymax": 540,
+      "xmax": 443,
+      "refdes": "R123",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 564,
+      "xmin": 671,
+      "ymax": 589,
+      "xmax": 705,
+      "refdes": "C111",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 588,
+      "xmin": 871,
+      "ymax": 642,
+      "xmax": 899,
+      "refdes": "R122",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 639,
+      "xmin": 498,
+      "ymax": 663,
+      "xmax": 559,
+      "refdes": "R124",
+      "part_number": null
+    }
+  ]
+}

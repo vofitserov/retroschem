@@ -1,0 +1,153 @@
+{
+  "audit_summary": "Verified all 16 Pass-1 detections against the clean schematic tile; every resistor, capacitor, polarized capacitor, and op-amp symbol is accurately classified and tightly bounded with no missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 418,
+      "xmin": 917,
+      "ymax": 457,
+      "xmax": 952,
+      "refdes": "C713",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 483,
+      "xmin": 474,
+      "ymax": 523,
+      "xmax": 507,
+      "refdes": "C703",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 484,
+      "xmin": 740,
+      "ymax": 789,
+      "xmax": 1000,
+      "refdes": "IC701",
+      "part_number": "IG02950"
+    },
+    {
+      "cls": "res",
+      "ymin": 491,
+      "xmin": 409,
+      "ymax": 518,
+      "xmax": 459,
+      "refdes": "R701",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 583,
+      "xmin": 315,
+      "ymax": 608,
+      "xmax": 366,
+      "refdes": "R609",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 668,
+      "xmin": 302,
+      "ymax": 708,
+      "xmax": 336,
+      "refdes": "C607",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 668,
+      "xmin": 356,
+      "ymax": 708,
+      "xmax": 391,
+      "refdes": "C609",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 721,
+      "xmin": 122,
+      "ymax": 748,
+      "xmax": 175,
+      "refdes": "R607",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 731,
+      "xmin": 567,
+      "ymax": 766,
+      "xmax": 606,
+      "refdes": "C705",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 743,
+      "xmin": 933,
+      "ymax": 782,
+      "xmax": 967,
+      "refdes": "C715",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 849,
+      "xmin": 336,
+      "ymax": 899,
+      "xmax": 362,
+      "refdes": "R705",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 882,
+      "xmin": 923,
+      "ymax": 909,
+      "xmax": 978,
+      "refdes": "VR701",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 894,
+      "xmin": 574,
+      "ymax": 944,
+      "xmax": 600,
+      "refdes": "R707",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 898,
+      "xmin": 448,
+      "ymax": 934,
+      "xmax": 487,
+      "refdes": "C701",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 898,
+      "xmin": 509,
+      "ymax": 949,
+      "xmax": 535,
+      "refdes": "R703",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 942,
+      "xmin": 970,
+      "ymax": 981,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

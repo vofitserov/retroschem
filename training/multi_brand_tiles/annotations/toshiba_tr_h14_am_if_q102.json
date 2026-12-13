@@ -1,0 +1,135 @@
+{
+  "audit_summary": "Audited all 14 Pass-1 detections across all four quadrants. All component classes (4 ind, 1 npn, 3 cap, 1 transformer, 3 res, 2 gnd), reference designators, part numbers, and tight bounding boxes are verified accurate with no missed symbols or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "ind",
+      "ymin": 278,
+      "xmin": 68,
+      "ymax": 358,
+      "xmax": 109,
+      "refdes": "L104",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 407,
+      "xmin": 473,
+      "ymax": 578,
+      "xmax": 619,
+      "refdes": "Q102",
+      "part_number": "2SC941-Y"
+    },
+    {
+      "cls": "cap",
+      "ymin": 473,
+      "xmin": 371,
+      "ymax": 514,
+      "xmax": 404,
+      "refdes": "C115",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 507,
+      "xmin": 74,
+      "ymax": 694,
+      "xmax": 115,
+      "refdes": "L104",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 558,
+      "xmin": 755,
+      "ymax": 740,
+      "xmax": 855,
+      "refdes": "T102",
+      "part_number": "RT7111"
+    },
+    {
+      "cls": "ind",
+      "ymin": 588,
+      "xmin": 212,
+      "ymax": 677,
+      "xmax": 250,
+      "refdes": "L105",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 590,
+      "xmin": 564,
+      "ymax": 674,
+      "xmax": 597,
+      "refdes": "R114",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 614,
+      "xmin": 935,
+      "ymax": 649,
+      "xmax": 969,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 640,
+      "xmin": 441,
+      "ymax": 733,
+      "xmax": 474,
+      "refdes": "R112",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 724,
+      "xmin": 125,
+      "ymax": 843,
+      "xmax": 165,
+      "refdes": "L104",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 725,
+      "xmin": 564,
+      "ymax": 813,
+      "xmax": 598,
+      "refdes": "R115",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 755,
+      "xmin": 505,
+      "ymax": 790,
+      "xmax": 537,
+      "refdes": "C116",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 839,
+      "xmin": 495,
+      "ymax": 874,
+      "xmax": 540,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 839,
+      "xmin": 556,
+      "ymax": 873,
+      "xmax": 601,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

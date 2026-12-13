@@ -1,0 +1,18 @@
+{
+  "audit_summary": "Audited all four quadrants. The tile contains four rotary switch wafers (excluded class), connecting wires, text labels, and a single chassis ground symbol (#0) below pin 9 of the top-right wafer. Pass-1 annotation for #0 (gnd) is accurate and tightly bounded; no components were added, removed, reclassified, or adjusted.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 261,
+      "xmin": 613,
+      "ymax": 326,
+      "xmax": 650,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

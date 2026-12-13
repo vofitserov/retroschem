@@ -1,0 +1,45 @@
+{
+  "audit_summary": "Verified all 4 Pass-1 detections (C511 polcap, chassis gnd, C501 polcap, C502 polcap); all classes, refdes, and tight bounding boxes are accurate. No missed complete components or false positives found (severely truncated fragments at the bottom-right tile edge were intentionally excluded).",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 527,
+      "xmin": 945,
+      "ymax": 571,
+      "xmax": 983,
+      "refdes": "C511",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 598,
+      "xmin": 856,
+      "ymax": 628,
+      "xmax": 914,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 721,
+      "xmin": 876,
+      "ymax": 767,
+      "xmax": 913,
+      "refdes": "C501",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 907,
+      "xmin": 794,
+      "ymax": 953,
+      "xmax": 832,
+      "refdes": "C502",
+      "part_number": null
+    }
+  ]
+}

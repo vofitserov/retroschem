@@ -1,0 +1,27 @@
+{
+  "audit_summary": "Verified both Pass-1 polcap detections (C739 and C737) as accurate in class and tightly boxed; confirmed no missed components and no false positives (SW 701 switch contacts and board terminals are correctly excluded).",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "polcap",
+      "ymin": 477,
+      "xmin": 74,
+      "ymax": 514,
+      "xmax": 113,
+      "refdes": "C739",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 916,
+      "xmin": 73,
+      "ymax": 953,
+      "xmax": 111,
+      "refdes": "C737",
+      "part_number": null
+    }
+  ]
+}

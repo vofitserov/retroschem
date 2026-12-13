@@ -1,0 +1,77 @@
+{
+  "summary": "Power amplifier output stage showing emitter resistors R721 and R723, Zobel network C729/R727/C731, output choke L701 with parallel resistor R725, and speaker protection relay contacts.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 438,
+      "xmin": 272,
+      "ymax": 465,
+      "xmax": 317,
+      "refdes": "R725",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 454,
+      "xmin": 169,
+      "ymax": 500,
+      "xmax": 194,
+      "refdes": "R721",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 526,
+      "xmin": 257,
+      "ymax": 556,
+      "xmax": 322,
+      "refdes": "L701",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 615,
+      "xmin": 0,
+      "ymax": 650,
+      "xmax": 26,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 650,
+      "xmin": 228,
+      "ymax": 685,
+      "xmax": 265,
+      "refdes": "C729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 656,
+      "xmin": 169,
+      "ymax": 701,
+      "xmax": 194,
+      "refdes": "R723",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 711,
+      "xmin": 234,
+      "ymax": 756,
+      "xmax": 260,
+      "refdes": "R727",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 791,
+      "xmin": 227,
+      "ymax": 827,
+      "xmax": 266,
+      "refdes": "C731",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,266 @@
+{
+  "summary": "Dual operational amplifier tone control stage built around Q401 (RC4558P) with associated RC feedback networks, potentiometers, and dual-rail power decoupling.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 591,
+      "ymax": 77,
+      "xmax": 622,
+      "refdes": "R429",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 18,
+      "xmin": 347,
+      "ymax": 103,
+      "xmax": 378,
+      "refdes": "R421",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 18,
+      "xmin": 456,
+      "ymax": 56,
+      "xmax": 489,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 85,
+      "xmin": 101,
+      "ymax": 166,
+      "xmax": 131,
+      "refdes": "R422",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 85,
+      "xmin": 566,
+      "ymax": 165,
+      "xmax": 622,
+      "refdes": "R443",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 102,
+      "xmin": 408,
+      "ymax": 176,
+      "xmax": 466,
+      "refdes": "R441",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 184,
+      "xmin": 591,
+      "ymax": 267,
+      "xmax": 622,
+      "refdes": "R427",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 210,
+      "xmin": 456,
+      "ymax": 251,
+      "xmax": 488,
+      "refdes": "C409",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 216,
+      "xmin": 280,
+      "ymax": 256,
+      "xmax": 312,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 218,
+      "xmin": 163,
+      "ymax": 257,
+      "xmax": 193,
+      "refdes": "C408",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 280,
+      "xmin": 408,
+      "ymax": 360,
+      "xmax": 439,
+      "refdes": "R423",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 282,
+      "xmin": 212,
+      "ymax": 311,
+      "xmax": 261,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 318,
+      "xmin": 589,
+      "ymax": 352,
+      "xmax": 626,
+      "refdes": "C415",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 336,
+      "xmin": 467,
+      "ymax": 368,
+      "xmax": 505,
+      "refdes": "C413",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 398,
+      "xmin": 257,
+      "ymax": 438,
+      "xmax": 289,
+      "refdes": "C423",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 441,
+      "xmin": 517,
+      "ymax": 475,
+      "xmax": 588,
+      "refdes": "R431",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 462,
+      "xmin": 270,
+      "ymax": 756,
+      "xmax": 684,
+      "refdes": "Q401",
+      "part_number": "RC4558P"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 511,
+      "xmin": 44,
+      "ymax": 550,
+      "xmax": 74,
+      "refdes": "C405",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 514,
+      "xmin": 786,
+      "ymax": 550,
+      "xmax": 860,
+      "refdes": "R433",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 562,
+      "xmin": 163,
+      "ymax": 645,
+      "xmax": 194,
+      "refdes": "R419",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 676,
+      "xmin": 788,
+      "ymax": 712,
+      "xmax": 862,
+      "refdes": "R434",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 684,
+      "xmin": 153,
+      "ymax": 714,
+      "xmax": 198,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 743,
+      "xmin": 504,
+      "ymax": 777,
+      "xmax": 579,
+      "refdes": "R432",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 772,
+      "xmin": 827,
+      "ymax": 812,
+      "xmax": 859,
+      "refdes": "C421",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 868,
+      "xmin": 469,
+      "ymax": 902,
+      "xmax": 505,
+      "refdes": "C414",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 888,
+      "xmin": 412,
+      "ymax": 969,
+      "xmax": 443,
+      "refdes": "R424",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 893,
+      "xmin": 593,
+      "ymax": 927,
+      "xmax": 628,
+      "refdes": "C416",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 904,
+      "xmin": 775,
+      "ymax": 937,
+      "xmax": 813,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 947,
+      "xmin": 598,
+      "ymax": 1000,
+      "xmax": 630,
+      "refdes": "R428",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,320 @@
+{
+  "summary": "Power amplifier driver and complementary push-pull output stage of the AF assembly showing differential input transistor Q2, voltage amplifier Q4, bias network (VR4, D4, D6), complementary Darlington drivers and outputs (Q6, Q8, Q10, Q12), and output Zobel/RL network (C30, R40, L2, R42).",
+  "objects": [
+    {
+      "cls": "diode",
+      "ymin": 2,
+      "xmin": 238,
+      "ymax": 36,
+      "xmax": 266,
+      "refdes": null,
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "polcap",
+      "ymin": 7,
+      "xmin": 285,
+      "ymax": 32,
+      "xmax": 310,
+      "refdes": "C24",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 370,
+      "ymax": 51,
+      "xmax": 391,
+      "refdes": "R28",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 14,
+      "xmin": 478,
+      "ymax": 42,
+      "xmax": 501,
+      "refdes": "C28",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 15,
+      "xmin": 571,
+      "ymax": 39,
+      "xmax": 620,
+      "refdes": "R70",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 57,
+      "xmin": 785,
+      "ymax": 82,
+      "xmax": 811,
+      "refdes": "C30",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 78,
+      "xmin": 370,
+      "ymax": 128,
+      "xmax": 392,
+      "refdes": "R30",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 79,
+      "xmin": 241,
+      "ymax": 130,
+      "xmax": 263,
+      "refdes": "R66",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 91,
+      "xmin": 152,
+      "ymax": 117,
+      "xmax": 177,
+      "refdes": "C18",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 137,
+      "xmin": 589,
+      "ymax": 206,
+      "xmax": 654,
+      "refdes": "Q12",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 138,
+      "xmin": 317,
+      "ymax": 207,
+      "xmax": 381,
+      "refdes": "Q4",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 138,
+      "xmin": 469,
+      "ymax": 207,
+      "xmax": 534,
+      "refdes": "Q8",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 159,
+      "xmin": 185,
+      "ymax": 183,
+      "xmax": 232,
+      "refdes": "R24",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 197,
+      "xmin": 788,
+      "ymax": 247,
+      "xmax": 810,
+      "refdes": "R40",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 233,
+      "xmin": 312,
+      "ymax": 261,
+      "xmax": 335,
+      "refdes": "C22",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 241,
+      "xmin": 153,
+      "ymax": 291,
+      "xmax": 174,
+      "refdes": "R18",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 252,
+      "xmin": 641,
+      "ymax": 302,
+      "xmax": 663,
+      "refdes": "R38",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 253,
+      "xmin": 522,
+      "ymax": 304,
+      "xmax": 544,
+      "refdes": "R34",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 257,
+      "xmin": 430,
+      "ymax": 308,
+      "xmax": 463,
+      "refdes": "VR4",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 278,
+      "xmin": 920,
+      "ymax": 307,
+      "xmax": 981,
+      "refdes": "L2",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 306,
+      "xmin": 48,
+      "ymax": 366,
+      "xmax": 102,
+      "refdes": "Q2",
+      "part_number": "2SA798"
+    },
+    {
+      "cls": "res",
+      "ymin": 323,
+      "xmin": 236,
+      "ymax": 347,
+      "xmax": 286,
+      "refdes": "R22",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 350,
+      "xmin": 438,
+      "ymax": 379,
+      "xmax": 467,
+      "refdes": "D6",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 356,
+      "xmin": 928,
+      "ymax": 380,
+      "xmax": 976,
+      "refdes": "R42",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 375,
+      "xmin": 524,
+      "ymax": 427,
+      "xmax": 545,
+      "refdes": "R32",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 376,
+      "xmin": 642,
+      "ymax": 427,
+      "xmax": 663,
+      "refdes": "R36",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 408,
+      "xmin": 438,
+      "ymax": 474,
+      "xmax": 468,
+      "refdes": "D4",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 476,
+      "xmin": 591,
+      "ymax": 546,
+      "xmax": 656,
+      "refdes": "Q10",
+      "part_number": "2SD526"
+    },
+    {
+      "cls": "npn",
+      "ymin": 477,
+      "xmin": 472,
+      "ymax": 547,
+      "xmax": 536,
+      "refdes": "Q6",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 495,
+      "xmin": 330,
+      "ymax": 521,
+      "xmax": 355,
+      "refdes": "C20",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 518,
+      "xmin": 20,
+      "ymax": 569,
+      "xmax": 41,
+      "refdes": "R16",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 621,
+      "xmin": 483,
+      "ymax": 650,
+      "xmax": 506,
+      "refdes": "C26",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 623,
+      "xmin": 569,
+      "ymax": 647,
+      "xmax": 617,
+      "refdes": "R68",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 624,
+      "xmin": 383,
+      "ymax": 648,
+      "xmax": 431,
+      "refdes": "R26",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 626,
+      "xmin": 200,
+      "ymax": 649,
+      "xmax": 249,
+      "refdes": "R20",
+      "part_number": null
+    }
+  ]
+}

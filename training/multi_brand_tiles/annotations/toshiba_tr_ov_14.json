@@ -1,0 +1,72 @@
+{
+  "audit_summary": "Verified all 7 Pass-1 detections against the clean schematic tile. All components (R216, D202, C134, D107, and three chassis ground combs) are correctly classified and tightly boxed; voltage callouts (2.2V, 0.05V) and the N202 SIG METER are properly excluded, and no missed components were found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 169,
+      "ymax": 78,
+      "xmax": 208,
+      "refdes": "R216",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 79,
+      "xmin": 6,
+      "ymax": 132,
+      "xmax": 58,
+      "refdes": "D202",
+      "part_number": "1S1555"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 132,
+      "xmin": 156,
+      "ymax": 165,
+      "xmax": 211,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 393,
+      "xmin": 85,
+      "ymax": 463,
+      "xmax": 141,
+      "refdes": "C134",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 395,
+      "xmin": 454,
+      "ymax": 426,
+      "xmax": 508,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 535,
+      "xmin": 79,
+      "ymax": 566,
+      "xmax": 130,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 946,
+      "xmin": 339,
+      "ymax": 1000,
+      "xmax": 392,
+      "refdes": "D107",
+      "part_number": "1S1555"
+    }
+  ]
+}

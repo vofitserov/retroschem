@@ -1,0 +1,14 @@
+{
+  "summary": "Rotary switch wafer sections (including S8 1/2 F and S8 1/2 R) with interconnecting wiring and a single chassis ground connection on pin 9 of the upper-right wafer.",
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 261,
+      "xmin": 613,
+      "ymax": 326,
+      "xmax": 650,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

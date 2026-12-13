@@ -1,0 +1,1382 @@
+"""
+External edge-pin / board-terminal detection and pin-number OCR for partial and
+full vintage analog schematics.
+
+Detects external electrical connections in two complementary ways:
+  1. Hollow circular (`○`) and hollow square (`□`) board-edge / module-border /
+     terminal-strip posts attached to 1–2 electrical wires (strictly excluding
+     transistor envelopes, meters, lamps, junction dots, letters, and internal
+     transformer shield rings).
+  2. Boundary-exiting electrical wires on partial schematics / cropped tiles
+     that run straight to the outer edge margin and carry an adjacent pin number
+     or signal/rail port label.
+
+Uses existing `ocr_tokens` first and runs crisp padded native-scale local
+RapidOCR micro-crops (with isolated-glyph recognizer fallback for single digits)
+when no token sits within ~3.5x terminal radius.
+
+Public API:
+  - ExternalPort
+  - detect_external_edge_ports(gray, binary, elements, ocr_tokens, ...) -> List[ExternalPort]
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+import cv2
+import numpy as np
+
+from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from .wire_repair import _estimate_stroke_width, detect_dotted_dashed_outlines
+
+
+# ---------------------------------------------------------------------------
+# Data Model
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ExternalPort:
+    """Detected board-edge terminal post or partial-schematic boundary wire port."""
+
+    x: float  # Exact wire attachment x in working image coordinates
+    y: float  # Exact wire attachment y in working image coordinates
+    pin_number: Optional[str]  # Parsed pin number if present ("25", "14", "37", "300", "N901")
+    label_name: str  # Clean LTspice/SPICE-safe port label ("PIN_25", "26_MUT", "N901", "IN")
+    edge_side: str  # "L" | "R" | "T" | "B" | "BOARD"
+    wire_dir: str  # Direction wire enters the circuit from port: "L" | "R" | "T" | "B"
+    confidence: float  # Detection + OCR confidence in [0.0, 1.0]
+    kind: str = "terminal_post"  # "terminal_post" | "square_pad" | "boundary_wire"
+    raw_text: str = ""
+    center_x: float = 0.0
+    center_y: float = 0.0
+    radius: float = 0.0
+
+    def to_net_flag_dict(self) -> Dict[str, Any]:
+        """Convert into the `net_flags` dict format consumed by `graph_tracer.py`."""
+        return {
+            "name": self.label_name,
+            "cx": float(self.x),
+            "cy": float(self.y),
+            "is_ground": self.label_name.upper() in ("GND", "0", "EARTH"),
+            "is_external_port": True,
+            "pin_number": self.pin_number,
+            "edge_side": self.edge_side,
+            "wire_dir": self.wire_dir,
+            "kind": self.kind,
+            "confidence": float(self.confidence),
+            "raw_text": self.raw_text,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Port Label Grammar & Normalization
+# ---------------------------------------------------------------------------
+
+_GLOBAL_PORT_NAMES: Set[str] = {
+    "GND",
+    "0",
+    "EARTH",
+    "VCC",
+    "VDD",
+    "VEE",
+    "VSS",
+    "+B",
+    "-B",
+    "+B1",
+    "+B2",
+    "+BR",
+    "+BFM",
+    "B+",
+    "B-",
+}
+
+# Known external port / signal / terminal tags on vintage audio & analog schematics
+_KNOWN_PORT_TAGS: Set[str] = {
+    "IN",
+    "OUT",
+    "INPUT",
+    "OUTPUT",
+    "GND",
+    "EARTH",
+    "VCC",
+    "VDD",
+    "VEE",
+    "VSS",
+    "+B",
+    "-B",
+    "+B1",
+    "+B2",
+    "+BR",
+    "+BFM",
+    "-B1",
+    "-B2",
+    "B+",
+    "B-",
+    "MUT",
+    "MUTE",
+    "MET",
+    "SMET",
+    "S.MET",
+    "IND",
+    "FM",
+    "AM",
+    "AM-EXT",
+    "AMEXT",
+    "ANT",
+    "RF",
+    "IF",
+    "AF",
+    "AC",
+    "DC",
+    "AL",
+    "AR",
+    "L",
+    "R",
+    "LCH",
+    "RCH",
+    "L-CH",
+    "R-CH",
+    "AUX",
+    "PHONO",
+    "TAPE",
+    "MIC",
+    "REC",
+    "PB",
+    "MON",
+    "PRE",
+    "MAIN",
+    "SP",
+    "SPK",
+    "TP",
+    "T.P",
+    "T.P.",
+    "OSC",
+    "DET",
+    "MPX",
+    "STEREO",
+    "MONO",
+    "E",
+    "G",
+}
+
+# Patterns that clearly belong to component RefDes / values / DC bias voltages (NOT external port labels!)
+_REJECT_COMP_VALUE_RE = re.compile(
+    r"^(?:"
+    r"[RCQLDT]\d{1,4}[A-Z]?"            # Standard component RefDes R15, C20, Q4, L3, D1, T5
+    r"|VR\d+|TR\d+|IC\d+|SW\d+|CF\d+"   # Multi-char RefDes
+    r"|2S[ABCD]\d+[A-Z]*"               # JIS transistors
+    r"|(?:HA|LA|TA|UPC|RC|STK|BA|AN|LM|NE|TL|CA|MC)\d+[A-Z0-9-]*"  # ICs
+    r"|1S\d+|1N\d+"                     # Diodes
+    r"|[+-]?\d+(?:\.\d+)?\s*[VKMPUFHNµμΩ]"  # Values / DC voltages (5.6V, 10K, 100P, 18uH, -19.2V)
+    r"|\d+(?:\.\d+)?/\d+(?:\.\d+)?"     # Electrolytic cap ratings (10/16, 4.7/35, 1/50)
+    r"|0\.\d+"                          # Decimal cap values (0.047, 0.01)
+    r")$",
+    re.IGNORECASE,
+)
+
+# Valid alphanumeric connector / board terminal IDs (N901, J301, P14, TP1, CN2, X1)
+_TERMINAL_ID_RE = re.compile(r"^(?:N\d{2,4}|J\d{2,4}|P\d{1,3}|TP\d{1,3}|CN\d{1,3}|K\d{1,3})$", re.IGNORECASE)
+_BARE_PIN_NUM_RE = re.compile(r"^(\d{1,3})$")
+_IMPEDANCE_RE = re.compile(r"^(300|75|50|600|8|4)\s*(?:Ω|OHM|OHMS)?$", re.IGNORECASE)
+
+
+def _sanitize_spice_label(text: str) -> str:
+    """Produce a compact whitespace-free SPICE/LTspice-safe label name."""
+    s = text.strip().upper()
+    s = s.replace("Ω", "OHM").replace("Ω", "OHM")
+    s = re.sub(r"[^A-Z0-9_+-]+", "_", s)
+    s = re.sub(r"_+", "_", s).strip("_")
+    return s
+
+
+def _normalize_port_label(
+    raw_text: str,
+    *,
+    allow_single_letter_ground: bool = True,
+    allow_bare_impedance: bool = True,
+) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Parse raw OCR text near a terminal post or boundary wire into
+    `(pin_number, clean_label_name)`. Returns `(None, None)` if the text looks
+    like a component RefDes, component value, DC voltage, or noise.
+    """
+    if not raw_text:
+        return None, None
+    cleaned = re.sub(r"\s+", " ", raw_text.strip())
+    # Strip leading/trailing decorative brackets/periods/colons
+    cleaned = cleaned.strip(".,:;()[]{}\"'`~|\\")
+    if not cleaned:
+        return None, None
+
+    # Special case: "300 (75)" or "300/75" antenna terminal
+    m_ant = re.match(r"^300\s*[\(/]?\s*75\)?$", cleaned, re.IGNORECASE)
+    if m_ant:
+        return "75", "ANT_75"
+
+    # Special case: "T.P. 31" / "TP 31" / "T.P.31"
+    m_tp = re.match(r"^T\.?\s*P\.?\s*(\d{1,3})$", cleaned, re.IGNORECASE)
+    if m_tp:
+        num = m_tp.group(1)
+        return num, f"TP_{num}"
+
+    # Reject obvious component values, RefDes, DC voltages, part numbers
+    compact = cleaned.replace(" ", "")
+    if _REJECT_COMP_VALUE_RE.match(compact):
+        # Allow explicit "300Ω" / "75Ω" antenna impedance labels when requested
+        if allow_bare_impedance:
+            m_imp = re.match(r"^(300|75)\s*(?:Ω|Ω|OHM)$", cleaned, re.IGNORECASE)
+            if m_imp:
+                num = m_imp.group(1)
+                return num, f"ANT_{num}"
+        return None, None
+
+    # Bare terminal number: 1..99 (or 300/75 for antenna posts).
+    # Strictly reject leading-zero multi-digit fragments like "047" or "010" (clipped "0.047" / "0.010" caps!).
+    m_num = _BARE_PIN_NUM_RE.match(compact)
+    if m_num:
+        num_str = m_num.group(1)
+        if len(num_str) > 1 and num_str.startswith("0"):
+            return None, None
+        val = int(num_str)
+        if 1 <= val <= 99:
+            return num_str, f"PIN_{num_str}"
+        if allow_bare_impedance and val in (300, 75):
+            return num_str, f"ANT_{num_str}"
+        if val == 0:
+            return "0", "PIN_0"
+        return None, None
+
+    # Alphanumeric terminal ID: N901..N999, J301, P14, TP1 (must have no internal whitespace so "K 15" isn't misread as K15!)
+    if " " not in cleaned and _TERMINAL_ID_RE.match(compact):
+        up = compact.upper()
+        return up, up
+
+    # Compound: "<num> <TAG>" or "<TAG> <num>" (e.g. "25 S.MET", "26 MUT", "MUT 27", "20 MET", "28 IND")
+    m_num_tag = re.match(r"^(\d{1,2})\s+([A-Z][A-Z0-9.\-]{0,7})$", cleaned, re.IGNORECASE)
+    if m_num_tag:
+        num_str, tag_raw = m_num_tag.group(1), m_num_tag.group(2).upper()
+        if not (len(num_str) > 1 and num_str.startswith("0")):
+            tag_key = tag_raw.replace(".", "")
+            if tag_raw in _KNOWN_PORT_TAGS or tag_key in _KNOWN_PORT_TAGS:
+                return num_str, f"{num_str}_{_sanitize_spice_label(tag_key)}"
+            # Even if a trailing tag was partially clipped at a micro-crop edge (e.g. "25 S.M"),
+            # preserve the pin number cleanly as long as the tag isn't a unit (V/K/M/P/U/F/H/W)!
+            if tag_key not in ("V", "K", "M", "P", "U", "UF", "PF", "NF", "MH", "UH", "W", "A", "MA", "HZ", "KHZ", "MHZ"):
+                return num_str, f"PIN_{num_str}"
+    m_tag_num = re.match(r"^([A-Z][A-Z0-9.\-]{0,7})\s+(\d{1,2})$", cleaned, re.IGNORECASE)
+    if m_tag_num:
+        tag_raw, num_str = m_tag_num.group(1).upper(), m_tag_num.group(2)
+        if not (len(num_str) > 1 and num_str.startswith("0")):
+            tag_key = tag_raw.replace(".", "")
+            if tag_raw in _KNOWN_PORT_TAGS or tag_key in _KNOWN_PORT_TAGS:
+                return num_str, f"{_sanitize_spice_label(tag_key)}_{num_str}"
+
+    # Fused number+tag without space like "25SMET" or "26MUT" or "MUT27"
+    m_fused1 = re.match(r"^(\d{1,2})(MUT|MET|SMET|IND|ANT|IN|OUT|FM|AM)$", compact, re.IGNORECASE)
+    if m_fused1:
+        num_str, tag_k = m_fused1.group(1), m_fused1.group(2).upper()
+        return num_str, f"{num_str}_{tag_k}"
+    m_fused2 = re.match(r"^(MUT|MET|SMET|IND|ANT|IN|OUT|FM|AM)(\d{1,2})$", compact, re.IGNORECASE)
+    if m_fused2:
+        tag_k, num_str = m_fused2.group(1).upper(), m_fused2.group(2)
+        return num_str, f"{tag_k}_{num_str}"
+
+    # Power rail patterns: +B, -B, +BR, +BFM, +12V_IN, -16V_OUT, +B1, +B2
+    m_rail = re.match(r"^([+-]B[A-Z0-9]{0,4}|B[+-]|VCC|VDD|VEE|VSS|GND|EARTH)$", compact, re.IGNORECASE)
+    if m_rail:
+        up = m_rail.group(1).upper()
+        return None, ("GND" if up == "EARTH" else up)
+
+    # Known signal/port tags: "L CH", "R CH", "AM-EXT", "FM", "AM", "AL", "AR", "IN", "OUT", "E", "G"
+    up_sp = cleaned.upper()
+    up_ns = compact.upper().replace(".", "")
+    if up_sp in ("L CH", "L-CH", "LCH"):
+        return None, "L_CH"
+    if up_sp in ("R CH", "R-CH", "RCH"):
+        return None, "R_CH"
+    if up_sp in ("AM-EXT", "AM EXT", "AMEXT"):
+        return None, "AM_EXT"
+    if up_sp in _KNOWN_PORT_TAGS or up_ns in _KNOWN_PORT_TAGS:
+        if len(up_ns) == 1:
+            if not allow_single_letter_ground:
+                return None, None
+            if up_ns in ("G", "E", "L", "R"):
+                return (up_ns if up_ns == "G" else None), up_ns
+            return None, None
+        return None, _sanitize_spice_label(up_sp)
+
+    return None, None
+
+
+# ---------------------------------------------------------------------------
+# Geometric Terminal Post Detection (Hollow `○` and Square `□`)
+# ---------------------------------------------------------------------------
+
+def _element_exclusion_boxes(elements: Sequence[DetectedElement]) -> Tuple[List[Tuple[int, int, int, int]], List[Tuple[int, int, int, int]]]:
+    """
+    Return:
+      - comp_boxes: bboxes of real circuit components (reject terminal candidates inside)
+      - mag_boxes: bboxes of transformers/inductors (reject corner shield rings!)
+    """
+    comp_boxes: List[Tuple[int, int, int, int]] = []
+    mag_boxes: List[Tuple[int, int, int, int]] = []
+    for el in elements:
+        if el.comp_type == "gnd":
+            continue
+        bx, by, bw, bh = el.bbox
+        if el.comp_type in ("transformer", "ind"):
+            mag_boxes.append((bx, by, bw, bh))
+        elif el.comp_type != "ic":
+            # Exclude all active/passive symbols (BJTs, FETs, voltage sources, diodes, resistors, caps, opamps)
+            comp_boxes.append((bx, by, bw, bh))
+    return comp_boxes, mag_boxes
+
+
+def _point_in_boxes(x: float, y: float, boxes: Sequence[Tuple[int, int, int, int]], pad: float = 2.0) -> bool:
+    for bx, by, bw, bh in boxes:
+        if (bx - pad) <= x <= (bx + bw + pad) and (by - pad) <= y <= (by + bh + pad):
+            return True
+    return False
+
+
+def _probe_terminal_wires(
+    wire_bin: np.ndarray,
+    cx: float,
+    cy: float,
+    r: float,
+    stroke_w: float,
+) -> List[Tuple[str, float, float, float]]:
+    """
+    Probe the 4 cardinal directions (`L`, `R`, `T`, `B`) radiating outward from
+    a terminal post `(cx, cy, r)` on `wire_bin` (with dotted/dashed borders
+    already removed!) to find genuine straight electrical wire leads attached
+    to the post.
+
+    Returns list of `(dir_name, attach_x, attach_y, wire_run_len)`.
+    """
+    h, w = wire_bin.shape[:2]
+    min_run = max(10, int(round(max(r * 1.15, stroke_w * 3.5))))
+    max_probe = max(min_run + 16, int(round(max(r * 3.5, stroke_w * 10.0))))
+    band_half = max(3, int(round(max(stroke_w * 1.35, r * 0.38))))
+    perp_check = max(band_half + 4, int(round(stroke_w * 2.5)) + 3)
+
+    dirs = (("L", -1, 0), ("R", 1, 0), ("T", 0, -1), ("B", 0, 1))
+    found: List[Tuple[str, float, float, float]] = []
+
+    for dname, dx, dy in dirs:
+        # Walk outward from rim r+1 .. r+max_probe counting continuous wire ink
+        start_d = max(2, int(math.floor(r)) + 1)
+        end_d = int(math.ceil(r)) + max_probe
+        hits = 0
+        max_cont = 0
+        cur_cont = 0
+        gap_allow = 0
+        perp_wide = 0
+        last_hit_d = start_d
+
+        for step in range(start_d, end_d + 1):
+            px = int(round(cx + dx * step))
+            py = int(round(cy + dy * step))
+            if px < 0 or px >= w or py < 0 or py >= h:
+                # Reached tile edge smoothly -> treat as valid exiting wire if already >5px
+                if cur_cont >= max(5, int(round(r * 0.6))):
+                    max_cont = max(max_cont, min_run)
+                break
+
+            if dx != 0:
+                y0, y1 = max(0, py - band_half), min(h, py + band_half + 1)
+                has_ink = bool(np.any(wire_bin[y0:y1, px] > 0))
+                # Check not running along a thick solid block wall
+                ya, yb = max(0, py - perp_check), min(h, py + perp_check + 1)
+                col_sum = int(np.sum(wire_bin[ya:yb, px] > 0))
+            else:
+                x0, x1 = max(0, px - band_half), min(w, px + band_half + 1)
+                has_ink = bool(np.any(wire_bin[py, x0:x1] > 0))
+                xa, xb = max(0, px - perp_check), min(w, px + perp_check + 1)
+                col_sum = int(np.sum(wire_bin[py, xa:xb] > 0))
+
+            if has_ink:
+                hits += 1
+                cur_cont += 1
+                gap_allow = 0
+                last_hit_d = step
+                if cur_cont > max_cont:
+                    max_cont = cur_cont
+                if col_sum > max(14, int(round(stroke_w * 4.2))):
+                    perp_wide += 1
+            else:
+                gap_allow += 1
+                if gap_allow > 3:
+                    if cur_cont >= min_run:
+                        break
+                    cur_cont = 0
+                    if step > start_d + max(8, int(round(r * 0.8))) and hits < 4:
+                        break
+
+        if max_cont >= min_run and (perp_wide / float(max(1, hits))) < 0.72:
+            attach_x = cx + dx * (r + 1.0)
+            attach_y = cy + dy * (r + 1.0)
+            found.append((dname, attach_x, attach_y, float(last_hit_d - start_d + 1)))
+
+    return found
+
+
+def _verify_hollow_ring(
+    bin_u8: np.ndarray, cx: float, cy: float, r: float, stroke_w: float
+) -> Tuple[bool, float, float]:
+    """
+    Verify `(cx, cy, r)` is a crisp hollow ring (`○`) with high circumference
+    ink coverage (`>= 0.78`) and an empty white interior (`fill < 0.16`, NEVER
+    a transistor envelope with base bar/arrows or a meter with arrow!).
+    """
+    h, w = bin_u8.shape[:2]
+    n_ang = max(32, min(72, int(round(2.0 * math.pi * r))))
+    angles = np.linspace(0.0, 2.0 * math.pi, n_ang, endpoint=False)
+    cos_a = np.cos(angles)
+    sin_a = np.sin(angles)
+
+    band = max(1.5, min(4.0, stroke_w * 0.75))
+    hit = np.zeros(n_ang, dtype=np.bool_)
+    for dr in (-band, -0.5 * band, 0.0, 0.5 * band, band):
+        rr = max(1.0, r + dr)
+        xs = np.round(cx + rr * cos_a).astype(np.int32)
+        ys = np.round(cy + rr * sin_a).astype(np.int32)
+        valid = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
+        if np.any(valid):
+            vi = np.nonzero(valid)[0]
+            hit[vi] |= (bin_u8[ys[vi], xs[vi]] > 0)
+    ring_cov = float(np.mean(hit))
+    if ring_cov < 0.78:
+        return False, ring_cov, 1.0
+
+    # Strict hollow interior disk check
+    r_in = max(1.5, r - max(1.5, stroke_w * 0.85))
+    ri = int(math.ceil(r_in))
+    x0, x1 = max(0, int(round(cx)) - ri), min(w, int(round(cx)) + ri + 1)
+    y0, y1 = max(0, int(round(cy)) - ri), min(h, int(round(cy)) + ri + 1)
+    if x1 <= x0 or y1 <= y0:
+        return False, ring_cov, 1.0
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    disk = ((xx - cx) ** 2 + (yy - cy) ** 2) <= (r_in * r_in)
+    dcnt = int(np.sum(disk))
+    if dcnt < 4:
+        return False, ring_cov, 1.0
+    interior_fill = float(np.sum((bin_u8[y0:y1, x0:x1] > 0) & disk)) / float(dcnt)
+    if interior_fill > 0.16:
+        return False, ring_cov, interior_fill
+
+    return True, ring_cov, interior_fill
+
+
+def _detect_terminal_post_candidates(
+    bin_u8: np.ndarray,
+    wire_bin: np.ndarray,
+    stroke_w: float,
+    vg: Optional[VectorGraph],
+    comp_boxes: Sequence[Tuple[int, int, int, int]],
+    mag_boxes: Sequence[Tuple[int, int, int, int]],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+) -> List[Dict[str, Any]]:
+    """
+    Detect candidate hollow circular (`○`) and hollow square (`□`) terminal posts
+    directly from interior hole contours + `vg.circles`, filtering out letters,
+    components, meters, and transformer corner rings.
+    """
+    h, w = bin_u8.shape[:2]
+    min_r = 4.0
+    max_r = min(36.0, max(20.0, stroke_w * 9.0))
+
+    # Build quick OCR text bboxes (for rejecting hollow letters 'O', '0', 'D', 'P', '8')
+    text_boxes = [
+        (tok.bbox[0], tok.bbox[1], tok.bbox[2], tok.bbox[3], len(tok.text.strip()))
+        for tok in ocr_tokens
+        if tok.bbox[2] >= 4 and tok.bbox[3] >= 4 and tok.score >= 0.40
+    ]
+
+    raw_cands: List[Tuple[float, float, float, str, float]] = []  # (cx, cy, r, kind, geom_score)
+
+    # 1. Extract interior hole contours via RETR_TREE (works even when post is fused to wires & borders!)
+    contours, hierarchy = cv2.findContours(bin_u8, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+    if contours and hierarchy is not None:
+        hier = hierarchy[0]
+        for idx, cnt in enumerate(contours):
+            if hier[idx][3] < 0:
+                continue  # Must be an interior white hole!
+            area = float(cv2.contourArea(cnt))
+            if area < 14.0 or area > math.pi * (max_r + 2.0) ** 2:
+                continue
+            bx, by, bw, bh = cv2.boundingRect(cnt)
+            if min(bw, bh) < 4 or max(bw, bh) > int(round(2.0 * max_r + 6)):
+                continue
+            aspect = max(bw, bh) / float(max(1, min(bw, bh)))
+            if aspect > 1.42:
+                continue
+            perim = float(cv2.arcLength(cnt, True))
+            if perim < 12.0:
+                continue
+            circ = 4.0 * math.pi * area / (perim * perim)
+
+            cx = bx + 0.5 * bw
+            cy = by + 0.5 * bh
+            r_inner = 0.25 * (bw + bh)
+            r_outer = r_inner + max(1.0, stroke_w * 0.55)
+            if not (min_r <= r_outer <= max_r):
+                continue
+
+            # Reject if inside any detected component or near a transformer/inductor shield can
+            if _point_in_boxes(cx, cy, comp_boxes, pad=3.0):
+                continue
+            if _point_in_boxes(cx, cy, mag_boxes, pad=max(16.0, r_outer * 1.6)):
+                continue
+
+            # Reject if strictly inside a multi-char OCR text word (e.g. 'O'/'0' in "300" / "100K")
+            # without rejecting a genuine terminal circle merely grazed by a tall DBNet label box!
+            in_text = False
+            for tbx, tby, tbw, tbh, tlen in text_boxes:
+                if tlen >= 2 and tbx <= cx <= tbx + tbw and tby <= cy <= tby + tbh:
+                    if (2.0 * r_outer) <= 0.92 * min(tbw, tbh) and max(tbw, tbh) >= 2.0 * r_outer:
+                        in_text = True
+                        break
+            if in_text:
+                continue
+
+            # Check crisp hollow square terminal pad (`□`) first: a clean square hole has
+            # 4 approxPolyDP vertices and high rect_fill (>= 0.86), whereas circles have rect_fill ~0.785.
+            rect_fill = area / float(max(1, bw * bh))
+            approx = cv2.approxPolyDP(cnt, 0.06 * perim, True)
+            if len(approx) == 4 and rect_fill >= 0.86 and aspect <= 1.25 and min(bw, bh) >= 7:
+                raw_cands.append((cx, cy, r_outer, "square_pad", rect_fill))
+            elif circ >= 0.58:
+                # Confirm crisp hollow circle ring (tolerant of 1-2px stipple graze inside contour
+                # because _verify_hollow_ring strictly enforces ring_cov >= 0.78 & interior_fill <= 0.16!)
+                ok_ring, ring_cov, int_fill = _verify_hollow_ring(bin_u8, cx, cy, r_outer, stroke_w)
+                if ok_ring:
+                    raw_cands.append((cx, cy, r_outer, "terminal_post", ring_cov - 0.5 * int_fill))
+
+    # 2. Also inspect hollow circles already found by vectorizer (if vg provided)
+    if vg is not None:
+        for c in getattr(vg, "circles", []) or []:
+            if c.is_filled_dot or c.fill_ratio > 0.18:
+                continue
+            if not (min_r <= c.radius <= max_r):
+                continue
+            if _point_in_boxes(c.cx, c.cy, comp_boxes, pad=3.0):
+                continue
+            if _point_in_boxes(c.cx, c.cy, mag_boxes, pad=max(16.0, c.radius * 1.6)):
+                continue
+            ok_ring, ring_cov, int_fill = _verify_hollow_ring(bin_u8, c.cx, c.cy, c.radius, stroke_w)
+            if ok_ring:
+                raw_cands.append((float(c.cx), float(c.cy), float(c.radius), "terminal_post", ring_cov - 0.5 * int_fill))
+
+    # Deduplicate overlapping circle/square candidates (prefer higher geom_score)
+    raw_cands.sort(key=lambda t: t[4], reverse=True)
+    dedup: List[Dict[str, Any]] = []
+    for cx, cy, r, kind, gscore in raw_cands:
+        if any(math.hypot(cx - d["cx"], cy - d["cy"]) <= max(8.0, 1.15 * max(r, d["r"])) for d in dedup):
+            continue
+        wires = _probe_terminal_wires(wire_bin, cx, cy, r, stroke_w)
+        # Allow up to 4 arms (a terminal post sitting on an unerased border dash + pass-through wire
+        # naturally has 2 border arms + 2 wire arms; 4-way wire junctions are filled dots, never hollow rings!).
+        if not (1 <= len(wires) <= 4):
+            # Fallback: probe on full bin_u8 ONLY if wire_bin masked out a single wire touching a border
+            wires_fb = _probe_terminal_wires(bin_u8, cx, cy, r, stroke_w)
+            if not (1 <= len(wires_fb) <= 4):
+                continue
+            wires = wires_fb
+        dedup.append(
+            {
+                "cx": cx,
+                "cy": cy,
+                "r": r,
+                "kind": kind,
+                "geom_score": gscore,
+                "wires": wires,
+            }
+        )
+
+    return dedup
+
+
+def _dist_to_border_tracks(
+    x: float, y: float, border_tracks: Sequence[Tuple[str, float, float, float]]
+) -> Tuple[float, Optional[str]]:
+    """Return (min_dist, track_orient) from point (x, y) to any dotted/dashed border track."""
+    best_d = 1e9
+    best_o: Optional[str] = None
+    for bo, bc, ba, bb in border_tracks:
+        if bo == "H":
+            px = min(max(x, ba), bb)
+            d = math.hypot(x - px, y - bc)
+        else:
+            py = min(max(y, ba), bb)
+            d = math.hypot(x - bc, y - py)
+        if d < best_d:
+            best_d = d
+            best_o = bo
+    return best_d, best_o
+
+
+# ---------------------------------------------------------------------------
+# Local RapidOCR Micro-Crop + Single-Digit Recognizer Fallback
+# ---------------------------------------------------------------------------
+
+def _run_local_port_ocr(
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    dotted_mask: Optional[np.ndarray],
+    cx: float,
+    cy: float,
+    r: float,
+    wire_dirs: Sequence[str],
+    stroke_w: float,
+    *,
+    is_strip_terminal: bool = False,
+) -> List[Tuple[str, float, float, float]]:
+    """
+    Run crisp padded native-scale RapidOCR on a tight local neighborhood around
+    `(cx, cy)` when existing `ocr_tokens` had no match within ~3.5x radius.
+    Returns list of `(text, score, global_cx, global_cy)`.
+    """
+    h, w = gray.shape[:2]
+    # Search box around terminal post; widen opposite the wire direction on terminal strips
+    rad_base = max(68, int(round(r * 6.0)))
+    left_ext = rad_base
+    right_ext = rad_base
+    top_ext = rad_base
+    bot_ext = rad_base
+
+    if is_strip_terminal and len(wire_dirs) == 1:
+        wd = wire_dirs[0]
+        strip_ext = max(160, int(round(r * 13.5)))
+        if wd == "R":
+            left_ext = strip_ext
+            right_ext = max(32, int(round(r * 2.2)))
+        elif wd == "L":
+            right_ext = strip_ext
+            left_ext = max(32, int(round(r * 2.2)))
+        elif wd == "B":
+            top_ext = strip_ext
+            bot_ext = max(32, int(round(r * 2.2)))
+        elif wd == "T":
+            bot_ext = strip_ext
+            top_ext = max(32, int(round(r * 2.2)))
+
+    x0 = max(0, int(math.floor(cx - left_ext)))
+    x1 = min(w, int(math.ceil(cx + right_ext)))
+    y0 = max(0, int(math.floor(cy - top_ext)))
+    y1 = min(h, int(math.ceil(cy + bot_ext)))
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return []
+
+    crop_g = gray[y0:y1, x0:x1].copy()
+    # Mask out the terminal circle ring itself & dotted border ink so DBNet isolates adjacent digits cleanly
+    lcx = int(round(cx - x0))
+    lcy = int(round(cy - y0))
+    bg_fill = int(round(float(np.percentile(crop_g, 88))))
+    cv2.circle(crop_g, (lcx, lcy), int(math.ceil(r + max(2.0, stroke_w * 0.9))), bg_fill, -1)
+    if dotted_mask is not None and dotted_mask.shape[:2] == gray.shape[:2]:
+        dm_sub = dotted_mask[y0:y1, x0:x1] > 0
+        if np.any(dm_sub):
+            crop_g[dm_sub] = bg_fill
+
+    # Remove long straight wires from crop copy so DBNet and text_recognizer see crisp isolated digits!
+    sub_bin_crop = (bin_u8[y0:y1, x0:x1] > 0).astype(np.uint8) * 255
+    cv2.circle(sub_bin_crop, (lcx, lcy), int(math.ceil(r + max(2.0, stroke_w * 0.9))), 0, -1)
+    if dotted_mask is not None and dotted_mask.shape[:2] == gray.shape[:2]:
+        sub_bin_crop[dotted_mask[y0:y1, x0:x1] > 0] = 0
+    wl_clean = max(28, int(round(r * 2.8)))
+    h_wire_m = cv2.morphologyEx(sub_bin_crop, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wl_clean, 1)))
+    v_wire_m = cv2.morphologyEx(sub_bin_crop, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wl_clean)))
+    wire_erase_m = cv2.dilate(cv2.bitwise_or(h_wire_m, v_wire_m), np.ones((3, 3), dtype=np.uint8))
+    crop_g_clean = crop_g.copy()
+    crop_g_clean[wire_erase_m > 0] = bg_fill
+
+    # Upscale small crops so tiny 10-18px pin numbers sit in RapidOCR's ~28-38px sweet spot
+    scale = 2.0 if r < 16.0 else 1.0
+    if scale > 1.01:
+        crop_scaled = cv2.resize(crop_g_clean, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    else:
+        crop_scaled = crop_g_clean
+    crop_bgr = cv2.cvtColor(crop_scaled, cv2.COLOR_GRAY2BGR)
+
+    try:
+        from .ocr_annotator import _get_ocr_engine, _pad_crop_for_native_ocr
+
+        ocr = _get_ocr_engine()
+        padded = _pad_crop_for_native_ocr(crop_bgr, min_side=64)
+        raw_res, _ = ocr(padded)
+    except Exception:
+        return []
+
+    results: List[Tuple[str, float, float, float]] = []
+    if raw_res:
+        for item in raw_res:
+            if not item or len(item) < 3:
+                continue
+            pts, txt, score = item[0], str(item[1]).strip(), float(item[2])
+            if not txt or score < 0.35:
+                continue
+            xs = [float(p[0]) / scale for p in pts]
+            ys = [float(p[1]) / scale for p in pts]
+            gx = x0 + 0.5 * (min(xs) + max(xs))
+            gy = y0 + 0.5 * (min(ys) + max(ys))
+            results.append((txt, score, gx, gy))
+
+    # Isolated-glyph recognizer fallback for single digits ('1'..'9', 'G', 'E') missed by DBNet!
+    has_valid_port_tok = any(_normalize_port_label(t[0])[1] is not None for t in results)
+    if not has_valid_port_tok:
+        try:
+            from .ocr_annotator import _get_ocr_engine
+
+            ocr = _get_ocr_engine()
+            rec = getattr(ocr, "text_recognizer", None)
+            if rec is not None:
+                sub_glyph = cv2.bitwise_and(sub_bin_crop, cv2.bitwise_not(wire_erase_m))
+
+                # Group nearby glyph CCs horizontally into tight word boxes
+                dil = cv2.dilate(sub_glyph, cv2.getStructuringElement(cv2.MORPH_RECT, (max(7, int(round(r * 0.75))), 3)))
+                n_c, _, st, ct = cv2.connectedComponentsWithStats(dil, connectivity=8)
+                glyph_crops: List[Tuple[np.ndarray, float, float, float]] = []
+                for ci in range(1, n_c):
+                    gx0 = int(st[ci, cv2.CC_STAT_LEFT])
+                    gy0 = int(st[ci, cv2.CC_STAT_TOP])
+                    gbw = int(st[ci, cv2.CC_STAT_WIDTH])
+                    gbh = int(st[ci, cv2.CC_STAT_HEIGHT])
+                    if not (6 <= gbh <= max(52, int(round(r * 4.0))) and 3 <= gbw <= max(140, int(round(r * 9.0)))):
+                        continue
+                    gcx = float(ct[ci][0])
+                    gcy = float(ct[ci][1])
+                    d_c = math.hypot(gcx - lcx, gcy - lcy)
+                    if d_c > max(58.0, r * 5.0):
+                        continue
+                    pad_g = 6
+                    cx0 = max(0, gx0 - pad_g)
+                    cy0 = max(0, gy0 - pad_g)
+                    cx1 = min(crop_g_clean.shape[1], gx0 + gbw + pad_g)
+                    cy1 = min(crop_g_clean.shape[0], gy0 + gbh + pad_g)
+                    gpatch = crop_g_clean[cy0:cy1, cx0:cx1]
+                    if gpatch.size == 0:
+                        continue
+                    if gpatch.shape[0] < 36:
+                        sf = 40.0 / float(max(1, gpatch.shape[0]))
+                        gpatch = cv2.resize(gpatch, None, fx=sf, fy=sf, interpolation=cv2.INTER_CUBIC)
+                    gpatch_bgr = cv2.cvtColor(
+                        cv2.copyMakeBorder(gpatch, 8, 8, 12, 12, cv2.BORDER_CONSTANT, value=bg_fill),
+                        cv2.COLOR_GRAY2BGR,
+                    )
+                    glyph_crops.append((gpatch_bgr, d_c, x0 + gcx, y0 + gcy))
+
+                glyph_crops.sort(key=lambda t: t[1])
+                glyph_crops = glyph_crops[:4]
+                if glyph_crops:
+                    rec_out, _ = rec([gc[0] for gc in glyph_crops])
+                    if rec_out:
+                        for (txt_r, sc_r), (_, _, gx_c, gy_c) in zip(rec_out, glyph_crops):
+                            txt_s = str(txt_r).strip()
+                            if txt_s and float(sc_r) >= 0.45:
+                                results.append((txt_s, float(sc_r), gx_c, gy_c))
+        except Exception:
+            pass
+
+    return results
+
+
+def _match_label_for_terminal(
+    cx: float,
+    cy: float,
+    r: float,
+    wire_dirs: Sequence[str],
+    all_terminal_centers: Sequence[Tuple[float, float]],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+    claimed_tok_idxs: Set[int],
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    dotted_mask: Optional[np.ndarray],
+    stroke_w: float,
+    *,
+    is_strip_terminal: bool,
+    enable_local_ocr: bool,
+    ocr_budget: List[int],
+) -> Tuple[Optional[str], Optional[str], str, float]:
+    """
+    Find & normalize the pin number / port label adjacent to terminal `(cx, cy, r)`.
+    Uses Voronoi nearest-terminal ownership + `claimed_tok_idxs` so adjacent
+    posts NEVER steal each other's pin numbers.
+    Returns `(pin_number, label_name, raw_text, confidence)`.
+    """
+    def _owned_by_other_terminal(tx: float, ty: float, d_self: float) -> bool:
+        for ocx, ocy in all_terminal_centers:
+            if abs(ocx - cx) < 1.0 and abs(ocy - cy) < 1.0:
+                continue
+            if math.hypot(tx - ocx, ty - ocy) < d_self * 0.72:
+                return True
+        return False
+
+    # Gather candidate OCR tokens around (cx, cy)
+    search_r = max(78.0, r * 6.5)
+    strip_r = max(180.0, r * 14.0) if is_strip_terminal else search_r
+
+    near_toks: List[Tuple[float, str, float, float, float, int]] = []  # (dist, text, score, tx, ty, tidx)
+    for tidx, tok in enumerate(ocr_tokens):
+        if tidx in claimed_tok_idxs or tok.assigned_element_id is not None:
+            continue
+        if tok.role in ("refdes", "part_number", "multi_refdes"):
+            # Allow terminal IDs like N901 / J301 even if OCR tagged them as refdes-like
+            if not _TERMINAL_ID_RE.match(tok.text.strip()):
+                continue
+        dx = tok.cx - cx
+        dy = tok.cy - cy
+        d = math.hypot(dx, dy)
+        if _owned_by_other_terminal(tok.cx, tok.cy, d):
+            continue
+        if d <= search_r:
+            near_toks.append((d, tok.text, float(tok.score), tok.cx, tok.cy, tidx))
+        elif is_strip_terminal and len(wire_dirs) == 1 and d <= strip_r:
+            wd = wire_dirs[0]
+            # Strictly opposite side of exiting wire & aligned along the perpendicular axis
+            if (
+                (wd == "R" and dx < -r and abs(dy) <= max(56.0, r * 3.2))
+                or (wd == "L" and dx > r and abs(dy) <= max(56.0, r * 3.2))
+                or (wd == "B" and dy < -r and abs(dx) <= max(56.0, r * 3.2))
+                or (wd == "T" and dy > r and abs(dx) <= max(56.0, r * 3.2))
+            ):
+                near_toks.append((d * 0.65, tok.text, float(tok.score), tok.cx, tok.cy, tidx))
+
+    def _pick_best(
+        cands: List[Tuple[float, str, float, float, float, int]],
+    ) -> Tuple[Optional[str], Optional[str], str, float, float, Tuple[int, ...]]:
+        # Evaluate single tokens AND tightly paired compound tokens (e.g. "25" + "S.MET", "T.P." + "31", "300" + "(75)")
+        scored: List[Tuple[float, Optional[str], str, str, float, float, Tuple[int, ...]]] = []
+        # Single tokens
+        for d, txt, sc, tx, ty, tidx in cands:
+            pnum, lname = _normalize_port_label(txt)
+            if lname is not None:
+                # Bonus for numeric pin numbers & proximity
+                num_bonus = 18.0 if pnum is not None else 0.0
+                rank = d - num_bonus - 10.0 * sc
+                scored.append((rank, pnum, lname, txt, sc, d, (tidx,) if tidx >= 0 else ()))
+        # Adjacent compound pairs
+        n_c = len(cands)
+        for i in range(n_c):
+            d1, t1, s1, x1, y1, ti1 = cands[i]
+            for j in range(i + 1, n_c):
+                d2, t2, s2, x2, y2, ti2 = cands[j]
+                if math.hypot(x1 - x2, y1 - y2) > max(105.0, r * 7.2):
+                    continue
+                # Never fuse two unrelated bare pin numbers (e.g. "4" + "5" -> "45") unless "300" + "75"!
+                t1_c, t2_c = t1.strip().strip("()."), t2.strip().strip("().")
+                if t1_c.isdigit() and t2_c.isdigit() and {t1_c, t2_c} != {"300", "75"}:
+                    continue
+                # Order left-to-right or top-to-bottom
+                if abs(y1 - y2) <= max(20.0, r * 1.5):
+                    comb = f"{t1} {t2}" if x1 <= x2 else f"{t2} {t1}"
+                else:
+                    comb = f"{t1} {t2}" if y1 <= y2 else f"{t2} {t1}"
+                pnum, lname = _normalize_port_label(comb)
+                if lname is not None:
+                    d_pair = min(d1, d2)
+                    sc_pair = 0.5 * (s1 + s2)
+                    tids = tuple(t for t in (ti1, ti2) if t >= 0)
+                    # Strong preference for rich compound labels ("25 S.MET", "26 MUT", "T.P. 31", "300 (75)")
+                    rank = d_pair - 40.0 - 10.0 * sc_pair
+                    scored.append((rank, pnum, lname, comb, sc_pair, d_pair, tids))
+
+        if not scored:
+            return None, None, "", 0.0, 1e9, ()
+        scored.sort(key=lambda t: t[0])
+        _, pnum, lname, raw_t, sc, best_d, used_tids = scored[0]
+        return pnum, lname, raw_t, sc, best_d, used_tids
+
+    pnum, lname, raw_t, sc, best_d, used_tids = _pick_best(near_toks)
+
+    # Trigger crisp padded local RapidOCR micro-crop when no existing valid token sits within ~3.5x radius!
+    need_local = (lname is None or best_d > max(38.0, r * 3.5)) and enable_local_ocr and ocr_budget[0] > 0
+    if need_local:
+        ocr_budget[0] -= 1
+        loc_hits = _run_local_port_ocr(
+            gray,
+            bin_u8,
+            dotted_mask,
+            cx,
+            cy,
+            r,
+            wire_dirs,
+            stroke_w,
+            is_strip_terminal=is_strip_terminal,
+        )
+        if loc_hits:
+            loc_cands = []
+            for txt, lsc, gx, gy in loc_hits:
+                d_loc = math.hypot(gx - cx, gy - cy)
+                if _owned_by_other_terminal(gx, gy, d_loc):
+                    continue
+                loc_cands.append((d_loc, txt, lsc, gx, gy, -1))
+            if loc_cands:
+                lpnum, llname, lraw, lsc, lbest_d, lused_tids = _pick_best(loc_cands + near_toks)
+                if llname is not None and (lname is None or lbest_d < best_d - 4.0 or (lpnum and not pnum)):
+                    pnum, lname, raw_t, sc, used_tids = lpnum, llname, lraw, lsc, lused_tids
+
+    for tid in used_tids:
+        if tid >= 0:
+            claimed_tok_idxs.add(tid)
+
+    return pnum, lname, raw_t, sc
+
+
+# ---------------------------------------------------------------------------
+# Boundary-Exiting Wire Detection (Partial Schematics / Cropped Tiles)
+# ---------------------------------------------------------------------------
+
+def _detect_boundary_wire_ports(
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    wire_bin: np.ndarray,
+    dotted_mask: Optional[np.ndarray],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+    claimed_tok_idxs: Set[int],
+    comp_boxes: Sequence[Tuple[int, int, int, int]],
+    existing_terminal_pts: Sequence[Tuple[float, float, float]],
+    traced_segments: Optional[Sequence[Any]],
+    stroke_w: float,
+    *,
+    enable_local_ocr: bool,
+    ocr_budget: List[int],
+) -> List[ExternalPort]:
+    """
+    Detect wires running straight to the outer edge margin (within ~5% of tile
+    border) on partial schematics / cropped tiles that carry an adjacent OCR
+    pin number (`1..99`, `N901..N999`) or port/rail label (`IN`, `OUT`, `+B`,
+    `+BR`, `GND`, `300Ω`, `L CH`, `R CH`).
+    """
+    h, w = bin_u8.shape[:2]
+    margin_x = max(14, min(64, int(round(w * 0.05))))
+    margin_y = max(14, min(64, int(round(h * 0.05))))
+    min_run = max(20, int(round(stroke_w * 6.5)))
+
+    # Collect boundary wire entry points: (x, y, edge_side, wire_dir)
+    boundary_tips: List[Tuple[float, float, str, str]] = []
+
+    # 1. Use traced_segments if available
+    if traced_segments:
+        for seg in traced_segments:
+            if seg.orient == "H":
+                x_lo, x_hi = min(float(seg.x1), float(seg.x2)), max(float(seg.x1), float(seg.x2))
+                yc = 0.5 * (float(seg.y1) + float(seg.y2))
+                if x_hi - x_lo >= min_run:
+                    if x_lo <= margin_x:
+                        boundary_tips.append((x_lo, yc, "L", "R"))
+                    if x_hi >= w - margin_x:
+                        boundary_tips.append((x_hi, yc, "R", "L"))
+            else:
+                y_lo, y_hi = min(float(seg.y1), float(seg.y2)), max(float(seg.y1), float(seg.y2))
+                xc = 0.5 * (float(seg.x1) + float(seg.x2))
+                if y_hi - y_lo >= min_run:
+                    if y_lo <= margin_y:
+                        boundary_tips.append((xc, y_lo, "T", "B"))
+                    if y_hi >= h - margin_y:
+                        boundary_tips.append((xc, y_hi, "B", "T"))
+
+    # 2. Direct directional open on wire_bin (always catches boundary wires even when traced_segments is None!)
+    h_open = cv2.morphologyEx(wire_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (min_run, 1)))
+    v_open = cv2.morphologyEx(wire_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, min_run)))
+    max_wire_t = max(12, int(round(stroke_w * 3.8)))
+
+    nh, _, sh, ch = cv2.connectedComponentsWithStats(h_open, connectivity=8)
+    for i in range(1, nh):
+        bx = int(sh[i, cv2.CC_STAT_LEFT])
+        bw = int(sh[i, cv2.CC_STAT_WIDTH])
+        bh = int(sh[i, cv2.CC_STAT_HEIGHT])
+        yc = float(ch[i][1])
+        if bw < min_run or bh > max_wire_t:
+            continue
+        if bx <= margin_x:
+            boundary_tips.append((float(bx), yc, "L", "R"))
+        if bx + bw >= w - margin_x:
+            boundary_tips.append((float(bx + bw), yc, "R", "L"))
+
+    nv, _, sv, cv_c = cv2.connectedComponentsWithStats(v_open, connectivity=8)
+    for i in range(1, nv):
+        by = int(sv[i, cv2.CC_STAT_TOP])
+        bw = int(sv[i, cv2.CC_STAT_WIDTH])
+        bh = int(sv[i, cv2.CC_STAT_HEIGHT])
+        xc = float(cv_c[i][0])
+        if bh < min_run or bw > max_wire_t:
+            continue
+        if by <= margin_y:
+            boundary_tips.append((xc, float(by), "T", "B"))
+        if by + bh >= h - margin_y:
+            boundary_tips.append((xc, float(by + bh), "B", "T"))
+
+    # Deduplicate boundary tips within 14px
+    dedup_tips: List[Tuple[float, float, str, str]] = []
+    for bx, by, es, wd in boundary_tips:
+        if _point_in_boxes(bx, by, comp_boxes, pad=4.0):
+            continue
+        if any(math.hypot(bx - tx, by - ty) <= max(42.0, tr * 3.0) for tx, ty, tr in existing_terminal_pts):
+            continue
+        if any(es == oes and math.hypot(bx - ox, by - oy) <= 14.0 for ox, oy, oes, _ in dedup_tips):
+            continue
+        dedup_tips.append((bx, by, es, wd))
+
+    # Match each boundary wire tip to an adjacent external OCR pin number or port/rail label
+    ports: List[ExternalPort] = []
+    used_tok_idxs: Set[int] = set(claimed_tok_idxs)
+    along_max = max(120.0, min(220.0, 0.14 * max(w, h)))
+    perp_max = max(48.0, min(80.0, 0.07 * min(w, h)))
+
+    for bx, by, es, wd in dedup_tips:
+        best: Optional[Tuple[float, int, Optional[str], str, str, float]] = None
+        for tidx, tok in enumerate(ocr_tokens):
+            if tidx in used_tok_idxs or tok.assigned_element_id is not None:
+                continue
+            if tok.role in ("refdes", "part_number", "multi_refdes"):
+                if not _TERMINAL_ID_RE.match(tok.text.strip()):
+                    continue
+            dx = tok.cx - bx
+            dy = tok.cy - by
+            if es in ("L", "R"):
+                d_along = dx if wd == "R" else -dx
+                d_perp = abs(dy)
+            else:
+                d_along = dy if wd == "B" else -dy
+                d_perp = abs(dx)
+            if not (-18.0 <= d_along <= along_max and d_perp <= perp_max):
+                continue
+            pnum, lname = _normalize_port_label(tok.text, allow_single_letter_ground=False)
+            if lname is None:
+                continue
+            # Reject single-digit '1'/'0' noise on arbitrary boundary wires (often stray vertical bars)
+            if pnum in ("0", "1") and len(tok.text.strip()) <= 2:
+                continue
+            d_euc = math.hypot(dx, dy)
+            score_rank = d_euc - (12.0 if pnum is not None else 0.0)
+            if best is None or score_rank < best[0]:
+                best = (score_rank, tidx, pnum, lname, tok.text, float(tok.score))
+
+        # Local OCR fallback near the boundary tip if no existing ocr_token matched
+        if best is None and enable_local_ocr and ocr_budget[0] > 0:
+            # Probe slightly inward from the tile edge where pin numbers sit
+            in_off = 28.0
+            px_probe = bx + (in_off if wd == "R" else (-in_off if wd == "L" else 0.0))
+            py_probe = by + (in_off if wd == "B" else (-in_off if wd == "T" else 0.0))
+            rx0, rx1 = max(0, int(px_probe - 44)), min(w, int(px_probe + 44))
+            ry0, ry1 = max(0, int(py_probe - 44)), min(h, int(py_probe + 44))
+            sub_b = bin_u8[ry0:ry1, rx0:rx1]
+            if sub_b.size > 0 and int(np.sum(sub_b > 0)) > 20:
+                ocr_budget[0] -= 1
+                loc_hits = _run_local_port_ocr(
+                    gray, bin_u8, dotted_mask, px_probe, py_probe, 8.0, [wd], stroke_w, is_strip_terminal=False
+                )
+                for txt, lsc, gx, gy in loc_hits:
+                    # Guard against local OCR misreading a vertical wire stub as '1' or '0'
+                    if len(txt.strip().strip(".")) <= 1:
+                        continue
+                    pnum, lname = _normalize_port_label(txt, allow_single_letter_ground=False)
+                    if lname is None:
+                        continue
+                    d_euc = math.hypot(gx - bx, gy - by)
+                    if d_euc <= along_max + 20.0:
+                        score_rank = d_euc - (12.0 if pnum is not None else 0.0)
+                        if best is None or score_rank < best[0]:
+                            best = (score_rank, -1, pnum, lname, txt, lsc)
+
+        if best is not None:
+            _, tidx, pnum, lname, raw_t, sc = best
+            if tidx >= 0:
+                used_tok_idxs.add(tidx)
+            ports.append(
+                ExternalPort(
+                    x=round(bx, 1),
+                    y=round(by, 1),
+                    pin_number=pnum,
+                    label_name=lname,
+                    edge_side=es,
+                    wire_dir=wd,
+                    confidence=round(min(0.96, max(0.55, 0.55 + 0.40 * sc)), 3),
+                    kind="boundary_wire",
+                    raw_text=raw_t,
+                    center_x=round(bx, 1),
+                    center_y=round(by, 1),
+                    radius=0.0,
+                )
+            )
+
+    return ports
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+def detect_external_edge_ports(
+    gray: np.ndarray,
+    binary: np.ndarray,
+    elements: Sequence[DetectedElement],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+    *,
+    vg: Optional[VectorGraph] = None,
+    dotted_mask: Optional[np.ndarray] = None,
+    border_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    traced_segments: Optional[Sequence[Any]] = None,
+    enable_local_ocr: bool = True,
+    max_local_ocr_crops: int = 32,
+) -> List[ExternalPort]:
+    """
+    Detect external edge-pin / board-terminal posts (`○` / `□`) and labeled
+    boundary-exiting wires on partial or full schematics, OCR their adjacent
+    pin numbers or port names, and return structured `ExternalPort` specs with
+    exact wire-attachment `(x, y)` coordinates and unique LTspice-safe labels.
+    """
+    if binary is None or binary.size == 0 or gray is None or gray.size == 0:
+        return []
+
+    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
+    h, w = bin_u8.shape[:2]
+    if not np.any(bin_u8):
+        return []
+
+    sw = (
+        float(getattr(vg, "avg_stroke_width", 0.0) or 0.0)
+        if vg is not None
+        else 0.0
+    )
+    if sw <= 0.0:
+        sw = _estimate_stroke_width(bin_u8)
+
+    # Ensure we have dotted/dashed outline mask & border tracks so board-edge terminal
+    # posts sitting on dash-dot / dashed module frames are cleanly separated from borders!
+    tracks_list: List[Tuple[str, float, float, float]] = list(border_tracks or [])
+    if dotted_mask is None or not tracks_list:
+        dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw, vg=vg)
+        if dotted_mask is None:
+            dotted_mask = dd.mask
+        if not tracks_list:
+            tracks_list = list(dd.tracks)
+    if vg is not None:
+        for bs in getattr(vg, "border_segments", []) or []:
+            if bs.orient == "H":
+                tracks_list.append(("H", 0.5 * (bs.y1 + bs.y2), min(bs.x1, bs.x2), max(bs.x1, bs.x2)))
+            elif bs.orient == "V":
+                tracks_list.append(("V", 0.5 * (bs.x1 + bs.x2), min(bs.y1, bs.y2), max(bs.y1, bs.y2)))
+
+    # Wire-only binary with dotted/dashed borders subtracted (preserving crossing solid wires!)
+    wire_bin = bin_u8.copy()
+    if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
+        wire_bin[dotted_mask > 0] = 0
+
+    comp_boxes, mag_boxes = _element_exclusion_boxes(elements)
+    cands = _detect_terminal_post_candidates(
+        bin_u8, wire_bin, sw, vg, comp_boxes, mag_boxes, ocr_tokens
+    )
+
+    # Identify collinear terminal-strip / board-edge terminal groups:
+    #   - Single-wire strip (e.g. Toshiba J001, Yamaha TUNER left strip): >=2 same-radius circles
+    #     aligned along X or Y with identical single exiting wire direction.
+    #   - Board-edge row/column (e.g. Pioneer top/bottom/left borders, Yamaha MAIN right edge):
+    #     >=2 same-radius circles aligned along X (with H wires) or Y (with V wires)!
+    strip_indices: Set[int] = set()
+    board_col_indices: Set[int] = set()
+    for i in range(len(cands)):
+        ci = cands[i]
+        dirs_i = {w_it[0] for w_it in ci["wires"]}
+        has_h_i = bool(dirs_i & {"L", "R"})
+        has_v_i = bool(dirs_i & {"T", "B"})
+        aligned_v_col = 1  # aligned in X (vertical column of posts with H wires)
+        aligned_h_row = 1  # aligned in Y (horizontal row of posts with V wires)
+        aligned_1w = 1
+        wd_i = ci["wires"][0][0] if len(ci["wires"]) == 1 else None
+        for j in range(len(cands)):
+            if j == i:
+                continue
+            cj = cands[j]
+            if abs(ci["r"] - cj["r"]) > max(4.0, 0.28 * max(ci["r"], cj["r"])):
+                continue
+            dirs_j = {w_it[0] for w_it in cj["wires"]}
+            align_tol = max(14.0, ci["r"] * 1.15)
+            if abs(ci["cx"] - cj["cx"]) <= align_tol and has_h_i and bool(dirs_j & {"L", "R"}):
+                aligned_v_col += 1
+                if wd_i is not None and len(cj["wires"]) == 1 and cj["wires"][0][0] == wd_i:
+                    aligned_1w += 1
+            if abs(ci["cy"] - cj["cy"]) <= align_tol and has_v_i and bool(dirs_j & {"T", "B"}):
+                aligned_h_row += 1
+                if wd_i is not None and len(cj["wires"]) == 1 and cj["wires"][0][0] == wd_i:
+                    aligned_1w += 1
+        if aligned_1w >= 2:
+            strip_indices.add(i)
+        if aligned_v_col >= 2 or aligned_h_row >= 2:
+            board_col_indices.add(i)
+
+    edge_margin_x = max(56.0, w * 0.14)
+    edge_margin_y = max(56.0, h * 0.14)
+    ocr_budget = [max(0, int(max_local_ocr_crops))]
+    claimed_tok_idxs: Set[int] = set()
+
+    ports: List[ExternalPort] = []
+    terminal_pts: List[Tuple[float, float, float]] = []
+    unlabeled_idx = 1
+
+    # Precompute plausible external terminal centers for Voronoi label ownership
+    plausible_centers: List[Tuple[float, float]] = []
+    for idx, c in enumerate(cands):
+        cx_i, cy_i, r_i = float(c["cx"]), float(c["cy"]), float(c["r"])
+        d_b_i, _ = _dist_to_border_tracks(cx_i, cy_i, tracks_list)
+        if (
+            d_b_i <= max(16.0, r_i * 1.85)
+            or idx in strip_indices
+            or idx in board_col_indices
+            or cx_i <= edge_margin_x
+            or cx_i >= w - edge_margin_x
+            or cy_i <= edge_margin_y
+            or cy_i >= h - edge_margin_y
+        ):
+            plausible_centers.append((cx_i, cy_i))
+
+    # Process candidates in reading order so unique token claiming is deterministic
+    ordered_cands = sorted(enumerate(cands), key=lambda it: (int(it[1]["cy"] // 32), int(it[1]["cx"])))
+    for idx, c in ordered_cands:
+        cx, cy, r = float(c["cx"]), float(c["cy"]), float(c["r"])
+        wires = c["wires"]
+        wire_dirs = [w_item[0] for w_item in wires]
+
+        d_border, border_o = _dist_to_border_tracks(cx, cy, tracks_list)
+        on_border = d_border <= max(16.0, r * 1.85)
+        is_strip = idx in strip_indices
+        in_board_col = idx in board_col_indices
+        near_l = cx <= edge_margin_x
+        near_r = cx >= w - edge_margin_x
+        near_t = cy <= edge_margin_y
+        near_b = cy >= h - edge_margin_y
+        near_edge = near_l or near_r or near_t or near_b
+
+        # Pick primary electrical wire direction (preferring perpendicular to module border!)
+        if on_border and border_o == "H":
+            elec_dirs = [d for d in wire_dirs if d in ("T", "B")] or wire_dirs
+        elif on_border and border_o == "V":
+            elec_dirs = [d for d in wire_dirs if d in ("L", "R")] or wire_dirs
+        else:
+            elec_dirs = wire_dirs
+
+        # Determine edge_side & primary wire_dir
+        if is_strip and len(wire_dirs) == 1:
+            opp = {"R": "L", "L": "R", "B": "T", "T": "B"}
+            edge_side = opp[wire_dirs[0]]
+            wire_dir = wire_dirs[0]
+        elif on_border:
+            if border_o == "V" and near_l:
+                edge_side = "L"
+            elif border_o == "V" and near_r:
+                edge_side = "R"
+            elif border_o == "H" and near_t:
+                edge_side = "T"
+            elif border_o == "H" and near_b:
+                edge_side = "B"
+            else:
+                edge_side = "BOARD"
+            wire_dir = elec_dirs[0]
+        elif near_edge:
+            dists_e = [("L", cx), ("R", w - cx), ("T", cy), ("B", h - cy)]
+            edge_side = min(dists_e, key=lambda t: t[1])[0]
+            wire_dir = elec_dirs[0]
+        else:
+            edge_side = "BOARD"
+            wire_dir = elec_dirs[0]
+
+        # Only spend OCR on genuinely plausible external terminal posts:
+        # on module border, in terminal strip/board-edge column, near tile edge, or clean 1-wire terminal post!
+        is_plausible_external = on_border or is_strip or in_board_col or near_edge or (len(wires) == 1)
+        if not is_plausible_external:
+            continue
+
+        pnum, lname, raw_t, ocr_sc = _match_label_for_terminal(
+            cx,
+            cy,
+            r,
+            elec_dirs,
+            plausible_centers,
+            ocr_tokens,
+            claimed_tok_idxs,
+            gray,
+            bin_u8,
+            dotted_mask,
+            sw,
+            is_strip_terminal=is_strip,
+            enable_local_ocr=enable_local_ocr,
+            ocr_budget=ocr_budget,
+        )
+
+        # Standalone interior circles REQUIRE a valid pin/port label;
+        # border, terminal-strip, and collinear board-column posts keep an EXT_N fallback.
+        if lname is None:
+            if not (on_border or is_strip or in_board_col):
+                continue
+            lname = f"EXT_{unlabeled_idx}"
+            unlabeled_idx += 1
+            conf = round(min(0.75, 0.50 + 0.25 * float(c["geom_score"])), 3)
+        else:
+            conf = round(min(0.98, 0.55 + 0.25 * float(c["geom_score"]) + 0.20 * ocr_sc), 3)
+
+        # Choose exact wire attachment coordinate:
+        # For a 1-wire post, use the rim point where the wire leaves; for a pass-through post, use center.
+        if len(wires) == 1:
+            ax, ay = float(wires[0][1]), float(wires[0][2])
+        else:
+            ax, ay = cx, cy
+
+        ports.append(
+            ExternalPort(
+                x=round(ax, 1),
+                y=round(ay, 1),
+                pin_number=pnum,
+                label_name=lname,
+                edge_side=edge_side,
+                wire_dir=wire_dir,
+                confidence=conf,
+                kind=str(c["kind"]),
+                raw_text=raw_t,
+                center_x=round(cx, 1),
+                center_y=round(cy, 1),
+                radius=round(r, 1),
+            )
+        )
+        terminal_pts.append((cx, cy, r))
+
+    # Detect labeled boundary-exiting wires on partial schematics / cropped tiles
+    boundary_ports = _detect_boundary_wire_ports(
+        gray,
+        bin_u8,
+        wire_bin,
+        dotted_mask,
+        ocr_tokens,
+        claimed_tok_idxs,
+        comp_boxes,
+        terminal_pts,
+        traced_segments,
+        sw,
+        enable_local_ocr=enable_local_ocr,
+        ocr_budget=ocr_budget,
+    )
+    ports.extend(boundary_ports)
+
+    # Sort deterministically (top-to-bottom bands, left-to-right)
+    ports.sort(key=lambda p: (int(p.y // 32), int(p.x)))
+
+    # Guarantee unique LTspice/SPICE label names for distinct non-global external ports
+    # so `netlist.py` never accidentally shorts two distinct board terminals (e.g. two "FM" posts)!
+    counts: Dict[str, int] = defaultdict(int)
+    for p in ports:
+        key = p.label_name.upper()
+        if key not in _GLOBAL_PORT_NAMES:
+            counts[key] += 1
+    seen_idx: Dict[str, int] = defaultdict(int)
+    for p in ports:
+        key = p.label_name.upper()
+        if key not in _GLOBAL_PORT_NAMES and counts[key] > 1:
+            seen_idx[key] += 1
+            p.label_name = f"{p.label_name}_{seen_idx[key]}"
+
+    return ports

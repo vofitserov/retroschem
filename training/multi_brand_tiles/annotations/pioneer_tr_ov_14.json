@@ -1,0 +1,189 @@
+{
+  "audit_summary": "Verified all 19 Pass-1 detections as accurate, properly classified, and tightly boxed. Added 1 missed edge-clipped resistor (R103) at the bottom-right corner.",
+  "added_count": 1,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "gnd",
+      "ymin": 296,
+      "xmin": 10,
+      "ymax": 326,
+      "xmax": 48,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 117,
+      "xmin": 405,
+      "ymax": 150,
+      "xmax": 434,
+      "refdes": "C35",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 44,
+      "xmin": 485,
+      "ymax": 70,
+      "xmax": 521,
+      "refdes": "C37",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 55,
+      "xmin": 604,
+      "ymax": 114,
+      "xmax": 632,
+      "refdes": "R38",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 72,
+      "xmin": 667,
+      "ymax": 98,
+      "xmax": 703,
+      "refdes": "C41",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 16,
+      "xmin": 727,
+      "ymax": 50,
+      "xmax": 757,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 54,
+      "xmin": 779,
+      "ymax": 111,
+      "xmax": 807,
+      "refdes": "R40",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 447,
+      "xmin": 506,
+      "ymax": 508,
+      "xmax": 533,
+      "refdes": "R94",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 421,
+      "xmin": 789,
+      "ymax": 481,
+      "xmax": 817,
+      "refdes": "R100",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 510,
+      "xmin": 786,
+      "ymax": 536,
+      "xmax": 820,
+      "refdes": "C91",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 562,
+      "xmin": 601,
+      "ymax": 667,
+      "xmax": 650,
+      "refdes": "VR2a",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 639,
+      "xmin": 747,
+      "ymax": 664,
+      "xmax": 782,
+      "refdes": "C89",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 585,
+      "xmin": 892,
+      "ymax": 669,
+      "xmax": 950,
+      "refdes": "VR3a",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 607,
+      "xmin": 967,
+      "ymax": 634,
+      "xmax": 1000,
+      "refdes": "R102",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 714,
+      "xmin": 752,
+      "ymax": 774,
+      "xmax": 780,
+      "refdes": "R98",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 824,
+      "xmin": 751,
+      "ymax": 884,
+      "xmax": 780,
+      "refdes": "R99",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 896,
+      "xmin": 601,
+      "ymax": 992,
+      "xmax": 650,
+      "refdes": "VR2b",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 950,
+      "xmin": 749,
+      "ymax": 975,
+      "xmax": 782,
+      "refdes": "C90",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 955,
+      "xmin": 898,
+      "ymax": 1000,
+      "xmax": 948,
+      "refdes": "VR3b",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 981,
+      "xmin": 960,
+      "ymax": 1000,
+      "xmax": 1000,
+      "refdes": "R103",
+      "part_number": null
+    }
+  ]
+}

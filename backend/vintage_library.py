@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 GRID_SIZE = 16
 
@@ -695,8 +695,39 @@ def transform_point(dx: int, dy: int, rotation: str) -> Tuple[int, int]:
     return dx, dy
 
 
-def get_world_pins(comp_type: str, x: int, y: int, rotation: str = "R0") -> List[Dict]:
-    """Return world coordinates of every pin of a component on the schematic grid."""
+def get_world_pins(
+    comp_type: str,
+    x: int,
+    y: int,
+    rotation: str = "R0",
+    custom_pins: Optional[Sequence[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Return world coordinates of every pin of a component on the schematic grid.
+    When `custom_pins` is provided (e.g. dynamic multi-pin DIP/SIP ICs or hybrid
+    multi-pin op-amps), transforms each per-instance `(dx, dy)` offset through
+    `transform_point(..., rotation)` while preserving exact backwards compatibility
+    when `custom_pins` is omitted or empty.
+    """
+    if custom_pins:
+        result: List[Dict[str, Any]] = []
+        for idx, p in enumerate(custom_pins, start=1):
+            dx = int(p["dx"])
+            dy = int(p["dy"])
+            tx, ty = transform_point(dx, dy, rotation)
+            entry: Dict[str, Any] = {
+                "name": str(p.get("name", idx)),
+                "order": int(p.get("order", idx)),
+                "x": int(x) + tx,
+                "y": int(y) + ty,
+            }
+            if "side" in p and p["side"] is not None:
+                entry["side"] = str(p["side"])
+            if "connected" in p:
+                entry["connected"] = bool(p["connected"])
+            result.append(entry)
+        return result
+
     sym = SYMBOL_LIBRARY.get(comp_type)
     if not sym:
         return []
@@ -706,10 +737,42 @@ def get_world_pins(comp_type: str, x: int, y: int, rotation: str = "R0") -> List
         result.append({
             "name": p.name,
             "order": p.order,
-            "x": x + tx,
-            "y": y + ty,
+            "x": int(x) + tx,
+            "y": int(y) + ty,
         })
     return result
+
+
+def get_component_world_pins(comp: Any) -> List[Dict[str, Any]]:
+    """Return world coordinates of every pin for a `ComponentModel` (honoring `custom_pins`)."""
+    return get_world_pins(
+        comp.type,
+        comp.x,
+        comp.y,
+        comp.rotation,
+        custom_pins=getattr(comp, "custom_pins", None),
+    )
+
+
+def get_component_world_bbox(comp: Any) -> Optional[Tuple[int, int, int, int]]:
+    """Return world `(x0, y0, x1, y1)` bounding box for a `ComponentModel` (honoring `custom_bbox`)."""
+    cb = getattr(comp, "custom_bbox", None)
+    if cb and len(cb) == 4:
+        bx0, by0, bx1, by1 = int(cb[0]), int(cb[1]), int(cb[2]), int(cb[3])
+    else:
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if not sym:
+            return None
+        bx0, by0, bx1, by1 = sym.bbox
+    corners = [
+        transform_point(bx0, by0, comp.rotation),
+        transform_point(bx1, by0, comp.rotation),
+        transform_point(bx0, by1, comp.rotation),
+        transform_point(bx1, by1, comp.rotation),
+    ]
+    xs = [int(comp.x) + c[0] for c in corners]
+    ys = [int(comp.y) + c[1] for c in corners]
+    return (min(xs), min(ys), max(xs), max(ys))
 
 
 def snap_to_grid(val: float, grid: int = GRID_SIZE) -> int:

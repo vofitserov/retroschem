@@ -1,0 +1,194 @@
+{
+  "summary": "RC filtering and decoupling network around the AM/IF or MPX tuner stage containing resistors, non-polarized and electrolytic capacitors, and chassis ground connections.",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 38,
+      "xmin": 442,
+      "ymax": 76,
+      "xmax": 475,
+      "refdes": "C315",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 99,
+      "xmin": 722,
+      "ymax": 125,
+      "xmax": 766,
+      "refdes": "R309",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 147,
+      "xmin": 113,
+      "ymax": 192,
+      "xmax": 138,
+      "refdes": "R303",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 193,
+      "xmin": 217,
+      "ymax": 219,
+      "xmax": 260,
+      "refdes": "R305",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 189,
+      "xmin": 297,
+      "ymax": 226,
+      "xmax": 331,
+      "refdes": "C313",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 193,
+      "xmin": 720,
+      "ymax": 219,
+      "xmax": 765,
+      "refdes": "R310",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 268,
+      "xmin": 291,
+      "ymax": 294,
+      "xmax": 335,
+      "refdes": "R306",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 261,
+      "xmin": 572,
+      "ymax": 298,
+      "xmax": 605,
+      "refdes": "C318",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 339,
+      "xmin": 33,
+      "ymax": 374,
+      "xmax": 72,
+      "refdes": "C309",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 339,
+      "xmin": 108,
+      "ymax": 374,
+      "xmax": 146,
+      "refdes": "C310",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 339,
+      "xmin": 179,
+      "ymax": 373,
+      "xmax": 218,
+      "refdes": "C311",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 339,
+      "xmin": 332,
+      "ymax": 384,
+      "xmax": 358,
+      "refdes": "R307",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 339,
+      "xmin": 472,
+      "ymax": 373,
+      "xmax": 511,
+      "refdes": "C317",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 320,
+      "xmin": 667,
+      "ymax": 354,
+      "xmax": 705,
+      "refdes": "C321",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 428,
+      "xmin": 32,
+      "ymax": 451,
+      "xmax": 70,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 428,
+      "xmin": 108,
+      "ymax": 451,
+      "xmax": 146,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 428,
+      "xmin": 178,
+      "ymax": 451,
+      "xmax": 216,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 428,
+      "xmin": 326,
+      "ymax": 451,
+      "xmax": 364,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 428,
+      "xmin": 397,
+      "ymax": 451,
+      "xmax": 435,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 428,
+      "xmin": 471,
+      "ymax": 451,
+      "xmax": 509,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 426,
+      "xmin": 667,
+      "ymax": 449,
+      "xmax": 705,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

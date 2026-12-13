@@ -1,0 +1,410 @@
+{
+  "summary": "Upper-left phono equalizer differential/output transistor stage (Q7, Q8 2SA725) and lower left-channel balance/tone control amplifier stage (VR2a, VR3a, Q14, Q16) with board terminals.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 0,
+      "ymax": 22,
+      "xmax": 25,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 60,
+      "ymax": 23,
+      "xmax": 108,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 0,
+      "xmin": 132,
+      "ymax": 47,
+      "xmax": 195,
+      "refdes": "Q7",
+      "part_number": "2SA725"
+    },
+    {
+      "cls": "cap",
+      "ymin": 2,
+      "xmin": 969,
+      "ymax": 26,
+      "xmax": 994,
+      "refdes": "C2",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 44,
+      "xmin": 968,
+      "ymax": 70,
+      "xmax": 996,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 57,
+      "xmin": 82,
+      "ymax": 90,
+      "xmax": 102,
+      "refdes": "C38",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 61,
+      "xmin": 267,
+      "ymax": 87,
+      "xmax": 316,
+      "refdes": "R41",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 80,
+      "xmin": 183,
+      "ymax": 133,
+      "xmax": 204,
+      "refdes": "R43",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 106,
+      "xmin": 969,
+      "ymax": 129,
+      "xmax": 994,
+      "refdes": "C1",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 130,
+      "xmin": 83,
+      "ymax": 163,
+      "xmax": 103,
+      "refdes": "C39",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 134,
+      "xmin": 268,
+      "ymax": 160,
+      "xmax": 317,
+      "refdes": "R42",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 145,
+      "xmin": 968,
+      "ymax": 171,
+      "xmax": 996,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 181,
+      "xmin": 133,
+      "ymax": 258,
+      "xmax": 196,
+      "refdes": "Q8",
+      "part_number": "2SA725"
+    },
+    {
+      "cls": "res",
+      "ymin": 206,
+      "xmin": 0,
+      "ymax": 231,
+      "xmax": 26,
+      "refdes": "R34",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 207,
+      "xmin": 59,
+      "ymax": 232,
+      "xmax": 107,
+      "refdes": "R36",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 250,
+      "xmin": 274,
+      "ymax": 282,
+      "xmax": 298,
+      "refdes": "C43",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 276,
+      "xmin": 96,
+      "ymax": 299,
+      "xmax": 121,
+      "refdes": "C37",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 288,
+      "xmin": 313,
+      "ymax": 340,
+      "xmax": 335,
+      "refdes": "R40",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 290,
+      "xmin": 183,
+      "ymax": 341,
+      "xmax": 205,
+      "refdes": "R38",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 301,
+      "xmin": 230,
+      "ymax": 325,
+      "xmax": 255,
+      "refdes": "C41",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 344,
+      "xmin": 35,
+      "ymax": 376,
+      "xmax": 58,
+      "refdes": "C35",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 360,
+      "xmin": 970,
+      "ymax": 387,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 605,
+      "xmin": 598,
+      "ymax": 658,
+      "xmax": 619,
+      "refdes": "R110",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 625,
+      "xmin": 319,
+      "ymax": 678,
+      "xmax": 341,
+      "refdes": "R100",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 649,
+      "xmin": 111,
+      "ymax": 704,
+      "xmax": 133,
+      "refdes": "R94",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 654,
+      "xmin": 760,
+      "ymax": 710,
+      "xmax": 783,
+      "refdes": "R116",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 659,
+      "xmin": 520,
+      "ymax": 692,
+      "xmax": 542,
+      "refdes": "C97",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 684,
+      "xmin": 597,
+      "ymax": 738,
+      "xmax": 619,
+      "refdes": "R108",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 698,
+      "xmin": 471,
+      "ymax": 723,
+      "xmax": 503,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 707,
+      "xmin": 318,
+      "ymax": 731,
+      "xmax": 344,
+      "refdes": "C91",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 735,
+      "xmin": 543,
+      "ymax": 768,
+      "xmax": 565,
+      "refdes": "C95",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 756,
+      "xmin": 181,
+      "ymax": 854,
+      "xmax": 218,
+      "refdes": "VR2a",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 762,
+      "xmin": 639,
+      "ymax": 789,
+      "xmax": 689,
+      "refdes": "R112",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 770,
+      "xmin": 548,
+      "ymax": 848,
+      "xmax": 612,
+      "refdes": "Q14",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 776,
+      "xmin": 396,
+      "ymax": 857,
+      "xmax": 425,
+      "refdes": "VR3a",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 790,
+      "xmin": 494,
+      "ymax": 822,
+      "xmax": 517,
+      "refdes": "C93",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 797,
+      "xmin": 451,
+      "ymax": 823,
+      "xmax": 478,
+      "refdes": "R102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 801,
+      "xmin": 684,
+      "ymax": 826,
+      "xmax": 710,
+      "refdes": "C101",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 826,
+      "xmin": 290,
+      "ymax": 850,
+      "xmax": 315,
+      "refdes": "C89",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 826,
+      "xmin": 713,
+      "ymax": 902,
+      "xmax": 775,
+      "refdes": "Q16",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 875,
+      "xmin": 521,
+      "ymax": 930,
+      "xmax": 542,
+      "refdes": "R104",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 891,
+      "xmin": 597,
+      "ymax": 946,
+      "xmax": 620,
+      "refdes": "R106",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 900,
+      "xmin": 292,
+      "ymax": 954,
+      "xmax": 314,
+      "refdes": "R98",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 916,
+      "xmin": 760,
+      "ymax": 963,
+      "xmax": 783,
+      "refdes": "R114",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 929,
+      "xmin": 669,
+      "ymax": 957,
+      "xmax": 694,
+      "refdes": "C99",
+      "part_number": null
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "summary": "Stereo tape monitor switching, loudness network, and volume/balance potentiometer stage with associated coupling and filter resistors and capacitors.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 3,
+      "xmin": 261,
+      "ymax": 42,
+      "xmax": 355,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 9,
+      "xmin": 746,
+      "ymax": 48,
+      "xmax": 839,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 89,
+      "xmin": 401,
+      "ymax": 130,
+      "xmax": 447,
+      "refdes": "C401",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 294,
+      "xmin": 545,
+      "ymax": 389,
+      "xmax": 636,
+      "refdes": "R437",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 315,
+      "xmin": 89,
+      "ymax": 404,
+      "xmax": 129,
+      "refdes": "R445",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 367,
+      "xmin": 922,
+      "ymax": 460,
+      "xmax": 1000,
+      "refdes": "R439",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 394,
+      "xmin": 242,
+      "ymax": 435,
+      "xmax": 287,
+      "refdes": "C403",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 483,
+      "xmin": 405,
+      "ymax": 577,
+      "xmax": 446,
+      "refdes": "R403",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 839,
+      "xmin": 239,
+      "ymax": 881,
+      "xmax": 331,
+      "refdes": "R402",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 844,
+      "xmin": 734,
+      "ymax": 885,
+      "xmax": 823,
+      "refdes": "R406",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 904,
+      "xmin": 396,
+      "ymax": 944,
+      "xmax": 441,
+      "refdes": "C402",
+      "part_number": null
+    }
+  ]
+}

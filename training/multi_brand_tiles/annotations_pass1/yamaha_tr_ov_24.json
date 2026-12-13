@@ -1,0 +1,104 @@
+{
+  "summary": "Protection or muting transistor stage with TR901, TR902, bias resistors R904-R906, electrolytic capacitors C901-C902, and the top portion of bridge rectifier D805 with bypass capacitors C822-C823.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 453,
+      "xmin": 853,
+      "ymax": 503,
+      "xmax": 879,
+      "refdes": "R904",
+      "part_number": null
+    },
+    {
+      "cls": "npn",
+      "ymin": 557,
+      "xmin": 702,
+      "ymax": 644,
+      "xmax": 789,
+      "refdes": "TR901",
+      "part_number": "2SC1885(Y,GR) or 2SC2320(E,Y)"
+    },
+    {
+      "cls": "res",
+      "ymin": 571,
+      "xmin": 853,
+      "ymax": 621,
+      "xmax": 879,
+      "refdes": "R905",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 588,
+      "xmin": 920,
+      "ymax": 622,
+      "xmax": 959,
+      "refdes": "C902",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 619,
+      "xmin": 516,
+      "ymax": 653,
+      "xmax": 556,
+      "refdes": "C901",
+      "part_number": null
+    },
+    {
+      "cls": "pnp",
+      "ymin": 716,
+      "xmin": 696,
+      "ymax": 804,
+      "xmax": 785,
+      "refdes": "TR902",
+      "part_number": "2SA999(E,F) or 2SA1015(O,Y)"
+    },
+    {
+      "cls": "res",
+      "ymin": 749,
+      "xmin": 853,
+      "ymax": 799,
+      "xmax": 879,
+      "refdes": "R906",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 904,
+      "xmin": 662,
+      "ymax": 954,
+      "xmax": 711,
+      "refdes": "C822",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 904,
+      "xmin": 836,
+      "ymax": 955,
+      "xmax": 886,
+      "refdes": "C823",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 948,
+      "xmin": 698,
+      "ymax": 1000,
+      "xmax": 757,
+      "refdes": "D805",
+      "part_number": "SS-3R"
+    },
+    {
+      "cls": "diode",
+      "ymin": 946,
+      "xmin": 792,
+      "ymax": 1000,
+      "xmax": 850,
+      "refdes": "D805",
+      "part_number": "SS-3R"
+    }
+  ]
+}

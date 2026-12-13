@@ -1,0 +1,212 @@
+{
+  "summary": "FM multiplex stereo decoder stage built around the Q5 HA1156W-P 14-pin DIP IC, its timing and filter passive networks, and the Q6 2SC945 stereo indicator driver with diode D2.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 272,
+      "xmin": 89,
+      "ymax": 347,
+      "xmax": 128,
+      "refdes": "VR1",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 272,
+      "xmin": 741,
+      "ymax": 333,
+      "xmax": 767,
+      "refdes": "R30",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 329,
+      "xmin": 208,
+      "ymax": 357,
+      "xmax": 265,
+      "refdes": "R26",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 333,
+      "xmin": 44,
+      "ymax": 358,
+      "xmax": 72,
+      "refdes": "C28",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 358,
+      "xmin": 567,
+      "ymax": 391,
+      "xmax": 591,
+      "refdes": "C32",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 362,
+      "xmin": 260,
+      "ymax": 388,
+      "xmax": 291,
+      "refdes": "C30",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 368,
+      "xmin": 90,
+      "ymax": 411,
+      "xmax": 115,
+      "refdes": "R25",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 383,
+      "xmin": 223,
+      "ymax": 413,
+      "xmax": 248,
+      "refdes": "C31",
+      "part_number": null
+    },
+    {
+      "cls": "diode",
+      "ymin": 408,
+      "xmin": 901,
+      "ymax": 439,
+      "xmax": 933,
+      "refdes": "D2",
+      "part_number": "1S2473"
+    },
+    {
+      "cls": "npn",
+      "ymin": 413,
+      "xmin": 784,
+      "ymax": 489,
+      "xmax": 858,
+      "refdes": "Q6",
+      "part_number": "2SC945"
+    },
+    {
+      "cls": "ic",
+      "ymin": 478,
+      "xmin": 63,
+      "ymax": 615,
+      "xmax": 663,
+      "refdes": "Q5",
+      "part_number": "HA1156W-P"
+    },
+    {
+      "cls": "res",
+      "ymin": 495,
+      "xmin": 904,
+      "ymax": 553,
+      "xmax": 931,
+      "refdes": "R31",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 537,
+      "xmin": 11,
+      "ymax": 562,
+      "xmax": 40,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 678,
+      "xmin": 520,
+      "ymax": 732,
+      "xmax": 546,
+      "refdes": "R29",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 721,
+      "xmin": 817,
+      "ymax": 750,
+      "xmax": 843,
+      "refdes": "C33",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 728,
+      "xmin": 344,
+      "ymax": 791,
+      "xmax": 370,
+      "refdes": "R27",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 728,
+      "xmin": 438,
+      "ymax": 791,
+      "xmax": 464,
+      "refdes": "R28",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 810,
+      "xmin": 803,
+      "ymax": 836,
+      "xmax": 860,
+      "refdes": "R32",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 880,
+      "xmin": 30,
+      "ymax": 912,
+      "xmax": 55,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 918,
+      "xmin": 346,
+      "ymax": 975,
+      "xmax": 372,
+      "refdes": "R39",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 919,
+      "xmin": 194,
+      "ymax": 975,
+      "xmax": 220,
+      "refdes": "R37",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 948,
+      "xmin": 259,
+      "ymax": 973,
+      "xmax": 290,
+      "refdes": "C40",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 960,
+      "xmin": 87,
+      "ymax": 986,
+      "xmax": 117,
+      "refdes": "C36",
+      "part_number": null
+    }
+  ]
+}

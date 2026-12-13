@@ -1,0 +1,176 @@
+{
+  "summary": "FM-IF amplifier stage centered on NPN transistor Q101 (2SC1923-O) with ceramic filter Z101 input, emitter bias network R105/C103, base bias divider R103/R104, and supply decoupling network R102/R106/C102/L101.",
+  "objects": [
+    {
+      "cls": "npn",
+      "ymin": 250,
+      "xmin": 451,
+      "ymax": 429,
+      "xmax": 616,
+      "refdes": "Q101",
+      "part_number": "2SC1923-O"
+    },
+    {
+      "cls": "res",
+      "ymin": 365,
+      "xmin": 137,
+      "ymax": 455,
+      "xmax": 174,
+      "refdes": "R101",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 429,
+      "xmin": 974,
+      "ymax": 463,
+      "xmax": 1000,
+      "refdes": "C106",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 441,
+      "xmin": 550,
+      "ymax": 532,
+      "xmax": 591,
+      "refdes": "R105",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 472,
+      "xmin": 627,
+      "ymax": 507,
+      "xmax": 667,
+      "refdes": "C103",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 483,
+      "xmin": 258,
+      "ymax": 515,
+      "xmax": 315,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 517,
+      "xmin": 967,
+      "ymax": 548,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 524,
+      "xmin": 340,
+      "ymax": 615,
+      "xmax": 381,
+      "refdes": "R103",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 526,
+      "xmin": 124,
+      "ymax": 557,
+      "xmax": 185,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 557,
+      "xmin": 535,
+      "ymax": 588,
+      "xmax": 590,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 558,
+      "xmin": 615,
+      "ymax": 590,
+      "xmax": 669,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 608,
+      "xmin": 411,
+      "ymax": 700,
+      "xmax": 451,
+      "refdes": "R104",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 639,
+      "xmin": 330,
+      "ymax": 670,
+      "xmax": 385,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 760,
+      "xmin": 554,
+      "ymax": 808,
+      "xmax": 664,
+      "refdes": "L101",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 768,
+      "xmin": 293,
+      "ymax": 808,
+      "xmax": 380,
+      "refdes": "R102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 832,
+      "xmin": 499,
+      "ymax": 868,
+      "xmax": 541,
+      "refdes": "C102",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 860,
+      "xmin": 409,
+      "ymax": 952,
+      "xmax": 453,
+      "refdes": "R106",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 908,
+      "xmin": 493,
+      "ymax": 937,
+      "xmax": 544,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 925,
+      "xmin": 135,
+      "ymax": 962,
+      "xmax": 175,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

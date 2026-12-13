@@ -40,6 +40,7 @@ from .schema import (
     VecTriangle,
     VectorGraph,
 )
+from .wire_repair import detect_dotted_dashed_outlines
 
 # ---------------------------------------------------------------------------
 # Precomputed 256-entry lookup tables for vectorized Zhang-Suen thinning
@@ -3993,10 +3994,59 @@ def vectorize_schematic(
     border_runs = [s for s in raw_hv if _is_border_run(s, has_page_frame, border_margin, w, h)]
     non_border_hv = [s for s in raw_hv if not _is_border_run(s, has_page_frame, border_margin, w, h)]
 
-    # Strip periodic dash-dot PCB borders (`- . - . -`) into border_segments (never electrical wires!)
+    # Strip periodic dash-dot PCB borders (`- . - . -`), dotted lines (`· · · · ·`), and
+    # short/medium/bold dashed shield/module frames (`- - - - -`) into border_segments
+    # so `wire_segments` and `wire_mask` NEVER treat non-wire outlines as electrical wires!
     non_border_hv, border_segments, dash_dot_erase = _detect_dash_dot_borders(
         non_border_hv, bin_u8, avg_stroke_w
     )
+    dd_res = detect_dotted_dashed_outlines(bin_u8, stroke_w=avg_stroke_w)
+
+    def _on_dotted_dashed_track(orient_s: str, coord_s: float, lo_s: float, hi_s: float) -> bool:
+        if not dd_res.tracks:
+            return False
+        tol_t = max(5.5, avg_stroke_w * 2.0)
+        slen_s = max(1.0, hi_s - lo_s)
+        for bo, bc, ba, bb in dd_res.tracks:
+            if bo != orient_s or abs(coord_s - bc) > tol_t:
+                continue
+            ov = min(hi_s, bb + 10.0) - max(lo_s, ba - 10.0)
+            if ov >= 0.50 * slen_s:
+                return True
+        return False
+
+    if dd_res.tracks:
+        non_border_hv = [
+            s
+            for s in non_border_hv
+            if not _on_dotted_dashed_track(
+                s[4],
+                float(s[1] if s[4] == "H" else s[0]),
+                float(min(s[0], s[2]) if s[4] == "H" else min(s[1], s[3])),
+                float(max(s[0], s[2]) if s[4] == "H" else max(s[1], s[3])),
+            )
+        ]
+
+    # Merge newly detected dotted/dashed border_segments cleanly without duplicating existing ones
+    for dbs in dd_res.border_segments:
+        d_c = 0.5 * (dbs.y1 + dbs.y2) if dbs.orient == "H" else 0.5 * (dbs.x1 + dbs.x2)
+        d_lo = min(dbs.x1, dbs.x2) if dbs.orient == "H" else min(dbs.y1, dbs.y2)
+        d_hi = max(dbs.x1, dbs.x2) if dbs.orient == "H" else max(dbs.y1, dbs.y2)
+        dup = False
+        for ebs in border_segments:
+            if ebs.orient != dbs.orient:
+                continue
+            e_c = 0.5 * (ebs.y1 + ebs.y2) if ebs.orient == "H" else 0.5 * (ebs.x1 + ebs.x2)
+            e_lo = min(ebs.x1, ebs.x2) if ebs.orient == "H" else min(ebs.y1, ebs.y2)
+            e_hi = max(ebs.x1, ebs.x2) if ebs.orient == "H" else max(ebs.y1, ebs.y2)
+            if abs(d_c - e_c) <= max(6.0, avg_stroke_w * 2.0):
+                ov = min(d_hi, e_hi) - max(d_lo, e_lo)
+                if ov >= 0.55 * max(1.0, min(d_hi - d_lo, e_hi - e_lo)):
+                    dup = True
+                    break
+        if not dup:
+            border_segments.append(dbs)
+
     for x1, y1, x2, y2, orient, _ in border_runs:
         slen = float(abs(x2 - x1) if orient == "H" else abs(y2 - y1))
         border_segments.append(
@@ -4068,10 +4118,21 @@ def vectorize_schematic(
     wire_segments = _recover_short_rect_pin_stubs(
         rects, wire_segments, bin_u8, dist, avg_stroke_w, min_len
     )
+    if dd_res.tracks:
+        wire_segments = [
+            ws
+            for ws in wire_segments
+            if not _on_dotted_dashed_track(
+                ws.orient,
+                0.5 * (ws.y1 + ws.y2) if ws.orient == "H" else 0.5 * (ws.x1 + ws.x2),
+                min(ws.x1, ws.x2) if ws.orient == "H" else min(ws.y1, ws.y2),
+                max(ws.x1, ws.x2) if ws.orient == "H" else max(ws.y1, ws.y2),
+            )
+        ]
     for r in rects:
         r.pin_count = _count_rect_pins(r.x, r.y, r.w, r.h, wire_segments, avg_stroke_w)
 
-    # 5. Build wire_mask (accepted wires + 4-sided page borders + dash-dot dashes) and non-wire symbol ink.
+    # 5. Build wire_mask (accepted electrical wires ONLY) and non-wire symbol ink.
     #    Use crisp axis-aligned rectangular strips inset by >= 1px on each end (avoiding cv2.line's
     #    rounded caps which extend 2+ px past endpoints and nibble into adjacent capacitor/diode plates!).
     wire_draw_t = max(3, min(6, int(round(avg_stroke_w * 1.55)) + 1))
@@ -4097,11 +4158,17 @@ def vectorize_schematic(
         else:
             cv2.line(wire_mask, (p1x, p1y), (p2x, p2y), 255, thickness=wire_draw_t)
 
+    # Strictly ensure dotted/dashed outline pixels are never included in wire_mask
+    if dd_res.tracks:
+        wire_mask[dd_res.mask > 0] = 0
+
     border_mask = wire_mask.copy()
     for x1, y1, x2, y2, _, _ in border_runs:
         cv2.line(border_mask, (x1, y1), (x2, y2), 255, thickness=max(7, wire_draw_t + 2))
     for x1, y1, x2, y2 in dash_dot_erase:
         cv2.line(border_mask, (x1, y1), (x2, y2), 255, thickness=max(5, wire_draw_t + 1))
+    if dd_res.tracks:
+        border_mask = cv2.bitwise_or(border_mask, dd_res.mask)
 
     sym_only = cv2.bitwise_and(bin_u8, cv2.bitwise_not(border_mask))
 

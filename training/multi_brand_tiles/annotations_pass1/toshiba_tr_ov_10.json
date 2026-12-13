@@ -1,0 +1,122 @@
+{
+  "summary": "RC tone control network with bass/treble potentiometers (R441, R443), decoupling resistors, capacitors, and chassis ground connection.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 558,
+      "xmin": 328,
+      "ymax": 642,
+      "xmax": 365,
+      "refdes": "R425",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 558,
+      "xmin": 552,
+      "ymax": 599,
+      "xmax": 596,
+      "refdes": "C417",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 638,
+      "xmin": 554,
+      "ymax": 730,
+      "xmax": 591,
+      "refdes": "R429",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 656,
+      "xmin": 389,
+      "ymax": 702,
+      "xmax": 425,
+      "refdes": "C411",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 663,
+      "xmin": 253,
+      "ymax": 753,
+      "xmax": 289,
+      "refdes": "R421",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 741,
+      "xmin": 555,
+      "ymax": 824,
+      "xmax": 592,
+      "refdes": "R443",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 752,
+      "xmin": 328,
+      "ymax": 836,
+      "xmax": 365,
+      "refdes": "R441",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 850,
+      "xmin": 554,
+      "ymax": 937,
+      "xmax": 592,
+      "refdes": "R427",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 872,
+      "xmin": 389,
+      "ymax": 920,
+      "xmax": 425,
+      "refdes": "C409",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 881,
+      "xmin": 171,
+      "ymax": 924,
+      "xmax": 209,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 884,
+      "xmin": 24,
+      "ymax": 926,
+      "xmax": 62,
+      "refdes": "C408",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 955,
+      "xmin": 84,
+      "ymax": 988,
+      "xmax": 146,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 956,
+      "xmin": 330,
+      "ymax": 1000,
+      "xmax": 364,
+      "refdes": "R423",
+      "part_number": null
+    }
+  ]
+}

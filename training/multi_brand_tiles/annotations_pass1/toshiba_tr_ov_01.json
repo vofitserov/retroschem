@@ -1,0 +1,122 @@
+{
+  "summary": "IF/detector coupling stage featuring IF transformer T101 with internal tuning capacitors, RF choke coils L101-L103, damping resistors R108-R109, bypass/coupling capacitors C105, C108, and C109, and the top perimeter pins of an integrated circuit.",
+  "objects": [
+    {
+      "cls": "cap",
+      "ymin": 20,
+      "xmin": 926,
+      "ymax": 63,
+      "xmax": 959,
+      "refdes": "C108",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 108,
+      "xmin": 592,
+      "ymax": 148,
+      "xmax": 680,
+      "refdes": "R108",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 175,
+      "xmin": 8,
+      "ymax": 225,
+      "xmax": 128,
+      "refdes": "L101",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 200,
+      "xmin": 615,
+      "ymax": 243,
+      "xmax": 651,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 205,
+      "xmin": 925,
+      "ymax": 249,
+      "xmax": 960,
+      "refdes": "C109",
+      "part_number": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 279,
+      "xmin": 531,
+      "ymax": 409,
+      "xmax": 693,
+      "refdes": "T101",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 452,
+      "xmin": 403,
+      "ymax": 500,
+      "xmax": 522,
+      "refdes": "L102",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 457,
+      "xmin": 615,
+      "ymax": 500,
+      "xmax": 651,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 496,
+      "xmin": 224,
+      "ymax": 615,
+      "xmax": 273,
+      "refdes": "L103",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 571,
+      "xmin": 581,
+      "ymax": 610,
+      "xmax": 671,
+      "refdes": "R109",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 641,
+      "xmin": 158,
+      "ymax": 686,
+      "xmax": 196,
+      "refdes": "C105",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 711,
+      "xmin": 71,
+      "ymax": 742,
+      "xmax": 123,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ic",
+      "ymin": 764,
+      "xmin": 129,
+      "ymax": 1000,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    }
+  ]
+}

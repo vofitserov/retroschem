@@ -4,11 +4,11 @@ Stage 4 of the vector-first analog circuit decomposition engine:
 (Schematic Number / RefDes + SPICE Value + Semiconductor/IC Part Number).
 
 Public API:
-- extract_ocr_tokens(gray, binary, *, is_dense_sheet=False, min_wire_length=24)
+- extract_ocr_tokens(gray, binary, *, is_dense_sheet=False, min_wire_length=24, bgr=None)
     -> Tuple[List[AnnotatedTextToken], np.ndarray]
 - annotate_elements_with_ocr(elements, tokens, *, search_radius=95.0)
     -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]
-- extract_local_ocr_for_elements(gray, binary, elements, *, exclude_rects=None, tile_windows=None, target_tile_px=960, max_workers=4)
+- extract_local_ocr_for_elements(gray, binary, elements, *, exclude_rects=None, tile_windows=None, target_tile_px=960, max_workers=4, bgr=None)
     -> List[AnnotatedTextToken]
 - annotate_large_sheet_elements(elements, tokens, *, search_radius=None)
     -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]
@@ -175,9 +175,13 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "HA1156W": "ic",
     "HA1156W-P": "ic",
     "HA1196": "ic",
+    "HA11211": "ic",
     "HA1201": "ic",
     "HA1306": "ic",
     "HA1366": "ic",
+    "UPC1161": "ic",
+    "STK-463": "ic",
+    "RC4558P-L": "opamp2",
     "TA7136": "opamp",
     "TA7136P": "opamp",
     "TA7136AP": "opamp",
@@ -570,6 +574,7 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "2SC2300": "npn",
     "2SC2320": "npn",
     "2SC2500": "npn",
+    "2SC941": "npn",
     "2SC945": "npn",
     "2SC945A": "npn",
     "2SD313": "npn",
@@ -662,18 +667,18 @@ _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^LME49\d{3}[A-Z]?$"), "opamp2"),
     (re.compile(r"^OPA\d{3,4}[A-Z]{0,2}$"), "opamp2"),
     (re.compile(r"^LF(?:35[136]|41[12]|44[12])[A-Z]?$"), "opamp2"),
-    (re.compile(r"^(?:RC|JRC|NJM?|MC)45(?:58|59|60|80)[A-Z]?$"), "opamp2"),
+    (re.compile(r"^(?:RC|JRC|NJM?|MC)45(?:58|59|60|80)[A-Z]{0,2}(?:-[A-Z0-9]{1,2})?$"), "opamp2"),
     (re.compile(r"^NJM2068[A-Z]?$"), "opamp2"),
     (re.compile(r"^OP(?:07|27|37|275)[A-Z]?$"), "opamp2"),
     # Integrated Circuits (DIP / Hybrid / Logic / Audio / RF / Timer / Regulator)
-    (re.compile(r"^HA\d{4}[A-Z0-9-]*$"), "ic"),
+    (re.compile(r"^HA\d{4,5}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^TA\d{4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^LA\d{4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^IG\d{5}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^AN\d{3,4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^TDA\d{4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^TBA\d{3,4}[A-Z0-9-]*$"), "ic"),
-    (re.compile(r"^STK\d{3,4}[A-Z0-9-]*$"), "ic"),
+    (re.compile(r"^STK-?\d{3,4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^UPC\d{3,4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^CD4[05]\d{2}[A-Z]{0,2}$"), "ic"),
     (re.compile(r"^(?:SN)?74(?:LS|HC|HCT|ALS|AC|ACT|S|F|C)?\d{2,4}[A-Z]?$"), "ic"),
@@ -767,6 +772,19 @@ _CAP_VOLT_RATINGS: Set[str] = {
     "6", "6.3", "10", "16", "25", "35", "50", "63", "80", "100", "160", "200", "250", "350", "400", "450"
 }
 
+# Standard vintage IEC 60063 E24 bare resistor values: {10..91} x {1, 10} + common trimmers/vintage parts
+_E24_BASE_MANTISSAS: Set[int] = {
+    10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30,
+    33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91,
+}
+_E24_BARE_RES_VALS: Set[int] = (
+    _E24_BASE_MANTISSAS
+    | {v * 10 for v in _E24_BASE_MANTISSAS}
+    | {50, 250, 500, 1000}
+)
+# Common electrolytic voltage ratings that collide with bare resistor integers when split from '/V' or 'uF'
+_ELECTROLYTIC_VOLT_GUARD_INTS: Set[int] = {16, 25, 35, 50, 63}
+
 
 # ---------------------------------------------------------------------------
 # Text Repair, Part Number Recognition, Value Normalization, Legend Parsing
@@ -801,6 +819,14 @@ def _repair_part_number_ocr(cand: str) -> str:
         up = re.sub(r"[X×]\d+$", "", up)
     else:
         up = re.sub(r"(?:[X×]\d+|-\d)$", "", up)
+    # Strip trailing half-package suffix on dual power ICs like 'STK-463/2' -> 'STK-463'
+    m_stk_half = re.fullmatch(r"(STK-?\d{3,4})/[12]", up)
+    if m_stk_half:
+        up = m_stk_half.group(1)
+    # Strip trailing hyphenated JIS hFE rank suffix like '2SC941-Y', '2SA733-GR' -> '2SC941', '2SA733'
+    m_jis_rank = re.fullmatch(r"(2[S5][ABCDKJ]\d{3,4}[A-Z]?)-(?:Y|GR|BL|O|E|F|R|G|L|P|Q)", up)
+    if m_jis_rank:
+        up = m_jis_rank.group(1)
     # Strip stray trailing hyphen or lone 'X' multiplicity fragment (e.g. 'STV3HX' -> 'STV3H', 'AHA56W-' -> 'AHA56W')
     up = up.rstrip("-")
     if len(up) >= 5 and up.endswith("X") and up[:-1] in _KNOWN_PART_HINTS:
@@ -878,6 +904,8 @@ def _repair_part_number_ocr(cand: str) -> str:
         up = "HA1137"
     elif re.match(r"^[0-9A-Z]?\.?H[A4][IJ1R]?[1I]?[5S]6W?(?:-?P)?$", up):
         up = "HA1156W-P" if up.endswith("P") else "HA1156W"
+    elif re.match(r"^[0-9A-Z]?\.?H[A4][/IJL1][IJL1]?2[1IL][1IL]$", up):
+        up = "HA11211"
     elif re.match(r"^2[S5]A735$", up):
         up = "2SA735"
     elif re.match(r"^S([ABCDKJ]\d{3,4}[A-Z]?)$", up):
@@ -1014,6 +1042,8 @@ def _format_normalized_value(val: float, raw_unit: str, comp_hint: Optional[str]
         return "300Ω"
     if raw_unit == "Ω" and abs(val - 75.0) < 1e-6:
         return "75Ω"
+    if comp_hint == "res" and 0.01 <= val < 1.0:
+        return f"{val:g}"
     return format_si_value(val)
 
 
@@ -1055,6 +1085,41 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
     m_mult = re.search(r"(?i)[x×](\d)$", t_raw.replace(" ", ""))
     if m_mult:
         mult = max(1, int(m_mult.group(1)))
+
+    t_nospace = (
+        t_raw.replace(" ", "")
+        .replace("（", "(")
+        .replace("）", ")")
+        .replace("μ", "u")
+        .replace("µ", "u")
+        .replace("Ω", "Ω")
+    )
+    # Guard split electrolytic voltage-rating denominators like '/25', '/16', '/35', '/50', '/63'
+    # BEFORE _strip_edge_noise strips the leading '/'!
+    m_slash_v = re.fullmatch(r"/(\d+(?:\.\d+)?)[Vv]?", t_nospace)
+    if m_slash_v and m_slash_v.group(1) in _CAP_VOLT_RATINGS:
+        return {
+            "text": t_nospace,
+            "role": "other",
+            "comp_hint": None,
+            "parsed_value": None,
+            "orig_refdes": None,
+            "spice_model": None,
+            "multiplicity": 1,
+            "extra": {
+                "cap_voltage_rating_fragment": True,
+                "voltage_rating": f"{m_slash_v.group(1)}V",
+            },
+        }
+
+    # Preserve balanced trailing ')' for parenthetical resistor formats like 'S100(1)' or '150(5W)'
+    t_paren_cand = re.sub(
+        r"^[^A-Za-z0-9+\-.]+|[^A-Za-z0-9+\-.Ω/)]+$",
+        "",
+        t_nospace,
+    )
+    if t_paren_cand.endswith(")") and "(" not in t_paren_cand:
+        t_paren_cand = t_paren_cand.rstrip(")")
 
     t_norm = _strip_edge_noise(t_raw.replace(" ", ""))
     if not t_norm:
@@ -1298,20 +1363,100 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
     # Strip optional leading '+' on electrolytic value like '+22'
     val_cand = t_norm[1:] if (t_norm.startswith("+") and len(t_norm) >= 2 and t_norm[1].isdigit()) else t_norm
     had_plus = t_norm.startswith("+") and val_cand != t_norm
+    val_extra: Dict[str, Any] = {}
 
-    # Strip potentiometer taper suffix (e.g. '100-B', '10K-B', '100K-A', '50KB') -> resistor value
+    # Strip potentiometer taper suffix:
+    # - Hyphenated: '100-B', '10K-B', '100K-A', '50K-B1'
+    # - Unhyphenated vintage taper: '10KB', '50KA', '100KB', '250KA', '10KC', '500KB', '1MB', '50KW'
+    #   (Strict `(?:[Kk]|M)[ABCW]` so lowercase '10mA' stays current and 'kb' never matches!)
     is_pot_taper = False
-    m_pot = re.fullmatch(r"(\d+(?:\.\d+)?(?:[KkMmRr])?)-[ABC]\d?", val_cand)
+    m_pot = re.fullmatch(r"(\d+(?:\.\d+)?(?:[KkMmRr])?)-([ABCW]\d?)", val_cand)
     if m_pot:
         val_cand = m_pot.group(1)
         is_pot_taper = True
+        val_extra["pot_taper"] = m_pot.group(2).upper()
+        val_extra["explicit_unit"] = True
+    else:
+        m_pot_uh = re.fullmatch(r"(\d+(?:\.\d+)?(?:[Kk]|M))([ABCW])", val_cand)
+        if m_pot_uh:
+            val_cand = m_pot_uh.group(1)
+            is_pot_taper = True
+            val_extra["pot_taper"] = m_pot_uh.group(2)
+            val_extra["explicit_unit"] = True
 
-    # Strip power resistor wattage parenthetical (e.g. '150(5W)', '12(1/2W)')
+    # Strip power/fusible resistor wattage notations:
+    # 1. Parenthetical wattage: '150(5W)', '12(1/2W)', '1.5M(1/2)'
+    # 2. Toshiba fusible/solid resistors: 'S100(1)', 'SI00(I)', 'S1K(1)', 'S330(1)', 'S220(1)'
+    # 3. Japanese wattage-prefixed power resistors: '5P0.47', '2P390', '2P10', '2P22', '1P4.7', '1P47', '3P100', '1/2P2.2M'
     is_power_res = False
-    m_watt = re.fullmatch(r"(\d+(?:\.\d+)?(?:[KkMmRrΩ])?)\(\d+(?:/\d+)?W\)", val_cand, re.IGNORECASE)
-    if m_watt:
-        val_cand = m_watt.group(1)
-        is_power_res = True
+    if not is_pot_taper:
+        m_watt = re.fullmatch(
+            r"(\d+(?:\.\d+)?(?:[KkMmRrΩ])?)\((\d+/\d+[Ww]?|\d+[Ww])\)",
+            t_paren_cand,
+        )
+        if m_watt:
+            val_cand = m_watt.group(1)
+            is_power_res = True
+            w_raw = m_watt.group(2).rstrip("Ww")
+            val_extra["wattage"] = f"{w_raw}W"
+            val_extra["explicit_unit"] = True
+        else:
+            m_tosh_s = re.fullmatch(
+                r"S([0-9Il]+(?:\.[0-9Il]+)?(?:[KkMmRrΩ])?)\(([0-9Il]+(?:/[0-9Il]+)?)[Ww]?\)",
+                t_paren_cand,
+            )
+            if m_tosh_s:
+                stem_s = m_tosh_s.group(1).replace("I", "1").replace("l", "1")
+                w_s = m_tosh_s.group(2).replace("I", "1").replace("l", "1")
+                if re.fullmatch(r"\d+(?:\.\d+)?(?:[KkMmRrΩ])?", stem_s):
+                    val_cand = stem_s
+                    is_power_res = True
+                    val_extra["wattage"] = f"{w_s}W"
+                    val_extra["resistor_type"] = "fusible"
+                    val_extra["explicit_unit"] = True
+            if not is_power_res:
+                # Toshiba fusible shorthand if OCR clipped '(1)' (strict: 'S1K'/'SIK' or 3-digit E24 like 'S330')
+                m_tosh_bare = re.fullmatch(r"S([0-9Il]+(?:\.[0-9Il]+)?[KkMm]|\d{3})", t_norm)
+                if m_tosh_bare:
+                    stem_b = m_tosh_bare.group(1).replace("I", "1").replace("l", "1")
+                    if stem_b.isdigit():
+                        if int(stem_b) in _E24_BARE_RES_VALS:
+                            val_cand = stem_b
+                            is_power_res = True
+                            val_extra["resistor_type"] = "fusible"
+                            val_extra["explicit_unit"] = True
+                    elif re.fullmatch(r"\d+(?:\.\d+)?[KkMm]", stem_b):
+                        val_cand = stem_b
+                        is_power_res = True
+                        val_extra["resistor_type"] = "fusible"
+                        val_extra["explicit_unit"] = True
+            if not is_power_res:
+                # Japanese power-resistor wattage prefix: '5P0.47', '2P390', '2P10', '2P22', '1P4.7', '1P47', '3P100', '1/2P2.2M'
+                # Requires decimal, explicit K/M/R/Ω unit, or >=2 digits after uppercase 'P'
+                # so 1-digit RKM picofarads ('4p7', '2P2', '3P3') remain capacitors!
+                m_jp_pwr = re.fullmatch(
+                    r"([1-9]|10|1/[248])P(\d+\.\d+[KkMmRrΩ]?|\d+[KkMmRrΩ]|\d{2,4})",
+                    val_cand,
+                )
+                if m_jp_pwr:
+                    jp_tail = m_jp_pwr.group(2)
+                    # Guard against test-point OCR 'TP104' -> '1P104': bare integer tails must be standard E24!
+                    if (not jp_tail.isdigit()) or (int(jp_tail) in _E24_BARE_RES_VALS):
+                        val_cand = jp_tail
+                        is_power_res = True
+                        val_extra["wattage"] = f"{m_jp_pwr.group(1)}W"
+                        val_extra["explicit_unit"] = True
+                    else:
+                        return {
+                            "text": val_cand,
+                            "role": "other",
+                            "comp_hint": None,
+                            "parsed_value": None,
+                            "orig_refdes": None,
+                            "spice_model": None,
+                            "multiplicity": 1,
+                            "extra": {},
+                        }
 
     # Vintage decimal-uF ceramic/film capacitor notation without unit: '0.01', '0.018', '0.047', '0.001', '0.0035', '0.47'
     if not had_plus and not is_pot_taper and not is_power_res and re.fullmatch(r"0\.\d{1,5}", val_cand):
@@ -1343,10 +1488,12 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             "extra": {"turns": int(m_turns.group(1))},
         }
 
-    # Handle bare uppercase 'M' Megohm notation (e.g. '1M', '2.2M', '4.7M' without H/V/A)
+    # Handle bare uppercase 'M' Megohm notation (e.g. '1M', '2.2M', '4.7M', '1MB' without H/V/A)
     m_meg = re.fullmatch(r"(\d+(?:\.\d+)?)M(?:Ω|ohm)?", val_cand)
     if m_meg:
         v_ohm = float(m_meg.group(1)) * 1e6
+        meg_extra = dict(val_extra)
+        meg_extra["explicit_unit"] = True
         return {
             "text": format_si_value(v_ohm),
             "role": "value",
@@ -1355,7 +1502,7 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             "orig_refdes": None,
             "spice_model": None,
             "multiplicity": 1,
-            "extra": {},
+            "extra": meg_extra,
         }
 
     # Handle explicit '300Ω' / '75Ω' / '100Ω' / '470ohm'
@@ -1379,13 +1526,59 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             "extra": {},
         }
 
+    # Reject fused '<num>R<3-digit-refdes>' collisions (e.g. '104R404' -> NEVER 104.404Ω RKM!)
+    m_bad_rkm = re.fullmatch(r"(\d+)[RrKkM](\d+)", val_cand)
+    if m_bad_rkm and (len(m_bad_rkm.group(2)) >= 3 or (len(m_bad_rkm.group(1)) >= 3 and "r" in val_cand.lower())):
+        return {
+            "text": val_cand,
+            "role": "other",
+            "comp_hint": None,
+            "parsed_value": None,
+            "orig_refdes": None,
+            "spice_model": None,
+            "multiplicity": 1,
+            "extra": {},
+        }
+
     val = parse_spice_value(val_cand)
     if val is not None and val > 0:
+        # Reject leading-dot clipped fragments (e.g. '.6K' from clipped '5.6K', '.9K' from '3.9K',
+        # or '.64'/'.25' from clipped DC bias voltages)
+        if not had_plus and not is_pot_taper and not is_power_res and re.fullmatch(r"\.\d+[KkMmRrΩ]?", val_cand):
+            return {
+                "text": val_cand,
+                "role": "other",
+                "comp_hint": None,
+                "parsed_value": None,
+                "orig_refdes": None,
+                "spice_model": None,
+                "multiplicity": 1,
+                "extra": {"dc_voltage_note": True} if val_cand[-1].isdigit() else {"clipped_value_fragment": True},
+            }
+
         # Reject single-digit bare integers 1..9 (almost always IC/op-amp pin numbers!),
         # bare numbers > 1000 without unit (garbled part numbers / years / doc numbers),
-        # and bare decimals in (1.0, 10.0) without unit (document section numbers like '2.1')
-        is_bare_num = bool(re.fullmatch(r"\d+(?:\.\d+)?", val_cand)) and not had_plus
+        # bare decimals without unit (DC bias voltages like '41.2', '38.7', '133.0' or sections '2.1'),
+        # and non-E24 bare integers (clipped RefDeses like '707', cap voltage ratings like '25'/'35',
+        # or stray numbers like '23', '34', '38', '42', '58', '94', '600').
+        is_bare_num = (
+            bool(re.fullmatch(r"\d+(?:\.\d+)?", val_cand))
+            and not had_plus
+            and not is_pot_taper
+            and not is_power_res
+        )
         if is_bare_num:
+            if val_cand.startswith("0") and "." not in val_cand:
+                return {
+                    "text": val_cand,
+                    "role": "other",
+                    "comp_hint": None,
+                    "parsed_value": None,
+                    "orig_refdes": None,
+                    "spice_model": None,
+                    "multiplicity": 1,
+                    "extra": {},
+                }
             if val < 10.0 and val >= 1.0:
                 return {
                     "text": val_cand,
@@ -1396,6 +1589,17 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
                     "spice_model": None,
                     "multiplicity": 1,
                     "extra": {"pin_or_section_candidate": True},
+                }
+            if "." in val_cand:
+                return {
+                    "text": val_cand,
+                    "role": "other",
+                    "comp_hint": None,
+                    "parsed_value": None,
+                    "orig_refdes": None,
+                    "spice_model": None,
+                    "multiplicity": 1,
+                    "extra": {"dc_voltage_note": True},
                 }
             if val > 1000.0:
                 return {
@@ -1408,6 +1612,20 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
                     "multiplicity": 1,
                     "extra": {},
                 }
+            iv = int(val_cand)
+            if iv not in _E24_BARE_RES_VALS:
+                return {
+                    "text": val_cand,
+                    "role": "other",
+                    "comp_hint": None,
+                    "parsed_value": None,
+                    "orig_refdes": None,
+                    "spice_model": None,
+                    "multiplicity": 1,
+                    "extra": {"bare_int": iv, "clipped_refdes_candidate": True},
+                }
+            val_extra["bare_int"] = iv
+            val_extra["is_bare_e24"] = True
 
         raw_unit = ""
         hint: Optional[str] = None
@@ -1426,12 +1644,14 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
         elif has_ohm_sym:
             raw_unit = "Ω"
             hint = "antenna" if abs(val - 300.0) < 1e-6 else "res"
+            val_extra["explicit_unit"] = True
         elif (
             low_v.endswith(("k", "r"))
             or "meg" in low_v
             or re.fullmatch(r"\d+[RrKkM]\d+", val_cand)
         ):
             hint = "res"
+            val_extra["explicit_unit"] = True
         elif low_v.endswith(("u", "n", "p")) or re.fullmatch(r"\d+[UuNnPp]\d+", val_cand):
             hint = "polcap" if (("u" in low_v) and val >= 1e-6) else "cap"
         elif had_plus and re.fullmatch(r"\d+(?:\.\d+)?", val_cand):
@@ -1439,10 +1659,12 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             val = val * 1e-6
             hint = "polcap"
         elif re.fullmatch(r"\d+(?:\.\d+)?", val_cand):
-            # Bare number >= 10 (e.g. '47', '100', '750', '470'): neutral hint (res or polcap), unless pot/wattage
+            # Bare E24 integer (e.g. '47', '100', '220', '390', '470', '500') or pot/power resistor
             hint = "res" if (is_pot_taper or is_power_res) else None
 
         norm_text = _format_normalized_value(val, raw_unit, hint)
+        if raw_unit:
+            val_extra["raw_unit"] = raw_unit
         return {
             "text": norm_text,
             "role": "value",
@@ -1451,7 +1673,7 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             "orig_refdes": None,
             "spice_model": None,
             "multiplicity": 1,
-            "extra": {"raw_unit": raw_unit} if raw_unit else {},
+            "extra": val_extra,
         }
 
     return {
@@ -1932,12 +2154,14 @@ def _extract_tokens_from_raw_box(
         return []
 
     # Normalize fullwidth parentheses/commas and strip Japanese hFE rank tags like '(Y,GR)', '(E,F)', '(O.Y)', '(GR.BL)'
+    # (Protect Toshiba fusible resistor wattage '(I)' / '(1)' like 'SI00(I)' / 'S100(I)'!)
     s_clean = s.replace("（", "(").replace("）", ")").replace("，", ",")
-    s_clean = re.sub(
-        r"\(\s*[A-Z]{1,2}(?:\s*[.,/]\s*[A-Z]{1,2})?\s*\.?\s*\)",
-        " ",
-        s_clean,
-    )
+    if not re.fullmatch(r"S[0-9Il.]+[KkMmRrΩ]?\([0-9Il/]+[Ww]?\)", s_clean.replace(" ", "")):
+        s_clean = re.sub(
+            r"\(\s*[A-Z]{1,2}(?:\s*[.,/]\s*[A-Z]{1,2})?\s*\.?\s*\)",
+            " ",
+            s_clean,
+        )
     # Normalize vintage scan spacing artifacts before splitting:
     # - '560 K' -> '560K', '1200 P' -> '1200P', '18 uH' -> '18uH'
     # - '10/ 25' -> '10/25', '100- B' -> '100-B'
@@ -1954,6 +2178,12 @@ def _extract_tokens_from_raw_box(
     s_clean = re.sub(
         r"^([RCLQDT]|VR|VC|TC|ZD|IC)\s+(\d{1,3}[A-Za-z]?)\s+(?=\d)",
         r"\1\2 ",
+        s_clean,
+    )
+    # Collapse standalone spaced RefDes: 'C 707' -> 'C707', 'R 713' -> 'R713', 'C 230' -> 'C230'
+    s_clean = re.sub(
+        r"^(VR|VC|TC|ZD|IC|TR|[RCLQD])\s+([1-9]\d{0,2}[A-Za-z]?)$",
+        r"\1\2",
         s_clean,
     )
     # Collapse spaced/doubled hyphens inside part numbers: 'HA1156W -- p' -> 'HA1156W-p', 'WZ - 140' -> 'WZ-140'
@@ -2194,7 +2424,53 @@ def _extract_tokens_from_raw_box(
             sub_cx, sub_cy = sub_x0 + sub_w / 2.0, cy
 
         # If classified as 'other', try splitting fused '<RefDes><Value>' like 'R603.6K', 'Rn560K', 'Cios10/25', 'L918uH'
+        # OR two glued RefDeses like 'C711R713' -> 'C711' + 'R713'
         if info["role"] == "other":
+            m_two_refs = re.fullmatch(
+                r"((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})",
+                _strip_edge_noise(sp),
+            )
+            if m_two_refs:
+                ra_info = classify_text_token(m_two_refs.group(1))
+                rb_info = classify_text_token(m_two_refs.group(2))
+                if ra_info["role"] == "refdes" and rb_info["role"] == "refdes":
+                    sx0, sy0, sw0, sh0 = sub_bbox
+                    half_w = max(1, sw0 // 2)
+                    b_a = (sx0, sy0, half_w, sh0)
+                    b_b = (sx0 + half_w, sy0, max(1, sw0 - half_w), sh0)
+                    tokens.append(
+                        _set_token_extra(
+                            AnnotatedTextToken(
+                                text=ra_info["text"],
+                                raw_text=m_two_refs.group(1),
+                                cx=b_a[0] + b_a[2] / 2.0,
+                                cy=sub_cy,
+                                bbox=b_a,
+                                score=score,
+                                role="refdes",
+                                comp_hint=ra_info["comp_hint"],
+                                parsed_value=None,
+                            ),
+                            ra_info.get("extra"),
+                        )
+                    )
+                    tokens.append(
+                        _set_token_extra(
+                            AnnotatedTextToken(
+                                text=rb_info["text"],
+                                raw_text=m_two_refs.group(2),
+                                cx=b_b[0] + b_b[2] / 2.0,
+                                cy=sub_cy,
+                                bbox=b_b,
+                                score=score,
+                                role="refdes",
+                                comp_hint=rb_info["comp_hint"],
+                                parsed_value=None,
+                            ),
+                            rb_info.get("extra"),
+                        )
+                    )
+                    continue
             glued = _split_glued_refdes_value(sp)
             if glued is not None:
                 g_ref, g_val = glued
@@ -2202,31 +2478,37 @@ def _extract_tokens_from_raw_box(
                     r_info = classify_text_token(g_ref)
                     if r_info["role"] == "refdes":
                         tokens.append(
-                            AnnotatedTextToken(
-                                text=r_info["text"],
-                                raw_text=g_ref,
-                                cx=sub_cx,
-                                cy=sub_cy,
-                                bbox=sub_bbox,
-                                score=score,
-                                role="refdes",
-                                comp_hint=r_info["comp_hint"],
-                                parsed_value=None,
+                            _set_token_extra(
+                                AnnotatedTextToken(
+                                    text=r_info["text"],
+                                    raw_text=g_ref,
+                                    cx=sub_cx,
+                                    cy=sub_cy,
+                                    bbox=sub_bbox,
+                                    score=score,
+                                    role="refdes",
+                                    comp_hint=r_info["comp_hint"],
+                                    parsed_value=None,
+                                ),
+                                r_info.get("extra"),
                             )
                         )
                 v_info = classify_text_token(g_val)
                 if v_info["role"] == "value":
                     tokens.append(
-                        AnnotatedTextToken(
-                            text=v_info["text"],
-                            raw_text=g_val,
-                            cx=sub_cx,
-                            cy=sub_cy,
-                            bbox=sub_bbox,
-                            score=score,
-                            role="value",
-                            comp_hint=v_info["comp_hint"],
-                            parsed_value=v_info["parsed_value"],
+                        _set_token_extra(
+                            AnnotatedTextToken(
+                                text=v_info["text"],
+                                raw_text=g_val,
+                                cx=sub_cx,
+                                cy=sub_cy,
+                                bbox=sub_bbox,
+                                score=score,
+                                role="value",
+                                comp_hint=v_info["comp_hint"],
+                                parsed_value=v_info["parsed_value"],
+                            ),
+                            v_info.get("extra"),
                         )
                     )
                 continue
@@ -2234,16 +2516,19 @@ def _extract_tokens_from_raw_box(
         if not info["text"]:
             continue
         tokens.append(
-            AnnotatedTextToken(
-                text=info["text"],
-                raw_text=sp if n_sub > 1 else s,
-                cx=sub_cx,
-                cy=sub_cy,
-                bbox=sub_bbox,
-                score=score,
-                role=info["role"],
-                comp_hint=info["comp_hint"],
-                parsed_value=info["parsed_value"],
+            _set_token_extra(
+                AnnotatedTextToken(
+                    text=info["text"],
+                    raw_text=sp if n_sub > 1 else s,
+                    cx=sub_cx,
+                    cy=sub_cy,
+                    bbox=sub_bbox,
+                    score=score,
+                    role=info["role"],
+                    comp_hint=info["comp_hint"],
+                    parsed_value=info["parsed_value"],
+                ),
+                info.get("extra"),
             )
         )
 
@@ -2400,12 +2685,141 @@ def _clean_stipple_for_ocr(rgb: np.ndarray, binary: np.ndarray) -> np.ndarray:
     return clean_rgb
 
 
+_RE_NUM_OR_VOLT_LIKE = re.compile(
+    r"^[(\[]?[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*(?:m?[Vv])?[)\]]?$"
+)
+
+
+def _get_token_extra(tok: AnnotatedTextToken) -> Dict[str, Any]:
+    """Safely read optional semantic metadata dict attached to an AnnotatedTextToken."""
+    ext = getattr(tok, "extra", None)
+    return ext if isinstance(ext, dict) else {}
+
+
+def _set_token_extra(
+    tok: AnnotatedTextToken,
+    extra: Optional[Dict[str, Any]],
+) -> AnnotatedTextToken:
+    """Attach/merge semantic metadata dict onto an AnnotatedTextToken without altering schema."""
+    if extra:
+        cur = getattr(tok, "extra", None)
+        if isinstance(cur, dict):
+            cur.update(extra)
+        else:
+            setattr(tok, "extra", dict(extra))
+    elif not hasattr(tok, "extra"):
+        setattr(tok, "extra", {})
+    return tok
+
+
+def _is_numeric_or_voltage_like(raw_str: str) -> bool:
+    """True when a string looks like a DC bias voltage / numeric callout (e.g. '41.2', '-2.9', '30V', '0V', '0.6')."""
+    s = re.sub(r"^[,:;\s]+|[,:;\s]+$", "", (raw_str or "").strip())
+    if not s:
+        return False
+    return bool(_RE_NUM_OR_VOLT_LIKE.fullmatch(s))
+
+
+def _resolve_color_bgr(
+    gray: np.ndarray,
+    bgr: Optional[np.ndarray],
+) -> Optional[np.ndarray]:
+    """Return a 3-channel color BGR image when available (preferring explicit `bgr`)."""
+    if bgr is not None and isinstance(bgr, np.ndarray) and bgr.ndim == 3 and bgr.shape[2] >= 3 and bgr.size > 0:
+        return bgr
+    if gray is not None and isinstance(gray, np.ndarray) and gray.ndim == 3 and gray.shape[2] >= 3 and gray.size > 0:
+        return gray
+    return None
+
+
+def _is_red_ink_bbox(
+    color_bgr: Optional[np.ndarray],
+    bx0: int,
+    by0: int,
+    bx1: int,
+    by1: int,
+    *,
+    src_w: int,
+    src_h: int,
+) -> bool:
+    """
+    Detect red-ink DC bias voltage callouts on color service-manual schematics
+    (Yamaha CR-620, Toshiba SA-725, etc.): samples foreground ink (`gray < 215`)
+    and checks whether a clear majority of ink pixels are red-dominant
+    (`R - max(G, B) >= 35` and `R >= 110`). Always returns False on grayscale scans.
+    """
+    if color_bgr is None or src_w <= 0 or src_h <= 0:
+        return False
+    ch, cw = color_bgr.shape[:2]
+    if ch <= 0 or cw <= 0:
+        return False
+    if (cw, ch) != (src_w, src_h):
+        sx = cw / float(src_w)
+        sy = ch / float(src_h)
+        x0 = max(0, min(cw - 1, int(math.floor(bx0 * sx))))
+        y0 = max(0, min(ch - 1, int(math.floor(by0 * sy))))
+        x1 = max(x0 + 1, min(cw, int(math.ceil(bx1 * sx))))
+        y1 = max(y0 + 1, min(ch, int(math.ceil(by1 * sy))))
+    else:
+        x0 = max(0, min(cw - 1, int(bx0)))
+        y0 = max(0, min(ch - 1, int(by0)))
+        x1 = max(x0 + 1, min(cw, int(bx1)))
+        y1 = max(y0 + 1, min(ch, int(by1)))
+
+    patch = color_bgr[y0:y1, x0:x1, :3]
+    if patch.size == 0:
+        return False
+    # Fast reject pure grayscale patches stored as 3-channel BGR
+    if np.array_equal(patch[:, :, 0], patch[:, :, 2]):
+        return False
+    gray_p = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    fg = patch[gray_p < 215]
+    if fg.shape[0] < 8:
+        return False
+    b_c = fg[:, 0].astype(np.int16)
+    g_c = fg[:, 1].astype(np.int16)
+    r_c = fg[:, 2].astype(np.int16)
+    red_mask = (r_c - np.maximum(g_c, b_c) >= 35) & (r_c >= 110)
+    return float(np.mean(red_mask)) >= 0.55
+
+
+def _apply_red_ink_dc_voltage_filter(
+    tok: AnnotatedTextToken,
+    color_bgr: Optional[np.ndarray],
+    *,
+    src_w: int,
+    src_h: int,
+) -> bool:
+    """
+    If `tok` is a numeric/voltage-like string rendered in red ink on a color scan,
+    re-tag it in place as `role='other'`, `extra={'dc_voltage_note': True, 'is_red_ink': True}`
+    while preserving its clean text and bbox (so `ic_pin_extractor` can still read pin voltages).
+    """
+    if color_bgr is None:
+        return False
+    raw_s = (tok.raw_text or tok.text or "").strip()
+    if not (_is_numeric_or_voltage_like(raw_s) or _is_numeric_or_voltage_like(tok.text or "")):
+        return False
+    tx, ty, tw, th = tok.bbox
+    if not _is_red_ink_bbox(color_bgr, tx, ty, tx + tw, ty + th, src_w=src_w, src_h=src_h):
+        return False
+    clean_v = re.sub(r"^[\[\(\s,:;]+|[\]\)\s,:;]+$", "", raw_s)
+    if clean_v:
+        tok.text = clean_v
+    tok.role = "other"
+    tok.comp_hint = None
+    tok.parsed_value = None
+    _set_token_extra(tok, {"dc_voltage_note": True, "is_red_ink": True})
+    return True
+
+
 def extract_ocr_tokens(
     gray: np.ndarray,
     binary: np.ndarray,
     *,
     is_dense_sheet: bool = False,
     min_wire_length: int = 24,
+    bgr: Optional[np.ndarray] = None,
 ) -> Tuple[List[AnnotatedTextToken], np.ndarray]:
     """
     Run 100% offline RapidOCR on a schematic image (horizontal + 90° CW vertical pass),
@@ -2428,6 +2842,8 @@ def extract_ocr_tokens(
     else:
         rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         h, w = binary.shape[:2]
+
+    color_bgr = _resolve_color_bgr(gray, bgr)
 
     # Only apply OCR-side halftone stipple whitening on non-dense crops/tiles;
     # on low-DPI full-chassis dense scans, tiny text glyph fragments have area<=14px!
@@ -2627,6 +3043,9 @@ def extract_ocr_tokens(
             continue
 
         new_toks = _extract_tokens_from_raw_box(raw_txt, bx0, by0, bx1, by1, score)
+        if color_bgr is not None:
+            for t in new_toks:
+                _apply_red_ink_dc_voltage_filter(t, color_bgr, src_w=w, src_h=h)
         # Filter out low-confidence bare unitless numbers (commonly garbled pin/wire numbers on dense scans)
         new_toks = [
             t for t in new_toks
@@ -2864,6 +3283,511 @@ def _hints_same_family(h1: Optional[str], h2: Optional[str]) -> bool:
     return False
 
 
+_SUBOHM_RKM_VALS: Set[int] = _E24_BASE_MANTISSAS | {25, 50}
+_RE_RES_REFDES_NUM = re.compile(r"^(?:VR|RV|R)([1-9]\d{0,2})[A-Za-z]?$", re.IGNORECASE)
+_RE_ANY_REFDES_NUM = re.compile(
+    r"^(?:ANT|VR|RV|VC|TC|TR|ZD|CR|IC|R|C|L|T|D|Q|J|M|U|V|B|I)([1-9]\d{0,2})[A-Za-z]?$",
+    re.IGNORECASE,
+)
+
+
+def _extract_res_refdes_num(ref_str: Optional[str]) -> Optional[int]:
+    if not ref_str:
+        return None
+    m = _RE_RES_REFDES_NUM.fullmatch(ref_str.strip())
+    return int(m.group(1)) if m else None
+
+
+def _extract_any_refdes_num_str(ref_str: Optional[str]) -> Optional[str]:
+    if not ref_str:
+        return None
+    m = _RE_ANY_REFDES_NUM.fullmatch(ref_str.strip())
+    return m.group(1) if m else None
+
+
+def _extract_clipped_refdes_candidate_int(tok: AnnotatedTextToken) -> Optional[int]:
+    """
+    Return the integer `N` (10..999) if `tok` is a bare integer token eligible for
+    stage-local clipped-RefDes inspection (excluding red-ink DC voltages & cap voltage ratings).
+    """
+    ext = _get_token_extra(tok)
+    if ext.get("dc_voltage_note") or ext.get("is_red_ink") or ext.get("cap_voltage_rating_fragment"):
+        return None
+    if tok.role == "other":
+        if ext.get("clipped_refdes_candidate") and isinstance(ext.get("bare_int"), int):
+            iv = int(ext["bare_int"])
+            return iv if 10 <= iv <= 999 else None
+        # Fallback for manually constructed AnnotatedTextToken('707', '707', ..., role='other')
+        txt = (tok.text or "").strip()
+        raw = (tok.raw_text or txt).strip()
+        if re.fullmatch(r"[1-9]\d{1,2}", txt) and re.fullmatch(r"[1-9]\d{1,2}", raw):
+            iv = int(txt)
+            if 10 <= iv <= 999 and iv not in _E24_BARE_RES_VALS:
+                return iv
+    elif tok.role == "value" and tok.comp_hint is None:
+        txt = (tok.text or "").strip()
+        raw = (tok.raw_text or txt).strip()
+        if re.fullmatch(r"[1-9]\d{1,2}", txt) and not raw.startswith(("/", "+", ".")):
+            iv = int(txt)
+            if 10 <= iv <= 999:
+                return iv
+    return None
+
+
+def _build_res_series_bands(
+    nums: Sequence[int],
+    *,
+    max_gap: int = 40,
+) -> List[Tuple[int, int, int]]:
+    """
+    Cluster observed resistor RefDes numbers into contiguous numbering series bands
+    `(band_min, band_max, unique_count)` (e.g. Yamaha R201..R250, R701..R735; Pioneer R1..R200).
+    """
+    uniq = sorted({int(n) for n in nums if 1 <= int(n) <= 999})
+    if not uniq:
+        return []
+    bands: List[Tuple[int, int, int]] = []
+    b_min = uniq[0]
+    b_max = uniq[0]
+    cnt = 1
+    for n in uniq[1:]:
+        if n - b_max <= max_gap:
+            b_max = n
+            cnt += 1
+        else:
+            bands.append((b_min, b_max, cnt))
+            b_min = n
+            b_max = n
+            cnt = 1
+    bands.append((b_min, b_max, cnt))
+    return bands
+
+
+def _is_in_res_series(
+    n: int,
+    bands: Sequence[Tuple[int, int, int]],
+    *,
+    margin: int = 8,
+    min_band_count: int = 2,
+) -> bool:
+    for b_min, b_max, cnt in bands:
+        if cnt >= min_band_count and (b_min - margin) <= n <= (b_max + margin):
+            return True
+    return False
+
+
+def _tokens_bbox_overlap_ratio(t1: AnnotatedTextToken, t2: AnnotatedTextToken) -> float:
+    x0, y0, w1, h1 = t1.bbox
+    kx0, ky0, w2, h2 = t2.bbox
+    iw = max(0, min(x0 + w1, kx0 + w2) - max(x0, kx0))
+    ih = max(0, min(y0 + h1, ky0 + h2) - max(y0, ky0))
+    inter = float(iw * ih)
+    return inter / max(1.0, float(min(max(1, w1 * h1), max(1, w2 * h2))))
+
+
+def _guard_adjacent_cap_voltage_tokens(tokens: List[AnnotatedTextToken]) -> None:
+    """
+    Demote split electrolytic capacitor voltage ratings (`16`, `25`, `35`, `50`, `63`,
+    or raw strings starting with `/`) when immediately adjacent to a capacitor `/` or `uF`
+    token so they NEVER leak onto nearby resistors as bogus bare resistance values.
+    """
+    for tok in tokens:
+        if tok.assigned_element_id is not None or tok.role != "value" or tok.comp_hint is not None:
+            continue
+        raw_s = (tok.raw_text or "").strip()
+        txt_s = (tok.text or "").strip()
+
+        # Direct leading-slash fragment like '/25', '/16', '/50'
+        m_sl = re.fullmatch(r"/(\d+(?:\.\d+)?)[Vv]?", raw_s.replace(" ", ""))
+        if m_sl and m_sl.group(1) in _CAP_VOLT_RATINGS:
+            tok.role = "other"
+            tok.comp_hint = None
+            tok.parsed_value = None
+            _set_token_extra(tok, {"cap_voltage_rating_fragment": True, "voltage_rating": f"{m_sl.group(1)}V"})
+            continue
+
+        if not txt_s.isdigit():
+            continue
+        iv = int(txt_s)
+        if iv not in _ELECTROLYTIC_VOLT_GUARD_INTS:
+            continue
+
+        # Non-E24 voltage ratings (25, 35, 63) are never bare resistor values even if passed directly
+        if iv not in _E24_BARE_RES_VALS:
+            tok.role = "other"
+            tok.comp_hint = None
+            tok.parsed_value = None
+            _set_token_extra(tok, {"bare_int": iv, "clipped_refdes_candidate": True})
+            continue
+
+        # E24-overlapping voltage ratings (16, 50): guard when directly adjacent to a cap '/' or 'uF' token
+        tx0, ty0, tw, th = tok.bbox
+        tx1, ty1 = tx0 + tw, ty0 + th
+        for nb in tokens:
+            if nb is tok:
+                continue
+            nb_raw = (nb.raw_text or nb.text or "").strip()
+            nb_low = nb_raw.lower().replace("µ", "u").replace("μ", "u")
+            is_cap_ctx = (
+                "/" in nb_raw
+                or "uf" in nb_low
+                or (nb.role == "value" and nb.comp_hint == "polcap")
+            )
+            if not is_cap_ctx:
+                continue
+            nx0, ny0, nw, nh = nb.bbox
+            nx1, ny1 = nx0 + nw, ny0 + nh
+            gap_x = max(tx0 - nx1, nx0 - tx1, 0)
+            gap_y = max(ty0 - ny1, ny0 - ty1, 0)
+            if (gap_x <= max(32, int(0.8 * max(tw, nw))) and gap_y <= max(28, int(1.2 * max(th, nh)))) and (
+                math.hypot(tok.cx - nb.cx, tok.cy - nb.cy) <= max(68.0, 1.5 * max(tw, th, nw, nh))
+            ):
+                tok.role = "other"
+                tok.comp_hint = None
+                tok.parsed_value = None
+                _set_token_extra(tok, {"cap_voltage_rating_fragment": True, "voltage_rating": f"{iv}V"})
+                break
+
+
+def _find_res_refdes_value_pairs(
+    tokens: Sequence[AnnotatedTextToken],
+    *,
+    allow_assigned_refdes: bool = False,
+) -> Tuple[Dict[int, AnnotatedTextToken], Dict[int, AnnotatedTextToken]]:
+    """
+    Identify tight 1-to-1 stacked or side-by-side `(res_refdes_tok, res_val_tok)` pairs
+    sharing local text-block spacing (horizontal stacked like `R309` / `220` or `VR701` / `10KB`,
+    vertical side-by-side like `R207` | `100` or `R808` | `3.9K`, or inline `R309 220`).
+    Returns `(ref_id_to_val, val_id_to_ref)` keyed by `id(tok)`.
+    """
+    res_refs = [
+        t for t in tokens
+        if t.role == "refdes"
+        and t.comp_hint == "res"
+        and (allow_assigned_refdes or t.assigned_element_id is None)
+    ]
+    res_vals = [
+        t for t in tokens
+        if t.role == "value"
+        and t.comp_hint in ("res", None)
+        and t.assigned_element_id is None
+    ]
+    if not res_refs or not res_vals:
+        return {}, {}
+
+    cands: List[Tuple[float, AnnotatedTextToken, AnnotatedTextToken]] = []
+    for rt in res_refs:
+        rx0, ry0, rbw, rbh = rt.bbox
+        rx1, ry1 = rx0 + rbw, ry0 + rbh
+        r_vert = rbh > 1.25 * rbw
+        r_num = _extract_res_refdes_num(rt.text)
+        for vt in res_vals:
+            vx0, vy0, vbw, vbh = vt.bbox
+            vx1, vy1 = vx0 + vbw, vy0 + vbh
+            # Never pair a RefDes with an overlapping bare-int fragment of itself (e.g. R220 + clipped 220)
+            if (
+                vt.comp_hint is None
+                and r_num is not None
+                and (vt.text or "").strip() == str(r_num)
+                and _tokens_bbox_overlap_ratio(rt, vt) >= 0.25
+            ):
+                continue
+
+            v_vert = vbh > 1.25 * vbw
+            gap_x = max(rx0 - vx1, vx0 - rx1, 0)
+            gap_y = max(ry0 - vy1, vy0 - ry1, 0)
+            score_pair: Optional[float] = None
+
+            if r_vert and v_vert:
+                # Side-by-side vertical labels (e.g. R207 beside 100, R227 beside 10K)
+                dy_c = abs(rt.cy - vt.cy)
+                if dy_c <= max(32.0, 0.65 * max(rbh, vbh)) and gap_x <= max(28.0, 1.45 * max(rbw, vbw)):
+                    score_pair = gap_x + 0.45 * dy_c
+            else:
+                # Horizontally stacked (e.g. R309 above 220, VR701 above 10KB, R717 above 2P390)
+                dx_c = abs(rt.cx - vt.cx)
+                dy_c = abs(rt.cy - vt.cy)
+                if dx_c <= max(28.0, 0.65 * max(rbw, vbw)) and gap_y <= max(26.0, 1.35 * max(rbh, vbh)):
+                    # Slight preference when value sits directly below RefDes
+                    order_bias = 0.0 if vt.cy >= rt.cy else 4.0
+                    score_pair = gap_y + 0.45 * dx_c + order_bias
+                elif dy_c <= max(14.0, 0.55 * min(rbh, vbh)) and gap_x <= max(26.0, 1.15 * max(rbh, vbh)):
+                    # Inline horizontal pair (e.g. 'R309 220')
+                    score_pair = gap_x + 0.50 * dy_c + 2.0
+
+            if score_pair is not None:
+                # Prefer explicit-unit resistor values over neutral bare integers when equally close
+                if vt.comp_hint != "res":
+                    score_pair += 10.0
+                cands.append((score_pair, rt, vt))
+
+    cands.sort(key=lambda item: item[0])
+    ref_to_val: Dict[int, AnnotatedTextToken] = {}
+    val_to_ref: Dict[int, AnnotatedTextToken] = {}
+    for _, rt, vt in cands:
+        if id(rt) in ref_to_val or id(vt) in val_to_ref:
+            continue
+        ref_to_val[id(rt)] = vt
+        val_to_ref[id(vt)] = rt
+    return ref_to_val, val_to_ref
+
+
+def _resolve_contextual_rkm_subohm(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+    *,
+    search_radius: float,
+    stage_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
+    after_pass1: bool = False,
+) -> None:
+    """
+    Context-aware European RKM sub-ohm resistor disambiguation (`R47` -> `0.47`, `R22` -> `0.22`,
+    `R33` -> `0.33`, `R10` -> `0.1`, `R68` -> `0.68`):
+    When a resistor ALREADY has a RefDes matching a high local numbering series (e.g. `R721` in `R7xx`
+    or `R105` in `R1xx`) and a second adjacent `R\\d{2}` token sits far outside the local series,
+    reclassify the `R\\d{2}` token as a sub-ohm resistor value instead of losing the value!
+    """
+    res_els = [el for el in elements if el.comp_type == "res"]
+    if not res_els:
+        return
+
+    # Collect all local resistor RefDes numbers (excluding candidate 2-digit sub-ohm tokens themselves when checking bands)
+    all_res_refs: List[Tuple[float, float, int, AnnotatedTextToken]] = []
+    for t in tokens:
+        if t.role == "refdes" and t.comp_hint == "res":
+            rn = _extract_res_refdes_num(t.text)
+            if rn is not None:
+                all_res_refs.append((t.cx, t.cy, rn, t))
+
+    context_nums: List[int] = [rn for _, _, rn, _ in all_res_refs]
+    for el in res_els:
+        en = _extract_res_refdes_num(el.refdes)
+        if en is not None:
+            context_nums.append(en)
+    if stage_context:
+        for _, _, cn, _ in stage_context:
+            context_nums.append(cn)
+
+    for tok in tokens:
+        if tok.role != "refdes" or tok.comp_hint != "res" or tok.assigned_element_id is not None:
+            continue
+        m_sub = re.fullmatch(r"R(\d{2})", (tok.text or "").strip())
+        if not m_sub:
+            continue
+        sub_int = int(m_sub.group(1))
+        if sub_int not in _SUBOHM_RKM_VALS:
+            continue
+
+        # Check whether sub_int is part of any nearby low-numbered R series (e.g. R1..R99 on SX-550)
+        other_nums = [
+            rn for x, y, rn, t in all_res_refs
+            if t is not tok and math.hypot(x - tok.cx, y - tok.cy) <= 650.0
+        ]
+        if stage_context:
+            for cx_s, cy_s, cn, _ in stage_context:
+                if cn != sub_int and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= 650.0:
+                    other_nums.append(cn)
+        for el in res_els:
+            en = _extract_res_refdes_num(el.refdes)
+            if en is not None and en != sub_int:
+                other_nums.append(en)
+
+        if any(abs(on - sub_int) <= 15 for on in other_nums):
+            continue
+        bands = _build_res_series_bands(other_nums, max_gap=40)
+        if _is_in_res_series(sub_int, bands, margin=15):
+            continue
+
+        matched_high_series = False
+        if not after_pass1:
+            # Pre-Pass-1: tightly paired with a high-series R/VR RefDes (`>= 100`, diff >= 40) beside the same resistor
+            for ox, oy, on, ot in all_res_refs:
+                if ot is tok or on < 100 or abs(on - sub_int) < 40:
+                    continue
+                if math.hypot(tok.cx - ox, tok.cy - oy) > 85.0:
+                    continue
+                for el in res_els:
+                    d_sub, _, _ = _token_element_distance(tok, el)
+                    d_oth, _, _ = _token_element_distance(ot, el)
+                    if d_sub <= search_radius and d_oth <= search_radius:
+                        matched_high_series = True
+                        break
+                if matched_high_series:
+                    break
+        else:
+            # Post-Pass-1 fallback: sits adjacent to a resistor already holding a high-series RefDes (`>= 100`, diff >= 40)
+            for el in res_els:
+                if el.value is not None or not el.refdes:
+                    continue
+                en = _extract_res_refdes_num(el.refdes)
+                if en is None or en < 100 or abs(en - sub_int) < 40:
+                    continue
+                d_sub, _, _ = _token_element_distance(tok, el)
+                if d_sub <= search_radius:
+                    matched_high_series = True
+                    break
+
+        if matched_high_series:
+            sub_val = sub_int / 100.0
+            tok.role = "value"
+            tok.text = f"{sub_val:g}"
+            tok.comp_hint = "res"
+            tok.parsed_value = sub_val
+            _set_token_extra(tok, {"rkm_subohm": True, "explicit_unit": True})
+
+
+def _recover_clipped_resistor_refdes(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+    *,
+    search_radius: float,
+    refdes_anchor: Dict[str, AnnotatedTextToken],
+    assigned_scores: Dict[str, List[float]],
+    stage_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
+) -> None:
+    """
+    Stage-Local / Sheet-Wide RefDes Numbering Series Consistency:
+    Promote an unassigned bare integer token `N` (`clipped_refdes_candidate` OR E24-colliding
+    bare integer like `100`, `120`, `220`, `330`, `470` when an explicit-unit/other value is
+    already present nearby) adjacent to an unlabeled resistor into recovered RefDes `R{N}`
+    when `N` falls inside the local stage's `[min_R - 8, max_R + 8]` series and is unused!
+    """
+    unlabeled_res = [el for el in elements if el.comp_type == "res" and el.refdes is None]
+    if not unlabeled_res:
+        return
+
+    # Collect local observed R/VR RefDes numbers & already-used IDs
+    local_ref_records: List[Tuple[float, float, int]] = []
+    used_res_nums: Set[int] = set()
+    for el in elements:
+        if el.comp_type == "res" and el.refdes:
+            rn = _extract_res_refdes_num(el.refdes)
+            if rn is not None:
+                local_ref_records.append((el.cx, el.cy, rn))
+                used_res_nums.add(rn)
+    for t in tokens:
+        if t.role == "refdes" and t.comp_hint == "res":
+            rn = _extract_res_refdes_num(t.text)
+            if rn is not None:
+                local_ref_records.append((t.cx, t.cy, rn))
+                used_res_nums.add(rn)
+    if stage_context:
+        for cx_s, cy_s, cn, _ in stage_context:
+            local_ref_records.append((cx_s, cy_s, cn))
+
+    if len(local_ref_records) < 2:
+        return
+
+    # Lone non-R prefix tokens ('C', 'L', 'Q', 'D') that indicate 'C 707' -> C707, NOT R707
+    lone_non_r_prefs = [
+        t for t in tokens
+        if t.assigned_element_id is None
+        and (t.text or "").strip().upper() in ("C", "L", "Q", "D", "T", "U")
+    ]
+    unlabeled_non_res = [
+        el for el in elements
+        if el.comp_type not in ("res", "gnd") and el.refdes is None
+    ]
+
+    # Collect candidate promotions: (priority_tier, d_ce, el, tok, n_val)
+    cands: List[Tuple[int, float, DetectedElement, AnnotatedTextToken, int]] = []
+    max_d = min(search_radius, 95.0)
+
+    for tok in tokens:
+        if tok.assigned_element_id is not None:
+            continue
+        n_val = _extract_clipped_refdes_candidate_int(tok)
+        if n_val is None or n_val in used_res_nums:
+            continue
+
+        # Guard against split non-resistor RefDes like lone 'C' + '707'
+        tx0, ty0, tw, th = tok.bbox
+        has_left_non_r_pref = any(
+            abs(tok.cy - lt.cy) <= max(16.0, 0.7 * th)
+            and -6.0 <= (tx0 - (lt.bbox[0] + lt.bbox[2])) <= 20.0
+            for lt in lone_non_r_prefs
+        )
+        if has_left_non_r_pref:
+            continue
+
+        # Build local stage bands within 650px of this token (or all records in single-stage)
+        near_nums = [
+            rn for rx, ry, rn in local_ref_records
+            if (not stage_context) or math.hypot(rx - tok.cx, ry - tok.cy) <= 650.0
+        ]
+        # Also block reusing any R{n_val} already observed within this 650px stage neighborhood
+        if stage_context and any(
+            cn == n_val and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= 650.0
+            for cx_s, cy_s, cn, _ in stage_context
+        ):
+            continue
+
+        bands = _build_res_series_bands(near_nums, max_gap=40)
+        if not _is_in_res_series(n_val, bands, margin=8, min_band_count=2):
+            continue
+
+        is_non_e24 = (n_val not in _E24_BARE_RES_VALS)
+
+        for el in unlabeled_res:
+            d_ce, _, _ = _token_element_distance(tok, el)
+            if d_ce > max_d:
+                continue
+
+            # Guard: don't steal a clipped cap/diode/inductor number sitting right on a non-resistor!
+            if any(_token_element_distance(tok, nr)[0] < 0.70 * d_ce for nr in unlabeled_non_res):
+                continue
+
+            if not is_non_e24:
+                # E24-colliding bare integer (e.g. '100', '120', '220', '330', '470'):
+                # ONLY promote to RefDes when the resistor already has a clear explicit-unit
+                # value ('10K', '4.7K', '10KB', '2P390') OR another non-series bare E24 value nearby!
+                has_other_val = False
+                for vt in tokens:
+                    if vt is tok or vt.assigned_element_id is not None or vt.role != "value":
+                        continue
+                    vd, _, _ = _token_element_distance(vt, el)
+                    if vd > search_radius:
+                        continue
+                    if vt.comp_hint == "res":
+                        has_other_val = True
+                        break
+                    if vt.comp_hint is None and (vt.text or "").strip().isdigit():
+                        v_int = int(vt.text.strip())
+                        if v_int in _E24_BARE_RES_VALS and not _is_in_res_series(v_int, bands, margin=8):
+                            has_other_val = True
+                            break
+                if not has_other_val:
+                    continue
+
+            cands.append((0 if is_non_e24 else 1, d_ce, el, tok, n_val))
+
+    cands.sort(key=lambda item: (item[0], item[1]))
+    claimed_el_ids: Set[str] = set()
+    claimed_tok_ids: Set[int] = set()
+    for _, _, el, tok, n_val in cands:
+        if el.id in claimed_el_ids or id(tok) in claimed_tok_ids or n_val in used_res_nums:
+            continue
+        claimed_el_ids.add(el.id)
+        claimed_tok_ids.add(id(tok))
+        used_res_nums.add(n_val)
+
+        rec_ref = f"R{n_val}"
+        tok.role = "refdes"
+        tok.text = rec_ref
+        tok.comp_hint = "res"
+        tok.parsed_value = None
+        tok.assigned_element_id = el.id
+        _set_token_extra(tok, {"recovered_clipped_refdes": True})
+
+        el.refdes = rec_ref
+        el.annotations["recovered_clipped_refdes"] = True
+        refdes_anchor[el.id] = tok
+        assigned_scores[el.id].append(tok.score)
+        roles = el.annotations.setdefault("token_roles", [])
+        if "refdes" not in roles:
+            roles.append("refdes")
+
+
 def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optional[float]:
     """
     Return a distance-cost multiplier (< 1.0 = strong compatible preference, > 1.0 = weak fallback,
@@ -2877,17 +3801,21 @@ def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optio
     t_fam = _family_of(hint)
     e_fam = _family_of(ctype)
 
-    # Neutral bare numeric values (e.g. '47', '100', '750'): allowed on resistors & capacitors only
-    # (inductors, voltages, and zeners always carry explicit units H / V)
+    # Neutral bare numeric values (e.g. '47', '100', '220', '390', '470'): allowed on resistors & capacitors only
+    # (Explicit-unit resistor values carry comp_hint='res' and get strictly stronger preference than bare ints!)
     if hint is None:
         if tok.role == "value":
-            if ctype in ("res", "polcap", "cap"):
+            if ctype == "res":
+                return 1.28
+            if ctype in ("polcap", "cap"):
                 return 1.0
             return None
         return 1.25
 
     # Exact type match -> strongest preference
     if hint == ctype:
+        if ctype == "res" and tok.role == "value":
+            return 0.45
         if ctype in ("ic", "antenna", "zener"):
             return 0.48
         return 0.52
@@ -2959,6 +3887,8 @@ def _solve_global_assignment(
     anchor_tokens: Optional[Dict[str, AnnotatedTextToken]] = None,
     blocked_element_ids: Optional[Set[str]] = None,
     unassigned_refdes: Optional[List[AnnotatedTextToken]] = None,
+    paired_partner_map: Optional[Dict[int, AnnotatedTextToken]] = None,
+    is_value_pass: bool = False,
 ) -> List[Tuple[int, int, float]]:
     """
     Solve global minimum-cost 1-to-1 bipartite assignment between `elements` and `cand_tokens`
@@ -2987,6 +3917,7 @@ def _solve_global_assignment(
         bx, by, bw, bh = el.bbox
         eff_radius = max(search_radius, min(180.0, 0.9 * max(bw, bh) + 55.0))
         anchor = anchor_tokens.get(el.id) if anchor_tokens else None
+        el_res_num = _extract_res_refdes_num(el.refdes) if (is_value_pass and el.comp_type == "res") else None
 
         for j, tok in enumerate(cand_tokens):
             compat = _compatibility_weight(tok, el)
@@ -2996,25 +3927,77 @@ def _solve_global_assignment(
             if d_ce > eff_radius:
                 continue
 
+            # Never assign the same numeric ID as both a resistor's RefDes number and its bare value
+            # unless two physically separate, non-overlapping OCR tokens exist with that number!
+            if (
+                is_value_pass
+                and el_res_num is not None
+                and tok.comp_hint is None
+                and (tok.text or "").strip() == str(el_res_num)
+            ):
+                if anchor is not None:
+                    same_phys = (
+                        tok is anchor
+                        or _tokens_bbox_overlap_ratio(tok, anchor) >= 0.25
+                        or math.hypot(tok.cx - anchor.cx, tok.cy - anchor.cy)
+                        < max(
+                            10.0,
+                            0.45 * min(max(tok.bbox[2], tok.bbox[3]), max(anchor.bbox[2], anchor.bbox[3])),
+                        )
+                    )
+                    if same_phys:
+                        continue
+
             # Guard against stealing a value/part_number that is tightly stacked directly beneath
-            # a DIFFERENT unassigned RefDes label (e.g. R7L stealing R3L's stacked '10k')
+            # or beside a DIFFERENT unassigned RefDes label (e.g. R7L stealing R3L's stacked '10k')
             if unassigned_refdes and el.refdes is not None and d_ce > 28.0:
                 belongs_to_other_ref = any(
                     uref.text.upper() != el.refdes.upper()
-                    and abs(tok.cx - uref.cx) <= 18.0
-                    and 4.0 <= (tok.cy - uref.cy) <= 34.0
+                    and (
+                        (abs(tok.cx - uref.cx) <= 18.0 and 4.0 <= (tok.cy - uref.cy) <= 34.0)
+                        or (abs(tok.cy - uref.cy) <= 22.0 and 4.0 <= abs(tok.cx - uref.cx) <= 38.0)
+                    )
                     for uref in unassigned_refdes
                 )
                 if belongs_to_other_ref:
                     continue
 
-            c_val = (geom_d + 4.0) * compat
+            partner = paired_partner_map.get(id(tok)) if paired_partner_map else None
 
-            # Stacked-label affinity: if value/part_number sits directly beneath/beside the element's refdes!
-            if anchor is not None:
+            if not is_value_pass and tok.role == "refdes" and el.comp_type == "res" and partner is not None:
+                # Joint dual-token (RefDes, Value) stack scoring in Pass 1:
+                # blend the companion value's proximity so stacked pairs bind to the right resistor!
+                d_ce_v, geom_d_v, _ = _token_element_distance(partner, el)
+                if d_ce_v <= eff_radius:
+                    joint_geom = 0.65 * geom_d + 0.35 * geom_d_v
+                    c_val = (joint_geom + 4.0) * compat * 0.84
+                else:
+                    c_val = (geom_d + 4.0) * compat
+            elif is_value_pass and el.comp_type == "res" and tok.role == "value" and tok.comp_hint is None:
+                # Neutral bare E24 resistor integer: strongly yield to explicit-unit values
+                # unless tightly paired with THIS element's own RefDes anchor!
+                is_own_pair = (anchor is not None and partner is anchor)
+                if is_own_pair:
+                    c_val = (geom_d + 4.0) * 0.85
+                else:
+                    c_val = (geom_d + 18.0) * compat
+            else:
+                c_val = (geom_d + 4.0) * compat
+
+            # Joint dual-token pair affinity & cross-swap guard in Pass 4
+            if is_value_pass and el.comp_type == "res" and partner is not None:
+                if anchor is not None and partner is anchor:
+                    c_val *= 0.48
+                elif partner.assigned_element_id is not None and partner.assigned_element_id != el.id:
+                    c_val *= 1.85
+            elif anchor is not None:
+                # Stacked / side-by-side label affinity (handles both horizontal stacks & vertical side-by-side!)
                 adx = abs(tok.cx - anchor.cx)
                 ady = tok.cy - anchor.cy
-                if adx <= 28.0 and -10.0 <= ady <= 42.0:
+                both_vert = (tok.bbox[3] > 1.25 * tok.bbox[2]) and (anchor.bbox[3] > 1.25 * anchor.bbox[2])
+                if both_vert and abs(ady) <= 28.0 and adx <= 46.0:
+                    c_val *= 0.58
+                elif adx <= 28.0 and -10.0 <= ady <= 42.0:
                     c_val *= 0.62
                 elif math.hypot(tok.cx - anchor.cx, tok.cy - anchor.cy) <= 42.0:
                     c_val *= 0.78
@@ -3116,6 +4099,7 @@ def annotate_elements_with_ocr(
     *,
     search_radius: float = 95.0,
     _is_large_sheet_cluster: bool = False,
+    _stage_res_refdes_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
 ) -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]:
     """
     Jointly annotate every DetectedElement with:
@@ -3126,6 +4110,18 @@ def annotate_elements_with_ocr(
       - annotations (structured provenance & refinement metadata)
     Returns (elements, tokens, net_flags).
     """
+    # Guard split electrolytic voltage-rating tokens ('16', '25', '35', '50', '63', '/25') adjacent to cap tokens
+    _guard_adjacent_cap_voltage_tokens(tokens)
+
+    # Disambiguate contextual European RKM sub-ohm values (e.g. 'R47' -> '0.47' beside 'R721' / 'R105')
+    _resolve_contextual_rkm_subohm(
+        elements,
+        tokens,
+        search_radius=search_radius,
+        stage_context=_stage_res_refdes_context,
+        after_pass1=False,
+    )
+
     # Ensure stacked multi_refdes + part_number pairs are linked even if caller constructed tokens manually
     _link_stacked_multi_refdes(tokens)
 
@@ -3134,12 +4130,17 @@ def annotate_elements_with_ocr(
     assigned_scores: Dict[str, List[float]] = {el.id: [] for el in elements}
     el_by_id: Dict[str, DetectedElement] = {el.id: el for el in elements}
 
+    # Pre-link tight (res RefDes, res Value) label pairs for joint Pass-1 RefDes scoring
+    ref_to_val_pair, _ = _find_res_refdes_value_pairs(tokens, allow_assigned_refdes=False)
+
     # --- Pass 1: Single-device RefDes global assignment ---
     single_ref_toks = [t for t in tokens if t.role == "refdes" and t.assigned_element_id is None]
     ref_matches = _solve_global_assignment(
         elements,
         single_ref_toks,
         search_radius=search_radius,
+        paired_partner_map=ref_to_val_pair,
+        is_value_pass=False,
     )
     for el_idx, tok_idx, _ in ref_matches:
         el = elements[el_idx]
@@ -3163,6 +4164,23 @@ def annotate_elements_with_ocr(
         if "refdes" not in roles:
             roles.append("refdes")
         _refine_comp_type_from_evidence(el, tok.comp_hint, source="refdes")
+
+    # --- Pass 1b: Stage-Local Clipped Resistor RefDes Recovery & Post-Pass-1 Sub-Ohm RKM ---
+    _recover_clipped_resistor_refdes(
+        elements,
+        tokens,
+        search_radius=search_radius,
+        refdes_anchor=refdes_anchor,
+        assigned_scores=assigned_scores,
+        stage_context=_stage_res_refdes_context,
+    )
+    _resolve_contextual_rkm_subohm(
+        elements,
+        tokens,
+        search_radius=search_radius,
+        stage_context=_stage_res_refdes_context,
+        after_pass1=True,
+    )
 
     # --- Pass 2: Shared Multi-Device & Single-Device Callout Legends ---
     # ('Q1, Q2 2SK30AW', 'Q5, Q6 2SA726 x2', 'Q3, Q4 2SC1438 x2', 'D1, D2 1S2473',
@@ -3450,6 +4468,7 @@ def annotate_elements_with_ocr(
             tok.assigned_element_id = ",".join(sorted(already_assigned_ids))
 
     # --- Pass 4: Component Value global assignment ---
+    _, val_to_ref_pair = _find_res_refdes_value_pairs(tokens, allow_assigned_refdes=True)
     val_toks = [t for t in tokens if t.role == "value" and t.assigned_element_id is None]
     val_matches = _solve_global_assignment(
         elements,
@@ -3457,6 +4476,8 @@ def annotate_elements_with_ocr(
         search_radius=search_radius,
         anchor_tokens=refdes_anchor,
         unassigned_refdes=unassigned_refs,
+        paired_partner_map=val_to_ref_pair,
+        is_value_pass=True,
     )
     for el_idx, tok_idx, _ in val_matches:
         el = elements[el_idx]
@@ -4526,6 +5547,18 @@ def _dedup_local_tokens(
                 if iou >= 0.45 or contain_min >= 0.78:
                     suppressed = True
                     break
+            elif kt.role == "refdes" and tok.role == "value" and tok.comp_hint is None:
+                # Suppress seam-clipped bare-int duplicate contained inside a covering RefDes
+                # (e.g. '220' inside 'R220', '309' inside 'R309', '100' inside 'R100')!
+                k_ref_num = _extract_any_refdes_num_str(kt.text)
+                if k_ref_num is not None and tnorm == k_ref_num and (contain_min >= 0.45 or iou >= 0.35):
+                    suppressed = True
+                    break
+            elif tok.role == "refdes" and kt.role in ("value", "other") and kt.comp_hint is None:
+                t_ref_num = _extract_any_refdes_num_str(tok.text)
+                if t_ref_num is not None and knorm == t_ref_num and (contain_min >= 0.45 or iou >= 0.35):
+                    replace_idx = idx
+                    break
             # Distinct non-'other' domain roles are NEVER merged!
 
         if suppressed:
@@ -4557,6 +5590,7 @@ def extract_local_ocr_for_elements(
     tile_windows: Optional[Sequence[Any]] = None,
     target_tile_px: int = 960,
     max_workers: int = 4,
+    bgr: Optional[np.ndarray] = None,
 ) -> List[AnnotatedTextToken]:
     """
     Strategy 2: Detect-First, Component-Guided Local OCR for large full-page schematics.
@@ -4581,6 +5615,7 @@ def extract_local_ocr_for_elements(
 
     h, w = gray.shape[:2]
     is_color = gray.ndim == 3
+    color_bgr = _resolve_color_bgr(gray, bgr)
     excl_rects = _normalize_exclude_rects(exclude_rects, w, h)
     med_span = _median_element_span(elements)
 
@@ -4728,6 +5763,8 @@ def extract_local_ocr_for_elements(
 
             new_toks = _extract_tokens_from_raw_box(raw_txt, bx0, by0, bx1, by1, score)
             for t in new_toks:
+                if color_bgr is not None:
+                    _apply_red_ink_dc_voltage_filter(t, color_bgr, src_w=w, src_h=h)
                 if t.role == "value" and t.comp_hint is None and t.score < 0.48:
                     continue
                 if excl_rects and _point_in_any_rect(t.cx, t.cy, excl_rects):
@@ -4984,6 +6021,9 @@ def annotate_large_sheet_elements(
     if not tok_list:
         return el_list, tok_list, []
 
+    # Guard split electrolytic voltage-rating tokens adjacent to cap tokens
+    _guard_adjacent_cap_voltage_tokens(tok_list)
+
     # Link locally stacked multi_refdes + part_number pairs before spatial partitioning
     _link_stacked_multi_refdes(tok_list)
 
@@ -5029,6 +6069,7 @@ def annotate_large_sheet_elements(
         for idx, t in enumerate(tok_list)
         if t.role in ("refdes", "value", "part_number", "multi_refdes")
         or (t.role == "other" and t.comp_hint == "zener")
+        or (t.role == "other" and _extract_clipped_refdes_candidate_int(t) is not None)
     ]
     n_ctok = len(cand_tok_indices)
 
@@ -5093,6 +6134,10 @@ def annotate_large_sheet_elements(
                         lim = max(el_base_r * 1.15, pn_link_radius)
                     elif tok.role == "other" and tok.comp_hint == "zener":
                         lim = 65.0
+                    elif tok.role == "other" and _extract_clipped_refdes_candidate_int(tok) is not None:
+                        if el.comp_type != "res":
+                            continue
+                        lim = min(el_base_r, 95.0)
                     else:
                         lim = el_base_r
                     if d_ce <= lim:
@@ -5110,6 +6155,19 @@ def annotate_large_sheet_elements(
     for loc_t, orig_t in enumerate(cand_tok_indices):
         comp_toks[_find(n_el + loc_t)].append(tok_list[orig_t])
 
+    # Precompute sheet-wide R/VR RefDes records so bisected sub-clusters still see their full stage series
+    sheet_res_refs: List[Tuple[float, float, int, str]] = []
+    for t in tok_list:
+        if t.role == "refdes" and t.comp_hint == "res":
+            rn = _extract_res_refdes_num(t.text)
+            if rn is not None:
+                sheet_res_refs.append((t.cx, t.cy, rn, t.text.upper()))
+    sheet_res_ref_tree = (
+        cKDTree(np.array([[r[0], r[1]] for r in sheet_res_refs], dtype=np.float64))
+        if sheet_res_refs
+        else None
+    )
+
     # Run proven `annotate_elements_with_ocr` independently per bounded local cluster
     for root, c_els in comp_els.items():
         c_toks = comp_toks.get(root)
@@ -5118,11 +6176,24 @@ def annotate_large_sheet_elements(
         sub_clusters = _bisect_large_cluster(c_els, c_toks, max_cluster_elements=45)
         for sub_e, sub_t in sub_clusters:
             if sub_e and sub_t:
+                stage_ctx: Optional[List[Tuple[float, float, int, str]]] = None
+                if sheet_res_ref_tree is not None and any(e.comp_type == "res" for e in sub_e):
+                    min_x = min(e.cx for e in sub_e)
+                    max_x = max(e.cx for e in sub_e)
+                    min_y = min(e.cy for e in sub_e)
+                    max_y = max(e.cy for e in sub_e)
+                    mid_x = 0.5 * (min_x + max_x)
+                    mid_y = 0.5 * (min_y + max_y)
+                    span_r = 0.5 * math.hypot(max_x - min_x, max_y - min_y) + 650.0
+                    idxs = sheet_res_ref_tree.query_ball_point([mid_x, mid_y], r=span_r)
+                    if idxs:
+                        stage_ctx = [sheet_res_refs[int(k)] for k in idxs]
                 annotate_elements_with_ocr(
                     sub_e,
                     sub_t,
                     search_radius=eff_radius,
                     _is_large_sheet_cluster=True,
+                    _stage_res_refdes_context=stage_ctx,
                 )
 
     # --- Global Post-Cluster Callout & Multi-Instance Part-Number Solver ---

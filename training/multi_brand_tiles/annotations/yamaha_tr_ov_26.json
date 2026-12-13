@@ -1,0 +1,81 @@
+{
+  "audit_summary": "Verified all 8 Pass-1 detections (4 resistors: R721, R723, R725, R727; 3 non-polarized capacitors: C729, C731, and left-edge 0.047 cap; 1 inductor: L701). Confirmed the relay switch contacts, TL terminal, and safety icons are properly excluded. No missed components, false positives, misclassifications, or loose boxes found.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 0,
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 438,
+      "xmin": 272,
+      "ymax": 465,
+      "xmax": 317,
+      "refdes": "R725",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 454,
+      "xmin": 169,
+      "ymax": 500,
+      "xmax": 194,
+      "refdes": "R721",
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 526,
+      "xmin": 257,
+      "ymax": 556,
+      "xmax": 322,
+      "refdes": "L701",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 615,
+      "xmin": 0,
+      "ymax": 650,
+      "xmax": 26,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 650,
+      "xmin": 228,
+      "ymax": 685,
+      "xmax": 265,
+      "refdes": "C729",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 656,
+      "xmin": 169,
+      "ymax": 701,
+      "xmax": 194,
+      "refdes": "R723",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 711,
+      "xmin": 234,
+      "ymax": 756,
+      "xmax": 260,
+      "refdes": "R727",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 791,
+      "xmin": 227,
+      "ymax": 827,
+      "xmax": 266,
+      "refdes": "C731",
+      "part_number": null
+    }
+  ]
+}

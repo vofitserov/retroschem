@@ -1,0 +1,131 @@
+{
+  "summary": "Stereo audio buffer/amplifier biasing and feedback network associated with 2SA725 PNP transistors Q7 and Q8, along with board interconnect wiring and terminals.",
+  "objects": [
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 174,
+      "ymax": 58,
+      "xmax": 206,
+      "refdes": "R27",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 284,
+      "ymax": 56,
+      "xmax": 315,
+      "refdes": "R28",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 75,
+      "xmin": 710,
+      "ymax": 106,
+      "xmax": 773,
+      "refdes": "R32",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 197,
+      "xmin": 2,
+      "ymax": 260,
+      "xmax": 30,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 229,
+      "xmin": 77,
+      "ymax": 254,
+      "xmax": 112,
+      "refdes": "C40",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 197,
+      "xmin": 177,
+      "ymax": 260,
+      "xmax": 209,
+      "refdes": "R39",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 278,
+      "xmin": 128,
+      "ymax": 313,
+      "xmax": 158,
+      "refdes": "C42",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 412,
+      "xmin": 117,
+      "ymax": 442,
+      "xmax": 181,
+      "refdes": "R41",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 436,
+      "xmin": 2,
+      "ymax": 491,
+      "xmax": 31,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 491,
+      "xmin": 118,
+      "ymax": 520,
+      "xmax": 182,
+      "refdes": "R42",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 617,
+      "xmin": 128,
+      "ymax": 651,
+      "xmax": 157,
+      "refdes": "C43",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 659,
+      "xmin": 2,
+      "ymax": 718,
+      "xmax": 31,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 675,
+      "xmin": 66,
+      "ymax": 700,
+      "xmax": 100,
+      "refdes": "C41",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 655,
+      "xmin": 175,
+      "ymax": 713,
+      "xmax": 207,
+      "refdes": "R40",
+      "part_number": null
+    }
+  ]
+}
