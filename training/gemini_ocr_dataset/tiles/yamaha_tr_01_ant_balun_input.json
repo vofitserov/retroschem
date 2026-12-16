@@ -1,0 +1,693 @@
+{
+  "tile_id": "yamaha_tr_01_ant_balun_input",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "front_end",
+  "is_non_circuit": false,
+  "notes": "FM/AM input balun, L401, R301/R302, caps, chassis gnd combs",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_01_ant_balun_input.png",
+  "img_w": 1120,
+  "img_h": 1120,
+  "model": "gemini-4-neon",
+  "tile_summary": "Low-density antenna input stage schematic tile (TUNER 2/6) showing 75-ohm/300-ohm FM and AM terminals, balun/filter components (C301, C302, R302, R311, L301), and output wire color labels.",
+  "audit_summary": "All 24 readable text tokens on the tile were accurately detected, transcribed, categorized, and tightly boxed in Pass 1. No missed tokens, misreads, or false positives were found.",
+  "pass1_count": 24,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 24,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "TUNER",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        59,
+        106,
+        171,
+        37
+      ],
+      "bbox_xyxy": [
+        59,
+        106,
+        230,
+        143
+      ],
+      "raw_norm_box": [
+        94,
+        54,
+        128,
+        204
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_000.png",
+      "crop_w": 171,
+      "crop_h": 37
+    },
+    {
+      "idx": 1,
+      "text": "2/6",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        244,
+        99,
+        48,
+        54
+      ],
+      "bbox_xyxy": [
+        244,
+        99,
+        292,
+        153
+      ],
+      "raw_norm_box": [
+        89,
+        218,
+        135,
+        261
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_001.png",
+      "crop_w": 48,
+      "crop_h": 54
+    },
+    {
+      "idx": 2,
+      "text": "FM",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        789,
+        267,
+        36,
+        22
+      ],
+      "bbox_xyxy": [
+        789,
+        267,
+        825,
+        289
+      ],
+      "raw_norm_box": [
+        240,
+        705,
+        257,
+        736
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_002.png",
+      "crop_w": 36,
+      "crop_h": 22
+    },
+    {
+      "idx": 3,
+      "text": "75Ω",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        159,
+        330,
+        22,
+        51
+      ],
+      "bbox_xyxy": [
+        159,
+        330,
+        181,
+        381
+      ],
+      "raw_norm_box": [
+        296,
+        142,
+        339,
+        160
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_003.png",
+      "crop_w": 51,
+      "crop_h": 22
+    },
+    {
+      "idx": 4,
+      "text": "YE",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        980,
+        363,
+        39,
+        26
+      ],
+      "bbox_xyxy": [
+        980,
+        363,
+        1019,
+        389
+      ],
+      "raw_norm_box": [
+        326,
+        875,
+        346,
+        910
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_004.png",
+      "crop_w": 39,
+      "crop_h": 26
+    },
+    {
+      "idx": 5,
+      "text": "C301",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        365,
+        391,
+        32,
+        69
+      ],
+      "bbox_xyxy": [
+        365,
+        391,
+        397,
+        460
+      ],
+      "raw_norm_box": [
+        349,
+        331,
+        406,
+        349
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_005.png",
+      "crop_w": 69,
+      "crop_h": 32
+    },
+    {
+      "idx": 6,
+      "text": "0.001",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        391,
+        390,
+        24,
+        67
+      ],
+      "bbox_xyxy": [
+        391,
+        390,
+        415,
+        457
+      ],
+      "raw_norm_box": [
+        349,
+        351,
+        406,
+        369
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_006.png",
+      "crop_w": 67,
+      "crop_h": 24
+    },
+    {
+      "idx": 7,
+      "text": "FM",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        789,
+        424,
+        37,
+        22
+      ],
+      "bbox_xyxy": [
+        789,
+        424,
+        826,
+        446
+      ],
+      "raw_norm_box": [
+        380,
+        705,
+        397,
+        736
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_007.png",
+      "crop_w": 37,
+      "crop_h": 22
+    },
+    {
+      "idx": 8,
+      "text": "4.7K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        584,
+        461,
+        24,
+        56
+      ],
+      "bbox_xyxy": [
+        584,
+        461,
+        608,
+        517
+      ],
+      "raw_norm_box": [
+        412,
+        522,
+        460,
+        540
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_008.png",
+      "crop_w": 56,
+      "crop_h": 24
+    },
+    {
+      "idx": 9,
+      "text": "300Ω",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        170,
+        489,
+        22,
+        67
+      ],
+      "bbox_xyxy": [
+        170,
+        489,
+        192,
+        556
+      ],
+      "raw_norm_box": [
+        438,
+        153,
+        496,
+        170
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_009.png",
+      "crop_w": 67,
+      "crop_h": 22
+    },
+    {
+      "idx": 10,
+      "text": "C302",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        372,
+        484,
+        24,
+        66
+      ],
+      "bbox_xyxy": [
+        372,
+        484,
+        396,
+        550
+      ],
+      "raw_norm_box": [
+        432,
+        334,
+        490,
+        351
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_010.png",
+      "crop_w": 66,
+      "crop_h": 24
+    },
+    {
+      "idx": 11,
+      "text": "100P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        445,
+        487,
+        22,
+        60
+      ],
+      "bbox_xyxy": [
+        445,
+        487,
+        467,
+        547
+      ],
+      "raw_norm_box": [
+        436,
+        399,
+        489,
+        416
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_011.png",
+      "crop_w": 60,
+      "crop_h": 22
+    },
+    {
+      "idx": 12,
+      "text": "R302",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        530,
+        477,
+        23,
+        68
+      ],
+      "bbox_xyxy": [
+        530,
+        477,
+        553,
+        545
+      ],
+      "raw_norm_box": [
+        427,
+        475,
+        485,
+        492
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_012.png",
+      "crop_w": 68,
+      "crop_h": 23
+    },
+    {
+      "idx": 13,
+      "text": "1/2P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        584,
+        520,
+        23,
+        56
+      ],
+      "bbox_xyxy": [
+        584,
+        520,
+        607,
+        576
+      ],
+      "raw_norm_box": [
+        465,
+        522,
+        514,
+        541
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_013.png",
+      "crop_w": 56,
+      "crop_h": 23
+    },
+    {
+      "idx": 14,
+      "text": "E",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        804,
+        538,
+        15,
+        31
+      ],
+      "bbox_xyxy": [
+        804,
+        538,
+        819,
+        569
+      ],
+      "raw_norm_box": [
+        481,
+        719,
+        508,
+        731
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_014.png",
+      "crop_w": 15,
+      "crop_h": 31
+    },
+    {
+      "idx": 15,
+      "text": "2.2M",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        308,
+        607,
+        22,
+        60
+      ],
+      "bbox_xyxy": [
+        308,
+        607,
+        330,
+        667
+      ],
+      "raw_norm_box": [
+        541,
+        276,
+        594,
+        293
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_015.png",
+      "crop_w": 60,
+      "crop_h": 22
+    },
+    {
+      "idx": 16,
+      "text": "R311",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        281,
+        637,
+        22,
+        59
+      ],
+      "bbox_xyxy": [
+        281,
+        637,
+        303,
+        696
+      ],
+      "raw_norm_box": [
+        568,
+        253,
+        621,
+        271
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_016.png",
+      "crop_w": 59,
+      "crop_h": 22
+    },
+    {
+      "idx": 17,
+      "text": "L301",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        381,
+        646,
+        23,
+        60
+      ],
+      "bbox_xyxy": [
+        381,
+        646,
+        404,
+        706
+      ],
+      "raw_norm_box": [
+        577,
+        341,
+        630,
+        359
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_017.png",
+      "crop_w": 60,
+      "crop_h": 23
+    },
+    {
+      "idx": 18,
+      "text": "10μH",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        444,
+        630,
+        26,
+        69
+      ],
+      "bbox_xyxy": [
+        444,
+        630,
+        470,
+        699
+      ],
+      "raw_norm_box": [
+        563,
+        398,
+        624,
+        420
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_018.png",
+      "crop_w": 69,
+      "crop_h": 26
+    },
+    {
+      "idx": 19,
+      "text": "1/2P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        307,
+        672,
+        23,
+        54
+      ],
+      "bbox_xyxy": [
+        307,
+        672,
+        330,
+        726
+      ],
+      "raw_norm_box": [
+        600,
+        275,
+        647,
+        294
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_019.png",
+      "crop_w": 54,
+      "crop_h": 23
+    },
+    {
+      "idx": 20,
+      "text": "E",
+      "orientation": "V",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        163,
+        725,
+        21,
+        16
+      ],
+      "bbox_xyxy": [
+        163,
+        725,
+        184,
+        741
+      ],
+      "raw_norm_box": [
+        648,
+        146,
+        661,
+        162
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_020.png",
+      "crop_w": 16,
+      "crop_h": 21
+    },
+    {
+      "idx": 21,
+      "text": "AM",
+      "orientation": "V",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        163,
+        845,
+        21,
+        42
+      ],
+      "bbox_xyxy": [
+        163,
+        845,
+        184,
+        887
+      ],
+      "raw_norm_box": [
+        754,
+        146,
+        792,
+        163
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_021.png",
+      "crop_w": 42,
+      "crop_h": 21
+    },
+    {
+      "idx": 22,
+      "text": "WH",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        887,
+        908,
+        50,
+        24
+      ],
+      "bbox_xyxy": [
+        887,
+        908,
+        937,
+        932
+      ],
+      "raw_norm_box": [
+        811,
+        792,
+        831,
+        836
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_022.png",
+      "crop_w": 50,
+      "crop_h": 24
+    },
+    {
+      "idx": 23,
+      "text": "AM",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        788,
+        928,
+        41,
+        21
+      ],
+      "bbox_xyxy": [
+        788,
+        928,
+        829,
+        949
+      ],
+      "raw_norm_box": [
+        830,
+        704,
+        847,
+        739
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_01_ant_balun_input_023.png",
+      "crop_w": 41,
+      "crop_h": 21
+    }
+  ]
+}

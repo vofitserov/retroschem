@@ -6,6 +6,7 @@
 
 import { SchematicEditor } from "./canvas.js";
 import { BodePlotter, PROBE_PALETTE, TransientScope } from "./plots.js";
+import { getWorldPins } from "./symbols.js";
 import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
 
 const state = {
@@ -17,10 +18,16 @@ const state = {
   fullImageDataUrl: null,  // Uncropped image URL for interactive Subcircuit Crop dialog
   _fullImageObjectUrl: null,
   activeCrop: null,        // { x, y, w, h } normalized 0..1
-  previews: {},            // { original, preprocessed, vectors, wires, detections } base64 fallbacks
-  previewUrls: {},         // { original, preprocessed, vectors, wires, detections } full native-res URLs
+  previews: {},            // { original, preprocessed, vectors, wires, detections, layer_* } base64 fallbacks
+  previewUrls: {},         // { original, preprocessed, vectors, wires, detections, layer_* } full native-res URLs
   meta: null,
   activeLayer: "detections",
+  activeDockLayer: "all_layers", // all_layers | layer_background | layer_text | layer_components | layer_lines | detections
+  layerCatalog: [],
+  layerSearchQuery: "",
+  layerSubFilter: "all",
+  layerShowAllLimit: {},
+  lightboxGalleryMode: false,
   vectorSvg: null,
   vectorSummary: null,
   ocrTokens: [],
@@ -97,6 +104,11 @@ const CV_LAYER_LABELS = {
   vectors: "Vectors",
   wires: "Wire Graph",
   detections: "Symbols & Pins",
+  layer_background: "Background (Dotted Masked)",
+  layer_text: "Text (OCR & Direction)",
+  layer_text_removed: "Text Removed (Component Recognition Input)",
+  layer_components: "Components, Junctions & Ports",
+  layer_lines: "Connected Lines",
 };
 
 const cvZoomViewer = new ImageZoomViewer($("previewWrap"), $("cvPreviewImg"), {
@@ -198,7 +210,7 @@ function buildPalette() {
   const container = $("componentPalette");
   container.innerHTML = "";
   const order = [
-    "res", "cap", "polcap", "ind", "transformer",
+    "res", "varres", "cap", "polcap", "varcap", "ind", "transformer",
     "diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos",
     "opamp", "opamp2", "ic", "antenna", "voltage", "current",
   ];
@@ -232,7 +244,11 @@ function setCVPreviews(previews, meta, gifB64, vectorSummary = null, previewUrls
     getLayerSrc("preprocessed") ||
     getLayerSrc("vectors") ||
     getLayerSrc("wires") ||
-    getLayerSrc("detections")
+    getLayerSrc("detections") ||
+    getLayerSrc("layer_background") ||
+    getLayerSrc("layer_text") ||
+    getLayerSrc("layer_components") ||
+    getLayerSrc("layer_lines")
   );
   $("dropzoneEmpty").hidden = hasPreview;
   $("previewWrap").hidden = !hasPreview;
@@ -286,9 +302,53 @@ function setCVPreviews(previews, meta, gifB64, vectorSummary = null, previewUrls
   }
 }
 
-function showCVLayer(layer) {
-  const validLayers = ["original", "preprocessed", "vectors", "wires", "detections"];
-  const fallbackOrder = ["detections", "vectors", "wires", "preprocessed", "original"];
+function showCVLayer(layer, { syncDock = true } = {}) {
+  const lbDlg = $("cvZoomDialog");
+  if (layer === "all_layers") {
+    state.lightboxGalleryMode = true;
+    document.querySelectorAll("#cvLightboxTabs .seg-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.layer === "all_layers");
+    });
+    if (lbDlg?.open) {
+      $("cvZoomTitle").textContent = "CV Layer Inspector — All 5 Detection Layers";
+      $("cvLightboxWrap").hidden = true;
+      $("cvLightboxZoomToolbar").hidden = true;
+      $("cvLightboxGalleryWrap").hidden = false;
+      renderLightboxAllLayersGrid();
+    }
+    if (syncDock) {
+      state.activeDockLayer = "all_layers";
+      state.layerSubFilter = "all";
+      renderWorkbenchLayersPane();
+    }
+    return;
+  }
+
+  state.lightboxGalleryMode = false;
+  const validLayers = [
+    "original",
+    "preprocessed",
+    "vectors",
+    "wires",
+    "detections",
+    "layer_background",
+    "layer_text",
+    "layer_text_removed",
+    "layer_components",
+    "layer_lines",
+  ];
+  const fallbackOrder = [
+    "detections",
+    "layer_components",
+    "vectors",
+    "wires",
+    "layer_lines",
+    "layer_text_removed",
+    "layer_text",
+    "layer_background",
+    "preprocessed",
+    "original",
+  ];
   const hasAny = validLayers.some((k) => Boolean(getLayerSrc(k)));
   let target = validLayers.includes(layer) ? layer : "detections";
   if (hasAny && !getLayerSrc(target)) {
@@ -298,8 +358,29 @@ function showCVLayer(layer) {
   document.querySelectorAll("#cvLayerTabs .seg-tab, #cvLightboxTabs .seg-tab").forEach((b) => {
     const l = b.dataset.layer;
     b.classList.toggle("active", l === target);
-    b.disabled = hasAny && !getLayerSrc(l);
+    if (l !== "all_layers") {
+      b.disabled = hasAny && !getLayerSrc(l);
+    }
   });
+
+  if (syncDock) {
+    if (["layer_background", "layer_text", "layer_components", "layer_lines", "detections"].includes(target)) {
+      if (state.activeDockLayer !== target) {
+        state.activeDockLayer = target;
+        state.layerSubFilter = target === "layer_components" ? "components" : "all";
+      }
+      renderWorkbenchLayersPane();
+    } else if (target === "layer_text_removed") {
+      state.activeDockLayer = "layer_text";
+      state.layerSubFilter = "all";
+      renderWorkbenchLayersPane();
+    } else if (target === "wires") {
+      state.activeDockLayer = "layer_lines";
+      state.layerSubFilter = "all";
+      renderWorkbenchLayersPane();
+    }
+  }
+
   const src = getLayerSrc(target) || getLayerSrc("original");
   const fallbackSrc = state.previews[target] || state.previews.original || "";
   if (src) {
@@ -329,8 +410,10 @@ function showCVLayer(layer) {
     }
     requestAnimationFrame(() => cvZoomViewer.fit());
 
-    const lbDlg = $("cvZoomDialog");
     if (lbDlg?.open) {
+      $("cvLightboxGalleryWrap").hidden = true;
+      $("cvLightboxWrap").hidden = false;
+      $("cvLightboxZoomToolbar").hidden = false;
       $("cvZoomTitle").textContent = `CV Layer Inspector — ${CV_LAYER_LABELS[target] || target}`;
       const lbImg = $("cvLightboxImg");
       const sameLb = lbImg.getAttribute("src") === src && lbImg.complete && lbImg.naturalWidth > 0;
@@ -359,6 +442,755 @@ function showCVLayer(layer) {
       requestAnimationFrame(() => cvLightboxZoom.fit());
     }
   }
+}
+
+// --- WORKBENCH DETECTION LAYERS & CONTENTS EXPLORER ---
+function buildWorkbenchDetectionCatalog(data) {
+  const rawCatalog = data?.meta?.layers?.catalog;
+  if (Array.isArray(rawCatalog) && rawCatalog.length > 0) {
+    return rawCatalog;
+  }
+  const meta = data?.meta || state.meta || {};
+  const layers = meta.layers || {};
+  const bg = layers.background || {};
+  const tx = layers.text || {};
+  const cp = layers.components || {};
+  const ln = layers.lines || {};
+  const lb = layers.labeling || {};
+  const sch = data?.schematic || editor.schematic || {};
+  const comps = Array.isArray(sch.components) ? sch.components : [];
+  const wires = Array.isArray(sch.wires) ? sch.wires : [];
+  const juncs = Array.isArray(sch.junctions) ? sch.junctions : [];
+  const notes = Array.isArray(sch.notes) ? sch.notes : [];
+  const ocrTokens = Array.isArray(data?.ocr_tokens) ? data.ocr_tokens : state.ocrTokens || [];
+  const ercNets = Array.isArray(data?.erc?.nets) ? data.erc.nets : state.erc?.nets || [];
+
+  const byType = {};
+  let varresCnt = 0;
+  let varcapCnt = 0;
+  let polcapCnt = 0;
+  let labeledCnt = 0;
+  let unlabeledCnt = 0;
+  let valuesCnt = 0;
+  let partNumCnt = 0;
+  const plusMarks = [];
+
+  const compItems = comps.map((c) => {
+    const t = c.type || "res";
+    byType[t] = (byType[t] || 0) + 1;
+    if (t === "varres") varresCnt += 1;
+    if (t === "varcap") varcapCnt += 1;
+    if (t === "polcap") polcapCnt += 1;
+    const ref = (c.refdes || "").trim();
+    if (ref) labeledCnt += 1;
+    else unlabeledCnt += 1;
+    if ((c.value || "").trim()) valuesCnt += 1;
+    if ((c.part_number || "").trim()) partNumCnt += 1;
+    const pm = c.annotations?.plus_mark || null;
+    if (pm) {
+      plusMarks.push({
+        element_id: c.id,
+        comp_id: c.id,
+        refdes: ref,
+        x: pm.x ?? c.x,
+        y: pm.y ?? c.y,
+        bbox: pm.bbox || null,
+        side: pm.side || c.annotations?.positive_terminal_side || "?",
+        confidence: pm.confidence ?? c.confidence ?? 0.9,
+      });
+    }
+    return {
+      id: c.id,
+      element_id: c.id,
+      type: t,
+      refdes: ref,
+      refdes_source: c.annotations?.refdes_source || (ref ? "ocr" : "none"),
+      value: c.value || "",
+      part_number: c.part_number || null,
+      model: c.model || null,
+      rotation: c.rotation || "R0",
+      confidence: c.confidence ?? 1.0,
+      bbox: c.annotations?.pixel_bbox || null,
+      port_count: Array.isArray(c.custom_pins) ? c.custom_pins.length : (state.symbolLib?.[t]?.pins?.length || 2),
+      plus_side: pm?.side || c.annotations?.positive_terminal_side || null,
+      has_plus_mark: Boolean(pm),
+      variable_symbol: c.annotations?.variable_symbol || (t === "varres" || t === "varcap" ? t : null),
+    };
+  });
+
+  const textByCat = { ...(tx.counts_by_category || {}) };
+  const textByDir = { ...(tx.counts_by_direction || {}) };
+  const textItems = ocrTokens.map((tok) => {
+    const dir = tok.direction || "H";
+    const cat = tok.category || tok.kind || "note";
+    if (!tx.counts_by_category) textByCat[cat] = (textByCat[cat] || 0) + 1;
+    if (!tx.counts_by_direction) textByDir[dir] = (textByDir[dir] || 0) + 1;
+    return {
+      text: tok.text || "",
+      raw_text: tok.raw_text || tok.text || "",
+      role: tok.kind || tok.role || "text",
+      category: cat,
+      direction: dir,
+      angle_deg: tok.angle_deg ?? (dir === "H" ? 0 : 90),
+      score: tok.score ?? 1.0,
+      bbox: tok.bbox || null,
+      used: Boolean(tok.used),
+      assigned_element_id: tok.assigned_element_id || null,
+      comp_hint: tok.comp_hint || null,
+    };
+  });
+
+  const netItems = ercNets.map((n) => ({
+    net_name: n.name || "NET",
+    is_ground: ["0", "GND", "AGND", "EARTH"].includes(String(n.name || "").toUpperCase()),
+    segment_count: n.points?.length || 0,
+    connected_pin_count: n.pins?.length || 0,
+    connected_pins: (n.pins || []).map((pStr) => {
+      const parts = String(pStr).split(".");
+      return {
+        comp_id: "",
+        refdes: parts[0] || "",
+        comp_type: "",
+        pin: parts.slice(1).join(".") || "",
+      };
+    }),
+  }));
+
+  const juncItems = juncs.map((j) => ({
+    x: j.x,
+    y: j.y,
+    kind: "dot",
+    confidence: 1.0,
+    source: "schematic",
+  }));
+
+  return [
+    {
+      id: "layer_background",
+      stage: 1,
+      title: "Background & Dotted Outlines",
+      short_label: "Background",
+      preview_key: "layer_background",
+      item_count: (bg.dotted_tracks || 0) + (bg.border_segments || 0) + (bg.excluded_blocks || 0),
+      summary: {
+        dotted_pixels_masked: bg.dotted_pixels_masked ?? 0,
+        dotted_tracks: bg.dotted_tracks ?? 0,
+        border_segments: bg.border_segments ?? 0,
+        excluded_blocks: bg.excluded_blocks ?? 0,
+        counts_by_kind: bg.counts_by_kind || {},
+        healed_intersections: bg.healed_intersections ?? 0,
+        stroke_width: bg.stroke_width ?? 2.0,
+      },
+      items: [],
+    },
+    {
+      id: "layer_text",
+      stage: 2,
+      title: "Text & OCR Labels",
+      short_label: "Text",
+      preview_key: "layer_text",
+      item_count: textItems.length || (tx.token_count ?? meta.ocr_tokens_detected ?? 0),
+      summary: {
+        total: textItems.length || (tx.token_count ?? meta.ocr_tokens_detected ?? 0),
+        used: textItems.filter((t) => t.used).length,
+        unassigned: textItems.filter((t) => !t.used).length,
+        text_pixels_masked: tx.text_pixels_masked ?? 0,
+        healed_intersections: tx.healed_intersections ?? 0,
+        by_category: textByCat,
+        by_direction: textByDir,
+      },
+      items: textItems,
+    },
+    {
+      id: "layer_components",
+      stage: 3,
+      title: "Components, Polarity & Topology",
+      short_label: "Components",
+      preview_key: "layer_components",
+      item_count: compItems.length + plusMarks.length + juncItems.length,
+      summary: {
+        components: cp.component_count ?? compItems.length,
+        grounds: cp.ground_count ?? 0,
+        by_type: cp.components_by_type || byType,
+        varres: varresCnt,
+        varcap: varcapCnt,
+        polcaps: polcapCnt,
+        cap_plus_marks: plusMarks.length,
+        plus_junctions_suppressed: cp.plus_junctions_suppressed ?? 0,
+        dot_junctions: cp.dot_junctions ?? (meta.vision_junctions ?? juncItems.length),
+        t_junctions: cp.t_junctions ?? 0,
+        plain_crossings: cp.plain_crossings ?? (meta.vision_crossings ?? 0),
+        external_ports: cp.external_ports ?? 0,
+      },
+      items: {
+        components: compItems,
+        plus_marks: plusMarks,
+        junctions: juncItems,
+        crossings: [],
+        external_ports: [],
+      },
+    },
+    {
+      id: "layer_lines",
+      stage: 4,
+      title: "Connected Wire Lines & Nets",
+      short_label: "Lines",
+      preview_key: "layer_lines",
+      item_count: netItems.length,
+      summary: {
+        segments: ln.traced_segments ?? wires.length,
+        wires: ln.wire_count ?? wires.length,
+        nets: ln.net_count ?? netItems.length,
+        junctions: ln.traced_junctions ?? juncs.length,
+        crossings: ln.traced_crossings ?? (meta.vision_crossings ?? 0),
+        dangling_endpoints: ln.dangling_endpoints ?? 0,
+        floating_segments_dropped: ln.floating_segments_dropped ?? 0,
+      },
+      items: netItems,
+    },
+    {
+      id: "detections",
+      stage: 5,
+      title: "Final Annotated Schematic",
+      short_label: "Final",
+      preview_key: "detections",
+      item_count: compItems.length + notes.length,
+      summary: {
+        total_components: compItems.length,
+        labeled_refdes: lb.labeled_refdes ?? labeledCnt,
+        unlabeled_refdes: lb.unlabeled_refdes ?? unlabeledCnt,
+        values_assigned: lb.values_assigned ?? valuesCnt,
+        part_numbers_assigned: lb.part_numbers_assigned ?? partNumCnt,
+        types_refined: lb.types_refined ?? 0,
+        notes_emitted: lb.notes_emitted ?? notes.length,
+      },
+      items: {
+        labeled_components: compItems,
+        notes: notes.map((n, i) => ({ id: n.id || `note_${i}`, text: n.text || "", x: n.x ?? 0, y: n.y ?? 0 })),
+      },
+    },
+  ];
+}
+
+function wbFormatRefDes(refdes) {
+  const clean = (refdes || "").trim();
+  if (!clean) return '<span class="badge-unlabeled" title="Not labeled in diagram">Unlabeled</span>';
+  return `<strong>${escapeHtml(clean)}</strong>`;
+}
+
+function wbFormatType(compType) {
+  const t = String(compType || "part").toLowerCase();
+  const extra = t === "varres" || t === "varcap" ? " tag-var" : t === "polcap" ? " tag-plus" : "";
+  return `<span class="wb-tag${extra}">${escapeHtml(t.toUpperCase())}</span>`;
+}
+
+function wbFormatBBox(bbox) {
+  if (!Array.isArray(bbox) || bbox.length < 4) return "—";
+  return `[${bbox.slice(0, 4).map((v) => Math.round(Number(v) || 0)).join(",")}]`;
+}
+
+function wbLayerMetricPills(layer) {
+  const s = layer.summary || {};
+  if (layer.id === "layer_background") {
+    return [
+      { label: "Dotted", value: s.dotted_tracks ?? 0, tone: "tone-teal" },
+      { label: "Borders", value: s.border_segments ?? 0 },
+      { label: "Blocks", value: s.excluded_blocks ?? 0, tone: (s.excluded_blocks ?? 0) > 0 ? "tone-purple" : "" },
+      { label: "Healed", value: s.healed_intersections ?? 0, tone: "tone-green" },
+    ];
+  }
+  if (layer.id === "layer_text") {
+    const bd = s.by_direction || {};
+    const vCount = (bd.V || 0) + (bd.V_DOWN || 0);
+    return [
+      { label: "OCR", value: s.total ?? 0, tone: "tone-teal" },
+      { label: "H", value: bd.H ?? 0 },
+      { label: "V", value: vCount, tone: vCount > 0 ? "tone-purple" : "" },
+      { label: "Bound", value: s.used ?? 0, tone: "tone-green" },
+      { label: "Unassigned", value: s.unassigned ?? 0 },
+    ];
+  }
+  if (layer.id === "layer_components") {
+    return [
+      { label: "Parts", value: s.components ?? 0, tone: "tone-teal" },
+      { label: "VR", value: s.varres ?? 0, tone: (s.varres ?? 0) > 0 ? "tone-teal" : "" },
+      { label: "VC", value: s.varcap ?? 0, tone: (s.varcap ?? 0) > 0 ? "tone-teal" : "" },
+      { label: "(+) Marks", value: s.cap_plus_marks ?? 0, tone: (s.cap_plus_marks ?? 0) > 0 ? "tone-amber" : "" },
+      { label: "Suppr (+)-Junc", value: s.plus_junctions_suppressed ?? 0, tone: (s.plus_junctions_suppressed ?? 0) > 0 ? "tone-green" : "" },
+      { label: "Junc", value: (s.dot_junctions ?? 0) + (s.t_junctions ?? 0) },
+      { label: "Cross", value: s.plain_crossings ?? 0 },
+      { label: "Ports", value: s.external_ports ?? 0, tone: (s.external_ports ?? 0) > 0 ? "tone-purple" : "" },
+    ];
+  }
+  if (layer.id === "layer_lines") {
+    return [
+      { label: "Nets", value: s.nets ?? 0, tone: "tone-teal" },
+      { label: "Segs", value: s.segments ?? 0 },
+      { label: "Wires", value: s.wires ?? 0 },
+      { label: "Dangling", value: s.dangling_endpoints ?? 0, tone: (s.dangling_endpoints ?? 0) === 0 ? "tone-green" : "tone-amber" },
+    ];
+  }
+  return [
+    { label: "Parts", value: s.total_components ?? 0, tone: "tone-teal" },
+    { label: "RefDes", value: s.labeled_refdes ?? 0, tone: "tone-green" },
+    { label: "Unlabeled", value: s.unlabeled_refdes ?? 0, tone: (s.unlabeled_refdes ?? 0) > 0 ? "tone-amber" : "" },
+    { label: "Values", value: s.values_assigned ?? 0 },
+    { label: "Part #s", value: s.part_numbers_assigned ?? 0, tone: "tone-purple" },
+    { label: "Notes", value: s.notes_emitted ?? 0 },
+  ];
+}
+
+function wbSubFiltersForLayer(layer) {
+  if (!layer) return [];
+  if (layer.id === "layer_background") {
+    const arr = Array.isArray(layer.items) ? layer.items : [];
+    return [
+      { key: "all", label: "All", count: arr.length },
+      { key: "dotted_track", label: "Dotted", count: arr.filter((i) => i.kind === "dotted_track").length },
+      { key: "border_segment", label: "Borders", count: arr.filter((i) => i.kind === "border_segment").length },
+      { key: "excluded_block", label: "Blocks", count: arr.filter((i) => i.kind === "excluded_block").length },
+    ];
+  }
+  if (layer.id === "layer_text") {
+    const arr = Array.isArray(layer.items) ? layer.items : [];
+    const out = [
+      { key: "all", label: "All", count: arr.length },
+      { key: "dir:H", label: "H", count: arr.filter((i) => (i.direction || "H") === "H").length },
+      { key: "dir:V", label: "V", count: arr.filter((i) => (i.direction || "H") !== "H").length },
+      { key: "used", label: "Bound", count: arr.filter((i) => i.used).length },
+      { key: "unused", label: "Notes", count: arr.filter((i) => !i.used).length },
+    ];
+    const cats = new Map();
+    for (const t of arr) {
+      const c = t.category || "other";
+      cats.set(c, (cats.get(c) || 0) + 1);
+    }
+    for (const [cat, cnt] of [...cats.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)) {
+      out.push({ key: `cat:${cat}`, label: cat, count: cnt });
+    }
+    return out;
+  }
+  if (layer.id === "layer_components") {
+    const obj = layer.items || {};
+    return [
+      { key: "components", label: "Parts", count: (obj.components || []).length },
+      { key: "plus_marks", label: "(+) Marks", count: (obj.plus_marks || []).length },
+      { key: "junctions", label: "Junc", count: (obj.junctions || []).length },
+      { key: "crossings", label: "Cross", count: (obj.crossings || []).length },
+      { key: "external_ports", label: "Ports", count: (obj.external_ports || []).length },
+    ];
+  }
+  if (layer.id === "layer_lines") {
+    const arr = Array.isArray(layer.items) ? layer.items : [];
+    return [
+      { key: "all", label: "All Nets", count: arr.length },
+      { key: "ground", label: "GND", count: arr.filter((n) => n.is_ground).length },
+      { key: "signal", label: "Signal", count: arr.filter((n) => !n.is_ground).length },
+    ];
+  }
+  if (layer.id === "detections") {
+    const obj = layer.items || {};
+    const comps = obj.labeled_components || [];
+    const notes = obj.notes || [];
+    return [
+      { key: "all", label: "All", count: comps.length },
+      { key: "labeled", label: "RefDes", count: comps.filter((c) => (c.refdes || "").trim()).length },
+      { key: "unlabeled", label: "Unlabeled", count: comps.filter((c) => !(c.refdes || "").trim()).length },
+      { key: "notes", label: "Notes", count: notes.length },
+    ];
+  }
+  return [];
+}
+
+function wbBuildLayerTableHtml(layer, query, subFilter, limitKey, defaultLimit = 80) {
+  const q = (query || "").trim().toLowerCase();
+  const showAll = Boolean(state.layerShowAllLimit[limitKey]);
+  const matchAny = (fields) => !q || fields.some((f) => String(f ?? "").toLowerCase().includes(q));
+
+  const renderTable = (headers, rows, emptyMsg) => {
+    if (!rows.length) {
+      return `<div class="wb-table-wrap"><table class="wb-layer-table"><thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody><tr><td colspan="${headers.length}" class="wb-empty-cell">${escapeHtml(emptyMsg)}</td></tr></tbody></table></div>`;
+    }
+    const vis = showAll ? rows : rows.slice(0, defaultLimit);
+    const more =
+      !showAll && rows.length > defaultLimit
+        ? `<div class="wb-show-more-bar"><span>${vis.length} / ${rows.length} items</span><button type="button" class="btn btn-ghost btn-xs" data-wb-show-all="${escapeHtml(limitKey)}">Show all</button></div>`
+        : "";
+    return `<div class="wb-table-wrap"><table class="wb-layer-table"><thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${vis.join("")}</tbody></table>${more}</div>`;
+  };
+
+  if (layer.id === "layer_background") {
+    let items = Array.isArray(layer.items) ? layer.items : [];
+    if (subFilter && subFilter !== "all") items = items.filter((i) => i.kind === subFilter);
+    items = items.filter((i) => matchAny([i.kind, i.subtype, i.orient, i.label]));
+    const rows = items.map(
+      (i) => `<tr>
+        <td><span class="wb-tag">${escapeHtml(i.kind || "outline")}</span></td>
+        <td>${escapeHtml(i.subtype || i.orient || "—")}</td>
+        <td>${escapeHtml(i.label || (i.length != null ? `${Math.round(i.length)}px` : "—"))}</td>
+        <td class="muted">${escapeHtml(wbFormatBBox(i.bbox))}</td>
+      </tr>`
+    );
+    return renderTable(["Kind", "Type", "Info", "BBox"], rows, "No dotted outlines or excluded blocks.");
+  }
+
+  if (layer.id === "layer_text") {
+    let items = Array.isArray(layer.items) ? layer.items : [];
+    if (subFilter === "dir:H") items = items.filter((t) => (t.direction || "H") === "H");
+    else if (subFilter === "dir:V") items = items.filter((t) => (t.direction || "H") !== "H");
+    else if (subFilter === "used") items = items.filter((t) => t.used);
+    else if (subFilter === "unused") items = items.filter((t) => !t.used);
+    else if (subFilter && subFilter.startsWith("cat:")) {
+      const cat = subFilter.slice(4);
+      items = items.filter((t) => (t.category || "other") === cat);
+    }
+    items = items.filter((t) => matchAny([t.text, t.raw_text, t.role, t.category, t.direction]));
+    const rows = items.map((t) => {
+      const dir = t.direction || "H";
+      const cls = dir === "H" ? "tag-dir-h" : "tag-dir-v";
+      return `<tr>
+        <td><strong>${escapeHtml(t.text || "")}</strong></td>
+        <td><span class="wb-tag">${escapeHtml(t.category || t.role || "text")}</span></td>
+        <td><span class="wb-tag ${cls}">${escapeHtml(dir)}</span></td>
+        <td>${Math.round((t.score ?? 0) * 100)}%</td>
+      </tr>`;
+    });
+    return renderTable(["Text", "Category", "Dir", "Conf"], rows, "No OCR tokens match.");
+  }
+
+  if (layer.id === "layer_components") {
+    const obj = layer.items || {};
+    const tab = ["components", "plus_marks", "junctions", "crossings", "external_ports"].includes(subFilter)
+      ? subFilter
+      : "components";
+
+    if (tab === "plus_marks") {
+      const items = (obj.plus_marks || []).filter((pm) => matchAny([pm.refdes, pm.side, pm.comp_id]));
+      const rows = items.map(
+        (pm) => `<tr${pm.comp_id ? ` class="is-clickable" data-wb-focus-comp="${escapeHtml(pm.comp_id)}"` : ""}>
+          <td>${wbFormatRefDes(pm.refdes)}</td>
+          <td><span class="wb-tag tag-plus">+ ${escapeHtml(pm.side || "?")}</span></td>
+          <td>(${Math.round(pm.x ?? 0)}, ${Math.round(pm.y ?? 0)})</td>
+          <td>${Math.round((pm.confidence ?? 0) * 100)}%</td>
+        </tr>`
+      );
+      return renderTable(["Cap", "+ Side", "Coords", "Conf"], rows, "No capacitor (+) marks detected.");
+    }
+    if (tab === "junctions") {
+      const items = (obj.junctions || []).filter((j) => matchAny([j.kind, j.source, j.x, j.y]));
+      const rows = items.map(
+        (j) => `<tr>
+          <td><span class="wb-tag tag-gnd">${escapeHtml((j.kind || "dot").toUpperCase())}</span></td>
+          <td>(${Math.round(j.x ?? 0)}, ${Math.round(j.y ?? 0)})</td>
+          <td>${escapeHtml(j.source || "fused")}</td>
+          <td>${Math.round((j.confidence ?? 0) * 100)}%</td>
+        </tr>`
+      );
+      return renderTable(["Kind", "Coords", "Src", "Conf"], rows, "No wire junctions detected.");
+    }
+    if (tab === "crossings") {
+      const items = (obj.crossings || []).filter((x) => matchAny([x.kind, x.source, x.x, x.y]));
+      const rows = items.map(
+        (x) => `<tr>
+          <td><span class="wb-tag tag-amber">CROSS</span></td>
+          <td>(${Math.round(x.x ?? 0)}, ${Math.round(x.y ?? 0)})</td>
+          <td>${escapeHtml(x.source || "fused")}</td>
+          <td>${Math.round((x.confidence ?? 0) * 100)}%</td>
+        </tr>`
+      );
+      return renderTable(["Kind", "Coords", "Src", "Conf"], rows, "No crossings detected.");
+    }
+    if (tab === "external_ports") {
+      const items = (obj.external_ports || []).filter((ep) => matchAny([ep.name, ep.pin_number, ep.edge_side]));
+      const rows = items.map(
+        (ep) => `<tr>
+          <td><strong>${escapeHtml(ep.name || ep.pin_number || "PORT")}</strong></td>
+          <td><span class="wb-tag">${escapeHtml(ep.edge_side || "?")}</span></td>
+          <td>(${Math.round(ep.x ?? 0)}, ${Math.round(ep.y ?? 0)})</td>
+          <td>${Math.round((ep.confidence ?? 0) * 100)}%</td>
+        </tr>`
+      );
+      return renderTable(["Port", "Edge", "Coords", "Conf"], rows, "No external ports detected.");
+    }
+
+    const items = (obj.components || []).filter((c) =>
+      matchAny([c.refdes || "unlabeled", c.type, c.value, c.part_number, c.plus_side])
+    );
+    const rows = items.map((c) => {
+      const badges = [];
+      if (c.plus_side || c.has_plus_mark) badges.push(`<span class="wb-tag tag-plus">+${escapeHtml(c.plus_side || "")}</span>`);
+      if (c.variable_symbol) badges.push(`<span class="wb-tag tag-var">VAR</span>`);
+      return `<tr${c.id ? ` class="is-clickable" data-wb-focus-comp="${escapeHtml(c.id)}"` : ""}>
+        <td>${wbFormatRefDes(c.refdes)}</td>
+        <td>${wbFormatType(c.type)}</td>
+        <td>${escapeHtml(c.part_number || c.value || "—")} ${badges.join(" ")}</td>
+        <td>${Math.round((c.confidence ?? 0) * 100)}%</td>
+      </tr>`;
+    });
+    return renderTable(["RefDes", "Type", "Value / +", "Conf"], rows, "No components match.");
+  }
+
+  if (layer.id === "layer_lines") {
+    let items = Array.isArray(layer.items) ? layer.items : [];
+    if (subFilter === "ground") items = items.filter((n) => n.is_ground);
+    else if (subFilter === "signal") items = items.filter((n) => !n.is_ground);
+    items = items.filter((n) =>
+      matchAny([n.net_name, ...(n.connected_pins || []).map((p) => `${p.refdes || p.comp_type}.${p.pin}`)])
+    );
+    const rows = items.map((n) => {
+      const pins = (n.connected_pins || [])
+        .map((p) => {
+          const own = (p.refdes || "").trim() || (p.comp_type || "PART").toUpperCase();
+          return `<span class="wb-pin-chip">${escapeHtml(p.pin ? `${own}.${p.pin}` : own)}</span>`;
+        })
+        .join("");
+      return `<tr>
+        <td>${n.is_ground ? '<span class="wb-tag tag-gnd">GND</span> ' : ""}<strong>${escapeHtml(n.net_name || "NET")}</strong></td>
+        <td>${n.segment_count ?? 0}</td>
+        <td><div class="wb-pin-chips">${pins || '<span class="muted">—</span>'}</div></td>
+      </tr>`;
+    });
+    return renderTable(["Net", "Segs", "Connected Pins"], rows, "No traced nets match.");
+  }
+
+  const obj = layer.items || {};
+  if (subFilter === "notes") {
+    const notes = (obj.notes || []).filter((n) => matchAny([n.text, n.x, n.y]));
+    const rows = notes.map(
+      (n) => `<tr><td><strong>${escapeHtml(n.text || "")}</strong></td><td class="muted">(${Math.round(n.x ?? 0)}, ${Math.round(n.y ?? 0)})</td></tr>`
+    );
+    return renderTable(["Note", "Pos"], rows, "No diagram notes.");
+  }
+  let comps = obj.labeled_components || [];
+  if (subFilter === "labeled") comps = comps.filter((c) => (c.refdes || "").trim());
+  else if (subFilter === "unlabeled") comps = comps.filter((c) => !(c.refdes || "").trim());
+  comps = comps.filter((c) => matchAny([c.refdes || "unlabeled", c.type, c.value, c.part_number, c.model, c.plus_side]));
+  const rows = comps.map((c) => {
+    const badges = [];
+    if (c.plus_side) badges.push(`<span class="wb-tag tag-plus">+${escapeHtml(c.plus_side)}</span>`);
+    if (c.variable_symbol) badges.push(`<span class="wb-tag tag-var">VAR</span>`);
+    return `<tr${c.id ? ` class="is-clickable" data-wb-focus-comp="${escapeHtml(c.id)}"` : ""}>
+      <td>${wbFormatRefDes(c.refdes)}</td>
+      <td>${wbFormatType(c.type)}</td>
+      <td>${escapeHtml(c.part_number || c.value || "—")} ${badges.join(" ")}</td>
+      <td>${escapeHtml(c.rotation || "R0")}</td>
+    </tr>`;
+  });
+  return renderTable(["RefDes", "Type", "Value / Part", "Rot"], rows, "No components match.");
+}
+
+function renderLightboxAllLayersGrid() {
+  const grid = $("cvLightboxGalleryGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const catalog = state.layerCatalog || [];
+  if (!catalog.length) {
+    grid.innerHTML = '<div class="muted">No detection layers loaded yet.</div>';
+    return;
+  }
+  const cards = [];
+  for (const layer of catalog) {
+    cards.push({
+      viewId: layer.id,
+      previewKey: layer.preview_key || layer.id,
+      badge: layer.short_label || layer.title,
+      countText: `${layer.item_count ?? 0} items`,
+      title: layer.title,
+      pills: wbLayerMetricPills(layer).slice(0, 4),
+    });
+    if (layer.id === "layer_text") {
+      const s = layer.summary || {};
+      cards.push({
+        viewId: "layer_text_removed",
+        previewKey: "layer_text_removed",
+        badge: "Text Removed",
+        countText: "Clean Input",
+        title: "Text Removed (Component Input)",
+        pills: [
+          { label: "Masked px", value: s.text_pixels_masked ?? 0, tone: "tone-teal" },
+          { label: "Healed", value: s.healed_intersections ?? 0, tone: "tone-green" },
+        ],
+      });
+    }
+  }
+  for (const cItem of cards) {
+    const key = cItem.previewKey;
+    const primarySrc = getLayerSrc(key);
+    const fallbackSrc = state.previews[key] || state.previews.detections || state.previews.original || "";
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "lb-layer-card";
+    card.innerHTML = `
+      <div class="lb-layer-thumb">
+        ${primarySrc ? `<img alt="${escapeHtml(cItem.title)} preview" loading="lazy" decoding="async" />` : `<span class="muted">No preview</span>`}
+        <span class="lb-layer-stage">${escapeHtml(cItem.badge)}</span>
+        <span class="lb-layer-count">${escapeHtml(cItem.countText)}</span>
+      </div>
+      <div class="lb-layer-body">
+        <div class="lb-layer-title">${escapeHtml(cItem.title)}</div>
+        <div class="lb-layer-chips">
+          ${cItem.pills.map((p) => `<span class="wb-metric-pill ${p.tone || ""}"><span>${escapeHtml(p.label)}</span><strong>${escapeHtml(String(p.value))}</strong></span>`).join("")}
+        </div>
+      </div>
+    `;
+    const img = card.querySelector("img");
+    if (img && primarySrc) {
+      if (fallbackSrc && fallbackSrc !== primarySrc) {
+        img.onerror = () => {
+          img.onerror = null;
+          img.src = fallbackSrc;
+        };
+      }
+      img.src = primarySrc;
+    }
+    card.addEventListener("click", () => {
+      showCVLayer(cItem.viewId);
+    });
+    grid.appendChild(card);
+  }
+}
+
+function renderWorkbenchLayersPane() {
+  const catalog = state.layerCatalog || [];
+  const activeKey = state.activeDockLayer || "all_layers";
+
+  document.querySelectorAll("#wbLayerDockTabs .seg-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.dockLayer === activeKey);
+  });
+
+  const tabCountEl = $("layersTabCount");
+  if (tabCountEl) tabCountEl.textContent = String(catalog.length);
+
+  const metricsEl = $("wbLayerMetricsStrip");
+  const subEl = $("wbLayerSubFilters");
+  const bodyEl = $("wbLayerContentsBody");
+  if (!catalog.length) {
+    $("wbLayerTitle").textContent = "Detection Layers & Contents";
+    $("wbLayerSubtitle").textContent = "Extract or load a circuit to inspect all 5 layers.";
+    metricsEl.innerHTML = "";
+    subEl.hidden = true;
+    bodyEl.innerHTML = '<p class="muted">No extraction loaded yet. Upload a GIF/PNG or click Extract Sample GIF to explore Layers 1–5.</p>';
+    return;
+  }
+
+  if (activeKey === "all_layers") {
+    const totalItems = catalog.reduce((a, l) => a + (Number(l.item_count) || 0), 0);
+    $("wbLayerTitle").textContent = "All 5 Detection Layers";
+    $("wbLayerSubtitle").textContent = `${totalItems} total items across Stages 1–5 · Expand any layer or click Preview.`;
+    const l2 = catalog.find((l) => l.id === "layer_text")?.summary || {};
+    const l3 = catalog.find((l) => l.id === "layer_components")?.summary || {};
+    const l4 = catalog.find((l) => l.id === "layer_lines")?.summary || {};
+    const l5 = catalog.find((l) => l.id === "detections")?.summary || {};
+    const ov = [
+      { label: "OCR", value: l2.total ?? 0, tone: "tone-teal" },
+      { label: "Parts", value: l3.components ?? 0, tone: "tone-teal" },
+      { label: "Cap (+)", value: l3.cap_plus_marks ?? 0, tone: (l3.cap_plus_marks ?? 0) > 0 ? "tone-amber" : "" },
+      { label: "Nets", value: l4.nets ?? 0, tone: "tone-purple" },
+      { label: "RefDes", value: `${l5.labeled_refdes ?? 0}/${(l5.labeled_refdes ?? 0) + (l5.unlabeled_refdes ?? 0)}`, tone: "tone-green" },
+    ];
+    metricsEl.innerHTML = ov
+      .map((p) => `<span class="wb-metric-pill ${p.tone || ""}"><span>${escapeHtml(p.label)}</span><strong>${escapeHtml(String(p.value))}</strong></span>`)
+      .join("");
+    subEl.hidden = true;
+
+    const q = state.layerSearchQuery;
+    bodyEl.innerHTML = catalog
+      .map((layer) => {
+        const pills = wbLayerMetricPills(layer)
+          .map((p) => `<span class="wb-metric-pill ${p.tone || ""}"><span>${escapeHtml(p.label)}</span><strong>${escapeHtml(String(p.value))}</strong></span>`)
+          .join("");
+        const defSub = layer.id === "layer_components" ? "components" : "all";
+        const tbl = wbBuildLayerTableHtml(layer, q, defSub, `wb_acc_${layer.id}`, 30);
+        const openAttr = layer.id === "layer_components" || Boolean(q.trim()) ? " open" : "";
+        return `
+          <details class="wb-layer-accordion"${openAttr}>
+            <summary>
+              <span class="wb-acc-left">
+                <span class="wb-acc-stage">${escapeHtml(layer.short_label || layer.title)}</span>
+                <span class="wb-acc-title">${escapeHtml(layer.title)}</span>
+              </span>
+              <span class="wb-acc-right">
+                <span class="wb-tag">${layer.item_count ?? 0}</span>
+                <button type="button" class="btn btn-ghost btn-xs" data-wb-preview-layer="${escapeHtml(layer.id)}">View</button>
+              </span>
+            </summary>
+            <div class="wb-acc-body">
+              <div class="wb-metrics-strip">${pills}</div>
+              ${tbl}
+            </div>
+          </details>
+        `;
+      })
+      .join("");
+    wireWorkbenchLayerInteractions(bodyEl);
+    return;
+  }
+
+  const layer = catalog.find((l) => l.id === activeKey) || catalog[0];
+  $("wbLayerTitle").textContent = layer.title;
+  $("wbLayerSubtitle").textContent = `${layer.item_count ?? 0} items detected in this layer.`;
+  metricsEl.innerHTML = wbLayerMetricPills(layer)
+    .map((p) => `<span class="wb-metric-pill ${p.tone || ""}"><span>${escapeHtml(p.label)}</span><strong>${escapeHtml(String(p.value))}</strong></span>`)
+    .join("");
+
+  const subFilters = wbSubFiltersForLayer(layer);
+  if (subFilters.length) {
+    if (!subFilters.some((sf) => sf.key === state.layerSubFilter)) {
+      state.layerSubFilter = subFilters[0].key;
+    }
+    subEl.hidden = false;
+    subEl.innerHTML = subFilters
+      .map(
+        (sf) => `<button type="button" class="wb-subfilter-btn${sf.key === state.layerSubFilter ? " active" : ""}" data-wb-subfilter="${escapeHtml(sf.key)}">${escapeHtml(sf.label)} <span>${sf.count}</span></button>`
+      )
+      .join("");
+    subEl.querySelectorAll(".wb-subfilter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.layerSubFilter = btn.dataset.wbSubfilter;
+        renderWorkbenchLayersPane();
+      });
+    });
+  } else {
+    subEl.hidden = true;
+  }
+
+  bodyEl.innerHTML = wbBuildLayerTableHtml(
+    layer,
+    state.layerSearchQuery,
+    state.layerSubFilter,
+    `wb_single_${layer.id}_${state.layerSubFilter}`,
+    80
+  );
+  wireWorkbenchLayerInteractions(bodyEl);
+}
+
+function wireWorkbenchLayerInteractions(container) {
+  container.querySelectorAll("[data-wb-preview-layer]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const target = btn.dataset.wbPreviewLayer;
+      state.activeDockLayer = target;
+      state.layerSubFilter = target === "layer_components" ? "components" : "all";
+      showCVLayer(target, { syncDock: false });
+      renderWorkbenchLayersPane();
+    });
+  });
+  container.querySelectorAll("[data-wb-show-all]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.layerShowAllLimit[btn.dataset.wbShowAll] = true;
+      renderWorkbenchLayersPane();
+    });
+  });
+  container.querySelectorAll("[data-wb-focus-comp]").forEach((tr) => {
+    tr.addEventListener("click", () => {
+      const comp = editor.schematic.components.find((c) => c.id === tr.dataset.wbFocusComp);
+      if (!comp) return;
+      editor.selected = { kind: "comp", id: comp.id };
+      editor.focusPoint(comp.x, comp.y);
+      renderInspector(editor.selected);
+    });
+  });
 }
 
 function renderOcrTokens(tokens) {
@@ -456,23 +1288,45 @@ function renderCodePreview() {
 
 function buildAnnotationBadges(comp) {
   const ann = comp.annotations;
-  if (!ann || typeof ann !== "object") return [];
   const badges = [];
 
-  if (ann.winding_count != null || ann.core_type) {
-    const parts = [];
-    if (ann.winding_count != null) parts.push(`${ann.winding_count}-winding`);
-    if (ann.core_type) parts.push(`${ann.core_type}-core`);
-    if (comp.type === "transformer") parts.push("transformer");
-    else if (comp.type === "ind") parts.push("inductor");
-    badges.push({ text: parts.join(" "), kind: "amber" });
+  if (comp.type === "varres" || comp.type === "varcap" || ann?.variable_symbol) {
+    const varRaw = ann?.variable_symbol;
+    const varDesc =
+      typeof varRaw === "object" && varRaw !== null
+        ? (varRaw.kind || varRaw.method || "Variable")
+        : varRaw
+        ? String(varRaw)
+        : "";
+    const label =
+      comp.type === "varres"
+        ? "Variable Resistor"
+        : comp.type === "varcap"
+        ? "Variable Capacitor"
+        : `Variable (${varDesc})`;
+    badges.push({ text: label, kind: "teal" });
   }
-  if (ann.pin_count != null) {
-    const pkg = comp.type === "ic" ? "IC" : "pkg";
-    badges.push({ text: `${ann.pin_count}-pin ${pkg}`, kind: "teal" });
-  }
-  if (ann.orig_refdes) {
-    badges.push({ text: `Original label: ${ann.orig_refdes}`, kind: "blue" });
+  if (ann && typeof ann === "object") {
+    if (ann.plus_mark || ann.positive_terminal_side) {
+      const side = ann.plus_mark?.side || ann.positive_terminal_side || "pos";
+      const conf = ann.plus_mark?.confidence != null ? ` (${Math.round(ann.plus_mark.confidence * 100)}%)` : "";
+      badges.push({ text: `+ Polarity: ${side}${conf}`, kind: "orange" });
+    }
+    if (ann.winding_count != null || ann.core_type) {
+      const parts = [];
+      if (ann.winding_count != null) parts.push(`${ann.winding_count}-winding`);
+      if (ann.core_type) parts.push(`${ann.core_type}-core`);
+      if (comp.type === "transformer") parts.push("transformer");
+      else if (comp.type === "ind") parts.push("inductor");
+      badges.push({ text: parts.join(" "), kind: "amber" });
+    }
+    if (ann.pin_count != null) {
+      const pkg = comp.type === "ic" ? "IC" : "pkg";
+      badges.push({ text: `${ann.pin_count}-pin ${pkg}`, kind: "teal" });
+    }
+    if (ann.orig_refdes) {
+      badges.push({ text: `Original label: ${ann.orig_refdes}`, kind: "blue" });
+    }
   }
 
   return badges;
@@ -574,6 +1428,52 @@ function renderInspector(sel) {
     `
     : "";
 
+  const varresWiperHtml = comp.type === "varres"
+    ? (() => {
+        const rawWiper = Number(comp.params?.wiper);
+        const wiperPct = Number.isFinite(rawWiper) ? Math.max(0, Math.min(100, Math.round(rawWiper * 100))) : 50;
+        return `
+          <div class="wiper-control">
+            <div class="wiper-control-head">
+              <label for="inpWiperSlider">Potentiometer Wiper Position</label>
+              <output id="outWiperPct">${wiperPct}%</output>
+            </div>
+            <input id="inpWiperSlider" type="range" min="0" max="100" step="1" value="${wiperPct}" />
+            <div class="muted" style="font-size:10.5px;">Splits resistance between pins 1&ndash;W (${100 - wiperPct}%) and W&ndash;2 (${wiperPct}%) during SPICE simulation.</div>
+          </div>
+        `;
+      })()
+    : "";
+
+  const polcapMetaHtml = comp.type === "polcap"
+    ? (() => {
+        const pm = comp.annotations?.plus_mark || null;
+        const side = pm?.side || comp.annotations?.positive_terminal_side || "—";
+        const wpins = getWorldPins(comp, state.symbolLib);
+        const posPin = wpins.find((p) => p.name === "+") || wpins[0];
+        const negPin = wpins.find((p) => p.name === "-") || wpins[1];
+        const imgCoordStr = pm && pm.x != null && pm.y != null ? `(${Math.round(pm.x)}, ${Math.round(pm.y)}) px` : "Symbol default";
+        const confStr = pm?.confidence != null ? `${Math.round(pm.confidence * 100)}%` : "—";
+        const bboxStr = Array.isArray(pm?.bbox) ? wbFormatBBox(pm.bbox) : "—";
+        return `
+          <div class="polarity-card">
+            <div class="polarity-card-head">
+              <span>Capacitor (+) Polarity Metadata</span>
+              <span class="wb-tag tag-plus">+ ${escapeHtml(String(side))}</span>
+            </div>
+            <div class="polarity-meta-grid">
+              <div>Detected + Side: <strong>${escapeHtml(String(side))}</strong></div>
+              <div>Confidence: <strong>${escapeHtml(confStr)}</strong></div>
+              <div>Image Coords: <strong>${escapeHtml(imgCoordStr)}</strong></div>
+              <div>+ Mark BBox: <strong>${escapeHtml(bboxStr)}</strong></div>
+              <div>+ Pin Grid: <strong>${posPin ? `(${posPin.x}, ${posPin.y})` : "—"}</strong></div>
+              <div>&minus; Pin Grid: <strong>${negPin ? `(${negPin.x}, ${negPin.y})` : "—"}</strong></div>
+            </div>
+          </div>
+        `;
+      })()
+    : "";
+
   const sourcePresets = comp.type === "voltage"
     ? `
       <div class="field">
@@ -589,11 +1489,16 @@ function renderInspector(sel) {
     `
     : "";
 
+  const isUnlabeledRef = !(comp.refdes || "").trim();
+
   box.innerHTML = `
     <div class="field-row">
       <label class="field">
-        <span>Schematic # (RefDes)</span>
-        <input id="inpRefDes" type="text" value="${escapeAttr(comp.refdes || "")}" />
+        <span style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span>Schematic # (RefDes)</span>
+          ${isUnlabeledRef ? '<span class="badge-unlabeled">Unlabeled</span>' : ""}
+        </span>
+        <input id="inpRefDes" type="text" value="${escapeAttr(comp.refdes || "")}" placeholder="Unlabeled (type to assign)" />
       </label>
       <label class="field">
         <span>Component Type</span>
@@ -611,6 +1516,8 @@ function renderInspector(sel) {
       </label>
     </div>
     ${annotBadgesHtml}
+    ${varresWiperHtml}
+    ${polcapMetaHtml}
     ${icPinoutHtml}
     ${modelHtml}
     ${sourcePresets}
@@ -627,10 +1534,26 @@ function renderInspector(sel) {
 
   $("inpRefDes").addEventListener("change", (e) => {
     editor.pushUndo();
-    comp.refdes = e.target.value.trim() || comp.refdes;
+    comp.refdes = e.target.value.trim();
     editor.render();
+    renderInspector(sel);
     scheduleValidate();
   });
+  if ($("inpWiperSlider")) {
+    $("inpWiperSlider").addEventListener("input", (e) => {
+      const pct = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0));
+      if ($("outWiperPct")) $("outWiperPct").textContent = `${pct}%`;
+      comp.params = { ...(comp.params || {}), wiper: pct / 100 };
+      editor.render();
+    });
+    $("inpWiperSlider").addEventListener("change", (e) => {
+      const pct = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0));
+      editor.pushUndo();
+      comp.params = { ...(comp.params || {}), wiper: pct / 100 };
+      editor.render();
+      scheduleValidate();
+    });
+  }
   $("inpCompType").addEventListener("change", (e) => {
     const nt = e.target.value;
     const ns = state.symbolLib[nt];
@@ -788,7 +1711,7 @@ function refreshSimPlots() {
       const tr = document.createElement("tr");
       const warn = d.status.includes("REVERSE") || d.status.includes("Overload");
       tr.innerHTML = `
-        <td><strong>${escapeHtml(d.refdes)}</strong></td>
+        <td>${wbFormatRefDes(d.refdes)}</td>
         <td>${escapeHtml(d.value)}</td>
         <td>${d.current_ma.toFixed(2)}</td>
         <td>${d.power_mw.toFixed(1)}</td>
@@ -942,11 +1865,19 @@ function applyLoadedPayload(data, sampleId) {
   if (btnSvg) btnSvg.hidden = !state.vectorSvg;
 
   editor.setSchematic(data.schematic, { fit: true });
+  renderOcrTokens(data.ocr_tokens || []);
+  state.erc = data.erc || null;
+  state.layerCatalog = buildWorkbenchDetectionCatalog(data);
+  state.layerSearchQuery = "";
+  state.layerSubFilter = "all";
+  state.layerShowAllLimit = {};
+  if ($("wbLayerSearchInput")) $("wbLayerSearchInput").value = "";
+
   setCVPreviews(data.previews, data.meta, data.gif_b64, state.vectorSummary, data.preview_urls);
   if (!state.fullImageDataUrl && data.preview_urls?.original) {
     state.fullImageDataUrl = data.preview_urls.original;
   }
-  renderOcrTokens(data.ocr_tokens || []);
+  renderWorkbenchLayersPane();
   state.ascText = data.asc || "";
   state.cirText = data.cir || "";
   state.sim = null;
@@ -1156,41 +2087,40 @@ $("btnCvZoomIn").addEventListener("click", () => cvZoomViewer.zoomIn());
 $("btnCvZoomFit").addEventListener("click", () => cvZoomViewer.fit());
 
 const cvZoomDlg = $("cvZoomDialog");
-function openCvLightbox() {
-  const src = getLayerSrc(state.activeLayer) || getLayerSrc("original");
-  const fallbackSrc = state.previews[state.activeLayer] || state.previews.original || "";
-  if (!src) return;
-  $("cvZoomTitle").textContent = `CV Layer Inspector — ${CV_LAYER_LABELS[state.activeLayer] || state.activeLayer}`;
+function openCvLightbox(initialLayer = null) {
   $("cvLightboxMeta").textContent = $("cvMetaStrip").textContent || "";
-  const lbImg = $("cvLightboxImg");
-  const sameLb = lbImg.getAttribute("src") === src && lbImg.complete && lbImg.naturalWidth > 0;
-  if (!sameLb) {
-    if (state.meta?.orig_width && state.meta?.orig_height) {
-      const lbBadge = $("cvLightboxResBadge");
-      if (lbBadge) {
-        lbBadge.textContent = `Loading ${state.meta.orig_width}×${state.meta.orig_height}…`;
-        lbBadge.hidden = false;
-      }
-    }
-    lbImg.onerror = fallbackSrc && fallbackSrc !== src
-      ? () => {
-          lbImg.onerror = null;
-          lbImg.src = fallbackSrc;
-        }
-      : null;
-    lbImg.src = src;
-  } else {
-    const lbBadge = $("cvLightboxResBadge");
-    if (lbBadge) {
-      lbBadge.textContent = formatResolutionBadge(lbImg.naturalWidth, lbImg.naturalHeight, state.meta);
-      lbBadge.hidden = false;
-    }
+  if (initialLayer === "all_layers") {
+    cvZoomDlg.showModal();
+    showCVLayer("all_layers");
+    return;
   }
+  const target = initialLayer || state.activeLayer;
+  const src = getLayerSrc(target) || getLayerSrc("original");
+  if (!src && !state.layerCatalog.length) return;
   cvZoomDlg.showModal();
-  requestAnimationFrame(() => cvLightboxZoom.fit());
+  showCVLayer(target);
 }
 
+$("btnCvAllLayers").addEventListener("click", () => openCvLightbox("all_layers"));
+$("btnOpenAllLayersModal").addEventListener("click", () => openCvLightbox("all_layers"));
 $("btnCvExpand").addEventListener("click", () => openCvLightbox());
+
+document.querySelectorAll("#wbLayerDockTabs .seg-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.dockLayer;
+    state.activeDockLayer = target;
+    state.layerSubFilter = target === "layer_components" ? "components" : "all";
+    if (target !== "all_layers") {
+      showCVLayer(target, { syncDock: false });
+    }
+    renderWorkbenchLayersPane();
+  });
+});
+
+$("wbLayerSearchInput").addEventListener("input", (e) => {
+  state.layerSearchQuery = e.target.value || "";
+  renderWorkbenchLayersPane();
+});
 $("btnCloseCvZoom").addEventListener("click", () => cvZoomDlg.close());
 $("btnDoneCvZoom").addEventListener("click", () => cvZoomDlg.close());
 $("btnLightboxZoomOut").addEventListener("click", () => cvLightboxZoom.zoomOut());
@@ -1202,7 +2132,7 @@ cvZoomDlg.addEventListener("click", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (!cvZoomDlg.open) return;
+  if (!cvZoomDlg.open || state.lightboxGalleryMode) return;
   const tag = (e.target?.tagName || "").toLowerCase();
   if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1332,6 +2262,8 @@ $("btnClearCanvas").addEventListener("click", () => {
     { pushHistory: true, fit: true }
   );
   state.sim = null;
+  state.layerCatalog = [];
+  renderWorkbenchLayersPane();
   editor.setOverlays({ dcVoltages: null });
   validateNow();
 });

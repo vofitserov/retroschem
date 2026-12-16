@@ -51,6 +51,20 @@ SYMBOL_LIBRARY: Dict[str, SymbolDef] = {
         ),
         bbox=(0, 16, 32, 96),
     ),
+    "varres": SymbolDef(
+        comp_type="varres",
+        ltspice_symbol="res",
+        display_name="Variable Resistor",
+        prefix="VR",
+        category="Passive",
+        default_value="10k",
+        pins=(
+            PinDef("1", 16, 16, 1),
+            PinDef("2", 16, 96, 2),
+            PinDef("W", 48, 48, 3),
+        ),
+        bbox=(0, 16, 48, 96),
+    ),
     "cap": SymbolDef(
         comp_type="cap",
         ltspice_symbol="cap",
@@ -58,6 +72,19 @@ SYMBOL_LIBRARY: Dict[str, SymbolDef] = {
         prefix="C",
         category="Passive",
         default_value="100n",
+        pins=(
+            PinDef("1", 16, 0, 1),
+            PinDef("2", 16, 64, 2),
+        ),
+        bbox=(0, 0, 32, 64),
+    ),
+    "varcap": SymbolDef(
+        comp_type="varcap",
+        ltspice_symbol="cap",
+        display_name="Variable Capacitor",
+        prefix="VC",
+        category="Passive",
+        default_value="50p",
         pins=(
             PinDef("1", 16, 0, 1),
             PinDef("2", 16, 64, 2),
@@ -89,6 +116,20 @@ SYMBOL_LIBRARY: Dict[str, SymbolDef] = {
             PinDef("2", 16, 96, 2),
         ),
         bbox=(0, 16, 32, 96),
+    ),
+    "ind_tapped": SymbolDef(
+        comp_type="ind_tapped",
+        ltspice_symbol="ind",  # Exported as coupled ind pair + K directive sharing TAP node
+        display_name="Tapped Inductor",
+        prefix="L",
+        category="Passive",
+        default_value="10m",
+        pins=(
+            PinDef("1", 16, 16, 1),
+            PinDef("2", 16, 96, 2),
+            PinDef("TAP", 48, 48, 3),
+        ),
+        bbox=(0, 16, 48, 96),
     ),
     "transformer": SymbolDef(
         comp_type="transformer",
@@ -773,6 +814,88 @@ def get_component_world_bbox(comp: Any) -> Optional[Tuple[int, int, int, int]]:
     xs = [int(comp.x) + c[0] for c in corners]
     ys = [int(comp.y) + c[1] for c in corners]
     return (min(xs), min(ys), max(xs), max(ys))
+
+
+def build_tapped_ind_custom_pins(
+    coil_taps: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Tuple[List[Dict[str, Any]], List[int]]:
+    """
+    Build canonical 16-unit LTspice grid `(custom_pins, custom_bbox)` for a tapped
+    inductor (`comp.type == "ind"` with 1+ verified middle taps), matching `varres`
+    rotation conventions (`R0`=tap R, `R180`=tap L, `R90`=tap B, `R270`=tap T):
+      - Pin "1"   at (16, 16)  (TOP in R0)
+      - Pin "2"   at (16, 96)  (BOTTOM in R0)
+      - Pin "TAP" at (48, 48)  (RIGHT in R0) for 1 tap, or "TAP1"=(48,48), "TAP2"=(48,64) for 2+ taps.
+    """
+    n_taps = max(1, len(coil_taps) if coil_taps else 1)
+    pins: List[Dict[str, Any]] = [
+        {"name": "1", "dx": 16, "dy": 16, "order": 1, "side": "T", "connected": True},
+        {"name": "2", "dx": 16, "dy": 96, "order": 2, "side": "B", "connected": True},
+    ]
+    if n_taps == 1:
+        pins.append({"name": "TAP", "dx": 48, "dy": 48, "order": 3, "side": "R", "connected": True})
+    else:
+        tap_dys = (48, 64, 32, 80)
+        for idx in range(min(n_taps, len(tap_dys))):
+            pins.append({
+                "name": f"TAP{idx + 1}",
+                "dx": 48,
+                "dy": tap_dys[idx],
+                "order": 3 + idx,
+                "side": "R",
+                "connected": True,
+            })
+    return pins, [0, 16, 48, 96]
+
+
+def is_tapped_inductor(comp: Any) -> bool:
+    """Return True if `comp` represents a tapped inductor (`ind_tapped` or `ind` with TAP pin/annotation)."""
+    ctype = getattr(comp, "type", None) or getattr(comp, "comp_type", "")
+    if ctype == "ind_tapped":
+        return True
+    if ctype != "ind":
+        return False
+    cpins = getattr(comp, "custom_pins", None) or ()
+    if any(str(p.get("name", "")).upper().startswith("TAP") for p in cpins):
+        return True
+    ann = getattr(comp, "annotations", None) or {}
+    return bool(ann.get("is_tapped_coil"))
+
+
+def get_tapped_ind_tap_fraction(comp: Any) -> float:
+    """Return fractional tap position `t in [0.1, 0.9]` from pin 1 toward pin 2 (default 0.5)."""
+    params = getattr(comp, "params", None) or {}
+    if "tap_fraction" in params:
+        try:
+            return max(0.1, min(0.9, float(params["tap_fraction"])))
+        except (TypeError, ValueError):
+            pass
+    ann = getattr(comp, "annotations", None) or {}
+    taps = ann.get("coil_taps") or []
+    if isinstance(taps, list) and taps and isinstance(taps[0], dict) and "t" in taps[0]:
+        try:
+            return max(0.1, min(0.9, float(taps[0]["t"])))
+        except (TypeError, ValueError):
+            pass
+    return 0.5
+
+
+def split_tapped_inductance(
+    total_l: float,
+    tap_fraction: float = 0.5,
+    k: float = 0.99,
+) -> Tuple[float, float, float]:
+    """
+    Split total inductance `total_l` at winding turns ratio `tap_fraction` (`N1/N = t`, `N2/N = 1-t`)
+    into mutually coupled half-windings `(L1, L2, k)` such that `L1 = t^2 * L`, `L2 = (1-t)^2 * L`,
+    and `L1 + L2 + 2*k*sqrt(L1*L2) ≈ total_l` with AC tap ratio `V_tap / V_total ≈ (1 - t)`.
+    """
+    ltot = max(1e-12, float(total_l))
+    t = max(0.1, min(0.9, float(tap_fraction)))
+    k_clamped = max(0.0, min(0.999, float(k)))
+    l1 = max(1e-12, ltot * (t * t))
+    l2 = max(1e-12, ltot * ((1.0 - t) * (1.0 - t)))
+    return l1, l2, k_clamped
 
 
 def snap_to_grid(val: float, grid: int = GRID_SIZE) -> int:

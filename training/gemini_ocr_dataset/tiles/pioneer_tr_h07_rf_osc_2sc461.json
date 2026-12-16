@@ -1,0 +1,580 @@
+{
+  "tile_id": "pioneer_tr_h07_rf_osc_2sc461",
+  "brand": "pioneer",
+  "split": "train",
+  "stage": "rf_osc",
+  "notes": "Q3 2SC461 RF osc + coils + L1/T3 AM bar antenna",
+  "image_path": "training/multi_brand_tiles/images/pioneer_tr_h07_rf_osc_2sc461.png",
+  "img_w": 1280,
+  "img_h": 780,
+  "model": "gemini-4-neon",
+  "tile_summary": "Low-to-moderate text density Pioneer schematic tile showing the AM bar antenna coils (L1, L5, VC5, TC5), AUX input jacks (R CH, L CH), and Q3 (2SC461) label.",
+  "audit_summary": "All 20 Pass-1 detections are accurately transcribed with tight bounding boxes, correct orientations, categories, and subscript flags. No missed readable text tokens or false positives were found.",
+  "pass1_count": 20,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 20,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "C",
+      "orientation": "V",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        828,
+        0,
+        35,
+        20
+      ],
+      "bbox_xyxy": [
+        828,
+        0,
+        863,
+        20
+      ],
+      "raw_norm_box": [
+        2,
+        648,
+        23,
+        673
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_000.png",
+      "crop_w": 20,
+      "crop_h": 35
+    },
+    {
+      "idx": 1,
+      "text": "L1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        0,
+        39,
+        37,
+        43
+      ],
+      "bbox_xyxy": [
+        0,
+        39,
+        37,
+        82
+      ],
+      "raw_norm_box": [
+        48,
+        0,
+        103,
+        29
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_001.png",
+      "crop_w": 37,
+      "crop_h": 43
+    },
+    {
+      "idx": 2,
+      "text": "2SC461",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        864,
+        50,
+        162,
+        49
+      ],
+      "bbox_xyxy": [
+        864,
+        50,
+        1026,
+        99
+      ],
+      "raw_norm_box": [
+        69,
+        677,
+        125,
+        801
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_002.png",
+      "crop_w": 162,
+      "crop_h": 49
+    },
+    {
+      "idx": 3,
+      "text": "Q3",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        817,
+        63,
+        40,
+        43
+      ],
+      "bbox_xyxy": [
+        817,
+        63,
+        857,
+        106
+      ],
+      "raw_norm_box": [
+        82,
+        640,
+        134,
+        669
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_003.png",
+      "crop_w": 40,
+      "crop_h": 43
+    },
+    {
+      "idx": 4,
+      "text": "0μH",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        81,
+        71,
+        43
+      ],
+      "bbox_xyxy": [
+        0,
+        81,
+        71,
+        124
+      ],
+      "raw_norm_box": [
+        105,
+        0,
+        158,
+        55
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_004.png",
+      "crop_w": 71,
+      "crop_h": 43
+    },
+    {
+      "idx": 5,
+      "text": "1",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        111,
+        102,
+        10,
+        28
+      ],
+      "bbox_xyxy": [
+        111,
+        102,
+        121,
+        130
+      ],
+      "raw_norm_box": [
+        133,
+        86,
+        166,
+        95
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_005.png",
+      "crop_w": 10,
+      "crop_h": 28
+    },
+    {
+      "idx": 6,
+      "text": "AM",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        195,
+        49,
+        33
+      ],
+      "bbox_xyxy": [
+        0,
+        195,
+        49,
+        228
+      ],
+      "raw_norm_box": [
+        250,
+        0,
+        290,
+        38
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_006.png",
+      "crop_w": 49,
+      "crop_h": 33
+    },
+    {
+      "idx": 7,
+      "text": "AR ANT",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        234,
+        109,
+        35
+      ],
+      "bbox_xyxy": [
+        0,
+        234,
+        109,
+        269
+      ],
+      "raw_norm_box": [
+        302,
+        0,
+        344,
+        83
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_007.png",
+      "crop_w": 109,
+      "crop_h": 35
+    },
+    {
+      "idx": 8,
+      "text": "21",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        202,
+        284,
+        32,
+        35
+      ],
+      "bbox_xyxy": [
+        202,
+        284,
+        234,
+        319
+      ],
+      "raw_norm_box": [
+        366,
+        159,
+        408,
+        184
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_008.png",
+      "crop_w": 32,
+      "crop_h": 35
+    },
+    {
+      "idx": 9,
+      "text": "L5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        284,
+        358,
+        36,
+        33
+      ],
+      "bbox_xyxy": [
+        284,
+        358,
+        320,
+        391
+      ],
+      "raw_norm_box": [
+        458,
+        222,
+        500,
+        249
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_009.png",
+      "crop_w": 36,
+      "crop_h": 33
+    },
+    {
+      "idx": 10,
+      "text": "VC5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        346,
+        364,
+        52,
+        41
+      ],
+      "bbox_xyxy": [
+        346,
+        364,
+        398,
+        405
+      ],
+      "raw_norm_box": [
+        467,
+        272,
+        518,
+        311
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_010.png",
+      "crop_w": 52,
+      "crop_h": 41
+    },
+    {
+      "idx": 11,
+      "text": "TC5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        405,
+        366,
+        56,
+        42
+      ],
+      "bbox_xyxy": [
+        405,
+        366,
+        461,
+        408
+      ],
+      "raw_norm_box": [
+        469,
+        319,
+        521,
+        360
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_011.png",
+      "crop_w": 56,
+      "crop_h": 42
+    },
+    {
+      "idx": 12,
+      "text": "23",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        201,
+        420,
+        40,
+        36
+      ],
+      "bbox_xyxy": [
+        201,
+        420,
+        241,
+        456
+      ],
+      "raw_norm_box": [
+        540,
+        158,
+        583,
+        187
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_012.png",
+      "crop_w": 40,
+      "crop_h": 36
+    },
+    {
+      "idx": 13,
+      "text": "2.2μH",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        268,
+        427,
+        77,
+        45
+      ],
+      "bbox_xyxy": [
+        268,
+        427,
+        345,
+        472
+      ],
+      "raw_norm_box": [
+        550,
+        210,
+        603,
+        270
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_013.png",
+      "crop_w": 77,
+      "crop_h": 45
+    },
+    {
+      "idx": 14,
+      "text": "22",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        204,
+        538,
+        39,
+        35
+      ],
+      "bbox_xyxy": [
+        204,
+        538,
+        243,
+        573
+      ],
+      "raw_norm_box": [
+        692,
+        160,
+        734,
+        188
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_014.png",
+      "crop_w": 39,
+      "crop_h": 35
+    },
+    {
+      "idx": 15,
+      "text": "R CH",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        113,
+        616,
+        91,
+        43
+      ],
+      "bbox_xyxy": [
+        113,
+        616,
+        204,
+        659
+      ],
+      "raw_norm_box": [
+        791,
+        90,
+        845,
+        159
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_015.png",
+      "crop_w": 91,
+      "crop_h": 43
+    },
+    {
+      "idx": 16,
+      "text": "AUX",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        27,
+        652,
+        67,
+        35
+      ],
+      "bbox_xyxy": [
+        27,
+        652,
+        94,
+        687
+      ],
+      "raw_norm_box": [
+        837,
+        21,
+        878,
+        72
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_016.png",
+      "crop_w": 67,
+      "crop_h": 35
+    },
+    {
+      "idx": 17,
+      "text": "L CH",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        113,
+        684,
+        91,
+        41
+      ],
+      "bbox_xyxy": [
+        113,
+        684,
+        204,
+        725
+      ],
+      "raw_norm_box": [
+        877,
+        90,
+        929,
+        159
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_017.png",
+      "crop_w": 91,
+      "crop_h": 41
+    },
+    {
+      "idx": 18,
+      "text": "50mV",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        720,
+        86,
+        38
+      ],
+      "bbox_xyxy": [
+        0,
+        720,
+        86,
+        758
+      ],
+      "raw_norm_box": [
+        925,
+        0,
+        970,
+        67
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_018.png",
+      "crop_w": 86,
+      "crop_h": 38
+    },
+    {
+      "idx": 19,
+      "text": "B",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        423,
+        728,
+        21,
+        32
+      ],
+      "bbox_xyxy": [
+        423,
+        728,
+        444,
+        760
+      ],
+      "raw_norm_box": [
+        935,
+        330,
+        975,
+        346
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/pioneer_tr_h07_rf_osc_2sc461_019.png",
+      "crop_w": 21,
+      "crop_h": 32
+    }
+  ]
+}

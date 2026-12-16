@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetroSchem — Vintage Circuit GIF to LTspice (.asc) & Analog Simulator</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -58,6 +59,10 @@
       <button id="btnDownloadAsc" class="btn btn-success" title="Download authentic LTspice .asc schematic file">
         Export .asc
       </button>
+
+      <div class="divider-v"></div>
+
+      <a class="btn btn-ghost" href="/training.html" title="Browse real-schematic labeled training datasets" style="text-decoration:none">Training Data</a>
     </div>
   </header>
 
@@ -94,7 +99,10 @@
             <button id="btnCvZoomIn" type="button" class="zoom-btn" title="Zoom In" aria-label="Zoom in CV preview">+</button>
             <button id="btnCvZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit Preview" aria-label="Fit CV preview">Fit</button>
           </div>
-          <button id="btnCvExpand" type="button" class="btn btn-secondary btn-xs" title="Inspect CV layer full-screen up to 12&times; zoom">&#x26F6; Expand</button>
+          <div class="cv-zoom-actions">
+            <button id="btnCvAllLayers" type="button" class="btn btn-secondary btn-xs" title="View all 5 detection layers side-by-side">&#x229E; All Layers</button>
+            <button id="btnCvExpand" type="button" class="btn btn-secondary btn-xs" title="Inspect CV layer full-screen up to 12&times; zoom">&#x26F6; Expand</button>
+          </div>
         </div>
 
         <div class="seg-tabs" id="cvLayerTabs" role="tablist" aria-label="Computer vision stage previews">
@@ -103,6 +111,11 @@
           <button class="seg-tab" data-layer="vectors" role="tab">Vectors</button>
           <button class="seg-tab" data-layer="wires" role="tab">Wires</button>
           <button class="seg-tab" data-layer="detections" role="tab">Symbols</button>
+          <button class="seg-tab" data-layer="layer_background" role="tab" title="Dotted/dashed outlines masked with solid wire intersections">Background</button>
+          <button class="seg-tab" data-layer="layer_text" role="tab" title="OCR tokens (coords, direction &amp; category) + masked text">Text</button>
+          <button class="seg-tab" data-layer="layer_text_removed" role="tab" title="Clean schematic image with text removed fed into component recognition">Text Removed</button>
+          <button class="seg-tab" data-layer="layer_components" role="tab" title="Components, ports, dot/T junctions, crossings &amp; external ports on text-free canvas">Components</button>
+          <button class="seg-tab" data-layer="layer_lines" role="tab" title="Connected wire graph linking ports, junctions &amp; external terminals">Lines</button>
         </div>
 
         <div id="cvQualityWarn" class="cv-quality-warn" hidden>
@@ -230,8 +243,9 @@
       <nav class="dock-tabs" role="tablist">
         <button class="dock-tab active" data-pane="paneSim" role="tab">Simulator</button>
         <button class="dock-tab" data-pane="paneErc" role="tab">ERC <span id="ercTabCount" class="pill">0</span></button>
+        <button class="dock-tab" data-pane="paneLayers" role="tab">Layers <span id="layersTabCount" class="pill">0</span></button>
         <button class="dock-tab" data-pane="paneProps" role="tab">Inspector</button>
-        <button class="dock-tab" data-pane="paneAsc" role="tab">LTspice .asc</button>
+        <button class="dock-tab" data-pane="paneAsc" role="tab" title="LTspice .asc &amp; SPICE .cir Export">.asc</button>
       </nav>
 
       <!-- PANE 1: SIMULATOR (DC / AC Bode / Transient Oscilloscope) -->
@@ -307,6 +321,39 @@
           <summary>Extracted Electrical Nets (<span id="netCountSpan">0</span>)</summary>
           <div id="netListContainer" class="net-list"></div>
         </details>
+      </div>
+
+      <!-- PANE 2b: DETECTION LAYERS & CONTENTS EXPLORER -->
+      <div class="dock-pane" id="paneLayers">
+        <div class="pane-actions layers-pane-head">
+          <div class="seg-tabs layers-dock-tabs" id="wbLayerDockTabs" role="tablist" aria-label="Detection layers">
+            <button type="button" class="seg-tab active" data-dock-layer="all_layers" role="tab">All</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_background" role="tab" title="Background &amp; Dotted Outlines">Background</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_text" role="tab" title="Text &amp; OCR Labels">Text</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_components" role="tab" title="Components, Polarity &amp; Topology">Components</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_lines" role="tab" title="Connected Wire Lines &amp; Nets">Lines</button>
+            <button type="button" class="seg-tab" data-dock-layer="detections" role="tab" title="Final Annotated Schematic">Final</button>
+          </div>
+          <button id="btnOpenAllLayersModal" type="button" class="btn btn-secondary btn-xs" title="Open full-screen All 5 Detection Layers gallery">&#x229E; Gallery</button>
+        </div>
+
+        <div class="layers-dock-meta">
+          <div>
+            <strong id="wbLayerTitle">Detection Layers &amp; Contents</strong>
+            <div id="wbLayerSubtitle" class="muted">Extract or load a circuit to inspect all 5 vision &amp; topology layers.</div>
+          </div>
+        </div>
+
+        <search class="layers-search-row">
+          <label for="wbLayerSearchInput" class="sr-only">Filter detected layer items</label>
+          <input id="wbLayerSearchInput" type="search" placeholder="Filter RefDes, OCR text, (+), type, net…" autocomplete="off" />
+        </search>
+
+        <div id="wbLayerMetricsStrip" class="wb-metrics-strip"></div>
+        <div id="wbLayerSubFilters" class="wb-subfilters" hidden></div>
+        <div id="wbLayerContentsBody" class="wb-layers-body">
+          <p class="muted">No extraction loaded yet. Upload a GIF/PNG or click Extract Sample GIF to explore Layers 1&ndash;5.</p>
+        </div>
       </div>
 
       <!-- PANE 3: COMPONENT & CIRCUIT INSPECTOR -->
@@ -386,11 +433,17 @@
         <div class="lightbox-title-group">
           <h3 id="cvZoomTitle">CV Layer Inspector</h3>
           <div class="seg-tabs lightbox-layer-tabs" id="cvLightboxTabs" role="tablist" aria-label="Full-screen CV layer views">
+            <button type="button" class="seg-tab seg-tab-gallery" data-layer="all_layers" role="tab">&#x229E; All 5</button>
             <button type="button" class="seg-tab" data-layer="original" role="tab">Original</button>
             <button type="button" class="seg-tab" data-layer="preprocessed" role="tab">Binarized</button>
             <button type="button" class="seg-tab" data-layer="vectors" role="tab">Vectors</button>
             <button type="button" class="seg-tab" data-layer="wires" role="tab">Wires</button>
             <button type="button" class="seg-tab active" data-layer="detections" role="tab">Symbols</button>
+            <button type="button" class="seg-tab" data-layer="layer_background" role="tab">Background</button>
+            <button type="button" class="seg-tab" data-layer="layer_text" role="tab">Text</button>
+            <button type="button" class="seg-tab" data-layer="layer_text_removed" role="tab">Text Removed</button>
+            <button type="button" class="seg-tab" data-layer="layer_components" role="tab">Components</button>
+            <button type="button" class="seg-tab" data-layer="layer_lines" role="tab">Lines</button>
           </div>
         </div>
         <div class="lightbox-head-actions">
@@ -407,6 +460,13 @@
         <img id="cvLightboxImg" alt="Full-screen CV layer preview" loading="lazy" decoding="async" />
         <div class="lightbox-zoom-hint">Scroll / pinch to zoom (up to 12&times;) &middot; Drag to pan &middot; Double-click 2.5&times; / Fit &middot; + / &minus; / 0 keys</div>
         <div id="cvLightboxResBadge" class="layer-res-badge" hidden></div>
+      </div>
+      <div id="cvLightboxGalleryWrap" class="cv-lightbox-gallery" hidden>
+        <div class="lightbox-gallery-head">
+          <strong>All 5 Detection Layers Overview</strong>
+          <span class="muted">Click any layer card to zoom at native resolution and inspect its itemized contents.</span>
+        </div>
+        <div id="cvLightboxGalleryGrid" class="lightbox-gallery-grid"></div>
       </div>
       <div class="modal-foot lightbox-foot">
         <span id="cvLightboxMeta" class="muted" style="margin-right:auto;font-family:var(--font-mono);font-size:11px;"></span>

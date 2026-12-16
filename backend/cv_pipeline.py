@@ -6,7 +6,7 @@ Stages:
                optional normalized ROI crop, crease-normalized binarization,
                halftone stipple-band suppression, stroke-preserving despeckle,
                and Hough auto-deskew.
-  Stage 4a   : Local offline RapidOCR token extraction (`extract_ocr_tokens`)
+  Stage 4a   : Local offline pure-ONNX schematic OCR token extraction (`extract_ocr_tokens`)
                and safe symbol/wire-preserving text masking (`no_text_bin`).
   Stage 1    : Raster-to-vector decomposition (`vectorize_schematic`) producing
                a complete `VectorGraph` (orthogonal wires, LSD+skeleton symbol
@@ -63,6 +63,7 @@ from .vector_decomp.ic_pin_extractor import (
     bind_traced_nets_to_ic_pins,
     enrich_ic_elements_with_pins,
 )
+from .vector_decomp.layers import render_layer_previews, run_layered_decomposition
 from .vector_decomp.magnetic_detector import detect_magnetic_and_antenna_elements
 from .vector_decomp.ocr_annotator import annotate_elements_with_ocr, extract_ocr_tokens
 from .vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
@@ -199,22 +200,28 @@ def rotate_image_ccw(img: np.ndarray, deg: int) -> np.ndarray:
 
 def detect_page_orientation_90(bgr: np.ndarray) -> int:
     """
-    Fast (<200ms), high-confidence 90°/180°/270° page orientation detector for large
+    Fast (<250ms), high-confidence 90°/180°/270° page orientation detector for large
     scanned schematics (e.g. sideways service-manual foldouts scanned in portrait).
 
-    Uses RapidOCR's DBNet text_detector on a compact whole-page overview solely to
-    measure the dominant axis of long multi-character headings/tables/part numbers,
-    then classifies native full-resolution text-line crops via RapidOCR's 0°/180°
-    `text_cls` angle classifier. Returns CCW degrees needed to make the page upright
-    (0, 90, 180, or 270). Conservatively returns 0 whenever evidence is not overwhelming.
+    Uses the native ONNX schematic text detector (`SchematicOCREngine.detect_boxes`)
+    on a compact whole-page overview to measure the dominant text axis (horizontal vs
+    vertical), then evaluates native full-resolution text-line crops at 0° vs 180°
+    in ONE batched `electronics_ocr` call (zero RapidOCR `text_cls`).
+    Returns CCW degrees needed to make the page upright (0, 90, 180, or 270).
+    Conservatively returns 0 whenever evidence is not overwhelming.
     """
     try:
-        from .vector_decomp.ocr_annotator import _get_ocr_engine, _pad_crop_for_native_ocr
+        from .vector_decomp.electronics_ocr import (
+            is_electronics_ocr_available,
+            recognize_general_ocr_crops,
+        )
+        from .vector_decomp.ocr_annotator import (
+            _get_ocr_engine,
+            _quick_domain_bonus,
+        )
 
         ocr = _get_ocr_engine()
-        text_det = getattr(ocr, "text_detector", None)
-        text_cls = getattr(ocr, "text_cls", None)
-        if text_det is None or text_cls is None:
+        if ocr is None or not hasattr(ocr, "detect_boxes") or not is_electronics_ocr_available():
             return 0
     except Exception:
         return 0
@@ -234,50 +241,61 @@ def detect_page_orientation_90(bgr: np.ndarray) -> int:
     else:
         small = bgr
 
-    try:
-        padded_small = _pad_crop_for_native_ocr(small, min_side=64)
-        dt_boxes, _ = text_det(padded_small)
-    except Exception:
-        return 0
-
-    if dt_boxes is None or len(dt_boxes) == 0:
-        return 0
-
     sh, sw = small.shape[:2]
     h_weight = 0.0
     v_weight = 0.0
-    h_boxes: List[Tuple[float, int, int, int, int]] = []
-    v_boxes: List[Tuple[float, int, int, int, int]] = []
-    for box in dt_boxes:
-        xs = box[:, 0]
-        ys = box[:, 1]
-        x0 = max(0, int(np.floor(float(xs.min()))))
-        x1 = min(sw, int(np.ceil(float(xs.max()))))
-        y0 = max(0, int(np.floor(float(ys.min()))))
-        y1 = min(sh, int(np.ceil(float(ys.max()))))
-        bw = x1 - x0
-        bh = y1 - y0
-        if bw < 4 or bh < 4:
+    h_boxes: List[Tuple[float, int, int, int, int, int]] = []
+    v_boxes: List[Tuple[float, int, int, int, int, int]] = []
+
+    try:
+        dets = ocr.detect_boxes(
+            small,
+            conf_thresh=0.22,
+            include_prose=True,
+            snap_boxes=False,
+        )
+    except Exception:
+        return 0
+    if not dets:
+        return 0
+    for d in dets:
+        x0, y0, bw, bh = d.bbox
+        x0 = max(0, int(x0))
+        y0 = max(0, int(y0))
+        x1 = min(sw, x0 + int(bw))
+        y1 = min(sh, y0 + int(bh))
+        bw_i, bh_i = x1 - x0, y1 - y0
+        if bw_i < 4 or bh_i < 4:
             continue
-        if bw >= 2.2 * bh:
-            w_val = float(bw) * min(6.0, float(bw) / float(bh))
-            h_weight += w_val
-            h_boxes.append((w_val, x0, y0, x1, y1))
-        elif bh >= 2.2 * bw:
-            w_val = float(bh) * min(6.0, float(bh) / float(bw))
-            v_weight += w_val
-            v_boxes.append((w_val, x0, y0, x1, y1))
+        if d.orientation == "H" or bw_i >= 2.0 * bh_i:
+            asp = float(bw_i) / float(bh_i)
+            if asp >= 1.6:
+                w_val = float(bw_i) * min(6.0, asp) * (1.25 if d.is_prose else 1.0)
+                h_weight += w_val
+                if asp <= 10.0:
+                    h_boxes.append((w_val, x0, y0, x1, y1, bh_i))
+        elif d.orientation == "V" or bh_i >= 2.0 * bw_i:
+            asp = float(bh_i) / float(bw_i)
+            if asp >= 1.6:
+                w_val = float(bh_i) * min(6.0, asp) * (1.25 if d.is_prose else 1.0)
+                v_weight += w_val
+                if asp <= 10.0:
+                    v_boxes.append((w_val, x0, y0, x1, y1, bw_i))
 
     # Only rotate 90°/270° when long vertical lines clearly dominate (>= 1.6x horizontal)
     need_90 = (v_weight >= 1.6 * max(1.0, h_weight)) and (len(v_boxes) >= 6)
-    chosen = sorted(v_boxes if need_90 else h_boxes, key=lambda t: t[0], reverse=True)[:30]
+    pool = v_boxes if need_90 else h_boxes
+    if pool:
+        med_line_h = float(np.median([p[5] for p in pool]))
+        pool = [p for p in pool if p[5] <= max(med_line_h * 1.85, 22.0)]
+    chosen = sorted(pool, key=lambda t: t[0], reverse=True)[:32]
     if len(chosen) < 4:
         return 0
 
-    # Extract crisp native-resolution crops for 0° vs 180° classification
+    # Extract crisp native-resolution crops for 0° vs 180° electronics_ocr orientation voting
     inv_s = 1.0 / scale
     crops: List[np.ndarray] = []
-    for _, x0, y0, x1, y1 in chosen:
+    for _, x0, y0, x1, y1, _ in chosen:
         nx0 = max(0, int(round(x0 * inv_s)) - 4)
         ny0 = max(0, int(round(y0 * inv_s)) - 4)
         nx1 = min(w, int(round(x1 * inv_s)) + 4)
@@ -289,18 +307,68 @@ def detect_page_orientation_90(bgr: np.ndarray) -> int:
             crop = cv2.rotate(crop, cv2.ROTATE_90_COUNTERCLOCKWISE)
         crops.append(crop)
 
-    if len(crops) < 4:
+    n = len(crops)
+    if n < 4:
         return 0
 
     try:
-        _, cls_res, _ = text_cls(crops)
+        crops_180 = [cv2.rotate(c, cv2.ROTATE_180) for c in crops]
+        preds = recognize_general_ocr_crops(crops + crops_180, strip_borders=True)
     except Exception:
         return 0
 
-    v0 = sum(float(p) for lbl, p in cls_res if str(lbl) == "0" and float(p) >= 0.75)
-    v180 = sum(float(p) for lbl, p in cls_res if str(lbl) == "180" and float(p) >= 0.75)
-    c0 = sum(1 for lbl, p in cls_res if str(lbl) == "0" and float(p) >= 0.75)
-    c180 = sum(1 for lbl, p in cls_res if str(lbl) == "180" and float(p) >= 0.75)
+    if len(preds) < 2 * n:
+        return 0
+
+    _schem_words = re.compile(
+        r"(?:SCHEM(?:ATIC)?|DIAGRAM|TRANSIS(?:TOR)?|DIODE|RESISTOR|CAPACITOR|POWER|SUPPLY|TUNER|AMPLIF(?:IER)?|AMP|"
+        r"DRIVER|SWITCH|SELECTOR|VOLTAGE|POINT|MODEL|SERIAL|NOTE|CAUTION|SECTION|CIRCUIT|BOARD|CANAD(?:A|IAN)|"
+        r"BLOCK|STEREO|MONO|PHONO|TAPE|AUX|SPEAKER|PRE|MAIN|TONE|CONTROL|VOLUME|BALANCE|FILTER|GENERAL|"
+        r"MUTING|PROTECT|RELAY|METER|LAMP|FUSE|GROUND|GND|INPUT|OUTPUT|CHASSIS|FRONT|REAR|RECEIVER|"
+        r"CONNECTION|CONNECT|TERMINAL|PART|VALUE|TYPE|UNIT|WATT|OHM|VOLT|FREQ|YAMAHA|PIONEER|TOSHIBA)"
+    )
+    _schem_subtok = re.compile(
+        r"(?:^|[^A-Z0-9])(?:2S[ABCDKJ]\d{2,4}|1S\d{4}|1N\d{3,4}|[HWB]Z-?\d{1,3}[A-Z]?|W0[36][A-Z]|"
+        r"(?:TR|IC|VR|VC|ZD|CR)[1-9]\d{0,3}|[RCLQD][1-9]\d{1,3}|\d+(?:\.\d+)?(?:KHZ|MHZ|[KMP]F|[KMG]|UH|MH|MV|V))(?=$|[^A-Z0-9])"
+    )
+
+    def _upright_read_score(txt: str, conf: float) -> float:
+        s = (txt or "").strip().upper()
+        alnum = re.sub(r"[^A-Z0-9]", "", s)
+        if len(alnum) < 2 or all(ch in "018HINOXSZ" for ch in alnum):
+            return 0.0
+        bonus = min(0.35, _quick_domain_bonus(s))
+        is_word_hit = bool(_schem_words.search(s))
+        if is_word_hit:
+            bonus = max(bonus, 0.50)
+        n_sub = len(_schem_subtok.findall(s))
+        if n_sub:
+            bonus = max(bonus, min(0.45, 0.25 * n_sub))
+        # Upside-down text produces alternating digit/letter gibberish like '8L17LJ7S', '9LLS1K1', 'WA3HOSE'
+        if not is_word_hit and n_sub == 0 and len(alnum) >= 5:
+            transitions = sum(
+                1 for k in range(len(alnum) - 1) if alnum[k].isdigit() != alnum[k + 1].isdigit()
+            )
+            if transitions >= 3:
+                bonus -= 0.30
+            elif transitions == 2 and any(ch.isdigit() for ch in alnum) and any(ch.isalpha() for ch in alnum):
+                bonus -= 0.15
+        lf = min(1.0, len(alnum) / 4.0)
+        return max(0.0, (float(conf) + bonus) * (0.65 + 0.35 * lf))
+
+    v0 = 0.0
+    v180 = 0.0
+    c0 = 0
+    c180 = 0
+    for i in range(n):
+        s0 = _upright_read_score(preds[i][0], preds[i][1])
+        s180 = _upright_read_score(preds[n + i][0], preds[n + i][1])
+        if s0 >= 0.65 and s0 >= s180 + 0.05:
+            v0 += 0.50 + min(0.40, s0 - s180)
+            c0 += 1
+        elif s180 >= 0.65 and s180 >= s0 + 0.05:
+            v180 += 0.50 + min(0.40, s180 - s0)
+            c180 += 1
 
     if need_90:
         if v180 > v0 * 1.35 and c180 >= 4:
@@ -630,10 +698,16 @@ def _merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
         "has_center_tap",
         "has_shield_can",
         "pin_count",
+        "ic_shape",
+        "apex_dir",
+        "invert_polarity_flipped",
         "antenna_type",
         "loop_count",
         "circled",
         "source",
+        "plus_mark",
+        "positive_terminal_side",
+        "variable_symbol",
     ):
         if key in ev and key not in ann:
             ann[key] = ev[key]
@@ -649,6 +723,9 @@ def _run_optional_vision_and_fusion(
     vec_elements: List[DetectedElement],
     ocr_tokens: List[AnnotatedTextToken],
     use_vision_model: bool,
+    *,
+    binary: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
 ) -> Tuple[
     List[DetectedElement],
     List[AnnotatedTextToken],
@@ -694,6 +771,9 @@ def _run_optional_vision_and_fusion(
                 mag_elements=mag_elements,
                 vec_elements=vec_elements,
                 ocr_tokens=ocr_tokens,
+                binary=binary,
+                gray=gray,
+                bgr=bgr,
             )
             # Support either a structured FusionResult object or a tuple return
             if hasattr(fused, "elements"):
@@ -725,8 +805,15 @@ def _run_optional_vision_and_fusion(
         except ImportError:
             pass
 
+    raw_els = list(mag_elements) + list(vec_elements)
+    if binary is not None:
+        from .vector_decomp.diode_verifier import reconcile_diodes_and_polcaps_pixel
+
+        reconcile_diodes_and_polcaps_pixel(
+            binary, raw_els, gray=gray, bgr=bgr, ocr_tokens=ocr_tokens
+        )
     annotated_elements, ocr_tokens, net_flags = annotate_elements_with_ocr(
-        mag_elements + vec_elements,
+        raw_els,
         ocr_tokens,
     )
     return annotated_elements, ocr_tokens, net_flags, yolo_junctions, yolo_crossings, vision_res
@@ -743,6 +830,7 @@ def _build_diagnostic_previews(
     trace_result: Optional[GraphTraceResult] = None,
     yolo_junctions: Optional[Sequence[Tuple[float, float, float]]] = None,
     yolo_crossings: Optional[Sequence[Tuple[float, float, float]]] = None,
+    plus_marks: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, str]:
     """Generate diagnostic inspection overlays (original, preprocessed, vectors, wires, detections)."""
     h, w = binary.shape
@@ -814,6 +902,21 @@ def _build_diagnostic_previews(
         cv2.circle(det_vis, (cx_p, cy_p), 6, (40, 40, 235), 1)
         cv2.drawMarker(det_vis, (cx_p, cy_p), (40, 40, 235), cv2.MARKER_TILTED_CROSS, 10, 2)
 
+    drawn_plus: List[Tuple[int, int]] = []
+
+    def _draw_det_plus_badge(pm_x: float, pm_y: float, side: str) -> None:
+        px_i, py_i = int(round(pm_x)), int(round(pm_y))
+        if any((px_i - ox) ** 2 + (py_i - oy) ** 2 <= 64 for ox, oy in drawn_plus):
+            return
+        drawn_plus.append((px_i, py_i))
+        cv2.circle(det_vis, (px_i, py_i), 7, (25, 195, 255), -1, cv2.LINE_AA)
+        cv2.circle(det_vis, (px_i, py_i), 8, (20, 20, 20), 1, cv2.LINE_AA)
+        cv2.line(det_vis, (px_i - 4, py_i), (px_i + 4, py_i), (15, 15, 15), 2, cv2.LINE_AA)
+        cv2.line(det_vis, (px_i, py_i - 4), (px_i, py_i + 4), (15, 15, 15), 2, cv2.LINE_AA)
+        plbl = f"+{side}" if side else "+"
+        cv2.putText(det_vis, plbl, (px_i + 10, py_i + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (255, 255, 255), 3, cv2.LINE_AA)
+        cv2.putText(det_vis, plbl, (px_i + 10, py_i + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (10, 125, 220), 1, cv2.LINE_AA)
+
     for el in elements:
         bx, by, bw_b, bh_b = el.bbox
         is_vision = (el.vector_evidence or {}).get("source") == "vision" or any(
@@ -825,6 +928,12 @@ def _build_diagnostic_previews(
             col = (40, 200, 235)
         elif el.comp_type == "ic":
             col = (240, 120, 175)
+        elif el.comp_type == "varres":
+            col = (55, 205, 195)   # Teal-gold for variable resistor
+        elif el.comp_type == "varcap":
+            col = (180, 225, 55)   # Cyan-green for variable capacitor
+        elif el.comp_type == "polcap":
+            col = (35, 165, 245)   # Warm amber-orange for polarized cap
         elif is_vision:
             col = (235, 130, 30)  # Distinct vivid blue-teal highlight for YOLO-detected boxes
         elif el.confidence >= 0.78:
@@ -854,15 +963,24 @@ def _build_diagnostic_previews(
                     cv2.circle(det_vis, (px_i, py_i), 3, pin_col, -1)
                     cv2.circle(det_vis, (px_i, py_i), 4, (20, 20, 20), 1)
 
-        lbl_parts = [el.refdes or el.comp_type.upper()]
+        pm_el = (el.annotations or {}).get("plus_mark")
+        if isinstance(pm_el, dict) and "x" in pm_el and "y" in pm_el:
+            _draw_det_plus_badge(float(pm_el["x"]), float(pm_el["y"]), str(pm_el.get("side") or ""))
+
+        ref_clean = (el.refdes or "").strip()
+        lbl_parts = [ref_clean or el.comp_type.upper()]
         if el.part_number:
             lbl_parts.append(el.part_number)
         elif el.value:
             lbl_parts.append(el.value)
-        elif el.refdes:
+        elif ref_clean:
             lbl_parts.append(el.comp_type.upper())
         tag = f"{' '.join(lbl_parts)} {int(round(el.confidence * 100))}%"
         cv2.putText(det_vis, tag, (bx, max(14, by - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, col, 1, cv2.LINE_AA)
+
+    for pm in plus_marks or ():
+        if isinstance(pm, dict) and "x" in pm and "y" in pm:
+            _draw_det_plus_badge(float(pm["x"]), float(pm["y"]), str(pm.get("side") or ""))
 
     for tok in ocr_tokens:
         tx, ty, tw, th = tok.bbox
@@ -949,233 +1067,56 @@ def extract_schematic_from_gif(
     gray, binary, resize_scale, skew_deg, is_dense_sheet = _preprocess_vintage_image(bgr, opts)
     h, w = binary.shape
 
-    # Stage 4a: Local offline OCR text extraction + safe symbol/wire-preserving text masking
-    if opts.enable_ocr:
-        ocr_tokens, no_text_bin = extract_ocr_tokens(
-            gray,
-            binary,
-            is_dense_sheet=is_dense_sheet,
-            min_wire_length=opts.min_wire_length,
-            bgr=bgr,
-        )
-    else:
-        ocr_tokens = []
-        no_text_bin = binary.copy()
+    # Align BGR color image with working `binary` grid when unskewed (for Yamaha/Toshiba red highlight stripping)
+    bgr_work: Optional[np.ndarray] = None
+    if abs(skew_deg) < 0.05:
+        if bgr.shape[:2] == binary.shape[:2]:
+            bgr_work = bgr
+        else:
+            interp_b = cv2.INTER_CUBIC if resize_scale > 1.0 else cv2.INTER_AREA
+            bgr_work = cv2.resize(bgr, (w, h), interpolation=interp_b)
 
-    # Stage 1: Raster-to-vector decomposition -> VectorGraph + orthogonal wire_mask
-    vg, _wire_mask = vectorize_schematic(
-        gray,
-        no_text_bin,
-        min_wire_length=opts.min_wire_length,
-        gap_bridge=opts.gap_bridge,
-        is_dense_sheet=is_dense_sheet,
-    )
-
-    # Stage 3: Coils/inductors, unified multi-coil transformers, and vintage antennas
-    mag_elements = detect_magnetic_and_antenna_elements(vg)
-
-    # Stage 2: Pure vector-representation analog component classifier (excluding claimed magnetic bboxes)
-    other_elements = classify_vector_elements(
-        vg,
-        exclude_bboxes=[el.bbox for el in mag_elements],
-    )
-
-    # Stage 2b+4b: Optional YOLOv11n-pose detection + hybrid vision/vector fusion + OCR annotation
-    (
-        annotated_elements,
-        ocr_tokens,
-        net_flags,
-        yolo_junctions,
-        yolo_crossings,
-        vision_res,
-    ) = _run_optional_vision_and_fusion(
-        gray=gray,
-        vg=vg,
-        mag_elements=mag_elements,
-        vec_elements=other_elements,
-        ocr_tokens=ocr_tokens,
-        use_vision_model=bool(opts.use_vision_model),
-    )
-
-    # Stage 4c: Snap rectangular DIP IC boxes & extract exact numbered IC / multi-pin op-amp pins
-    # BEFORE wire graph tracing so every numbered pin (`1..16`, `1..14`, `1..7`) traces to its real net!
-    enrich_ic_elements_with_pins(gray, binary, annotated_elements, ocr_tokens=ocr_tokens)
-
-    # Stage 4d: Detect external board-edge terminal posts & labeled partial-schematic boundary ports
-    external_ports = detect_external_edge_ports(
+    # Execute strictly ordered 5-stage Layered Decomposition:
+    #   Layer 1: BackgroundLayer (dotted/dashed outline masking + solid intersection healing)
+    #   Layer 2: TextLayer (OCR with coords/direction/category + intersection-safe text masking)
+    #   Layer 3: ComponentsLayer (components, ports, dot/T junctions, crossings & external ports on text-free canvas)
+    #   Layer 4: LineLayer (strictly connected wire graph between ports, junctions, crossings & external ports)
+    #   Stage 5: Horizontal & vertical proximity labeling (after all 4 layers are built)
+    decomp = run_layered_decomposition(
         gray,
         binary,
-        annotated_elements,
-        ocr_tokens,
-        vg=vg,
-        enable_local_ocr=bool(opts.enable_ocr),
+        bgr=bgr_work,
+        enable_ocr=bool(opts.enable_ocr),
+        use_vision_model=bool(opts.use_vision_model),
+        is_dense_sheet=is_dense_sheet,
+        min_wire_length=opts.min_wire_length,
+        gap_bridge=opts.gap_bridge,
+        resize_scale=resize_scale,
+        grid_scale_mult=float(opts.grid_scale),
     )
-    if external_ports:
-        merged_flags: List[Dict[str, Any]] = []
-        ext_dicts = [p.to_net_flag_dict() for p in external_ports]
-        for nf in net_flags:
-            nx, ny = float(nf["cx"]), float(nf["cy"])
-            is_gnd_nf = bool(nf.get("is_ground"))
-            dup_ext = any(
-                (not is_gnd_nf) and math.hypot(nx - ed["cx"], ny - ed["cy"]) <= 32.0
-                for ed in ext_dicts
-            )
-            if not dup_ext:
-                merged_flags.append(nf)
-        merged_flags.extend(ext_dicts)
-        net_flags = merged_flags
 
-    # Stage 5: Compute pixel -> LTspice grid scale so symbols match standard LTspice proportions
-    spans = [
-        max(el.bbox[2], el.bbox[3])
-        for el in annotated_elements
-        if el.comp_type in ("res", "ind", "npn", "pnp", "voltage")
-    ]
-    if spans:
-        med_span = float(np.median(spans))
-        auto_scale = float(np.clip(80.0 / max(24.0, med_span), 0.75, 2.2))
-    else:
-        auto_scale = float(np.clip(800.0 / max(320.0, float(w)), 0.75, 2.0))
-    grid_scale = auto_scale * float(opts.grid_scale)
-    offset_x = 48.0
-    offset_y = 48.0
+    bg_layer = decomp.background
+    text_layer = decomp.text
+    comp_layer = decomp.components
+    line_layer = decomp.lines
 
-    def px_to_sch(px: float, py: float) -> Tuple[int, int]:
-        return snap_to_grid(px * grid_scale + offset_x), snap_to_grid(py * grid_scale + offset_y)
+    vg = comp_layer.vector_graph
+    ocr_tokens = text_layer.tokens
+    annotated_elements = comp_layer.all_elements
+    external_ports = comp_layer.external_ports
+    yolo_junctions = comp_layer.junction_tuples
+    yolo_crossings = comp_layer.crossing_tuples
+    vision_res = comp_layer.vision_res
 
-    # Map DetectedElements -> ComponentModels (preserving element <-> component 1-to-1 link)
-    components: List[ComponentModel] = []
-    comp_elements: List[DetectedElement] = []
-    gnd_elements: List[DetectedElement] = []
-    prefix_counts: Dict[str, int] = defaultdict(int)
-    used_refdes = set()
-    comp_id_num = 1
-
-    # Deterministic reading order (top-to-bottom bands, left-to-right)
-    ordered_elements = sorted(annotated_elements, key=lambda e: (int(e.cy // 40), int(e.cx)))
-
-    for el in ordered_elements:
-        ctype = el.comp_type
-        if ctype == "gnd":
-            gnd_elements.append(el)
-            continue
-
-        sym = SYMBOL_LIBRARY.get(ctype)
-        if not sym:
-            continue
-
-        scx = el.cx * grid_scale + offset_x
-        scy = el.cy * grid_scale + offset_y
-        sx, sy = _place_component_for_center(ctype, el.rotation, scx, scy)
-
-        # Align exact pin track to incoming wire axis for 2-terminal components
-        if el.ports:
-            if el.rotation in ("R0", "R180") and ctype in (
-                "res", "cap", "polcap", "ind", "diode", "zener", "voltage", "current"
-            ):
-                tb_ports = [p for p in el.ports if p.get("side") in ("T", "B")]
-                if tb_ports:
-                    wx, _ = px_to_sch(float(np.mean([float(p["x"]) for p in tb_ports])), el.cy)
-                    pin0_dx, _ = transform_point(sym.pins[0].dx, sym.pins[0].dy, el.rotation)
-                    sx = snap_to_grid(wx - pin0_dx)
-            elif el.rotation in ("R90", "R270") and ctype in (
-                "res", "cap", "polcap", "ind", "diode", "zener", "voltage", "current"
-            ):
-                lr_ports = [p for p in el.ports if p.get("side") in ("L", "R")]
-                if lr_ports:
-                    _, wy = px_to_sch(el.cx, float(np.mean([float(p["y"]) for p in lr_ports])))
-                    _, pin0_dy = transform_point(sym.pins[0].dx, sym.pins[0].dy, el.rotation)
-                    sy = snap_to_grid(wy - pin0_dy)
-
-        # Assign unique schematic RefDes
-        if el.refdes and el.refdes.strip().upper() not in used_refdes:
-            refdes = el.refdes.strip()
-        else:
-            prefix_counts[sym.prefix] += 1
-            while f"{sym.prefix}{prefix_counts[sym.prefix]}".upper() in used_refdes:
-                prefix_counts[sym.prefix] += 1
-            refdes = f"{sym.prefix}{prefix_counts[sym.prefix]}"
-        used_refdes.add(refdes.upper())
-
-        # Resolve part_number, vintage SPICE model, and value cleanly
-        part_number = el.part_number.strip() if el.part_number else None
-        ann = _merge_element_annotations(el)
-
-        model_name: Optional[str] = ann.get("spice_model")
-        if not model_name and part_number:
-            if part_number in VINTAGE_MODELS:
-                model_name = part_number
-            elif ctype in (
-                "npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"
-            ):
-                model_name = part_number
-        if not model_name:
-            model_name = sym.default_model
-
-        if el.value:
-            value = normalize_vintage_value(el.value, ctype)
-            if ctype == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", value):
-                value = f"{value}u"
-        elif part_number:
-            value = part_number
-        else:
-            value = sym.default_value
-
-        # Keep source bbox in original image coordinates
-        bx, by, bw_b, bh_b = el.bbox
-        orig_bbox = [
-            int(round(bx / resize_scale)),
-            int(round(by / resize_scale)),
-            int(round(bw_b / resize_scale)),
-            int(round(bh_b / resize_scale)),
-        ]
-
-        comp = ComponentModel(
-            id=f"c{comp_id_num}",
-            refdes=refdes,
-            type=ctype,
-            value=value,
-            model=model_name,
-            part_number=part_number,
-            x=sx,
-            y=sy,
-            rotation=el.rotation,
-            confidence=round(float(el.confidence), 2),
-            source_bbox=orig_bbox,
-            annotations=ann,
-        )
-        build_grid_aligned_ic_geometry(el, comp, px_to_sch)
-        components.append(comp)
-        comp_elements.append(el)
-        comp_id_num += 1
-
-    # Stage 5b: Deterministic crossing-aware image/vector electrical net tracing & grid projection
-    sch_wires, sch_junctions, labels, trace_result = trace_and_project_schematic_topology(
-        no_text_bin=no_text_bin,
-        vg=vg,
-        comp_elements=comp_elements,
-        components=components,
-        gnd_elements=gnd_elements,
-        net_flags=net_flags,
-        ocr_tokens=ocr_tokens,
-        px_to_sch=px_to_sch,
-        yolo_junctions=yolo_junctions,
-        yolo_crossings=yolo_crossings,
-        gray=gray,
-        external_ports=external_ports,
-    )
-    bind_traced_nets_to_ic_pins(comp_elements, components, trace_result)
-
-    # Emit remaining unclaimed domain OCR tokens as helpful non-SPICE schematic notes
-    unmatched_notes: List[TextNoteModel] = []
-    note_id = 1
-    for tok in ocr_tokens:
-        if tok.assigned_element_id is not None:
-            continue
-        if tok.role in ("refdes", "value", "part_number", "multi_refdes"):
-            lx, ly = px_to_sch(tok.cx, tok.cy)
-            unmatched_notes.append(TextNoteModel(id=f"n{note_id}", text=tok.text, x=lx, y=ly, is_spice=False))
-            note_id += 1
+    components = decomp.labeled_components
+    sch_wires = line_layer.wires
+    sch_junctions = line_layer.junctions
+    labels = decomp.labels
+    unmatched_notes = decomp.notes
+    trace_result = line_layer.trace_result
+    grid_scale = line_layer.grid_scale
+    offset_x = line_layer.offset_x
+    offset_y = line_layer.offset_y
 
     sheet_w = max(880, snap_to_grid(w * grid_scale + offset_x * 2 + 80))
     sheet_h = max(680, snap_to_grid(h * grid_scale + offset_y * 2 + 80))
@@ -1209,7 +1150,9 @@ def extract_schematic_from_gif(
         trace_result=trace_result,
         yolo_junctions=yolo_junctions,
         yolo_crossings=yolo_crossings,
+        plus_marks=comp_layer.plus_marks,
     )
+    previews.update(render_layer_previews(decomp))
     vector_summary = vg.to_summary_dict()
     vector_svg = vg.to_svg()
 
@@ -1273,12 +1216,17 @@ def extract_schematic_from_gif(
             ],
             "wire_repair_stats": dict(trace_result.repair_stats),
             "dotted_outlines_suppressed": dict(trace_result.dotted_counts),
+            "layers": decomp.to_meta_dict(),
             "quality_warning": quality_warning,
         },
         "ocr_tokens": [
             {
                 "text": t.text,
                 "kind": t.role,
+                "category": t.category,
+                "direction": t.direction,
+                "angle_deg": t.angle_deg,
+                "bbox": list(t.bbox),
                 "score": round(t.score, 2),
                 "used": bool(t.assigned_element_id),
                 "comp_hint": t.comp_hint,

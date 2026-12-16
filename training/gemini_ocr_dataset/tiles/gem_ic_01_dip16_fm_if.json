@@ -1,0 +1,1364 @@
+{
+  "tile_id": "gem_ic_01_dip16_fm_if",
+  "brand": "gemini_ic",
+  "split": "train",
+  "stage": "ic_schematic",
+  "notes": "Synthetic multi-pin DIP IC schematic (gem_ic_01_dip16_fm_if)",
+  "image_path": "training/gemini_ic_tiles/images/gem_ic_01_dip16_fm_if.png",
+  "img_w": 1408,
+  "img_h": 768,
+  "model": "gemini-4-neon",
+  "tile_summary": "Clean 16-pin DIP IC schematic centered on IC1 (LA1235) with moderate text density comprising pin numbers, pin voltages, and surrounding resistor/capacitor reference designators.",
+  "audit_summary": "Audited all 48 Pass-1 detections across all quadrants of the tile. Every refdes, IC part number, pin number (1-16), and voltage label is accurately transcribed with tight bounding boxes and correct categories; no missed tokens, misreads, or false positives were found.",
+  "pass1_count": 48,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 48,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "C1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        139,
+        21,
+        33,
+        26
+      ],
+      "bbox_xyxy": [
+        139,
+        21,
+        172,
+        47
+      ],
+      "raw_norm_box": [
+        28,
+        100,
+        58,
+        122
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_000.png",
+      "crop_w": 33,
+      "crop_h": 26
+    },
+    {
+      "idx": 1,
+      "text": "C5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        873,
+        21,
+        37,
+        26
+      ],
+      "bbox_xyxy": [
+        873,
+        21,
+        910,
+        47
+      ],
+      "raw_norm_box": [
+        28,
+        621,
+        58,
+        645
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_001.png",
+      "crop_w": 37,
+      "crop_h": 26
+    },
+    {
+      "idx": 2,
+      "text": "C7",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1065,
+        105,
+        37,
+        26
+      ],
+      "bbox_xyxy": [
+        1065,
+        105,
+        1102,
+        131
+      ],
+      "raw_norm_box": [
+        138,
+        757,
+        168,
+        782
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_002.png",
+      "crop_w": 37,
+      "crop_h": 26
+    },
+    {
+      "idx": 3,
+      "text": "C8",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1226,
+        105,
+        38,
+        26
+      ],
+      "bbox_xyxy": [
+        1226,
+        105,
+        1264,
+        131
+      ],
+      "raw_norm_box": [
+        138,
+        871,
+        168,
+        896
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_003.png",
+      "crop_w": 38,
+      "crop_h": 26
+    },
+    {
+      "idx": 4,
+      "text": "R1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        13,
+        121,
+        32,
+        25
+      ],
+      "bbox_xyxy": [
+        13,
+        121,
+        45,
+        146
+      ],
+      "raw_norm_box": [
+        158,
+        10,
+        188,
+        32
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_004.png",
+      "crop_w": 32,
+      "crop_h": 25
+    },
+    {
+      "idx": 5,
+      "text": "R2",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        159,
+        121,
+        36,
+        25
+      ],
+      "bbox_xyxy": [
+        159,
+        121,
+        195,
+        146
+      ],
+      "raw_norm_box": [
+        158,
+        114,
+        188,
+        138
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_005.png",
+      "crop_w": 36,
+      "crop_h": 25
+    },
+    {
+      "idx": 6,
+      "text": "R3",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        329,
+        121,
+        36,
+        25
+      ],
+      "bbox_xyxy": [
+        329,
+        121,
+        365,
+        146
+      ],
+      "raw_norm_box": [
+        158,
+        234,
+        188,
+        258
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_006.png",
+      "crop_w": 36,
+      "crop_h": 25
+    },
+    {
+      "idx": 7,
+      "text": "R4",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        795,
+        111,
+        37,
+        25
+      ],
+      "bbox_xyxy": [
+        795,
+        111,
+        832,
+        136
+      ],
+      "raw_norm_box": [
+        146,
+        565,
+        175,
+        590
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_007.png",
+      "crop_w": 37,
+      "crop_h": 25
+    },
+    {
+      "idx": 8,
+      "text": "R6",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        953,
+        121,
+        36,
+        25
+      ],
+      "bbox_xyxy": [
+        953,
+        121,
+        989,
+        146
+      ],
+      "raw_norm_box": [
+        158,
+        677,
+        188,
+        702
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_008.png",
+      "crop_w": 36,
+      "crop_h": 25
+    },
+    {
+      "idx": 9,
+      "text": "C1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        224,
+        132,
+        33,
+        26
+      ],
+      "bbox_xyxy": [
+        224,
+        132,
+        257,
+        158
+      ],
+      "raw_norm_box": [
+        174,
+        160,
+        203,
+        182
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_009.png",
+      "crop_w": 33,
+      "crop_h": 26
+    },
+    {
+      "idx": 10,
+      "text": "C8",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        777,
+        203,
+        37,
+        26
+      ],
+      "bbox_xyxy": [
+        777,
+        203,
+        814,
+        229
+      ],
+      "raw_norm_box": [
+        266,
+        553,
+        296,
+        577
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_010.png",
+      "crop_w": 37,
+      "crop_h": 26
+    },
+    {
+      "idx": 11,
+      "text": "R4",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        13,
+        252,
+        37,
+        25
+      ],
+      "bbox_xyxy": [
+        13,
+        252,
+        50,
+        277
+      ],
+      "raw_norm_box": [
+        329,
+        10,
+        359,
+        34
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_011.png",
+      "crop_w": 37,
+      "crop_h": 25
+    },
+    {
+      "idx": 12,
+      "text": "R5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        88,
+        252,
+        36,
+        25
+      ],
+      "bbox_xyxy": [
+        88,
+        252,
+        124,
+        277
+      ],
+      "raw_norm_box": [
+        329,
+        63,
+        359,
+        88
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_012.png",
+      "crop_w": 36,
+      "crop_h": 25
+    },
+    {
+      "idx": 13,
+      "text": "1",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        369,
+        295,
+        13,
+        29
+      ],
+      "bbox_xyxy": [
+        369,
+        295,
+        382,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        262,
+        420,
+        271
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_013.png",
+      "crop_w": 13,
+      "crop_h": 29
+    },
+    {
+      "idx": 14,
+      "text": "2",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        461,
+        295,
+        21,
+        29
+      ],
+      "bbox_xyxy": [
+        461,
+        295,
+        482,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        328,
+        420,
+        341
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_014.png",
+      "crop_w": 21,
+      "crop_h": 29
+    },
+    {
+      "idx": 15,
+      "text": "3",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        555,
+        295,
+        21,
+        29
+      ],
+      "bbox_xyxy": [
+        555,
+        295,
+        576,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        395,
+        420,
+        408
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_015.png",
+      "crop_w": 21,
+      "crop_h": 29
+    },
+    {
+      "idx": 16,
+      "text": "4",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        648,
+        295,
+        21,
+        29
+      ],
+      "bbox_xyxy": [
+        648,
+        295,
+        669,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        461,
+        420,
+        475
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_016.png",
+      "crop_w": 21,
+      "crop_h": 29
+    },
+    {
+      "idx": 17,
+      "text": "5",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        742,
+        296,
+        21,
+        28
+      ],
+      "bbox_xyxy": [
+        742,
+        296,
+        763,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        528,
+        420,
+        541
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_017.png",
+      "crop_w": 21,
+      "crop_h": 28
+    },
+    {
+      "idx": 18,
+      "text": "6",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        835,
+        295,
+        21,
+        29
+      ],
+      "bbox_xyxy": [
+        835,
+        295,
+        856,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        594,
+        420,
+        607
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_018.png",
+      "crop_w": 21,
+      "crop_h": 29
+    },
+    {
+      "idx": 19,
+      "text": "7",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        929,
+        296,
+        21,
+        28
+      ],
+      "bbox_xyxy": [
+        929,
+        296,
+        950,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        661,
+        420,
+        674
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_019.png",
+      "crop_w": 21,
+      "crop_h": 28
+    },
+    {
+      "idx": 20,
+      "text": "8",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        1024,
+        295,
+        20,
+        29
+      ],
+      "bbox_xyxy": [
+        1024,
+        295,
+        1044,
+        324
+      ],
+      "raw_norm_box": [
+        387,
+        728,
+        420,
+        741
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_020.png",
+      "crop_w": 20,
+      "crop_h": 29
+    },
+    {
+      "idx": 21,
+      "text": "1.9V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        349,
+        328,
+        59,
+        26
+      ],
+      "bbox_xyxy": [
+        349,
+        328,
+        408,
+        354
+      ],
+      "raw_norm_box": [
+        429,
+        248,
+        459,
+        289
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_021.png",
+      "crop_w": 59,
+      "crop_h": 26
+    },
+    {
+      "idx": 22,
+      "text": "1.9V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        443,
+        328,
+        59,
+        26
+      ],
+      "bbox_xyxy": [
+        443,
+        328,
+        502,
+        354
+      ],
+      "raw_norm_box": [
+        429,
+        315,
+        459,
+        356
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_022.png",
+      "crop_w": 59,
+      "crop_h": 26
+    },
+    {
+      "idx": 23,
+      "text": "5.6V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        537,
+        328,
+        61,
+        26
+      ],
+      "bbox_xyxy": [
+        537,
+        328,
+        598,
+        354
+      ],
+      "raw_norm_box": [
+        429,
+        381,
+        459,
+        423
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_023.png",
+      "crop_w": 61,
+      "crop_h": 26
+    },
+    {
+      "idx": 24,
+      "text": "12.4V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        898,
+        328,
+        76,
+        26
+      ],
+      "bbox_xyxy": [
+        898,
+        328,
+        974,
+        354
+      ],
+      "raw_norm_box": [
+        429,
+        639,
+        459,
+        691
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_024.png",
+      "crop_w": 76,
+      "crop_h": 26
+    },
+    {
+      "idx": 25,
+      "text": "12.4V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        992,
+        328,
+        76,
+        26
+      ],
+      "bbox_xyxy": [
+        992,
+        328,
+        1068,
+        354
+      ],
+      "raw_norm_box": [
+        429,
+        705,
+        459,
+        757
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_025.png",
+      "crop_w": 76,
+      "crop_h": 26
+    },
+    {
+      "idx": 26,
+      "text": "IC1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        676,
+        356,
+        50,
+        32
+      ],
+      "bbox_xyxy": [
+        676,
+        356,
+        726,
+        388
+      ],
+      "raw_norm_box": [
+        465,
+        480,
+        504,
+        516
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_026.png",
+      "crop_w": 50,
+      "crop_h": 32
+    },
+    {
+      "idx": 27,
+      "text": "LA1235",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        639,
+        394,
+        130,
+        32
+      ],
+      "bbox_xyxy": [
+        639,
+        394,
+        769,
+        426
+      ],
+      "raw_norm_box": [
+        514,
+        454,
+        553,
+        546
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_027.png",
+      "crop_w": 130,
+      "crop_h": 32
+    },
+    {
+      "idx": 28,
+      "text": "C1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1,
+        406,
+        33,
+        26
+      ],
+      "bbox_xyxy": [
+        1,
+        406,
+        34,
+        432
+      ],
+      "raw_norm_box": [
+        530,
+        1,
+        560,
+        24
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_028.png",
+      "crop_w": 33,
+      "crop_h": 26
+    },
+    {
+      "idx": 29,
+      "text": "12.4V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        898,
+        426,
+        76,
+        25
+      ],
+      "bbox_xyxy": [
+        898,
+        426,
+        974,
+        451
+      ],
+      "raw_norm_box": [
+        556,
+        639,
+        586,
+        691
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_029.png",
+      "crop_w": 76,
+      "crop_h": 25
+    },
+    {
+      "idx": 30,
+      "text": "12.4V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        992,
+        426,
+        76,
+        25
+      ],
+      "bbox_xyxy": [
+        992,
+        426,
+        1068,
+        451
+      ],
+      "raw_norm_box": [
+        556,
+        705,
+        586,
+        757
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_030.png",
+      "crop_w": 76,
+      "crop_h": 25
+    },
+    {
+      "idx": 31,
+      "text": "16",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        360,
+        457,
+        37,
+        28
+      ],
+      "bbox_xyxy": [
+        360,
+        457,
+        397,
+        485
+      ],
+      "raw_norm_box": [
+        596,
+        256,
+        630,
+        281
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_031.png",
+      "crop_w": 37,
+      "crop_h": 28
+    },
+    {
+      "idx": 32,
+      "text": "15",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        453,
+        457,
+        38,
+        29
+      ],
+      "bbox_xyxy": [
+        453,
+        457,
+        491,
+        486
+      ],
+      "raw_norm_box": [
+        596,
+        322,
+        630,
+        347
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_032.png",
+      "crop_w": 38,
+      "crop_h": 29
+    },
+    {
+      "idx": 33,
+      "text": "14",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        547,
+        457,
+        38,
+        28
+      ],
+      "bbox_xyxy": [
+        547,
+        457,
+        585,
+        485
+      ],
+      "raw_norm_box": [
+        596,
+        389,
+        630,
+        414
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_033.png",
+      "crop_w": 38,
+      "crop_h": 28
+    },
+    {
+      "idx": 34,
+      "text": "13",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        640,
+        457,
+        38,
+        29
+      ],
+      "bbox_xyxy": [
+        640,
+        457,
+        678,
+        486
+      ],
+      "raw_norm_box": [
+        596,
+        455,
+        630,
+        480
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_034.png",
+      "crop_w": 38,
+      "crop_h": 29
+    },
+    {
+      "idx": 35,
+      "text": "12",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        733,
+        457,
+        37,
+        28
+      ],
+      "bbox_xyxy": [
+        733,
+        457,
+        770,
+        485
+      ],
+      "raw_norm_box": [
+        596,
+        521,
+        630,
+        546
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_035.png",
+      "crop_w": 37,
+      "crop_h": 28
+    },
+    {
+      "idx": 36,
+      "text": "11",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        826,
+        457,
+        32,
+        28
+      ],
+      "bbox_xyxy": [
+        826,
+        457,
+        858,
+        485
+      ],
+      "raw_norm_box": [
+        596,
+        588,
+        630,
+        610
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_036.png",
+      "crop_w": 32,
+      "crop_h": 28
+    },
+    {
+      "idx": 37,
+      "text": "10",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        920,
+        457,
+        37,
+        29
+      ],
+      "bbox_xyxy": [
+        920,
+        457,
+        957,
+        486
+      ],
+      "raw_norm_box": [
+        596,
+        654,
+        630,
+        679
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_037.png",
+      "crop_w": 37,
+      "crop_h": 29
+    },
+    {
+      "idx": 38,
+      "text": "9",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        1024,
+        457,
+        20,
+        29
+      ],
+      "bbox_xyxy": [
+        1024,
+        457,
+        1044,
+        486
+      ],
+      "raw_norm_box": [
+        596,
+        728,
+        630,
+        741
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_038.png",
+      "crop_w": 20,
+      "crop_h": 29
+    },
+    {
+      "idx": 39,
+      "text": "R6",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1085,
+        576,
+        36,
+        26
+      ],
+      "bbox_xyxy": [
+        1085,
+        576,
+        1121,
+        602
+      ],
+      "raw_norm_box": [
+        752,
+        771,
+        782,
+        796
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_039.png",
+      "crop_w": 36,
+      "crop_h": 26
+    },
+    {
+      "idx": 40,
+      "text": "C1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        151,
+        611,
+        32,
+        26
+      ],
+      "bbox_xyxy": [
+        151,
+        611,
+        183,
+        637
+      ],
+      "raw_norm_box": [
+        798,
+        108,
+        828,
+        130
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_040.png",
+      "crop_w": 32,
+      "crop_h": 26
+    },
+    {
+      "idx": 41,
+      "text": "R3",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        395,
+        607,
+        36,
+        26
+      ],
+      "bbox_xyxy": [
+        395,
+        607,
+        431,
+        633
+      ],
+      "raw_norm_box": [
+        792,
+        281,
+        822,
+        305
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_041.png",
+      "crop_w": 36,
+      "crop_h": 26
+    },
+    {
+      "idx": 42,
+      "text": "R3",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        304,
+        616,
+        36,
+        25
+      ],
+      "bbox_xyxy": [
+        304,
+        616,
+        340,
+        641
+      ],
+      "raw_norm_box": [
+        803,
+        216,
+        833,
+        241
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_042.png",
+      "crop_w": 36,
+      "crop_h": 25
+    },
+    {
+      "idx": 43,
+      "text": "C8",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1196,
+        617,
+        38,
+        26
+      ],
+      "bbox_xyxy": [
+        1196,
+        617,
+        1234,
+        643
+      ],
+      "raw_norm_box": [
+        804,
+        850,
+        835,
+        875
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_043.png",
+      "crop_w": 38,
+      "crop_h": 26
+    },
+    {
+      "idx": 44,
+      "text": "1.4V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        386,
+        643,
+        59,
+        25
+      ],
+      "bbox_xyxy": [
+        386,
+        643,
+        445,
+        668
+      ],
+      "raw_norm_box": [
+        837,
+        275,
+        868,
+        316
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_044.png",
+      "crop_w": 59,
+      "crop_h": 25
+    },
+    {
+      "idx": 45,
+      "text": "C6",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        767,
+        633,
+        38,
+        27
+      ],
+      "bbox_xyxy": [
+        767,
+        633,
+        805,
+        660
+      ],
+      "raw_norm_box": [
+        826,
+        546,
+        857,
+        571
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_045.png",
+      "crop_w": 38,
+      "crop_h": 27
+    },
+    {
+      "idx": 46,
+      "text": "C5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        860,
+        633,
+        38,
+        27
+      ],
+      "bbox_xyxy": [
+        860,
+        633,
+        898,
+        660
+      ],
+      "raw_norm_box": [
+        826,
+        612,
+        857,
+        637
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_046.png",
+      "crop_w": 38,
+      "crop_h": 27
+    },
+    {
+      "idx": 47,
+      "text": "C8",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1047,
+        636,
+        36,
+        26
+      ],
+      "bbox_xyxy": [
+        1047,
+        636,
+        1083,
+        662
+      ],
+      "raw_norm_box": [
+        829,
+        745,
+        860,
+        768
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/gem_ic_01_dip16_fm_if_047.png",
+      "crop_w": 36,
+      "crop_h": 26
+    }
+  ]
+}

@@ -19,7 +19,7 @@ from backend import main as main_mod
 from backend.fullres_previews import VALID_LAYERS, FullResAssetCache
 from backend.storage_payments import SchematicStore
 
-_FULL_SX550 = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
+_FULL_SX550 = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 
 
 @pytest.fixture()

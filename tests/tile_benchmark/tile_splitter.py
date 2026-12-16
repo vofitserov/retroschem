@@ -26,7 +26,7 @@ class TileSpec:
 
 
 # 12 overlapping subcircuit tiles covering ~10-15 complete analog elements each on the
-# 9527x6806 Pioneer SX-550 HG schematic (tests/real_circuits/360edf-tuner.png).
+# 9527x6806 Pioneer SX-550 HG schematic (schematics/pioneer_sx550.png).
 PIONEER_SX550_TILES: List[TileSpec] = [
     TileSpec("tile_01_mic_preamp", "Mic Preamp (2SC1312)", 0.118, 0.545, 0.075, 0.095),
     TileSpec("tile_02_rf_jfet", "RF Input & JFET Amp (2SK55 / T1)", 0.105, 0.220, 0.090, 0.085),
@@ -155,7 +155,7 @@ if __name__ == "__main__":
     src = Path(
         sys.argv[1]
         if len(sys.argv) > 1
-        else repo_root / "tests" / "real_circuits" / "360edf-tuner.png"
+        else repo_root / "schematics" / "pioneer_sx550.png"
     )
     out = Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).resolve().parent / "tiles_sx550_hires")
     items = split_schematic_into_tiles(src, out)

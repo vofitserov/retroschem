@@ -1,0 +1,101 @@
+{
+  "summary": "AC power supply section showing the multi-winding power transformer connected to the AWR-011 Power Supply Unit, fuses, dial lamps, AC outlet, line bypass capacitor C3, bleeder resistor R12, and chassis grounds.",
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 152,
+      "xmin": 495,
+      "ymax": 788,
+      "xmax": 586,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 311,
+      "xmin": 425,
+      "ymax": 342,
+      "xmax": 464,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 587,
+      "xmin": 684,
+      "ymax": 618,
+      "xmax": 717,
+      "refdes": "C3",
+      "value": "0.01",
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 672,
+      "xmin": 425,
+      "ymax": 703,
+      "xmax": 463,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "res",
+      "ymin": 813,
+      "xmin": 725,
+      "ymax": 879,
+      "xmax": 754,
+      "refdes": "R12",
+      "value": "2.2M",
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 839,
+      "xmin": 0,
+      "ymax": 869,
+      "xmax": 22,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 899,
+      "xmin": 0,
+      "ymax": 931,
+      "xmax": 30,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 915,
+      "xmin": 720,
+      "ymax": 947,
+      "xmax": 760,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    }
+  ]
+}

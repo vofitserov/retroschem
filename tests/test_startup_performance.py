@@ -13,7 +13,7 @@ Verifies:
 3. Initial page & metadata endpoints (`GET /`, `GET /workbench.html`, `GET /api/health`,
    `GET /api/library`, `GET /api/samples`, `GET /api/store/stats`, `GET /api/demo-tiles`,
    `GET /api/jobs`, `GET /api/training/archive`) do NOT load/decode large schematic
-   scans (`360edf-tuner.png`, `yamaha_schematic_2a6e70.jpg`, or stored full-res layers).
+   scans (`pioneer_sx550.png`, `yamaha_cr620.jpg`, or stored full-res layers).
 4. `GET /api/jobs/{job_id}` omits multi-MB inline base64 previews by default (serving
    full-native layers strictly on explicit `GET /api/jobs/{job_id}/image/{layer}`).
 5. `POST /api/samples/{id}/load?mode=reference` skips ONNX/RapidOCR/cv_pipeline.
@@ -91,14 +91,15 @@ def _run_python_snippet(code: str) -> dict:
 def test_cold_import_backend_main_is_lazy_and_fast():
     """Cold import of backend.main must skip all heavy CV/ML/OCR/HTTP imports and touch no large scans."""
     snippet = f"""
-import builtins, json, sys, time
+import builtins, json, os, sys, time
 from pathlib import Path
 
 opened_large_paths = []
 _orig_open = builtins.open
+_SCHEM_SEG = os.sep + "schematics" + os.sep
 def _tracking_open(file, *args, **kwargs):
     s = str(file)
-    if "real_circuits" in s or "training_store" in s or "tiles_sx550_hires" in s:
+    if _SCHEM_SEG in s or "training_store" in s or "tiles_sx550_hires" in s:
         opened_large_paths.append(s)
     return _orig_open(file, *args, **kwargs)
 builtins.open = _tracking_open
@@ -163,14 +164,15 @@ def test_initial_http_routes_do_not_load_heavy_ml_or_large_images(tmp_path: Path
     """All initial storefront & workbench HTTP routes must load zero heavy ML/CV modules and zero large images."""
     data_dir = tmp_path / "data"
     snippet = f"""
-import builtins, json, sqlite3, sys
+import builtins, json, os, sqlite3, sys
 from pathlib import Path
 
 opened_images = []
 _orig_open = builtins.open
+_SCHEM_SEG = os.sep + "schematics" + os.sep
 def _tracking_open(file, *args, **kwargs):
     s = str(file)
-    if any(tok in s for tok in ("360edf-tuner.png", "yamaha_schematic_2a6e70.jpg", "real_circuits", "tiles_sx550_hires", "training_store")):
+    if any(tok in s for tok in ("pioneer_sx550.png", "yamaha_cr620.jpg", "toshiba_sa725.jpg", _SCHEM_SEG, "tiles_sx550_hires", "training_store")):
         opened_images.append(s)
     return _orig_open(file, *args, **kwargs)
 
@@ -194,7 +196,7 @@ with sqlite3.connect(str(test_store.db_path)) as conn:
             crossings_count, erc_valid, vision_model_active, vision_model_name,
             price_cents, paid
         ) VALUES (
-            'deadbeef12345678', '2026-12-12T00:00:00Z', '360edf-tuner.png',
+            'deadbeef12345678', '2026-12-12T00:00:00Z', 'pioneer_sx550.png',
             'Full Pioneer SX-550', 'abc123def456', 6632581,
             9527, 6806, 0, 1, ?, 240, 210, 85, 60, 14, 1, 1, 'yolov11n_pose_circuit.onnx', 100, 0
         )\"\"\",
@@ -379,8 +381,9 @@ def test_frontend_initial_load_never_fetches_large_images_or_runs_cv():
     sf_init_body = sf_init_match.group(1)
     assert "runDemoTile(" not in sf_init_body
     assert "full_sx550_hires" not in sf_init_body
-    assert "360edf-tuner" not in sf_init_body
-    assert "yamaha_schematic" not in sf_init_body
+    assert "pioneer_sx550" not in sf_init_body
+    assert "yamaha_cr620" not in sf_init_body
+    assert "toshiba_sa725" not in sf_init_body
     assert 'params.get("job_id")' in sf_init_body
     assert "readAsDataURL" not in storefront_js, "storefront.js should use URL.createObjectURL instead of base64 FileReader"
 

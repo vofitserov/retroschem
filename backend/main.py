@@ -22,6 +22,14 @@ from .models import CVOptions, SchematicModel, SimulationRequest
 from .netlist import extract_topology, generate_spice_netlist
 from .sample_circuits import SAMPLE_CIRCUITS, render_vintage_schematic_gif
 from .storage_payments import SchematicStore
+from .training_browser import (
+    InvalidItemIdError,
+    InvalidLayerError,
+    InvalidVariantError,
+    OverlayNotFoundError,
+    TrainingDataCatalog,
+    TrainingItemNotFoundError,
+)
 from .vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS
 
 
@@ -62,6 +70,7 @@ app = FastAPI(
 
 schematic_store = SchematicStore()
 asset_cache = FullResAssetCache()
+training_catalog = TrainingDataCatalog()
 
 app.add_middleware(
     CORSMiddleware,
@@ -92,7 +101,7 @@ class CheckoutConfirmRequest(BaseModel):
 
 
 _DEMO_TILES_DIR = Path(__file__).resolve().parent.parent / "tests" / "tile_benchmark" / "tiles_sx550_hires"
-_REAL_CIRCUITS_DIR = Path(__file__).resolve().parent.parent / "tests" / "real_circuits"
+_SCHEMATICS_DIR = Path(__file__).resolve().parent.parent / "schematics"
 _MAX_UPLOAD_BYTES = 35 * 1024 * 1024  # 35 MB limit for huge high-DPI full-sheet scans
 _DEMO_TILES: Dict[str, Dict[str, str]] = {
     "tile_01_mic_preamp": {
@@ -112,8 +121,8 @@ _DEMO_TILES: Dict[str, Dict[str, str]] = {
     },
     "full_sx550_hires": {
         "name": "Full Pioneer SX-550 Receiver (9527×6806)",
-        "file": "360edf-tuner.png",
-        "path": str(_REAL_CIRCUITS_DIR / "360edf-tuner.png"),
+        "file": "pioneer_sx550.png",
+        "path": str(_SCHEMATICS_DIR / "pioneer_sx550.png"),
         "subtitle": "Full-sheet auto-tiled conversion · 200+ elements · multi-stage net stitching",
     },
 }
@@ -719,6 +728,280 @@ def download_paid_schematic(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{dl_name}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# Real-Schematic Training Data Browser API (lazily indexed on first request)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/training-data/summary")
+def get_training_data_summary() -> Dict[str, Any]:
+    """Return aggregated counts, datasets, brands, splits, kinds, and canonical YOLO-pose classes."""
+    return training_catalog.get_summary()
+
+
+@app.get("/api/training-data/items")
+def list_training_data_items(
+    dataset: Optional[str] = Query(None),
+    brand: Optional[str] = Query(None),
+    split: Optional[str] = Query(None),
+    kind: Optional[str] = Query(None),
+    cls: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(24, ge=1, le=100),
+) -> Dict[str, Any]:
+    """Filter and paginate real-schematic training tiles across all indexed datasets."""
+    return training_catalog.list_items(
+        dataset=dataset,
+        brand=brand,
+        split=split,
+        kind=kind,
+        cls=cls,
+        q=q,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@app.get("/api/training-data/items/{item_id}/image")
+def get_training_data_item_image(
+    item_id: str,
+    variant: str = Query("raw"),
+    thumb: int = Query(0, ge=0),
+) -> Response:
+    """Serve exact original tile/overlay image (thumb=0) or cached JPEG thumbnail (thumb=64..1200)."""
+    try:
+        content, media_type, w, h = training_catalog.get_item_image(
+            item_id,
+            variant=variant,
+            thumb=thumb,
+        )
+    except (InvalidItemIdError, InvalidVariantError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (TrainingItemNotFoundError, OverlayNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "X-Image-Width": str(w),
+            "X-Image-Height": str(h),
+        },
+    )
+
+
+@app.get("/api/training-data/items/{item_id}/layers")
+def get_training_data_item_layers(
+    item_id: str,
+    refresh: bool = Query(False),
+) -> Dict[str, Any]:
+    """Lazily run (and LRU-cache) the 5-stage Conversion & Layered View pipeline for a training tile."""
+    try:
+        return training_catalog.get_item_layers(item_id, refresh=refresh)
+    except InvalidItemIdError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TrainingItemNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/training-data/items/{item_id}/layers/image/{layer_name}")
+def get_training_data_item_layer_image(
+    item_id: str,
+    layer_name: str,
+) -> Response:
+    """Serve full-native-resolution PNG bytes for one of the 9 conversion layers of a training tile."""
+    try:
+        content, media_type, w, h = training_catalog.get_item_layer_image(
+            item_id,
+            layer_name,
+        )
+    except (InvalidItemIdError, InvalidLayerError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TrainingItemNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Image-Width": str(w),
+            "X-Image-Height": str(h),
+            "X-Full-Resolution": "true",
+        },
+    )
+
+
+@app.get("/api/training-data/items/{item_id}")
+def get_training_data_item_detail(item_id: str) -> Dict[str, Any]:
+    """Return complete metadata, YOLO-pose labels, Gemini objects, external ports, and overlay URLs."""
+    try:
+        return training_catalog.get_item(item_id)
+    except InvalidItemIdError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TrainingItemNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.put("/api/training-data/items/{item_id}/labels")
+def save_training_data_item_labels(
+    item_id: str,
+    payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Validate, create a one-time .bak backup, atomically save label edits, and return updated detail."""
+    from .training_browser import InvalidLabelDataError
+
+    try:
+        return training_catalog.save_item_labels(item_id, payload)
+    except (InvalidItemIdError, InvalidLabelDataError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TrainingItemNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/training-data/items/{item_id}/revert")
+def revert_training_data_item_labels(item_id: str) -> Dict[str, Any]:
+    """Restore original pre-edit label/annotation backup(s) for a training tile."""
+    from .training_browser import BackupNotFoundError
+
+    try:
+        return training_catalog.revert_item_labels(item_id)
+    except InvalidItemIdError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (TrainingItemNotFoundError, BackupNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class SelfImproveRollbackRequest(BaseModel):
+    model_kind: str
+    target_version: Optional[str] = None
+
+
+@app.get("/api/self-improve/status")
+def get_self_improve_status() -> Dict[str, Any]:
+    """Return versioned model registry state, active versions, golden eval summary, staging counts, and recent cycle reports."""
+    import json as _json
+    from .self_improve.model_registry import get_registry_status
+
+    repo_root = Path(__file__).resolve().parent.parent
+    registry_status = get_registry_status(initialize=False)
+
+    # Lightweight read of frozen golden eval manifest summary (no images opened)
+    golden_manifest_path = repo_root / "training" / "golden_eval" / "manifest.json"
+    golden_info: Dict[str, Any] = {"present": golden_manifest_path.is_file(), "manifest_path": str(golden_manifest_path)}
+    if golden_manifest_path.is_file():
+        try:
+            gm = _json.loads(golden_manifest_path.read_text(encoding="utf-8"))
+            golden_info["version"] = gm.get("version")
+            golden_info["frozen"] = bool(gm.get("frozen", False))
+            golden_info["summary"] = gm.get("summary")
+        except Exception as exc:
+            golden_info["error"] = str(exc)
+
+    # Lightweight staging counts
+    staging_root = repo_root / "training" / "self_improve_staging"
+    candidates_dir = staging_root / "candidates"
+    staging_info: Dict[str, Any] = {
+        "staging_root": str(staging_root),
+        "mined_tiles": len(list((staging_root / "mined_tiles").glob("*.meta.json")))
+        if (staging_root / "mined_tiles").is_dir()
+        else 0,
+        "accepted_tiles": len(list((staging_root / "accepted" / "images").glob("*.png")))
+        if (staging_root / "accepted" / "images").is_dir()
+        else 0,
+        "accepted_ocr_crops": len(list((staging_root / "accepted_ocr").glob("*.png")))
+        if (staging_root / "accepted_ocr").is_dir()
+        else 0,
+        "quarantined_items": len(list((staging_root / "quarantine").glob("*.json")))
+        if (staging_root / "quarantine").is_dir()
+        else 0,
+        "staged_candidates": sorted(p.name for p in candidates_dir.glob("*.onnx"))
+        if candidates_dir.is_dir()
+        else [],
+    }
+
+    # Recent cycle reports from data/self_improve_runs/
+    runs_dir = repo_root / "data" / "self_improve_runs"
+    recent_cycles: List[Dict[str, Any]] = []
+    if runs_dir.is_dir():
+        for rp in sorted(runs_dir.glob("cycle_*.json"), reverse=True)[:20]:
+            try:
+                cdata = _json.loads(rp.read_text(encoding="utf-8"))
+                recent_cycles.append(
+                    {
+                        "cycle_id": cdata.get("cycle_id", rp.stem),
+                        "status": cdata.get("status"),
+                        "started_at": cdata.get("started_at"),
+                        "completed_at": cdata.get("completed_at"),
+                        "elapsed_s": cdata.get("elapsed_s"),
+                        "options": cdata.get("options"),
+                        "baseline_eval": cdata.get("baseline_eval"),
+                        "promotions": cdata.get("promotions", []),
+                        "rejections": cdata.get("rejections", []),
+                        "report_file": rp.name,
+                    }
+                )
+            except Exception:
+                continue
+
+    return {
+        "registry": registry_status,
+        "active_models": registry_status.get("active_models", {}),
+        "golden_eval": golden_info,
+        "staging": staging_info,
+        "recent_cycles": recent_cycles,
+    }
+
+
+@app.post("/api/self-improve/mine")
+def trigger_self_improve_mining(
+    max_jobs: int = Query(default=5, ge=1, le=20),
+    max_tiles_per_job: int = Query(default=6, ge=1, le=24),
+    harvest_ocr_crops: bool = Query(default=True),
+) -> Dict[str, Any]:
+    """Run bounded zero-HITL anomaly mining on archived uploads respecting frozen golden exclusions."""
+    from .self_improve.upload_harvester import (
+        harvest_archive_uploads,
+        harvest_self_labeled_ocr_crops,
+    )
+
+    try:
+        mine_result = harvest_archive_uploads(
+            max_jobs=max_jobs,
+            max_tiles_per_job=max_tiles_per_job,
+        )
+        ocr_result = harvest_self_labeled_ocr_crops() if harvest_ocr_crops else None
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Self-improvement mining failed: {exc}") from exc
+
+    return {
+        "status": "ok",
+        "max_jobs": max_jobs,
+        "mining": mine_result,
+        "self_labeled_ocr_crops": ocr_result,
+    }
+
+
+@app.post("/api/self-improve/rollback")
+def trigger_self_improve_rollback(req: SelfImproveRollbackRequest) -> Dict[str, Any]:
+    """Atomically roll back `yolo_pose` or `electronics_ocr` to a specified or previous version."""
+    from .self_improve.model_registry import rollback_model
+
+    try:
+        return rollback_model(req.model_kind, target_version=req.target_version)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 # Serve static frontend SPA

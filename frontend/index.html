@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetroSchem — Upload Schematic Image, Render &amp; Download ($1)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/layered_viewer.css" />
   <link rel="stylesheet" href="/storefront.css" />
 </head>
 <body>
@@ -30,6 +32,7 @@
         </span>
         <span id="paymentModePill" class="pill-mode">Loading…</span>
         <a class="btn btn-ghost btn-sm" href="#archiveSection">Training Archive</a>
+        <a class="btn btn-ghost btn-sm" href="/training.html">Training Data</a>
         <a class="btn btn-secondary btn-sm" href="/workbench.html">Open Simulator Workbench</a>
       </nav>
     </div>
@@ -151,55 +154,73 @@
 
       <div class="result-grid">
         <!-- LEFT: Interactive Rendered Schematic & Vision Inspection Viewer -->
-        <div class="viewer-panel card">
-          <div class="viewer-toolbar">
-            <div class="seg-tabs" id="viewModeTabs" role="tablist" aria-label="Schematic representation view">
+        <div id="storefrontViewerPanel" class="viewer-panel card lv-root" data-lv="root">
+          <div class="viewer-toolbar" data-lv="toolbar">
+            <div class="seg-tabs viewer-layer-tabs" id="viewModeTabs" data-lv="viewModeTabs" role="tablist" aria-label="Schematic representation and detection layers">
               <button type="button" class="seg-tab active" data-view="schematic" role="tab" aria-selected="true">Rendered Schematic</button>
-              <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false">AI Detections &amp; Pins</button>
-              <button type="button" class="seg-tab" data-view="wires" role="tab" aria-selected="false">Wire Graph</button>
-              <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false">Original Scan</button>
+              <button type="button" class="seg-tab seg-tab-layers" data-view="all_layers" role="tab" aria-selected="false">All Layers</button>
+              <button type="button" class="seg-tab" data-view="layer_background" role="tab" aria-selected="false" title="Background &amp; Dotted Outlines">Background</button>
+              <button type="button" class="seg-tab" data-view="layer_text" role="tab" aria-selected="false" title="Text &amp; OCR Labels">Text</button>
+              <button type="button" class="seg-tab" data-view="layer_text_removed" role="tab" aria-selected="false" title="Text Removed — Clean schematic image fed into component recognition">Text Removed</button>
+              <button type="button" class="seg-tab" data-view="layer_components" role="tab" aria-selected="false" title="Components, Polarity &amp; Topology">Components</button>
+              <button type="button" class="seg-tab" data-view="layer_lines" role="tab" aria-selected="false" title="Connected Wire Lines &amp; Nets">Lines</button>
+              <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false" title="Final Annotated Symbols &amp; Pins">Symbols</button>
+              <button type="button" class="seg-tab" data-view="wires" role="tab" aria-selected="false" title="Traced Wire Graph">Wire Graph</button>
+              <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false" title="Original Uploaded Scan">Original Scan</button>
             </div>
 
             <div class="viewer-toolbar-right">
-              <div id="canvasControls" class="canvas-controls">
+              <div id="canvasControls" data-lv="canvasControls" class="canvas-controls">
                 <label class="slider-mini" title="Blend original scan behind the rendered schematic">
                   <span>Ghost</span>
-                  <input id="ghostSlider" type="range" min="0" max="80" value="18" />
+                  <input id="ghostSlider" data-lv="ghostSlider" type="range" min="0" max="80" value="18" />
                 </label>
                 <label class="check-mini">
-                  <input id="chkPaperTheme" type="checkbox" />
+                  <input id="chkPaperTheme" data-lv="chkPaperTheme" type="checkbox" />
                   <span>Paper</span>
                 </label>
               </div>
 
-              <div id="viewerZoomToolbar" class="zoom-group" role="group" aria-label="Schematic zoom controls">
-                <button id="btnViewerZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
-                <button id="btnViewerZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
-                <button id="btnViewerZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
-                <button id="btnFitCanvas" type="button" class="zoom-btn zoom-fit" title="Fit to View" aria-label="Fit view">Fit</button>
+              <div id="viewerZoomToolbar" data-lv="zoomToolbar" class="zoom-group" role="group" aria-label="Schematic zoom controls">
+                <button id="btnViewerZoomOut" data-lv="btnZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
+                <button id="btnViewerZoomReset" data-lv="btnZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
+                <button id="btnViewerZoomIn" data-lv="btnZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
+                <button id="btnFitCanvas" data-lv="btnZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to View" aria-label="Fit view">Fit</button>
               </div>
             </div>
           </div>
 
-          <div class="viewer-stage">
+          <div id="viewerStage" data-lv="viewerStage" class="viewer-stage">
             <!-- Interactive LTspice-grid Schematic Canvas -->
-            <div id="schematicCanvasWrap" class="canvas-wrap">
-              <canvas id="renderCanvas"></canvas>
+            <div id="schematicCanvasWrap" data-lv="schematicCanvasWrap" class="canvas-wrap">
+              <canvas id="renderCanvas" data-lv="renderCanvas"></canvas>
               <div class="viewer-hud">
-                <span id="hudHoverInfo">Scroll to zoom &middot; Drag canvas to pan &middot; Click any component to inspect</span>
+                <span id="hudHoverInfo" data-lv="hudHoverInfo">Scroll to zoom &middot; Drag canvas to pan &middot; Click any component to inspect</span>
                 <span class="viewer-hud-right">
-                  <span id="hudGhostRes" class="hud-res-pill mono" hidden></span>
-                  <span id="hudGridCoords" class="mono"></span>
+                  <span id="hudGhostRes" data-lv="hudGhostRes" class="hud-res-pill mono" hidden></span>
+                  <span id="hudGridCoords" data-lv="hudGridCoords" class="mono"></span>
                 </span>
               </div>
             </div>
 
+            <!-- All 5 Detection Layers Multi-Card Overview Grid -->
+            <div id="allLayersWrap" data-lv="allLayersWrap" class="all-layers-wrap" hidden>
+              <div class="all-layers-head">
+                <div>
+                  <strong>All 5 Detection Layers</strong>
+                  <span class="muted">Click any layer card to zoom at native resolution and inspect every detected item.</span>
+                </div>
+                <span id="allLayersSummaryBadge" data-lv="allLayersSummaryBadge" class="status-badge badge-teal">5 Layers</span>
+              </div>
+              <div id="allLayersGrid" data-lv="allLayersGrid" class="all-layers-grid"></div>
+            </div>
+
             <!-- Raster CV/Vision Overlay Image View -->
-            <div id="imageLayerWrap" class="image-layer-wrap" hidden>
-              <img id="layerPreviewImg" alt="Vision layer preview" loading="lazy" decoding="async" />
+            <div id="imageLayerWrap" data-lv="imageLayerWrap" class="image-layer-wrap" hidden>
+              <img id="layerPreviewImg" data-lv="layerPreviewImg" alt="Vision layer preview" loading="lazy" decoding="async" />
               <div class="layer-zoom-hint">Scroll / pinch to zoom &middot; Drag to pan &middot; Double-click 2.5&times; / Fit</div>
-              <div id="layerResolutionBadge" class="layer-res-badge mono" hidden></div>
-              <div id="layerLegend" class="layer-legend">
+              <div id="layerResolutionBadge" data-lv="layerResolutionBadge" class="layer-res-badge mono" hidden></div>
+              <div id="layerLegend" data-lv="layerLegend" class="layer-legend">
                 <span class="leg-item"><i class="sw sw-blue"></i>Component</span>
                 <span class="leg-item"><i class="sw sw-yellow"></i>Pin Keypoint</span>
                 <span class="leg-item"><i class="sw sw-green"></i>Junction</span>
@@ -208,21 +229,52 @@
             </div>
           </div>
 
+          <!-- Detection Layer Contents Explorer -->
+          <section id="layerContentsPanel" data-lv="layerContentsPanel" class="layer-contents-panel" aria-labelledby="layerContentsTitle">
+            <div class="layer-contents-head">
+              <div class="layer-contents-title-row">
+                <span id="layerContentsStagePill" data-lv="layerContentsStagePill" class="stage-pill">ALL 5</span>
+                <div>
+                  <h3 id="layerContentsTitle" data-lv="layerContentsTitle">Detection Layers &amp; Contents</h3>
+                  <p id="layerContentsSubtitle" data-lv="layerContentsSubtitle" class="muted">Inspect what each of the 5 vision &amp; topology stages detected.</p>
+                </div>
+              </div>
+              <div class="layer-contents-controls">
+                <div id="layerQuickJump" data-lv="layerQuickJump" class="layer-quick-jump" role="group" aria-label="Jump to detection layer">
+                  <button type="button" class="lq-btn active" data-jump="all_layers">All</button>
+                  <button type="button" class="lq-btn" data-jump="layer_background">Background</button>
+                  <button type="button" class="lq-btn" data-jump="layer_text">Text</button>
+                  <button type="button" class="lq-btn" data-jump="layer_components">Components</button>
+                  <button type="button" class="lq-btn" data-jump="layer_lines">Lines</button>
+                  <button type="button" class="lq-btn" data-jump="detections">Final</button>
+                </div>
+                <search class="layer-search-wrap">
+                  <label for="layerSearchInput" class="sr-only">Filter detected items</label>
+                  <input id="layerSearchInput" data-lv="layerSearchInput" type="search" class="layer-search-input" placeholder="Search RefDes, OCR text, type, net…" autocomplete="off" />
+                </search>
+              </div>
+            </div>
+
+            <div id="layerMetricsStrip" data-lv="layerMetricsStrip" class="layer-metrics-strip"></div>
+            <div id="layerSubFilters" data-lv="layerSubFilters" class="layer-subfilters" hidden></div>
+            <div id="layerContentsBody" data-lv="layerContentsBody" class="layer-contents-body"></div>
+          </section>
+
           <!-- Extracted Components Inventory Table -->
-          <details class="parts-drawer" open>
-            <summary>Recognized Analog Components (<span id="partsCountSpan">0</span>)</summary>
+          <details class="parts-drawer" data-lv="partsDrawer">
+            <summary>Recognized Analog Components (<span id="partsCountSpan" data-lv="partsCountSpan">0</span>)</summary>
             <div class="table-wrap">
               <table class="parts-table">
                 <thead>
                   <tr>
-                    <th>RefDes</th>
+                    <th>Diagram RefDes</th>
                     <th>Type</th>
-                    <th>Value / Part #</th>
+                    <th>Value / Part # / Polarity</th>
                     <th>Rotation</th>
                     <th>Confidence</th>
                   </tr>
                 </thead>
-                <tbody id="partsTableBody"></tbody>
+                <tbody id="partsTableBody" data-lv="partsTableBody"></tbody>
               </table>
             </div>
           </details>
@@ -311,6 +363,9 @@
         <div>
           <h2 id="archiveHeading">Stored Schematics &amp; Training Archive</h2>
           <p class="muted">Every uploaded schematic image and its converted representation is persisted locally in SQLite + filesystem storage for future YOLOv11n-pose training.</p>
+          <div style="margin-top: 10px;">
+            <a class="btn btn-secondary btn-sm" href="/training.html">Browse Labeled Real-Schematic Training Data &rarr;</a>
+          </div>
         </div>
         <div class="archive-totals">
           <div><strong id="totUploads">0</strong><span>Uploads</span></div>

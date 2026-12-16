@@ -1,0 +1,497 @@
+{
+  "tile_id": "yamaha_tr_06_disc_tr201_mpx_in",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "discriminator",
+  "is_non_circuit": false,
+  "notes": "Discriminator output & TR201 buffer, R201..R206, C201/C202, gnds",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_06_disc_tr201_mpx_in.png",
+  "img_w": 950,
+  "img_h": 1060,
+  "model": "gemini-4-neon",
+  "tile_summary": "Low-density schematic tile showing the FM signal path through R205 and the TR201 buffer transistor stage with surrounding resistors, capacitors, and red voltage callouts.",
+  "audit_summary": "All 17 Pass-1 detections verified across all quadrants; transcriptions, tight bounding boxes, orientations, and categories are accurate with no missed tokens or false positives.",
+  "pass1_count": 17,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 17,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "FM",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        686,
+        181,
+        81,
+        39
+      ],
+      "bbox_xyxy": [
+        686,
+        181,
+        767,
+        220
+      ],
+      "raw_norm_box": [
+        170,
+        722,
+        207,
+        807
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_000.png",
+      "crop_w": 81,
+      "crop_h": 39
+    },
+    {
+      "idx": 1,
+      "text": "R205",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        452,
+        206,
+        63,
+        23
+      ],
+      "bbox_xyxy": [
+        452,
+        206,
+        515,
+        229
+      ],
+      "raw_norm_box": [
+        194,
+        475,
+        214,
+        541
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_001.png",
+      "crop_w": 63,
+      "crop_h": 23
+    },
+    {
+      "idx": 2,
+      "text": "22K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        454,
+        258,
+        50,
+        24
+      ],
+      "bbox_xyxy": [
+        454,
+        258,
+        504,
+        282
+      ],
+      "raw_norm_box": [
+        244,
+        478,
+        264,
+        530
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_002.png",
+      "crop_w": 50,
+      "crop_h": 24
+    },
+    {
+      "idx": 3,
+      "text": "12.2",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        47,
+        646,
+        64,
+        25
+      ],
+      "bbox_xyxy": [
+        47,
+        646,
+        111,
+        671
+      ],
+      "raw_norm_box": [
+        609,
+        48,
+        633,
+        117
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_003.png",
+      "crop_w": 64,
+      "crop_h": 25
+    },
+    {
+      "idx": 4,
+      "text": "01",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        694,
+        25,
+        31
+      ],
+      "bbox_xyxy": [
+        0,
+        694,
+        25,
+        725
+      ],
+      "raw_norm_box": [
+        654,
+        0,
+        682,
+        20
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_004.png",
+      "crop_w": 25,
+      "crop_h": 31
+    },
+    {
+      "idx": 5,
+      "text": "2SC1815",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        44,
+        684,
+        118,
+        41
+      ],
+      "bbox_xyxy": [
+        44,
+        684,
+        162,
+        725
+      ],
+      "raw_norm_box": [
+        651,
+        53,
+        681,
+        170
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_005.png",
+      "crop_w": 118,
+      "crop_h": 41
+    },
+    {
+      "idx": 6,
+      "text": "(Y,GR)",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        172,
+        691,
+        98,
+        38
+      ],
+      "bbox_xyxy": [
+        172,
+        691,
+        270,
+        729
+      ],
+      "raw_norm_box": [
+        651,
+        183,
+        685,
+        283
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_006.png",
+      "crop_w": 98,
+      "crop_h": 38
+    },
+    {
+      "idx": 7,
+      "text": "2SC2320",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        49,
+        727,
+        114,
+        34
+      ],
+      "bbox_xyxy": [
+        49,
+        727,
+        163,
+        761
+      ],
+      "raw_norm_box": [
+        687,
+        52,
+        717,
+        172
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_007.png",
+      "crop_w": 114,
+      "crop_h": 34
+    },
+    {
+      "idx": 8,
+      "text": "(E,F)",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        175,
+        723,
+        78,
+        41
+      ],
+      "bbox_xyxy": [
+        175,
+        723,
+        253,
+        764
+      ],
+      "raw_norm_box": [
+        684,
+        185,
+        718,
+        266
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_008.png",
+      "crop_w": 78,
+      "crop_h": 41
+    },
+    {
+      "idx": 9,
+      "text": "3.6",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        62,
+        799,
+        49,
+        26
+      ],
+      "bbox_xyxy": [
+        62,
+        799,
+        111,
+        825
+      ],
+      "raw_norm_box": [
+        754,
+        64,
+        777,
+        117
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_009.png",
+      "crop_w": 49,
+      "crop_h": 26
+    },
+    {
+      "idx": 10,
+      "text": "R202",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        112,
+        825,
+        22,
+        64
+      ],
+      "bbox_xyxy": [
+        112,
+        825,
+        134,
+        889
+      ],
+      "raw_norm_box": [
+        779,
+        120,
+        838,
+        141
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_010.png",
+      "crop_w": 64,
+      "crop_h": 22
+    },
+    {
+      "idx": 11,
+      "text": "2.2K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        138,
+        824,
+        28,
+        64
+      ],
+      "bbox_xyxy": [
+        138,
+        824,
+        166,
+        888
+      ],
+      "raw_norm_box": [
+        776,
+        147,
+        837,
+        174
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_011.png",
+      "crop_w": 64,
+      "crop_h": 28
+    },
+    {
+      "idx": 12,
+      "text": "33K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        846,
+        12,
+        47
+      ],
+      "bbox_xyxy": [
+        0,
+        846,
+        12,
+        893
+      ],
+      "raw_norm_box": [
+        797,
+        0,
+        842,
+        14
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_012.png",
+      "crop_w": 47,
+      "crop_h": 12
+    },
+    {
+      "idx": 13,
+      "text": "C201",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        56,
+        959,
+        21,
+        63
+      ],
+      "bbox_xyxy": [
+        56,
+        959,
+        77,
+        1022
+      ],
+      "raw_norm_box": [
+        905,
+        59,
+        963,
+        82
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_013.png",
+      "crop_w": 63,
+      "crop_h": 21
+    },
+    {
+      "idx": 14,
+      "text": "560P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        126,
+        960,
+        29,
+        72
+      ],
+      "bbox_xyxy": [
+        126,
+        960,
+        155,
+        1032
+      ],
+      "raw_norm_box": [
+        906,
+        134,
+        973,
+        162
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_014.png",
+      "crop_w": 72,
+      "crop_h": 29
+    },
+    {
+      "idx": 15,
+      "text": "C202",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        363,
+        972,
+        62,
+        24
+      ],
+      "bbox_xyxy": [
+        363,
+        972,
+        425,
+        996
+      ],
+      "raw_norm_box": [
+        919,
+        381,
+        938,
+        445
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_015.png",
+      "crop_w": 62,
+      "crop_h": 24
+    },
+    {
+      "idx": 16,
+      "text": "0.015",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        360,
+        997,
+        65,
+        25
+      ],
+      "bbox_xyxy": [
+        360,
+        997,
+        425,
+        1022
+      ],
+      "raw_norm_box": [
+        942,
+        379,
+        962,
+        445
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_06_disc_tr201_mpx_in_016.png",
+      "crop_w": 65,
+      "crop_h": 25
+    }
+  ]
+}

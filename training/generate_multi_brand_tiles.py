@@ -2,9 +2,9 @@
 """
 Multi-Brand Overlapping Schematic Tile Extractor & Iterative 2-Pass Gemini Annotator
 covering THREE vintage service-manual schematics:
-  1. Toshiba SA-725 (`tests/real_circuits/toshiba_sa725_schematic.jpg`, 13200x10200)
-  2. Pioneer SX-550 (`tests/real_circuits/360edf-tuner.png`, 9527x6806)
-  3. Yamaha CR-620  (`tests/real_circuits/yamaha_schematic_2a6e70.jpg`, 10200x13200 -> 13200x10200 upright)
+  1. Toshiba SA-725 (`schematics/toshiba_sa725.jpg`, 13200x10200)
+  2. Pioneer SX-550 (`schematics/pioneer_sx550.png`, 9527x6806)
+  3. Yamaha CR-620  (`schematics/yamaha_cr620.jpg`, 10200x13200 -> 13200x10200 upright)
 
 Design guarantees:
   - Sets aside a small, representative, spatially disjoint validation set for EACH brand
@@ -85,7 +85,7 @@ EXISTING_YAMAHA_DIR = REPO_ROOT / "training" / "yamaha_tiles"
 BRAND_SOURCES: Dict[str, Dict[str, Any]] = {
     "toshiba": {
         "name": "Toshiba SA-725",
-        "path": REPO_ROOT / "tests" / "real_circuits" / "toshiba_sa725_schematic.jpg",
+        "path": REPO_ROOT / "schematics" / "toshiba_sa725.jpg",
         "rotate_ccw": 0,
         "base_tile_size": 1360,
         "overlap_stride": 820,
@@ -93,7 +93,7 @@ BRAND_SOURCES: Dict[str, Dict[str, Any]] = {
     },
     "pioneer": {
         "name": "Pioneer SX-550",
-        "path": REPO_ROOT / "tests" / "real_circuits" / "360edf-tuner.png",
+        "path": REPO_ROOT / "schematics" / "pioneer_sx550.png",
         "rotate_ccw": 0,
         "base_tile_size": 980,
         "overlap_stride": 590,
@@ -101,7 +101,7 @@ BRAND_SOURCES: Dict[str, Dict[str, Any]] = {
     },
     "yamaha": {
         "name": "Yamaha CR-620",
-        "path": REPO_ROOT / "tests" / "real_circuits" / "yamaha_schematic_2a6e70.jpg",
+        "path": REPO_ROOT / "schematics" / "yamaha_cr620.jpg",
         "rotate_ccw": 90,
         "base_tile_size": 1000,
         "overlap_stride": 620,

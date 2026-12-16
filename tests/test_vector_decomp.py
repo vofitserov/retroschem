@@ -31,7 +31,7 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
 from backend.vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS, normalize_vintage_value, parse_spice_value
 
-REAL_DIR = Path(__file__).resolve().parent / "real_circuits"
+REAL_DIR = Path(__file__).resolve().parent.parent / "schematics"
 PIONEER_PATH = REAL_DIR / "pioneer_sx550_overview.jpg"
 
 client = TestClient(app)
@@ -199,8 +199,9 @@ def test_vector_decomp_blocking_oscillator_unified_transformer():
     assert bc338s[0]["type"] == "npn" and bc338s[0]["model"] == "BC338"
 
     asc = body["asc"]
-    assert f"K_{tx['refdes']} " in asc
-    assert f";Transformer {tx['refdes']} (" in asc
+    tx_inst = (tx.get("refdes") or "").strip() or f"T_{tx['id']}"
+    assert f"K_{tx_inst} " in asc
+    assert f";Transformer {tx_inst} (" in asc
     assert "iron core" in asc
     assert ".model BC338 NPN(" in asc
 

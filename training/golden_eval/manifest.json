@@ -1,0 +1,1229 @@
+{
+  "version": "1.0.0",
+  "frozen": true,
+  "description": "Strictly held-out, spatially disjoint Frozen Golden Evaluation Benchmark spanning Pioneer SX-550, Yamaha CR-620, and Toshiba SA-725 (circuit tiles + hard-negative tiles). NEVER include any listed tile, overlapping parent-sheet rect, or excluded image SHA-256 in training.",
+  "summary": {
+    "total_tiles": 15,
+    "circuit_tiles": 12,
+    "hard_negative_tiles": 3,
+    "connection_gt_tiles": 6,
+    "by_brand": {
+      "pioneer": {
+        "total": 7,
+        "circuit": 6,
+        "hard_negative": 1
+      },
+      "yamaha": {
+        "total": 4,
+        "circuit": 3,
+        "hard_negative": 1
+      },
+      "toshiba": {
+        "total": 4,
+        "circuit": 3,
+        "hard_negative": 1
+      }
+    }
+  },
+  "parent_schematics": {
+    "toshiba": {
+      "name": "Toshiba SA-725",
+      "source_schematic": "schematics/toshiba_sa725.jpg",
+      "filename": "toshiba_sa725.jpg",
+      "upright_size": [
+        13200,
+        10200
+      ],
+      "rotate_ccw": 0,
+      "sha256": "3878809a51c2cbefaaaa2a220ad38466445fd279f3803fee7a18615063dbaf84"
+    },
+    "pioneer": {
+      "name": "Pioneer SX-550",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "filename": "pioneer_sx550.png",
+      "upright_size": [
+        9527,
+        6806
+      ],
+      "rotate_ccw": 0,
+      "sha256": "55f01a00c1b50c6cc2b0e5cad041eb740bb40c2f75382f5740f03a2dadcc2024"
+    },
+    "yamaha": {
+      "name": "Yamaha CR-620",
+      "source_schematic": "schematics/yamaha_cr620.jpg",
+      "filename": "yamaha_cr620.jpg",
+      "upright_size": [
+        13200,
+        10200
+      ],
+      "rotate_ccw": 90,
+      "sha256": "e40ef6b22eccfe818dff155d74a40280df7923eac8766adc3b9d20e4bfd2dd72"
+    }
+  },
+  "tiles": [
+    {
+      "tile_id": "tile_01_mic_preamp",
+      "brand": "pioneer",
+      "split": "golden_eval",
+      "source_dataset": "tiles_sx550_hires",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": true,
+      "annotation_format": "oracle_hires",
+      "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_01_mic_preamp.png",
+      "annotation_path": "tests/tile_benchmark/oracle_cache_hires/tile_01_mic_preamp.json",
+      "image_size": [
+        715,
+        647
+      ],
+      "pixel_bbox": [
+        1124,
+        3709,
+        715,
+        647
+      ],
+      "image_sha256": "a9acc4a5ea8940314e41b73105cfa621e7ff443ad14cf8c8343092495e337daf",
+      "annotation_sha256": "4791fe1b9030de9c62bbba9b2b6e6ed2e7d7ecbe279d54c2854bab8c6ffafc52",
+      "tags": [
+        "pioneer",
+        "circuit",
+        "polcap_plus",
+        "connection_gt"
+      ],
+      "notes": "Mic Preamp (2SC1312): resistors, caps, 2 polcaps with + marks, full netlist GT"
+    },
+    {
+      "tile_id": "tile_02_rf_jfet",
+      "brand": "pioneer",
+      "split": "golden_eval",
+      "source_dataset": "tiles_sx550_hires",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": true,
+      "annotation_format": "oracle_hires",
+      "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_02_rf_jfet.png",
+      "annotation_path": "tests/tile_benchmark/oracle_cache_hires/tile_02_rf_jfet.json",
+      "image_size": [
+        858,
+        579
+      ],
+      "pixel_bbox": [
+        1000,
+        1497,
+        858,
+        579
+      ],
+      "image_sha256": "bf0b49537c950c4402a12f486973379788d8db41f3cab55b5f327e7f4d294d14",
+      "annotation_sha256": "4145fe19b6893294f51e8f717cc4365581cfe9ce7b33b5996f60c5e64143cd15",
+      "tags": [
+        "pioneer",
+        "circuit",
+        "varcap",
+        "transformer",
+        "connection_gt"
+      ],
+      "notes": "RF Input & JFET Amp: variable capacitors VC1/TC*, transformers T1/T2, NJF, full netlist GT"
+    },
+    {
+      "tile_id": "tile_08_af_muting",
+      "brand": "pioneer",
+      "split": "golden_eval",
+      "source_dataset": "tiles_sx550_hires",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": true,
+      "annotation_format": "oracle_hires",
+      "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_08_af_muting.png",
+      "annotation_path": "tests/tile_benchmark/oracle_cache_hires/tile_08_af_muting.json",
+      "image_size": [
+        1001,
+        783
+      ],
+      "pixel_bbox": [
+        6097,
+        1123,
+        1001,
+        783
+      ],
+      "image_sha256": "1bba0cea3eb1b0d3551bcc4690c10f3c3d6b615c8e86adf2ca58855e8aeafa17",
+      "annotation_sha256": "026a88bf5b67877b6b5aa20da23b79aff5c8807a47afc0359e2655635e6beb07",
+      "tags": [
+        "pioneer",
+        "circuit",
+        "diode",
+        "polcap_plus",
+        "connection_gt"
+      ],
+      "notes": "AF Muting (AWM-101): diode D1, JFETs, BJTs, 4 polcaps with + marks, full netlist GT"
+    },
+    {
+      "tile_id": "tile_09_phono_eq_rch",
+      "brand": "pioneer",
+      "split": "golden_eval",
+      "source_dataset": "tiles_sx550_hires",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": true,
+      "annotation_format": "oracle_hires",
+      "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_09_phono_eq_rch.png",
+      "annotation_path": "tests/tile_benchmark/oracle_cache_hires/tile_09_phono_eq_rch.json",
+      "image_size": [
+        1095,
+        531
+      ],
+      "pixel_bbox": [
+        1096,
+        4764,
+        1095,
+        531
+      ],
+      "image_sha256": "ccf7cca6d6f14718251fc78e3f5d408c2baae0ee536a0503a9db20cf54f98a60",
+      "annotation_sha256": "01c41e2ec44cccb3d88a3b568927b18c89fcc6cb193cca1fef679e1ed3688838",
+      "tags": [
+        "pioneer",
+        "circuit",
+        "opamp",
+        "subscript_refdes",
+        "connection_gt"
+      ],
+      "notes": "Phono EQ R-Ch (TA7136P): R57 lowered-subscript RefDes, opamp Q10, RIAA network, full netlist GT"
+    },
+    {
+      "tile_id": "tile_10_tone_controls",
+      "brand": "pioneer",
+      "split": "golden_eval",
+      "source_dataset": "tiles_sx550_hires",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": true,
+      "annotation_format": "oracle_hires",
+      "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_10_tone_controls.png",
+      "annotation_path": "tests/tile_benchmark/oracle_cache_hires/tile_10_tone_controls.json",
+      "image_size": [
+        810,
+        851
+      ],
+      "pixel_bbox": [
+        5811,
+        2110,
+        810,
+        851
+      ],
+      "image_sha256": "c9530b64f497c0841af7a270d2cb6a69dba6f160c1baec9bf7263e40f664fbbb",
+      "annotation_sha256": "f2c3fa288cfb0f2feba0060849dca503d646ed82e8507a76ef9484b8d9d326e1",
+      "tags": [
+        "pioneer",
+        "circuit",
+        "varres",
+        "polcap_plus",
+        "connection_gt"
+      ],
+      "notes": "Tone Controls: variable resistors VR1a/VR2a (3-pin pots), polcaps with + marks, full netlist GT"
+    },
+    {
+      "tile_id": "tile_12_psu_reg",
+      "brand": "pioneer",
+      "split": "golden_eval",
+      "source_dataset": "tiles_sx550_hires",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": true,
+      "annotation_format": "oracle_hires",
+      "image_path": "tests/tile_benchmark/tiles_sx550_hires/tile_12_psu_reg.png",
+      "annotation_path": "tests/tile_benchmark/oracle_cache_hires/tile_12_psu_reg.json",
+      "image_size": [
+        905,
+        783
+      ],
+      "pixel_bbox": [
+        5859,
+        4832,
+        905,
+        783
+      ],
+      "image_sha256": "39a22298004889245cde17867b1c7f7cf6ae55224acef085ad7cb2358f7052bc",
+      "annotation_sha256": "d4285da481f3e4880e46540c8b70d2c27b043d6200b24a5e3b02d082607e7508",
+      "tags": [
+        "pioneer",
+        "circuit",
+        "polcap_plus",
+        "zener",
+        "diode",
+        "connection_gt"
+      ],
+      "notes": "Regulated PSU (WZ-140 / 2SD313): 8 polcaps with + marks (incl. lead-touching +), zeners, diodes, full netlist GT"
+    },
+    {
+      "tile_id": "yamaha_val_01_if_ic102_disc",
+      "brand": "yamaha",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/yamaha_cr620.jpg",
+      "rotate_ccw": 90,
+      "hard_negative": false,
+      "has_connection_gt": false,
+      "annotation_format": "multi_brand_val",
+      "image_path": "training/multi_brand_tiles/images/yamaha_val_01_if_ic102_disc.png",
+      "annotation_path": "training/multi_brand_tiles/annotations/yamaha_val_01_if_ic102_disc.json",
+      "image_size": [
+        1120,
+        1120
+      ],
+      "pixel_bbox": [
+        5310,
+        1680,
+        1120,
+        1120
+      ],
+      "image_sha256": "792e82b08ab13b0c2ab16339c34e8005d07ad65f3096c15c41866624b6aa7b68",
+      "annotation_sha256": "bfadf2097b3e38eba1f35ab9beded68ee57b4c4ff4ce5a6a1a57fee3e26da0cb",
+      "tags": [
+        "yamaha",
+        "circuit",
+        "ic",
+        "transformer",
+        "diode",
+        "varcap"
+      ],
+      "notes": "Yamaha CR-620 IF Amp: IC102 uPC577H, T102 transformer, D101/D102 diodes, TC101 varcap, resistors"
+    },
+    {
+      "tile_id": "yamaha_val_03_driver_ic702_ic704",
+      "brand": "yamaha",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/yamaha_cr620.jpg",
+      "rotate_ccw": 90,
+      "hard_negative": false,
+      "has_connection_gt": false,
+      "annotation_format": "multi_brand_val",
+      "image_path": "training/multi_brand_tiles/images/yamaha_val_03_driver_ic702_ic704.png",
+      "annotation_path": "training/multi_brand_tiles/annotations/yamaha_val_03_driver_ic702_ic704.json",
+      "image_size": [
+        1260,
+        960
+      ],
+      "pixel_bbox": [
+        7420,
+        5770,
+        1260,
+        960
+      ],
+      "image_sha256": "c536d86f5cd7056566ed868f35744c8c4e7df1393957f023f3decdb8b0dce85b",
+      "annotation_sha256": "663b0810da700481aebf00adde4377102ee5dad0f5e5aa95c787a12648c9dfb0",
+      "tags": [
+        "yamaha",
+        "circuit",
+        "varres",
+        "opamp",
+        "polcap_plus"
+      ],
+      "notes": "Yamaha CR-620 Lower Driver (held-out counterpart of VR701): VR702 varres, IC702/IC704 opamps, polcaps, resistors"
+    },
+    {
+      "tile_id": "yamaha_val_06_power_supply_reg",
+      "brand": "yamaha",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/yamaha_cr620.jpg",
+      "rotate_ccw": 90,
+      "hard_negative": false,
+      "has_connection_gt": false,
+      "annotation_format": "multi_brand_val",
+      "image_path": "training/multi_brand_tiles/images/yamaha_val_06_power_supply_reg.png",
+      "annotation_path": "training/multi_brand_tiles/annotations/yamaha_val_06_power_supply_reg.json",
+      "image_size": [
+        1160,
+        1160
+      ],
+      "pixel_bbox": [
+        7020,
+        7740,
+        1160,
+        1160
+      ],
+      "image_sha256": "df54052a1f7147ee0d74eb848986fc49208d4c653abfa2e153b10db39c16b4c4",
+      "annotation_sha256": "610b8d8d411a888ba3dd2ffbddee2b177a2416e8fb7b28551372cb4b85a44726",
+      "tags": [
+        "yamaha",
+        "circuit",
+        "diode",
+        "zener",
+        "polcap_plus"
+      ],
+      "notes": "Yamaha CR-620 PSU Regulators: TR801..TR805, D804 diode, D807 HZ6C zener, 11 polcaps, resistors"
+    },
+    {
+      "tile_id": "toshiba_val_01_mpx_upc1161",
+      "brand": "toshiba",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/toshiba_sa725.jpg",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": false,
+      "annotation_format": "multi_brand_val",
+      "image_path": "training/multi_brand_tiles/images/toshiba_val_01_mpx_upc1161.png",
+      "annotation_path": "training/multi_brand_tiles/annotations/toshiba_val_01_mpx_upc1161.json",
+      "image_size": [
+        1840,
+        1820
+      ],
+      "pixel_bbox": [
+        7260,
+        1560,
+        1840,
+        1820
+      ],
+      "image_sha256": "aa60538f75023fb1e8389787b443eda04bea1b53d517f7ee42ffd2a84be7a32a",
+      "annotation_sha256": "ca7c591b7485a5dc06f43e24e102067eaefd8b313717a44312cc9246ecf29d05",
+      "tags": [
+        "toshiba",
+        "circuit",
+        "ic",
+        "polcap_plus"
+      ],
+      "notes": "Toshiba SA-725 MPX: pink 16-pin DIP IC Q201 uPC1161, resistors, caps, polcaps"
+    },
+    {
+      "tile_id": "toshiba_val_05_if_t104_diodes",
+      "brand": "toshiba",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/toshiba_sa725.jpg",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": false,
+      "annotation_format": "multi_brand_val",
+      "image_path": "training/multi_brand_tiles/images/toshiba_val_05_if_t104_diodes.png",
+      "annotation_path": "training/multi_brand_tiles/annotations/toshiba_val_05_if_t104_diodes.json",
+      "image_size": [
+        1320,
+        1320
+      ],
+      "pixel_bbox": [
+        5780,
+        3880,
+        1320,
+        1320
+      ],
+      "image_sha256": "39bb0431e6ed5859979e18144655cbe5a26de67d939cf5c90c1ad492ae4a28f9",
+      "annotation_sha256": "23c1773ede823badf9157f65e561186168ae299df6bc612d02507d92d9702034",
+      "tags": [
+        "toshiba",
+        "circuit",
+        "transformer",
+        "diode"
+      ],
+      "notes": "Toshiba SA-725 IF Detector: T104 transformer, 5 diodes D102..D105/D108, resistors, polcaps"
+    },
+    {
+      "tile_id": "toshiba_val_06_psu_reg",
+      "brand": "toshiba",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/toshiba_sa725.jpg",
+      "rotate_ccw": 0,
+      "hard_negative": false,
+      "has_connection_gt": false,
+      "annotation_format": "multi_brand_val",
+      "image_path": "training/multi_brand_tiles/images/toshiba_val_06_psu_reg.png",
+      "annotation_path": "training/multi_brand_tiles/annotations/toshiba_val_06_psu_reg.json",
+      "image_size": [
+        1260,
+        1780
+      ],
+      "pixel_bbox": [
+        9540,
+        1720,
+        1260,
+        1780
+      ],
+      "image_sha256": "3246b0b568662ca68eb76933d30a2846731b396d686a2cfcd1e9d03ccd060c20",
+      "annotation_sha256": "e6d6d1afa378f2194134fc42133e05aecd0cee345bb62d3fc91fd74900303a5b",
+      "tags": [
+        "toshiba",
+        "circuit",
+        "diode",
+        "zener",
+        "polcap_plus"
+      ],
+      "notes": "Toshiba SA-725 PSU Regulator: D902 1S1885 diode, D907 02Z15A zener, Q901, polcaps, resistors"
+    },
+    {
+      "tile_id": "pioneer_val_07_hn_switch_table",
+      "brand": "pioneer",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/pioneer_sx550.png",
+      "rotate_ccw": 0,
+      "hard_negative": true,
+      "has_connection_gt": false,
+      "annotation_format": "hard_negative",
+      "image_path": "training/multi_brand_tiles/images/pioneer_val_07_hn_switch_table.png",
+      "annotation_path": null,
+      "image_size": [
+        1660,
+        1120
+      ],
+      "pixel_bbox": [
+        2760,
+        1020,
+        1660,
+        1120
+      ],
+      "image_sha256": "71f9db2bca279e267ec1e4c1f6394de8218b8925a95e2af6d1ee1a1b702f3d77",
+      "annotation_sha256": null,
+      "tags": [
+        "pioneer",
+        "hard_negative"
+      ],
+      "notes": "Pioneer SX-550 hard negative: SWITCHES legend table (must yield ~0 component FPs)"
+    },
+    {
+      "tile_id": "yamaha_val_08_hn_legend_semi",
+      "brand": "yamaha",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/yamaha_cr620.jpg",
+      "rotate_ccw": 90,
+      "hard_negative": true,
+      "has_connection_gt": false,
+      "annotation_format": "hard_negative",
+      "image_path": "training/multi_brand_tiles/images/yamaha_val_08_hn_legend_semi.png",
+      "annotation_path": null,
+      "image_size": [
+        1280,
+        1200
+      ],
+      "pixel_bbox": [
+        10980,
+        3680,
+        1280,
+        1200
+      ],
+      "image_sha256": "399a15ad4153c81689cfca37cf2dc8527a500a4d3e2779a80bdcd2bc3656a9d2",
+      "annotation_sha256": null,
+      "tags": [
+        "yamaha",
+        "hard_negative"
+      ],
+      "notes": "Yamaha CR-620 hard negative: 3D semiconductor package legend (must yield ~0 component FPs)"
+    },
+    {
+      "tile_id": "toshiba_val_07_hn_pkg_left",
+      "brand": "toshiba",
+      "split": "golden_eval",
+      "source_dataset": "multi_brand_tiles_val",
+      "source_schematic": "schematics/toshiba_sa725.jpg",
+      "rotate_ccw": 0,
+      "hard_negative": true,
+      "has_connection_gt": false,
+      "annotation_format": "hard_negative",
+      "image_path": "training/multi_brand_tiles/images/toshiba_val_07_hn_pkg_left.png",
+      "annotation_path": null,
+      "image_size": [
+        1320,
+        1880
+      ],
+      "pixel_bbox": [
+        540,
+        6820,
+        1320,
+        1880
+      ],
+      "image_sha256": "b2f7c9b6cf9db995b5441387fdd2aa167c1c28ef2fb1e4ede38717f3faa674d3",
+      "annotation_sha256": null,
+      "tags": [
+        "toshiba",
+        "hard_negative"
+      ],
+      "notes": "Toshiba SA-725 hard negative: 3D IC package drawings HA-11211 & STK-463 (must yield ~0 component FPs)"
+    }
+  ],
+  "exclusions": {
+    "golden_tile_ids": [
+      "tile_01_mic_preamp",
+      "tile_02_rf_jfet",
+      "tile_08_af_muting",
+      "tile_09_phono_eq_rch",
+      "tile_10_tone_controls",
+      "tile_12_psu_reg",
+      "yamaha_val_01_if_ic102_disc",
+      "yamaha_val_03_driver_ic702_ic704",
+      "yamaha_val_06_power_supply_reg",
+      "toshiba_val_01_mpx_upc1161",
+      "toshiba_val_05_if_t104_diodes",
+      "toshiba_val_06_psu_reg",
+      "pioneer_val_07_hn_switch_table",
+      "yamaha_val_08_hn_legend_semi",
+      "toshiba_val_07_hn_pkg_left"
+    ],
+    "multi_brand_val_tile_ids": [
+      "pioneer_val_01_am_ic_ha1138",
+      "pioneer_val_02_phono_ta7136p",
+      "pioneer_val_03_rf_frontend",
+      "pioneer_val_04_af_muting",
+      "pioneer_val_05_pwr_amp_lower",
+      "pioneer_val_06_psu_reg",
+      "pioneer_val_07_hn_switch_table",
+      "toshiba_val_01_mpx_upc1161",
+      "toshiba_val_02_eq_rc4558",
+      "toshiba_val_03_pwr_stk463_r",
+      "toshiba_val_04_frontend_rf",
+      "toshiba_val_05_if_t104_diodes",
+      "toshiba_val_06_psu_reg",
+      "toshiba_val_07_hn_pkg_left",
+      "yamaha_val_01_if_ic102_disc",
+      "yamaha_val_02_mpx_ic201",
+      "yamaha_val_03_driver_ic702_ic704",
+      "yamaha_val_04_equalizer_lower",
+      "yamaha_val_05_tone_lower",
+      "yamaha_val_06_power_supply_reg",
+      "yamaha_val_07_if_muting_right",
+      "yamaha_val_08_hn_legend_semi"
+    ],
+    "yamaha_val_tile_ids": [
+      "val_01_if_ic102_disc",
+      "val_02_mpx_ic201",
+      "val_03_driver_ic702_ic704",
+      "val_04_equalizer_lower",
+      "val_05_tone_lower",
+      "val_06_power_supply_reg",
+      "val_07_if_muting_right",
+      "val_08_hn_legend_semi"
+    ],
+    "sx550_hires_tile_ids": [
+      "tile_01_mic_preamp",
+      "tile_02_rf_jfet",
+      "tile_03_rf_mixer",
+      "tile_04_rf_local_osc",
+      "tile_05_fm_if_disc",
+      "tile_06_mpx_stereo_drv",
+      "tile_07_mpx_audio_buf",
+      "tile_08_af_muting",
+      "tile_09_phono_eq_rch",
+      "tile_10_tone_controls",
+      "tile_11_pwr_diff_pair",
+      "tile_12_psu_reg"
+    ],
+    "overlapping_multi_brand_train_tile_ids": [
+      "pioneer_tr_h08_mic_preamp",
+      "pioneer_tr_h09_pwr_upper_l",
+      "pioneer_tr_ov_06",
+      "pioneer_tr_ov_13",
+      "pioneer_tr_ov_16"
+    ],
+    "all_excluded_tile_ids": [
+      "pioneer_tr_h08_mic_preamp",
+      "pioneer_tr_h09_pwr_upper_l",
+      "pioneer_tr_ov_06",
+      "pioneer_tr_ov_13",
+      "pioneer_tr_ov_16",
+      "pioneer_val_01_am_ic_ha1138",
+      "pioneer_val_02_phono_ta7136p",
+      "pioneer_val_03_rf_frontend",
+      "pioneer_val_04_af_muting",
+      "pioneer_val_05_pwr_amp_lower",
+      "pioneer_val_06_psu_reg",
+      "pioneer_val_07_hn_switch_table",
+      "tile_01_mic_preamp",
+      "tile_02_rf_jfet",
+      "tile_03_rf_mixer",
+      "tile_04_rf_local_osc",
+      "tile_05_fm_if_disc",
+      "tile_06_mpx_stereo_drv",
+      "tile_07_mpx_audio_buf",
+      "tile_08_af_muting",
+      "tile_09_phono_eq_rch",
+      "tile_10_tone_controls",
+      "tile_11_pwr_diff_pair",
+      "tile_12_psu_reg",
+      "toshiba_val_01_mpx_upc1161",
+      "toshiba_val_02_eq_rc4558",
+      "toshiba_val_03_pwr_stk463_r",
+      "toshiba_val_04_frontend_rf",
+      "toshiba_val_05_if_t104_diodes",
+      "toshiba_val_06_psu_reg",
+      "toshiba_val_07_hn_pkg_left",
+      "val_01_if_ic102_disc",
+      "val_02_mpx_ic201",
+      "val_03_driver_ic702_ic704",
+      "val_04_equalizer_lower",
+      "val_05_tone_lower",
+      "val_06_power_supply_reg",
+      "val_07_if_muting_right",
+      "val_08_hn_legend_semi",
+      "yamaha_val_01_if_ic102_disc",
+      "yamaha_val_02_mpx_ic201",
+      "yamaha_val_03_driver_ic702_ic704",
+      "yamaha_val_04_equalizer_lower",
+      "yamaha_val_05_tone_lower",
+      "yamaha_val_06_power_supply_reg",
+      "yamaha_val_07_if_muting_right",
+      "yamaha_val_08_hn_legend_semi"
+    ],
+    "exclusion_rects_by_brand": {
+      "pioneer": [
+        {
+          "tile_id": "tile_01_mic_preamp",
+          "pixel_bbox": [
+            1124,
+            3709,
+            715,
+            647
+          ]
+        },
+        {
+          "tile_id": "tile_02_rf_jfet",
+          "pixel_bbox": [
+            1000,
+            1497,
+            858,
+            579
+          ]
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "pixel_bbox": [
+            6097,
+            1123,
+            1001,
+            783
+          ]
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "pixel_bbox": [
+            1096,
+            4764,
+            1095,
+            531
+          ]
+        },
+        {
+          "tile_id": "tile_10_tone_controls",
+          "pixel_bbox": [
+            5811,
+            2110,
+            810,
+            851
+          ]
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "pixel_bbox": [
+            5859,
+            4832,
+            905,
+            783
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_07_hn_switch_table",
+          "pixel_bbox": [
+            2760,
+            1020,
+            1660,
+            1120
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_01_am_ic_ha1138",
+          "pixel_bbox": [
+            1900,
+            3280,
+            1260,
+            1120
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_02_phono_ta7136p",
+          "pixel_bbox": [
+            960,
+            4700,
+            1340,
+            1140
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_03_rf_frontend",
+          "pixel_bbox": [
+            880,
+            1360,
+            1360,
+            1100
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_04_af_muting",
+          "pixel_bbox": [
+            6000,
+            980,
+            1180,
+            1120
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_05_pwr_amp_lower",
+          "pixel_bbox": [
+            6740,
+            2940,
+            1280,
+            1160
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_06_psu_reg",
+          "pixel_bbox": [
+            5840,
+            4600,
+            1260,
+            1140
+          ]
+        }
+      ],
+      "yamaha": [
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "pixel_bbox": [
+            5310,
+            1680,
+            1120,
+            1120
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "pixel_bbox": [
+            7420,
+            5770,
+            1260,
+            960
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "pixel_bbox": [
+            7020,
+            7740,
+            1160,
+            1160
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_08_hn_legend_semi",
+          "pixel_bbox": [
+            10980,
+            3680,
+            1280,
+            1200
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_02_mpx_ic201",
+          "pixel_bbox": [
+            7420,
+            1840,
+            1140,
+            1140
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_04_equalizer_lower",
+          "pixel_bbox": [
+            920,
+            5890,
+            1080,
+            950
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_05_tone_lower",
+          "pixel_bbox": [
+            4520,
+            5920,
+            1120,
+            1040
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_07_if_muting_right",
+          "pixel_bbox": [
+            4920,
+            2840,
+            1180,
+            1100
+          ]
+        }
+      ],
+      "toshiba": [
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "pixel_bbox": [
+            7260,
+            1560,
+            1840,
+            1820
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "pixel_bbox": [
+            5780,
+            3880,
+            1320,
+            1320
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "pixel_bbox": [
+            9540,
+            1720,
+            1260,
+            1780
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_07_hn_pkg_left",
+          "pixel_bbox": [
+            540,
+            6820,
+            1320,
+            1880
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_02_eq_rc4558",
+          "pixel_bbox": [
+            2920,
+            5480,
+            1840,
+            1620
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_03_pwr_stk463_r",
+          "pixel_bbox": [
+            10560,
+            5080,
+            1460,
+            1740
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_04_frontend_rf",
+          "pixel_bbox": [
+            1460,
+            1420,
+            1500,
+            1380
+          ]
+        }
+      ]
+    },
+    "exclusion_rects_by_schematic": {
+      "schematics/pioneer_sx550.png": [
+        {
+          "tile_id": "tile_01_mic_preamp",
+          "pixel_bbox": [
+            1124,
+            3709,
+            715,
+            647
+          ]
+        },
+        {
+          "tile_id": "tile_02_rf_jfet",
+          "pixel_bbox": [
+            1000,
+            1497,
+            858,
+            579
+          ]
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "pixel_bbox": [
+            6097,
+            1123,
+            1001,
+            783
+          ]
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "pixel_bbox": [
+            1096,
+            4764,
+            1095,
+            531
+          ]
+        },
+        {
+          "tile_id": "tile_10_tone_controls",
+          "pixel_bbox": [
+            5811,
+            2110,
+            810,
+            851
+          ]
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "pixel_bbox": [
+            5859,
+            4832,
+            905,
+            783
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_07_hn_switch_table",
+          "pixel_bbox": [
+            2760,
+            1020,
+            1660,
+            1120
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_01_am_ic_ha1138",
+          "pixel_bbox": [
+            1900,
+            3280,
+            1260,
+            1120
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_02_phono_ta7136p",
+          "pixel_bbox": [
+            960,
+            4700,
+            1340,
+            1140
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_03_rf_frontend",
+          "pixel_bbox": [
+            880,
+            1360,
+            1360,
+            1100
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_04_af_muting",
+          "pixel_bbox": [
+            6000,
+            980,
+            1180,
+            1120
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_05_pwr_amp_lower",
+          "pixel_bbox": [
+            6740,
+            2940,
+            1280,
+            1160
+          ]
+        },
+        {
+          "tile_id": "pioneer_val_06_psu_reg",
+          "pixel_bbox": [
+            5840,
+            4600,
+            1260,
+            1140
+          ]
+        }
+      ],
+      "schematics/yamaha_cr620.jpg": [
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "pixel_bbox": [
+            5310,
+            1680,
+            1120,
+            1120
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "pixel_bbox": [
+            7420,
+            5770,
+            1260,
+            960
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "pixel_bbox": [
+            7020,
+            7740,
+            1160,
+            1160
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_08_hn_legend_semi",
+          "pixel_bbox": [
+            10980,
+            3680,
+            1280,
+            1200
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_02_mpx_ic201",
+          "pixel_bbox": [
+            7420,
+            1840,
+            1140,
+            1140
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_04_equalizer_lower",
+          "pixel_bbox": [
+            920,
+            5890,
+            1080,
+            950
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_05_tone_lower",
+          "pixel_bbox": [
+            4520,
+            5920,
+            1120,
+            1040
+          ]
+        },
+        {
+          "tile_id": "yamaha_val_07_if_muting_right",
+          "pixel_bbox": [
+            4920,
+            2840,
+            1180,
+            1100
+          ]
+        }
+      ],
+      "schematics/toshiba_sa725.jpg": [
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "pixel_bbox": [
+            7260,
+            1560,
+            1840,
+            1820
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "pixel_bbox": [
+            5780,
+            3880,
+            1320,
+            1320
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "pixel_bbox": [
+            9540,
+            1720,
+            1260,
+            1780
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_07_hn_pkg_left",
+          "pixel_bbox": [
+            540,
+            6820,
+            1320,
+            1880
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_02_eq_rc4558",
+          "pixel_bbox": [
+            2920,
+            5480,
+            1840,
+            1620
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_03_pwr_stk463_r",
+          "pixel_bbox": [
+            10560,
+            5080,
+            1460,
+            1740
+          ]
+        },
+        {
+          "tile_id": "toshiba_val_04_frontend_rf",
+          "pixel_bbox": [
+            1460,
+            1420,
+            1500,
+            1380
+          ]
+        }
+      ]
+    },
+    "excluded_image_sha256s": {
+      "a9acc4a5ea8940314e41b73105cfa621e7ff443ad14cf8c8343092495e337daf": "tile_01_mic_preamp",
+      "bf0b49537c950c4402a12f486973379788d8db41f3cab55b5f327e7f4d294d14": "tile_02_rf_jfet",
+      "1bba0cea3eb1b0d3551bcc4690c10f3c3d6b615c8e86adf2ca58855e8aeafa17": "tile_08_af_muting",
+      "ccf7cca6d6f14718251fc78e3f5d408c2baae0ee536a0503a9db20cf54f98a60": "tile_09_phono_eq_rch",
+      "c9530b64f497c0841af7a270d2cb6a69dba6f160c1baec9bf7263e40f664fbbb": "tile_10_tone_controls",
+      "39a22298004889245cde17867b1c7f7cf6ae55224acef085ad7cb2358f7052bc": "tile_12_psu_reg",
+      "792e82b08ab13b0c2ab16339c34e8005d07ad65f3096c15c41866624b6aa7b68": "yamaha_val_01_if_ic102_disc",
+      "c536d86f5cd7056566ed868f35744c8c4e7df1393957f023f3decdb8b0dce85b": "yamaha_val_03_driver_ic702_ic704",
+      "df54052a1f7147ee0d74eb848986fc49208d4c653abfa2e153b10db39c16b4c4": "yamaha_val_06_power_supply_reg",
+      "aa60538f75023fb1e8389787b443eda04bea1b53d517f7ee42ffd2a84be7a32a": "toshiba_val_01_mpx_upc1161",
+      "39bb0431e6ed5859979e18144655cbe5a26de67d939cf5c90c1ad492ae4a28f9": "toshiba_val_05_if_t104_diodes",
+      "3246b0b568662ca68eb76933d30a2846731b396d686a2cfcd1e9d03ccd060c20": "toshiba_val_06_psu_reg",
+      "71f9db2bca279e267ec1e4c1f6394de8218b8925a95e2af6d1ee1a1b702f3d77": "pioneer_val_07_hn_switch_table",
+      "399a15ad4153c81689cfca37cf2dc8527a500a4d3e2779a80bdcd2bc3656a9d2": "yamaha_val_08_hn_legend_semi",
+      "b2f7c9b6cf9db995b5441387fdd2aa167c1c28ef2fb1e4ede38717f3faa674d3": "toshiba_val_07_hn_pkg_left",
+      "eaa25943d9b5190ba2359788a8836029c18e3d7033c0d0e95ab6081a794bcbf9": "tile_03_rf_mixer",
+      "7b951c80e226868db52404eacdab5a68c43a50eb1ee3a85ffe302d5b8f577a74": "tile_04_rf_local_osc",
+      "d2358d4a561b0d36ba357978f95b06851268258b340cf9e99f30691480fa2ad3": "tile_05_fm_if_disc",
+      "ba35f605694290f7641a7f9cfd6ca0c52318ca76732b96d2f7cb7ac55a2ad763": "tile_06_mpx_stereo_drv",
+      "c2e03bf7cc2e746b25eb05912a1495c1f527ca3100f726da5dc013d7bacd146b": "tile_07_mpx_audio_buf",
+      "d1882391af596b80c3e1da966ab439a2f18a91e51b6cde7108ab65fe3b4b0e1c": "tile_11_pwr_diff_pair",
+      "61707f9b232ea0b2b1f0a47c104953d7de3cd00d3fd9d16b1fdacff6a5ad4ba7": "toshiba_val_02_eq_rc4558",
+      "4011426f03b39dad4c378f4cafae1ea173ab5b0703ed08d05b190778f7d51f7e": "toshiba_val_03_pwr_stk463_r",
+      "71f7f2048593362ff39dc5e93430cadca4d0586279ee212e74b18e7da98a5051": "toshiba_val_04_frontend_rf",
+      "4e6f6e5d01794d54467115fc9ce86da37b2d01243cf59fe7b554f1ed7e9bc47c": "pioneer_val_01_am_ic_ha1138",
+      "671d50bbacb04e608ebbab7d3982cdaca7cd0c63f6b5ec747de5ba3a55332fda": "pioneer_val_02_phono_ta7136p",
+      "1ca348f87ab909f1c3950a6e87ad8d630d80d182fad5e849a2d02ca5acb6841d": "pioneer_val_03_rf_frontend",
+      "de594a39de05138b2d432b67e61e1f91d34484ce4a705942456477d74c633107": "pioneer_val_04_af_muting",
+      "5e307c929f3218c4ce7246ae12786591a2b166a04ee4bfbc25cc3f6d6af3d1e5": "pioneer_val_05_pwr_amp_lower",
+      "3e08674dcf3425534b257ceac66aaa02c8b646706913874dd1d4171cad3e6724": "pioneer_val_06_psu_reg",
+      "4e5706bd635d0e74c51a47edfbb9023316ac7c8379e154f91a2a149a39c26bd4": "yamaha_val_02_mpx_ic201",
+      "739c0a18539d29f4d03be99e772f4383e5b178704069ba5d3c6e625280b3922e": "yamaha_val_04_equalizer_lower",
+      "3988fa38ed98b64973bb2500c0d6570f9168c19693cbb20121b2af423030efd9": "yamaha_val_05_tone_lower",
+      "c64946284523fa50c4e03ed8ddc1544602e8e24f233f3007882e6b8edfe81384": "yamaha_val_07_if_muting_right"
+    }
+  }
+}

@@ -12,8 +12,9 @@ Detects external electrical connections in two complementary ways:
      or signal/rail port label.
 
 Uses existing `ocr_tokens` first and runs crisp padded native-scale local
-RapidOCR micro-crops (with isolated-glyph recognizer fallback for single digits)
-when no token sits within ~3.5x terminal radius.
+OCR micro-crops (`_get_ocr_engine()`, with direct batched `electronics_ocr`
+`recognize_general_ocr_crops` fallback for isolated single digits) when no
+token sits within ~3.5x terminal radius.
 
 Public API:
   - ExternalPort
@@ -622,7 +623,7 @@ def _dist_to_border_tracks(
 
 
 # ---------------------------------------------------------------------------
-# Local RapidOCR Micro-Crop + Single-Digit Recognizer Fallback
+# Local Native OCR Micro-Crop + Pure electronics_ocr Single-Digit Fallback
 # ---------------------------------------------------------------------------
 
 def _run_local_port_ocr(
@@ -638,8 +639,9 @@ def _run_local_port_ocr(
     is_strip_terminal: bool = False,
 ) -> List[Tuple[str, float, float, float]]:
     """
-    Run crisp padded native-scale RapidOCR on a tight local neighborhood around
-    `(cx, cy)` when existing `ocr_tokens` had no match within ~3.5x radius.
+    Run crisp padded native-scale local OCR (`_get_ocr_engine()`) + direct batched
+    `electronics_ocr` (`recognize_general_ocr_crops`) on a tight local neighborhood
+    around `(cx, cy)` when existing `ocr_tokens` had no match within ~3.5x radius.
     Returns list of `(text, score, global_cx, global_cy)`.
     """
     h, w = gray.shape[:2]
@@ -653,18 +655,19 @@ def _run_local_port_ocr(
     if is_strip_terminal and len(wire_dirs) == 1:
         wd = wire_dirs[0]
         strip_ext = max(160, int(round(r * 13.5)))
+        near_ext = max(62, int(round(r * 2.2)))
         if wd == "R":
             left_ext = strip_ext
-            right_ext = max(32, int(round(r * 2.2)))
+            right_ext = near_ext
         elif wd == "L":
             right_ext = strip_ext
-            left_ext = max(32, int(round(r * 2.2)))
+            left_ext = near_ext
         elif wd == "B":
             top_ext = strip_ext
-            bot_ext = max(32, int(round(r * 2.2)))
+            bot_ext = near_ext
         elif wd == "T":
             bot_ext = strip_ext
-            top_ext = max(32, int(round(r * 2.2)))
+            top_ext = near_ext
 
     x0 = max(0, int(math.floor(cx - left_ext)))
     x1 = min(w, int(math.ceil(cx + right_ext)))
@@ -684,7 +687,7 @@ def _run_local_port_ocr(
         if np.any(dm_sub):
             crop_g[dm_sub] = bg_fill
 
-    # Remove long straight wires from crop copy so DBNet and text_recognizer see crisp isolated digits!
+    # Remove long straight wires from crop copy so detector and electronics_ocr see crisp isolated digits!
     sub_bin_crop = (bin_u8[y0:y1, x0:x1] > 0).astype(np.uint8) * 255
     cv2.circle(sub_bin_crop, (lcx, lcy), int(math.ceil(r + max(2.0, stroke_w * 0.9))), 0, -1)
     if dotted_mask is not None and dotted_mask.shape[:2] == gray.shape[:2]:
@@ -696,7 +699,7 @@ def _run_local_port_ocr(
     crop_g_clean = crop_g.copy()
     crop_g_clean[wire_erase_m > 0] = bg_fill
 
-    # Upscale small crops so tiny 10-18px pin numbers sit in RapidOCR's ~28-38px sweet spot
+    # Upscale small crops so tiny 10-18px pin numbers sit in the detector's ~28-38px sweet spot
     scale = 2.0 if r < 16.0 else 1.0
     if scale > 1.01:
         crop_scaled = cv2.resize(crop_g_clean, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
@@ -704,6 +707,7 @@ def _run_local_port_ocr(
         crop_scaled = crop_g_clean
     crop_bgr = cv2.cvtColor(crop_scaled, cv2.COLOR_GRAY2BGR)
 
+    raw_res = None
     try:
         from .ocr_annotator import _get_ocr_engine, _pad_crop_for_native_ocr
 
@@ -711,9 +715,10 @@ def _run_local_port_ocr(
         padded = _pad_crop_for_native_ocr(crop_bgr, min_side=64)
         raw_res, _ = ocr(padded)
     except Exception:
-        return []
+        raw_res = None
 
     results: List[Tuple[str, float, float, float]] = []
+    min_rim_dist = r + max(5.0, stroke_w * 1.2)
     if raw_res:
         for item in raw_res:
             if not item or len(item) < 3:
@@ -725,36 +730,49 @@ def _run_local_port_ocr(
             ys = [float(p[1]) / scale for p in pts]
             gx = x0 + 0.5 * (min(xs) + max(xs))
             gy = y0 + 0.5 * (min(ys) + max(ys))
+            # Reject stray detections centered on the erased terminal ring rim itself
+            if math.hypot(gx - cx, gy - cy) < min_rim_dist:
+                continue
+            # On single-wire terminal strips, reject single-digit artifacts on the wire-exiting side
+            if is_strip_terminal and len(wire_dirs) == 1 and len(txt) <= 1:
+                wd_c = wire_dirs[0]
+                if (
+                    (wd_c == "R" and gx > cx + r)
+                    or (wd_c == "L" and gx < cx - r)
+                    or (wd_c == "B" and gy > cy + r)
+                    or (wd_c == "T" and gy < cy - r)
+                ):
+                    continue
             results.append((txt, score, gx, gy))
 
-    # Isolated-glyph recognizer fallback for single digits ('1'..'9', 'G', 'E') missed by DBNet!
+    # Pure `electronics_ocr` isolated-glyph fallback for single digits ('1'..'9', 'G', 'E')
     has_valid_port_tok = any(_normalize_port_label(t[0])[1] is not None for t in results)
     if not has_valid_port_tok:
         try:
-            from .ocr_annotator import _get_ocr_engine
+            from .electronics_ocr import is_electronics_ocr_available, recognize_general_ocr_crops
 
-            ocr = _get_ocr_engine()
-            rec = getattr(ocr, "text_recognizer", None)
-            if rec is not None:
+            if is_electronics_ocr_available():
                 sub_glyph = cv2.bitwise_and(sub_bin_crop, cv2.bitwise_not(wire_erase_m))
 
                 # Group nearby glyph CCs horizontally into tight word boxes
                 dil = cv2.dilate(sub_glyph, cv2.getStructuringElement(cv2.MORPH_RECT, (max(7, int(round(r * 0.75))), 3)))
                 n_c, _, st, ct = cv2.connectedComponentsWithStats(dil, connectivity=8)
                 glyph_crops: List[Tuple[np.ndarray, float, float, float]] = []
+                min_glyph_h = max(7, int(round(r * 0.65)))
+                min_rim_dist = r + max(5.0, stroke_w * 1.2)
                 for ci in range(1, n_c):
                     gx0 = int(st[ci, cv2.CC_STAT_LEFT])
                     gy0 = int(st[ci, cv2.CC_STAT_TOP])
                     gbw = int(st[ci, cv2.CC_STAT_WIDTH])
                     gbh = int(st[ci, cv2.CC_STAT_HEIGHT])
-                    if not (6 <= gbh <= max(52, int(round(r * 4.0))) and 3 <= gbw <= max(140, int(round(r * 9.0)))):
+                    if not (min_glyph_h <= gbh <= max(52, int(round(r * 4.0))) and 3 <= gbw <= max(140, int(round(r * 9.0)))):
                         continue
                     gcx = float(ct[ci][0])
                     gcy = float(ct[ci][1])
                     d_c = math.hypot(gcx - lcx, gcy - lcy)
-                    if d_c > max(58.0, r * 5.0):
+                    if d_c < min_rim_dist or d_c > max(58.0, r * 5.0):
                         continue
-                    pad_g = 6
+                    pad_g = 4
                     cx0 = max(0, gx0 - pad_g)
                     cy0 = max(0, gy0 - pad_g)
                     cx1 = min(crop_g_clean.shape[1], gx0 + gbw + pad_g)
@@ -762,23 +780,31 @@ def _run_local_port_ocr(
                     gpatch = crop_g_clean[cy0:cy1, cx0:cx1]
                     if gpatch.size == 0:
                         continue
-                    if gpatch.shape[0] < 36:
-                        sf = 40.0 / float(max(1, gpatch.shape[0]))
-                        gpatch = cv2.resize(gpatch, None, fx=sf, fy=sf, interpolation=cv2.INTER_CUBIC)
-                    gpatch_bgr = cv2.cvtColor(
-                        cv2.copyMakeBorder(gpatch, 8, 8, 12, 12, cv2.BORDER_CONSTANT, value=bg_fill),
-                        cv2.COLOR_GRAY2BGR,
-                    )
-                    glyph_crops.append((gpatch_bgr, d_c, x0 + gcx, y0 + gcy))
+                    gpatch_pad = cv2.copyMakeBorder(gpatch, 4, 4, 6, 6, cv2.BORDER_CONSTANT, value=bg_fill)
+                    glyph_crops.append((gpatch_pad, d_c, x0 + gcx, y0 + gcy))
 
                 glyph_crops.sort(key=lambda t: t[1])
-                glyph_crops = glyph_crops[:4]
+                glyph_crops = glyph_crops[:6]
                 if glyph_crops:
-                    rec_out, _ = rec([gc[0] for gc in glyph_crops])
-                    if rec_out:
-                        for (txt_r, sc_r), (_, _, gx_c, gy_c) in zip(rec_out, glyph_crops):
+                    rec_out = recognize_general_ocr_crops([gc[0] for gc in glyph_crops], strip_borders=True)
+                    retry_idxs: List[int] = []
+                    for gi, ((txt_r, sc_r), (_, _, gx_c, gy_c)) in enumerate(zip(rec_out, glyph_crops)):
+                        txt_s = str(txt_r).strip()
+                        min_cc_sc = 0.82 if len(txt_s) <= 1 else 0.72
+                        if txt_s and float(sc_r) >= min_cc_sc:
+                            results.append((txt_s, float(sc_r), gx_c, gy_c))
+                        else:
+                            retry_idxs.append(gi)
+                    if retry_idxs:
+                        rec_raw = recognize_general_ocr_crops(
+                            [glyph_crops[gi][0] for gi in retry_idxs],
+                            strip_borders=False,
+                        )
+                        for gi, (txt_r, sc_r) in zip(retry_idxs, rec_raw):
                             txt_s = str(txt_r).strip()
-                            if txt_s and float(sc_r) >= 0.45:
+                            min_cc_sc = 0.84 if len(txt_s) <= 1 else 0.75
+                            if txt_s and float(sc_r) >= min_cc_sc:
+                                _, _, gx_c, gy_c = glyph_crops[gi]
                                 results.append((txt_s, float(sc_r), gx_c, gy_c))
         except Exception:
             pass
@@ -813,7 +839,7 @@ def _match_label_for_terminal(
         for ocx, ocy in all_terminal_centers:
             if abs(ocx - cx) < 1.0 and abs(ocy - cy) < 1.0:
                 continue
-            if math.hypot(tx - ocx, ty - ocy) < d_self * 0.72:
+            if math.hypot(tx - ocx, ty - ocy) < d_self * 0.86:
                 return True
         return False
 
@@ -832,6 +858,10 @@ def _match_label_for_terminal(
         dx = tok.cx - cx
         dy = tok.cy - cy
         d = math.hypot(dx, dy)
+        # Never match a hollow terminal circle itself misread as '0' / 'O' / 'C' by text detection!
+        t_clean_g = tok.text.strip().upper()
+        if d < r + max(4.0, stroke_w * 1.2) and len(t_clean_g) <= 1 and t_clean_g in ("0", "O", "C", "Q"):
+            continue
         if _owned_by_other_terminal(tok.cx, tok.cy, d):
             continue
         if d <= search_r:
@@ -894,8 +924,16 @@ def _match_label_for_terminal(
 
     pnum, lname, raw_t, sc, best_d, used_tids = _pick_best(near_toks)
 
-    # Trigger crisp padded local RapidOCR micro-crop when no existing valid token sits within ~3.5x radius!
-    need_local = (lname is None or best_d > max(38.0, r * 3.5)) and enable_local_ocr and ocr_budget[0] > 0
+    # Trigger crisp padded local OCR micro-crop when no existing valid token sits within ~3.5x radius
+    # (skip when global OCR already found a high-confidence pin number within ~4.8x radius!)
+    already_clean_pin = (
+        pnum is not None and lname is not None and sc >= 0.85 and best_d <= max(54.0, r * 4.8)
+    )
+    need_local = (
+        (lname is None or (not already_clean_pin and best_d > max(38.0, r * 3.5)))
+        and enable_local_ocr
+        and ocr_budget[0] > 0
+    )
     if need_local:
         ocr_budget[0] -= 1
         loc_hits = _run_local_port_ocr(

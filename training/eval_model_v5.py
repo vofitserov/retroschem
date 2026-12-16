@@ -193,7 +193,7 @@ def _eval_pioneer_12_and_ics_and_gifs(onnx_path: Path) -> Dict[str, Any]:
     manifest_p = bench_dir / "tiles_sx550_hires" / "manifest.json"
     cache_dir = bench_dir / "oracle_cache_hires"
     ic_dir = bench_dir / "tiles_sx550_ics"
-    real_dir = REPO_ROOT / "tests" / "real_circuits"
+    schematics_dir = REPO_ROOT / "schematics"
 
     out: Dict[str, Any] = {}
     with use_onnx_weights(onnx_path):
@@ -249,7 +249,7 @@ def _eval_pioneer_12_and_ics_and_gifs(onnx_path: Path) -> Dict[str, Any]:
         out["pioneer_4ic"] = {"pins_got": pins_got, "pins_expected": pins_exp, "details": ic_details}
 
         # 3. te_BuckRegulator.gif inductor regression check
-        buck_p = real_dir / "te_BuckRegulator.gif"
+        buck_p = schematics_dir / "te_BuckRegulator.gif"
         if buck_p.is_file():
             res = extract_schematic_from_gif(buck_p.read_bytes(), filename=buck_p.name, options=CVOptions())
             types = Counter(c.type for c in res["schematic"].components)
@@ -265,7 +265,7 @@ def _eval_toshiba_full_sheet(det: VisionDetector) -> Dict[str, Any]:
     """Quick vision-only audit of Toshiba SA-725 full sheet: pink ICs/opamps, left 3D package FPs, tile stats."""
     from backend.vision_model.tiler import detect_large_schematic_tiled
 
-    tpath = REPO_ROOT / "tests" / "real_circuits" / "toshiba_sa725_schematic.jpg"
+    tpath = REPO_ROOT / "schematics" / "toshiba_sa725.jpg"
     if not tpath.is_file():
         return {}
     img = cv2.imread(str(tpath), cv2.IMREAD_COLOR)

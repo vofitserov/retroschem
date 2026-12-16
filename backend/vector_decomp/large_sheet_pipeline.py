@@ -112,6 +112,12 @@ class TileTraceOutput:
     portals: List[BoundaryPortal] = field(default_factory=list)
     corridor_only: bool = False
     external_ports: List[ExternalPort] = field(default_factory=list)
+    bg_healed_intersections: int = 0
+    text_healed_intersections: int = 0
+    dotted_pixels_masked: int = 0
+    text_pixels_masked: int = 0
+    dotted_tracks: List[Tuple[str, float, float, float]] = field(default_factory=list)
+    plus_junctions_suppressed: int = 0
 
 
 @dataclass
@@ -470,8 +476,9 @@ def _reconcile_polcap_diode_spatial(
 
     def _el_tok_dist(el: DetectedElement, tok: AnnotatedTextToken) -> float:
         ex, ey, ew, eh = el.bbox
-        dx = max(0.0, ex - tok.cx, tok.cx - (ex + ew))
-        dy = max(0.0, ey - tok.cy, tok.cy - (ey + eh))
+        tx, ty, tw, th = tok.bbox
+        dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
+        dy = max(0.0, ey - (ty + th), ty - (ey + eh))
         return math.hypot(dx, dy)
 
     cell = 128
@@ -513,6 +520,8 @@ def _reconcile_polcap_diode_spatial(
         if vis_conf >= 0.90:
             continue
         if el.comp_type in ("diode", "zener"):
+            if el.annotations.get("pixel_verified_diode"):
+                continue
             near_d_toks = _nearby(diode_grid, el.cx, el.cy)
             if min((_el_tok_dist(el, t) for t in near_d_toks), default=1e9) <= 52.0:
                 continue
@@ -533,15 +542,17 @@ def _reconcile_polcap_diode_spatial(
                 el.comp_type = "polcap"
                 cap_grid[(int(el.cx // cell), int(el.cy // cell))].append(idx)
         elif el.comp_type == "polcap":
+            if el.annotations.get("pixel_diode_verdict") == "polcap":
+                continue
             near_p_toks = _nearby(polcap_grid, el.cx, el.cy)
             if min((_el_tok_dist(el, t) for t in near_p_toks), default=1e9) <= 48.0:
                 continue
             near_d_toks = _nearby(diode_grid, el.cx, el.cy)
             near_dios = [di for di in _nearby(dio_el_grid, el.cx, el.cy) if di != idx]
             best_dt = None
-            best_d = 95.0 if vis_conf < 0.72 else 60.0
+            best_d = 95.0 if vis_conf < 0.72 else 88.0
             for t in near_d_toks:
-                if t.role != "part_number" and _el_tok_dist(el, t) >= 60.0:
+                if t.role != "part_number" and _el_tok_dist(el, t) >= 72.0:
                     continue
                 d = _el_tok_dist(el, t)
                 if d >= best_d:
@@ -1016,10 +1027,12 @@ def trace_tile_local(
     opts: CVOptions,
     corridor_only: bool = False,
     precomputed_binary: Optional[np.ndarray] = None,
+    global_plus_marks: Sequence[Dict[str, Any]] = (),
 ) -> TileTraceOutput:
     """
-    Run local binarization, safe OCR text masking, and crossing-aware wire tracing on a
-    single tile window, returning globalized trace segments, pin touches, and boundary portals.
+    Run local binarization, safe OCR text masking, capacitor '+' mark masking, and
+    crossing-aware wire tracing on a single tile window, returning globalized trace
+    segments, pin touches, and boundary portals.
     """
     th, tw = tile_gray.shape[:2]
     binary = precomputed_binary if precomputed_binary is not None else _binarize_tile_fast(tile_gray, opts)
@@ -1036,17 +1049,94 @@ def trace_tile_local(
         {**nf, "cx": float(nf["cx"]) - x0, "cy": float(nf["cy"]) - y0}
         for nf in global_net_flags
     ]
+    local_plus_marks: List[Dict[str, Any]] = []
+    for pm in global_plus_marks:
+        if not isinstance(pm, dict) or "x" not in pm or "y" not in pm:
+            continue
+        lx_p = float(pm["x"]) - x0
+        ly_p = float(pm["y"]) - y0
+        if -16.0 <= lx_p <= tw + 16.0 and -16.0 <= ly_p <= th + 16.0:
+            lpm = dict(pm)
+            lpm["x"] = lx_p
+            lpm["y"] = ly_p
+            bb_p = pm.get("bbox")
+            if isinstance(bb_p, (list, tuple)) and len(bb_p) == 4:
+                lpm["bbox"] = [
+                    int(round(float(bb_p[0]) - x0)),
+                    int(round(float(bb_p[1]) - y0)),
+                    int(round(float(bb_p[2]))),
+                    int(round(float(bb_p[3]))),
+                ]
+            local_plus_marks.append(lpm)
 
-    no_text_bin = _mask_local_ocr_boxes(
-        binary,
+    # Layer 1 (Tile Background): mask dotted/dashed outlines while keeping crossing wires solidly connected
+    from .layers import extract_background_layer, heal_wire_intersections_across_mask
+
+    bg_tile = extract_background_layer(tile_gray, binary, stroke_w=stroke_w)
+
+    # Layer 2 (Tile Text): mask recognized OCR text while keeping intersecting wires solidly connected
+    raw_no_text_bin = _mask_local_ocr_boxes(
+        bg_tile.clean_binary,
         local_toks,
         local_els,
         min_wire_length=opts.min_wire_length,
     )
+    tile_text_mask = ((bg_tile.clean_binary > 0) & (raw_no_text_bin == 0)).astype(np.uint8) * 255
+    no_text_bin, text_healed_cnt = heal_wire_intersections_across_mask(
+        bg_tile.clean_binary,
+        tile_text_mask,
+        raw_no_text_bin,
+        stroke_w=stroke_w,
+        max_bridge_gap=max(20, int(round(stroke_w * 8.5))),
+    )
+    final_tile_text_px = int(np.count_nonzero((bg_tile.clean_binary > 0) & (no_text_bin == 0)))
+
+    # Mask capacitor '+' mark pixels out of no_text_bin (preserving grazing wires) and
+    # suppress any local junctions/crossings sitting on '+' BEFORE wire tracing!
+    tile_plus_suppressed = 0
+    if local_plus_marks:
+        tile_plus_mask = np.zeros((th, tw), dtype=np.uint8)
+        for lpm in local_plus_marks:
+            bb_p = lpm.get("bbox")
+            if isinstance(bb_p, (list, tuple)) and len(bb_p) == 4:
+                px0 = max(0, int(bb_p[0]))
+                py0 = max(0, int(bb_p[1]))
+                px1 = min(tw, int(bb_p[0] + bb_p[2]))
+                py1 = min(th, int(bb_p[1] + bb_p[3]))
+            else:
+                cx_i, cy_i = int(round(float(lpm["x"]))), int(round(float(lpm["y"])))
+                rad_p = 7
+                px0, py0 = max(0, cx_i - rad_p), max(0, cy_i - rad_p)
+                px1, py1 = min(tw, cx_i + rad_p + 1), min(th, cy_i + rad_p + 1)
+            if px1 > px0 and py1 > py0:
+                tile_plus_mask[py0:py1, px0:px1] = 255
+        if np.any((no_text_bin > 0) & (tile_plus_mask > 0)):
+            before_pm = no_text_bin.copy()
+            erased_pm = before_pm.copy()
+            erased_pm[tile_plus_mask > 0] = 0
+            no_text_bin, _ = heal_wire_intersections_across_mask(
+                before_pm,
+                tile_plus_mask,
+                erased_pm,
+                stroke_w=stroke_w,
+                max_bridge_gap=max(16, int(round(stroke_w * 7.0))),
+            )
+        try:
+            from .cap_polarity_detector import suppress_plus_mark_junctions
+
+            local_juncs, local_cross, sup_loc = suppress_plus_mark_junctions(
+                local_plus_marks,
+                junctions=local_juncs,
+                crossings=local_cross,
+            )
+            tile_plus_suppressed += int(sup_loc)
+        except ImportError:
+            pass
+
     vg_local = _build_fast_tile_vg(no_text_bin, stroke_w, local_els)
 
-    # Detect board-edge terminal posts inside non-corridor active tiles using already-extracted
-    # native-resolution OCR tokens (fast & thread-safe; boundary wires filtered to outer sheet edges)
+    # Detect board-edge terminal posts inside non-corridor active tiles using precomputed
+    # Layer 1 dotted_mask/dotted_tracks & native-resolution OCR tokens
     local_ext_ports: List[ExternalPort] = []
     if not corridor_only:
         raw_tile_ports = detect_external_edge_ports(
@@ -1055,6 +1145,8 @@ def trace_tile_local(
             local_els,
             local_toks,
             vg=vg_local,
+            dotted_mask=bg_tile.dotted_mask,
+            border_tracks=bg_tile.dotted_tracks,
             enable_local_ocr=False,
         )
         for p in raw_tile_ports:
@@ -1075,9 +1167,31 @@ def trace_tile_local(
         yolo_crossings=local_cross,
         net_flags=local_flags,
         ocr_tokens=local_toks,
-        gray=tile_gray,
+        gray=bg_tile.clean_gray,
         external_ports=local_ext_ports,
+        promote_boundary_ports=False,
+        prune_unanchored_segments=False,
     )
+    # Merge Layer 1 dotted-outline counts cleanly into trace metadata
+    merged_tile_dd: Dict[str, int] = dict(bg_tile.counts_by_kind)
+    for k_d, v_d in (getattr(local_trace, "dotted_counts", None) or {}).items():
+        merged_tile_dd[k_d] = max(int(merged_tile_dd.get(k_d, 0)), int(v_d))
+    local_trace.dotted_counts = merged_tile_dd
+
+    if local_plus_marks:
+        try:
+            from .cap_polarity_detector import suppress_plus_mark_junctions
+
+            lt_j, lt_c, sup_post = suppress_plus_mark_junctions(
+                local_plus_marks,
+                junctions=local_trace.traced_junctions,
+                crossings=local_trace.traced_crossings,
+            )
+            local_trace.traced_junctions = lt_j
+            local_trace.traced_crossings = lt_c
+            tile_plus_suppressed += int(sup_post)
+        except ImportError:
+            pass
 
     if corridor_only and local_trace.traced_segments:
         # In 0-component corridor tiles, drop tiny stray text/dash runs while preserving
@@ -1127,6 +1241,19 @@ def trace_tile_local(
         for p in local_ext_ports
     ]
 
+    global_dotted_tracks: List[Tuple[str, float, float, float]] = []
+    for orient_t, coord_t, s0_t, s1_t in bg_tile.dotted_tracks:
+        if orient_t == "H":
+            gy_t = float(coord_t) + y0
+            gx0_t, gx1_t = float(s0_t) + x0, float(s1_t) + x0
+            if core_y0 <= gy_t <= core_y1 and max(gx0_t, gx1_t) >= core_x0 and min(gx0_t, gx1_t) <= core_x1:
+                global_dotted_tracks.append(("H", round(gy_t, 1), round(gx0_t, 1), round(gx1_t, 1)))
+        elif orient_t == "V":
+            gx_t = float(coord_t) + x0
+            gy0_t, gy1_t = float(s0_t) + y0, float(s1_t) + y0
+            if core_x0 <= gx_t <= core_x1 and max(gy0_t, gy1_t) >= core_y0 and min(gy0_t, gy1_t) <= core_y1:
+                global_dotted_tracks.append(("V", round(gx_t, 1), round(gy0_t, 1), round(gy1_t, 1)))
+
     return TileTraceOutput(
         tile_id=tile_id,
         x0=x0,
@@ -1142,6 +1269,12 @@ def trace_tile_local(
         portals=portals,
         corridor_only=corridor_only,
         external_ports=global_ext_ports,
+        bg_healed_intersections=int(bg_tile.healed_intersections),
+        text_healed_intersections=int(text_healed_cnt),
+        dotted_pixels_masked=int(np.count_nonzero(bg_tile.dotted_mask)),
+        text_pixels_masked=final_tile_text_px,
+        dotted_tracks=global_dotted_tracks,
+        plus_junctions_suppressed=tile_plus_suppressed,
     )
 
 
@@ -1904,9 +2037,12 @@ def _build_large_sheet_previews(
     non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
     *,
     max_side: int = 2400,
+    plus_marks: Sequence[Dict[str, Any]] = (),
+    external_ports: Sequence[ExternalPort] = (),
+    dotted_tracks: Sequence[Tuple[str, float, float, float]] = (),
 ) -> Dict[str, str]:
     """
-    Build all 5 crisp diagnostic previews directly at capped resolution (<= 2400px max
+    Build all 9 crisp diagnostic previews directly at capped resolution (<= 2400px max
     side) so they stay ultra-sharp under 12x browser zoom while remaining lightweight.
     """
     orig_h, orig_w = gray.shape[:2]
@@ -1916,6 +2052,40 @@ def _build_large_sheet_previews(
 
     def _pt(x: float, y: float) -> Tuple[int, int]:
         return int(round(x * scale)), int(round(y * scale))
+
+    def _comp_color(ctype: str) -> Tuple[int, int, int]:
+        if ctype == "varres":
+            return (55, 205, 195)   # Teal-gold for variable resistor
+        if ctype == "varcap":
+            return (180, 225, 55)   # Cyan-green for variable capacitor
+        if ctype == "polcap":
+            return (35, 165, 245)   # Warm amber-orange for polarized cap
+        if ctype == "transformer":
+            return (210, 80, 235)
+        if ctype == "ind":
+            return (200, 75, 230)
+        if ctype == "antenna":
+            return (40, 200, 235)
+        if ctype in ("ic", "opamp", "opamp2"):
+            return (240, 120, 175)
+        if ctype in ("diode", "zener"):
+            return (40, 175, 240)
+        if ctype == "gnd":
+            return (90, 195, 90)
+        return (235, 130, 30)
+
+    def _draw_plus_badge(canvas: np.ndarray, gx: float, gy: float, side: str, drawn: List[Tuple[int, int]]) -> None:
+        px_i, py_i = _pt(gx, gy)
+        if any((px_i - ox) ** 2 + (py_i - oy) ** 2 <= 49 for ox, oy in drawn):
+            return
+        drawn.append((px_i, py_i))
+        cv2.circle(canvas, (px_i, py_i), 6, (25, 195, 255), -1, cv2.LINE_AA)
+        cv2.circle(canvas, (px_i, py_i), 7, (20, 20, 20), 1, cv2.LINE_AA)
+        cv2.line(canvas, (px_i - 3, py_i), (px_i + 3, py_i), (15, 15, 15), 2, cv2.LINE_AA)
+        cv2.line(canvas, (px_i, py_i - 3), (px_i, py_i + 3), (15, 15, 15), 2, cv2.LINE_AA)
+        plbl = f"+{side}" if side else "+"
+        cv2.putText(canvas, plbl, (px_i + 8, py_i + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.30, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(canvas, plbl, (px_i + 8, py_i + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.30, (10, 125, 220), 1, cv2.LINE_AA)
 
     # 1. Original (crisp downscaled)
     orig_small = cv2.resize(bgr, (pw, ph), interpolation=cv2.INTER_AREA) if scale < 1.0 else bgr.copy()
@@ -1949,7 +2119,7 @@ def _build_large_sheet_previews(
     for tc in trace.traced_crossings:
         cv2.drawMarker(wires_vis, _pt(tc.x, tc.y), (70, 70, 255), cv2.MARKER_TILTED_CROSS, 9, 2)
 
-    # 5. AI Detections + Pin Keypoints + Junctions + Crossings + OCR + Module Regions
+    # 5. AI Detections + Pin Keypoints + Polarity + Junctions + Crossings + OCR + Module Regions
     det_vis = cv2.cvtColor(gray_small, cv2.COLOR_GRAY2BGR)
     for ts in trace.traced_segments:
         cv2.line(det_vis, _pt(ts.x1, ts.y1), _pt(ts.x2, ts.y2), (210, 140, 30), 1, cv2.LINE_AA)
@@ -1960,17 +2130,11 @@ def _build_large_sheet_previews(
         cv2.circle(det_vis, cp, 4, (40, 40, 235), 1)
         cv2.drawMarker(det_vis, cp, (40, 40, 235), cv2.MARKER_TILTED_CROSS, 7, 1)
 
+    det_drawn_plus: List[Tuple[int, int]] = []
     for el in elements:
         bx, by, bw, bh = el.bbox
         p0, p1 = _pt(bx, by), _pt(bx + bw, by + bh)
-        if el.comp_type == "transformer":
-            col = (210, 80, 235)
-        elif el.comp_type == "antenna":
-            col = (40, 200, 235)
-        elif el.comp_type == "ic":
-            col = (240, 120, 175)
-        else:
-            col = (235, 130, 30)
+        col = _comp_color(el.comp_type)
         cv2.rectangle(det_vis, p0, p1, col, 2)
 
         ic_pins = (el.annotations or {}).get("ic_pins") or []
@@ -1990,7 +2154,12 @@ def _build_large_sheet_previews(
                     pp = _pt(float(p["x"]), float(p["y"]))
                     cv2.circle(det_vis, pp, 2, (0, 215, 255), -1)
 
-        lbl_parts = [el.refdes or el.comp_type.upper()]
+        pm_el = (el.annotations or {}).get("plus_mark")
+        if isinstance(pm_el, dict) and "x" in pm_el and "y" in pm_el:
+            _draw_plus_badge(det_vis, float(pm_el["x"]), float(pm_el["y"]), str(pm_el.get("side") or ""), det_drawn_plus)
+
+        ref_clean = (el.refdes or "").strip()
+        lbl_parts = [ref_clean or el.comp_type.upper()]
         if el.part_number:
             lbl_parts.append(el.part_number)
         elif el.value:
@@ -2006,6 +2175,10 @@ def _build_large_sheet_previews(
             1,
             cv2.LINE_AA,
         )
+
+    for pm in plus_marks:
+        if isinstance(pm, dict) and "x" in pm and "y" in pm:
+            _draw_plus_badge(det_vis, float(pm["x"]), float(pm["y"]), str(pm.get("side") or ""), det_drawn_plus)
 
     for tok in ocr_tokens:
         tx, ty, tw, th = tok.bbox
@@ -2027,12 +2200,116 @@ def _build_large_sheet_previews(
             cv2.LINE_AA,
         )
 
+    # 6. Layered diagnostic views (Background, Text, Components, Lines) at capped resolution
+    #    Layer 1: Background (clean ink + amber dotted tracks + coral-outlined excluded blocks)
+    layer_bg_vis = np.full((ph, pw, 3), (20, 24, 30), dtype=np.uint8)
+    layer_bg_vis[bin_small > 0] = (175, 235, 210)
+    for orient_t, coord_t, s0_t, s1_t in dotted_tracks:
+        if orient_t == "H":
+            cv2.line(layer_bg_vis, _pt(s0_t, coord_t), _pt(s1_t, coord_t), (45, 145, 255), 2, cv2.LINE_AA)
+        elif orient_t == "V":
+            cv2.line(layer_bg_vis, _pt(coord_t, s0_t), _pt(coord_t, s1_t), (45, 145, 255), 2, cv2.LINE_AA)
+    for idx_blk, (bx0, by0, bx1, by1) in enumerate(non_circuit_blocks, start=1):
+        p0_b, p1_b = _pt(bx0, by0), _pt(bx1, by1)
+        x0_b, y0_b = max(0, min(pw - 1, p0_b[0])), max(0, min(ph - 1, p0_b[1]))
+        x1_b, y1_b = max(x0_b + 1, min(pw, p1_b[0])), max(y0_b + 1, min(ph, p1_b[1]))
+        # Subtle coral-slate tint on excluded non-circuit blocks
+        sub_bg = layer_bg_vis[y0_b:y1_b, x0_b:x1_b]
+        sub_bg[:] = (sub_bg.astype(np.float32) * 0.62 + np.array([58, 52, 108], dtype=np.float32) * 0.38).astype(np.uint8)
+        cv2.rectangle(layer_bg_vis, (x0_b, y0_b), (x1_b, y1_b), (85, 105, 245), 2)
+        cv2.putText(
+            layer_bg_vis,
+            f"EXCLUDED BLOCK #{idx_blk}",
+            (x0_b + 6, min(ph - 6, y0_b + 16)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.40,
+            (115, 135, 255),
+            1,
+            cv2.LINE_AA,
+        )
+
+    #    Layer 2: Text (color-coded OCR tokens by semantic category + direction badges)
+    layer_txt_vis = cv2.cvtColor(gray_small, cv2.COLOR_GRAY2BGR)
+    cat_cols = {
+        "refdes": (235, 130, 30),
+        "nominal_value": (40, 185, 95),
+        "transistor_code": (190, 60, 235),
+        "ic_code": (220, 90, 170),
+        "part_number": (180, 75, 235),
+        "voltage_point": (30, 150, 245),
+        "external_connection": (30, 200, 235),
+        "net_label": (210, 180, 40),
+        "label": (140, 140, 150),
+    }
+    for tok in ocr_tokens:
+        tx, ty, tw_t, th_t = tok.bbox
+        p0_t, p1_t = _pt(tx, ty), _pt(tx + tw_t, ty + th_t)
+        col_t = cat_cols.get(getattr(tok, "category", "") or "", (160, 100, 230))
+        cv2.rectangle(layer_txt_vis, p0_t, p1_t, col_t, 1)
+
+    #    Layer 3: Components + Polarity (+) + Ports + Dot/T Junctions + Crossings + External Ports
+    layer_comp_vis = cv2.cvtColor(gray_small, cv2.COLOR_GRAY2BGR)
+    for tok in ocr_tokens:
+        tx, ty, tw_t, th_t = tok.bbox
+        p0_t, p1_t = _pt(tx, ty), _pt(tx + tw_t, ty + th_t)
+        if p1_t[0] > p0_t[0] and p1_t[1] > p0_t[1]:
+            layer_comp_vis[p0_t[1] : p1_t[1], p0_t[0] : p1_t[0]] = (248, 248, 248)
+    layer_text_removed_vis = layer_comp_vis.copy()
+    comp_drawn_plus: List[Tuple[int, int]] = []
+    for el in elements:
+        bx, by, bw, bh = el.bbox
+        p0_e, p1_e = _pt(bx, by), _pt(bx + bw, by + bh)
+        col_e = _comp_color(el.comp_type)
+        cv2.rectangle(layer_comp_vis, p0_e, p1_e, col_e, 2)
+        for p in el.ports:
+            if "x" in p and "y" in p:
+                cv2.circle(layer_comp_vis, _pt(float(p["x"]), float(p["y"])), 2, (0, 215, 255), -1)
+        pm_el = (el.annotations or {}).get("plus_mark")
+        if isinstance(pm_el, dict) and "x" in pm_el and "y" in pm_el:
+            _draw_plus_badge(layer_comp_vis, float(pm_el["x"]), float(pm_el["y"]), str(pm_el.get("side") or ""), comp_drawn_plus)
+        ref_clean = (el.refdes or "").strip()
+        tag_e = ref_clean if ref_clean else el.comp_type.upper()
+        cv2.putText(layer_comp_vis, tag_e, (p0_e[0], max(11, p0_e[1] - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.30, col_e, 1, cv2.LINE_AA)
+    for pm in plus_marks:
+        if isinstance(pm, dict) and "x" in pm and "y" in pm:
+            _draw_plus_badge(layer_comp_vis, float(pm["x"]), float(pm["y"]), str(pm.get("side") or ""), comp_drawn_plus)
+    for tj in trace.traced_junctions:
+        if tj.degree == 3 and tj.source == "tee":
+            cv2.drawMarker(layer_comp_vis, _pt(tj.x, tj.y), (235, 210, 40), cv2.MARKER_DIAMOND, 7, 1)
+        else:
+            cv2.circle(layer_comp_vis, _pt(tj.x, tj.y), 3, (40, 220, 80), -1)
+    for tc in trace.traced_crossings:
+        cv2.drawMarker(layer_comp_vis, _pt(tc.x, tc.y), (45, 45, 240), cv2.MARKER_TILTED_CROSS, 7, 1)
+    for ep in external_ports:
+        ex_i, ey_i = _pt(ep.x, ep.y)
+        cv2.drawMarker(layer_comp_vis, (ex_i, ey_i), (235, 65, 235), cv2.MARKER_SQUARE, 9, 2)
+        cv2.putText(
+            layer_comp_vis,
+            ep.label_name,
+            (ex_i + 6, max(12, ey_i - 3)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.34,
+            (210, 40, 210),
+            1,
+            cv2.LINE_AA,
+        )
+
+    #    Layer 4: Lines (connected wire graph + junctions + crossings + external ports)
+    layer_lines_vis = wires_vis.copy()
+    for ep in external_ports:
+        cv2.drawMarker(layer_lines_vis, _pt(ep.x, ep.y), (240, 95, 245), cv2.MARKER_SQUARE, 9, 2)
+
     return {
         "original": _encode_png_b64(orig_small),
         "preprocessed": _encode_png_b64(prep_vis),
         "vectors": _encode_png_b64(vec_vis),
         "wires": _encode_png_b64(wires_vis),
         "detections": _encode_png_b64(det_vis),
+        "layer_background": _encode_png_b64(layer_bg_vis),
+        "layer_text": _encode_png_b64(layer_txt_vis),
+        "layer_text_removed": _encode_png_b64(layer_text_removed_vis),
+        "layer_components": _encode_png_b64(layer_comp_vis),
+        "layer_lines": _encode_png_b64(layer_lines_vis),
     }
 
 
@@ -2087,10 +2364,16 @@ def _merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
         "has_center_tap",
         "has_shield_can",
         "pin_count",
+        "ic_shape",
+        "apex_dir",
+        "invert_polarity_flipped",
         "antenna_type",
         "loop_count",
         "circled",
         "source",
+        "plus_mark",
+        "positive_terminal_side",
+        "variable_symbol",
     ):
         if key in ev and key not in ann:
             ann[key] = ev[key]
@@ -2144,6 +2427,350 @@ def extract_large_schematic(
 
     elements, yolo_junctions, yolo_crossings = _vision_result_to_global_elements(vision_res)
 
+    # Step A2: Fast active-window geometric sweep for triangular op-amps and 45-deg diagonal
+    # bridge rectifier diodes missed by YOLO (strictly inside active non-legend windows!)
+    from .diode_verifier import (
+        build_diode_ports as _build_diode_ports,
+        cathode_dir_to_rotation as _cathode_dir_to_rot,
+        classify_diode_or_polcap as _classify_diode_roi,
+        detect_diagonal_bridge_diodes as _detect_diag_bridge,
+    )
+    from .ic_pin_extractor import detect_triangular_opamps as _detect_tri_opamps
+
+    est_sym_px = float(getattr(tile_plan, "estimated_symbol_px", 80.0) or 80.0)
+    tri_min_dim = max(36, int(round(est_sym_px * 0.50)))
+    tri_max_dim = max(480, int(round(est_sym_px * 6.5)))
+    bridge_min_dim = max(16, int(round(est_sym_px * 0.25)))
+    bridge_max_dim = max(110, int(round(est_sym_px * 1.65)))
+    active_tri_windows = [
+        tw
+        for tw in getattr(tile_plan, "active_windows", tile_plan.windows)
+        if not any(
+            tw.x0 >= bx0 - 16 and tw.y0 >= by0 - 16 and tw.x1 <= bx1 + 16 and tw.y1 <= by1 + 16
+            for bx0, by0, bx1, by1 in non_circuit_blocks
+        )
+    ]
+    if active_tri_windows:
+        def _scan_tile_for_opamps(tw: Any) -> List[DetectedElement]:
+            tx0, ty0, tx1, ty1 = int(tw.x0), int(tw.y0), int(tw.x1), int(tw.y1)
+            local_exist = [
+                DetectedElement(
+                    id=e.id,
+                    comp_type=e.comp_type,
+                    bbox=(e.bbox[0] - tx0, e.bbox[1] - ty0, e.bbox[2], e.bbox[3]),
+                    cx=e.cx - tx0,
+                    cy=e.cy - ty0,
+                    confidence=e.confidence,
+                )
+                for e in elements
+                if (e.bbox[0] + e.bbox[2]) >= tx0 and e.bbox[0] <= tx1
+                and (e.bbox[1] + e.bbox[3]) >= ty0 and e.bbox[1] <= ty1
+            ]
+            local_excl = [
+                (max(0, bx0 - tx0), max(0, by0 - ty0), min(tx1 - tx0, bx1 - tx0), min(ty1 - ty0, by1 - ty0))
+                for bx0, by0, bx1, by1 in non_circuit_blocks
+                if bx1 > tx0 and bx0 < tx1 and by1 > ty0 and by0 < ty1
+            ]
+            tile_bin = _binarize_tile_fast(gray[ty0:ty1, tx0:tx1], opts)
+            tile_bgr = bgr_work[ty0:ty1, tx0:tx1] if bgr_work is not None else None
+            local_found = _detect_tri_opamps(
+                tile_bin,
+                existing_elements=local_exist,
+                bgr=tile_bgr,
+                exclude_rects=local_excl,
+                min_dim=tri_min_dim,
+                max_dim=tri_max_dim,
+            )
+            shifted: List[DetectedElement] = []
+            for op in local_found:
+                bx, by, bw, bh = op.bbox
+                # Require full interior containment inside tile (avoid clipped edge triangles)
+                if bx <= 6 or by <= 6 or (bx + bw) >= (tx1 - tx0 - 6) or (by + bh) >= (ty1 - ty0 - 6):
+                    continue
+                op.bbox = (bx + tx0, by + ty0, bw, bh)
+                op.cx += tx0
+                op.cy += ty0
+                for p in op.ports:
+                    p["x"] = float(p["x"]) + tx0
+                    p["y"] = float(p["y"]) + ty0
+                # Use 'opamp' canonical class consistent with YOLO schema
+                op.comp_type = "opamp"
+                shifted.append(op)
+
+            # Also check for 45-degree diagonal bridge rectifier diodes in this active tile
+            local_bridge = _detect_diag_bridge(
+                tile_bin,
+                existing_elements=local_exist + local_found,
+                bgr=tile_bgr,
+                exclude_rects=local_excl,
+                min_dim=bridge_min_dim,
+                max_dim=bridge_max_dim,
+            )
+            for bd in local_bridge:
+                bx, by, bw, bh = bd.bbox
+                if bx <= 6 or by <= 6 or (bx + bw) >= (tx1 - tx0 - 6) or (by + bh) >= (ty1 - ty0 - 6):
+                    continue
+                bd.bbox = (bx + tx0, by + ty0, bw, bh)
+                bd.cx += tx0
+                bd.cy += ty0
+                for p in bd.ports:
+                    p["x"] = float(p["x"]) + tx0
+                    p["y"] = float(p["y"]) + ty0
+                shifted.append(bd)
+            return shifted
+
+        extra_opamps: List[DetectedElement] = []
+        if max_workers > 1 and len(active_tri_windows) > 1:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                for batch in pool.map(_scan_tile_for_opamps, active_tri_windows):
+                    extra_opamps.extend(batch)
+        else:
+            for tw in active_tri_windows:
+                extra_opamps.extend(_scan_tile_for_opamps(tw))
+
+        # Deduplicate across overlapping tiles against existing elements & each other
+        for op in sorted(extra_opamps, key=lambda e: -e.confidence):
+            ox0, oy0, ow, oh = op.bbox
+            ox1, oy1 = ox0 + ow, oy0 + oh
+            oa = float(max(1, ow * oh))
+            dup = False
+            for ex in elements:
+                ex0, ey0, ew, eh = ex.bbox
+                ix0, iy0 = max(ox0, ex0), max(oy0, ey0)
+                ix1, iy1 = min(ox1, ex0 + ew), min(oy1, ey0 + eh)
+                if ix1 > ix0 and iy1 > iy0:
+                    inter = float((ix1 - ix0) * (iy1 - iy0))
+                    if inter / min(oa, float(max(1, ew * eh))) >= 0.30:
+                        dup = True
+                        break
+            if not dup:
+                op.id = f"vis_tri_{len(elements) + 1}"
+                elements.append(op)
+
+    # Step A3: Fast local-ROI pixel verification of every polcap/diode/zener BEFORE OCR
+    # so misclassified solid-triangle diodes flip polcap -> diode/zener and fix polarity
+    # before RefDes & part numbers are assigned!
+    for el in elements:
+        if el.comp_type not in ("polcap", "diode", "zener"):
+            continue
+        if el.annotations.get("diagonal_bridge_diode"):
+            continue
+        bx, by, bw, bh = el.bbox
+        pad_d = max(18, int(round(0.55 * max(bw, bh))))
+        rx0, ry0 = max(0, bx - pad_d), max(0, by - pad_d)
+        rx1, ry1 = min(orig_w, bx + bw + pad_d), min(orig_h, by + bh + pad_d)
+        if rx1 - rx0 < 16 or ry1 - ry0 < 16:
+            continue
+        roi_bin_d = _binarize_tile_fast(gray[ry0:ry1, rx0:rx1], opts)
+        roi_bgr_d = bgr_work[ry0:ry1, rx0:rx1] if bgr_work is not None else None
+        local_box_d = (bx - rx0, by - ry0, bw, bh)
+        an = _classify_diode_roi(roi_bin_d, local_box_d, bgr=roi_bgr_d)
+        el.annotations["pixel_diode_verdict"] = an.verdict
+        el.annotations["pixel_diode_score"] = round(an.score, 2)
+        if an.verdict in ("diode", "zener") and an.cathode_dir is not None:
+            wc_global = (
+                (an.wire_center_global + (rx0 if an.axis == "V" else ry0))
+                if an.wire_center_global is not None
+                else None
+            )
+            if el.comp_type == "polcap":
+                strong_pix = (
+                    (an.is_hollow_triangle and an.score >= 2.95)
+                    or (
+                        (not an.has_zero_gap)
+                        and an.score >= 2.85
+                        and an.corr >= 0.945
+                        and an.mae <= 0.06
+                        and an.pinch_tot <= 0.54
+                        and an.tri_fill >= 0.93
+                        and an.asymmetry >= 0.55
+                    )
+                    or (
+                        an.has_zener_wings
+                        and (not an.has_zero_gap)
+                        and an.score >= 3.00
+                        and an.corr >= 0.95
+                        and an.mae <= 0.05
+                        and an.pinch_sym <= 0.46
+                        and an.tri_fill >= 0.93
+                    )
+                )
+                if strong_pix:
+                    el.annotations.setdefault("type_refined_from", "polcap")
+                    el.annotations["pixel_verified_diode"] = True
+                    el.comp_type = an.verdict
+                    el.rotation = _cathode_dir_to_rot(an.verdict, an.cathode_dir)
+                    el.ports = _build_diode_ports(el.bbox, an.cathode_dir, wire_center_coord=wc_global)
+                    el.annotations["ports"] = [dict(p) for p in el.ports]
+            else:
+                target_t = el.comp_type
+                if target_t == "diode" and an.has_zener_wings and an.zener_wing_score >= 1.15:
+                    el.annotations.setdefault("type_refined_from", "diode")
+                    target_t = "zener"
+                el.comp_type = target_t
+                el.rotation = _cathode_dir_to_rot(target_t, an.cathode_dir)
+                el.ports = _build_diode_ports(el.bbox, an.cathode_dir, wire_center_coord=wc_global)
+                el.annotations["ports"] = [dict(p) for p in el.ports]
+                el.annotations["pixel_verified_diode"] = True
+
+    # Step A3b: Local-ROI variable passive detection (res -> varres, cap -> varcap) &
+    # capacitor (+) polarity detection + false-junction / crossing suppression!
+    _detect_var_passives = None
+    _detect_cap_plus = None
+    _suppress_plus_juncs = None
+    try:
+        from .variable_passive_detector import detect_variable_passives as _detect_var_passives
+    except ImportError:
+        pass
+    try:
+        from .cap_polarity_detector import (
+            detect_capacitor_plus_marks as _detect_cap_plus,
+            suppress_plus_mark_junctions as _suppress_plus_juncs,
+        )
+    except ImportError:
+        pass
+
+    global_plus_marks: List[Dict[str, Any]] = []
+    plus_junc_suppressed_total = 0
+
+    if _detect_var_passives is not None or _detect_cap_plus is not None:
+        for el in elements:
+            if el.comp_type not in ("res", "cap", "polcap"):
+                continue
+            bx, by, bw, bh = el.bbox
+            pad_p = max(24, int(round(0.75 * max(bw, bh))))
+            rx0, ry0 = max(0, bx - pad_p), max(0, by - pad_p)
+            rx1, ry1 = min(orig_w, bx + bw + pad_p), min(orig_h, by + bh + pad_p)
+            roi_w, roi_h = rx1 - rx0, ry1 - ry0
+            if roi_w < 16 or roi_h < 16:
+                continue
+            local_el = _shift_element_local(el, rx0, ry0, roi_w, roi_h)
+            if local_el is None:
+                continue
+            roi_gray_p = gray[ry0:ry1, rx0:rx1]
+            roi_bin_p = _binarize_tile_fast(roi_gray_p, opts)
+            roi_bgr_p = bgr_work[ry0:ry1, rx0:rx1] if bgr_work is not None else None
+
+            if _detect_var_passives is not None and local_el.comp_type in ("res", "cap", "polcap"):
+                prev_ct = local_el.comp_type
+                _detect_var_passives(roi_bin_p, [local_el], gray=roi_gray_p, bgr=roi_bgr_p)
+                if local_el.comp_type != prev_ct or local_el.annotations.get("variable_symbol"):
+                    el.comp_type = local_el.comp_type
+                    el.rotation = local_el.rotation
+                    shifted_g_ports: List[Dict[str, Any]] = []
+                    for lp in local_el.ports:
+                        gp = dict(lp)
+                        if "x" in gp and "y" in gp:
+                            gp["x"] = round(float(gp["x"]) + rx0, 2)
+                            gp["y"] = round(float(gp["y"]) + ry0, 2)
+                        shifted_g_ports.append(gp)
+                    if shifted_g_ports:
+                        el.ports = shifted_g_ports
+                        el.annotations["ports"] = [dict(gp) for gp in shifted_g_ports]
+                    if "variable_symbol" in local_el.annotations:
+                        vs = local_el.annotations["variable_symbol"]
+                        if isinstance(vs, dict):
+                            vs_g = dict(vs)
+                            if "x" in vs_g and "y" in vs_g:
+                                vs_g["x"] = round(float(vs_g["x"]) + rx0, 2)
+                                vs_g["y"] = round(float(vs_g["y"]) + ry0, 2)
+                            if "wiper_x" in vs_g and "wiper_y" in vs_g:
+                                vs_g["wiper_x"] = round(float(vs_g["wiper_x"]) + rx0, 2)
+                                vs_g["wiper_y"] = round(float(vs_g["wiper_y"]) + ry0, 2)
+                            if isinstance(vs_g.get("bbox"), (list, tuple)) and len(vs_g["bbox"]) == 4:
+                                vbb = vs_g["bbox"]
+                                vs_g["bbox"] = [
+                                    int(round(float(vbb[0]) + rx0)),
+                                    int(round(float(vbb[1]) + ry0)),
+                                    int(round(float(vbb[2]))),
+                                    int(round(float(vbb[3]))),
+                                ]
+                            el.annotations["variable_symbol"] = vs_g
+                            el.vector_evidence["variable_symbol"] = vs_g
+                        else:
+                            el.annotations["variable_symbol"] = vs
+
+            if _detect_cap_plus is not None and local_el.comp_type in ("cap", "polcap"):
+                # Include nearby non-capacitor elements so `+` marks never collide with neighbor bodies
+                roi_plus_els: List[DetectedElement] = [local_el]
+                for other_el in elements:
+                    if other_el.id == el.id or other_el.comp_type in ("cap", "polcap"):
+                        continue
+                    obx, oby, obw, obh = other_el.bbox
+                    if (obx + obw) >= rx0 and obx <= rx1 and (oby + obh) >= ry0 and oby <= ry1:
+                        l_oth = _shift_element_local(other_el, rx0, ry0, roi_w, roi_h)
+                        if l_oth is not None:
+                            roi_plus_els.append(l_oth)
+                cap_res = (
+                    _detect_cap_plus(
+                        roi_bin_p,
+                        roi_plus_els,
+                        gray=roi_gray_p,
+                        bgr=roi_bgr_p,
+                    )
+                    or {}
+                )
+                l_pms = list(cap_res.get("plus_marks") or [])
+                if l_pms or local_el.annotations.get("plus_mark"):
+                    el.comp_type = local_el.comp_type
+                    el.rotation = local_el.rotation
+                    shifted_g_ports_c: List[Dict[str, Any]] = []
+                    for lp in local_el.ports:
+                        gp = dict(lp)
+                        if "x" in gp and "y" in gp:
+                            gp["x"] = round(float(gp["x"]) + rx0, 2)
+                            gp["y"] = round(float(gp["y"]) + ry0, 2)
+                        shifted_g_ports_c.append(gp)
+                    if shifted_g_ports_c:
+                        el.ports = shifted_g_ports_c
+                        el.annotations["ports"] = [dict(gp) for gp in shifted_g_ports_c]
+                    if "positive_terminal_side" in local_el.annotations:
+                        el.annotations["positive_terminal_side"] = local_el.annotations["positive_terminal_side"]
+                        el.vector_evidence["positive_terminal_side"] = local_el.annotations["positive_terminal_side"]
+                        el.vector_evidence["has_plus_mark"] = True
+                    l_pm_ann = local_el.annotations.get("plus_mark")
+                    if isinstance(l_pm_ann, dict) and "x" in l_pm_ann and "y" in l_pm_ann:
+                        g_pm = dict(l_pm_ann)
+                        g_pm["x"] = round(float(l_pm_ann["x"]) + rx0, 2)
+                        g_pm["y"] = round(float(l_pm_ann["y"]) + ry0, 2)
+                        if isinstance(l_pm_ann.get("bbox"), (list, tuple)) and len(l_pm_ann["bbox"]) == 4:
+                            pbb = l_pm_ann["bbox"]
+                            g_pm["bbox"] = [
+                                int(round(float(pbb[0]) + rx0)),
+                                int(round(float(pbb[1]) + ry0)),
+                                int(round(float(pbb[2]))),
+                                int(round(float(pbb[3]))),
+                            ]
+                        g_pm["element_id"] = el.id
+                        el.annotations["plus_mark"] = g_pm
+                        global_plus_marks.append(g_pm)
+                    else:
+                        for pm_item in l_pms:
+                            if not isinstance(pm_item, dict) or "x" not in pm_item or "y" not in pm_item:
+                                continue
+                            g_pm = dict(pm_item)
+                            g_pm["x"] = round(float(pm_item["x"]) + rx0, 2)
+                            g_pm["y"] = round(float(pm_item["y"]) + ry0, 2)
+                            if isinstance(pm_item.get("bbox"), (list, tuple)) and len(pm_item["bbox"]) == 4:
+                                pbb = pm_item["bbox"]
+                                g_pm["bbox"] = [
+                                    int(round(float(pbb[0]) + rx0)),
+                                    int(round(float(pbb[1]) + ry0)),
+                                    int(round(float(pbb[2]))),
+                                    int(round(float(pbb[3]))),
+                                ]
+                            g_pm["element_id"] = el.id
+                            el.annotations.setdefault("plus_mark", g_pm)
+                            global_plus_marks.append(g_pm)
+
+    if global_plus_marks and _suppress_plus_juncs is not None:
+        yolo_junctions, yolo_crossings, sup_yolo = _suppress_plus_juncs(
+            global_plus_marks,
+            junctions=yolo_junctions,
+            crossings=yolo_crossings,
+        )
+        plus_junc_suppressed_total += int(sup_yolo)
+
     # ---- Step B: Detect-First Local OCR + Spatially Partitioned Annotation ----
     ocr_tokens: List[AnnotatedTextToken] = []
     net_flags: List[Dict[str, Any]] = []
@@ -2164,6 +2791,152 @@ def extract_large_schematic(
             bgr=bgr_work,
         )
         elements, _ = _filter_ocr_text_ghosts_spatial(elements, ocr_tokens)
+
+        # Component-anchored local flanking-strip vertical OCR rescue for vertical 2-terminal
+        # components still missing a nearby RefDes or Value after tiled OCR (batched single pass)
+        try:
+            from .ocr_annotator import _extract_tokens_from_raw_box, _get_ocr_engine, classify_text_token
+            from .vertical_ocr import (
+                _extract_vertical_text_columns,
+                _is_vertical_two_terminal,
+                clean_image_for_vertical_ocr,
+                recognize_vertical_crops_dual_orientation,
+            )
+
+            _ocr_eng = _get_ocr_engine()
+            if _ocr_eng is not None and hasattr(_ocr_eng, "text_recognizer") and ocr_tokens:
+                _tcell = 160
+                _tok_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
+                for _tk in ocr_tokens:
+                    _tok_grid[(int(_tk.cx // _tcell), int(_tk.cy // _tcell))].append(_tk)
+
+                _el_grid: Dict[Tuple[int, int], List[BBox]] = defaultdict(list)
+                for _e in elements:
+                    if _e.comp_type != "gnd":
+                        _el_grid[(int(_e.cx // _tcell), int(_e.cy // _tcell))].append(_e.bbox)
+
+                _cand_boxes: List[Tuple[int, int, int, int]] = []
+                _cand_crops: List[np.ndarray] = []
+                for _el in elements:
+                    if not _is_vertical_two_terminal(_el):
+                        continue
+                    _ex, _ey, _ew, _eh = _el.bbox
+                    _gx, _gy = int(_el.cx // _tcell), int(_el.cy // _tcell)
+                    _near_toks = [
+                        t
+                        for dy in (-1, 0, 1)
+                        for dx in (-1, 0, 1)
+                        for t in _tok_grid.get((_gx + dx, _gy + dy), ())
+                    ]
+                    _rad = max(72.0, 1.4 * max(_ew, _eh))
+                    _has_r = False
+                    _has_v = False
+                    for _tk in _near_toks:
+                        if _tk.score < 0.42:
+                            continue
+                        _tx, _ty, _tw, _th = _tk.bbox
+                        _d = math.hypot(max(0.0, _ex - (_tx + _tw), _tx - (_ex + _ew)), max(0.0, _ey - (_ty + _th), _ty - (_ey + _eh)))
+                        if _d <= _rad:
+                            if _tk.role == "refdes":
+                                _has_r = True
+                            elif _tk.role in ("value", "part_number"):
+                                _has_v = True
+                    if _has_r and _has_v:
+                        continue
+
+                    _sw = max(56, min(104, int(round(1.55 * max(_ew, _eh)))))
+                    _py = max(36, min(80, int(round(0.65 * max(_ew, _eh)))))
+                    _rx0, _ry0 = max(0, _ex - _sw), max(0, _ey - _py)
+                    _rx1, _ry1 = min(orig_w, _ex + _ew + _sw), min(orig_h, _ey + _eh + _py)
+                    if _rx1 - _rx0 < 24 or _ry1 - _ry0 < 24:
+                        continue
+                    _roi_bgr = (
+                        bgr_work[_ry0:_ry1, _rx0:_rx1]
+                        if bgr_work is not None
+                        else cv2.cvtColor(gray[_ry0:_ry1, _rx0:_rx1], cv2.COLOR_GRAY2BGR)
+                    )
+                    _near_boxes = [
+                        (bx - _rx0, by - _ry0, bw, bh)
+                        for dy in (-1, 0, 1)
+                        for dx in (-1, 0, 1)
+                        for (bx, by, bw, bh) in _el_grid.get((_gx + dx, _gy + dy), ())
+                        if (bx + bw) >= _rx0 and bx <= _rx1 and (by + bh) >= _ry0 and by <= _ry1
+                    ]
+                    _clean_roi = clean_image_for_vertical_ocr(
+                        _roi_bgr,
+                        None,
+                        bgr=_roi_bgr if bgr_work is not None else None,
+                        component_bboxes=_near_boxes,
+                        min_wire_len=48,
+                    )
+                    _lx0, _lx1 = _ex - _rx0, (_ex + _ew) - _rx0
+                    for _sx0, _sx1 in ((0, max(0, _lx0 + 2)), (max(0, _lx1 - 2), _rx1 - _rx0)):
+                        if _sx1 - _sx0 < 14:
+                            continue
+                        for _cx0, _cy0, _cx1, _cy1 in _extract_vertical_text_columns(_clean_roi[:, _sx0:_sx1]):
+                            _gx0, _gy0 = _rx0 + _sx0 + _cx0, _ry0 + _cy0
+                            _gx1, _gy1 = _rx0 + _sx0 + _cx1, _ry0 + _cy1
+                            _ba = float(max(1, (_gx1 - _gx0) * (_gy1 - _gy0)))
+                            _cov = any(
+                                _tk.role != "other"
+                                and _tk.score >= 0.68
+                                and (max(0, min(_gx1, _tk.bbox[0] + _tk.bbox[2]) - max(_gx0, _tk.bbox[0]))
+                                     * max(0, min(_gy1, _tk.bbox[1] + _tk.bbox[3]) - max(_gy0, _tk.bbox[1])))
+                                / max(1.0, min(_ba, float(max(1, _tk.bbox[2] * _tk.bbox[3]))))
+                                >= 0.72
+                                for _tk in _near_toks
+                            )
+                            if not _cov:
+                                _cand_boxes.append((_gx0, _gy0, _gx1, _gy1))
+                                _cand_crops.append(
+                                    cv2.rotate(
+                                        _clean_roi[_cy0:_cy1, _sx0 + _cx0 : _sx0 + _cx1],
+                                        cv2.ROTATE_90_CLOCKWISE,
+                                    )
+                                )
+
+                if _cand_crops:
+                    from .ocr_annotator import classify_token_category as _classify_cat
+
+                    _recs = recognize_vertical_crops_dual_orientation(
+                        _ocr_eng, _cand_crops, classify_text_token, return_orientations=True
+                    )
+                    for (_gx0, _gy0, _gx1, _gy1), _rec_item in zip(_cand_boxes, _recs):
+                        _txt, _sc = _rec_item[0], _rec_item[1]
+                        _vdir = str(_rec_item[2]) if len(_rec_item) >= 3 else "V"
+                        if _sc < 0.36 or not _txt.strip():
+                            continue
+                        for _st in _extract_tokens_from_raw_box(_txt, _gx0, _gy0, _gx1, _gy1, _sc):
+                            if _st.role in ("refdes", "value", "part_number", "multi_refdes"):
+                                _st.direction = _vdir
+                                _st.angle_deg = 270.0 if _vdir == "V_DOWN" else 90.0
+                                _st.category = _classify_cat(_st)
+                                ocr_tokens.append(_st)
+        except Exception:
+            pass
+
+        # Component-anchored subscript & constrained-CTC RefDes rescue for ALL components
+        # still missing a nearby compatible RefDes across the sheet (single batched pass!)
+        try:
+            from .ocr_annotator import _get_ocr_engine
+            from .subscript_refdes import rescue_missing_component_refdes
+
+            _ref_eng = _get_ocr_engine()
+            if _ref_eng is not None and hasattr(_ref_eng, "text_recognizer"):
+                _rescued_refs = rescue_missing_component_refdes(
+                    gray,
+                    None,
+                    elements,
+                    ocr_tokens,
+                    bgr=bgr_work,
+                    eng=_ref_eng,
+                    exclude_rects=non_circuit_blocks,
+                )
+                if _rescued_refs:
+                    ocr_tokens.extend(_rescued_refs)
+        except Exception:
+            pass
+
         _reconcile_polcap_diode_spatial(elements, ocr_tokens)
         annotated_elements, ocr_tokens, net_flags = annotate_large_sheet_elements(elements, ocr_tokens)
         _reconcile_borderline_classes_with_ocr(annotated_elements)
@@ -2174,6 +2947,15 @@ def extract_large_schematic(
     for i, el in enumerate(annotated_elements, start=1):
         el.id = f"vis_{i}"
 
+    # Rebuild global_plus_marks synced to finalized surviving element IDs
+    synced_plus_marks: List[Dict[str, Any]] = []
+    for el in annotated_elements:
+        pm = (el.annotations or {}).get("plus_mark")
+        if isinstance(pm, dict) and "x" in pm and "y" in pm:
+            pm["element_id"] = el.id
+            synced_plus_marks.append(pm)
+    global_plus_marks = synced_plus_marks
+
     # ---- Step B2: Fast Local-ROI IC & Multi-Pin Op-Amp Pin-Number Extraction ----
     # 1. Pre-snap every `ic` box onto its exact ink frame and unify any co-linear fragments
     #    sharing the exact same top/bottom (or left/right) rails into ONE unified IC.
@@ -2181,8 +2963,10 @@ def extract_large_schematic(
     #    BEFORE Step C wire tracing so tile-local graph tracing resolves every IC pin's net!
     from .ic_pin_extractor import (
         bind_traced_nets_to_ic_pins,
+        detect_triangular_opamps,
         extract_ic_pins_and_numbers,
         has_valid_ic_frame,
+        has_valid_opamp_triangle,
         snap_ic_bbox_to_frame,
     )
 
@@ -2248,6 +3032,20 @@ def extract_large_schematic(
                 and (inner_pink_frac >= 0.15 or (el.confidence >= 0.85 and min(sw, sh) >= 120))
             )
             if not is_shaded_badged_ic:
+                # Check whether this non-rectangular 'ic' box is actually a triangular op-amp IC!
+                tri_check_bin = roi_bin
+                if bgr_work is not None and inner_pink_frac >= 0.15:
+                    tri_check_bin = _binarize_tile_fast(bgr_work[ry0:ry1, rx0:rx1, 2], opts)
+                is_tri, tri_dir, tri_local = has_valid_opamp_triangle(tri_check_bin, (bx - rx0, by - ry0, bw, bh))
+                if is_tri and enclosed_after < 2:
+                    el.comp_type = "opamp"
+                    el.bbox = (tri_local[0] + rx0, tri_local[1] + ry0, tri_local[2], tri_local[3])
+                    el.cx = el.bbox[0] + 0.5 * el.bbox[2]
+                    el.cy = el.bbox[1] + 0.5 * el.bbox[3]
+                    el.rotation = {"R": "R0", "L": "M0", "D": "R90", "U": "R270"}[tri_dir]
+                    el.annotations["ic_shape"] = "triangle"
+                    el.annotations["apex_dir"] = tri_dir
+                    continue
                 if not el.part_number or min(sw, sh) < 16 or max(sw, sh) / max(1.0, float(min(sw, sh))) > 9.5:
                     drop_ic_idxs.append(idx)
                     continue
@@ -2293,6 +3091,15 @@ def extract_large_schematic(
 
     for i, el in enumerate(annotated_elements, start=1):
         el.id = f"vis_{i}"
+
+    # Rebuild global_plus_marks synced to finalized surviving element IDs
+    synced_plus_marks: List[Dict[str, Any]] = []
+    for el in annotated_elements:
+        pm = (el.annotations or {}).get("plus_mark")
+        if isinstance(pm, dict) and "x" in pm and "y" in pm:
+            pm["element_id"] = el.id
+            synced_plus_marks.append(pm)
+    global_plus_marks = synced_plus_marks
 
     for el in annotated_elements:
         if el.comp_type not in ("ic", "opamp", "opamp2"):
@@ -2409,6 +3216,11 @@ def extract_large_schematic(
         el.annotations["ic_pins"] = global_pins
         el.annotations["pin_count"] = len(global_pins)
         el.vector_evidence["pin_count"] = len(global_pins)
+        for t_key in ("ic_shape", "apex_dir", "invert_polarity_flipped"):
+            if t_key in local_el.annotations:
+                el.annotations[t_key] = local_el.annotations[t_key]
+            if t_key in local_el.vector_evidence:
+                el.vector_evidence[t_key] = local_el.vector_evidence[t_key]
         if el.comp_type == "ic" or len(global_pins) >= 4:
             out_off = 8.0 if el.comp_type == "ic" else 0.0
             pin_ports = []
@@ -2460,10 +3272,11 @@ def extract_large_schematic(
                     return True
         return False
 
-    # Spatially assign elements, junctions, crossings, OCR tokens, net flags to overlapping tiles
+    # Spatially assign elements, junctions, crossings, plus marks, OCR tokens, net flags to overlapping tiles
     tile_els: Dict[str, List[DetectedElement]] = defaultdict(list)
     tile_juncs: Dict[str, List[Tuple[float, float, float]]] = defaultdict(list)
     tile_cross: Dict[str, List[Tuple[float, float, float]]] = defaultdict(list)
+    tile_plus_marks: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     tile_toks: Dict[str, List[AnnotatedTextToken]] = defaultdict(list)
     tile_flags: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
@@ -2498,6 +3311,12 @@ def extract_large_schematic(
         for tw in _candidate_tiles_for_box(cx_p, cy_p, cx_p, cy_p):
             if tw.x0 <= cx_p <= tw.x1 and tw.y0 <= cy_p <= tw.y1:
                 tile_cross[tw.tile_id].append((cx_p, cy_p, cc))
+
+    for pm in global_plus_marks:
+        px_m, py_m = float(pm["x"]), float(pm["y"])
+        for tw in _candidate_tiles_for_box(px_m - 12.0, py_m - 12.0, px_m + 12.0, py_m + 12.0):
+            if tw.x0 - 16 <= px_m <= tw.x1 + 16 and tw.y0 - 16 <= py_m <= tw.y1 + 16:
+                tile_plus_marks[tw.tile_id].append(pm)
 
     for tok in ocr_tokens:
         tx, ty, tw_b, th_b = tok.bbox
@@ -2561,6 +3380,7 @@ def extract_large_schematic(
             global_net_flags=tile_flags.get(tw.tile_id, ()),
             opts=opts,
             corridor_only=is_corr,
+            global_plus_marks=tile_plus_marks.get(tw.tile_id, ()),
         )
 
     tile_outputs: List[TileTraceOutput] = []
@@ -2576,12 +3396,31 @@ def extract_large_schematic(
     raw_global_ext_ports: List[ExternalPort] = []
     agg_repair_stats: Dict[str, int] = defaultdict(int)
     agg_dotted_counts: Dict[str, int] = defaultdict(int)
+    raw_global_dotted_tracks: List[Tuple[str, float, float, float]] = []
     for to in tile_outputs:
         raw_global_ext_ports.extend(to.external_ports)
+        raw_global_dotted_tracks.extend(to.dotted_tracks)
+        plus_junc_suppressed_total += int(to.plus_junctions_suppressed)
         for k, v in (getattr(to.trace, "repair_stats", None) or {}).items():
             agg_repair_stats[k] += int(v)
         for k, v in (getattr(to.trace, "dotted_counts", None) or {}).items():
             agg_dotted_counts[k] += int(v)
+
+    # Deduplicate & retain longest global dotted tracks for Stage 1 Layer catalog & preview
+    raw_global_dotted_tracks.sort(key=lambda t: abs(t[3] - t[2]), reverse=True)
+    global_dotted_tracks: List[Tuple[str, float, float, float]] = []
+    for orient_t, coord_t, s0_t, s1_t in raw_global_dotted_tracks:
+        if len(global_dotted_tracks) >= 150:
+            break
+        lo_t, hi_t = min(s0_t, s1_t), max(s0_t, s1_t)
+        dup_t = any(
+            o2 == orient_t
+            and abs(c2 - coord_t) <= 8.0
+            and (min(hi_t, max(a2, b2)) - max(lo_t, min(a2, b2))) >= 0.5 * max(1.0, hi_t - lo_t)
+            for o2, c2, a2, b2 in global_dotted_tracks
+        )
+        if not dup_t:
+            global_dotted_tracks.append((orient_t, coord_t, lo_t, hi_t))
 
     global_ext_ports: List[ExternalPort] = []
     raw_global_ext_ports.sort(key=lambda p: (-float(p.confidence), int(p.y // 32), int(p.x)))
@@ -2620,11 +3459,22 @@ def extract_large_schematic(
     )
     global_trace = stitched.trace
 
+    # Belt-and-suspenders: suppress any remaining stitched junctions/crossings on capacitor '+' marks
+    if global_plus_marks and _suppress_plus_juncs is not None:
+        gj_filt, gc_filt, sup_st = _suppress_plus_juncs(
+            global_plus_marks,
+            junctions=global_trace.traced_junctions,
+            crossings=global_trace.traced_crossings,
+        )
+        global_trace.traced_junctions = gj_filt
+        global_trace.traced_crossings = gc_filt
+        plus_junc_suppressed_total += int(sup_st)
+
     # ---- Step D: Global SchematicModel Projection, Modules & Crisp Previews ----
     spans = [
         max(el.bbox[2], el.bbox[3])
         for el in annotated_elements
-        if el.comp_type in ("res", "ind", "npn", "pnp", "voltage")
+        if el.comp_type in ("res", "varres", "ind", "npn", "pnp", "voltage")
     ]
     if spans:
         med_span = float(np.median(spans))
@@ -2646,22 +3496,38 @@ def extract_large_schematic(
         key=lambda i: (int(comp_elements_ordered[i].cy // 64), int(comp_elements_ordered[i].cx)),
     )
 
+    from .subscript_refdes import assign_collision_free_refdes
+
     components: List[ComponentModel] = []
     ordered_comp_elements: List[DetectedElement] = []
     remapped_touches: Dict[int, List[PinTouch]] = {}
     remapped_two_pin: Dict[int, bool] = {}
     old_to_new_idx: Dict[int, int] = {}
 
-    prefix_counts: Dict[str, int] = defaultdict(int)
-    used_refdes: Set[str] = set()
     comp_id_num = 1
-
+    valid_ordered: List[Tuple[int, DetectedElement, Any]] = []
     for old_idx in order_indices:
         el = comp_elements_ordered[old_idx]
-        ctype = el.comp_type
-        sym = SYMBOL_LIBRARY.get(ctype)
+        sym = SYMBOL_LIBRARY.get(el.comp_type)
         if not sym:
             continue
+        valid_ordered.append((old_idx, el, sym))
+
+    resolved_large_refs = assign_collision_free_refdes([(el, sym.prefix) for _, el, sym in valid_ordered])
+
+    refdes_assigned_ls = 0
+    values_assigned_ls = 0
+    for (old_idx, el, sym), (refdes, refdes_source, dup_orig) in zip(valid_ordered, resolved_large_refs):
+        ctype = el.comp_type
+
+        if refdes_source == "ocr" and refdes and refdes.strip():
+            final_refdes = refdes.strip()
+            final_refdes_source = "ocr"
+            refdes_assigned_ls += 1
+        else:
+            final_refdes = ""
+            final_refdes_source = "none"
+            dup_orig = None
 
         scx = el.cx * grid_scale + offset_x
         scy = el.cy * grid_scale + offset_y
@@ -2669,7 +3535,7 @@ def extract_large_schematic(
 
         if el.ports:
             if el.rotation in ("R0", "R180") and ctype in (
-                "res", "cap", "polcap", "ind", "diode", "zener", "voltage", "current"
+                "res", "varres", "cap", "varcap", "polcap", "ind", "diode", "zener", "voltage", "current"
             ):
                 tb_ports = [p for p in el.ports if p.get("side") in ("T", "B")]
                 if tb_ports:
@@ -2677,7 +3543,7 @@ def extract_large_schematic(
                     pin0_dx, _ = transform_point(sym.pins[0].dx, sym.pins[0].dy, el.rotation)
                     sx = snap_to_grid(wx - pin0_dx)
             elif el.rotation in ("R90", "R270") and ctype in (
-                "res", "cap", "polcap", "ind", "diode", "zener", "voltage", "current"
+                "res", "varres", "cap", "varcap", "polcap", "ind", "diode", "zener", "voltage", "current"
             ):
                 lr_ports = [p for p in el.ports if p.get("side") in ("L", "R")]
                 if lr_ports:
@@ -2685,17 +3551,11 @@ def extract_large_schematic(
                     _, pin0_dy = transform_point(sym.pins[0].dx, sym.pins[0].dy, el.rotation)
                     sy = snap_to_grid(wy - pin0_dy)
 
-        if el.refdes and el.refdes.strip().upper() not in used_refdes:
-            refdes = el.refdes.strip()
-        else:
-            prefix_counts[sym.prefix] += 1
-            while f"{sym.prefix}{prefix_counts[sym.prefix]}".upper() in used_refdes:
-                prefix_counts[sym.prefix] += 1
-            refdes = f"{sym.prefix}{prefix_counts[sym.prefix]}"
-        used_refdes.add(refdes.upper())
-
         part_number = el.part_number.strip() if el.part_number else None
         ann = _merge_element_annotations(el)
+        ann["refdes_source"] = final_refdes_source
+        if dup_orig:
+            ann.setdefault("orig_refdes", dup_orig)
 
         model_name: Optional[str] = ann.get("spice_model")
         if not model_name and part_number:
@@ -2712,6 +3572,7 @@ def extract_large_schematic(
             value = normalize_vintage_value(el.value, ctype)
             if ctype == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", value):
                 value = f"{value}u"
+            values_assigned_ls += 1
         elif part_number:
             value = part_number
         else:
@@ -2726,7 +3587,7 @@ def extract_large_schematic(
 
         comp = ComponentModel(
             id=f"c{comp_id_num}",
-            refdes=refdes,
+            refdes=final_refdes,
             type=ctype,
             value=value,
             model=model_name,
@@ -2753,9 +3614,8 @@ def extract_large_schematic(
             remapped_net_to_comps[net_name] = mapped
 
     if components:
-        electrical_nets: Set[str] = (
-            {"0"} | set(remapped_net_to_comps.keys()) | set(global_trace.flag_to_net.values())
-        )
+        # Strictly component-anchored electrical nets (ZERO 0-component floating/label-only nets!)
+        electrical_nets: Set[str] = set(remapped_net_to_comps.keys())
         elec_segments = [s for s in global_trace.traced_segments if s.net_name in electrical_nets]
         elec_junctions = [j for j in global_trace.traced_junctions if j.net_name in electrical_nets]
         elec_crossings = [
@@ -2763,7 +3623,7 @@ def extract_large_schematic(
             for c in global_trace.traced_crossings
             if (c.h_net in electrical_nets) or (c.v_net in electrical_nets)
         ]
-        reported_net_count = len(electrical_nets & ({s.net_name for s in elec_segments} | set(remapped_net_to_comps.keys()) | {"0"}))
+        reported_net_count = len(electrical_nets)
     else:
         elec_segments = global_trace.traced_segments
         elec_junctions = global_trace.traced_junctions
@@ -2842,6 +3702,9 @@ def extract_large_schematic(
         modules=detected_modules,
         non_circuit_blocks=non_circuit_blocks,
         max_side=2400,
+        plus_marks=global_plus_marks,
+        external_ports=global_ext_ports,
+        dotted_tracks=global_dotted_tracks,
     )
 
     vector_svg = _build_compact_vector_svg(orig_w, orig_h, projected_trace, annotated_elements)
@@ -2887,6 +3750,147 @@ def extract_large_schematic(
     vision_junc_count = len(getattr(vision_res, "junctions", []) or [])
     vision_cross_count = len(getattr(vision_res, "crossings", []) or [])
 
+    from collections import Counter as _Counter
+    from .layers import build_layers_catalog as _build_layers_catalog
+    from .ocr_annotator import classify_token_category as _classify_cat_ls
+
+    _ls_cat_counts: _Counter[str] = _Counter()
+    _ls_dir_counts: _Counter[str] = _Counter()
+    for _tk in ocr_tokens:
+        if _tk.direction not in ("H", "V", "V_DOWN"):
+            _tk.direction = "V" if _tk.bbox[3] > _tk.bbox[2] * 1.45 else "H"
+        _tk.angle_deg = 90.0 if _tk.direction == "V" else (270.0 if _tk.direction == "V_DOWN" else 0.0)
+        if not _tk.category:
+            _tk.category = _classify_cat_ls(_tk)
+        _ls_cat_counts[_tk.category] += 1
+        _ls_dir_counts[_tk.direction] += 1
+
+    _ls_comp_by_type = dict(_Counter(c.type for c in components))
+    _ls_gnd_count = sum(1 for e in annotated_elements if e.comp_type == "gnd")
+    _ls_dot_junc_dicts = [
+        {"x": j.x, "y": j.y, "kind": "dot", "confidence": 0.9, "source": j.source or "fused"}
+        for j in projected_trace.traced_junctions
+        if j.degree >= 4 or j.source != "tee"
+    ]
+    _ls_tee_junc_dicts = [
+        {"x": j.x, "y": j.y, "kind": "tee", "confidence": 0.9, "source": j.source or "tee"}
+        for j in projected_trace.traced_junctions
+        if j.degree == 3 and j.source == "tee"
+    ]
+    _ls_cross_dicts = [
+        {"x": c.x, "y": c.y, "kind": "crossing", "confidence": 0.9, "source": c.source or "fused"}
+        for c in projected_trace.traced_crossings
+    ]
+
+    _ls_bg_items: List[Dict[str, Any]] = []
+    for idx_blk, (bx0, by0, bx1, by1) in enumerate(non_circuit_blocks, start=1):
+        bw_blk = max(1, int(bx1 - bx0))
+        bh_blk = max(1, int(by1 - by0))
+        _ls_bg_items.append(
+            {
+                "kind": "excluded_block",
+                "subtype": "non_circuit_block",
+                "orient": "block",
+                "bbox": [int(bx0), int(by0), bw_blk, bh_blk],
+                "length": round(float(max(bw_blk, bh_blk)), 1),
+                "label": f"Excluded non-circuit block #{idx_blk} ({bw_blk}x{bh_blk}px)",
+            }
+        )
+    for idx_tr, (orient_t, coord_t, s0_t, s1_t) in enumerate(global_dotted_tracks, start=1):
+        span_t = round(abs(float(s1_t) - float(s0_t)), 1)
+        if orient_t == "H":
+            bbox_tr = [int(round(min(s0_t, s1_t))), int(round(coord_t)) - 2, max(1, int(round(span_t))), 4]
+        else:
+            bbox_tr = [int(round(coord_t)) - 2, int(round(min(s0_t, s1_t))), 4, max(1, int(round(span_t)))]
+        _ls_bg_items.append(
+            {
+                "kind": "dotted_track",
+                "subtype": "dotted",
+                "orient": str(orient_t),
+                "bbox": bbox_tr,
+                "length": span_t,
+                "label": f"{orient_t} dotted track #{idx_tr} ({int(round(span_t))}px)",
+            }
+        )
+
+    _ls_bg_summary = {
+        "dotted_pixels_masked": sum(int(to.dotted_pixels_masked) for to in tile_outputs),
+        "dotted_tracks": len(global_dotted_tracks),
+        "border_segments": 0,
+        "excluded_blocks": len(non_circuit_blocks),
+        "counts_by_kind": dict(agg_dotted_counts),
+        "healed_intersections": sum(int(to.bg_healed_intersections) for to in tile_outputs),
+        "stroke_width": 2.4,
+    }
+    _ls_txt_summary = {
+        "token_count": len(ocr_tokens),
+        "text_pixels_masked": sum(int(to.text_pixels_masked) for to in tile_outputs),
+        "healed_intersections": sum(int(to.text_healed_intersections) for to in tile_outputs),
+        "counts_by_category": dict(_ls_cat_counts),
+        "counts_by_direction": dict(_ls_dir_counts),
+    }
+    _ls_comp_summary = {
+        "component_count": len(components),
+        "ground_count": _ls_gnd_count,
+        "components_by_type": _ls_comp_by_type,
+        "varres": int(_ls_comp_by_type.get("varres", 0)),
+        "varcap": int(_ls_comp_by_type.get("varcap", 0)),
+        "cap_plus_marks": len(global_plus_marks),
+        "plus_junctions_suppressed": int(plus_junc_suppressed_total),
+        "dot_junctions": len(_ls_dot_junc_dicts),
+        "t_junctions": len(_ls_tee_junc_dicts),
+        "plain_crossings": len(projected_trace.traced_crossings),
+        "external_ports": len(global_ext_ports),
+        "vision_active": True,
+    }
+    _ls_lines_summary = {
+        "wire_count": len(sch_wires),
+        "traced_segments": len(projected_trace.traced_segments),
+        "traced_junctions": len(projected_trace.traced_junctions),
+        "traced_crossings": len(projected_trace.traced_crossings),
+        "schematic_junctions": len(sch_junctions),
+        "net_count": int(reported_net_count),
+        "dangling_tips_remaining": int(agg_repair_stats.get("dangling_tips_remaining", 0)),
+        "floating_segments_dropped": int(agg_repair_stats.get("floating_segments_dropped", 0)),
+    }
+    _ls_lbl_summary = {
+        "refdes_assigned": refdes_assigned_ls,
+        "labeled_refdes": refdes_assigned_ls,
+        "unlabeled_refdes": max(0, len(components) - refdes_assigned_ls),
+        "values_assigned": values_assigned_ls,
+        "tokens_used": sum(1 for t in ocr_tokens if t.assigned_element_id is not None),
+        "tokens_total": len(ocr_tokens),
+        "part_numbers_assigned": sum(1 for c in components if c.part_number),
+        "notes_emitted": len(unmatched_notes),
+    }
+    _ls_catalog = _build_layers_catalog(
+        bg_summary=_ls_bg_summary,
+        bg_items=_ls_bg_items,
+        text_summary=_ls_txt_summary,
+        ocr_tokens=ocr_tokens,
+        comp_summary=_ls_comp_summary,
+        components=components,
+        comp_elements=ordered_comp_elements,
+        plus_marks=global_plus_marks,
+        dot_junctions=_ls_dot_junc_dicts,
+        t_junctions=_ls_tee_junc_dicts,
+        plain_crossings=_ls_cross_dicts,
+        external_ports=global_ext_ports,
+        lines_summary=_ls_lines_summary,
+        trace_result=projected_trace,
+        labeling_summary=_ls_lbl_summary,
+        notes=unmatched_notes,
+    )
+    _ls_layers_meta = {
+        "architecture": "5_stage_layered_tiled_v1",
+        "background": _ls_bg_summary,
+        "text": _ls_txt_summary,
+        "components": _ls_comp_summary,
+        "lines": _ls_lines_summary,
+        "labeling": _ls_lbl_summary,
+        "catalog": _ls_catalog,
+    }
+
     return {
         "schematic": schematic,
         "meta": {
@@ -2926,12 +3930,17 @@ def extract_large_schematic(
             ],
             "wire_repair_stats": dict(agg_repair_stats),
             "dotted_outlines_suppressed": dict(agg_dotted_counts),
+            "layers": _ls_layers_meta,
             "quality_warning": None,
         },
         "ocr_tokens": [
             {
                 "text": t.text,
                 "kind": t.role,
+                "category": t.category,
+                "direction": t.direction,
+                "angle_deg": t.angle_deg,
+                "bbox": list(t.bbox),
                 "score": round(t.score, 2),
                 "used": bool(t.assigned_element_id),
                 "comp_hint": t.comp_hint,

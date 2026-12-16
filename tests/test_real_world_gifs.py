@@ -3,7 +3,7 @@ Real-world vintage analog electronic circuit GIF integration tests.
 
 Uses genuine palette-indexed .gif schematic diagrams sourced from classic
 analog electronics archives (Elliott Sound Products & Talking Electronics)
-stored in tests/real_circuits/.
+stored in schematics/.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from backend.ltspice_asc import import_ltspice_asc
 from backend.main import app
 
-REAL_DIR = Path(__file__).resolve().parent / "real_circuits"
+REAL_DIR = Path(__file__).resolve().parent.parent / "schematics"
 client = TestClient(app)
 
 

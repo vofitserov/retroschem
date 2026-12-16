@@ -32,9 +32,12 @@ from .vintage_library import (
     SYMBOL_LIBRARY,
     VINTAGE_MODELS,
     eval_source_at_time,
+    get_tapped_ind_tap_fraction,
+    is_tapped_inductor,
     parse_source_spec,
     parse_spice_value,
     parse_transformer_value,
+    split_tapped_inductance,
 )
 
 VT = 0.02585199  # Thermal voltage at 300 K (26.85 C)
@@ -91,6 +94,7 @@ class _MNACircuit:
 
         self.devices: List[_CompiledDevice] = []
         self.n_branches = 0
+        unconnected_keys = {(c.id, pname) for c, pname, _ in topo.unconnected_pins}
 
         for comp in schematic.components:
             sym = SYMBOL_LIBRARY.get(comp.type)
@@ -104,16 +108,68 @@ class _MNACircuit:
                 r = parse_spice_value(comp.value)
                 r = max(1e-3, r if r and r > 0 else 10_000.0)
                 self.devices.append(_CompiledDevice(comp, nodes, val_num=r, params={}))
-            elif comp.type in ("cap", "polcap"):
+            elif comp.type == "varres":
+                r = parse_spice_value(comp.value)
+                r = max(1e-3, r if r and r > 0 else 10_000.0)
+                try:
+                    w_pos = float((comp.params or {}).get("wiper", 0.5))
+                except (TypeError, ValueError):
+                    w_pos = 0.5
+                w_pos = max(1e-3, min(1.0 - 1e-3, w_pos))
+                w_net = pmap.get("W", "")
+                use_wiper = (
+                    len(nodes) >= 3
+                    and (comp.id, "W") not in unconnected_keys
+                    and w_net not in ("", "NC", pmap.get("1", ""), pmap.get("2", ""))
+                )
+                self.devices.append(
+                    _CompiledDevice(comp, nodes, val_num=r, params={"wiper": w_pos, "use_wiper": use_wiper})
+                )
+            elif comp.type in ("cap", "polcap", "varcap"):
                 c = parse_spice_value(comp.value)
-                c = max(1e-15, c if c and c > 0 else 1e-7)
+                default_c = 50e-12 if comp.type == "varcap" else 1e-7
+                c = max(1e-15, c if c and c > 0 else default_c)
                 self.devices.append(_CompiledDevice(comp, nodes, val_num=c, params={}))
-            elif comp.type == "ind":
+            elif comp.type in ("ind", "ind_tapped"):
                 lval = parse_spice_value(comp.value)
                 lval = max(1e-12, lval if lval and lval > 0 else 1e-2)
+                if is_tapped_inductor(comp):
+                    tap_key = next((k for k in ("TAP", "TAP1", "CT") if k in pmap), "TAP")
+                    tap_net = pmap.get(tap_key, "")
+                    use_tap = (
+                        (comp.id, tap_key) not in unconnected_keys
+                        and tap_net not in ("", "NC", pmap.get("1", ""), pmap.get("2", ""))
+                    )
+                    if use_tap:
+                        tap_f = get_tapped_ind_tap_fraction(comp)
+                        l1, l2, k_val = split_tapped_inductance(lval, tap_f, k=0.99)
+                        m = k_val * math.sqrt(l1 * l2)
+                        b1 = self.n_nodes + self.n_branches
+                        b2 = self.n_nodes + self.n_branches + 1
+                        self.n_branches += 2
+                        ntap_idx = self.node_to_idx.get(tap_net, -1)
+                        self.devices.append(
+                            _CompiledDevice(
+                                comp,
+                                [nodes[0], ntap_idx, ntap_idx, nodes[1]],
+                                branch_idx=b1,
+                                branch_idx2=b2,
+                                val_num=lval,
+                                params={
+                                    "is_tapped": True,
+                                    "lp": l1,
+                                    "ls": l2,
+                                    "m": m,
+                                    "rp": max(1e-3, 0.02 * tap_f),
+                                    "rs": max(1e-3, 0.02 * (1.0 - tap_f)),
+                                    "tap_fraction": tap_f,
+                                },
+                            )
+                        )
+                        continue
                 b = self.n_nodes + self.n_branches
                 self.n_branches += 1
-                self.devices.append(_CompiledDevice(comp, nodes, branch_idx=b, val_num=lval, params={"rser": 0.01}))
+                self.devices.append(_CompiledDevice(comp, nodes[:2], branch_idx=b, val_num=lval, params={"rser": 0.01}))
             elif comp.type == "transformer":
                 lp, ls, k = parse_transformer_value(comp.value)
                 b1 = self.n_nodes + self.n_branches
@@ -431,7 +487,17 @@ class _MNACircuit:
             if ct == "res":
                 self._stamp_g(A, nodes[0], nodes[1], 1.0 / dev.val_num)
 
-            elif ct in ("cap", "polcap"):
+            elif ct == "varres":
+                if dev.params.get("use_wiper") and len(nodes) >= 3:
+                    w_pos = dev.params["wiper"]
+                    r_a = max(1e-3, dev.val_num * (1.0 - w_pos))
+                    r_b = max(1e-3, dev.val_num * w_pos)
+                    self._stamp_g(A, nodes[0], nodes[2], 1.0 / r_a)
+                    self._stamp_g(A, nodes[2], nodes[1], 1.0 / r_b)
+                else:
+                    self._stamp_g(A, nodes[0], nodes[1], 1.0 / dev.val_num)
+
+            elif ct in ("cap", "polcap", "varcap"):
                 if tran_dt is not None and prev_x is not None:
                     c = dev.val_num
                     v_prev = self._v(prev_x, nodes[0]) - self._v(prev_x, nodes[1])
@@ -448,7 +514,7 @@ class _MNACircuit:
                     # Open in DC (Gmin keeps floating nodes well-conditioned)
                     self._stamp_g(A, nodes[0], nodes[1], gmin)
 
-            elif ct == "ind":
+            elif ct in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
                 n1, n2 = nodes[0], nodes[1]
                 b = dev.branch_idx
                 rser = dev.params["rser"]
@@ -465,7 +531,7 @@ class _MNACircuit:
                 else:
                     A[b, b] -= rser
 
-            elif ct == "transformer":
+            elif ct == "transformer" or (ct in ("ind", "ind_tapped") and dev.params.get("is_tapped")):
                 p1, p2, s1, s2 = nodes[0], nodes[1], nodes[2], nodes[3]
                 b1, b2 = dev.branch_idx, dev.branch_idx2
                 rp, rs = dev.params["rp"], dev.params["rs"]
@@ -747,7 +813,7 @@ class _MNACircuit:
         ac_devs: List[_CompiledDevice] = []
         for dev in self.devices:
             if dev.comp.type in ("voltage", "current", "antenna"):
-                if input_source_ref and dev.comp.refdes.upper() == input_source_ref.upper():
+                if input_source_ref and (dev.comp.refdes or "").upper() == input_source_ref.upper():
                     ac_devs = [dev]
                     break
                 if dev.params.get("ac_mag", 0.0) > 0:
@@ -760,7 +826,7 @@ class _MNACircuit:
                     break
         if not ac_devs:
             for dev in self.devices:
-                if dev.comp.type == "voltage" and dev.comp.refdes.upper() in ("VIN", "VSIG", "V2", "VAC"):
+                if dev.comp.type == "voltage" and (dev.comp.refdes or "").upper() in ("VIN", "VSIG", "V2", "VAC"):
                     ac_devs = [dev]
                     break
         if not ac_devs:
@@ -770,16 +836,16 @@ class _MNACircuit:
                     break
 
         active_ac_ids = {d.comp.id for d in ac_devs}
-        source_used = ac_devs[0].comp.refdes if ac_devs else None
+        source_used = (ac_devs[0].comp.refdes or ac_devs[0].comp.id) if ac_devs else None
 
         # Precompute small-signal linearized conductances from DC operating point
         # Base real Jacobian (resistive + linearized semiconductor transconductances)
         A_dc_base, _ = self._assemble_nonlinear_mna(dc_x, gmin=GMIN_DEFAULT, source_scale=1.0)
         # Zero out inductor/transformer branch diagonal & op-amp output rows (we stamp freq-dependent ones per omega)
         for dev in self.devices:
-            if dev.comp.type == "ind":
+            if dev.comp.type in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
                 A_dc_base[dev.branch_idx, dev.branch_idx] = -dev.params["rser"]
-            elif dev.comp.type == "transformer":
+            elif dev.comp.type == "transformer" or (dev.comp.type in ("ind", "ind_tapped") and dev.params.get("is_tapped")):
                 A_dc_base[dev.branch_idx, dev.branch_idx] = -dev.params["rp"]
                 A_dc_base[dev.branch_idx2, dev.branch_idx2] = -dev.params["rs"]
             elif dev.comp.type in ("opamp", "opamp2"):
@@ -806,11 +872,11 @@ class _MNACircuit:
             for dev in self.devices:
                 ct = dev.comp.type
                 nodes = dev.nodes
-                if ct in ("cap", "polcap"):
+                if ct in ("cap", "polcap", "varcap"):
                     self._stamp_g(Ac, nodes[0], nodes[1], jw * dev.val_num)
-                elif ct == "ind":
+                elif ct in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
                     Ac[dev.branch_idx, dev.branch_idx] -= jw * dev.val_num
-                elif ct == "transformer":
+                elif ct == "transformer" or (ct in ("ind", "ind_tapped") and dev.params.get("is_tapped")):
                     b1, b2 = dev.branch_idx, dev.branch_idx2
                     Ac[b1, b1] -= jw * dev.params["lp"]
                     Ac[b2, b2] -= jw * dev.params["ls"]
@@ -919,7 +985,7 @@ class _MNACircuit:
 
         x_prev = dc_x.copy()
         prev_cap_i: Dict[str, float] = {
-            d.comp.id: 0.0 for d in self.devices if d.comp.type in ("cap", "polcap")
+            d.comp.id: 0.0 for d in self.devices if d.comp.type in ("cap", "polcap", "varcap")
         }
 
         converged_steps = 0
@@ -958,7 +1024,7 @@ class _MNACircuit:
 
             # Update capacitor companion currents for next Trapezoidal step
             for d in self.devices:
-                if d.comp.type in ("cap", "polcap"):
+                if d.comp.type in ("cap", "polcap", "varcap"):
                     v_new = self._v(x_next, d.nodes[0]) - self._v(x_next, d.nodes[1])
                     v_old = self._v(x_prev, d.nodes[0]) - self._v(x_prev, d.nodes[1])
                     if use_trap:
@@ -1000,11 +1066,12 @@ class _MNACircuit:
         for dev in self.devices:
             ct = dev.comp.type
             nodes = dev.nodes
+            disp_ref = (dev.comp.refdes or "").strip() or f"{ct} ({dev.comp.id})"
             if ct == "res":
                 v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
                 curr = v / dev.val_num
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": "Resistor",
                     "value": dev.comp.value,
                     "v_drop": round(v, 4),
@@ -1012,12 +1079,37 @@ class _MNACircuit:
                     "power_mw": round(abs(v * curr) * 1e3, 3),
                     "status": "Overload (>250mW)" if abs(v * curr) > 0.25 else "Normal",
                 })
-            elif ct in ("cap", "polcap"):
+            elif ct == "varres":
+                w_pos = dev.params.get("wiper", 0.5)
+                v12 = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
+                if dev.params.get("use_wiper") and len(nodes) >= 3:
+                    v1w = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[2])
+                    vw2 = self._v(dc_x, nodes[2]) - self._v(dc_x, nodes[1])
+                    ra = max(1e-3, dev.val_num * (1.0 - w_pos))
+                    rb = max(1e-3, dev.val_num * w_pos)
+                    ia = v1w / ra
+                    ib = vw2 / rb
+                    pwr = abs(v1w * ia) + abs(vw2 * ib)
+                    curr = ia
+                else:
+                    curr = v12 / dev.val_num
+                    pwr = abs(v12 * curr)
+                rows.append({
+                    "refdes": disp_ref,
+                    "type": "Variable Resistor",
+                    "value": dev.comp.value,
+                    "v_drop": round(v12, 4),
+                    "current_ma": round(curr * 1e3, 4),
+                    "power_mw": round(pwr * 1e3, 3),
+                    "status": "Overload (>250mW)" if pwr > 0.25 else f"Wiper {int(round(w_pos * 100))}%",
+                })
+            elif ct in ("cap", "polcap", "varcap"):
                 v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
                 status = "REVERSE BIAS!" if (ct == "polcap" and v < -0.5) else "Charged (DC Open)"
+                cap_label = "Electrolytic Cap" if ct == "polcap" else ("Variable Cap" if ct == "varcap" else "Capacitor")
                 rows.append({
-                    "refdes": dev.comp.refdes,
-                    "type": "Electrolytic Cap" if ct == "polcap" else "Capacitor",
+                    "refdes": disp_ref,
+                    "type": cap_label,
                     "value": dev.comp.value,
                     "v_drop": round(v, 4),
                     "current_ma": 0.0,
@@ -1028,7 +1120,7 @@ class _MNACircuit:
                 v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
                 curr = float(dc_x[dev.branch_idx])
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": "Voltage Source" if ct == "voltage" else "Inductor",
                     "value": dev.comp.value,
                     "v_drop": round(v, 4),
@@ -1046,7 +1138,7 @@ class _MNACircuit:
                 else:
                     st = "Reverse Blocked"
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": "Zener" if ct == "zener" else "Diode",
                     "value": dev.comp.model or dev.comp.value,
                     "v_drop": round(vd, 4),
@@ -1069,7 +1161,7 @@ class _MNACircuit:
                 else:
                     region = "Reverse Active"
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": ct.upper(),
                     "value": dev.comp.model or dev.comp.value,
                     "v_drop": round(vce, 4),
@@ -1089,7 +1181,7 @@ class _MNACircuit:
                     vov = vgs - abs(dev.params.get("Vto", 2.0))
                 region = "Cutoff" if vov <= 0 else ("Saturation" if vds >= vov else "Triode / Linear")
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": ct.upper(),
                     "value": dev.comp.model or dev.comp.value,
                     "v_drop": round(vds, 4),
@@ -1104,7 +1196,7 @@ class _MNACircuit:
                 v_target, dv_dvd, _ = self._eval_opamp(dev, dc_x)
                 sat = abs(dv_dvd) < dev.params.get("Aol", 200_000.0) * 0.2
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": "Op-Amp",
                     "value": dev.comp.model or dev.comp.value,
                     "v_drop": round(vo, 4),
@@ -1115,7 +1207,7 @@ class _MNACircuit:
             elif ct == "ic":
                 v_out = self._v(dc_x, nodes[2]) if len(nodes) > 2 else 0.0
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": "IC",
                     "value": dev.comp.part_number or dev.comp.model or dev.comp.value,
                     "v_drop": round(v_out, 4),
@@ -1128,7 +1220,7 @@ class _MNACircuit:
                 rs = max(1.0, float(dev.params.get("rs", 50.0)))
                 curr = (dev.params.get("dc", 0.0) - v_rf) / rs
                 rows.append({
-                    "refdes": dev.comp.refdes,
+                    "refdes": disp_ref,
                     "type": "Antenna",
                     "value": dev.comp.value,
                     "v_drop": round(v_rf, 4),

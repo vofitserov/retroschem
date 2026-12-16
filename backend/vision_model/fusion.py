@@ -15,6 +15,22 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+import numpy as np
+
+from backend.vector_decomp.cap_polarity_detector import (
+    PLUS_SIDE_TO_POLCAP_ROT,
+    _order_and_set_polcap_ports,
+)
+from backend.vector_decomp.coil_pin_detector import refine_coil_ports_and_taps
+from backend.vector_decomp.variable_passive_detector import detect_variable_passives
+from backend.vector_decomp.diode_verifier import (
+    build_diode_ports,
+    cathode_dir_to_rotation,
+    classify_diode_or_polcap,
+    detect_diagonal_bridge_diodes,
+    reconcile_diodes_and_polcaps_pixel,
+    sync_diode_zener_rotation,
+)
 from backend.vector_decomp.element_classifier import find_ports_for_bbox
 from backend.vector_decomp.ocr_annotator import annotate_elements_with_ocr, classify_text_token
 from backend.vector_decomp.schema import (
@@ -25,6 +41,7 @@ from backend.vector_decomp.schema import (
 )
 from backend.vision_model.schema import (
     CLASS_PIN_COUNT,
+    VisionCapPlus,
     VisionCrossing,
     VisionDetection,
     VisionJunction,
@@ -35,8 +52,10 @@ BBox = Tuple[int, int, int, int]
 
 TYPE_FAMILY: Dict[str, str] = {
     "res": "res",
+    "varres": "res",
     "cap": "cap",
     "polcap": "cap",
+    "varcap": "cap",
     "ind": "mag",
     "transformer": "mag",
     "antenna": "antenna",
@@ -64,6 +83,9 @@ _STRUCTURAL_ANN_KEYS: Tuple[str, ...] = (
     "coil_bboxes",
     "has_shield_can",
     "has_center_tap",
+    "is_tapped_coil",
+    "coil_taps",
+    "coil_pins_refined",
     "winding_axis",
     "bulge_dir",
     "pin_count",
@@ -78,6 +100,19 @@ _IC_TYPES: Set[str] = {"opamp", "opamp2", "ic"}
 
 
 @dataclass
+class GeometryFusionResult:
+    """Geometry-only output of Layer 3 (Components + Dot/T Junctions + Plain Crossings)."""
+
+    elements: List[DetectedElement]
+    junctions: List[Tuple[float, float, float]] = field(default_factory=list)  # (x, y, conf)
+    dot_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
+    t_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
+    crossings: List[Tuple[float, float, float]] = field(default_factory=list)  # (x, y, conf)
+    vision_active: bool = False
+    stats: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class FusionResult:
     """Unified output of vision + vector + OCR fusion consumed by graph_tracer & cv_pipeline."""
 
@@ -86,6 +121,8 @@ class FusionResult:
     net_flags: List[Dict[str, Any]]
     junctions: List[Tuple[float, float, float]] = field(default_factory=list)  # (x, y, conf)
     crossings: List[Tuple[float, float, float]] = field(default_factory=list)  # (x, y, conf)
+    dot_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
+    t_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
     vision_active: bool = False
     stats: Dict[str, Any] = field(default_factory=dict)
 
@@ -263,6 +300,28 @@ def _vision_det_to_element(
     if alt is not None:
         ann["vision_alt_class"] = alt[0]
         ann["vision_alt_conf"] = round(float(alt[1]), 4)
+
+    if det.comp_type == "varres":
+        w_port = next((p for p in ports if str(p.get("name", "")).upper() == "W"), None)
+        var_info: Dict[str, Any] = {
+            "kind": "wiper_pot" if w_port is not None else "diag_arrow",
+            "source": "vision",
+            "confidence": round(float(det.confidence), 4),
+        }
+        if w_port is not None:
+            var_info["wiper_side"] = str(w_port.get("side", "R"))
+            var_info["wiper_x"] = round(float(w_port["x"]), 1)
+            var_info["wiper_y"] = round(float(w_port["y"]), 1)
+        ann["variable_symbol"] = dict(var_info)
+        ev["variable_symbol"] = dict(var_info)
+    elif det.comp_type == "varcap":
+        var_info = {
+            "kind": "vision_varcap",
+            "source": "vision",
+            "confidence": round(float(det.confidence), 4),
+        }
+        ann["variable_symbol"] = dict(var_info)
+        ev["variable_symbol"] = dict(var_info)
 
     return DetectedElement(
         id="",
@@ -544,6 +603,9 @@ def _is_ocr_text_ghost_vision_fp(
 def _reconcile_polcap_diode_with_ocr_before_assign(
     elements: List[DetectedElement],
     ocr_tokens: Sequence[AnnotatedTextToken],
+    *,
+    binary: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
 ) -> None:
     """
     Break visual ambiguity between compact hatched-box electrolytic capacitors (`polcap`)
@@ -559,8 +621,10 @@ def _reconcile_polcap_diode_with_ocr_before_assign(
 
     def _el_tok_dist(el: DetectedElement, tok: AnnotatedTextToken) -> float:
         ex, ey, ew, eh = el.bbox
-        dx = max(0.0, ex - tok.cx, tok.cx - (ex + ew))
-        dy = max(0.0, ey - tok.cy, tok.cy - (ey + eh))
+        tx, ty, tw, th = tok.bbox
+        # Edge-to-edge box distance (crucial for wide part-number labels like '1S2473' or '02Z15A'!)
+        dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
+        dy = max(0.0, ey - (ty + th), ty - (ey + eh))
         return math.hypot(dx, dy)
 
     # Identify clear electrolytic/cap tokens and clear diode/zener tokens
@@ -584,8 +648,13 @@ def _reconcile_polcap_diode_with_ocr_before_assign(
         ev = el.vector_evidence or {}
         vis_conf = float(el.annotations.get("vision_conf", el.confidence))
 
-        # Case A: Vision diode/zener WITHOUT confirmed vector diode triangle -> check nearby electrolytic OCR!
-        if el.comp_type in _DIODE_TYPES and "triangle_id" not in ev and vis_conf < 0.90:
+        # Case A: Vision diode/zener WITHOUT confirmed vector diode triangle or pixel diode -> check nearby electrolytic OCR!
+        if (
+            el.comp_type in _DIODE_TYPES
+            and "triangle_id" not in ev
+            and not el.annotations.get("pixel_verified_diode")
+            and vis_conf < 0.90
+        ):
             # Must NOT have a closer diode/zener OCR token
             d_diode = min((_el_tok_dist(el, t) for t in diode_toks), default=1e9)
             if d_diode <= 52.0:
@@ -610,10 +679,11 @@ def _reconcile_polcap_diode_with_ocr_before_assign(
                 el.comp_type = "polcap"
                 cap_indices.append(idx)
 
-        # Case B: Vision polcap WITHOUT confirmed vector polcap evidence -> check nearby diode/zener OCR!
+        # Case B: Vision polcap -> check nearby unambiguous diode/zener OCR!
         elif (
             el.comp_type == "polcap"
-            and ev.get("matched_vector_type") not in ("polcap", "cap")
+            and not el.annotations.get("plus_mark")
+            and el.annotations.get("pixel_diode_verdict") != "polcap"
             and vis_conf < 0.90
         ):
             d_pol = min((_el_tok_dist(el, t) for t in polcap_toks + cap_ref_toks), default=1e9)
@@ -621,7 +691,7 @@ def _reconcile_polcap_diode_with_ocr_before_assign(
                 continue
 
             best_dt = None
-            best_d = 60.0
+            best_d = 88.0
             for t in diode_toks:
                 d = _el_tok_dist(el, t)
                 if d >= best_d:
@@ -634,8 +704,19 @@ def _reconcile_polcap_diode_with_ocr_before_assign(
                     best_d = d
                     best_dt = t
             if best_dt is not None:
+                new_dtype = "zener" if best_dt.comp_hint == "zener" else "diode"
                 el.annotations.setdefault("type_refined_from", el.comp_type)
-                el.comp_type = "zener" if best_dt.comp_hint == "zener" else "diode"
+                el.comp_type = new_dtype
+                if binary is not None:
+                    an = classify_diode_or_polcap(binary, el.bbox, bgr=bgr)
+                    if an.cathode_dir is not None and an.score >= 2.2:
+                        el.rotation = cathode_dir_to_rotation(new_dtype, an.cathode_dir)
+                        el.ports = build_diode_ports(
+                            el.bbox,
+                            an.cathode_dir,
+                            wire_center_coord=an.wire_center_global,
+                        )
+                        el.annotations["ports"] = [dict(p) for p in el.ports]
                 diode_indices.append(idx)
 
 
@@ -645,6 +726,9 @@ def _should_keep_vector_fallback(
     vector_fallback_conf: float,
     has_vision_detections: bool,
     vg: VectorGraph,
+    *,
+    binary: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
 ) -> bool:
     """Decide whether an unmatched deterministic vector/magnetic element should be kept."""
     if not has_vision_detections:
@@ -676,6 +760,14 @@ def _should_keep_vector_fallback(
         return True
     if ctype == "opamp2" and int(ev.get("rail_port_count", 0)) >= 1 and ve.confidence >= 0.85:
         return True
+    if (
+        ctype in ("opamp", "opamp2")
+        and bool(ev.get("triangular_ic"))
+        and int(ev.get("base_port_count", 0)) >= 2
+        and int(ev.get("apex_port_count", 0)) >= 1
+        and ve.confidence >= 0.86
+    ):
+        return True
 
     if ctype == "gnd":
         return _is_valid_gnd_vector_fallback(ve) and ve.confidence >= max(0.84, vector_fallback_conf + 0.08)
@@ -688,8 +780,30 @@ def _should_keep_vector_fallback(
             return True
         return False
 
-    # Triangle-backed diodes/Zeners ONLY (reject noisy `segment_wedge` fallbacks when YOLO is active)
+    # Diodes/Zeners: keep verified diagonal bridge diodes, and require pixel verification
+    # with BOTH axial leads (`lead_score >= 1.15`) for vector-only diode/zener fallbacks
+    # so stray label/junction FPs (e.g. tile_11 D3, pioneer_01 D1, toshiba_06 D1) are dropped!
     if ctype in _DIODE_TYPES:
+        if bool(ev.get("diagonal_bridge_diode")):
+            return True
+        if binary is not None:
+            an = classify_diode_or_polcap(binary, ve.bbox, bgr=bgr)
+            if (
+                an.verdict in ("diode", "zener")
+                and an.lead_score >= 1.15
+                and an.score >= 3.05
+                and an.corr >= 0.95
+            ):
+                if an.cathode_dir is not None:
+                    ve.comp_type = an.verdict
+                    ve.rotation = cathode_dir_to_rotation(ve.comp_type, an.cathode_dir)
+                    ve.ports = build_diode_ports(
+                        ve.bbox,
+                        an.cathode_dir,
+                        wire_center_coord=an.wire_center_global,
+                    )
+                return True
+            return False
         return ("triangle_id" in ev) and ve.confidence >= 0.90
 
     if origin == "magnetic":
@@ -753,7 +867,7 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
     2SC* -> npn; 2SK* -> njf; 1S2473 -> diode; WZ-140 -> zener; TA7136P -> opamp).
     """
     for el in elements:
-        if el.comp_type == "gnd":
+        if el.comp_type in ("gnd", "varres", "varcap"):
             continue
 
         ann = el.annotations
@@ -768,7 +882,10 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
                 same_fam = _family_of(pn_hint) == _family_of(el.comp_type)
                 if same_fam or (alt_cls == pn_hint) or vis_conf < 0.62:
                     ann.setdefault("type_refined_from", el.comp_type)
-                    el.comp_type = pn_hint
+                    if el.comp_type in _DIODE_TYPES and pn_hint in _DIODE_TYPES:
+                        sync_diode_zener_rotation(el, pn_hint)
+                    else:
+                        el.comp_type = pn_hint
 
         # 2. Capacitor <-> Electrolytic (polcap) reconciliation from OCR ratings/values
         if el.comp_type == "cap":
@@ -787,8 +904,9 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
         elif el.comp_type == "polcap":
             # Non-polarized small values (pF / nF <= 220n) WITHOUT a Pioneer voltage rating (like 0.1/35)
             # and WITHOUT an explicit '+' mark are standard caps when visual class was borderline!
+            # NEVER demote a polcap that carries a verified pixel '+' mark (`ann.get("plus_mark")`).
             has_elec_rating = bool(ann.get("voltage_rating")) or bool(ann.get("recovered_micro_unit"))
-            has_plus = bool((el.vector_evidence or {}).get("has_plus_mark"))
+            has_plus = bool(ann.get("plus_mark")) or bool((el.vector_evidence or {}).get("has_plus_mark"))
             parsed_v = ann.get("parsed_value")
             if (
                 not has_elec_rating
@@ -801,34 +919,433 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
                 el.comp_type = "cap"
 
         # 3. Borderline cross-class tie-breaker via runner-up vision_alt_class + RefDes hint
+        #    (Never flip an IC/op-amp to a discrete transistor just because vintage Japanese ICs use Q* RefDes,
+        #     and never demote a pixel-verified `polcap` with `+` mark or `varres`/`varcap`!)
         if alt_cls and vis_conf < 0.62 and el.refdes:
-            ref_info = classify_text_token(el.refdes)
-            ref_hint = ref_info.get("comp_hint")
-            if ref_hint and _family_of(ref_hint) == _family_of(alt_cls) and _family_of(ref_hint) != _family_of(el.comp_type):
-                ann.setdefault("type_refined_from", el.comp_type)
-                el.comp_type = alt_cls
+            if el.comp_type == "polcap" and (ann.get("plus_mark") or (el.vector_evidence or {}).get("has_plus_mark")):
+                continue
+            if not (el.comp_type in ("ic", "opamp", "opamp2") and el.refdes.upper().startswith("Q")):
+                ref_info = classify_text_token(el.refdes)
+                ref_hint = ref_info.get("comp_hint")
+                if ref_hint and _family_of(ref_hint) == _family_of(alt_cls) and _family_of(ref_hint) != _family_of(el.comp_type):
+                    ann.setdefault("type_refined_from", el.comp_type)
+                    if el.comp_type in _DIODE_TYPES and alt_cls in _DIODE_TYPES:
+                        sync_diode_zener_rotation(el, alt_cls)
+                    else:
+                        el.comp_type = alt_cls
 
 
 # ---------------------------------------------------------------------------
 # Junction & Crossing Fusion
 # ---------------------------------------------------------------------------
 
-def _fuse_junctions_and_crossings(
+def _classify_junction_dot_vs_tee(
+    x: float,
+    y: float,
+    *,
+    has_vec_dot: bool,
+    is_vec_tee: bool,
+    binary: Optional[np.ndarray],
+    stroke_w: float,
+) -> str:
+    """Classify a fused electrical junction point as `'dot'` (filled solder dot) vs `'tee'` (3-way T-junction)."""
+    if has_vec_dot:
+        return "dot"
+    if binary is None or binary.size == 0:
+        return "tee" if is_vec_tee else "dot"
+
+    h, w = binary.shape[:2]
+    ix, iy = int(round(x)), int(round(y))
+    if not (0 <= ix < w and 0 <= iy < h):
+        return "tee" if is_vec_tee else "dot"
+
+    sw = max(1.2, float(stroke_w))
+    r_dot = max(2, int(round(1.35 * sw)))
+    y0, y1 = max(0, iy - r_dot), min(h, iy + r_dot + 1)
+    x0, x1 = max(0, ix - r_dot), min(w, ix + r_dot + 1)
+    patch = binary[y0:y1, x0:x1] > 0
+    if patch.size == 0:
+        return "tee" if is_vec_tee else "dot"
+
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    disk = ((xx - ix) ** 2 + (yy - iy) ** 2) <= (r_dot * r_dot)
+    disk_fill = float(np.mean(patch[disk])) if np.any(disk) else 0.0
+
+    # Check 4 diagonal corners around the junction center: a filled dot occupies >=3 diagonals
+    d_diag = max(2, int(round(1.05 * sw)))
+    diag_hits = 0
+    for dx_s, dy_s in ((-d_diag, -d_diag), (d_diag, -d_diag), (-d_diag, d_diag), (d_diag, d_diag)):
+        qx, qy = ix + dx_s, iy + dy_s
+        if 0 <= qx < w and 0 <= qy < h and binary[qy, qx] > 0:
+            diag_hits += 1
+
+    # Count orthogonal wire arms (L, R, T, B) leaving the junction
+    arm_d = max(5, int(round(2.8 * sw)))
+    band = max(2, int(round(sw)))
+    arms = 0
+    if ix - arm_d >= 0 and np.any(binary[max(0, iy - band):min(h, iy + band + 1), max(0, ix - arm_d - 2):max(1, ix - arm_d + 2)] > 0):
+        arms += 1
+    if ix + arm_d < w and np.any(binary[max(0, iy - band):min(h, iy + band + 1), min(w - 1, ix + arm_d - 2):min(w, ix + arm_d + 3)] > 0):
+        arms += 1
+    if iy - arm_d >= 0 and np.any(binary[max(0, iy - arm_d - 2):max(1, iy - arm_d + 2), max(0, ix - band):min(w, ix + band + 1)] > 0):
+        arms += 1
+    if iy + arm_d < h and np.any(binary[min(h - 1, iy + arm_d - 2):min(h, iy + arm_d + 3), max(0, ix - band):min(w, ix + band + 1)] > 0):
+        arms += 1
+
+    if diag_hits >= 3 and disk_fill >= 0.72:
+        return "dot"
+    if arms == 3:
+        return "tee"
+    if is_vec_tee and diag_hits <= 2:
+        return "tee"
+    return "dot" if arms >= 4 or disk_fill >= 0.80 else "tee"
+
+
+def _extract_vector_plain_crossings(
+    vg: VectorGraph,
+    existing_junctions: Sequence[Tuple[float, float, float]],
+    existing_crossings: Sequence[Tuple[float, float, float]],
+    elements: Sequence[DetectedElement],
+    *,
+    binary: Optional[np.ndarray] = None,
+) -> List[Tuple[float, float, float]]:
+    """
+    Detect pure vector 4-way non-dot orthogonal wire crossings (H wire crossing V wire
+    strictly in both interiors without a filled solder dot) not already claimed by a
+    junction, existing crossing, or component body.
+    """
+    if not vg.wire_segments:
+        return []
+    sw = max(1.2, float(vg.avg_stroke_width or 2.0))
+    merge_r = max(9.0, 2.8 * sw)
+    merge_r2 = merge_r * merge_r
+    margin = max(6.0, 2.5 * sw)
+
+    h_segs = []
+    v_segs = []
+    for s in vg.wire_segments:
+        if s.orient == "H":
+            x_lo, x_hi = min(s.x1, s.x2), max(s.x1, s.x2)
+            if x_hi - x_lo >= 2.0 * margin:
+                h_segs.append((0.5 * (s.y1 + s.y2), x_lo, x_hi))
+        elif s.orient == "V":
+            y_lo, y_hi = min(s.y1, s.y2), max(s.y1, s.y2)
+            if y_hi - y_lo >= 2.0 * margin:
+                v_segs.append((0.5 * (s.x1 + s.x2), y_lo, y_hi))
+
+    extra: List[Tuple[float, float, float]] = []
+    for hy, hx0, hx1 in h_segs:
+        for vx, vy0, vy1 in v_segs:
+            if not (hx0 + margin <= vx <= hx1 - margin and vy0 + margin <= hy <= vy1 - margin):
+                continue
+            if any((vx - j[0]) ** 2 + (hy - j[1]) ** 2 <= merge_r2 for j in existing_junctions):
+                continue
+            if any((vx - c[0]) ** 2 + (hy - c[1]) ** 2 <= merge_r2 for c in existing_crossings):
+                continue
+            if any((vx - c[0]) ** 2 + (hy - c[1]) ** 2 <= merge_r2 for c in extra):
+                continue
+            # Ignore crossings strictly inside a component body
+            in_comp = False
+            for el in elements:
+                bx, by, bw, bh = el.bbox
+                if (bx + 2) <= vx <= (bx + bw - 2) and (by + 2) <= hy <= (by + bh - 2):
+                    in_comp = True
+                    break
+            if in_comp:
+                continue
+            # Verify no filled solder dot at this crossing
+            if binary is not None:
+                kind_chk = _classify_junction_dot_vs_tee(
+                    vx, hy, has_vec_dot=False, is_vec_tee=False, binary=binary, stroke_w=sw
+                )
+                # Double check diagonals specifically (a plain 4-way crossing has 4 arms but empty diagonals!)
+                h_b, w_b = binary.shape[:2]
+                ix, iy = int(round(vx)), int(round(hy))
+                d_diag = max(2, int(round(1.15 * sw)))
+                diag_hits = sum(
+                    1
+                    for dx_s, dy_s in ((-d_diag, -d_diag), (d_diag, -d_diag), (-d_diag, d_diag), (d_diag, d_diag))
+                    if 0 <= ix + dx_s < w_b and 0 <= iy + dy_s < h_b and binary[iy + dy_s, ix + dx_s] > 0
+                )
+                if diag_hits >= 3 and kind_chk == "dot":
+                    continue
+            extra.append((round(float(vx), 2), round(float(hy), 2), 0.74))
+    return extra
+
+
+def _reconcile_vision_variable_passives_pixel(
+    elements: List[DetectedElement],
+    *,
+    binary: Optional[np.ndarray],
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+) -> Dict[str, int]:
+    """
+    Cross-verify native YOLO `varres` / `varcap` predictions against the actual
+    binary ink image using `detect_variable_passives` (analogous to
+    `reconcile_diodes_and_polcaps_pixel` for diodes/polcaps).
+
+    - Keeps native YOLO `varres` immediately if it carries a confident wiper
+      keypoint `W` (`conf >= 0.25`) OR is pixel-verified by `detect_variable_passives`
+      (perpendicular wiper shaft or bilateral diagonal arrow). Otherwise demotes
+      the plain resistor back to `res` (preserving `vision_alt_class = "varres"`
+      so OCR `VR*`/`RV*` can still promote it cleanly).
+    - Keeps native YOLO `varcap` if it is pixel-verified (diagonal shaft crossing
+      the inter-plate dielectric gap) OR has very high confidence (`>= 0.88`).
+      Otherwise demotes plain empty-gap caps back to `cap` (`vision_alt_class = "varcap"`).
+    """
+    if binary is None or binary.size == 0 or not elements:
+        return {"demoted_varres": 0, "demoted_varcap": 0}
+
+    demoted_vr = 0
+    demoted_vc = 0
+
+    for el in elements:
+        if el.comp_type == "varres":
+            w_port = next(
+                (p for p in (el.ports or ()) if str(p.get("name", "")).upper() == "W"),
+                None,
+            )
+            if w_port is not None and float(w_port.get("conf", 1.0)) >= 0.25:
+                continue
+            probe = copy.deepcopy(el)
+            probe.comp_type = "res"
+            probe.ports = [p for p in (probe.ports or ()) if str(p.get("name", "")).upper() != "W"]
+            vp = detect_variable_passives(binary, [probe], gray=gray, bgr=bgr)
+            if vp.get("promoted_varres", 0) > 0:
+                el.rotation = probe.rotation
+                el.ports = probe.ports
+                if "variable_symbol" in probe.annotations:
+                    el.annotations["variable_symbol"] = probe.annotations["variable_symbol"]
+                    el.vector_evidence["variable_symbol"] = probe.annotations["variable_symbol"]
+            else:
+                el.comp_type = "res"
+                el.annotations["vision_alt_class"] = "varres"
+                el.annotations.pop("variable_symbol", None)
+                el.vector_evidence.pop("variable_symbol", None)
+                el.ports = [p for p in (el.ports or ()) if str(p.get("name", "")).upper() != "W"]
+                demoted_vr += 1
+
+        elif el.comp_type == "varcap":
+            vis_conf = float(el.annotations.get("vision_conf", el.confidence))
+            if vis_conf >= 0.88:
+                continue
+            probe = copy.deepcopy(el)
+            probe.comp_type = "cap"
+            vp = detect_variable_passives(binary, [probe], gray=gray, bgr=bgr)
+            if vp.get("promoted_varcap", 0) > 0:
+                if "variable_symbol" in probe.annotations:
+                    el.annotations["variable_symbol"] = probe.annotations["variable_symbol"]
+                    el.vector_evidence["variable_symbol"] = probe.annotations["variable_symbol"]
+            else:
+                el.comp_type = "cap"
+                el.annotations["vision_alt_class"] = "varcap"
+                el.annotations.pop("variable_symbol", None)
+                el.vector_evidence.pop("variable_symbol", None)
+                demoted_vc += 1
+
+    return {"demoted_varres": demoted_vr, "demoted_varcap": demoted_vc}
+
+
+def _attach_vision_cap_plus_marks(
+    vision_res: Optional[VisionResult],
+    elements: List[DetectedElement],
+    *,
+    binary: Optional[np.ndarray] = None,
+    min_conf: float = 0.35,
+) -> Dict[str, int]:
+    """
+    Attach confident native YOLO `cap_plus` detections (`conf >= min_conf`) to adjacent
+    `cap` / `polcap` elements, promoting `cap -> polcap` when corroborated and setting
+    canonical polarity rotation & ordered `[+, -]` ports.
+    """
+    if vision_res is None or not elements:
+        return {"attached": 0, "promoted": 0}
+    raw_marks = getattr(vision_res, "cap_plus_marks", None) or ()
+    if not raw_marks:
+        return {"attached": 0, "promoted": 0}
+
+    def _pm_conf(pm: Any) -> float:
+        c = getattr(pm, "confidence", None)
+        if c is None:
+            c = getattr(pm, "conf", 0.0)
+        return float(c)
+
+    marks = sorted(
+        (pm for pm in raw_marks if _pm_conf(pm) >= min_conf),
+        key=_pm_conf,
+        reverse=True,
+    )
+    if not marks:
+        return {"attached": 0, "promoted": 0}
+
+    cap_els = [el for el in elements if el.comp_type in ("cap", "polcap")]
+    if not cap_els:
+        return {"attached": 0, "promoted": 0}
+
+    claimed_el_ids: Set[int] = {
+        id(el) for el in cap_els if el.annotations.get("plus_mark")
+    }
+    attached = 0
+    promoted = 0
+
+    for pm in marks:
+        px = float(pm.x)
+        py = float(pm.y)
+        pconf = _pm_conf(pm)
+        pm_bbox = tuple(int(v) for v in getattr(pm, "bbox", (0, 0, 0, 0)))
+
+        # Reject marks sitting strictly inside any non-ground component body
+        inside_any = False
+        for el in elements:
+            if el.comp_type == "gnd":
+                continue
+            bx, by, bw, bh = el.bbox
+            if (bx + 2) <= px <= (bx + bw - 2) and (by + 2) <= py <= (by + bh - 2):
+                inside_any = True
+                break
+        if inside_any:
+            continue
+
+        # Optional pixel ink corroboration check if binary image is available
+        has_ink_corrob = False
+        if binary is not None and binary.size > 0 and len(pm_bbox) == 4 and pm_bbox[2] >= 3 and pm_bbox[3] >= 3:
+            bh_img, bw_img = binary.shape[:2]
+            x0 = max(0, pm_bbox[0] - 1)
+            y0 = max(0, pm_bbox[1] - 1)
+            x1 = min(bw_img, pm_bbox[0] + pm_bbox[2] + 1)
+            y1 = min(bh_img, pm_bbox[1] + pm_bbox[3] + 1)
+            if x1 > x0 and y1 > y0:
+                fill = float(np.mean(binary[y0:y1, x0:x1] > 0))
+                has_ink_corrob = 0.08 <= fill <= 0.72
+
+        best_el: Optional[DetectedElement] = None
+        best_side: Optional[str] = None
+        best_dist = 1e9
+
+        for el in cap_els:
+            if id(el) in claimed_el_ids:
+                continue
+            bx, by, bw, bh = el.bbox
+            cap_span = float(max(bw, bh, 20))
+            dx_box = max(float(bx) - px, 0.0, px - float(bx + bw))
+            dy_box = max(float(by) - py, 0.0, py - float(by + bh))
+            edge_dist = math.hypot(dx_box, dy_box)
+            max_edge = max(28.0, 0.72 * cap_span)
+            if edge_dist > max_edge or edge_dist >= best_dist:
+                continue
+
+            # Determine capacitor orientation
+            tb = sum(1 for p in (el.ports or ()) if str(p.get("side", "")).upper() in ("T", "B"))
+            lr = sum(1 for p in (el.ports or ()) if str(p.get("side", "")).upper() in ("L", "R"))
+            if tb >= 2 and lr == 0:
+                is_vert = True
+            elif lr >= 2 and tb == 0:
+                is_vert = False
+            else:
+                rot = str(el.rotation or "R0").upper()
+                if rot in ("R0", "R180", "M0", "M180"):
+                    is_vert = True
+                elif rot in ("R90", "R270", "M90", "M270"):
+                    is_vert = False
+                else:
+                    is_vert = bh >= bw
+
+            cap_cx = float(bx) + 0.5 * float(bw)
+            cap_cy = float(by) + 0.5 * float(bh)
+            if is_vert:
+                axial_off = py - cap_cy
+                if abs(axial_off) < max(4.0, 0.20 * float(bh)):
+                    continue
+                side = "T" if axial_off < 0.0 else "B"
+            else:
+                axial_off = px - cap_cx
+                if abs(axial_off) < max(4.0, 0.20 * float(bw)):
+                    continue
+                side = "L" if axial_off < 0.0 else "R"
+
+            best_dist = edge_dist
+            best_el = el
+            best_side = side
+
+        if best_el is None or best_side is None:
+            continue
+
+        # Require corroboration to promote plain `cap -> polcap`
+        if best_el.comp_type == "cap":
+            corroborated = (
+                pconf >= 0.50
+                or best_el.annotations.get("vision_alt_class") == "polcap"
+                or bool(best_el.annotations.get("voltage_rating"))
+                or bool(best_el.annotations.get("recovered_micro_unit"))
+                or (has_ink_corrob and pconf >= 0.35)
+                or (binary is None and pconf >= 0.42)
+            )
+            if not corroborated:
+                continue
+            best_el.annotations.setdefault("type_refined_from", "cap")
+            best_el.comp_type = "polcap"
+            promoted += 1
+
+        best_el.rotation = PLUS_SIDE_TO_POLCAP_ROT[best_side]
+        _order_and_set_polcap_ports(best_el, best_side)
+        best_el.annotations["plus_mark"] = {
+            "x": round(px, 1),
+            "y": round(py, 1),
+            "bbox": list(pm_bbox),
+            "side": best_side,
+            "confidence": round(pconf, 4),
+            "source": "vision_cap_plus",
+        }
+        best_el.annotations["positive_terminal_side"] = best_side
+        best_el.vector_evidence["has_plus_mark"] = True
+        best_el.vector_evidence["positive_terminal_side"] = best_side
+        claimed_el_ids.add(id(best_el))
+        attached += 1
+
+    return {"attached": attached, "promoted": promoted}
+
+
+def _fuse_junctions_and_crossings_typed(
     vision_res: Optional[VisionResult],
     vg: VectorGraph,
     *,
     junc_conf_thresh: float = 0.28,
     cross_conf_thresh: float = 0.28,
-) -> Tuple[List[Tuple[float, float, float]], List[Tuple[float, float, float]]]:
+    cap_plus_suppress_conf: float = 0.35,
+    cap_plus_suppress_radius_px: float = 14.0,
+    binary: Optional[np.ndarray] = None,
+    elements: Optional[Sequence[DetectedElement]] = None,
+) -> Tuple[
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+]:
     """
     Fuse YOLO-predicted junctions & insulated crossings with deterministic `vg.junctions`
-    into conflict-free `(x, y, conf)` lists for `graph_tracer.py`.
+    into conflict-free `(all_junctions, dot_junctions, t_junctions, plain_crossings)`.
+
+    Suppresses any YOLO `junction` or `crossing` within `14px` of a confident YOLO
+    `cap_plus` detection (`conf >= 0.35`).
     """
-    merge_r = max(9.0, 2.8 * max(1.0, float(vg.avg_stroke_width)))
+    sw = max(1.0, float(vg.avg_stroke_width or 2.0))
+    merge_r = max(9.0, 2.8 * sw)
     merge_r2 = merge_r * merge_r
 
-    # 1. Start with filtered YOLO junctions and crossings
-    #    Each entry: [x, y, conf, has_vector_dot]
+    # Confident native YOLO `cap_plus` marks suppress overlapping false junctions/crossings
+    cp_r2 = float(cap_plus_suppress_radius_px) * float(cap_plus_suppress_radius_px)
+    cap_plus_pts: List[Tuple[float, float]] = []
+    if vision_res is not None:
+        for pm in getattr(vision_res, "cap_plus_marks", None) or ():
+            pm_conf = float(getattr(pm, "confidence", getattr(pm, "conf", 0.0)))
+            if pm_conf >= cap_plus_suppress_conf:
+                cap_plus_pts.append((float(pm.x), float(pm.y)))
+
+    def _near_cap_plus(x: float, y: float) -> bool:
+        return any((x - px) ** 2 + (y - py) ** 2 <= cp_r2 for px, py in cap_plus_pts)
+
+    # Each junction entry: [x, y, conf, has_vector_dot, is_vector_tee]
     juncs: List[List[Any]] = []
     crosses: List[List[Any]] = []
 
@@ -836,22 +1353,24 @@ def _fuse_junctions_and_crossings(
         for vj in sorted(vision_res.junctions, key=lambda item: item.confidence, reverse=True):
             if vj.confidence < junc_conf_thresh:
                 continue
+            if _near_cap_plus(float(vj.x), float(vj.y)):
+                continue
             if all((vj.x - j[0]) ** 2 + (vj.y - j[1]) ** 2 > merge_r2 for j in juncs):
-                juncs.append([float(vj.x), float(vj.y), float(vj.confidence), False])
+                juncs.append([float(vj.x), float(vj.y), float(vj.confidence), False, False])
 
         for vc in sorted(vision_res.crossings, key=lambda item: item.confidence, reverse=True):
             if vc.confidence < cross_conf_thresh:
                 continue
+            if _near_cap_plus(float(vc.x), float(vc.y)):
+                continue
             if all((vc.x - c[0]) ** 2 + (vc.y - c[1]) ** 2 > merge_r2 for c in crosses):
                 crosses.append([float(vc.x), float(vc.y), float(vc.confidence)])
 
-    # 2. Fuse deterministic vector junctions (`vg.junctions`)
     for gj in vg.junctions:
         gx, gy = float(gj.x), float(gj.y)
         is_dot = bool(gj.has_dot)
         is_tee = (getattr(gj, "kind", "dot") == "tee") or (gj.degree == 3 and not is_dot)
 
-        # Check nearest YOLO junction
         best_j_idx = -1
         best_j_d2 = merge_r2
         for idx, j in enumerate(juncs):
@@ -862,15 +1381,14 @@ def _fuse_junctions_and_crossings(
 
         if best_j_idx >= 0:
             j = juncs[best_j_idx]
-            # Vector wire intersection vertex is sub-pixel crisp; blend 60/40 if confirmed dot
             w_vec = 0.65 if is_dot else 0.45
             j[0] = w_vec * gx + (1.0 - w_vec) * j[0]
             j[1] = w_vec * gy + (1.0 - w_vec) * j[1]
             j[2] = min(0.99, max(j[2], 0.92 if is_dot else 0.80))
             j[3] = j[3] or is_dot
+            j[4] = (j[4] or is_tee) and (not j[3])
             continue
 
-        # Check if a YOLO crossing sits at this exact spot
         near_cross_idx = -1
         near_cross_d2 = merge_r2
         for idx, c in enumerate(crosses):
@@ -882,25 +1400,23 @@ def _fuse_junctions_and_crossings(
         if near_cross_idx >= 0:
             c_conf = crosses[near_cross_idx][2]
             if is_dot and c_conf < 0.72:
-                # Confirmed solid vector dot wins over weak/moderate YOLO crossing
-                juncs.append([gx, gy, 0.86, True])
+                juncs.append([gx, gy, 0.86, True, False])
                 crosses.pop(near_cross_idx)
-            # Otherwise trust YOLO crossing (e.g. thick bus crossing that fooled vector dot check!)
             continue
 
-        # No YOLO prediction at this vertex: preserve clean vector dot / T-junction
         if is_dot:
-            juncs.append([gx, gy, 0.85, True])
+            juncs.append([gx, gy, 0.85, True, False])
         elif is_tee:
-            juncs.append([gx, gy, 0.72, False])
+            juncs.append([gx, gy, 0.72, False, True])
 
-    # 3. Resolve any residual spatial conflict between final junctions and crossings
     final_juncs: List[Tuple[float, float, float]] = []
+    dot_juncs: List[Tuple[float, float, float]] = []
+    tee_juncs: List[Tuple[float, float, float]] = []
     final_crosses: List[Tuple[float, float, float]] = []
 
     suppressed_cross: Set[int] = set()
     for j in juncs:
-        jx, jy, jconf, has_dot = j[0], j[1], j[2], j[3]
+        jx, jy, jconf, has_dot, is_tee = j[0], j[1], j[2], j[3], j[4]
         keep_j = True
         for ci, c in enumerate(crosses):
             if ci in suppressed_cross:
@@ -913,71 +1429,135 @@ def _fuse_junctions_and_crossings(
                     keep_j = False
                     break
         if keep_j:
-            final_juncs.append((round(jx, 2), round(jy, 2), round(float(jconf), 4)))
+            pt = (round(jx, 2), round(jy, 2), round(float(jconf), 4))
+            final_juncs.append(pt)
+            jkind = _classify_junction_dot_vs_tee(
+                jx, jy, has_vec_dot=bool(has_dot), is_vec_tee=bool(is_tee), binary=binary, stroke_w=sw
+            )
+            if jkind == "dot":
+                dot_juncs.append(pt)
+            else:
+                tee_juncs.append(pt)
 
     for ci, c in enumerate(crosses):
         if ci not in suppressed_cross:
             final_crosses.append((round(c[0], 2), round(c[1], 2), round(float(c[2]), 4)))
 
-    return final_juncs, final_crosses
+    # Add pure-vector 4-way non-dot orthogonal wire crossings not already detected
+    if elements is not None:
+        vec_crosses = _extract_vector_plain_crossings(
+            vg, final_juncs, final_crosses, elements, binary=binary
+        )
+        if cap_plus_pts:
+            vec_crosses = [vc for vc in vec_crosses if not _near_cap_plus(vc[0], vc[1])]
+        final_crosses.extend(vec_crosses)
+
+    return final_juncs, dot_juncs, tee_juncs, final_crosses
+
+
+def _fuse_junctions_and_crossings(
+    vision_res: Optional[VisionResult],
+    vg: VectorGraph,
+    *,
+    junc_conf_thresh: float = 0.28,
+    cross_conf_thresh: float = 0.28,
+) -> Tuple[List[Tuple[float, float, float]], List[Tuple[float, float, float]]]:
+    """Backward-compatible wrapper returning `(all_junctions, plain_crossings)`."""
+    all_j, _, _, all_c = _fuse_junctions_and_crossings_typed(
+        vision_res,
+        vg,
+        junc_conf_thresh=junc_conf_thresh,
+        cross_conf_thresh=cross_conf_thresh,
+    )
+    return all_j, all_c
 
 
 # ---------------------------------------------------------------------------
 # Public Entry Point
 # ---------------------------------------------------------------------------
 
-def fuse_vision_and_vector(
+def fuse_vision_and_vector_geometry(
     vision_res: Optional[VisionResult],
     vg: VectorGraph,
     mag_elements: List[DetectedElement],
     vec_elements: List[DetectedElement],
-    ocr_tokens: List[AnnotatedTextToken],
     *,
+    ocr_tokens_for_ghost_guard: Optional[Sequence[AnnotatedTextToken]] = None,
     vision_conf_thresh: float = 0.28,
     vector_fallback_conf: float = 0.72,
     junc_conf_thresh: float = 0.28,
     cross_conf_thresh: float = 0.28,
-    search_radius: float = 95.0,
-) -> FusionResult:
+    binary: Optional[np.ndarray] = None,
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+) -> GeometryFusionResult:
     """
-    Fuse YOLOv11n-pose `VisionResult` with deterministic Stage 1-3 vector/magnetic
-    elements and Stage 4 OCR tokens into a unified `FusionResult`.
-
-    When `vision_res` is None (or empty), cleanly falls back to pure deterministic
-    vector + OCR annotation with zero regressions.
+    Layer 3 Geometry-Only Fusion: fuse YOLOv11n-pose detections + deterministic
+    vector/magnetic primitives + pixel-verified diode/polcap & 45° bridge diodes +
+    separated dot junctions, T-junctions, and plain crossings — WITHOUT performing
+    OCR label assignment (which runs strictly in Stage 5 after LineLayer tracing).
     """
     has_vision = (
         vision_res is not None
-        and (bool(vision_res.detections) or bool(vision_res.junctions) or bool(vision_res.crossings))
+        and (
+            bool(getattr(vision_res, "model_name", ""))
+            or bool(vision_res.detections)
+            or bool(vision_res.junctions)
+            or bool(vision_res.crossings)
+            or bool(getattr(vision_res, "cap_plus_marks", None))
+        )
     )
 
     if not has_vision:
         raw_elements = [copy.deepcopy(e) for e in (mag_elements + vec_elements)]
-        tokens_copy = copy.deepcopy(ocr_tokens)
-        annotated, tokens_out, net_flags = annotate_elements_with_ocr(
-            raw_elements,
-            tokens_copy,
-            search_radius=search_radius,
+        for idx, el in enumerate(raw_elements, start=1):
+            if not el.id:
+                el.id = f"vec_{idx}"
+        if binary is not None and not vg.is_dense_sheet:
+            diag_diodes = detect_diagonal_bridge_diodes(
+                binary,
+                existing_elements=raw_elements,
+                bgr=bgr,
+            )
+            for idx_d, bd in enumerate(diag_diodes, start=1):
+                bd.id = f"diag_{idx_d}"
+                raw_elements.append(bd)
+        if binary is not None:
+            reconcile_diodes_and_polcaps_pixel(
+                binary, raw_elements, gray=gray, bgr=bgr, ocr_tokens=None
+            )
+            coil_stats_novis = refine_coil_ports_and_taps(
+                binary, raw_elements, vg=vg, gray=gray, bgr=bgr
+            )
+        else:
+            coil_stats_novis = {}
+        all_j, dot_j, tee_j, all_c = _fuse_junctions_and_crossings_typed(
+            None,
+            vg,
+            junc_conf_thresh=junc_conf_thresh,
+            cross_conf_thresh=cross_conf_thresh,
+            binary=binary,
+            elements=raw_elements,
         )
-        vec_juncs = [
-            (round(float(j.x), 2), round(float(j.y), 2), 0.90 if j.has_dot else 0.72)
-            for j in vg.junctions
-        ]
-        return FusionResult(
-            elements=annotated,
-            ocr_tokens=tokens_out,
-            net_flags=net_flags,
-            junctions=vec_juncs,
-            crossings=[],
+        return GeometryFusionResult(
+            elements=raw_elements,
+            junctions=all_j,
+            dot_junctions=dot_j,
+            t_junctions=tee_j,
+            crossings=all_c,
             vision_active=False,
             stats={
                 "vision_active": False,
                 "vision_accepted": 0,
                 "vector_enriched": 0,
                 "vector_suppressed": 0,
-                "vector_kept_fallback": len(annotated),
-                "junctions_fused": len(vec_juncs),
-                "crossings_fused": 0,
+                "vector_kept_fallback": len(raw_elements),
+                "junctions_fused": len(all_j),
+                "dot_junctions_fused": len(dot_j),
+                "t_junctions_fused": len(tee_j),
+                "crossings_fused": len(all_c),
+                "coils_refined": int(coil_stats_novis.get("coils_refined", 0)),
+                "tapped_coils": int(coil_stats_novis.get("tapped_coils", 0)),
             },
         )
 
@@ -989,9 +1569,7 @@ def fuse_vision_and_vector(
         _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
     ]
 
-    # 2. Special unification: if magnetic detector found a multi-winding transformer (`winding_count >= 2`)
-    #    where YOLO emitted 2+ separate `ind`s inside its bbox (and no `transformer`), merge them into
-    #    ONE unified transformer carrying BOTH magnetic evidence AND YOLO's exact winding pin keypoints!
+    # 2. Unify multi-winding transformers when magnetic detector sees 2+ coils inside YOLO ind boxes
     claimed_mag_ids: Set[int] = set()
     for m_idx, me in enumerate(mag_elements):
         if me.comp_type != "transformer" or int((me.vector_evidence or {}).get("winding_count", 0)) < 2:
@@ -1021,7 +1599,6 @@ def fuse_vision_and_vector(
                 merged_tx.confidence,
                 max(vis_elements[i].confidence for i in inside_ind_idxs),
             )
-            # Replace split vision inductors with the single unified transformer
             for i in sorted(inside_ind_idxs, reverse=True):
                 vis_elements.pop(i)
             vis_elements.append(merged_tx)
@@ -1037,7 +1614,39 @@ def fuse_vision_and_vector(
     enriched_count = 0
     suppressed_count = 0
     fallback_elements: List[DetectedElement] = []
-    has_vis_dets = bool(vis_elements)
+    vision_model_ran = bool(getattr(vision_res, "model_name", ""))
+    has_vis_dets = bool(vis_elements) or vision_model_ran
+    empty_vision_tile = (
+        vision_model_ran
+        and (not vis_elements)
+        and (not vg.is_dense_sheet)
+        and min(int(vg.width or 0), int(vg.height or 0)) >= 500
+    )
+
+    def _is_ocr_covered_vector_fallback(ve_cand: DetectedElement) -> bool:
+        if not ocr_tokens_for_ghost_guard:
+            return False
+        if ve_cand.comp_type not in ("cap", "polcap", "res", "ind", "antenna", "diode", "zener"):
+            return False
+        ex_v, ey_v, ew_v, eh_v = ve_cand.bbox
+        e_area_v = float(max(1, ew_v * eh_v))
+        for tok in ocr_tokens_for_ghost_guard:
+            if tok.score < 0.45:
+                continue
+            alnum_cnt = sum(1 for ch in tok.text if ch.isalnum())
+            if alnum_cnt < 2:
+                continue
+            tx_v, ty_v, tw_v, th_v = tok.bbox
+            ix0_v = max(ex_v, tx_v)
+            iy0_v = max(ey_v, ty_v)
+            ix1_v = min(ex_v + ew_v, tx_v + tw_v)
+            iy1_v = min(ey_v + eh_v, ty_v + th_v)
+            if ix1_v <= ix0_v or iy1_v <= iy0_v:
+                continue
+            det_cov_v = float((ix1_v - ix0_v) * (iy1_v - iy0_v)) / e_area_v
+            if det_cov_v >= 0.55:
+                return True
+        return False
 
     for origin, ve in tagged_vec:
         match_idx = _match_vector_to_vision(ve, vis_elements)
@@ -1046,30 +1655,77 @@ def fuse_vision_and_vector(
             enriched_count += 1
             suppressed_count += 1
         else:
-            if _should_keep_vector_fallback(ve, origin, vector_fallback_conf, has_vis_dets, vg):
+            if (
+                empty_vision_tile
+                and ve.comp_type in ("cap", "polcap", "res", "ind", "antenna", "gnd", "voltage")
+            ) or _is_ocr_covered_vector_fallback(ve):
+                suppressed_count += 1
+            elif _should_keep_vector_fallback(
+                ve,
+                origin,
+                vector_fallback_conf,
+                has_vis_dets,
+                vg,
+                binary=binary,
+                bgr=bgr,
+            ):
                 ve.annotations.setdefault("source", "vector_fallback")
                 ve.vector_evidence.setdefault("source", "vector_fallback")
                 fallback_elements.append(ve)
             else:
                 suppressed_count += 1
 
-    # 3b. Suppress vision-only `antenna`/`ind` text-ghost FPs overlapping bold OCR labels
-    #     (e.g. `VC1`/`TC1`/`TC2`/`T1` or `2SC945A`/`2SA733` with zero vector/magnetic support)
+    # 3b. Suppress any residual vision-only `antenna`/`ind` text-ghost FP overlapping Layer 2 text regions
+    #     and vision-only `ind` FPs fired on multi-circle mechanical switches (e.g. 3-circle SPDT slide switch)
     text_ghosts_suppressed = 0
-    if ocr_tokens:
+    if vis_elements:
+        import cv2 as _cv2_sw
+
         clean_vis: List[DetectedElement] = []
         for vd in vis_elements:
-            if _is_ocr_text_ghost_vision_fp(vd, ocr_tokens, vg):
+            if ocr_tokens_for_ghost_guard and _is_ocr_text_ghost_vision_fp(vd, ocr_tokens_for_ghost_guard, vg):
                 text_ghosts_suppressed += 1
-            else:
-                clean_vis.append(vd)
+                continue
+            # Reject vision-only `ind` with 0-1 coil arcs that encloses >=2 closed circular holes (slide switch / pin header)
+            if (
+                binary is not None
+                and vd.comp_type == "ind"
+                and vd.annotations.get("source") == "vision"
+            ):
+                ex_s, ey_s, ew_s, eh_s = vd.bbox
+                arc_h = sum(
+                    1
+                    for a in vg.arcs
+                    if (ex_s - 6) <= a.cx <= (ex_s + ew_s + 6) and (ey_s - 6) <= a.cy <= (ey_s + eh_s + 6)
+                )
+                if arc_h <= 1 and min(ew_s, eh_s) <= 28:
+                    hb, wb = binary.shape[:2]
+                    rx0, ry0 = max(0, ex_s - 2), max(0, ey_s - 2)
+                    rx1, ry1 = min(wb, ex_s + ew_s + 2), min(hb, ey_s + eh_s + 2)
+                    sub_sw = binary[ry0:ry1, rx0:rx1]
+                    if sub_sw.size > 0:
+                        cnts_sw, hier_sw = _cv2_sw.findContours(sub_sw, _cv2_sw.RETR_CCOMP, _cv2_sw.CHAIN_APPROX_SIMPLE)
+                        hollow_holes = 0
+                        if hier_sw is not None and len(hier_sw) > 0:
+                            for ci_s, cnt_s in enumerate(cnts_sw):
+                                if hier_sw[0][ci_s][3] >= 0:  # interior hole
+                                    ha = _cv2_sw.contourArea(cnt_s)
+                                    hp = _cv2_sw.arcLength(cnt_s, True)
+                                    if 5.0 <= ha <= 140.0 and hp > 1e-3:
+                                        circ_h = 4.0 * math.pi * ha / (hp * hp)
+                                        if circ_h >= 0.50:
+                                            hollow_holes += 1
+                        if hollow_holes >= 2:
+                            text_ghosts_suppressed += 1
+                            continue
+            clean_vis.append(vd)
         vis_elements = clean_vis
 
-    # 4. Infer missing structural metadata (`circled`, `pin_count`, `winding_count`) on vision elements
+    # 4. Infer missing structural metadata (`circled`, `pin_count`, `winding_count`)
     for vd in vis_elements:
         _infer_missing_structural_metadata(vd, vg)
 
-    # 5. Assign deterministic unique element IDs before global OCR assignment
+    # 5. Assign deterministic unique element IDs
     fused_elements: List[DetectedElement] = []
     for idx, el in enumerate(vis_elements, start=1):
         el.id = f"vis_{idx}"
@@ -1078,30 +1734,107 @@ def fuse_vision_and_vector(
         el.id = f"vec_{idx}"
         fused_elements.append(el)
 
-    # 6. Pre-OCR diode/polcap disambiguation + Global OCR annotation + borderline class reconciliation
-    tokens_copy = copy.deepcopy(ocr_tokens)
-    _reconcile_polcap_diode_with_ocr_before_assign(fused_elements, tokens_copy)
-    annotated_elements, tokens_out, net_flags = annotate_elements_with_ocr(
-        fused_elements,
-        tokens_copy,
-        search_radius=search_radius,
-    )
-    _reconcile_borderline_classes_with_ocr(annotated_elements)
+    # 5b. Recover 45-degree diagonal diamond bridge rectifier diodes (e.g. Toshiba D901 M4C-41)
+    #     and propagate `diagonal_bridge_diode` metadata onto any native YOLO diode that
+    #     already covers a confirmed 45° bridge arm!
+    if binary is not None and not vg.is_dense_sheet:
+        non_diode_existing = [el for el in fused_elements if el.comp_type not in _DIODE_TYPES]
+        diag_diodes = detect_diagonal_bridge_diodes(
+            binary,
+            existing_elements=non_diode_existing,
+            bgr=bgr,
+        )
+        if diag_diodes:
+            new_diag_diodes: List[DetectedElement] = []
+            for bd in diag_diodes:
+                matched_diode: Optional[DetectedElement] = None
+                for el in fused_elements:
+                    if el.comp_type not in _DIODE_TYPES:
+                        continue
+                    iou_d, contain_d, _ = _bbox_metrics(bd.bbox, el.bbox)
+                    if iou_d >= 0.20 or contain_d >= 0.25:
+                        matched_diode = el
+                        break
+                if matched_diode is not None:
+                    matched_diode.annotations["diagonal_bridge_diode"] = True
+                    matched_diode.vector_evidence["diagonal_bridge_diode"] = True
+                    if bd.annotations.get("diagonal_rot_dir"):
+                        matched_diode.annotations.setdefault(
+                            "diagonal_rot_dir", bd.annotations["diagonal_rot_dir"]
+                        )
+                    if bd.ports:
+                        matched_diode.ports = [dict(p) for p in bd.ports]
+                        matched_diode.annotations["ports"] = [dict(p) for p in bd.ports]
+                    matched_diode.rotation = bd.rotation
+                else:
+                    new_diag_diodes.append(bd)
 
-    # 7. Fuse YOLO junctions & crossings with deterministic vector junctions
-    fused_juncs, fused_crosses = _fuse_junctions_and_crossings(
+            if new_diag_diodes:
+                fused_elements = [
+                    el
+                    for el in fused_elements
+                    if not (
+                        el.comp_type == "gnd"
+                        and el.annotations.get("source") == "vector_fallback"
+                        and any(
+                            bd.bbox[0] <= el.cx <= bd.bbox[0] + bd.bbox[2]
+                            and bd.bbox[1] <= el.cy <= bd.bbox[1] + bd.bbox[3]
+                            for bd in new_diag_diodes
+                        )
+                    )
+                ]
+                for idx_d, bd in enumerate(new_diag_diodes, start=1):
+                    bd.id = f"diag_{idx_d}"
+                    fused_elements.append(bd)
+
+    # 5c. Pure pixel-level diode/zener/polcap, variable-passive, and coil pin/tap verification
+    coil_stats: Dict[str, Any] = {}
+    if binary is not None:
+        reconcile_diodes_and_polcaps_pixel(
+            binary,
+            fused_elements,
+            gray=gray,
+            bgr=bgr,
+            ocr_tokens=None,
+        )
+        _reconcile_vision_variable_passives_pixel(
+            fused_elements,
+            binary=binary,
+            gray=gray,
+            bgr=bgr,
+        )
+        coil_stats = refine_coil_ports_and_taps(
+            binary,
+            fused_elements,
+            vg=vg,
+            gray=gray,
+            bgr=bgr,
+        )
+
+    # 5d. Attach confident native YOLO `cap_plus` polarity marks to adjacent caps/polcaps
+    cap_plus_stats = _attach_vision_cap_plus_marks(
+        vision_res,
+        fused_elements,
+        binary=binary,
+        min_conf=0.35,
+    )
+
+    # 6. Fuse YOLO + vector dot junctions, T-junctions, and plain crossings
+    all_j, dot_j, tee_j, all_c = _fuse_junctions_and_crossings_typed(
         vision_res,
         vg,
         junc_conf_thresh=junc_conf_thresh,
         cross_conf_thresh=cross_conf_thresh,
+        binary=binary,
+        elements=fused_elements,
     )
 
-    return FusionResult(
-        elements=annotated_elements,
-        ocr_tokens=tokens_out,
-        net_flags=net_flags,
-        junctions=fused_juncs,
-        crossings=fused_crosses,
+    return GeometryFusionResult(
+        elements=fused_elements,
+        junctions=all_j,
+        dot_junctions=dot_j,
+        t_junctions=tee_j,
+        crossings=all_c,
         vision_active=True,
         stats={
             "vision_active": True,
@@ -1112,7 +1845,143 @@ def fuse_vision_and_vector(
             "vector_enriched": enriched_count,
             "vector_suppressed": suppressed_count,
             "vector_kept_fallback": len(fallback_elements),
-            "junctions_fused": len(fused_juncs),
-            "crossings_fused": len(fused_crosses),
+            "junctions_fused": len(all_j),
+            "dot_junctions_fused": len(dot_j),
+            "t_junctions_fused": len(tee_j),
+            "crossings_fused": len(all_c),
+            "cap_plus_detected": len(getattr(vision_res, "cap_plus_marks", None) or ()),
+            "cap_plus_attached": cap_plus_stats["attached"],
+            "cap_plus_promoted_polcaps": cap_plus_stats["promoted"],
+            "coils_refined": int(coil_stats.get("coils_refined", 0)),
+            "coil_rotations_corrected": int(coil_stats.get("rotations_corrected", 0)),
+            "tapped_coils": int(coil_stats.get("tapped_coils", 0)),
+            "coil_taps_detected": int(coil_stats.get("taps_detected", 0)),
         },
+    )
+
+
+def fuse_vision_and_vector(
+    vision_res: Optional[VisionResult],
+    vg: VectorGraph,
+    mag_elements: List[DetectedElement],
+    vec_elements: List[DetectedElement],
+    ocr_tokens: List[AnnotatedTextToken],
+    *,
+    vision_conf_thresh: float = 0.28,
+    vector_fallback_conf: float = 0.72,
+    junc_conf_thresh: float = 0.28,
+    cross_conf_thresh: float = 0.28,
+    search_radius: float = 95.0,
+    binary: Optional[np.ndarray] = None,
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+) -> FusionResult:
+    """
+    Fuse YOLOv11n-pose `VisionResult` with deterministic Stage 1-3 vector/magnetic
+    elements and Stage 4 OCR tokens into a unified `FusionResult`.
+
+    Delegates geometry fusion to `fuse_vision_and_vector_geometry` and then performs
+    OCR vertical rescue, polcap/diode disambiguation, global OCR annotation, and
+    borderline class reconciliation for backward compatibility.
+    """
+    geom = fuse_vision_and_vector_geometry(
+        vision_res=vision_res,
+        vg=vg,
+        mag_elements=mag_elements,
+        vec_elements=vec_elements,
+        ocr_tokens_for_ghost_guard=ocr_tokens if ocr_tokens else None,
+        vision_conf_thresh=vision_conf_thresh,
+        vector_fallback_conf=vector_fallback_conf,
+        junc_conf_thresh=junc_conf_thresh,
+        cross_conf_thresh=cross_conf_thresh,
+        binary=binary,
+        gray=gray,
+        bgr=bgr,
+    )
+
+    fused_elements = geom.elements
+    tokens_copy = copy.deepcopy(ocr_tokens)
+
+    if binary is not None and tokens_copy:
+        reconcile_diodes_and_polcaps_pixel(
+            binary,
+            fused_elements,
+            gray=gray,
+            bgr=bgr,
+            ocr_tokens=tokens_copy,
+        )
+
+    if geom.vision_active and binary is not None and gray is not None and not vg.is_dense_sheet and tokens_copy:
+        try:
+            import cv2 as _cv2
+
+            from backend.vector_decomp.ocr_annotator import _get_ocr_engine
+            from backend.vector_decomp.vertical_ocr import extract_component_anchored_vertical_tokens
+
+            ocr_rgb_v = gray if gray.ndim == 3 else _cv2.cvtColor(gray, _cv2.COLOR_GRAY2BGR)
+            rescued_v = extract_component_anchored_vertical_tokens(
+                ocr_rgb_v,
+                binary,
+                fused_elements,
+                tokens_copy,
+                bgr=bgr,
+                eng=_get_ocr_engine(),
+            )
+            if rescued_v:
+                for rtok in rescued_v:
+                    rx, ry, rw, rh = rtok.bbox
+                    ra = float(max(1, rw * rh))
+                    skip_new = False
+                    filtered_toks: List[AnnotatedTextToken] = []
+                    for ot in tokens_copy:
+                        ox, oy, ow, oh = ot.bbox
+                        ix0, iy0 = max(rx, ox), max(ry, oy)
+                        ix1, iy1 = min(rx + rw, ox + ow), min(ry + rh, oy + oh)
+                        if ix1 > ix0 and iy1 > iy0:
+                            inter = float((ix1 - ix0) * (iy1 - iy0))
+                            cov = inter / float(max(1.0, min(ra, float(max(1, ow * oh)))))
+                            if cov >= 0.40 and ot.role == rtok.role:
+                                if (
+                                    (len(ot.text) > len(rtok.text) and ot.text.upper().startswith(rtok.text.upper()))
+                                    or ot.score >= rtok.score + 0.03
+                                    or (len(ot.text) > len(rtok.text) and ot.score >= rtok.score - 0.08)
+                                ):
+                                    skip_new = True
+                                elif rtok.score > ot.score + 0.04 or len(rtok.text) > len(ot.text):
+                                    continue
+                            elif cov >= 0.55 and ot.role == "other" and ot.score < rtok.score + 0.10:
+                                continue
+                        filtered_toks.append(ot)
+                    if not skip_new:
+                        filtered_toks.append(rtok)
+                        tokens_copy = filtered_toks
+        except Exception:
+            pass
+
+    if geom.vision_active:
+        _reconcile_polcap_diode_with_ocr_before_assign(
+            fused_elements,
+            tokens_copy,
+            binary=binary,
+            bgr=bgr,
+        )
+
+    annotated_elements, tokens_out, net_flags = annotate_elements_with_ocr(
+        fused_elements,
+        tokens_copy,
+        search_radius=search_radius,
+    )
+    if geom.vision_active:
+        _reconcile_borderline_classes_with_ocr(annotated_elements)
+
+    return FusionResult(
+        elements=annotated_elements,
+        ocr_tokens=tokens_out,
+        net_flags=net_flags,
+        junctions=geom.junctions,
+        crossings=geom.crossings,
+        dot_junctions=geom.dot_junctions,
+        t_junctions=geom.t_junctions,
+        vision_active=geom.vision_active,
+        stats=geom.stats,
     )

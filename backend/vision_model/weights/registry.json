@@ -1,0 +1,6078 @@
+{
+  "schema_version": 1,
+  "initialized_at": "2026-12-14T23:38:03Z",
+  "updated_at": "2026-12-16T06:36:13Z",
+  "promotion_gates": {
+    "min_connection_f1": 0.945,
+    "max_connection_f1_drop": 0.005,
+    "max_component_f1_drop": 0.005,
+    "max_refdes_drop": 0.005,
+    "max_false_junction_on_plus_rate": 0.02,
+    "max_hard_neg_fp_increase": 2,
+    "max_latency_ratio": 1.25,
+    "max_auto_number_violations": 0
+  },
+  "models": {
+    "yolo_pose": {
+      "active_filename": "yolov11n_pose_circuit.onnx",
+      "active_version": "v6_04_20261215_113113",
+      "baseline_version": "v5_baseline",
+      "versions": {
+        "v5_baseline": {
+          "version": "v5_baseline",
+          "status": "archived",
+          "created_at": "2026-12-14T23:38:03Z",
+          "snapshot_relpath": "versions/yolo_pose_v5_baseline.onnx",
+          "sidecar_relpath": null,
+          "sha256": "c3157e02d97e796bc9f1e36c7ab167d2eff130e2ee6604bd5b386a7afd1f88b8",
+          "size_bytes": 5733410,
+          "eval_metrics": {
+            "component_f1": 0.9586,
+            "component_precision": 0.9275,
+            "component_recall": 0.9918,
+            "rare_class_f1": 0.8947,
+            "connection_f1": 0.9681,
+            "connection_f1_micro": 0.9621,
+            "refdes_recall": 0.7689,
+            "refdes_exact_match": 0.6891,
+            "value_accuracy": 0.7692,
+            "cap_plus_detected": 43,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 17,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 4417.78,
+            "total_wall_ms": 66623.84,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 3,
+                "fn": 0,
+                "f1": 0.6667
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 3,
+                "fn": 1,
+                "f1": 0.6667
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9868,
+                "refdes_exact_match": 0.5536,
+                "hard_negative_fps": 8
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9524,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 9
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9107,
+                "refdes_exact_match": 0.7292,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "ocr_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.7331
+          },
+          "metadata": {
+            "source": "baseline_snapshot"
+          }
+        },
+        "v6_01_20261215_000710": {
+          "version": "v6_01_20261215_000710",
+          "status": "rolled_back",
+          "created_at": "2026-12-15T00:07:10Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_01_20261215_000710.onnx",
+          "sidecar_relpath": null,
+          "sha256": "68cc318ec1dba17b7238ff40444fa5f48d7ee32f0edf37ea0169ee9e3d7eef38",
+          "size_bytes": 5734740,
+          "eval_metrics": {
+            "component_f1": 0.9665,
+            "component_precision": 0.9351,
+            "component_recall": 1.0,
+            "rare_class_f1": 0.9333,
+            "connection_f1": 0.9647,
+            "connection_f1_micro": 0.9696,
+            "refdes_recall": 0.7857,
+            "refdes_exact_match": 0.7017,
+            "value_accuracy": 0.7582,
+            "cap_plus_detected": 42,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 15,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 4436.9,
+            "total_wall_ms": 66570.02,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 2,
+                "fn": 0,
+                "f1": 0.75
+              },
+              "varcap": {
+                "tp": 5,
+                "fp": 2,
+                "fn": 0,
+                "f1": 0.8333
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9912,
+                "refdes_exact_match": 0.5714,
+                "hard_negative_fps": 6
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9524,
+                "refdes_exact_match": 0.8718,
+                "hard_negative_fps": 9
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9369,
+                "refdes_exact_match": 0.7292,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+              "ocr_override": null,
+              "ocr_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.7569
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261215_000457"
+          }
+        },
+        "v6_02_20261215_011034": {
+          "version": "v6_02_20261215_011034",
+          "status": "archived",
+          "created_at": "2026-12-15T01:10:34Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_02_20261215_011034.onnx",
+          "sidecar_relpath": null,
+          "sha256": "fed9a32bd22a16ce3c2b6b4f245a5b0e2d095c3a7710e9bb84c59ed0f12d37ff",
+          "size_bytes": 5734740,
+          "eval_metrics": {
+            "component_f1": 0.9818,
+            "component_precision": 0.972,
+            "component_recall": 0.9918,
+            "rare_class_f1": 0.9041,
+            "connection_f1": 0.9681,
+            "connection_f1_micro": 0.9621,
+            "refdes_recall": 0.8235,
+            "refdes_exact_match": 0.7647,
+            "value_accuracy": 0.8022,
+            "cap_plus_detected": 42,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 5032.9,
+            "total_wall_ms": 75858.85,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 2,
+                "fp": 3,
+                "fn": 1,
+                "f1": 0.5
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 1,
+                "fn": 1,
+                "f1": 0.8
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9868,
+                "refdes_exact_match": 0.6964,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9814,
+                "refdes_exact_match": 0.8333,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.972,
+                "refdes_exact_match": 0.8125,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "ocr_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.8964
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261215_010821"
+          }
+        },
+        "v6_03_20261215_104553": {
+          "version": "v6_03_20261215_104553",
+          "status": "archived",
+          "created_at": "2026-12-15T10:45:53Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_03_20261215_104553.onnx",
+          "sidecar_relpath": null,
+          "sha256": "e592dfcb9721b07352519747deee8a4b7533d28dfbc14edcc08869a1c6ff06f5",
+          "size_bytes": 5734740,
+          "eval_metrics": {
+            "component_f1": 0.9839,
+            "component_precision": 0.9721,
+            "component_recall": 0.9959,
+            "rare_class_f1": 0.8919,
+            "connection_f1": 0.9788,
+            "connection_f1_micro": 0.9797,
+            "refdes_recall": 0.8361,
+            "refdes_exact_match": 0.7731,
+            "value_accuracy": 0.7912,
+            "cap_plus_detected": 42,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 6296.7,
+            "total_wall_ms": 94830.89,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 3,
+                "fn": 0,
+                "f1": 0.6667
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 1,
+                "fn": 1,
+                "f1": 0.8
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.6667
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 1,
+                "fn": 0,
+                "f1": 0.8571
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9868,
+                "refdes_exact_match": 0.6964,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9877,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.972,
+                "refdes_exact_match": 0.8125,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "ocr_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.8978
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261215_104206"
+          }
+        },
+        "v6_04_20261215_113113": {
+          "version": "v6_04_20261215_113113",
+          "status": "active",
+          "created_at": "2026-12-15T11:31:13Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_04_20261215_113113.onnx",
+          "sidecar_relpath": null,
+          "sha256": "4c3cbfbcd2a29853166a16c03c1b639898723842cbfea31ff204557eb9dc5853",
+          "size_bytes": 5734740,
+          "eval_metrics": {
+            "component_f1": 0.9959,
+            "component_precision": 0.9919,
+            "component_recall": 1.0,
+            "rare_class_f1": 0.9589,
+            "connection_f1": 0.9875,
+            "connection_f1_micro": 0.9884,
+            "refdes_recall": 0.9244,
+            "refdes_exact_match": 0.8866,
+            "value_accuracy": 0.9121,
+            "cap_plus_detected": 41,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 2990.04,
+            "total_wall_ms": 45183.0,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 2,
+                "fn": 0,
+                "f1": 0.75
+              },
+              "varcap": {
+                "tp": 5,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.9196,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9938,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9905,
+                "refdes_exact_match": 0.8542,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "yolo_text_override": null,
+              "ocr_module_available": false,
+              "yolo_text_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9538
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261215_112814"
+          }
+        }
+      },
+      "active_trail": [
+        "v5_baseline",
+        "v6_01_20261215_000710",
+        "v5_baseline",
+        "v6_02_20261215_011034",
+        "v6_03_20261215_104553",
+        "v6_04_20261215_113113"
+      ]
+    },
+    "electronics_ocr": {
+      "active_filename": "electronics_ocr.onnx",
+      "active_version": "v1_05_20261216_011146",
+      "baseline_version": "v0_disabled",
+      "versions": {
+        "v0_disabled": {
+          "version": "v0_disabled",
+          "status": "archived",
+          "created_at": "2026-12-14T23:38:03Z",
+          "snapshot_relpath": null,
+          "sidecar_relpath": null,
+          "sha256": null,
+          "size_bytes": 0,
+          "eval_metrics": {
+            "component_f1": 0.9586,
+            "component_precision": 0.9275,
+            "component_recall": 0.9918,
+            "rare_class_f1": 0.8947,
+            "connection_f1": 0.9681,
+            "connection_f1_micro": 0.9621,
+            "refdes_recall": 0.7311,
+            "refdes_exact_match": 0.6218,
+            "value_accuracy": 0.7692,
+            "cap_plus_detected": 43,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 17,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 4702.41,
+            "total_wall_ms": 70961.88,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 3,
+                "fn": 0,
+                "f1": 0.6667
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 3,
+                "fn": 1,
+                "f1": 0.6667
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9868,
+                "refdes_exact_match": 0.4554,
+                "hard_negative_fps": 8
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9524,
+                "refdes_exact_match": 0.8462,
+                "hard_negative_fps": 9
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9107,
+                "refdes_exact_match": 0.6458,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "ocr_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.7196
+          },
+          "metadata": {
+            "source": "initial_disabled_baseline"
+          }
+        },
+        "v1_01_20261214_235423": {
+          "version": "v1_01_20261214_235423",
+          "status": "archived",
+          "created_at": "2026-12-14T23:54:23Z",
+          "snapshot_relpath": "versions/electronics_ocr_v1_01_20261214_235423.onnx",
+          "sidecar_relpath": "versions/electronics_ocr_v1_01_20261214_235423.json",
+          "sha256": "fecc4bce1a8a54c88bb23531ad01531d8c547e21cc9530d838224dc1ec135ec2",
+          "size_bytes": 2225904,
+          "eval_metrics": {
+            "component_f1": 0.9584,
+            "component_precision": 0.9308,
+            "component_recall": 0.9878,
+            "rare_class_f1": 0.8533,
+            "connection_f1": 0.9681,
+            "connection_f1_micro": 0.9621,
+            "refdes_recall": 0.7983,
+            "refdes_exact_match": 0.6933,
+            "value_accuracy": 0.7363,
+            "cap_plus_detected": 42,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 17,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 5125.43,
+            "total_wall_ms": 77235.49,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 2,
+                "fp": 3,
+                "fn": 1,
+                "f1": 0.5
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 4,
+                "fn": 1,
+                "f1": 0.6154
+              },
+              "diode": {
+                "tp": 14,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.9655
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9868,
+                "refdes_exact_match": 0.5804,
+                "hard_negative_fps": 8
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9461,
+                "refdes_exact_match": 0.8462,
+                "hard_negative_fps": 9
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9189,
+                "refdes_exact_match": 0.7083,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "ocr_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.7227
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261214_235159",
+            "crop_eval": {
+              "available": true,
+              "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+              "total_crops": 97,
+              "refdes_crops": 75,
+              "value_crops": 22,
+              "exact_match_accuracy": 0.7835,
+              "refdes_exact_match": 0.84,
+              "value_exact_match": 0.5909,
+              "char_accuracy": 0.9082,
+              "mean_confidence": 0.9745,
+              "latency_ms": 65.51,
+              "by_brand": {
+                "pioneer": {
+                  "total": 34,
+                  "exact": 18,
+                  "exact_match_accuracy": 0.5294
+                },
+                "yamaha": {
+                  "total": 51,
+                  "exact": 47,
+                  "exact_match_accuracy": 0.9216
+                },
+                "toshiba": {
+                  "total": 12,
+                  "exact": 11,
+                  "exact_match_accuracy": 0.9167
+                }
+              },
+              "sample_errors": [
+                {
+                  "tile_id": "tile_01_mic_preamp",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R118",
+                  "pred": "R18",
+                  "conf": 0.868
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "470K",
+                  "pred": "4470K",
+                  "conf": 0.865
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "220K",
+                  "pred": "R7220K",
+                  "conf": 0.997
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R6",
+                  "pred": "R643",
+                  "conf": 0.903
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "430K",
+                  "pred": "30K",
+                  "conf": 0.89
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "110K",
+                  "pred": "10K",
+                  "conf": 0.942
+                },
+                {
+                  "tile_id": "tile_09_phono_eq_rch",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "2.2K",
+                  "pred": "22K",
+                  "conf": 0.999
+                },
+                {
+                  "tile_id": "tile_09_phono_eq_rch",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "75K",
+                  "pred": "7SK6910K",
+                  "conf": 0.822
+                },
+                {
+                  "tile_id": "tile_10_tone_controls",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R5",
+                  "pred": "R510K",
+                  "conf": 0.945
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "100/25",
+                  "pred": "D925",
+                  "conf": 0.984
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C42",
+                  "pred": "U421",
+                  "conf": 0.761
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "100/16",
+                  "pred": "000/16",
+                  "conf": 0.877
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R71",
+                  "pred": "R7K",
+                  "conf": 0.987
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R58",
+                  "pred": "R8",
+                  "conf": 0.996
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "100/35",
+                  "pred": "005",
+                  "conf": 0.946
+                }
+              ]
+            }
+          }
+        },
+        "v1_02_20261215_062208": {
+          "version": "v1_02_20261215_062208",
+          "status": "archived",
+          "created_at": "2026-12-15T06:22:08Z",
+          "snapshot_relpath": "versions/electronics_ocr_v1_02_20261215_062208.onnx",
+          "sidecar_relpath": "versions/electronics_ocr_v1_02_20261215_062208.json",
+          "sha256": "90e7ea01f4a4d29d4482677e025c4139f8e10cf80ff735505948b87bf38a7133",
+          "size_bytes": 3488475,
+          "eval_metrics": {
+            "component_f1": 0.9818,
+            "component_precision": 0.972,
+            "component_recall": 0.9918,
+            "rare_class_f1": 0.9041,
+            "connection_f1": 0.9681,
+            "connection_f1_micro": 0.9621,
+            "refdes_recall": 0.8235,
+            "refdes_exact_match": 0.7647,
+            "value_accuracy": 0.8022,
+            "cap_plus_detected": 42,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 5032.9,
+            "total_wall_ms": 75858.85,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 2,
+                "fp": 3,
+                "fn": 1,
+                "f1": 0.5
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 1,
+                "fn": 1,
+                "f1": 0.8
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9868,
+                "refdes_exact_match": 0.6964,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9814,
+                "refdes_exact_match": 0.8333,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.972,
+                "refdes_exact_match": 0.8125,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "ocr_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.8964
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261215_061931",
+            "crop_eval": {
+              "available": true,
+              "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+              "total_crops": 87,
+              "refdes_crops": 67,
+              "value_crops": 20,
+              "exact_match_accuracy": 0.908,
+              "refdes_exact_match": 0.9403,
+              "value_exact_match": 0.8,
+              "char_accuracy": 0.9542,
+              "mean_confidence": 0.9964,
+              "latency_ms": 93.1,
+              "by_brand": {
+                "pioneer": {
+                  "total": 25,
+                  "exact": 20,
+                  "exact_match_accuracy": 0.8
+                },
+                "yamaha": {
+                  "total": 50,
+                  "exact": 48,
+                  "exact_match_accuracy": 0.96
+                },
+                "toshiba": {
+                  "total": 12,
+                  "exact": 11,
+                  "exact_match_accuracy": 0.9167
+                }
+              },
+              "sample_errors": [
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "220K",
+                  "pred": "R7220K",
+                  "conf": 1.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "430K",
+                  "pred": "130K",
+                  "conf": 0.996
+                },
+                {
+                  "tile_id": "tile_09_phono_eq_rch",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "2.2K",
+                  "pred": "22K",
+                  "conf": 1.0
+                },
+                {
+                  "tile_id": "tile_10_tone_controls",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R5",
+                  "pred": "R510K",
+                  "conf": 0.984
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "100/25",
+                  "pred": "10025",
+                  "conf": 0.866
+                },
+                {
+                  "tile_id": "yamaha_val_06_power_supply_reg",
+                  "brand": "yamaha",
+                  "kind": "refdes",
+                  "gt": "D804",
+                  "pred": "D8042",
+                  "conf": 0.913
+                },
+                {
+                  "tile_id": "yamaha_val_06_power_supply_reg",
+                  "brand": "yamaha",
+                  "kind": "refdes",
+                  "gt": "R813",
+                  "pred": "R812",
+                  "conf": 1.0
+                },
+                {
+                  "tile_id": "toshiba_val_06_psu_reg",
+                  "brand": "toshiba",
+                  "kind": "refdes",
+                  "gt": "C907",
+                  "pred": "C9072",
+                  "conf": 0.99
+                }
+              ]
+            }
+          }
+        },
+        "v1_03_20261215_104440": {
+          "version": "v1_03_20261215_104440",
+          "status": "archived",
+          "created_at": "2026-12-15T10:44:40Z",
+          "snapshot_relpath": "versions/electronics_ocr_v1_03_20261215_104440.onnx",
+          "sidecar_relpath": "versions/electronics_ocr_v1_03_20261215_104440.json",
+          "sha256": "9a446896034400acbb5d51f661b4d47d27608efe42725733d343a49fd4784f9c",
+          "size_bytes": 3488475,
+          "eval_metrics": {
+            "component_f1": 0.9919,
+            "component_precision": 0.9879,
+            "component_recall": 0.9959,
+            "rare_class_f1": 0.9444,
+            "connection_f1": 0.9828,
+            "connection_f1_micro": 0.9865,
+            "refdes_recall": 0.9202,
+            "refdes_exact_match": 0.8782,
+            "value_accuracy": 0.9121,
+            "cap_plus_detected": 42,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 2,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 3165.32,
+            "total_wall_ms": 47847.35,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 1,
+                "fn": 0,
+                "f1": 0.8571
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 1,
+                "fn": 1,
+                "f1": 0.8
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9912,
+                "refdes_exact_match": 0.9107,
+                "hard_negative_fps": 2
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9938,
+                "refdes_exact_match": 0.8462,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9905,
+                "refdes_exact_match": 0.8542,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "yolo_text_override": null,
+              "ocr_module_available": false,
+              "yolo_text_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9318
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261215_104206",
+            "crop_eval": {
+              "available": true,
+              "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+              "total_crops": 87,
+              "refdes_crops": 67,
+              "value_crops": 20,
+              "exact_match_accuracy": 0.9195,
+              "refdes_exact_match": 0.9552,
+              "value_exact_match": 0.8,
+              "char_accuracy": 0.9568,
+              "mean_confidence": 0.9978,
+              "latency_ms": 96.57,
+              "by_brand": {
+                "pioneer": {
+                  "total": 25,
+                  "exact": 20,
+                  "exact_match_accuracy": 0.8
+                },
+                "yamaha": {
+                  "total": 50,
+                  "exact": 49,
+                  "exact_match_accuracy": 0.98
+                },
+                "toshiba": {
+                  "total": 12,
+                  "exact": 11,
+                  "exact_match_accuracy": 0.9167
+                }
+              },
+              "sample_errors": [
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "220K",
+                  "pred": "R7220K",
+                  "conf": 1.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "430K",
+                  "pred": "130K",
+                  "conf": 0.998
+                },
+                {
+                  "tile_id": "tile_09_phono_eq_rch",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "2.2K",
+                  "pred": "22K",
+                  "conf": 1.0
+                },
+                {
+                  "tile_id": "tile_10_tone_controls",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R5",
+                  "pred": "R510K",
+                  "conf": 0.997
+                },
+                {
+                  "tile_id": "tile_12_psu_reg",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "100/25",
+                  "pred": "10025",
+                  "conf": 0.836
+                },
+                {
+                  "tile_id": "yamaha_val_06_power_supply_reg",
+                  "brand": "yamaha",
+                  "kind": "refdes",
+                  "gt": "R813",
+                  "pred": "R812",
+                  "conf": 1.0
+                },
+                {
+                  "tile_id": "toshiba_val_06_psu_reg",
+                  "brand": "toshiba",
+                  "kind": "refdes",
+                  "gt": "C907",
+                  "pred": "C9072",
+                  "conf": 0.993
+                }
+              ]
+            }
+          }
+        },
+        "v1_04_20261216_000613": {
+          "version": "v1_04_20261216_000613",
+          "status": "archived",
+          "created_at": "2026-12-16T00:06:13Z",
+          "snapshot_relpath": "versions/electronics_ocr_v1_04_20261216_000613.onnx",
+          "sidecar_relpath": "versions/electronics_ocr_v1_04_20261216_000613.json",
+          "sha256": "85e97a3d141df3989cfe340f618e60f209056a24411052718eeaa55aa24a9d4f",
+          "size_bytes": 3488475,
+          "eval_metrics": {
+            "component_f1": 0.9919,
+            "component_precision": 0.9879,
+            "component_recall": 0.9959,
+            "rare_class_f1": 0.9444,
+            "connection_f1": 0.9828,
+            "connection_f1_micro": 0.9865,
+            "refdes_recall": 0.9118,
+            "refdes_exact_match": 0.8866,
+            "value_accuracy": 0.9231,
+            "cap_plus_detected": 41,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 3050.11,
+            "total_wall_ms": 46100.97,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 1,
+                "fn": 0,
+                "f1": 0.8571
+              },
+              "varcap": {
+                "tp": 4,
+                "fp": 1,
+                "fn": 1,
+                "f1": 0.8
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9912,
+                "refdes_exact_match": 0.9196,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9938,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9905,
+                "refdes_exact_match": 0.8542,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "yolo_text_override": null,
+              "ocr_module_available": false,
+              "yolo_text_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9511
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261216_000435",
+            "crop_eval": {
+              "available": true,
+              "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+              "total_crops": 284,
+              "refdes_crops": 197,
+              "value_crops": 87,
+              "exact_match_accuracy": 0.8028,
+              "refdes_exact_match": 0.7563,
+              "value_exact_match": 0.908,
+              "char_accuracy": 0.8751,
+              "mean_confidence": 0.8414,
+              "latency_ms": 219.3,
+              "by_brand": {
+                "pioneer": {
+                  "total": 197,
+                  "exact": 142,
+                  "exact_match_accuracy": 0.7208
+                },
+                "yamaha": {
+                  "total": 73,
+                  "exact": 72,
+                  "exact_match_accuracy": 0.9863
+                },
+                "toshiba": {
+                  "total": 14,
+                  "exact": 14,
+                  "exact_match_accuracy": 1.0
+                }
+              },
+              "sample_errors": [
+                {
+                  "tile_id": "tile_01_mic_preamp",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R11",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_01_mic_preamp",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C111",
+                  "pred": "5",
+                  "conf": 0.629
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "15P",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R128",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "Q1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C3",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C2",
+                  "pred": "S",
+                  "conf": 0.939
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R3",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R2",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C3",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R4",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "1M",
+                  "pred": "",
+                  "conf": 0.0
+                }
+              ]
+            }
+          }
+        },
+        "v1_05_20261216_011146": {
+          "version": "v1_05_20261216_011146",
+          "status": "active",
+          "created_at": "2026-12-16T01:11:46Z",
+          "snapshot_relpath": "versions/electronics_ocr_v1_05_20261216_011146.onnx",
+          "sidecar_relpath": "versions/electronics_ocr_v1_05_20261216_011146.json",
+          "sha256": "237ec8ff39db9deac8fe2796c3c3d7c36f22581104e70ef465d6681ede8280ec",
+          "size_bytes": 3488475,
+          "eval_metrics": {
+            "component_f1": 0.9959,
+            "component_precision": 0.9919,
+            "component_recall": 1.0,
+            "rare_class_f1": 0.9589,
+            "connection_f1": 0.9875,
+            "connection_f1_micro": 0.9884,
+            "refdes_recall": 0.9244,
+            "refdes_exact_match": 0.8866,
+            "value_accuracy": 0.9121,
+            "cap_plus_detected": 41,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 2990.04,
+            "total_wall_ms": 45183.0,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 2,
+                "fn": 0,
+                "f1": 0.75
+              },
+              "varcap": {
+                "tp": 5,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.9196,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9938,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9905,
+                "refdes_exact_match": 0.8542,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "yolo_text_override": null,
+              "ocr_module_available": false,
+              "yolo_text_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9538
+          },
+          "metadata": {
+            "cycle_id": "cycle_20261216_011011",
+            "crop_eval": {
+              "available": true,
+              "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+              "total_crops": 285,
+              "refdes_crops": 198,
+              "value_crops": 87,
+              "exact_match_accuracy": 0.8105,
+              "refdes_exact_match": 0.7626,
+              "value_exact_match": 0.9195,
+              "char_accuracy": 0.8773,
+              "mean_confidence": 0.8365,
+              "latency_ms": 223.19,
+              "by_brand": {
+                "pioneer": {
+                  "total": 198,
+                  "exact": 144,
+                  "exact_match_accuracy": 0.7273
+                },
+                "yamaha": {
+                  "total": 72,
+                  "exact": 72,
+                  "exact_match_accuracy": 1.0
+                },
+                "toshiba": {
+                  "total": 15,
+                  "exact": 15,
+                  "exact_match_accuracy": 1.0
+                }
+              },
+              "sample_errors": [
+                {
+                  "tile_id": "tile_01_mic_preamp",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R11",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_01_mic_preamp",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C111",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "15P",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R128",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "Q1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_02_rf_jfet",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C3",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C2",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R1",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R3",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R2",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "C3",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "refdes",
+                  "gt": "R4",
+                  "pred": "",
+                  "conf": 0.0
+                },
+                {
+                  "tile_id": "tile_08_af_muting",
+                  "brand": "pioneer",
+                  "kind": "value",
+                  "gt": "1M",
+                  "pred": "",
+                  "conf": 0.0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "active_trail": [
+        "v0_disabled",
+        "v1_01_20261214_235423",
+        "v1_02_20261215_062208",
+        "v1_03_20261215_104440",
+        "v1_04_20261216_000613",
+        "v1_05_20261216_011146"
+      ]
+    },
+    "yolo_text": {
+      "active_filename": "yolov11n_text_circuit.onnx",
+      "active_version": "v1_baseline",
+      "baseline_version": "v1_baseline",
+      "versions": {
+        "v1_baseline": {
+          "version": "v1_baseline",
+          "status": "active",
+          "created_at": "2026-12-16T00:04:35Z",
+          "snapshot_relpath": "versions/yolo_text_v1_baseline.onnx",
+          "sidecar_relpath": null,
+          "sha256": "f59e3003fbe3370fb12fe66cd25bae5c82e69cb94acb2422542ad27f60d3f2e9",
+          "size_bytes": 5468699,
+          "eval_metrics": {
+            "component_f1": 0.9959,
+            "component_precision": 0.9919,
+            "component_recall": 1.0,
+            "rare_class_f1": 0.9589,
+            "connection_f1": 0.9875,
+            "connection_f1_micro": 0.9884,
+            "refdes_recall": 0.9244,
+            "refdes_exact_match": 0.8866,
+            "value_accuracy": 0.9121,
+            "cap_plus_detected": 41,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 2990.04,
+            "total_wall_ms": 45183.0,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 2,
+                "fn": 0,
+                "f1": 0.75
+              },
+              "varcap": {
+                "tp": 5,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.9196,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9938,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9905,
+                "refdes_exact_match": 0.8542,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": null,
+              "ocr_override": null,
+              "yolo_text_override": null,
+              "ocr_module_available": false,
+              "yolo_text_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9538
+          },
+          "metadata": {
+            "source": "baseline_snapshot"
+          }
+        }
+      },
+      "active_trail": [
+        "v1_baseline"
+      ]
+    }
+  },
+  "history": [
+    {
+      "timestamp": "2026-12-14T23:54:23Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "electronics_ocr",
+      "version": "v1_01_20261214_235423",
+      "previous_version": "v0_disabled",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+      "snapshot_relpath": "versions/electronics_ocr_v1_01_20261214_235423.onnx",
+      "sha256": "fecc4bce1a8a54c88bb23531ad01531d8c547e21cc9530d838224dc1ec135ec2",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9681,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9681,
+          "baseline": 0.9681,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9586,
+          "baseline": 0.9586,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.6891,
+          "baseline": 0.6218,
+          "drop": -0.0673,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 17,
+          "baseline": 17,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 4690.44,
+          "baseline_ms": 4702.41,
+          "ratio": 0.997,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.7331,
+          "baseline_composite": 0.7196,
+          "target_metric": "refdes_exact_match",
+          "candidate_target": 0.6891,
+          "baseline_target": 0.6218,
+          "composite_ok": true,
+          "target_strictly_improved": true
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9586,
+        "component_precision": 0.9275,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.8947,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.7689,
+        "refdes_exact_match": 0.6891,
+        "value_accuracy": 0.7692,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 17,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4690.44,
+        "total_wall_ms": 70387.19,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.5536,
+            "hard_negative_fps": 8
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9524,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9107,
+            "refdes_exact_match": 0.7292,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "ocr_module_available": true
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7331
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9586,
+        "component_precision": 0.9275,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.8947,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.7311,
+        "refdes_exact_match": 0.6218,
+        "value_accuracy": 0.7692,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 17,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4702.41,
+        "total_wall_ms": 70961.88,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.4554,
+            "hard_negative_fps": 8
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9524,
+            "refdes_exact_match": 0.8462,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9107,
+            "refdes_exact_match": 0.6458,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7196
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261214_235159",
+        "crop_eval": {
+          "available": true,
+          "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "total_crops": 97,
+          "refdes_crops": 75,
+          "value_crops": 22,
+          "exact_match_accuracy": 0.7835,
+          "refdes_exact_match": 0.84,
+          "value_exact_match": 0.5909,
+          "char_accuracy": 0.9082,
+          "mean_confidence": 0.9745,
+          "latency_ms": 65.51,
+          "by_brand": {
+            "pioneer": {
+              "total": 34,
+              "exact": 18,
+              "exact_match_accuracy": 0.5294
+            },
+            "yamaha": {
+              "total": 51,
+              "exact": 47,
+              "exact_match_accuracy": 0.9216
+            },
+            "toshiba": {
+              "total": 12,
+              "exact": 11,
+              "exact_match_accuracy": 0.9167
+            }
+          },
+          "sample_errors": [
+            {
+              "tile_id": "tile_01_mic_preamp",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R118",
+              "pred": "R18",
+              "conf": 0.868
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "470K",
+              "pred": "4470K",
+              "conf": 0.865
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "220K",
+              "pred": "R7220K",
+              "conf": 0.997
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R6",
+              "pred": "R643",
+              "conf": 0.903
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "430K",
+              "pred": "30K",
+              "conf": 0.89
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "110K",
+              "pred": "10K",
+              "conf": 0.942
+            },
+            {
+              "tile_id": "tile_09_phono_eq_rch",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "2.2K",
+              "pred": "22K",
+              "conf": 0.999
+            },
+            {
+              "tile_id": "tile_09_phono_eq_rch",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "75K",
+              "pred": "7SK6910K",
+              "conf": 0.822
+            },
+            {
+              "tile_id": "tile_10_tone_controls",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R5",
+              "pred": "R510K",
+              "conf": 0.945
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "100/25",
+              "pred": "D925",
+              "conf": 0.984
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C42",
+              "pred": "U421",
+              "conf": 0.761
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "100/16",
+              "pred": "000/16",
+              "conf": 0.877
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R71",
+              "pred": "R7K",
+              "conf": 0.987
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R58",
+              "pred": "R8",
+              "conf": 0.996
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "100/35",
+              "pred": "005",
+              "conf": 0.946
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-15T00:07:10Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_01_20261215_000710",
+      "previous_version": "v5_baseline",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_01_20261215_000710.onnx",
+      "sha256": "68cc318ec1dba17b7238ff40444fa5f48d7ee32f0edf37ea0169ee9e3d7eef38",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9647,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9647,
+          "baseline": 0.9681,
+          "drop": 0.0034,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9665,
+          "baseline": 0.9586,
+          "drop": -0.0079,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7017,
+          "baseline": 0.6891,
+          "drop": -0.0126,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 15,
+          "baseline": 17,
+          "increase": -2,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 4436.9,
+          "baseline_ms": 4462.43,
+          "ratio": 0.994,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.7569,
+          "baseline_composite": 0.7331,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.9333,
+          "baseline_target": 0.8947,
+          "composite_ok": true,
+          "target_strictly_improved": true
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9665,
+        "component_precision": 0.9351,
+        "component_recall": 1.0,
+        "rare_class_f1": 0.9333,
+        "connection_f1": 0.9647,
+        "connection_f1_micro": 0.9696,
+        "refdes_recall": 0.7857,
+        "refdes_exact_match": 0.7017,
+        "value_accuracy": 0.7582,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 15,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4436.9,
+        "total_wall_ms": 66570.02,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 2,
+            "fn": 0,
+            "f1": 0.75
+          },
+          "varcap": {
+            "tp": 5,
+            "fp": 2,
+            "fn": 0,
+            "f1": 0.8333
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9912,
+            "refdes_exact_match": 0.5714,
+            "hard_negative_fps": 6
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9524,
+            "refdes_exact_match": 0.8718,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9369,
+            "refdes_exact_match": 0.7292,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7569
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9586,
+        "component_precision": 0.9275,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.8947,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.7689,
+        "refdes_exact_match": 0.6891,
+        "value_accuracy": 0.7692,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 17,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4462.43,
+        "total_wall_ms": 67304.47,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.5536,
+            "hard_negative_fps": 8
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9524,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9107,
+            "refdes_exact_match": 0.7292,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7331
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_000457"
+      }
+    },
+    {
+      "timestamp": "2026-12-15T01:08:18Z",
+      "action": "rollback",
+      "status": "rolled_back",
+      "model_kind": "yolo_pose",
+      "previous_version": "v6_01_20261215_000710",
+      "version": "v5_baseline",
+      "snapshot_relpath": "versions/yolo_pose_v5_baseline.onnx",
+      "sha256": "c3157e02d97e796bc9f1e36c7ab167d2eff130e2ee6604bd5b386a7afd1f88b8"
+    },
+    {
+      "timestamp": "2026-12-15T01:10:34Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_02_20261215_011034",
+      "previous_version": "v5_baseline",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_soup_candidate.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_02_20261215_011034.onnx",
+      "sha256": "fed9a32bd22a16ce3c2b6b4f245a5b0e2d095c3a7710e9bb84c59ed0f12d37ff",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9681,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9681,
+          "baseline": 0.9681,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9625,
+          "baseline": 0.9586,
+          "drop": -0.0039,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.6891,
+          "baseline": 0.6891,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 17,
+          "baseline": 17,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 4399.78,
+          "baseline_ms": 4417.78,
+          "ratio": 0.996,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.7341,
+          "baseline_composite": 0.7331,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.8947,
+          "baseline_target": 0.8947,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9625,
+        "component_precision": 0.9313,
+        "component_recall": 0.9959,
+        "rare_class_f1": 0.8947,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.7689,
+        "refdes_exact_match": 0.6891,
+        "value_accuracy": 0.7692,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 17,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4399.78,
+        "total_wall_ms": 66013.05,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.5536,
+            "hard_negative_fps": 8
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9524,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9286,
+            "refdes_exact_match": 0.7292,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_soup_candidate.onnx",
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7341
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9586,
+        "component_precision": 0.9275,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.8947,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.7689,
+        "refdes_exact_match": 0.6891,
+        "value_accuracy": 0.7692,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 17,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4417.78,
+        "total_wall_ms": 66623.84,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.5536,
+            "hard_negative_fps": 8
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9524,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9107,
+            "refdes_exact_match": 0.7292,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7331
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_010821"
+      }
+    },
+    {
+      "timestamp": "2026-12-15T05:58:48Z",
+      "action": "evaluate",
+      "status": "rejected",
+      "model_kind": "electronics_ocr",
+      "candidate_version": "v1_02_20261215_055848",
+      "active_version": "v1_01_20261214_235423",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+      "candidate_sha256": "90e7ea01f4a4d29d4482677e025c4139f8e10cf80ff735505948b87bf38a7133",
+      "failed_gates": [
+        "max_connection_f1_drop"
+      ],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9559,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": false,
+          "candidate": 0.9559,
+          "baseline": 0.97,
+          "drop": 0.0141,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9643,
+          "baseline": 0.9543,
+          "drop": -0.01,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7395,
+          "baseline": 0.6891,
+          "drop": -0.0504,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 16,
+          "baseline": 16,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 5988.91,
+          "baseline_ms": 5294.72,
+          "ratio": 1.131,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.749,
+          "baseline_composite": 0.7311,
+          "target_metric": "refdes_exact_match",
+          "candidate_target": 0.7395,
+          "baseline_target": 0.6891,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9643,
+        "component_precision": 0.9382,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.88,
+        "connection_f1": 0.9559,
+        "connection_f1_micro": 0.9439,
+        "refdes_recall": 0.8025,
+        "refdes_exact_match": 0.7395,
+        "value_accuracy": 0.7802,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 16,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5988.91,
+        "total_wall_ms": 89853.6,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 2,
+            "fn": 1,
+            "f1": 0.5714
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 1,
+            "fn": 0,
+            "f1": 0.9677
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9912,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 7
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9461,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9369,
+            "refdes_exact_match": 0.6875,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+          "ocr_module_available": true
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.749
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9543,
+        "component_precision": 0.9302,
+        "component_recall": 0.9796,
+        "rare_class_f1": 0.8649,
+        "connection_f1": 0.97,
+        "connection_f1_micro": 0.9772,
+        "refdes_recall": 0.7941,
+        "refdes_exact_match": 0.6891,
+        "value_accuracy": 0.7363,
+        "cap_plus_detected": 38,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 16,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5294.72,
+        "total_wall_ms": 79783.64,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 2,
+            "fn": 1,
+            "f1": 0.5714
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 4,
+            "fn": 1,
+            "f1": 0.6154
+          },
+          "diode": {
+            "tp": 14,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.9655
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9867,
+            "refdes_exact_match": 0.5714,
+            "hard_negative_fps": 7
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9461,
+            "refdes_exact_match": 0.8462,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9009,
+            "refdes_exact_match": 0.7083,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7311
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_055555",
+        "crop_eval": {
+          "available": true,
+          "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+          "total_crops": 87,
+          "refdes_crops": 67,
+          "value_crops": 20,
+          "exact_match_accuracy": 0.908,
+          "refdes_exact_match": 0.9403,
+          "value_exact_match": 0.8,
+          "char_accuracy": 0.9542,
+          "mean_confidence": 0.9964,
+          "latency_ms": 137.15,
+          "by_brand": {
+            "pioneer": {
+              "total": 25,
+              "exact": 20,
+              "exact_match_accuracy": 0.8
+            },
+            "yamaha": {
+              "total": 50,
+              "exact": 48,
+              "exact_match_accuracy": 0.96
+            },
+            "toshiba": {
+              "total": 12,
+              "exact": 11,
+              "exact_match_accuracy": 0.9167
+            }
+          },
+          "sample_errors": [
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "220K",
+              "pred": "R7220K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "430K",
+              "pred": "130K",
+              "conf": 0.996
+            },
+            {
+              "tile_id": "tile_09_phono_eq_rch",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "2.2K",
+              "pred": "22K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_10_tone_controls",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R5",
+              "pred": "R510K",
+              "conf": 0.984
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "100/25",
+              "pred": "10025",
+              "conf": 0.866
+            },
+            {
+              "tile_id": "yamaha_val_06_power_supply_reg",
+              "brand": "yamaha",
+              "kind": "refdes",
+              "gt": "D804",
+              "pred": "D8042",
+              "conf": 0.913
+            },
+            {
+              "tile_id": "yamaha_val_06_power_supply_reg",
+              "brand": "yamaha",
+              "kind": "refdes",
+              "gt": "R813",
+              "pred": "R812",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "toshiba_val_06_psu_reg",
+              "brand": "toshiba",
+              "kind": "refdes",
+              "gt": "C907",
+              "pred": "C9072",
+              "conf": 0.99
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-15T06:22:08Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "electronics_ocr",
+      "version": "v1_02_20261215_062208",
+      "previous_version": "v1_01_20261214_235423",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+      "snapshot_relpath": "versions/electronics_ocr_v1_02_20261215_062208.onnx",
+      "sha256": "90e7ea01f4a4d29d4482677e025c4139f8e10cf80ff735505948b87bf38a7133",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9681,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9681,
+          "baseline": 0.9681,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9624,
+          "baseline": 0.9584,
+          "drop": -0.004,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7395,
+          "baseline": 0.6933,
+          "drop": -0.0462,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 17,
+          "baseline": 17,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 5129.54,
+          "baseline_ms": 5125.43,
+          "ratio": 1.001,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.7418,
+          "baseline_composite": 0.7227,
+          "target_metric": "refdes_exact_match",
+          "candidate_target": 0.7395,
+          "baseline_target": 0.6933,
+          "composite_ok": true,
+          "target_strictly_improved": true
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9624,
+        "component_precision": 0.9346,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.8684,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.8025,
+        "refdes_exact_match": 0.7395,
+        "value_accuracy": 0.7802,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 17,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5129.54,
+        "total_wall_ms": 76957.49,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 1,
+            "fn": 0,
+            "f1": 0.9677
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 8
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9461,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9369,
+            "refdes_exact_match": 0.6875,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+          "ocr_module_available": true
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7418
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9584,
+        "component_precision": 0.9308,
+        "component_recall": 0.9878,
+        "rare_class_f1": 0.8533,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.7983,
+        "refdes_exact_match": 0.6933,
+        "value_accuracy": 0.7363,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 17,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5125.43,
+        "total_wall_ms": 77235.49,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 4,
+            "fn": 1,
+            "f1": 0.6154
+          },
+          "diode": {
+            "tp": 14,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.9655
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.5804,
+            "hard_negative_fps": 8
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9461,
+            "refdes_exact_match": 0.8462,
+            "hard_negative_fps": 9
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9189,
+            "refdes_exact_match": 0.7083,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.7227
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_061931",
+        "crop_eval": {
+          "available": true,
+          "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+          "total_crops": 87,
+          "refdes_crops": 67,
+          "value_crops": 20,
+          "exact_match_accuracy": 0.908,
+          "refdes_exact_match": 0.9403,
+          "value_exact_match": 0.8,
+          "char_accuracy": 0.9542,
+          "mean_confidence": 0.9964,
+          "latency_ms": 93.1,
+          "by_brand": {
+            "pioneer": {
+              "total": 25,
+              "exact": 20,
+              "exact_match_accuracy": 0.8
+            },
+            "yamaha": {
+              "total": 50,
+              "exact": 48,
+              "exact_match_accuracy": 0.96
+            },
+            "toshiba": {
+              "total": 12,
+              "exact": 11,
+              "exact_match_accuracy": 0.9167
+            }
+          },
+          "sample_errors": [
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "220K",
+              "pred": "R7220K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "430K",
+              "pred": "130K",
+              "conf": 0.996
+            },
+            {
+              "tile_id": "tile_09_phono_eq_rch",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "2.2K",
+              "pred": "22K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_10_tone_controls",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R5",
+              "pred": "R510K",
+              "conf": 0.984
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "100/25",
+              "pred": "10025",
+              "conf": 0.866
+            },
+            {
+              "tile_id": "yamaha_val_06_power_supply_reg",
+              "brand": "yamaha",
+              "kind": "refdes",
+              "gt": "D804",
+              "pred": "D8042",
+              "conf": 0.913
+            },
+            {
+              "tile_id": "yamaha_val_06_power_supply_reg",
+              "brand": "yamaha",
+              "kind": "refdes",
+              "gt": "R813",
+              "pred": "R812",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "toshiba_val_06_psu_reg",
+              "brand": "toshiba",
+              "kind": "refdes",
+              "gt": "C907",
+              "pred": "C9072",
+              "conf": 0.99
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-15T10:06:46Z",
+      "action": "evaluate",
+      "status": "rejected",
+      "model_kind": "electronics_ocr",
+      "candidate_version": "v1_03_20261215_100646",
+      "active_version": "v1_02_20261215_062208",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+      "candidate_sha256": "5db93cea4543f9a48088c65bc31195094c6c4342f784038eeffb8cdc8e12a920",
+      "failed_gates": [
+        "composite_or_target_improvement"
+      ],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9681,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9681,
+          "baseline": 0.9681,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9818,
+          "baseline": 0.9818,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7605,
+          "baseline": 0.7647,
+          "drop": 0.0042,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 1,
+          "baseline": 1,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 5010.29,
+          "baseline_ms": 4994.8,
+          "ratio": 1.003,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": false,
+          "candidate_composite": 0.8875,
+          "baseline_composite": 0.8884,
+          "target_metric": "refdes_exact_match",
+          "candidate_target": 0.7605,
+          "baseline_target": 0.7647,
+          "composite_ok": false,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9041,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.8319,
+        "refdes_exact_match": 0.7605,
+        "value_accuracy": 0.8022,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 1,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5010.29,
+        "total_wall_ms": 75168.54,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6786,
+            "hard_negative_fps": 1
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9814,
+            "refdes_exact_match": 0.8462,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "ocr_module_available": true
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8875
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9041,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.8235,
+        "refdes_exact_match": 0.7647,
+        "value_accuracy": 0.8022,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 1,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4994.8,
+        "total_wall_ms": 75264.71,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 1
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9814,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8884
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_100413",
+        "crop_eval": {
+          "available": true,
+          "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "total_crops": 87,
+          "refdes_crops": 67,
+          "value_crops": 20,
+          "exact_match_accuracy": 0.9195,
+          "refdes_exact_match": 0.9552,
+          "value_exact_match": 0.8,
+          "char_accuracy": 0.9541,
+          "mean_confidence": 0.9984,
+          "latency_ms": 93.49,
+          "by_brand": {
+            "pioneer": {
+              "total": 25,
+              "exact": 20,
+              "exact_match_accuracy": 0.8
+            },
+            "yamaha": {
+              "total": 50,
+              "exact": 49,
+              "exact_match_accuracy": 0.98
+            },
+            "toshiba": {
+              "total": 12,
+              "exact": 11,
+              "exact_match_accuracy": 0.9167
+            }
+          },
+          "sample_errors": [
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "220K",
+              "pred": "R7220K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "430K",
+              "pred": "130K",
+              "conf": 0.997
+            },
+            {
+              "tile_id": "tile_09_phono_eq_rch",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "2.2K",
+              "pred": "22K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_10_tone_controls",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R5",
+              "pred": "R510K",
+              "conf": 0.998
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "100/25",
+              "pred": "0025",
+              "conf": 0.903
+            },
+            {
+              "tile_id": "yamaha_val_06_power_supply_reg",
+              "brand": "yamaha",
+              "kind": "refdes",
+              "gt": "R813",
+              "pred": "R812",
+              "conf": 0.998
+            },
+            {
+              "tile_id": "toshiba_val_06_psu_reg",
+              "brand": "toshiba",
+              "kind": "refdes",
+              "gt": "C907",
+              "pred": "C9072",
+              "conf": 0.995
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-15T10:07:59Z",
+      "action": "evaluate",
+      "status": "rejected",
+      "model_kind": "yolo_pose",
+      "candidate_version": "v6_03_20261215_100759",
+      "active_version": "v6_02_20261215_011034",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+      "candidate_sha256": "921b8cf0c64602adb63b25acfb1d0b4011a485b61634568e312eaa9cab97e91f",
+      "failed_gates": [
+        "composite_or_target_improvement"
+      ],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9635,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9635,
+          "baseline": 0.9681,
+          "drop": 0.0046,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9818,
+          "baseline": 0.9818,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7647,
+          "baseline": 0.7647,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 1,
+          "baseline": 1,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 4843.64,
+          "baseline_ms": 4994.8,
+          "ratio": 0.97,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": false,
+          "candidate_composite": 0.8854,
+          "baseline_composite": 0.8884,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.8919,
+          "baseline_target": 0.9041,
+          "composite_ok": false,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.8919,
+        "connection_f1": 0.9635,
+        "connection_f1_micro": 0.9603,
+        "refdes_recall": 0.8235,
+        "refdes_exact_match": 0.7647,
+        "value_accuracy": 0.8022,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 1,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4843.64,
+        "total_wall_ms": 72670.88,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 2,
+            "fn": 1,
+            "f1": 0.7273
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 1
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9877,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9623,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8854
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9041,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.8235,
+        "refdes_exact_match": 0.7647,
+        "value_accuracy": 0.8022,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 1,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4994.8,
+        "total_wall_ms": 75264.71,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 1
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9814,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8884
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_100413"
+      }
+    },
+    {
+      "timestamp": "2026-12-15T10:44:40Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "electronics_ocr",
+      "version": "v1_03_20261215_104440",
+      "previous_version": "v1_02_20261215_062208",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+      "snapshot_relpath": "versions/electronics_ocr_v1_03_20261215_104440.onnx",
+      "sha256": "9a446896034400acbb5d51f661b4d47d27608efe42725733d343a49fd4784f9c",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9681,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9681,
+          "baseline": 0.9681,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9818,
+          "baseline": 0.9818,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7689,
+          "baseline": 0.7647,
+          "drop": -0.0042,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 5022.06,
+          "baseline_ms": 5032.9,
+          "ratio": 0.998,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.8956,
+          "baseline_composite": 0.8964,
+          "target_metric": "refdes_exact_match",
+          "candidate_target": 0.7689,
+          "baseline_target": 0.7647,
+          "composite_ok": false,
+          "target_strictly_improved": true
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9041,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.8319,
+        "refdes_exact_match": 0.7689,
+        "value_accuracy": 0.7912,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5022.06,
+        "total_wall_ms": 75344.98,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9814,
+            "refdes_exact_match": 0.8462,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "ocr_module_available": true
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8956
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9041,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.8235,
+        "refdes_exact_match": 0.7647,
+        "value_accuracy": 0.8022,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5032.9,
+        "total_wall_ms": 75858.85,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9814,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8964
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_104206",
+        "crop_eval": {
+          "available": true,
+          "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "total_crops": 87,
+          "refdes_crops": 67,
+          "value_crops": 20,
+          "exact_match_accuracy": 0.9195,
+          "refdes_exact_match": 0.9552,
+          "value_exact_match": 0.8,
+          "char_accuracy": 0.9568,
+          "mean_confidence": 0.9978,
+          "latency_ms": 96.57,
+          "by_brand": {
+            "pioneer": {
+              "total": 25,
+              "exact": 20,
+              "exact_match_accuracy": 0.8
+            },
+            "yamaha": {
+              "total": 50,
+              "exact": 49,
+              "exact_match_accuracy": 0.98
+            },
+            "toshiba": {
+              "total": 12,
+              "exact": 11,
+              "exact_match_accuracy": 0.9167
+            }
+          },
+          "sample_errors": [
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "220K",
+              "pred": "R7220K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "430K",
+              "pred": "130K",
+              "conf": 0.998
+            },
+            {
+              "tile_id": "tile_09_phono_eq_rch",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "2.2K",
+              "pred": "22K",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "tile_10_tone_controls",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R5",
+              "pred": "R510K",
+              "conf": 0.997
+            },
+            {
+              "tile_id": "tile_12_psu_reg",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "100/25",
+              "pred": "10025",
+              "conf": 0.836
+            },
+            {
+              "tile_id": "yamaha_val_06_power_supply_reg",
+              "brand": "yamaha",
+              "kind": "refdes",
+              "gt": "R813",
+              "pred": "R812",
+              "conf": 1.0
+            },
+            {
+              "tile_id": "toshiba_val_06_psu_reg",
+              "brand": "toshiba",
+              "kind": "refdes",
+              "gt": "C907",
+              "pred": "C9072",
+              "conf": 0.993
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-15T10:45:53Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_03_20261215_104553",
+      "previous_version": "v6_02_20261215_011034",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_03_20261215_104553.onnx",
+      "sha256": "e592dfcb9721b07352519747deee8a4b7533d28dfbc14edcc08869a1c6ff06f5",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9788,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9788,
+          "baseline": 0.9681,
+          "drop": -0.0107,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9839,
+          "baseline": 0.9818,
+          "drop": -0.0021,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7731,
+          "baseline": 0.7689,
+          "drop": -0.0042,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 4919.19,
+          "baseline_ms": 5022.06,
+          "ratio": 0.98,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.8978,
+          "baseline_composite": 0.8956,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.8919,
+          "baseline_target": 0.9041,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9839,
+        "component_precision": 0.9721,
+        "component_recall": 0.9959,
+        "rare_class_f1": 0.8919,
+        "connection_f1": 0.9788,
+        "connection_f1_micro": 0.9797,
+        "refdes_recall": 0.8361,
+        "refdes_exact_match": 0.7731,
+        "value_accuracy": 0.7912,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4919.19,
+        "total_wall_ms": 73804.41,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 1,
+            "fn": 0,
+            "f1": 0.8571
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9877,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8978
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9041,
+        "connection_f1": 0.9681,
+        "connection_f1_micro": 0.9621,
+        "refdes_recall": 0.8319,
+        "refdes_exact_match": 0.7689,
+        "value_accuracy": 0.7912,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5022.06,
+        "total_wall_ms": 75344.98,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 2,
+            "fp": 3,
+            "fn": 1,
+            "f1": 0.5
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9814,
+            "refdes_exact_match": 0.8462,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "ocr_module_available": true
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8956
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_104206"
+      }
+    },
+    {
+      "timestamp": "2026-12-15T11:31:13Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_04_20261215_113113",
+      "previous_version": "v6_03_20261215_104553",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_04_20261215_113113.onnx",
+      "sha256": "4c3cbfbcd2a29853166a16c03c1b639898723842cbfea31ff204557eb9dc5853",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9788,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9788,
+          "baseline": 0.9788,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9839,
+          "baseline": 0.9839,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.7731,
+          "baseline": 0.7731,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 5565.78,
+          "baseline_ms": 6296.7,
+          "ratio": 0.884,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9018,
+          "baseline_composite": 0.8978,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.9189,
+          "baseline_target": 0.8919,
+          "composite_ok": true,
+          "target_strictly_improved": true
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9839,
+        "component_precision": 0.9721,
+        "component_recall": 0.9959,
+        "rare_class_f1": 0.9189,
+        "connection_f1": 0.9788,
+        "connection_f1_micro": 0.9797,
+        "refdes_recall": 0.8361,
+        "refdes_exact_match": 0.7731,
+        "value_accuracy": 0.7912,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 5565.78,
+        "total_wall_ms": 83506.45,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9877,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v6_candidate.onnx",
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9018
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9839,
+        "component_precision": 0.9721,
+        "component_recall": 0.9959,
+        "rare_class_f1": 0.8919,
+        "connection_f1": 0.9788,
+        "connection_f1_micro": 0.9797,
+        "refdes_recall": 0.8361,
+        "refdes_exact_match": 0.7731,
+        "value_accuracy": 0.7912,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 6296.7,
+        "total_wall_ms": 94830.89,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "f1": 0.6667
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 1,
+            "fn": 0,
+            "f1": 0.8571
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9868,
+            "refdes_exact_match": 0.6964,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9877,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.972,
+            "refdes_exact_match": 0.8125,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "ocr_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.8978
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261215_112814"
+      }
+    },
+    {
+      "timestamp": "2026-12-16T00:06:13Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "electronics_ocr",
+      "version": "v1_04_20261216_000613",
+      "previous_version": "v1_03_20261215_104440",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+      "snapshot_relpath": "versions/electronics_ocr_v1_04_20261216_000613.onnx",
+      "sha256": "85e97a3d141df3989cfe340f618e60f209056a24411052718eeaa55aa24a9d4f",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9828,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9828,
+          "baseline": 0.9828,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9919,
+          "baseline": 0.9919,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.8782,
+          "baseline": 0.8782,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 2,
+          "baseline": 2,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 3161.8,
+          "baseline_ms": 3165.32,
+          "ratio": 0.999,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9351,
+          "baseline_composite": 0.9318,
+          "target_metric": "refdes_exact_match",
+          "candidate_target": 0.8782,
+          "baseline_target": 0.8782,
+          "composite_ok": true,
+          "target_strictly_improved": true
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9919,
+        "component_precision": 0.9879,
+        "component_recall": 0.9959,
+        "rare_class_f1": 0.9444,
+        "connection_f1": 0.9828,
+        "connection_f1_micro": 0.9865,
+        "refdes_recall": 0.9118,
+        "refdes_exact_match": 0.8782,
+        "value_accuracy": 0.9341,
+        "cap_plus_detected": 41,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 2,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 3161.8,
+        "total_wall_ms": 47441.99,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 1,
+            "fn": 0,
+            "f1": 0.8571
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9912,
+            "refdes_exact_match": 0.9018,
+            "hard_negative_fps": 2
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9938,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9905,
+            "refdes_exact_match": 0.8542,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "yolo_text_override": null,
+          "ocr_module_available": true,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9351
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9919,
+        "component_precision": 0.9879,
+        "component_recall": 0.9959,
+        "rare_class_f1": 0.9444,
+        "connection_f1": 0.9828,
+        "connection_f1_micro": 0.9865,
+        "refdes_recall": 0.9202,
+        "refdes_exact_match": 0.8782,
+        "value_accuracy": 0.9121,
+        "cap_plus_detected": 42,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 2,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 3165.32,
+        "total_wall_ms": 47847.35,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 1,
+            "fn": 0,
+            "f1": 0.8571
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9912,
+            "refdes_exact_match": 0.9107,
+            "hard_negative_fps": 2
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9938,
+            "refdes_exact_match": 0.8462,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9905,
+            "refdes_exact_match": 0.8542,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "yolo_text_override": null,
+          "ocr_module_available": false,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9318
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261216_000435",
+        "crop_eval": {
+          "available": true,
+          "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "total_crops": 284,
+          "refdes_crops": 197,
+          "value_crops": 87,
+          "exact_match_accuracy": 0.8028,
+          "refdes_exact_match": 0.7563,
+          "value_exact_match": 0.908,
+          "char_accuracy": 0.8751,
+          "mean_confidence": 0.8414,
+          "latency_ms": 219.3,
+          "by_brand": {
+            "pioneer": {
+              "total": 197,
+              "exact": 142,
+              "exact_match_accuracy": 0.7208
+            },
+            "yamaha": {
+              "total": 73,
+              "exact": 72,
+              "exact_match_accuracy": 0.9863
+            },
+            "toshiba": {
+              "total": 14,
+              "exact": 14,
+              "exact_match_accuracy": 1.0
+            }
+          },
+          "sample_errors": [
+            {
+              "tile_id": "tile_01_mic_preamp",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R11",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_01_mic_preamp",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C111",
+              "pred": "5",
+              "conf": 0.629
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "15P",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R128",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "Q1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C3",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C2",
+              "pred": "S",
+              "conf": 0.939
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R3",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R2",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C3",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R4",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "1M",
+              "pred": "",
+              "conf": 0.0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-16T01:11:46Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "electronics_ocr",
+      "version": "v1_05_20261216_011146",
+      "previous_version": "v1_04_20261216_000613",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+      "snapshot_relpath": "versions/electronics_ocr_v1_05_20261216_011146.onnx",
+      "sha256": "237ec8ff39db9deac8fe2796c3c3d7c36f22581104e70ef465d6681ede8280ec",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9875,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9875,
+          "baseline": 0.9828,
+          "drop": -0.0047,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9959,
+          "baseline": 0.9919,
+          "drop": -0.004,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.8866,
+          "baseline": 0.8866,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 3064.27,
+          "baseline_ms": 3050.11,
+          "ratio": 1.005,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9538,
+          "baseline_composite": 0.9511,
+          "target_metric": "refdes_exact_match",
+          "candidate_target": 0.8866,
+          "baseline_target": 0.8866,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9959,
+        "component_precision": 0.9919,
+        "component_recall": 1.0,
+        "rare_class_f1": 0.9589,
+        "connection_f1": 0.9875,
+        "connection_f1_micro": 0.9884,
+        "refdes_recall": 0.9244,
+        "refdes_exact_match": 0.8866,
+        "value_accuracy": 0.9121,
+        "cap_plus_detected": 41,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 3064.27,
+        "total_wall_ms": 45978.48,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 2,
+            "fn": 0,
+            "f1": 0.75
+          },
+          "varcap": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.9196,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9938,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9905,
+            "refdes_exact_match": 0.8542,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "yolo_text_override": null,
+          "ocr_module_available": true,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9538
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9919,
+        "component_precision": 0.9879,
+        "component_recall": 0.9959,
+        "rare_class_f1": 0.9444,
+        "connection_f1": 0.9828,
+        "connection_f1_micro": 0.9865,
+        "refdes_recall": 0.9118,
+        "refdes_exact_match": 0.8866,
+        "value_accuracy": 0.9231,
+        "cap_plus_detected": 41,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 3050.11,
+        "total_wall_ms": 46100.97,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 1,
+            "fn": 0,
+            "f1": 0.8571
+          },
+          "varcap": {
+            "tp": 4,
+            "fp": 1,
+            "fn": 1,
+            "f1": 0.8
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9912,
+            "refdes_exact_match": 0.9196,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9938,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9905,
+            "refdes_exact_match": 0.8542,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "yolo_text_override": null,
+          "ocr_module_available": false,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9511
+      },
+      "metadata": {
+        "cycle_id": "cycle_20261216_011011",
+        "crop_eval": {
+          "available": true,
+          "weights_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+          "total_crops": 285,
+          "refdes_crops": 198,
+          "value_crops": 87,
+          "exact_match_accuracy": 0.8105,
+          "refdes_exact_match": 0.7626,
+          "value_exact_match": 0.9195,
+          "char_accuracy": 0.8773,
+          "mean_confidence": 0.8365,
+          "latency_ms": 223.19,
+          "by_brand": {
+            "pioneer": {
+              "total": 198,
+              "exact": 144,
+              "exact_match_accuracy": 0.7273
+            },
+            "yamaha": {
+              "total": 72,
+              "exact": 72,
+              "exact_match_accuracy": 1.0
+            },
+            "toshiba": {
+              "total": 15,
+              "exact": 15,
+              "exact_match_accuracy": 1.0
+            }
+          },
+          "sample_errors": [
+            {
+              "tile_id": "tile_01_mic_preamp",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R11",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_01_mic_preamp",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C111",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "15P",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R128",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "Q1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_02_rf_jfet",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C3",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C2",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R1",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R3",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R2",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "C3",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "refdes",
+              "gt": "R4",
+              "pred": "",
+              "conf": 0.0
+            },
+            {
+              "tile_id": "tile_08_af_muting",
+              "brand": "pioneer",
+              "kind": "value",
+              "gt": "1M",
+              "pred": "",
+              "conf": 0.0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

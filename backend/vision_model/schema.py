@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Tuple
 
 
 # ---------------------------------------------------------------------------
-# Class definitions (20 classes, IDs 0..19)
+# Class definitions (23 classes: IDs 0..19 preserved identically; 20..22 appended)
 # ---------------------------------------------------------------------------
 
 CLASS_NAMES: Tuple[str, ...] = (
@@ -38,17 +38,21 @@ CLASS_NAMES: Tuple[str, ...] = (
     "gnd",          # 17
     "junction",     # 18
     "crossing",     # 19
+    "varres",       # 20
+    "varcap",       # 21
+    "cap_plus",     # 22
 )
 
 NUM_CLASSES: int = len(CLASS_NAMES)
 CLASS_TO_ID: Dict[str, int] = {name: idx for idx, name in enumerate(CLASS_NAMES)}
 ID_TO_CLASS: Dict[int, str] = {idx: name for idx, name in enumerate(CLASS_NAMES)}
 
-COMPONENT_CLASS_IDS: Tuple[int, ...] = tuple(range(18))
-COMPONENT_CLASS_NAMES: Tuple[str, ...] = CLASS_NAMES[:18]
-
 JUNCTION_CLASS_ID: int = 18
 CROSSING_CLASS_ID: int = 19
+CAP_PLUS_CLASS_ID: int = 22
+
+COMPONENT_CLASS_IDS: Tuple[int, ...] = tuple(range(18)) + (20, 21)
+COMPONENT_CLASS_NAMES: Tuple[str, ...] = tuple(CLASS_NAMES[i] for i in COMPONENT_CLASS_IDS)
 
 
 # ---------------------------------------------------------------------------
@@ -69,15 +73,18 @@ CLASS_PIN_NAMES: Dict[str, Tuple[str, ...]] = {
     "antenna": ("p0",),
     "junction": ("center",),
     "crossing": ("center",),
+    "cap_plus": ("center",),
     # 2-pin
     "res": ("p0", "p1"),
     "cap": ("p0", "p1"),
+    "varcap": ("p0", "p1"),
     "polcap": ("pos", "neg"),
     "ind": ("p0", "p1"),
     "diode": ("anode", "cathode"),
     "zener": ("anode", "cathode"),
     "voltage": ("pos", "neg"),
     # 3-pin
+    "varres": ("p0", "p1", "W"),
     "npn": ("B", "C", "E"),
     "pnp": ("B", "C", "E"),
     "njf": ("G", "D", "S"),
@@ -173,11 +180,25 @@ class VisionCrossing:
 
 
 @dataclass
+class VisionCapPlus:
+    """Detected capacitor positive-terminal ('+') polarity mark."""
+    x: float
+    y: float
+    confidence: float
+    bbox: Tuple[int, int, int, int] = (0, 0, 0, 0)  # (x, y, w, h)
+
+    @property
+    def conf(self) -> float:
+        return self.confidence
+
+
+@dataclass
 class VisionResult:
     """Complete YOLOv11n-pose inference result for a schematic image."""
     detections: List[VisionDetection] = field(default_factory=list)
     junctions: List[VisionJunction] = field(default_factory=list)
     crossings: List[VisionCrossing] = field(default_factory=list)
+    cap_plus_marks: List[VisionCapPlus] = field(default_factory=list)
     model_name: str = ""
     inference_ms: float = 0.0
     image_width: int = 0
@@ -191,5 +212,6 @@ class VisionResult:
             "detections": len(self.detections),
             "junctions": len(self.junctions),
             "crossings": len(self.crossings),
+            "cap_plus_marks": len(self.cap_plus_marks),
             "tiled": self.tiled,
         }

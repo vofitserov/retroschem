@@ -1125,11 +1125,13 @@ def _populate_coil_ports(chain: CoilChain, vg: VectorGraph) -> None:
         if connected:
             wired_ends += 1
         port: Dict[str, Any] = {
+            "name": f"p{idx_e}",
             "side": side,
             "x": round(px_out, 1),
             "y": round(py_out, 1),
             "label": str(idx_e + 1),
             "connected": connected,
+            "source": "magnetic_detector",
         }
         if best_seg is not None:
             port["wire_id"] = best_seg.id
@@ -1161,11 +1163,14 @@ def _populate_coil_ports(chain: CoilChain, vg: VectorGraph) -> None:
             if ends_near_base or ends_near_top or ends_near_bot:
                 side = "T" if wy0 < chain.cy else "B"
                 ct_ports.append({
+                    "name": "tap",
                     "side": side,
                     "x": round(w.mx, 1),
                     "y": round(t_base, 1),
                     "label": "CT",
                     "connected": True,
+                    "is_middle_tap": True,
+                    "source": "magnetic_detector",
                     "wire_id": w.id,
                 })
         else:
@@ -1182,11 +1187,14 @@ def _populate_coil_ports(chain: CoilChain, vg: VectorGraph) -> None:
             if ends_near_base or ends_near_left or ends_near_right:
                 side = "L" if wx0 < chain.cx else "R"
                 ct_ports.append({
+                    "name": "tap",
                     "side": side,
                     "x": round(t_base, 1),
                     "y": round(w.my, 1),
                     "label": "CT",
                     "connected": True,
+                    "is_middle_tap": True,
+                    "source": "magnetic_detector",
                     "wire_id": w.id,
                 })
 
@@ -2997,7 +3005,13 @@ def _build_single_inductors(
 # Public Entrypoint
 # ---------------------------------------------------------------------------
 
-def detect_magnetic_and_antenna_elements(vg: VectorGraph) -> List[DetectedElement]:
+def detect_magnetic_and_antenna_elements(
+    vg: VectorGraph,
+    *,
+    binary: Optional[Any] = None,
+    gray: Optional[Any] = None,
+    bgr: Optional[Any] = None,
+) -> List[DetectedElement]:
     """
     Detect all unified transformers, single inductors/chokes, and antennas
     from a VectorGraph.
@@ -3005,6 +3019,9 @@ def detect_magnetic_and_antenna_elements(vg: VectorGraph) -> List[DetectedElemen
     Multi-coil transformers (2, 3, 4+ windings + core bars + optional shield can)
     are grouped into ONE SINGLE DetectedElement(comp_type="transformer") and their
     individual windings are consumed (never emitted as separate `ind` elements).
+
+    When `binary` is supplied, also runs pixel-verified outer-edge pin snapping
+    and perpendicular middle-tap verification on emitted single `ind` elements.
     """
     chains = detect_coil_chains(vg)
     shield_rects = _find_rf_shield_rects(vg, chains)
@@ -3028,6 +3045,10 @@ def detect_magnetic_and_antenna_elements(vg: VectorGraph) -> List[DetectedElemen
 
     # 3. Remaining ungrouped coils -> single inductors / chokes (`ind`)
     inductors = _build_single_inductors(vg, remaining_chains, shield_rects, coil_seg_ids)
+    if binary is not None and inductors:
+        from .coil_pin_detector import refine_coil_ports_and_taps
+
+        refine_coil_ports_and_taps(binary, inductors, vg=vg, gray=gray, bgr=bgr)
 
     # 4. Detect whip (inverted-triangle / Y-fork / trident) & dipole antennas
     claimed_bboxes = [el.bbox for el in transformers + inductors + coil_antennas]

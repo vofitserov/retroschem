@@ -11,7 +11,7 @@ Evaluates:
      - Hard-negative legend tile FPs (especially `opamp` FPs),
      - Yamaha `ic` / `opamp` recall & precision,
      - Mean pin keypoint error (px) on matched TPs.
-  3. Full Yamaha CR-620 E2E extraction (`tests/real_circuits/yamaha_schematic_2a6e70.jpg`):
+  3. Full Yamaha CR-620 E2E extraction (`schematics/yamaha_cr620.jpg`):
      - Component counts by type, false `antenna` drop, false legend `opamp` drop,
        non-circuit blocks excluded, 8/8 Yamaha ICs + pin counts, distinct & total part numbers.
   4. Pioneer SX-550 regression gates:
@@ -66,7 +66,7 @@ BENCH_DIR = REPO_ROOT / "tests" / "tile_benchmark"
 HIRES_MANIFEST = BENCH_DIR / "tiles_sx550_hires" / "manifest.json"
 HIRES_CACHE = BENCH_DIR / "oracle_cache_hires"
 IC_TILES_DIR = BENCH_DIR / "tiles_sx550_ics"
-YAMAHA_FULL_PATH = REPO_ROOT / "tests" / "real_circuits" / "yamaha_schematic_2a6e70.jpg"
+YAMAHA_FULL_PATH = REPO_ROOT / "schematics" / "yamaha_cr620.jpg"
 DEFAULT_BASELINE = REPO_ROOT / "training" / "runs" / "pose" / "v3b_backup.onnx"
 DEFAULT_YAMAHA_DIR = REPO_ROOT / "training" / "yamaha_tiles"
 

@@ -14,9 +14,14 @@ from .models import ComponentModel, NetInfo, SchematicModel, WireModel
 from .vintage_library import (
     SYMBOL_LIBRARY,
     VINTAGE_MODELS,
+    SymbolDef,
     format_si_value,
+    get_tapped_ind_tap_fraction,
     get_world_pins,
+    is_tapped_inductor,
+    parse_spice_value,
     parse_transformer_value,
+    split_tapped_inductance,
 )
 
 
@@ -252,7 +257,8 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
 
             net_name = point_to_net[pt]
             pin_map[p["name"]] = net_name
-            net_to_pins[net_name].append(f"{comp.refdes}.{p['name']}")
+            comp_tag = (comp.refdes or "").strip() or comp.id
+            net_to_pins[net_name].append(f"{comp_tag}.{p['name']}")
 
             if not is_connected:
                 unconnected_pins.append((comp, p["name"], pt))
@@ -279,6 +285,27 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
     )
 
 
+def _spice_inst_name(comp: ComponentModel, used_upper: Set[str], sym: SymbolDef) -> str:
+    """
+    Derive a valid, unique SPICE instance name without mutating `comp.refdes`.
+    Uses `comp.refdes` verbatim when present and unique; uses `f"{sym.prefix}_{comp.id}"`
+    when `comp.refdes` is empty `""`, and appends `_{k}` for multi-board duplicates.
+    """
+    raw = (comp.refdes or "").strip()
+    if raw:
+        base = re.sub(r"\s+", "_", raw)
+    else:
+        safe_id = re.sub(r"[^A-Za-z0-9_]+", "_", (comp.id or "1").strip()).strip("_") or "1"
+        base = f"{sym.prefix}_{safe_id}"
+    cand = base
+    k = 2
+    while cand.upper() in used_upper:
+        cand = f"{base}_{k}"
+        k += 1
+    used_upper.add(cand.upper())
+    return cand
+
+
 def generate_spice_netlist(
     schematic: SchematicModel,
     topology: Optional[ExtractedTopology] = None,
@@ -293,12 +320,17 @@ def generate_spice_netlist(
     ]
 
     used_models: Set[str] = set()
+    used_upper: Set[str] = set()
+    unconnected_keys: Set[Tuple[str, str]] = {
+        (c.id, pname) for c, pname, _ in topo.unconnected_pins
+    }
     needs_opamp_sub = False
 
     for comp in schematic.components:
         sym = SYMBOL_LIBRARY.get(comp.type)
         if not sym:
             continue
+        inst = _spice_inst_name(comp, used_upper, sym)
         pin_map = topo.component_pin_nets.get(comp.id, {})
         ordered_pins = sorted(sym.pins, key=lambda p: p.order)
         nodes = [pin_map.get(p.name, "NC") for p in ordered_pins]
@@ -306,15 +338,60 @@ def generate_spice_netlist(
         model_name = (comp.model or val or sym.default_model or "").strip()
 
         if comp.type == "res":
-            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
+            lines.append(f"{inst} {nodes[0]} {nodes[1]} {val}")
+        elif comp.type == "varres":
+            try:
+                wiper = float((comp.params or {}).get("wiper", 0.5))
+            except (TypeError, ValueError):
+                wiper = 0.5
+            wiper = max(1e-3, min(1.0 - 1e-3, wiper))
+            r_base = inst if inst.upper().startswith("R") else f"R_{inst}"
+            nw = nodes[2] if len(nodes) >= 3 else "NC"
+            w_connected = ((comp.id, "W") not in unconnected_keys) and (nw not in ("", "NC"))
+            lines.append(f"* Variable Resistor {inst} ({val}, wiper={wiper:.2f})")
+            if w_connected and nw not in (nodes[0], nodes[1]):
+                r_total = parse_spice_value(val)
+                r_total = max(1e-3, r_total if (r_total is not None and r_total > 0) else 10_000.0)
+                r_a = format_si_value(max(1e-3, r_total * (1.0 - wiper)))
+                r_b = format_si_value(max(1e-3, r_total * wiper))
+                lines.append(f"{r_base}_A {nodes[0]} {nw} {r_a}")
+                lines.append(f"{r_base}_B {nw} {nodes[1]} {r_b}")
+            else:
+                lines.append(f"{r_base} {nodes[0]} {nodes[1]} {val}")
         elif comp.type in ("cap", "polcap"):
-            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
-        elif comp.type == "ind":
-            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
+            lines.append(f"{inst} {nodes[0]} {nodes[1]} {val}")
+        elif comp.type == "varcap":
+            c_name = inst if inst.upper().startswith("C") else f"C_{inst}"
+            lines.append(f"* Variable Capacitor {inst} ({val})")
+            lines.append(f"{c_name} {nodes[0]} {nodes[1]} {val}")
+        elif comp.type in ("ind", "ind_tapped"):
+            if is_tapped_inductor(comp):
+                tap_key = next(
+                    (k for k in ("TAP", "TAP1", "CT") if k in pin_map),
+                    "TAP",
+                )
+                ntap = pin_map.get(tap_key, "NC")
+                tap_connected = ((comp.id, tap_key) not in unconnected_keys) and (
+                    ntap not in ("", "NC", nodes[0], nodes[1])
+                )
+                l_base = inst if inst.upper().startswith("L") else f"L_{inst}"
+                tap_f = get_tapped_ind_tap_fraction(comp)
+                if tap_connected:
+                    l_tot = parse_spice_value(val)
+                    l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
+                    l1_val, l2_val, k_val = split_tapped_inductance(l_tot, tap_f, k=0.99)
+                    lines.append(f"* Tapped Inductor {inst} ({val}, tap={tap_f:.2f})")
+                    lines.append(f"{l_base}_1 {nodes[0]} {ntap} {format_si_value(l1_val)}")
+                    lines.append(f"{l_base}_2 {ntap} {nodes[1]} {format_si_value(l2_val)}")
+                    lines.append(f"K_{l_base} {l_base}_1 {l_base}_2 {k_val:.4g}")
+                else:
+                    lines.append(f"{l_base} {nodes[0]} {nodes[1]} {val}")
+            else:
+                lines.append(f"{inst} {nodes[0]} {nodes[1]} {val}")
         elif comp.type == "transformer":
             lp, ls, k = parse_transformer_value(val)
-            lp_name = f"L_{comp.refdes}_P"
-            ls_name = f"L_{comp.refdes}_S"
+            lp_name = f"L_{inst}_P"
+            ls_name = f"L_{inst}_S"
             wc = comp.annotations.get("winding_count") if comp.annotations else None
             ct_core = comp.annotations.get("core_type") if comp.annotations else None
             if wc or ct_core:
@@ -323,27 +400,27 @@ def generate_spice_netlist(
                     desc_bits.append(f"{wc}-winding")
                 if ct_core:
                     desc_bits.append(f"{ct_core}-core")
-                lines.append(f"* Transformer {comp.refdes} ({', '.join(desc_bits)})")
+                lines.append(f"* Transformer {inst} ({', '.join(desc_bits)})")
             lines.append(f"{lp_name} {nodes[0]} {nodes[1]} {format_si_value(lp)}")
             lines.append(f"{ls_name} {nodes[2]} {nodes[3]} {format_si_value(ls)}")
-            lines.append(f"K_{comp.refdes} {lp_name} {ls_name} {k:.4g}")
+            lines.append(f"K_{inst} {lp_name} {ls_name} {k:.4g}")
         elif comp.type == "antenna":
             # 1-pin RF port modeled as weak AC source with 50/75/300 ohm source impedance to GND
             ann_type = (comp.annotations or {}).get("antenna_type", "")
             z_ant = "300" if ("300" in val or ann_type == "dipole") else ("75" if "75" in val else "50")
             src_val = val if re.search(r"(?i)\b(sin|sine|pulse|ac)\b", val) else sym.default_value
-            lines.append(f"* Antenna {comp.refdes} ({val}, Z={z_ant}ohm)")
-            lines.append(f"V_{comp.refdes} N_{comp.refdes}_INT 0 {src_val}")
-            lines.append(f"R_{comp.refdes} N_{comp.refdes}_INT {nodes[0]} {z_ant}")
+            lines.append(f"* Antenna {inst} ({val}, Z={z_ant}ohm)")
+            lines.append(f"V_{inst} N_{inst}_INT 0 {src_val}")
+            lines.append(f"R_{inst} N_{inst}_INT {nodes[0]} {z_ant}")
         elif comp.type in ("diode", "zener"):
-            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {model_name}")
+            lines.append(f"{inst} {nodes[0]} {nodes[1]} {model_name}")
             used_models.add(model_name)
         elif comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
             if comp.type in ("nmos", "pmos"):
                 # 4-terminal MOSFET in SPICE: D G S B (bulk tied to source)
-                lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {nodes[2]} {nodes[2]} {model_name}")
+                lines.append(f"{inst} {nodes[0]} {nodes[1]} {nodes[2]} {nodes[2]} {model_name}")
             else:
-                lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {nodes[2]} {model_name}")
+                lines.append(f"{inst} {nodes[0]} {nodes[1]} {nodes[2]} {model_name}")
             used_models.add(model_name)
         elif comp.type in ("opamp", "opamp2"):
             ic_pins = (comp.annotations or {}).get("ic_pins") or []
@@ -363,8 +440,8 @@ def generate_spice_netlist(
                     + (f"({volt_by_pin[str(p.get('name'))]})" if str(p.get("name")) in volt_by_pin else "")
                     for idx, p in enumerate(ordered_cp)
                 )
-                lines.append(f"* OpAmp IC {comp.refdes} {model_name} ({len(ordered_cp)} pins): {pin_summary}")
-                lines.append(f"X{comp.refdes} {' '.join(live_nodes)} {model_name}")
+                lines.append(f"* OpAmp IC {inst} {model_name} ({len(ordered_cp)} pins): {pin_summary}")
+                lines.append(f"X{inst} {' '.join(live_nodes)} {model_name}")
                 used_models.add(model_name)
             else:
                 if len(ic_pins) >= 4:
@@ -373,8 +450,8 @@ def generate_spice_netlist(
                         + (f"({p['voltage']})" if p.get("voltage") else "")
                         for p in ic_pins
                     )
-                    lines.append(f"* OpAmp IC {comp.refdes} {model_name} ({len(ic_pins)} pins): {pin_summary}")
-                lines.append(f"X{comp.refdes} {' '.join(nodes)} {model_name}")
+                    lines.append(f"* OpAmp IC {inst} {model_name} ({len(ic_pins)} pins): {pin_summary}")
+                lines.append(f"X{inst} {' '.join(nodes)} {model_name}")
                 used_models.add(model_name)
                 needs_opamp_sub = True
         elif comp.type == "ic":
@@ -396,25 +473,25 @@ def generate_spice_netlist(
                     + (f"({volt_by_pin[str(p.get('name'))]})" if str(p.get("name")) in volt_by_pin else "")
                     for idx, p in enumerate(ordered_cp)
                 )
-                lines.append(f"* IC {comp.refdes} {ic_name} ({len(ordered_cp)} pins): {pin_summary}")
-                lines.append(f"X{comp.refdes} {' '.join(live_nodes)} {ic_name}")
+                lines.append(f"* IC {inst} {ic_name} ({len(ordered_cp)} pins): {pin_summary}")
+                lines.append(f"X{inst} {' '.join(live_nodes)} {ic_name}")
             elif ic_pins:
                 pin_summary = " ".join(
                     f"pin{p.get('pin')}={p.get('net', 'NC')}"
                     + (f"({p['voltage']})" if p.get("voltage") else "")
                     for p in ic_pins
                 )
-                lines.append(f"* IC {comp.refdes} {ic_name} ({len(ic_pins)} pins): {pin_summary}")
+                lines.append(f"* IC {inst} {ic_name} ({len(ic_pins)} pins): {pin_summary}")
                 traced_ic_nodes = [str(p.get("net") or "NC") for p in ic_pins]
                 if any(n != "NC" for n in traced_ic_nodes):
-                    lines.append(f"X{comp.refdes} {' '.join(traced_ic_nodes)} {ic_name}")
+                    lines.append(f"X{inst} {' '.join(traced_ic_nodes)} {ic_name}")
                 else:
-                    lines.append(f"X{comp.refdes} {' '.join(nodes)} {ic_name}")
+                    lines.append(f"X{inst} {' '.join(nodes)} {ic_name}")
             else:
-                lines.append(f"X{comp.refdes} {' '.join(nodes)} {ic_name}")
+                lines.append(f"X{inst} {' '.join(nodes)} {ic_name}")
             used_models.add(ic_name)
         elif comp.type in ("voltage", "current"):
-            lines.append(f"{comp.refdes} {nodes[0]} {nodes[1]} {val}")
+            lines.append(f"{inst} {nodes[0]} {nodes[1]} {val}")
 
     # Add custom SPICE notes if present
     for note in schematic.notes:

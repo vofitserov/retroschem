@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from backend.vision_model.schema import (
+    CAP_PLUS_CLASS_ID,
     CLASS_NAMES,
     CLASS_PIN_COUNT,
     CLASS_PIN_NAMES,
@@ -28,6 +29,7 @@ from backend.vision_model.schema import (
     KPT_DIMS,
     NUM_CLASSES,
     NUM_KEYPOINTS,
+    VisionCapPlus,
     VisionCrossing,
     VisionDetection,
     VisionJunction,
@@ -98,6 +100,22 @@ def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, 
         if isinstance(in_shape[3], int) and in_shape[3] > 0:
             imgsz_w = int(in_shape[3])
 
+    out_shape = out.shape
+    model_num_classes: Optional[int] = None
+    kpt_channels = NUM_KEYPOINTS * KPT_DIMS
+    if len(out_shape) == 3:
+        d1, d2 = out_shape[1], out_shape[2]
+        if isinstance(d1, int) and d1 > 4 + kpt_channels and (not isinstance(d2, int) or d1 < d2):
+            model_num_classes = int(d1) - 4 - kpt_channels
+        elif isinstance(d2, int) and d2 > 4 + kpt_channels:
+            model_num_classes = int(d2) - 4 - kpt_channels
+    elif len(out_shape) == 2:
+        d0, d1 = out_shape[0], out_shape[1]
+        if isinstance(d0, int) and d0 > 4 + kpt_channels and (not isinstance(d1, int) or d0 < d1):
+            model_num_classes = int(d0) - 4 - kpt_channels
+        elif isinstance(d1, int) and d1 > 4 + kpt_channels:
+            model_num_classes = int(d1) - 4 - kpt_channels
+
     meta = {
         "input_name": input_name,
         "output_name": output_name,
@@ -106,7 +124,8 @@ def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, 
         "imgsz_w": imgsz_w,
         "supports_dynamic_batch": supports_dynamic_batch,
         "model_name": resolved.name,
-        "output_shape": out.shape,
+        "output_shape": out_shape,
+        "model_num_classes": model_num_classes,
     }
     _SESSION_CACHE[key] = (session, meta)
     return session, meta
@@ -284,7 +303,7 @@ def infer_rotation_from_keypoints(
     kp_map = {kp.name: kp for kp in keypoints if kp.conf >= min_kp_conf}
 
     # 2-pin components: vector from kp0 -> kp1
-    if comp_type in ("res", "cap", "polcap", "ind", "diode", "zener", "voltage"):
+    if comp_type in ("res", "cap", "varcap", "polcap", "ind", "diode", "zener", "voltage"):
         pin_names = CLASS_PIN_NAMES[comp_type]
         k0 = kp_map.get(pin_names[0])
         k1 = kp_map.get(pin_names[1])
@@ -296,6 +315,29 @@ def infer_rotation_from_keypoints(
                     return _vector_to_rot_from_up(dx, dy)
                 return _vector_to_rot_from_down(dx, dy)
         # Fallback: aspect ratio (R0 vertical vs R90 horizontal)
+        return "R90" if w > h * 1.15 else "R0"
+
+    # 3-pin variable resistor / potentiometer: canonical R0 has wiper W to the right (+1, 0)
+    if comp_type == "varres":
+        k0 = kp_map.get("p0")
+        k1 = kp_map.get("p1")
+        kw = kp_map.get("W")
+        if kw is not None:
+            if k0 is not None and k1 is not None:
+                mx = 0.5 * (k0.x + k1.x)
+                my = 0.5 * (k0.y + k1.y)
+            else:
+                mx = x + 0.5 * w
+                my = y + 0.5 * h
+            dx = kw.x - mx
+            dy = kw.y - my
+            if math.hypot(dx, dy) >= 2.0:
+                return _vector_to_rot_from_right(dx, dy)
+        if k0 is not None and k1 is not None:
+            dx = k1.x - k0.x
+            dy = k1.y - k0.y
+            if math.hypot(dx, dy) >= 2.0:
+                return _vector_to_rot_from_down(dx, dy)
         return "R90" if w > h * 1.15 else "R0"
 
     # 3-pin transistors (BJT: B -> mid(C, E); FET: G -> mid(D, S))
@@ -448,6 +490,7 @@ class VisionDetector:
         conf_threshold: float = 0.25,
         junction_conf_threshold: float = 0.25,
         crossing_conf_threshold: float = 0.25,
+        cap_plus_conf_threshold: float = 0.25,
         iou_threshold: float = 0.45,
         jc_iou_threshold: float = 0.30,
         cross_class_iou_threshold: float = 0.72,
@@ -462,6 +505,7 @@ class VisionDetector:
         self.conf_threshold = float(conf_threshold)
         self.junction_conf_threshold = float(junction_conf_threshold)
         self.crossing_conf_threshold = float(crossing_conf_threshold)
+        self.cap_plus_conf_threshold = float(cap_plus_conf_threshold)
         self.iou_threshold = float(iou_threshold)
         self.jc_iou_threshold = float(jc_iou_threshold)
         self.cross_class_iou_threshold = float(cross_class_iou_threshold)
@@ -516,22 +560,48 @@ class VisionDetector:
         offset_x: float,
         offset_y: float,
         min_any_conf: float,
+        model_num_classes: Optional[int] = None,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Decode one model output array into full-image (boxes, scores, class_ids, kpts)."""
+        """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
+
+        Supports both legacy 20-class ONNX weights (`output0` channel dim 36 = 4+20+12)
+        and 23-class ONNX weights (`output0` channel dim 39 = 4+23+12) seamlessly by
+        auto-detecting `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
+        """
         arr = np.asarray(raw, dtype=np.float32)
         if arr.ndim == 3:
             arr = arr[0]
-        expected_c = 4 + NUM_CLASSES + NUM_KEYPOINTS * KPT_DIMS
-        if arr.shape[0] == expected_c and arr.shape[1] != expected_c:
-            preds = arr.T  # (num_preds, expected_c)
-        elif arr.shape[1] == expected_c:
-            preds = arr
-        elif arr.shape[0] < arr.shape[1]:
-            preds = arr.T
+        kpt_channels = NUM_KEYPOINTS * KPT_DIMS
+        if model_num_classes is not None and model_num_classes > 0:
+            expected_c = 4 + int(model_num_classes) + kpt_channels
+            if arr.shape[0] == expected_c and arr.shape[1] != expected_c:
+                preds = arr.T  # (num_preds, expected_c)
+            elif arr.shape[1] == expected_c:
+                preds = arr
+            elif arr.shape[0] < arr.shape[1]:
+                preds = arr.T
+            else:
+                preds = arr
         else:
-            preds = arr
+            known_cs = {4 + NUM_CLASSES + kpt_channels, 4 + 20 + kpt_channels}
+            if arr.shape[0] in known_cs and arr.shape[1] not in known_cs:
+                preds = arr.T
+            elif arr.shape[1] in known_cs and arr.shape[0] not in known_cs:
+                preds = arr
+            elif arr.shape[0] < arr.shape[1]:
+                preds = arr.T
+            else:
+                preds = arr
 
-        if preds.shape[0] == 0 or preds.shape[1] < 4 + NUM_CLASSES:
+        inferred_nc = int(preds.shape[1]) - 4 - kpt_channels
+        if model_num_classes is not None and model_num_classes > 0 and preds.shape[1] >= 4 + int(model_num_classes):
+            nc = int(model_num_classes)
+        elif inferred_nc > 0:
+            nc = inferred_nc
+        else:
+            nc = min(NUM_CLASSES, max(0, int(preds.shape[1]) - 4))
+
+        if preds.shape[0] == 0 or nc <= 0 or preds.shape[1] < 4 + nc:
             return (
                 np.zeros((0, 4), dtype=np.float32),
                 np.zeros((0,), dtype=np.float32),
@@ -539,7 +609,7 @@ class VisionDetector:
                 np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
             )
 
-        cls_scores = preds[:, 4 : 4 + NUM_CLASSES]
+        cls_scores = preds[:, 4 : 4 + nc]
         class_ids = np.argmax(cls_scores, axis=1)
         scores = cls_scores[np.arange(len(preds)), class_ids]
 
@@ -566,8 +636,8 @@ class VisionDetector:
         y2 = (cy + 0.5 * bh - pad_top) / scale_y + offset_y
         boxes = np.stack([x1, y1, x2, y2], axis=1).astype(np.float32)
 
-        kpt_start = 4 + NUM_CLASSES
-        kpt_end = kpt_start + NUM_KEYPOINTS * KPT_DIMS
+        kpt_start = 4 + nc
+        kpt_end = kpt_start + kpt_channels
         if preds.shape[1] >= kpt_end:
             kpts = preds[:, kpt_start:kpt_end].reshape(-1, NUM_KEYPOINTS, KPT_DIMS).copy()
             kpts[:, :, 0] = (kpts[:, :, 0] - pad_left) / scale_x + offset_x
@@ -597,7 +667,15 @@ class VisionDetector:
         )
         outputs = session.run([meta["output_name"]], {meta["input_name"]: tensor})
         return self._decode_raw_output(
-            outputs[0], scale_x, scale_y, pad_left, pad_top, offset_x, offset_y, min_any_conf
+            outputs[0],
+            scale_x,
+            scale_y,
+            pad_left,
+            pad_top,
+            offset_x,
+            offset_y,
+            min_any_conf,
+            model_num_classes=meta.get("model_num_classes"),
         )
 
     def _postprocess_raw(
@@ -617,13 +695,16 @@ class VisionDetector:
         model_name: str,
         elapsed_ms: float,
         tiled: bool,
+        cap_plus_thr: Optional[float] = None,
     ) -> VisionResult:
-        """Apply class-aware NMS, cross-class dedup, keypoint decoding, and J/C dedup."""
+        """Apply class-aware NMS, cross-class dedup, keypoint decoding, and J/C/cap_plus dedup."""
+        cp_thr = self.cap_plus_conf_threshold if cap_plus_thr is None else float(cap_plus_thr)
         if len(scores) == 0:
             return VisionResult(
                 detections=[],
                 junctions=[],
                 crossings=[],
+                cap_plus_marks=[],
                 model_name=model_name,
                 inference_ms=elapsed_ms,
                 image_width=img_w,
@@ -669,7 +750,9 @@ class VisionDetector:
         detections: List[VisionDetection] = []
         for idx in final_comp_indices:
             cid = int(cids[idx])
-            comp_type = ID_TO_CLASS[cid]
+            comp_type = ID_TO_CLASS.get(cid)
+            if comp_type is None:
+                continue
             x1, y1, x2, y2 = boxes[idx]
             bx = int(round(float(x1)))
             by = int(round(float(y1)))
@@ -759,10 +842,43 @@ class VisionDetector:
             else:
                 crossings.append(VisionCrossing(x=px, y=py, confidence=sc, bbox=bbox))
 
+        # --- 3. Capacitor '+' polarity marks (class 22: NMS + distance dedup across tiles) ---
+        cap_plus_marks: List[VisionCapPlus] = []
+        cp_pool = np.flatnonzero((cids == CAP_PLUS_CLASS_ID) & (scores >= cp_thr))
+        if cp_pool.size > 0:
+            kept_cp = _nms_single(boxes[cp_pool], scores[cp_pool], jc_iou)
+            cp_cands = [(int(cp_pool[k]), float(scores[cp_pool[k]])) for k in kept_cp]
+            cp_cands.sort(key=lambda item: item[1], reverse=True)
+            accepted_cp_pts: List[Tuple[float, float]] = []
+            for gi, sc in cp_cands:
+                x1, y1, x2, y2 = boxes[gi]
+                bx = int(round(float(x1)))
+                by = int(round(float(y1)))
+                bw = max(1, int(round(float(x2 - x1))))
+                bh = max(1, int(round(float(y2 - y1))))
+                bbox = (bx, by, bw, bh)
+
+                kx, ky, kconf = float(kpts[gi, 0, 0]), float(kpts[gi, 0, 1]), float(kpts[gi, 0, 2])
+                pad = 4.0
+                if (
+                    kconf >= 0.30
+                    and (x1 - pad) <= kx <= (x2 + pad)
+                    and (y1 - pad) <= ky <= (y2 + pad)
+                ):
+                    px, py = kx, ky
+                else:
+                    px, py = 0.5 * float(x1 + x2), 0.5 * float(y1 + y2)
+
+                if any((px - ax) ** 2 + (py - ay) ** 2 < min_d2 for ax, ay in accepted_cp_pts):
+                    continue
+                accepted_cp_pts.append((px, py))
+                cap_plus_marks.append(VisionCapPlus(x=px, y=py, confidence=sc, bbox=bbox))
+
         return VisionResult(
             detections=detections,
             junctions=junctions,
             crossings=crossings,
+            cap_plus_marks=cap_plus_marks,
             model_name=model_name,
             inference_ms=elapsed_ms,
             image_width=img_w,
@@ -778,6 +894,7 @@ class VisionDetector:
         conf_threshold: Optional[float] = None,
         junction_conf_threshold: Optional[float] = None,
         crossing_conf_threshold: Optional[float] = None,
+        cap_plus_conf_threshold: Optional[float] = None,
         iou_threshold: Optional[float] = None,
         jc_iou_threshold: Optional[float] = None,
     ) -> Optional[List[VisionResult]]:
@@ -814,9 +931,14 @@ class VisionDetector:
             if crossing_conf_threshold is None
             else float(crossing_conf_threshold)
         )
+        cp_thr = (
+            self.cap_plus_conf_threshold
+            if cap_plus_conf_threshold is None
+            else float(cap_plus_conf_threshold)
+        )
         comp_iou = self.iou_threshold if iou_threshold is None else float(iou_threshold)
         jc_iou = self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold)
-        min_any_conf = min(comp_thr, junc_thr, cross_thr)
+        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr)
         eff_batch = max(1, int(batch_size))
         model_name = str(meta["model_name"])
 
@@ -845,6 +967,7 @@ class VisionDetector:
                 model_name=model_name,
                 elapsed_ms=elapsed_ms,
                 tiled=False,
+                cap_plus_thr=cp_thr,
             )
 
         # Path A: True dynamic-batch ONNX forward pass
@@ -876,7 +999,15 @@ class VisionDetector:
                 for b_i, orig_idx in enumerate(chunk_indices):
                     cw, ch, sx, sy, pl, pt = chunk_geom[b_i]
                     boxes, scores, cids, kpts = self._decode_raw_output(
-                        raw_batch[b_i], sx, sy, pl, pt, 0.0, 0.0, min_any_conf
+                        raw_batch[b_i],
+                        sx,
+                        sy,
+                        pl,
+                        pt,
+                        0.0,
+                        0.0,
+                        min_any_conf,
+                        model_num_classes=meta.get("model_num_classes"),
                     )
                     results[orig_idx] = self._postprocess_raw(
                         boxes,
@@ -893,6 +1024,7 @@ class VisionDetector:
                         model_name=model_name,
                         elapsed_ms=per_item_ms,
                         tiled=False,
+                        cap_plus_thr=cp_thr,
                     )
             return results
 
@@ -911,6 +1043,7 @@ class VisionDetector:
         conf_threshold: Optional[float] = None,
         junction_conf_threshold: Optional[float] = None,
         crossing_conf_threshold: Optional[float] = None,
+        cap_plus_conf_threshold: Optional[float] = None,
         iou_threshold: Optional[float] = None,
         jc_iou_threshold: Optional[float] = None,
         tile_trigger_px: Optional[int] = None,
@@ -1072,13 +1205,18 @@ class VisionDetector:
             if crossing_conf_threshold is None
             else float(crossing_conf_threshold)
         )
+        cp_thr = (
+            self.cap_plus_conf_threshold
+            if cap_plus_conf_threshold is None
+            else float(cap_plus_conf_threshold)
+        )
         comp_iou = self.iou_threshold if iou_threshold is None else float(iou_threshold)
         jc_iou = self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold)
         t_trigger = self.tile_trigger_px if tile_trigger_px is None else int(tile_trigger_px)
         t_size = self.tile_size if tile_size is None else int(tile_size)
         t_overlap = self.tile_overlap if tile_overlap is None else float(tile_overlap)
 
-        min_any_conf = min(comp_thr, junc_thr, cross_thr)
+        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr)
         use_tiling = (
             force_tiling
             if force_tiling is not None
@@ -1137,6 +1275,7 @@ class VisionDetector:
                 detections=[],
                 junctions=[],
                 crossings=[],
+                cap_plus_marks=[],
                 model_name=meta["model_name"],
                 inference_ms=elapsed_ms,
                 image_width=img_w,
@@ -1164,6 +1303,7 @@ class VisionDetector:
             model_name=meta["model_name"],
             elapsed_ms=elapsed_ms,
             tiled=use_tiling,
+            cap_plus_thr=cp_thr,
         )
 
 

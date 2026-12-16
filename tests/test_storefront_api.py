@@ -21,7 +21,7 @@ from backend.fullres_previews import VALID_LAYERS, FullResAssetCache
 from backend.storage_payments import PRICE_CENTS, SchematicStore
 
 _TILE01 = Path(__file__).resolve().parent / "tile_benchmark" / "tiles_sx550_hires" / "tile_01_mic_preamp.png"
-_FULL_SX550 = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
+_FULL_SX550 = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 
 
 @pytest.fixture()
@@ -261,7 +261,7 @@ def test_workbench_extract_large_sheet_serves_full_9527x6806_assets(isolated_cli
     with _FULL_SX550.open("rb") as fh:
         r_ext = client.post(
             "/api/extract",
-            files={"file": ("360edf-tuner.png", fh, "image/png")},
+            files={"file": ("pioneer_sx550.png", fh, "image/png")},
             data={"enable_ocr": "false"},
         )
     assert r_ext.status_code == 200, r_ext.text

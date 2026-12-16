@@ -27,6 +27,7 @@ from backend.vector_decomp.schema import (
 from backend.vision_model import (
     CLASS_NAMES,
     CLASS_PIN_COUNT,
+    COMPONENT_CLASS_NAMES,
     DEFAULT_WEIGHTS_PATH,
     VisionCrossing,
     VisionDetection,
@@ -69,7 +70,7 @@ def test_onnx_model_exists_is_lightweight_and_runs_offline():
     assert len(vres.crossings) >= 1
 
     # Verify every component detection has valid class, bbox, rotation, and pin keypoints
-    valid_types = set(CLASS_NAMES[:18])
+    valid_types = set(COMPONENT_CLASS_NAMES)
     for det in vres.detections:
         assert det.comp_type in valid_types
         bx, by, bw, bh = det.bbox

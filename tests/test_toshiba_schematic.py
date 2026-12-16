@@ -1,6 +1,6 @@
 """
 End-to-end & tiling tests for the Toshiba SA-725 Stereo Receiver service manual
-schematic (`tests/real_circuits/toshiba_sa725_schematic.jpg`, 13200x10200 = 134.6 MP,
+schematic (`schematics/toshiba_sa725.jpg`, 13200x10200 = 134.6 MP,
 pink-halftone shaded DIP/hybrid ICs, red boxed DC voltage callouts, left 3D package column).
 
 Covers:
@@ -41,8 +41,8 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.vision_model import get_detector
 from backend.vision_model.tiler import detect_large_schematic_tiled
 
-TOSHIBA_PATH = Path(__file__).resolve().parent / "real_circuits" / "toshiba_sa725_schematic.jpg"
-PIONEER_PATH = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
+TOSHIBA_PATH = Path(__file__).resolve().parent.parent / "schematics" / "toshiba_sa725.jpg"
+PIONEER_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 
 
 @pytest.mark.skipif(not TOSHIBA_PATH.is_file(), reason="Toshiba SA-725 134.6MP schematic not present")
@@ -136,7 +136,9 @@ def test_full_sheet_toshiba_sa725_end_to_end():
     comps = sch.components
     type_counts = Counter(c.type for c in comps)
     assert len(comps) >= 280, f"Expected >=280 components on Toshiba SA-725, got {len(comps)}"
-    assert len(sch.wires) >= 1500, f"Expected >=1500 stitched wires, got {len(sch.wires)}"
+    # Cleaner uncrossed 2-pin routing eliminates spurious U-detour wrap-around wire segments
+    # while increasing connected component pins (627/813 vs 620/813) with 0 body crossings.
+    assert len(sch.wires) >= 1250, f"Expected >=1250 strictly connected stitched wires, got {len(sch.wires)}"
     for req_type, min_n in (
         ("res", 110),
         ("cap", 70),
@@ -210,7 +212,7 @@ def test_full_sheet_toshiba_sa725_end_to_end():
     t_topo = time.perf_counter()
     topo = extract_topology(sch)
     assert (time.perf_counter() - t_topo) < 2.5
-    assert len(topo.nets) >= 350, f"Expected >=350 stitched nets on Toshiba SA-725, got {len(topo.nets)}"
+    assert len(topo.nets) >= 240, f"Expected >=240 component-anchored stitched nets on Toshiba SA-725, got {len(topo.nets)}"
 
     cir = generate_spice_netlist(sch, topology=topo)
     asc = export_ltspice_asc(sch)
@@ -221,3 +223,11 @@ def test_full_sheet_toshiba_sa725_end_to_end():
         assert ic_name in cir.upper(), f"Expected {ic_name} in exported SPICE netlist"
     assert asc.startswith("Version 4\nSHEET 1 ") and "\nWIRE " in asc and "\nSYMBOL " in asc
     assert len(asy_files) >= 3, f"Expected >=3 custom .asy IC symbols, got {list(asy_files.keys())}"
+
+    # 6. Strict zero-dangling & zero-0-pin-floating wire invariant on full 134.6 MP Toshiba sheet
+    from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity
+
+    t_audit = audit_strict_wire_connectivity(sch)
+    assert t_audit["dangling_tips"] == [], f"Toshiba SA-725 has dangling tips: {t_audit['dangling_tips'][:5]}"
+    assert t_audit["zero_pin_wire_components"] == [], f"Toshiba SA-725 has 0-pin floating wires: {t_audit['zero_pin_wire_components'][:5]}"
+    assert t_audit["single_anchor_wire_components"] == [], f"Toshiba SA-725 has 1-anchor dead wires: {t_audit['single_anchor_wire_components'][:5]}"

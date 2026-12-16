@@ -1,0 +1,53 @@
+{
+  "summary": "RF antenna input stage showing the AM ferrite rod antenna transformer, a 100uH AM choke coil, a chassis ground, and the FM 300/75-ohm balun transformer feeding the FM front end module.",
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 198,
+      "xmin": 471,
+      "ymax": 422,
+      "xmax": 560,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 488,
+      "xmin": 303,
+      "ymax": 528,
+      "xmax": 368,
+      "refdes": null,
+      "value": "100uH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2
+    },
+    {
+      "cls": "gnd",
+      "ymin": 559,
+      "xmin": 433,
+      "ymax": 595,
+      "xmax": 481,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 725,
+      "xmin": 387,
+      "ymax": 910,
+      "xmax": 456,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    }
+  ]
+}

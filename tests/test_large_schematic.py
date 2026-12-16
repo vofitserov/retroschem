@@ -54,7 +54,7 @@ from tests.tile_benchmark.validator import IGNORED_ORACLE_TYPES, TYPE_FAMILY
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BENCH_DIR = Path(__file__).resolve().parent / "tile_benchmark"
 TILE01_PATH = BENCH_DIR / "tiles_sx550_hires" / "tile_01_mic_preamp.png"
-FULL_SX550_PATH = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
+FULL_SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 HIRES_MANIFEST = BENCH_DIR / "tiles_sx550_hires" / "manifest.json"
 HIRES_CACHE = BENCH_DIR / "oracle_cache_hires"
 
@@ -842,6 +842,14 @@ def test_full_sheet_pioneer_sx550_9527x6806_end_to_end_and_12_tile_gemini_accura
     assert len(topo.nets) >= 100
     gnd_nets = [n for n in topo.nets if n.name == "0"]
     assert gnd_nets and len(gnd_nets[0].pins) >= 10, "Expected stitched chassis ground net '0' with >=10 pins"
+
+    # Strict zero-dangling & zero-0-pin-floating wire invariant on full 9527x6806 Pioneer SX-550
+    from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity
+
+    p_audit = audit_strict_wire_connectivity(sch)
+    assert p_audit["dangling_tips"] == [], f"Pioneer SX-550 has dangling tips: {p_audit['dangling_tips'][:5]}"
+    assert p_audit["zero_pin_wire_components"] == [], f"Pioneer SX-550 has 0-pin floating wires: {p_audit['zero_pin_wire_components'][:5]}"
+    assert p_audit["single_anchor_wire_components"] == [], f"Pioneer SX-550 has 1-anchor dead wires: {p_audit['single_anchor_wire_components'][:5]}"
 
     asc = export_ltspice_asc(sch)
     assert asc.startswith("Version 4\n")

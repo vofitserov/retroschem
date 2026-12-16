@@ -1,0 +1,945 @@
+{
+  "tile_id": "yamaha_tr_22_driver_l702_out_lower",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "power_driver",
+  "is_non_circuit": false,
+  "notes": "Output coil L702, R726..R732, C730..C737, headphone jacks, gnds",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_22_driver_l702_out_lower.png",
+  "img_w": 1080,
+  "img_h": 1120,
+  "model": "gemini-4-neon",
+  "tile_summary": "Power amplifier output stage schematic tile featuring output coil L702, Zobel/feedback components, and headphone output resistors R729-R732 with moderate text density.",
+  "audit_summary": "Added 1 missed right-edge net_label 'R' paired with R730; all 32 Pass-1 detections are accurate and tightly boxed.",
+  "pass1_count": 32,
+  "pass2_added": 1,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 33,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "C732",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        106,
+        158,
+        23,
+        58
+      ],
+      "bbox_xyxy": [
+        106,
+        158,
+        129,
+        216
+      ],
+      "raw_norm_box": [
+        142,
+        98,
+        191,
+        118
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_000.png",
+      "crop_w": 58,
+      "crop_h": 23
+    },
+    {
+      "idx": 1,
+      "text": "0.1",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        177,
+        167,
+        21,
+        36
+      ],
+      "bbox_xyxy": [
+        177,
+        167,
+        198,
+        203
+      ],
+      "raw_norm_box": [
+        150,
+        164,
+        181,
+        182
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_001.png",
+      "crop_w": 36,
+      "crop_h": 21
+    },
+    {
+      "idx": 2,
+      "text": "2P10",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        193,
+        222,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        193,
+        222,
+        215,
+        285
+      ],
+      "raw_norm_box": [
+        198,
+        180,
+        255,
+        199
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_002.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 3,
+      "text": "R728",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        171,
+        223,
+        22,
+        64
+      ],
+      "bbox_xyxy": [
+        171,
+        223,
+        193,
+        287
+      ],
+      "raw_norm_box": [
+        200,
+        159,
+        255,
+        177
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_003.png",
+      "crop_w": 64,
+      "crop_h": 22
+    },
+    {
+      "idx": 4,
+      "text": "C737",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        579,
+        243,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        579,
+        243,
+        601,
+        306
+      ],
+      "raw_norm_box": [
+        217,
+        536,
+        272,
+        555
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_004.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 5,
+      "text": "4.7/63",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        641,
+        241,
+        25,
+        80
+      ],
+      "bbox_xyxy": [
+        641,
+        241,
+        666,
+        321
+      ],
+      "raw_norm_box": [
+        215,
+        595,
+        286,
+        616
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_005.png",
+      "crop_w": 80,
+      "crop_h": 25
+    },
+    {
+      "idx": 6,
+      "text": "R724",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        33,
+        300,
+        23,
+        65
+      ],
+      "bbox_xyxy": [
+        33,
+        300,
+        56,
+        365
+      ],
+      "raw_norm_box": [
+        269,
+        32,
+        325,
+        49
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_006.png",
+      "crop_w": 65,
+      "crop_h": 23
+    },
+    {
+      "idx": 7,
+      "text": "5P0.47",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        54,
+        296,
+        29,
+        86
+      ],
+      "bbox_xyxy": [
+        54,
+        296,
+        83,
+        382
+      ],
+      "raw_norm_box": [
+        265,
+        52,
+        341,
+        71
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_007.png",
+      "crop_w": 86,
+      "crop_h": 29
+    },
+    {
+      "idx": 8,
+      "text": "C730",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        107,
+        303,
+        23,
+        62
+      ],
+      "bbox_xyxy": [
+        107,
+        303,
+        130,
+        365
+      ],
+      "raw_norm_box": [
+        272,
+        100,
+        325,
+        118
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_008.png",
+      "crop_w": 62,
+      "crop_h": 23
+    },
+    {
+      "idx": 9,
+      "text": "0.1",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        177,
+        311,
+        22,
+        36
+      ],
+      "bbox_xyxy": [
+        177,
+        311,
+        199,
+        347
+      ],
+      "raw_norm_box": [
+        278,
+        166,
+        308,
+        183
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_009.png",
+      "crop_w": 36,
+      "crop_h": 22
+    },
+    {
+      "idx": 10,
+      "text": "TR",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        231,
+        351,
+        36,
+        21
+      ],
+      "bbox_xyxy": [
+        231,
+        351,
+        267,
+        372
+      ],
+      "raw_norm_box": [
+        314,
+        215,
+        331,
+        246
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_010.png",
+      "crop_w": 36,
+      "crop_h": 21
+    },
+    {
+      "idx": 11,
+      "text": "L702",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        166,
+        424,
+        61,
+        24
+      ],
+      "bbox_xyxy": [
+        166,
+        424,
+        227,
+        448
+      ],
+      "raw_norm_box": [
+        381,
+        153,
+        398,
+        208
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_011.png",
+      "crop_w": 61,
+      "crop_h": 24
+    },
+    {
+      "idx": 12,
+      "text": "R722",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        30,
+        486,
+        22,
+        65
+      ],
+      "bbox_xyxy": [
+        30,
+        486,
+        52,
+        551
+      ],
+      "raw_norm_box": [
+        435,
+        29,
+        491,
+        47
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_012.png",
+      "crop_w": 65,
+      "crop_h": 22
+    },
+    {
+      "idx": 13,
+      "text": "5P0.47",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        52,
+        480,
+        24,
+        89
+      ],
+      "bbox_xyxy": [
+        52,
+        480,
+        76,
+        569
+      ],
+      "raw_norm_box": [
+        431,
+        49,
+        508,
+        69
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_013.png",
+      "crop_w": 89,
+      "crop_h": 24
+    },
+    {
+      "idx": 14,
+      "text": "3μH",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        170,
+        493,
+        56,
+        24
+      ],
+      "bbox_xyxy": [
+        170,
+        493,
+        226,
+        517
+      ],
+      "raw_norm_box": [
+        441,
+        157,
+        461,
+        208
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_014.png",
+      "crop_w": 56,
+      "crop_h": 24
+    },
+    {
+      "idx": 15,
+      "text": "R726",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        179,
+        528,
+        65,
+        23
+      ],
+      "bbox_xyxy": [
+        179,
+        528,
+        244,
+        551
+      ],
+      "raw_norm_box": [
+        472,
+        166,
+        489,
+        224
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_015.png",
+      "crop_w": 65,
+      "crop_h": 23
+    },
+    {
+      "idx": 16,
+      "text": "1P 4.7",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        174,
+        580,
+        75,
+        31
+      ],
+      "bbox_xyxy": [
+        174,
+        580,
+        249,
+        611
+      ],
+      "raw_norm_box": [
+        523,
+        162,
+        540,
+        225
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_016.png",
+      "crop_w": 75,
+      "crop_h": 31
+    },
+    {
+      "idx": 17,
+      "text": "R902",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        210,
+        721,
+        22,
+        67
+      ],
+      "bbox_xyxy": [
+        210,
+        721,
+        232,
+        788
+      ],
+      "raw_norm_box": [
+        645,
+        195,
+        702,
+        214
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_017.png",
+      "crop_w": 67,
+      "crop_h": 22
+    },
+    {
+      "idx": 18,
+      "text": "220K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        263,
+        726,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        263,
+        726,
+        285,
+        789
+      ],
+      "raw_norm_box": [
+        647,
+        244,
+        704,
+        263
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_018.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 19,
+      "text": "R901",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        286,
+        727,
+        29,
+        62
+      ],
+      "bbox_xyxy": [
+        286,
+        727,
+        315,
+        789
+      ],
+      "raw_norm_box": [
+        649,
+        267,
+        703,
+        286
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_019.png",
+      "crop_w": 62,
+      "crop_h": 29
+    },
+    {
+      "idx": 20,
+      "text": "220K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        336,
+        722,
+        22,
+        62
+      ],
+      "bbox_xyxy": [
+        336,
+        722,
+        358,
+        784
+      ],
+      "raw_norm_box": [
+        645,
+        312,
+        700,
+        331
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_020.png",
+      "crop_w": 62,
+      "crop_h": 22
+    },
+    {
+      "idx": 21,
+      "text": "R729",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        909,
+        729,
+        64,
+        23
+      ],
+      "bbox_xyxy": [
+        909,
+        729,
+        973,
+        752
+      ],
+      "raw_norm_box": [
+        651,
+        841,
+        669,
+        900
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_021.png",
+      "crop_w": 64,
+      "crop_h": 23
+    },
+    {
+      "idx": 22,
+      "text": "2P220",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        909,
+        753,
+        78,
+        23
+      ],
+      "bbox_xyxy": [
+        909,
+        753,
+        987,
+        776
+      ],
+      "raw_norm_box": [
+        674,
+        843,
+        692,
+        913
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_022.png",
+      "crop_w": 78,
+      "crop_h": 23
+    },
+    {
+      "idx": 23,
+      "text": "L",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        1069,
+        759,
+        11,
+        21
+      ],
+      "bbox_xyxy": [
+        1069,
+        759,
+        1080,
+        780
+      ],
+      "raw_norm_box": [
+        679,
+        990,
+        696,
+        1000
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_023.png",
+      "crop_w": 11,
+      "crop_h": 21
+    },
+    {
+      "idx": 24,
+      "text": "R730",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        905,
+        818,
+        61,
+        24
+      ],
+      "bbox_xyxy": [
+        905,
+        818,
+        966,
+        842
+      ],
+      "raw_norm_box": [
+        733,
+        838,
+        750,
+        894
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_024.png",
+      "crop_w": 61,
+      "crop_h": 24
+    },
+    {
+      "idx": 25,
+      "text": "R",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        1070,
+        827,
+        10,
+        20
+      ],
+      "bbox_xyxy": [
+        1070,
+        827,
+        1080,
+        847
+      ],
+      "raw_norm_box": [
+        739,
+        991,
+        756,
+        1000
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_025.png",
+      "crop_w": 10,
+      "crop_h": 20
+    },
+    {
+      "idx": 26,
+      "text": "2P220",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        904,
+        871,
+        73,
+        23
+      ],
+      "bbox_xyxy": [
+        904,
+        871,
+        977,
+        894
+      ],
+      "raw_norm_box": [
+        778,
+        836,
+        796,
+        904
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_026.png",
+      "crop_w": 73,
+      "crop_h": 23
+    },
+    {
+      "idx": 27,
+      "text": "R731",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        901,
+        959,
+        60,
+        22
+      ],
+      "bbox_xyxy": [
+        901,
+        959,
+        961,
+        981
+      ],
+      "raw_norm_box": [
+        857,
+        835,
+        874,
+        888
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_027.png",
+      "crop_w": 60,
+      "crop_h": 22
+    },
+    {
+      "idx": 28,
+      "text": "2P220",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        900,
+        981,
+        74,
+        24
+      ],
+      "bbox_xyxy": [
+        900,
+        981,
+        974,
+        1005
+      ],
+      "raw_norm_box": [
+        878,
+        834,
+        895,
+        901
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_028.png",
+      "crop_w": 74,
+      "crop_h": 24
+    },
+    {
+      "idx": 29,
+      "text": "L",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        1061,
+        988,
+        15,
+        20
+      ],
+      "bbox_xyxy": [
+        1061,
+        988,
+        1076,
+        1008
+      ],
+      "raw_norm_box": [
+        882,
+        983,
+        899,
+        997
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_029.png",
+      "crop_w": 15,
+      "crop_h": 20
+    },
+    {
+      "idx": 30,
+      "text": "R732",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        894,
+        1043,
+        65,
+        23
+      ],
+      "bbox_xyxy": [
+        894,
+        1043,
+        959,
+        1066
+      ],
+      "raw_norm_box": [
+        934,
+        829,
+        951,
+        886
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_030.png",
+      "crop_w": 65,
+      "crop_h": 23
+    },
+    {
+      "idx": 31,
+      "text": "R",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        1063,
+        1051,
+        17,
+        20
+      ],
+      "bbox_xyxy": [
+        1063,
+        1051,
+        1080,
+        1071
+      ],
+      "raw_norm_box": [
+        939,
+        984,
+        956,
+        1000
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_031.png",
+      "crop_w": 17,
+      "crop_h": 20
+    },
+    {
+      "idx": 32,
+      "text": "2P220",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        893,
+        1099,
+        75,
+        21
+      ],
+      "bbox_xyxy": [
+        893,
+        1099,
+        968,
+        1120
+      ],
+      "raw_norm_box": [
+        983,
+        828,
+        1000,
+        895
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_22_driver_l702_out_lower_032.png",
+      "crop_w": 75,
+      "crop_h": 21
+    }
+  ]
+}

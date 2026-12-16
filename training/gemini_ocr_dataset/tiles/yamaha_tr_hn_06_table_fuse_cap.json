@@ -1,0 +1,973 @@
+{
+  "tile_id": "yamaha_tr_hn_06_table_fuse_cap",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "hard_neg_table",
+  "is_non_circuit": true,
+  "notes": "Bottom-left FUSE / CAPACITOR ratings table",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_hn_06_table_fuse_cap.png",
+  "img_w": 1180,
+  "img_h": 1150,
+  "model": "gemini-4-neon",
+  "tile_summary": "FUSE ratings table showing regional area names (U.S.A. & CANADIAN, GENERAL, N. EUROPEAN & BRITISH, AUSTRALIAN) and corresponding fuse designations (F801, F802, F803) with current and voltage ratings in clean horizontal sans-serif print.",
+  "audit_summary": "Added two missed ampersand ('&') prose tokens in the AREA column ('U.S.A. & CANADIAN' and 'N. EUROPEAN & BRITISH'). All 34 Pass-1 detections have accurate transcriptions, tight bounding boxes, and proper categories.",
+  "pass1_count": 34,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 34,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "FUSE",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        878,
+        67,
+        92,
+        31
+      ],
+      "bbox_xyxy": [
+        878,
+        67,
+        970,
+        98
+      ],
+      "raw_norm_box": [
+        60,
+        744,
+        84,
+        823
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_000.png",
+      "crop_w": 92,
+      "crop_h": 31
+    },
+    {
+      "idx": 1,
+      "text": "AREA",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        9,
+        151,
+        105,
+        29
+      ],
+      "bbox_xyxy": [
+        9,
+        151,
+        114,
+        180
+      ],
+      "raw_norm_box": [
+        132,
+        7,
+        156,
+        97
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_001.png",
+      "crop_w": 105,
+      "crop_h": 29
+    },
+    {
+      "idx": 2,
+      "text": "F801",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        500,
+        149,
+        78,
+        31
+      ],
+      "bbox_xyxy": [
+        500,
+        149,
+        578,
+        180
+      ],
+      "raw_norm_box": [
+        130,
+        423,
+        155,
+        490
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_002.png",
+      "crop_w": 78,
+      "crop_h": 31
+    },
+    {
+      "idx": 3,
+      "text": "F802",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        748,
+        149,
+        83,
+        31
+      ],
+      "bbox_xyxy": [
+        748,
+        149,
+        831,
+        180
+      ],
+      "raw_norm_box": [
+        130,
+        634,
+        155,
+        703
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_003.png",
+      "crop_w": 83,
+      "crop_h": 31
+    },
+    {
+      "idx": 4,
+      "text": "F803",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        993,
+        149,
+        82,
+        30
+      ],
+      "bbox_xyxy": [
+        993,
+        149,
+        1075,
+        179
+      ],
+      "raw_norm_box": [
+        130,
+        842,
+        155,
+        911
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_004.png",
+      "crop_w": 82,
+      "crop_h": 30
+    },
+    {
+      "idx": 5,
+      "text": "U.S.A.",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        9,
+        248,
+        103,
+        30
+      ],
+      "bbox_xyxy": [
+        9,
+        248,
+        112,
+        278
+      ],
+      "raw_norm_box": [
+        217,
+        7,
+        241,
+        96
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_005.png",
+      "crop_w": 103,
+      "crop_h": 30
+    },
+    {
+      "idx": 6,
+      "text": "CANADIAN",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        160,
+        249,
+        200,
+        30
+      ],
+      "bbox_xyxy": [
+        160,
+        249,
+        360,
+        279
+      ],
+      "raw_norm_box": [
+        217,
+        137,
+        241,
+        305
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_006.png",
+      "crop_w": 200,
+      "crop_h": 30
+    },
+    {
+      "idx": 7,
+      "text": "4A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        426,
+        249,
+        48,
+        30
+      ],
+      "bbox_xyxy": [
+        426,
+        249,
+        474,
+        279
+      ],
+      "raw_norm_box": [
+        218,
+        360,
+        242,
+        401
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_007.png",
+      "crop_w": 48,
+      "crop_h": 30
+    },
+    {
+      "idx": 8,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        538,
+        249,
+        88,
+        30
+      ],
+      "bbox_xyxy": [
+        538,
+        249,
+        626,
+        279
+      ],
+      "raw_norm_box": [
+        218,
+        456,
+        242,
+        530
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_008.png",
+      "crop_w": 88,
+      "crop_h": 30
+    },
+    {
+      "idx": 9,
+      "text": "1.5A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        918,
+        249,
+        76,
+        30
+      ],
+      "bbox_xyxy": [
+        918,
+        249,
+        994,
+        279
+      ],
+      "raw_norm_box": [
+        217,
+        779,
+        241,
+        842
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_009.png",
+      "crop_w": 76,
+      "crop_h": 30
+    },
+    {
+      "idx": 10,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1048,
+        249,
+        88,
+        30
+      ],
+      "bbox_xyxy": [
+        1048,
+        249,
+        1136,
+        279
+      ],
+      "raw_norm_box": [
+        217,
+        888,
+        241,
+        962
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_010.png",
+      "crop_w": 88,
+      "crop_h": 30
+    },
+    {
+      "idx": 11,
+      "text": "2",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        1161,
+        249,
+        19,
+        30
+      ],
+      "bbox_xyxy": [
+        1161,
+        249,
+        1180,
+        279
+      ],
+      "raw_norm_box": [
+        217,
+        984,
+        241,
+        999
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_011.png",
+      "crop_w": 19,
+      "crop_h": 30
+    },
+    {
+      "idx": 12,
+      "text": "GENERAL",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        8,
+        335,
+        180,
+        30
+      ],
+      "bbox_xyxy": [
+        8,
+        335,
+        188,
+        365
+      ],
+      "raw_norm_box": [
+        292,
+        6,
+        317,
+        159
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_012.png",
+      "crop_w": 180,
+      "crop_h": 30
+    },
+    {
+      "idx": 13,
+      "text": "2A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        427,
+        336,
+        47,
+        30
+      ],
+      "bbox_xyxy": [
+        427,
+        336,
+        474,
+        366
+      ],
+      "raw_norm_box": [
+        293,
+        362,
+        317,
+        401
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_013.png",
+      "crop_w": 47,
+      "crop_h": 30
+    },
+    {
+      "idx": 14,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        538,
+        335,
+        88,
+        31
+      ],
+      "bbox_xyxy": [
+        538,
+        335,
+        626,
+        366
+      ],
+      "raw_norm_box": [
+        293,
+        456,
+        317,
+        530
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_014.png",
+      "crop_w": 88,
+      "crop_h": 31
+    },
+    {
+      "idx": 15,
+      "text": "4A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        669,
+        336,
+        49,
+        29
+      ],
+      "bbox_xyxy": [
+        669,
+        336,
+        718,
+        365
+      ],
+      "raw_norm_box": [
+        293,
+        567,
+        317,
+        608
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_015.png",
+      "crop_w": 49,
+      "crop_h": 29
+    },
+    {
+      "idx": 16,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        802,
+        335,
+        89,
+        31
+      ],
+      "bbox_xyxy": [
+        802,
+        335,
+        891,
+        366
+      ],
+      "raw_norm_box": [
+        293,
+        681,
+        317,
+        755
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_016.png",
+      "crop_w": 89,
+      "crop_h": 31
+    },
+    {
+      "idx": 17,
+      "text": "1.5A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        918,
+        335,
+        76,
+        30
+      ],
+      "bbox_xyxy": [
+        918,
+        335,
+        994,
+        365
+      ],
+      "raw_norm_box": [
+        293,
+        779,
+        317,
+        842
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_017.png",
+      "crop_w": 76,
+      "crop_h": 30
+    },
+    {
+      "idx": 18,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1048,
+        335,
+        88,
+        31
+      ],
+      "bbox_xyxy": [
+        1048,
+        335,
+        1136,
+        366
+      ],
+      "raw_norm_box": [
+        293,
+        888,
+        317,
+        962
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_018.png",
+      "crop_w": 88,
+      "crop_h": 31
+    },
+    {
+      "idx": 19,
+      "text": "2",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        1160,
+        335,
+        20,
+        30
+      ],
+      "bbox_xyxy": [
+        1160,
+        335,
+        1180,
+        365
+      ],
+      "raw_norm_box": [
+        293,
+        984,
+        317,
+        999
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_019.png",
+      "crop_w": 20,
+      "crop_h": 30
+    },
+    {
+      "idx": 20,
+      "text": "N.",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        8,
+        423,
+        35,
+        30
+      ],
+      "bbox_xyxy": [
+        8,
+        423,
+        43,
+        453
+      ],
+      "raw_norm_box": [
+        369,
+        7,
+        393,
+        37
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_020.png",
+      "crop_w": 35,
+      "crop_h": 30
+    },
+    {
+      "idx": 21,
+      "text": "EUROPEAN",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        57,
+        423,
+        201,
+        31
+      ],
+      "bbox_xyxy": [
+        57,
+        423,
+        258,
+        454
+      ],
+      "raw_norm_box": [
+        369,
+        49,
+        393,
+        219
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_021.png",
+      "crop_w": 201,
+      "crop_h": 31
+    },
+    {
+      "idx": 22,
+      "text": "1.6AT",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        429,
+        447,
+        100,
+        31
+      ],
+      "bbox_xyxy": [
+        429,
+        447,
+        529,
+        478
+      ],
+      "raw_norm_box": [
+        390,
+        364,
+        415,
+        447
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_022.png",
+      "crop_w": 100,
+      "crop_h": 31
+    },
+    {
+      "idx": 23,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        538,
+        448,
+        87,
+        31
+      ],
+      "bbox_xyxy": [
+        538,
+        448,
+        625,
+        479
+      ],
+      "raw_norm_box": [
+        390,
+        456,
+        415,
+        530
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_023.png",
+      "crop_w": 87,
+      "crop_h": 31
+    },
+    {
+      "idx": 24,
+      "text": "1.25AT",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        918,
+        447,
+        120,
+        31
+      ],
+      "bbox_xyxy": [
+        918,
+        447,
+        1038,
+        478
+      ],
+      "raw_norm_box": [
+        390,
+        779,
+        415,
+        879
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_024.png",
+      "crop_w": 120,
+      "crop_h": 31
+    },
+    {
+      "idx": 25,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1048,
+        447,
+        88,
+        31
+      ],
+      "bbox_xyxy": [
+        1048,
+        447,
+        1136,
+        478
+      ],
+      "raw_norm_box": [
+        390,
+        888,
+        415,
+        962
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_025.png",
+      "crop_w": 88,
+      "crop_h": 31
+    },
+    {
+      "idx": 26,
+      "text": "1",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        1163,
+        448,
+        13,
+        30
+      ],
+      "bbox_xyxy": [
+        1163,
+        448,
+        1176,
+        478
+      ],
+      "raw_norm_box": [
+        390,
+        986,
+        415,
+        997
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_026.png",
+      "crop_w": 13,
+      "crop_h": 30
+    },
+    {
+      "idx": 27,
+      "text": "BRITISH",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        8,
+        468,
+        147,
+        31
+      ],
+      "bbox_xyxy": [
+        8,
+        468,
+        155,
+        499
+      ],
+      "raw_norm_box": [
+        408,
+        7,
+        432,
+        132
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_027.png",
+      "crop_w": 147,
+      "crop_h": 31
+    },
+    {
+      "idx": 28,
+      "text": "AUSTRALIAN",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        7,
+        561,
+        244,
+        31
+      ],
+      "bbox_xyxy": [
+        7,
+        561,
+        251,
+        592
+      ],
+      "raw_norm_box": [
+        489,
+        6,
+        514,
+        212
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_028.png",
+      "crop_w": 244,
+      "crop_h": 31
+    },
+    {
+      "idx": 29,
+      "text": "2A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        426,
+        562,
+        47,
+        30
+      ],
+      "bbox_xyxy": [
+        426,
+        562,
+        473,
+        592
+      ],
+      "raw_norm_box": [
+        490,
+        361,
+        514,
+        401
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_029.png",
+      "crop_w": 47,
+      "crop_h": 30
+    },
+    {
+      "idx": 30,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        538,
+        562,
+        88,
+        31
+      ],
+      "bbox_xyxy": [
+        538,
+        562,
+        626,
+        593
+      ],
+      "raw_norm_box": [
+        490,
+        456,
+        514,
+        530
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_030.png",
+      "crop_w": 88,
+      "crop_h": 31
+    },
+    {
+      "idx": 31,
+      "text": "1.5A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        918,
+        562,
+        76,
+        30
+      ],
+      "bbox_xyxy": [
+        918,
+        562,
+        994,
+        592
+      ],
+      "raw_norm_box": [
+        489,
+        779,
+        514,
+        842
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_031.png",
+      "crop_w": 76,
+      "crop_h": 30
+    },
+    {
+      "idx": 32,
+      "text": "250V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1048,
+        561,
+        87,
+        31
+      ],
+      "bbox_xyxy": [
+        1048,
+        561,
+        1135,
+        592
+      ],
+      "raw_norm_box": [
+        489,
+        888,
+        514,
+        962
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_032.png",
+      "crop_w": 87,
+      "crop_h": 31
+    },
+    {
+      "idx": 33,
+      "text": "2",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        1160,
+        561,
+        20,
+        31
+      ],
+      "bbox_xyxy": [
+        1160,
+        561,
+        1180,
+        592
+      ],
+      "raw_norm_box": [
+        489,
+        984,
+        514,
+        999
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_hn_06_table_fuse_cap_033.png",
+      "crop_w": 20,
+      "crop_h": 31
+    }
+  ]
+}

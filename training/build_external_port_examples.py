@@ -10,7 +10,7 @@ Each crop JSON follows the schema:
     "id": "...",
     "brand": "pioneer" | "toshiba" | "yamaha",
     "image": "images/<id>.png",
-    "source_schematic": "tests/real_circuits/...",
+    "source_schematic": "schematics/...",
     "source_crop_xywh": [x, y, w, h],
     "width": w,
     "height": h,
@@ -45,7 +45,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "pioneer_mut_pins_20_26",
         "brand": "pioneer",
-        "source_schematic": "tests/real_circuits/360edf-tuner.png",
+        "source_schematic": "schematics/pioneer_sx550.png",
         "rotate_ccw": 0,
         "crop_xywh": [2400, 2120, 2550, 560],
         "notes": "Pioneer SX-550 Tuner board top dash-dot edge pins: 25 S.MET, 26 MUT, MUT 27, 34 MET, 20 MET, T.P. 31",
@@ -61,7 +61,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "pioneer_af_mut_awm101",
         "brand": "pioneer",
-        "source_schematic": "tests/real_circuits/360edf-tuner.png",
+        "source_schematic": "schematics/pioneer_sx550.png",
         "rotate_ccw": 0,
         "crop_xywh": [5980, 960, 1220, 1140],
         "notes": "Pioneer SX-550 AF MUT ASS'Y AWM-101 full dash-dot module frame with numbered pins 1..10 + lower board edge pins 3, 28",
@@ -83,7 +83,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "pioneer_left_edge_14_19",
         "brand": "pioneer",
-        "source_schematic": "tests/real_circuits/360edf-tuner.png",
+        "source_schematic": "schematics/pioneer_sx550.png",
         "rotate_ccw": 0,
         "crop_xywh": [860, 3420, 820, 1200],
         "notes": "Pioneer SX-550 Mic Preamp left dash-dot board edge pins 15, 17, 16, 14, 19",
@@ -98,7 +98,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "pioneer_pwr_edge_35_38",
         "brand": "pioneer",
-        "source_schematic": "tests/real_circuits/360edf-tuner.png",
+        "source_schematic": "schematics/pioneer_sx550.png",
         "rotate_ccw": 0,
         "crop_xywh": [6680, 3720, 1240, 540],
         "notes": "Pioneer SX-550 Power Amp / AF ASS'Y dash-dot edge pins 38, 37, 36, 35 and PSU pin 19",
@@ -113,7 +113,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "toshiba_ant_j001_300_75_g",
         "brand": "toshiba",
-        "source_schematic": "tests/real_circuits/toshiba_sa725_schematic.jpg",
+        "source_schematic": "schematics/toshiba_sa725.jpg",
         "rotate_ccw": 0,
         "crop_xywh": [680, 1420, 1240, 1480],
         "notes": "Toshiba SA-725 J001 external antenna terminal strip (300, 300(75), G, AM-EXT) + bold dashed Front End border",
@@ -127,7 +127,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "toshiba_psu_n901_n904",
         "brand": "toshiba",
-        "source_schematic": "tests/real_circuits/toshiba_sa725_schematic.jpg",
+        "source_schematic": "schematics/toshiba_sa725.jpg",
         "rotate_ccw": 0,
         "crop_xywh": [9100, 1220, 3300, 800],
         "notes": "Toshiba SA-725 PSU +B_FM / +B_R boundary wires & pilot lamp external rails N901..N904 + dashed enclosure lines",
@@ -143,7 +143,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "yamaha_main_right_edge_posts",
         "brand": "yamaha",
-        "source_schematic": "tests/real_circuits/yamaha_schematic_2a6e70.jpg",
+        "source_schematic": "schematics/yamaha_cr620.jpg",
         "rotate_ccw": 90,
         "crop_xywh": [9400, 4680, 950, 1220],
         "notes": "Yamaha CR-620 MAIN board right edge terminal posts AL, AR, E, E + dashed SW701 gang line",
@@ -157,7 +157,7 @@ EXAMPLES: List[Dict[str, Any]] = [
     {
         "id": "yamaha_tuner_left_edge_posts",
         "brand": "yamaha",
-        "source_schematic": "tests/real_circuits/yamaha_schematic_2a6e70.jpg",
+        "source_schematic": "schematics/yamaha_cr620.jpg",
         "rotate_ccw": 90,
         "crop_xywh": [580, 1500, 1040, 1450],
         "notes": "Yamaha CR-620 TUNER 2/6 module with bold dash-dot border, left antenna terminals (300, E, AM) and right edge posts (FM, FM, E, AM)",

@@ -16,9 +16,21 @@ data/
 training/dataset/
 training/dataset_v4*/
 training/dataset_v5*/
+training/dataset_v6*/
+training/dataset_text/
 training/runs/
 training/*.pt
 runs/
+
+# Regenerable packed OCR numpy shards & large train manifests
+# (real_val_manifest.jsonl, real_crops/, dataset_stats.json & sample_mosaic.png stay tracked for tests)
+training/ocr_dataset/*.npz
+training/ocr_dataset/train_manifest.jsonl
+training/ocr_dataset/val_manifest.jsonl
+
+# Regenerable self-improvement staging scratch & coil visual audits
+training/self_improve_staging/
+training/coil_audit/
 
 # Regenerable large PNG tile crops/overlays sliced deterministically from tracked schematics
 # (Gemini JSON annotations, distilled YOLO-pose labels, manifest & val QC mosaics stay tracked)
@@ -30,6 +42,13 @@ training/multi_brand_tiles/images/
 training/multi_brand_tiles/pass1_overlays/
 training/multi_brand_tiles/pass2_overlays/
 training/multi_brand_tiles/mosaic_train_heroes.png
+training/new_brand_tiles/images/
+training/new_brand_tiles/overlays/
+training/new_brand_tiles/mosaic_new_train.png
+training/gemini_ocr_dataset/overlays/
+training/gemini_ocr_dataset/crops/train/
+training/gemini_ocr_dataset/cache_pass1/
+training/gemini_ocr_dataset/cache_pass2/
 
 # Legacy low-res tile scratch folders (hi-res tiles & oracle_cache_hires are tracked)
 tests/tile_benchmark/tiles_sx550/

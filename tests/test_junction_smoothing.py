@@ -30,7 +30,7 @@ from backend.vector_decomp.graph_tracer import (
 from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import get_world_pins, snap_to_grid
 
-REAL_DIR = Path(__file__).resolve().parent / "real_circuits"
+REAL_DIR = Path(__file__).resolve().parent.parent / "schematics"
 CANVAS_JS = Path(__file__).resolve().parents[1] / "frontend" / "js" / "canvas.js"
 
 

@@ -35,7 +35,7 @@ from backend.vector_decomp.wire_repair import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-REAL_DIR = ROOT / "tests" / "real_circuits"
+REAL_DIR = ROOT / "schematics"
 PIONEER_HIRES_DIR = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires"
 PIONEER_ICS_DIR = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_ics"
 MULTI_BRAND_DIR = ROOT / "training" / "multi_brand_tiles" / "images"

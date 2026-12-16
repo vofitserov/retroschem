@@ -223,7 +223,7 @@ class DetectedElement:
 
 @dataclass
 class AnnotatedTextToken:
-    """OCR text token extracted from the schematic with semantic electronics role."""
+    """OCR text token extracted from the schematic with semantic electronics role & direction."""
     text: str
     raw_text: str
     cx: float
@@ -235,3 +235,7 @@ class AnnotatedTextToken:
     parsed_value: Optional[float] = None
     refdes_list: List[str] = field(default_factory=list)  # For shared vintage legends like "Q1, Q2"
     assigned_element_id: Optional[str] = None
+    direction: str = "H"                 # "H" (0° horizontal) | "V" (90° CCW bottom-to-top) | "V_DOWN" (top-to-bottom)
+    angle_deg: float = 0.0               # Reading orientation angle in degrees (0.0, 90.0, 270.0)
+    category: str = ""                   # "part_number" | "nominal_value" | "transistor_code" | "ic_code" |
+                                         # "voltage_point" | "external_connection" | "refdes" | "net_label" | "label"

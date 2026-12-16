@@ -1,16 +1,17 @@
 """
 Focused unit & integration verification tests for Issue 1:
 1. Zero downscaling in `_preprocess_vintage_image`, `extract_local_ocr_for_elements`,
-   and inside RapidOCR's internal DBNet `DetResizeForTest` (`limit_type='min'` + mult-of-32 padding).
+   and inside our 100% RapidOCR-free native ONNX `SchematicOCREngine` (`YoloTextDetector`).
 2. Vintage semiconductor/IC/diode OCR repair (`25C`->`2SC`, `IS2473`->`1S2473`, `ERCO1-02`->`ERC01-02`,
    `DeW06A`->`W06A`, `SA725`->`2SA725`, `25AB16`->`2SA816`), detached `x2`/`x4` merging,
    noisy subscript RefDes pair recovery, and garbage RefDes guards (`J0Q`, `Q6V`, `C24/50`, `2SC13`).
 3. Global optimal Hungarian callout-legend & dual-package (`2SA798`) assignment without greedy stealing.
-4. Full-sheet `9527x6806` Pioneer SX-550 (`360edf-tuner.png`) zero-downscale & part-number accuracy gate.
+4. Full-sheet `9527x6806` Pioneer SX-550 (`pioneer_sx550.png`) zero-downscale & part-number accuracy gate.
 """
 
 from __future__ import annotations
 
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import List, Tuple
@@ -33,8 +34,9 @@ from backend.vector_decomp.ocr_annotator import (
     parse_shared_legend,
 )
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schematic_ocr_engine import SchematicOCREngine, YoloTextDetector
 
-FULL_SX550_PATH = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
+FULL_SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 
 
 def test_preprocess_vintage_image_never_downscales_large_schematics():
@@ -49,23 +51,26 @@ def test_preprocess_vintage_image_never_downscales_large_schematics():
     assert binary.shape == (2400, 3200)
 
 
-def test_rapidocr_engine_and_local_crops_never_downscale():
+def test_schematic_ocr_engine_and_local_crops_never_downscale():
     """
-    Verify RapidOCR's `DetResizeForTest` runs with `limit_type='min'` and that
-    `_pad_crop_for_native_ocr` + `extract_local_ocr_for_elements` NEVER downscale
-    crops (even on non-multiple-of-32 dims or giant 1200+ DPI med_span > 140px).
+    Verify our 100% RapidOCR-free native ONNX `SchematicOCREngine` (`YoloTextDetector`)
+    enforces `no_downscale is True` and that `_pad_crop_for_native_ocr` +
+    `extract_local_ocr_for_elements` NEVER downscale crops (even on non-multiple-of-32
+    dims or giant 1200+ DPI med_span > 140px).
     """
+    assert SchematicOCREngine.no_downscale is True
     eng = _get_ocr_engine()
-    det_op = eng.text_detector.preprocess_op[0]
-    assert det_op.limit_type == "min", f"Expected limit_type='min', got {det_op.limit_type!r}"
-    assert det_op.resize_type == 0
+    assert isinstance(eng, SchematicOCREngine)
+    assert eng.no_downscale is True
+    assert isinstance(eng.detector, YoloTextDetector)
+    assert eng.detector.no_downscale is True
 
     for eng_w in _get_ocr_worker_engines(2):
-        w_op = eng_w.text_detector.preprocess_op[0]
-        assert w_op.limit_type == "min"
-        assert w_op.resize_type == 0
+        assert isinstance(eng_w, SchematicOCREngine)
+        assert eng_w.no_downscale is True
+        assert eng_w.detector.no_downscale is True
 
-    # Check exact DetResizeForTest output ratios across tricky non-multiple-of-32 dimensions
+    # Check `_pad_crop_for_native_ocr` never downscales across tricky non-multiple-of-32 dimensions
     test_shapes = [
         (1220, 1220),
         (1022, 784),
@@ -79,13 +84,14 @@ def test_rapidocr_engine_and_local_crops_never_downscale():
     for h, w in test_shapes:
         dummy = np.full((h, w, 3), 255, dtype=np.uint8)
         padded = _pad_crop_for_native_ocr(dummy, min_side=64)
-        out_img, (ratio_h, ratio_w) = det_op.resize_image_type0(padded)
-        assert ratio_h >= 1.0 and ratio_w >= 1.0, (
-            f"RapidOCR downscaled ({h}x{w}) -> padded {padded.shape[:2]} -> det {out_img.shape[:2]} "
-            f"(rh={ratio_h:.4f}, rw={ratio_w:.4f})"
+        ph, pw = padded.shape[:2]
+        assert ph >= max(64, h) and pw >= max(64, w), (
+            f"Native OCR padding shrunk ({h}x{w}) -> ({ph}x{pw})"
         )
+        assert ph % 32 == 0 and pw % 32 == 0
 
-    # Spy on DetResizeForTest during extract_local_ocr_for_elements on a giant-DPI sheet (med_span=180 > 140)
+    # Spy on `SchematicOCREngine.detect_boxes` & `YoloTextDetector.detect` during
+    # `extract_local_ocr_for_elements` on a giant-DPI sheet (med_span=180 > 140)
     canvas = np.full((1500, 1900), 255, dtype=np.uint8)
     cv2.rectangle(canvas, (300, 400), (480, 480), 0, 3)
     cv2.rectangle(canvas, (700, 400), (880, 480), 0, 3)
@@ -99,22 +105,29 @@ def test_rapidocr_engine_and_local_crops_never_downscale():
         DetectedElement(id="e3", comp_type="res", bbox=(1100, 400, 180, 80), cx=1190.0, cy=440.0, confidence=0.95),
     ]
 
-    recorded_ratios: List[Tuple[float, float]] = []
+    detect_boxes_shapes: List[Tuple[int, int]] = []
+    yolo_detect_shapes: List[Tuple[int, int]] = []
     workers = _get_ocr_worker_engines(2)
     originals = []
     for w_eng in workers:
-        op = w_eng.text_detector.preprocess_op[0]
-        orig_fn = op.resize_image_type0
-        originals.append((op, orig_fn))
+        orig_db = w_eng.detect_boxes
+        orig_yd = w_eng.detector.detect
+        originals.append((w_eng, orig_db, orig_yd))
 
-        def _make_spy(fn):
-            def _spy(img):
-                res_img, r = fn(img)
-                recorded_ratios.append((float(r[0]), float(r[1])))
-                return res_img, r
+        def _make_db_spy(fn):
+            def _spy(img, *args, **kwargs):
+                detect_boxes_shapes.append((int(img.shape[0]), int(img.shape[1])))
+                return fn(img, *args, **kwargs)
             return _spy
 
-        op.resize_image_type0 = _make_spy(orig_fn)
+        def _make_yd_spy(fn):
+            def _spy(img, *args, **kwargs):
+                yolo_detect_shapes.append((int(img.shape[0]), int(img.shape[1])))
+                return fn(img, *args, **kwargs)
+            return _spy
+
+        w_eng.detect_boxes = _make_db_spy(orig_db)
+        w_eng.detector.detect = _make_yd_spy(orig_yd)
 
     try:
         toks = extract_local_ocr_for_elements(
@@ -125,12 +138,19 @@ def test_rapidocr_engine_and_local_crops_never_downscale():
             max_workers=2,
         )
     finally:
-        for op, orig_fn in originals:
-            op.resize_image_type0 = orig_fn
+        for w_eng, orig_db, orig_yd in originals:
+            w_eng.detect_boxes = orig_db
+            w_eng.detector.detect = orig_yd
 
-    assert recorded_ratios, "Expected RapidOCR text_detector to run on synthetic high-DPI crop"
-    for rh, rw in recorded_ratios:
-        assert rh >= 1.0 and rw >= 1.0, f"Downscaling detected inside RapidOCR: rh={rh:.4f}, rw={rw:.4f}"
+    assert detect_boxes_shapes, "Expected SchematicOCREngine.detect_boxes to run on synthetic high-DPI crop"
+    assert yolo_detect_shapes == detect_boxes_shapes, (
+        "Expected YoloTextDetector.detect to receive identical native-resolution crops as detect_boxes"
+    )
+    # Elements span x=[300..1280], y=[400..580]; crops must stay at full native scale (never shrunk!)
+    assert max(w for _, w in yolo_detect_shapes) >= 600 and max(h for h, _ in yolo_detect_shapes) >= 350, (
+        f"Unexpectedly small/downscaled crop shapes passed to YoloTextDetector.detect: {yolo_detect_shapes}"
+    )
+    assert "rapidocr_onnxruntime" not in sys.modules
     texts = {t.text.upper() for t in toks}
     assert "2SC1312" in texts and "ERC01-02" in texts, f"Expected 2SC1312 & ERC01-02, got {texts}"
 
@@ -238,26 +258,38 @@ def test_detached_multiplicity_and_global_optimal_callout_assignment():
 def test_full_sheet_pioneer_sx550_zero_downscale_and_part_number_accuracy():
     """
     End-to-end verification on the full 9527x6806 Pioneer SX-550 scan:
-      1. ZERO downscaling occurs inside RapidOCR's `DetResizeForTest` (every call >= 1.000x).
+      1. ZERO downscaling occurs (`SchematicOCREngine.no_downscale is True`, native-scale
+         full-resolution crops fed to `YoloTextDetector.detect`, zero `rapidocr_onnxruntime`).
       2. Accurate part-number recognition & assignment across all major Pioneer SX-550
          transistors, FETs, diodes, zeners, op-amps, and DIP ICs with zero garbage RefDes.
     """
-    recorded_ratios: List[Tuple[float, float]] = []
+    assert SchematicOCREngine.no_downscale is True
+    detect_boxes_shapes: List[Tuple[int, int]] = []
+    yolo_detect_shapes: List[Tuple[int, int]] = []
     workers = _get_ocr_worker_engines(3)
     originals = []
     for w_eng in workers:
-        op = w_eng.text_detector.preprocess_op[0]
-        orig_fn = op.resize_image_type0
-        originals.append((op, orig_fn))
+        assert isinstance(w_eng, SchematicOCREngine)
+        assert w_eng.no_downscale is True
+        assert w_eng.detector.no_downscale is True
+        orig_db = w_eng.detect_boxes
+        orig_yd = w_eng.detector.detect
+        originals.append((w_eng, orig_db, orig_yd))
 
-        def _make_spy(fn):
-            def _spy(img):
-                res_img, r = fn(img)
-                recorded_ratios.append((float(r[0]), float(r[1])))
-                return res_img, r
+        def _make_db_spy(fn):
+            def _spy(img, *args, **kwargs):
+                detect_boxes_shapes.append((int(img.shape[0]), int(img.shape[1])))
+                return fn(img, *args, **kwargs)
             return _spy
 
-        op.resize_image_type0 = _make_spy(orig_fn)
+        def _make_yd_spy(fn):
+            def _spy(img, *args, **kwargs):
+                yolo_detect_shapes.append((int(img.shape[0]), int(img.shape[1])))
+                return fn(img, *args, **kwargs)
+            return _spy
+
+        w_eng.detect_boxes = _make_db_spy(orig_db)
+        w_eng.detector.detect = _make_yd_spy(orig_yd)
 
     try:
         res = extract_schematic_from_gif(
@@ -266,12 +298,21 @@ def test_full_sheet_pioneer_sx550_zero_downscale_and_part_number_accuracy():
             options=CVOptions(),
         )
     finally:
-        for op, orig_fn in originals:
-            op.resize_image_type0 = orig_fn
+        for w_eng, orig_db, orig_yd in originals:
+            w_eng.detect_boxes = orig_db
+            w_eng.detector.detect = orig_yd
 
-    assert len(recorded_ratios) >= 40, f"Expected >=40 RapidOCR detector calls, got {len(recorded_ratios)}"
-    downscaled = [(rh, rw) for rh, rw in recorded_ratios if rh < 1.0 or rw < 1.0]
-    assert not downscaled, f"RapidOCR silently downscaled {len(downscaled)} crops: {downscaled[:5]}"
+    assert len(detect_boxes_shapes) >= 20, (
+        f"Expected >=20 native SchematicOCREngine.detect_boxes calls, got {len(detect_boxes_shapes)}"
+    )
+    assert len(yolo_detect_shapes) == len(detect_boxes_shapes)
+    assert max(max(h, w) for h, w in yolo_detect_shapes) >= 960, (
+        f"Expected full-scale native local crops (>=960px), got max dim {max(max(h, w) for h, w in yolo_detect_shapes)}"
+    )
+    assert "rapidocr_onnxruntime" not in sys.modules
+
+    meta = res["meta"]
+    assert (meta["orig_width"], meta["orig_height"]) == (meta["work_width"], meta["work_height"])
 
     sch = res["schematic"]
     comps = sch.components

@@ -1,0 +1,57 @@
+{
+  "audit_summary": "Audited all 4 Pass-1 detections against the clean tile. Confirmed AM Ferrite Antenna assembly (#0) and FM 300/75 balun (#3) are accurately labeled as transformer, verified the 100uH inductor (#1) is a standard 2-pin non-tapped coil, and verified the chassis ground (#2). Confirmed VC1-VC3, 9, and 10 are module terminal pins rather than drawn varcap symbols, and terminal screws are non-components. Slightly tightened ymax on #0 to frame the ferrite core and windings tightly. No missed components or false positives.",
+  "added_count": 0,
+  "removed_count": 0,
+  "reclassified_count": 0,
+  "adjusted_count": 1,
+  "objects": [
+    {
+      "cls": "transformer",
+      "ymin": 198,
+      "xmin": 471,
+      "ymax": 416,
+      "xmax": 560,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 488,
+      "xmin": 303,
+      "ymax": 528,
+      "xmax": 368,
+      "refdes": null,
+      "value": "100uH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2
+    },
+    {
+      "cls": "gnd",
+      "ymin": 559,
+      "xmin": 433,
+      "ymax": 595,
+      "xmax": 481,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    },
+    {
+      "cls": "transformer",
+      "ymin": 725,
+      "xmin": 387,
+      "ymax": 910,
+      "xmax": 456,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": null,
+      "coil_pin_count": null
+    }
+  ]
+}

@@ -1,0 +1,1621 @@
+{
+  "model_kind": "electronics_ocr",
+  "model_version": "v2",
+  "architecture": "ElectronicsCRNN_5Conv_32x64x96x128x128_2BiLSTM96",
+  "vocab": [
+    "<blank>",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "/",
+    ".",
+    "+",
+    "-",
+    " ",
+    "μ",
+    "Ω",
+    "(",
+    ")",
+    ","
+  ],
+  "vocab_size": 47,
+  "blank_idx": 0,
+  "input_name": "images",
+  "output_name": "logits",
+  "input_height": 48,
+  "min_width": 24,
+  "max_width": 384,
+  "width_stride": 4,
+  "norm_mean": 0.5,
+  "norm_std": 0.5,
+  "pad_value": 255,
+  "num_params": 870863,
+  "onnx_path": "training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+  "onnx_size_mb": 3.327,
+  "cpu_ms_per_crop_bench": 1.194,
+  "max_parity_diff": 1.57e-05,
+  "shapes_verified": [
+    "(1,1,48,24)->(1, 6, 47)",
+    "(1,1,48,32)->(1, 8, 47)",
+    "(1,1,48,72)->(1, 18, 47)",
+    "(4,1,48,128)->(4, 32, 47)",
+    "(12,1,48,240)->(12, 60, 47)"
+  ],
+  "trained_epochs": 8,
+  "train_time_s": 214.16,
+  "device": "mps",
+  "best_epoch": 7,
+  "best_weights_tag": "raw",
+  "synth_val_exact_match": 0.993,
+  "synth_val_cer": 0.0025,
+  "synth_val_refdes_exact_match": 0.9877,
+  "synth_val_by_category": {
+    "synth_part_number": {
+      "count": 321,
+      "exact_match": 0.9844
+    },
+    "synth_pin_number": {
+      "count": 425,
+      "exact_match": 1.0
+    },
+    "synth_refdes_full": {
+      "count": 348,
+      "exact_match": 1.0
+    },
+    "synth_refdes_subscript": {
+      "count": 790,
+      "exact_match": 0.9823
+    },
+    "synth_short_tag": {
+      "count": 338,
+      "exact_match": 0.997
+    },
+    "synth_value": {
+      "count": 462,
+      "exact_match": 1.0
+    },
+    "synth_voltage": {
+      "count": 316,
+      "exact_match": 0.9968
+    }
+  },
+  "real_val_exact_match": 0.9255,
+  "real_val_cer": 0.0399,
+  "real_val_refdes_exact_match": 0.9275,
+  "real_val_count": 94,
+  "gemini_val_eval": {
+    "v2_raw": {
+      "onnx_path": "training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+      "onnx_size_mb": 3.327,
+      "strip_borders": false,
+      "count": 570,
+      "skipped": 0,
+      "total_ms": 716.94,
+      "ms_per_crop": 1.258,
+      "slices": {
+        "brand_pioneer": {
+          "count": 209,
+          "exact_match": 0.9187,
+          "mu_u_exact": 0.9187,
+          "cer": 0.0273,
+          "char_accuracy": 0.9727
+        },
+        "brand_toshiba": {
+          "count": 131,
+          "exact_match": 0.9389,
+          "mu_u_exact": 0.9389,
+          "cer": 0.0259,
+          "char_accuracy": 0.9741
+        },
+        "brand_yamaha": {
+          "count": 230,
+          "exact_match": 0.9435,
+          "mu_u_exact": 0.9478,
+          "cer": 0.0179,
+          "char_accuracy": 0.9821
+        },
+        "cat_net_label": {
+          "count": 4,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "cat_number": {
+          "count": 6,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "cat_other": {
+          "count": 14,
+          "exact_match": 0.8571,
+          "mu_u_exact": 0.8571,
+          "cer": 0.1538,
+          "char_accuracy": 0.8462
+        },
+        "cat_part_number": {
+          "count": 35,
+          "exact_match": 0.8286,
+          "mu_u_exact": 0.8571,
+          "cer": 0.0262,
+          "char_accuracy": 0.9738
+        },
+        "cat_pin_number": {
+          "count": 65,
+          "exact_match": 0.9692,
+          "mu_u_exact": 0.9692,
+          "cer": 0.0241,
+          "char_accuracy": 0.9759
+        },
+        "cat_refdes": {
+          "count": 224,
+          "exact_match": 0.9464,
+          "mu_u_exact": 0.9464,
+          "cer": 0.0211,
+          "char_accuracy": 0.9789
+        },
+        "cat_value": {
+          "count": 172,
+          "exact_match": 0.936,
+          "mu_u_exact": 0.936,
+          "cer": 0.017,
+          "char_accuracy": 0.983
+        },
+        "cat_voltage": {
+          "count": 50,
+          "exact_match": 0.9,
+          "mu_u_exact": 0.9,
+          "cer": 0.0328,
+          "char_accuracy": 0.9672
+        },
+        "horizontal": {
+          "count": 367,
+          "exact_match": 0.9401,
+          "mu_u_exact": 0.9428,
+          "cer": 0.0232,
+          "char_accuracy": 0.9768
+        },
+        "overall": {
+          "count": 570,
+          "exact_match": 0.9333,
+          "mu_u_exact": 0.9351,
+          "cer": 0.0229,
+          "char_accuracy": 0.9771
+        },
+        "single_char": {
+          "count": 57,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "single_short_numbers": {
+          "count": 86,
+          "exact_match": 0.9651,
+          "mu_u_exact": 0.9651,
+          "cer": 0.0296,
+          "char_accuracy": 0.9704
+        },
+        "subscripts": {
+          "count": 92,
+          "exact_match": 0.913,
+          "mu_u_exact": 0.913,
+          "cer": 0.0337,
+          "char_accuracy": 0.9663
+        },
+        "vertical": {
+          "count": 203,
+          "exact_match": 0.9212,
+          "mu_u_exact": 0.9212,
+          "cer": 0.0225,
+          "char_accuracy": 0.9775
+        }
+      },
+      "sample_errors": {
+        "refdes": [
+          [
+            "C109",
+            "C105",
+            "V_sub conf=0.87 tile_01_mic_preamp"
+          ],
+          [
+            "Q1",
+            "Q11",
+            "H_sub conf=0.98 tile_08_af_muting"
+          ],
+          [
+            "Q1",
+            "",
+            "H_sub conf=0.00 tile_08_af_muting"
+          ],
+          [
+            "C61",
+            "C6",
+            "V_sub conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "R63",
+            "R6",
+            "H_sub conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "R71",
+            "R171",
+            "V_sub conf=0.91 tile_09_phono_eq_rch"
+          ],
+          [
+            "C100",
+            "C103",
+            "V_sub conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "Q16",
+            "Q1",
+            "H_sub conf=1.00 tile_12_psu_reg"
+          ]
+        ],
+        "value": [
+          [
+            "0.1/35",
+            "01/35",
+            "V conf=0.99 tile_01_mic_preamp"
+          ],
+          [
+            "4.7/35",
+            "47/35",
+            "V conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "1.6K",
+            ".6K",
+            "V conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "47/6",
+            "17/6",
+            "V conf=0.99 tile_09_phono_eq_rch"
+          ],
+          [
+            "100/50",
+            "100/S0",
+            "V conf=0.92 tile_12_psu_reg"
+          ],
+          [
+            "(5W)",
+            "R5W)",
+            "V conf=0.91 tile_12_psu_reg"
+          ],
+          [
+            "22K",
+            "2R",
+            "H conf=0.66 toshiba_val_05_if_t104_diodes"
+          ],
+          [
+            "33K",
+            "3.3K",
+            "H conf=1.00 toshiba_val_05_if_t104_diodes"
+          ]
+        ],
+        "voltage": [
+          [
+            "-19V",
+            "19V",
+            "H conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "-48V",
+            "-48K",
+            "H conf=0.85 tile_12_psu_reg"
+          ],
+          [
+            "0.6V",
+            "Q.0V",
+            "H conf=0.88 toshiba_val_05_if_t104_diodes"
+          ],
+          [
+            "9.3",
+            ".3",
+            "V conf=1.00 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "-41.6",
+            "-416",
+            "H conf=0.81 yamaha_val_06_power_supply_reg"
+          ]
+        ],
+        "other": [
+          [
+            "NO",
+            "40",
+            "H conf=0.92 tile_09_phono_eq_rch"
+          ],
+          [
+            "05",
+            "251",
+            "H conf=0.57 yamaha_val_01_if_ic102_disc"
+          ]
+        ],
+        "pin_number": [
+          [
+            "11",
+            "1",
+            "H conf=1.00 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "16",
+            "6",
+            "H conf=1.00 toshiba_val_01_mpx_upc1161"
+          ]
+        ],
+        "part_number": [
+          [
+            "M4C-41",
+            "4-41",
+            "H conf=1.00 toshiba_val_06_psu_reg"
+          ],
+          [
+            "μPC577H",
+            "UPC577H",
+            "H conf=0.97 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "2SD669(C,D)",
+            "2SD669 (C,D)",
+            "H conf=0.99 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "2SC1624(O,Y)",
+            "SC1624(O,Y)",
+            "H conf=1.00 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "1S1885",
+            "1S 1885",
+            "H conf=1.00 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "HZ6C",
+            "HZ.6C",
+            "V conf=0.92 yamaha_val_06_power_supply_reg"
+          ]
+        ]
+      }
+    },
+    "v2_strip": {
+      "onnx_path": "training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx",
+      "onnx_size_mb": 3.327,
+      "strip_borders": true,
+      "count": 570,
+      "skipped": 0,
+      "total_ms": 739.71,
+      "ms_per_crop": 1.298,
+      "slices": {
+        "brand_pioneer": {
+          "count": 209,
+          "exact_match": 0.9282,
+          "mu_u_exact": 0.9282,
+          "cer": 0.0258,
+          "char_accuracy": 0.9742
+        },
+        "brand_toshiba": {
+          "count": 131,
+          "exact_match": 0.9466,
+          "mu_u_exact": 0.9466,
+          "cer": 0.0199,
+          "char_accuracy": 0.9801
+        },
+        "brand_yamaha": {
+          "count": 230,
+          "exact_match": 0.9087,
+          "mu_u_exact": 0.9087,
+          "cer": 0.028,
+          "char_accuracy": 0.972
+        },
+        "cat_net_label": {
+          "count": 4,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "cat_number": {
+          "count": 6,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "cat_other": {
+          "count": 14,
+          "exact_match": 0.7857,
+          "mu_u_exact": 0.7857,
+          "cer": 0.1923,
+          "char_accuracy": 0.8077
+        },
+        "cat_part_number": {
+          "count": 35,
+          "exact_match": 0.8571,
+          "mu_u_exact": 0.8571,
+          "cer": 0.0225,
+          "char_accuracy": 0.9775
+        },
+        "cat_pin_number": {
+          "count": 65,
+          "exact_match": 0.9692,
+          "mu_u_exact": 0.9692,
+          "cer": 0.0241,
+          "char_accuracy": 0.9759
+        },
+        "cat_refdes": {
+          "count": 224,
+          "exact_match": 0.9286,
+          "mu_u_exact": 0.9286,
+          "cer": 0.0236,
+          "char_accuracy": 0.9764
+        },
+        "cat_value": {
+          "count": 172,
+          "exact_match": 0.9477,
+          "mu_u_exact": 0.9477,
+          "cer": 0.0141,
+          "char_accuracy": 0.9859
+        },
+        "cat_voltage": {
+          "count": 50,
+          "exact_match": 0.84,
+          "mu_u_exact": 0.84,
+          "cer": 0.0601,
+          "char_accuracy": 0.9399
+        },
+        "horizontal": {
+          "count": 367,
+          "exact_match": 0.9237,
+          "mu_u_exact": 0.9237,
+          "cer": 0.0285,
+          "char_accuracy": 0.9715
+        },
+        "overall": {
+          "count": 570,
+          "exact_match": 0.9246,
+          "mu_u_exact": 0.9246,
+          "cer": 0.0253,
+          "char_accuracy": 0.9747
+        },
+        "single_char": {
+          "count": 57,
+          "exact_match": 0.9649,
+          "mu_u_exact": 0.9649,
+          "cer": 0.0351,
+          "char_accuracy": 0.9649
+        },
+        "single_short_numbers": {
+          "count": 86,
+          "exact_match": 0.9535,
+          "mu_u_exact": 0.9535,
+          "cer": 0.037,
+          "char_accuracy": 0.963
+        },
+        "subscripts": {
+          "count": 92,
+          "exact_match": 0.9022,
+          "mu_u_exact": 0.9022,
+          "cer": 0.0375,
+          "char_accuracy": 0.9625
+        },
+        "vertical": {
+          "count": 203,
+          "exact_match": 0.9261,
+          "mu_u_exact": 0.9261,
+          "cer": 0.0198,
+          "char_accuracy": 0.9802
+        }
+      },
+      "sample_errors": {
+        "voltage": [
+          [
+            "21V",
+            "2YV",
+            "H conf=0.79 tile_08_af_muting"
+          ],
+          [
+            "-19V",
+            "1.9V",
+            "H conf=0.97 tile_08_af_muting"
+          ],
+          [
+            "0.6V",
+            ".0V",
+            "H conf=0.99 toshiba_val_05_if_t104_diodes"
+          ],
+          [
+            "16.8V",
+            "1.8V",
+            "H conf=0.94 toshiba_val_06_psu_reg"
+          ],
+          [
+            "5.0",
+            "50",
+            "H conf=0.99 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "9.3",
+            ".3",
+            "V conf=0.96 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "53.6",
+            "536",
+            "H conf=1.00 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "-41.6",
+            "-46",
+            "H conf=0.80 yamaha_val_06_power_supply_reg"
+          ]
+        ],
+        "value": [
+          [
+            "4.7/35",
+            "47/35",
+            "V conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "100/50",
+            "100/S0",
+            "V conf=0.95 tile_12_psu_reg"
+          ],
+          [
+            "(5W)",
+            "R5W)",
+            "V conf=0.86 tile_12_psu_reg"
+          ],
+          [
+            "22K",
+            "Z2R",
+            "H conf=0.74 toshiba_val_05_if_t104_diodes"
+          ],
+          [
+            "33K",
+            "3.3K",
+            "H conf=1.00 toshiba_val_05_if_t104_diodes"
+          ],
+          [
+            "0.02",
+            "0.002",
+            "H conf=0.96 toshiba_val_06_psu_reg"
+          ],
+          [
+            "6.8K",
+            ".8K",
+            "V conf=1.00 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "10μH",
+            "10H",
+            "V conf=0.99 yamaha_val_01_if_ic102_disc"
+          ]
+        ],
+        "refdes": [
+          [
+            "Q1",
+            "",
+            "H_sub conf=0.00 tile_08_af_muting"
+          ],
+          [
+            "C61",
+            "C6",
+            "V_sub conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "R63",
+            "R6",
+            "H_sub conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "C73",
+            "C79",
+            "H_sub conf=0.81 tile_09_phono_eq_rch"
+          ],
+          [
+            "R69",
+            "R6",
+            "V_sub conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "R71",
+            "R171",
+            "V_sub conf=0.96 tile_09_phono_eq_rch"
+          ],
+          [
+            "C100",
+            "C103",
+            "V_sub conf=1.00 tile_09_phono_eq_rch"
+          ],
+          [
+            "C69",
+            "C89",
+            "V_sub conf=0.89 tile_09_phono_eq_rch"
+          ]
+        ],
+        "other": [
+          [
+            "NO",
+            "0",
+            "H conf=0.93 tile_09_phono_eq_rch"
+          ],
+          [
+            "05",
+            "25K",
+            "H conf=0.83 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "27",
+            "7",
+            "V conf=1.00 yamaha_val_01_if_ic102_disc"
+          ]
+        ],
+        "part_number": [
+          [
+            "μPC577H",
+            "4PC577H",
+            "H conf=0.97 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "2SD669(C,D)",
+            "2SD669 (CD)",
+            "H conf=0.99 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "2SC1624(O,Y)",
+            "SC1624(O,Y)",
+            "H conf=0.99 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "1S1885",
+            "1S 1885",
+            "H conf=1.00 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "2SB649(C,D)",
+            "2SB649(CD)",
+            "H conf=0.97 yamaha_val_06_power_supply_reg"
+          ]
+        ],
+        "pin_number": [
+          [
+            "5",
+            "",
+            "H conf=0.00 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "9",
+            "",
+            "H conf=0.00 yamaha_val_03_driver_ic702_ic704"
+          ]
+        ]
+      }
+    },
+    "v1_raw": {
+      "onnx_path": "backend/vision_model/weights/electronics_ocr.onnx",
+      "onnx_size_mb": 2.123,
+      "strip_borders": false,
+      "count": 570,
+      "skipped": 0,
+      "total_ms": 468.4,
+      "ms_per_crop": 0.822,
+      "slices": {
+        "brand_pioneer": {
+          "count": 209,
+          "exact_match": 0.6364,
+          "mu_u_exact": 0.6364,
+          "cer": 0.1377,
+          "char_accuracy": 0.8623
+        },
+        "brand_toshiba": {
+          "count": 131,
+          "exact_match": 0.6794,
+          "mu_u_exact": 0.6794,
+          "cer": 0.1096,
+          "char_accuracy": 0.8904
+        },
+        "brand_yamaha": {
+          "count": 230,
+          "exact_match": 0.7565,
+          "mu_u_exact": 0.7609,
+          "cer": 0.14,
+          "char_accuracy": 0.86
+        },
+        "cat_net_label": {
+          "count": 4,
+          "exact_match": 0.5,
+          "mu_u_exact": 0.5,
+          "cer": 0.4,
+          "char_accuracy": 0.6
+        },
+        "cat_number": {
+          "count": 6,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "cat_other": {
+          "count": 14,
+          "exact_match": 0.2143,
+          "mu_u_exact": 0.2143,
+          "cer": 0.7308,
+          "char_accuracy": 0.2692
+        },
+        "cat_part_number": {
+          "count": 35,
+          "exact_match": 0.3714,
+          "mu_u_exact": 0.4,
+          "cer": 0.2547,
+          "char_accuracy": 0.7453
+        },
+        "cat_pin_number": {
+          "count": 65,
+          "exact_match": 0.7077,
+          "mu_u_exact": 0.7077,
+          "cer": 0.253,
+          "char_accuracy": 0.747
+        },
+        "cat_refdes": {
+          "count": 224,
+          "exact_match": 0.817,
+          "mu_u_exact": 0.817,
+          "cer": 0.0733,
+          "char_accuracy": 0.9267
+        },
+        "cat_value": {
+          "count": 172,
+          "exact_match": 0.6977,
+          "mu_u_exact": 0.6977,
+          "cer": 0.099,
+          "char_accuracy": 0.901
+        },
+        "cat_voltage": {
+          "count": 50,
+          "exact_match": 0.46,
+          "mu_u_exact": 0.46,
+          "cer": 0.2022,
+          "char_accuracy": 0.7978
+        },
+        "horizontal": {
+          "count": 367,
+          "exact_match": 0.6921,
+          "mu_u_exact": 0.6948,
+          "cer": 0.1393,
+          "char_accuracy": 0.8607
+        },
+        "overall": {
+          "count": 570,
+          "exact_match": 0.6947,
+          "mu_u_exact": 0.6965,
+          "cer": 0.1319,
+          "char_accuracy": 0.8681
+        },
+        "single_char": {
+          "count": 57,
+          "exact_match": 0.6667,
+          "mu_u_exact": 0.6667,
+          "cer": 0.3333,
+          "char_accuracy": 0.6667
+        },
+        "single_short_numbers": {
+          "count": 86,
+          "exact_match": 0.7209,
+          "mu_u_exact": 0.7209,
+          "cer": 0.2,
+          "char_accuracy": 0.8
+        },
+        "subscripts": {
+          "count": 92,
+          "exact_match": 0.6848,
+          "mu_u_exact": 0.6848,
+          "cer": 0.1311,
+          "char_accuracy": 0.8689
+        },
+        "vertical": {
+          "count": 203,
+          "exact_match": 0.6995,
+          "mu_u_exact": 0.6995,
+          "cer": 0.1189,
+          "char_accuracy": 0.8811
+        }
+      },
+      "sample_errors": {
+        "value": [
+          [
+            "1K",
+            "VK",
+            "H conf=0.74 tile_01_mic_preamp"
+          ],
+          [
+            "10/25",
+            "0/25",
+            "V conf=1.00 tile_01_mic_preamp"
+          ],
+          [
+            "100P",
+            "000P",
+            "V conf=0.88 tile_01_mic_preamp"
+          ],
+          [
+            "0.1/35",
+            "01/35",
+            "V conf=0.97 tile_01_mic_preamp"
+          ],
+          [
+            "18K",
+            "11K",
+            "V conf=0.81 tile_01_mic_preamp"
+          ],
+          [
+            "4.7M",
+            "4.71",
+            "V conf=0.91 tile_08_af_muting"
+          ],
+          [
+            "10/35",
+            "Q/35",
+            "V conf=0.77 tile_08_af_muting"
+          ],
+          [
+            "110K",
+            "10K",
+            "V conf=1.00 tile_08_af_muting"
+          ]
+        ],
+        "refdes": [
+          [
+            "R11",
+            "R1",
+            "V_sub conf=1.00 tile_01_mic_preamp"
+          ],
+          [
+            "C109",
+            "C103",
+            "V_sub conf=0.89 tile_01_mic_preamp"
+          ],
+          [
+            "R123",
+            "R121",
+            "H_sub conf=0.93 tile_01_mic_preamp"
+          ],
+          [
+            "R2",
+            "R7",
+            "V_sub conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "Q1",
+            "QP",
+            "H_sub conf=0.80 tile_08_af_muting"
+          ],
+          [
+            "C5",
+            "C",
+            "V_sub conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "C63",
+            "C83",
+            "V_sub conf=0.95 tile_09_phono_eq_rch"
+          ],
+          [
+            "R61",
+            "R51",
+            "H_sub conf=0.93 tile_09_phono_eq_rch"
+          ]
+        ],
+        "pin_number": [
+          [
+            "14",
+            "LA",
+            "H conf=0.90 tile_01_mic_preamp"
+          ],
+          [
+            "1",
+            "T",
+            "H conf=0.99 tile_08_af_muting"
+          ],
+          [
+            "7",
+            "T",
+            "H conf=0.97 tile_08_af_muting"
+          ],
+          [
+            "10",
+            "C0",
+            "H conf=0.92 tile_08_af_muting"
+          ],
+          [
+            "7",
+            "R",
+            "H conf=0.85 tile_09_phono_eq_rch"
+          ],
+          [
+            "1",
+            "L",
+            "H conf=0.49 tile_09_phono_eq_rch"
+          ],
+          [
+            "4",
+            "42",
+            "H conf=0.94 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "5",
+            "",
+            "H conf=0.00 toshiba_val_01_mpx_upc1161"
+          ]
+        ],
+        "voltage": [
+          [
+            "-19.2V",
+            "-1S.2V",
+            "H conf=0.86 tile_08_af_muting"
+          ],
+          [
+            "21V",
+            "2MV",
+            "H conf=0.61 tile_08_af_muting"
+          ],
+          [
+            "-19V",
+            "T15V",
+            "H conf=0.83 tile_08_af_muting"
+          ],
+          [
+            "-16V",
+            "-8V",
+            "H conf=0.97 tile_08_af_muting"
+          ],
+          [
+            "-18.5V",
+            "Z18.5V",
+            "V conf=0.87 tile_09_phono_eq_rch"
+          ],
+          [
+            "-48V",
+            "-48",
+            "H conf=0.98 tile_12_psu_reg"
+          ],
+          [
+            "10V",
+            "0V",
+            "H conf=0.99 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "5.4V",
+            "U5.4V",
+            "H conf=0.88 toshiba_val_01_mpx_upc1161"
+          ]
+        ],
+        "net_label": [
+          [
+            "S",
+            "C",
+            "H conf=0.97 tile_08_af_muting"
+          ],
+          [
+            "S",
+            "CS",
+            "H conf=0.79 tile_08_af_muting"
+          ]
+        ],
+        "other": [
+          [
+            "V",
+            "VR",
+            "H conf=0.98 tile_09_phono_eq_rch"
+          ],
+          [
+            "NO",
+            "10",
+            "H conf=0.99 tile_09_phono_eq_rch"
+          ],
+          [
+            "05",
+            "57",
+            "H conf=0.86 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "27",
+            "7",
+            "V conf=1.00 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "K",
+            "CK",
+            "V conf=0.84 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "OR",
+            "0",
+            "H conf=0.78 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "OR",
+            "0",
+            "H conf=0.95 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "OR",
+            "0",
+            "H conf=0.97 yamaha_val_06_power_supply_reg"
+          ]
+        ],
+        "part_number": [
+          [
+            "μPC1161",
+            "BPC1161",
+            "H conf=0.88 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "1N60",
+            "NN60",
+            "H conf=0.96 toshiba_val_05_if_t104_diodes"
+          ],
+          [
+            "1N60",
+            "NN60",
+            "H conf=0.98 toshiba_val_05_if_t104_diodes"
+          ],
+          [
+            "1S1885",
+            "S1885",
+            "H conf=1.00 toshiba_val_06_psu_reg"
+          ],
+          [
+            "M4C-41",
+            "WZ-1",
+            "H conf=0.83 toshiba_val_06_psu_reg"
+          ],
+          [
+            "1S 1555X2",
+            "CS15552",
+            "H conf=0.92 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "GE10028",
+            "CE10028",
+            "H conf=1.00 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "1S 2473X2",
+            "C2473C2",
+            "H conf=0.92 yamaha_val_01_if_ic102_disc"
+          ]
+        ]
+      }
+    },
+    "v1_strip": {
+      "onnx_path": "backend/vision_model/weights/electronics_ocr.onnx",
+      "onnx_size_mb": 2.123,
+      "strip_borders": true,
+      "count": 570,
+      "skipped": 0,
+      "total_ms": 523.9,
+      "ms_per_crop": 0.919,
+      "slices": {
+        "brand_pioneer": {
+          "count": 209,
+          "exact_match": 0.7512,
+          "mu_u_exact": 0.7512,
+          "cer": 0.099,
+          "char_accuracy": 0.901
+        },
+        "brand_toshiba": {
+          "count": 131,
+          "exact_match": 0.8244,
+          "mu_u_exact": 0.8244,
+          "cer": 0.0657,
+          "char_accuracy": 0.9343
+        },
+        "brand_yamaha": {
+          "count": 230,
+          "exact_match": 0.7174,
+          "mu_u_exact": 0.7174,
+          "cer": 0.1478,
+          "char_accuracy": 0.8522
+        },
+        "cat_net_label": {
+          "count": 4,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "cat_number": {
+          "count": 6,
+          "exact_match": 1.0,
+          "mu_u_exact": 1.0,
+          "cer": 0.0,
+          "char_accuracy": 1.0
+        },
+        "cat_other": {
+          "count": 14,
+          "exact_match": 0.1429,
+          "mu_u_exact": 0.1429,
+          "cer": 0.7692,
+          "char_accuracy": 0.2308
+        },
+        "cat_part_number": {
+          "count": 35,
+          "exact_match": 0.4571,
+          "mu_u_exact": 0.4571,
+          "cer": 0.2285,
+          "char_accuracy": 0.7715
+        },
+        "cat_pin_number": {
+          "count": 65,
+          "exact_match": 0.7385,
+          "mu_u_exact": 0.7385,
+          "cer": 0.2289,
+          "char_accuracy": 0.7711
+        },
+        "cat_refdes": {
+          "count": 224,
+          "exact_match": 0.8527,
+          "mu_u_exact": 0.8527,
+          "cer": 0.0584,
+          "char_accuracy": 0.9416
+        },
+        "cat_value": {
+          "count": 172,
+          "exact_match": 0.7965,
+          "mu_u_exact": 0.7965,
+          "cer": 0.0736,
+          "char_accuracy": 0.9264
+        },
+        "cat_voltage": {
+          "count": 50,
+          "exact_match": 0.52,
+          "mu_u_exact": 0.52,
+          "cer": 0.1913,
+          "char_accuracy": 0.8087
+        },
+        "horizontal": {
+          "count": 367,
+          "exact_match": 0.7711,
+          "mu_u_exact": 0.7711,
+          "cer": 0.1154,
+          "char_accuracy": 0.8846
+        },
+        "overall": {
+          "count": 570,
+          "exact_match": 0.7544,
+          "mu_u_exact": 0.7544,
+          "cer": 0.1119,
+          "char_accuracy": 0.8881
+        },
+        "single_char": {
+          "count": 57,
+          "exact_match": 0.7368,
+          "mu_u_exact": 0.7368,
+          "cer": 0.2807,
+          "char_accuracy": 0.7193
+        },
+        "single_short_numbers": {
+          "count": 86,
+          "exact_match": 0.7442,
+          "mu_u_exact": 0.7442,
+          "cer": 0.1852,
+          "char_accuracy": 0.8148
+        },
+        "subscripts": {
+          "count": 92,
+          "exact_match": 0.7717,
+          "mu_u_exact": 0.7717,
+          "cer": 0.1011,
+          "char_accuracy": 0.8989
+        },
+        "vertical": {
+          "count": 203,
+          "exact_match": 0.7241,
+          "mu_u_exact": 0.7241,
+          "cer": 0.1057,
+          "char_accuracy": 0.8943
+        }
+      },
+      "sample_errors": {
+        "refdes": [
+          [
+            "C109",
+            "C103",
+            "V_sub conf=0.95 tile_01_mic_preamp"
+          ],
+          [
+            "R6",
+            "R8",
+            "V_sub conf=0.70 tile_08_af_muting"
+          ],
+          [
+            "R2",
+            "R7",
+            "V_sub conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "Q1",
+            "Q",
+            "H_sub conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "C5",
+            "C9",
+            "V_sub conf=0.78 tile_08_af_muting"
+          ],
+          [
+            "C61",
+            "C6",
+            "V_sub conf=0.75 tile_09_phono_eq_rch"
+          ],
+          [
+            "C79",
+            "C173",
+            "V_sub conf=0.85 tile_09_phono_eq_rch"
+          ],
+          [
+            "R63",
+            "R4",
+            "H_sub conf=0.74 tile_09_phono_eq_rch"
+          ]
+        ],
+        "voltage": [
+          [
+            "12V",
+            "12M",
+            "H conf=0.96 tile_01_mic_preamp"
+          ],
+          [
+            "8.4V",
+            "84V",
+            "H conf=1.00 tile_08_af_muting"
+          ],
+          [
+            "-19V",
+            "T19V",
+            "H conf=0.87 tile_08_af_muting"
+          ],
+          [
+            "-16V",
+            "-8V",
+            "H conf=0.89 tile_08_af_muting"
+          ],
+          [
+            "-17.5V",
+            "-175V",
+            "H conf=0.94 tile_09_phono_eq_rch"
+          ],
+          [
+            "-18.5V",
+            "-185V",
+            "V conf=0.86 tile_09_phono_eq_rch"
+          ],
+          [
+            "15V",
+            "1SV",
+            "V conf=0.82 tile_12_psu_reg"
+          ],
+          [
+            "14V",
+            "H4V",
+            "H conf=0.79 tile_12_psu_reg"
+          ]
+        ],
+        "value": [
+          [
+            "0.1/35",
+            "01/35",
+            "V conf=1.00 tile_01_mic_preamp"
+          ],
+          [
+            "4.7M",
+            ".7M",
+            "V conf=0.83 tile_08_af_muting"
+          ],
+          [
+            "10/35",
+            "Q/5",
+            "V conf=0.80 tile_08_af_muting"
+          ],
+          [
+            "4.7M",
+            "47M",
+            "V conf=0.98 tile_08_af_muting"
+          ],
+          [
+            "4.7/35",
+            "7/35",
+            "V conf=0.94 tile_08_af_muting"
+          ],
+          [
+            "1/5V",
+            "V5V",
+            "V conf=0.57 tile_08_af_muting"
+          ],
+          [
+            "47/25X2",
+            "7/25V2",
+            "V conf=0.85 tile_09_phono_eq_rch"
+          ],
+          [
+            "4.7/25",
+            "47/25",
+            "H conf=1.00 tile_09_phono_eq_rch"
+          ]
+        ],
+        "pin_number": [
+          [
+            "14",
+            "LA",
+            "H conf=0.53 tile_01_mic_preamp"
+          ],
+          [
+            "1",
+            "T",
+            "H conf=0.99 tile_08_af_muting"
+          ],
+          [
+            "7",
+            "T",
+            "H conf=0.96 tile_08_af_muting"
+          ],
+          [
+            "3",
+            "L3",
+            "H conf=0.69 tile_09_phono_eq_rch"
+          ],
+          [
+            "4",
+            "47",
+            "H conf=0.95 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "7",
+            "",
+            "H conf=0.00 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "1",
+            "RY",
+            "H conf=0.78 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "11",
+            "C1",
+            "H conf=0.92 toshiba_val_01_mpx_upc1161"
+          ]
+        ],
+        "other": [
+          [
+            "V",
+            "VR",
+            "H conf=0.99 tile_09_phono_eq_rch"
+          ],
+          [
+            "NO",
+            "10",
+            "H conf=0.94 tile_09_phono_eq_rch"
+          ],
+          [
+            "05",
+            "D55",
+            "H conf=0.72 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "P",
+            "RP",
+            "H conf=0.99 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "27",
+            "7",
+            "V conf=1.00 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "K",
+            "CK",
+            "V conf=0.84 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "OR",
+            "D",
+            "H conf=0.96 yamaha_val_06_power_supply_reg"
+          ],
+          [
+            "OR",
+            "D",
+            "H conf=0.79 yamaha_val_06_power_supply_reg"
+          ]
+        ],
+        "part_number": [
+          [
+            "μPC1161",
+            "BCC1161",
+            "H conf=0.84 toshiba_val_01_mpx_upc1161"
+          ],
+          [
+            "2SC496-Y",
+            "2SC496Y",
+            "H conf=0.99 toshiba_val_06_psu_reg"
+          ],
+          [
+            "M4C-41",
+            "M/4C-41",
+            "H conf=0.80 toshiba_val_06_psu_reg"
+          ],
+          [
+            "1S 1555X2",
+            "1S15552",
+            "H conf=0.97 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "GE10028",
+            "CE10028",
+            "H conf=1.00 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "1S 2473X2",
+            "ICS24732",
+            "H conf=0.87 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "μPC577H",
+            "4.PC577H",
+            "H conf=0.85 yamaha_val_01_if_ic102_disc"
+          ],
+          [
+            "IG02980",
+            "L02980",
+            "H conf=0.87 yamaha_val_03_driver_ic702_ic704"
+          ]
+        ]
+      }
+    }
+  },
+  "dataset_summary": {
+    "train_count": 42407,
+    "synth_val_count": 3000,
+    "real_val_count": 94,
+    "gemini_train_unique": 1435,
+    "gemini_train_expanded": 7967,
+    "real_train_unique": 680
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "weights_used": "raw",
+      "train_loss": 0.0201,
+      "synth_val_exact": 0.989,
+      "synth_val_cer": 0.004,
+      "real_val_exact": 0.9043,
+      "real_val_cer": 0.0456,
+      "real_refdes_exact": 0.8986,
+      "combined_score": 0.9457,
+      "epoch_s": 27.01
+    },
+    {
+      "epoch": 2,
+      "weights_used": "raw",
+      "train_loss": 0.0124,
+      "synth_val_exact": 0.9923,
+      "synth_val_cer": 0.003,
+      "real_val_exact": 0.9255,
+      "real_val_cer": 0.0427,
+      "real_refdes_exact": 0.9275,
+      "combined_score": 0.957,
+      "epoch_s": 25.88
+    },
+    {
+      "epoch": 3,
+      "weights_used": "ema",
+      "train_loss": 0.0085,
+      "synth_val_exact": 0.9923,
+      "synth_val_cer": 0.0029,
+      "real_val_exact": 0.9149,
+      "real_val_cer": 0.0427,
+      "real_refdes_exact": 0.913,
+      "combined_score": 0.9522,
+      "epoch_s": 27.04
+    },
+    {
+      "epoch": 4,
+      "weights_used": "raw",
+      "train_loss": 0.007,
+      "synth_val_exact": 0.9917,
+      "synth_val_cer": 0.003,
+      "real_val_exact": 0.9149,
+      "real_val_cer": 0.0427,
+      "real_refdes_exact": 0.913,
+      "combined_score": 0.952,
+      "epoch_s": 26.85
+    },
+    {
+      "epoch": 5,
+      "weights_used": "raw",
+      "train_loss": 0.0057,
+      "synth_val_exact": 0.9927,
+      "synth_val_cer": 0.0027,
+      "real_val_exact": 0.9255,
+      "real_val_cer": 0.0399,
+      "real_refdes_exact": 0.9275,
+      "combined_score": 0.9576,
+      "epoch_s": 26.87
+    },
+    {
+      "epoch": 6,
+      "weights_used": "ema",
+      "train_loss": 0.0043,
+      "synth_val_exact": 0.9927,
+      "synth_val_cer": 0.0027,
+      "real_val_exact": 0.9149,
+      "real_val_cer": 0.0427,
+      "real_refdes_exact": 0.913,
+      "combined_score": 0.9524,
+      "epoch_s": 26.86
+    },
+    {
+      "epoch": 7,
+      "weights_used": "raw",
+      "train_loss": 0.0041,
+      "synth_val_exact": 0.993,
+      "synth_val_cer": 0.0025,
+      "real_val_exact": 0.9255,
+      "real_val_cer": 0.0399,
+      "real_refdes_exact": 0.9275,
+      "combined_score": 0.9577,
+      "epoch_s": 26.68
+    },
+    {
+      "epoch": 8,
+      "weights_used": "raw",
+      "train_loss": 0.0035,
+      "synth_val_exact": 0.993,
+      "synth_val_cer": 0.0026,
+      "real_val_exact": 0.9149,
+      "real_val_cer": 0.0427,
+      "real_refdes_exact": 0.913,
+      "combined_score": 0.9525,
+      "epoch_s": 26.95
+    }
+  ],
+  "timestamp": "2026-12-15T05:52:09Z"
+}

@@ -1,0 +1,1001 @@
+{
+  "tile_id": "toshiba_tr_hn04_switch_table",
+  "brand": "toshiba",
+  "split": "train",
+  "stage": "hard_negative_text",
+  "is_non_circuit": true,
+  "notes": "Hard neg: S101..S901 switch position legend table",
+  "image_path": "training/multi_brand_tiles/images/toshiba_tr_hn04_switch_table.png",
+  "img_w": 1820,
+  "img_h": 940,
+  "model": "gemini-4-neon",
+  "tile_summary": "Switch position legend table listing switches S101 through S501 and their nominal positions, with a capacitor value 0.022 at the top.",
+  "audit_summary": "All 35 Pass-1 detections are accurately transcribed (preserving exact printed spellings '25vs', 'Hight', and 'SCURCE'), tightly boxed, and properly categorized. No readable text tokens were missed and no false positives need removal.",
+  "pass1_count": 35,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 35,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "0.022",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        870,
+        18,
+        165,
+        63
+      ],
+      "bbox_xyxy": [
+        870,
+        18,
+        1035,
+        81
+      ],
+      "raw_norm_box": [
+        20,
+        479,
+        86,
+        569
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_000.png",
+      "crop_w": 165,
+      "crop_h": 63
+    },
+    {
+      "idx": 1,
+      "text": "Position",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1309,
+        102,
+        272,
+        76
+      ],
+      "bbox_xyxy": [
+        1309,
+        102,
+        1581,
+        178
+      ],
+      "raw_norm_box": [
+        109,
+        719,
+        189,
+        868
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_001.png",
+      "crop_w": 272,
+      "crop_h": 76
+    },
+    {
+      "idx": 2,
+      "text": "S101",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        24,
+        216,
+        190,
+        77
+      ],
+      "bbox_xyxy": [
+        24,
+        216,
+        214,
+        293
+      ],
+      "raw_norm_box": [
+        229,
+        12,
+        310,
+        118
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_002.png",
+      "crop_w": 190,
+      "crop_h": 77
+    },
+    {
+      "idx": 3,
+      "text": "FM",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        330,
+        216,
+        104,
+        73
+      ],
+      "bbox_xyxy": [
+        330,
+        216,
+        434,
+        289
+      ],
+      "raw_norm_box": [
+        229,
+        181,
+        307,
+        238
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_003.png",
+      "crop_w": 104,
+      "crop_h": 73
+    },
+    {
+      "idx": 4,
+      "text": "Muting",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        465,
+        214,
+        216,
+        91
+      ],
+      "bbox_xyxy": [
+        465,
+        214,
+        681,
+        305
+      ],
+      "raw_norm_box": [
+        227,
+        255,
+        323,
+        375
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_004.png",
+      "crop_w": 216,
+      "crop_h": 91
+    },
+    {
+      "idx": 5,
+      "text": "Switch",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        715,
+        211,
+        211,
+        77
+      ],
+      "bbox_xyxy": [
+        715,
+        211,
+        926,
+        288
+      ],
+      "raw_norm_box": [
+        224,
+        392,
+        304,
+        509
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_005.png",
+      "crop_w": 211,
+      "crop_h": 77
+    },
+    {
+      "idx": 6,
+      "text": "ON",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1251,
+        208,
+        104,
+        76
+      ],
+      "bbox_xyxy": [
+        1251,
+        208,
+        1355,
+        284
+      ],
+      "raw_norm_box": [
+        221,
+        687,
+        302,
+        744
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_006.png",
+      "crop_w": 104,
+      "crop_h": 76
+    },
+    {
+      "idx": 7,
+      "text": "S401",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        23,
+        316,
+        188,
+        78
+      ],
+      "bbox_xyxy": [
+        23,
+        316,
+        211,
+        394
+      ],
+      "raw_norm_box": [
+        338,
+        12,
+        417,
+        117
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_007.png",
+      "crop_w": 188,
+      "crop_h": 78
+    },
+    {
+      "idx": 8,
+      "text": "Function",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        331,
+        316,
+        272,
+        75
+      ],
+      "bbox_xyxy": [
+        331,
+        316,
+        603,
+        391
+      ],
+      "raw_norm_box": [
+        337,
+        181,
+        414,
+        331
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_008.png",
+      "crop_w": 272,
+      "crop_h": 75
+    },
+    {
+      "idx": 9,
+      "text": "Switch",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        628,
+        313,
+        208,
+        77
+      ],
+      "bbox_xyxy": [
+        628,
+        313,
+        836,
+        390
+      ],
+      "raw_norm_box": [
+        335,
+        344,
+        413,
+        459
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_009.png",
+      "crop_w": 208,
+      "crop_h": 77
+    },
+    {
+      "idx": 10,
+      "text": "FM",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1253,
+        307,
+        107,
+        76
+      ],
+      "bbox_xyxy": [
+        1253,
+        307,
+        1360,
+        383
+      ],
+      "raw_norm_box": [
+        329,
+        687,
+        405,
+        748
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_010.png",
+      "crop_w": 107,
+      "crop_h": 76
+    },
+    {
+      "idx": 11,
+      "text": "25vs",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1409,
+        306,
+        176,
+        78
+      ],
+      "bbox_xyxy": [
+        1409,
+        306,
+        1585,
+        384
+      ],
+      "raw_norm_box": [
+        329,
+        774,
+        408,
+        870
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_011.png",
+      "crop_w": 176,
+      "crop_h": 78
+    },
+    {
+      "idx": 12,
+      "text": "S402",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        23,
+        424,
+        201,
+        77
+      ],
+      "bbox_xyxy": [
+        23,
+        424,
+        224,
+        501
+      ],
+      "raw_norm_box": [
+        450,
+        12,
+        532,
+        123
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_012.png",
+      "crop_w": 201,
+      "crop_h": 77
+    },
+    {
+      "idx": 13,
+      "text": "Hight",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        333,
+        426,
+        189,
+        90
+      ],
+      "bbox_xyxy": [
+        333,
+        426,
+        522,
+        516
+      ],
+      "raw_norm_box": [
+        456,
+        182,
+        549,
+        288
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_013.png",
+      "crop_w": 189,
+      "crop_h": 90
+    },
+    {
+      "idx": 14,
+      "text": "Filter",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        575,
+        426,
+        188,
+        80
+      ],
+      "bbox_xyxy": [
+        575,
+        426,
+        763,
+        506
+      ],
+      "raw_norm_box": [
+        457,
+        315,
+        532,
+        421
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_014.png",
+      "crop_w": 188,
+      "crop_h": 80
+    },
+    {
+      "idx": 15,
+      "text": "Switch",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        793,
+        423,
+        212,
+        75
+      ],
+      "bbox_xyxy": [
+        793,
+        423,
+        1005,
+        498
+      ],
+      "raw_norm_box": [
+        451,
+        436,
+        530,
+        552
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_015.png",
+      "crop_w": 212,
+      "crop_h": 75
+    },
+    {
+      "idx": 16,
+      "text": "OFF",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1252,
+        419,
+        166,
+        77
+      ],
+      "bbox_xyxy": [
+        1252,
+        419,
+        1418,
+        496
+      ],
+      "raw_norm_box": [
+        445,
+        688,
+        526,
+        779
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_016.png",
+      "crop_w": 166,
+      "crop_h": 77
+    },
+    {
+      "idx": 17,
+      "text": "STEREO",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1252,
+        523,
+        291,
+        78
+      ],
+      "bbox_xyxy": [
+        1252,
+        523,
+        1543,
+        601
+      ],
+      "raw_norm_box": [
+        557,
+        687,
+        638,
+        848
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_017.png",
+      "crop_w": 291,
+      "crop_h": 78
+    },
+    {
+      "idx": 18,
+      "text": "S403",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        18,
+        533,
+        204,
+        76
+      ],
+      "bbox_xyxy": [
+        18,
+        533,
+        222,
+        609
+      ],
+      "raw_norm_box": [
+        567,
+        10,
+        648,
+        122
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_018.png",
+      "crop_w": 204,
+      "crop_h": 76
+    },
+    {
+      "idx": 19,
+      "text": "Mode",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        332,
+        532,
+        181,
+        75
+      ],
+      "bbox_xyxy": [
+        332,
+        532,
+        513,
+        607
+      ],
+      "raw_norm_box": [
+        568,
+        182,
+        644,
+        282
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_019.png",
+      "crop_w": 181,
+      "crop_h": 75
+    },
+    {
+      "idx": 20,
+      "text": "Switch",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        551,
+        531,
+        216,
+        76
+      ],
+      "bbox_xyxy": [
+        551,
+        531,
+        767,
+        607
+      ],
+      "raw_norm_box": [
+        565,
+        303,
+        644,
+        421
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_020.png",
+      "crop_w": 216,
+      "crop_h": 76
+    },
+    {
+      "idx": 21,
+      "text": "S404",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        24,
+        629,
+        201,
+        77
+      ],
+      "bbox_xyxy": [
+        24,
+        629,
+        225,
+        706
+      ],
+      "raw_norm_box": [
+        670,
+        12,
+        751,
+        123
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_021.png",
+      "crop_w": 201,
+      "crop_h": 77
+    },
+    {
+      "idx": 22,
+      "text": "Loudness",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        335,
+        629,
+        299,
+        76
+      ],
+      "bbox_xyxy": [
+        335,
+        629,
+        634,
+        705
+      ],
+      "raw_norm_box": [
+        669,
+        183,
+        749,
+        349
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_022.png",
+      "crop_w": 299,
+      "crop_h": 76
+    },
+    {
+      "idx": 23,
+      "text": "Switch",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        667,
+        625,
+        212,
+        76
+      ],
+      "bbox_xyxy": [
+        667,
+        625,
+        879,
+        701
+      ],
+      "raw_norm_box": [
+        667,
+        366,
+        747,
+        483
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_023.png",
+      "crop_w": 212,
+      "crop_h": 76
+    },
+    {
+      "idx": 24,
+      "text": "OFF",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1253,
+        621,
+        157,
+        76
+      ],
+      "bbox_xyxy": [
+        1253,
+        621,
+        1410,
+        697
+      ],
+      "raw_norm_box": [
+        660,
+        688,
+        741,
+        774
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_024.png",
+      "crop_w": 157,
+      "crop_h": 76
+    },
+    {
+      "idx": 25,
+      "text": "S405",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        20,
+        731,
+        201,
+        79
+      ],
+      "bbox_xyxy": [
+        20,
+        731,
+        221,
+        810
+      ],
+      "raw_norm_box": [
+        779,
+        10,
+        861,
+        121
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_025.png",
+      "crop_w": 201,
+      "crop_h": 79
+    },
+    {
+      "idx": 26,
+      "text": "Tape",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        333,
+        731,
+        154,
+        90
+      ],
+      "bbox_xyxy": [
+        333,
+        731,
+        487,
+        821
+      ],
+      "raw_norm_box": [
+        779,
+        183,
+        873,
+        274
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_026.png",
+      "crop_w": 154,
+      "crop_h": 90
+    },
+    {
+      "idx": 27,
+      "text": "Monitor",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        535,
+        729,
+        243,
+        74
+      ],
+      "bbox_xyxy": [
+        535,
+        729,
+        778,
+        803
+      ],
+      "raw_norm_box": [
+        776,
+        293,
+        855,
+        432
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_027.png",
+      "crop_w": 243,
+      "crop_h": 74
+    },
+    {
+      "idx": 28,
+      "text": "Switch",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        815,
+        726,
+        215,
+        77
+      ],
+      "bbox_xyxy": [
+        815,
+        726,
+        1030,
+        803
+      ],
+      "raw_norm_box": [
+        774,
+        450,
+        854,
+        566
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_028.png",
+      "crop_w": 215,
+      "crop_h": 77
+    },
+    {
+      "idx": 29,
+      "text": "SCURCE",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1252,
+        721,
+        290,
+        80
+      ],
+      "bbox_xyxy": [
+        1252,
+        721,
+        1542,
+        801
+      ],
+      "raw_norm_box": [
+        768,
+        687,
+        849,
+        847
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_029.png",
+      "crop_w": 290,
+      "crop_h": 80
+    },
+    {
+      "idx": 30,
+      "text": "OFF",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1251,
+        826,
+        154,
+        75
+      ],
+      "bbox_xyxy": [
+        1251,
+        826,
+        1405,
+        901
+      ],
+      "raw_norm_box": [
+        879,
+        688,
+        959,
+        771
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_030.png",
+      "crop_w": 154,
+      "crop_h": 75
+    },
+    {
+      "idx": 31,
+      "text": "S501",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        20,
+        836,
+        185,
+        76
+      ],
+      "bbox_xyxy": [
+        20,
+        836,
+        205,
+        912
+      ],
+      "raw_norm_box": [
+        888,
+        11,
+        969,
+        113
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_031.png",
+      "crop_w": 185,
+      "crop_h": 76
+    },
+    {
+      "idx": 32,
+      "text": "Speaker",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        332,
+        835,
+        261,
+        90
+      ],
+      "bbox_xyxy": [
+        332,
+        835,
+        593,
+        925
+      ],
+      "raw_norm_box": [
+        887,
+        182,
+        984,
+        326
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_032.png",
+      "crop_w": 261,
+      "crop_h": 90
+    },
+    {
+      "idx": 33,
+      "text": "Selector",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        643,
+        832,
+        270,
+        76
+      ],
+      "bbox_xyxy": [
+        643,
+        832,
+        913,
+        908
+      ],
+      "raw_norm_box": [
+        885,
+        353,
+        965,
+        502
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_033.png",
+      "crop_w": 270,
+      "crop_h": 76
+    },
+    {
+      "idx": 34,
+      "text": "Switch",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        948,
+        830,
+        213,
+        76
+      ],
+      "bbox_xyxy": [
+        948,
+        830,
+        1161,
+        906
+      ],
+      "raw_norm_box": [
+        883,
+        521,
+        963,
+        639
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/toshiba_tr_hn04_switch_table_034.png",
+      "crop_w": 213,
+      "crop_h": 76
+    }
+  ]
+}

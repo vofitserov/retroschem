@@ -11,8 +11,9 @@ For every detected `ic` (DIP-8/14/16/18/20, SIP, etc.) and multi-pin `opamp`/`op
    the clean interior border bands so even unwired NC pins (e.g. HA1137 pin 15) and
    voltage-crowded leads are captured at their exact positions.
 4. Recognizes isolated single/double-digit pin crops in one batched direct call to
-   RapidOCR's CRNN recognizer (`text_recognizer`) using synthetic `P:<crop> Q:<crop>`
-   framing + NFKC normalization so isolated single digits (`1`–`9`) read reliably.
+   our dedicated `electronics_ocr` ONNX CRNN (`recognize_general_ocr_crops`) so
+   isolated single digits (`1`–`9`) and 2-digit pins (`10`–`40`) read natively at
+   ~98.5–100% accuracy without RapidOCR framing hacks.
 5. Applies monotone DIP pin-sequence fitting (`1..8 / 16..9`, `16..9 / 1..8`,
    `14..8 / 1..7`, SIP `1..N`, etc.) to recover any occluded digit while preserving
    exact OCR readings and optional DC voltage callouts.
@@ -30,6 +31,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from .electronics_ocr import is_electronics_ocr_available, recognize_general_ocr_crops
 from .ocr_annotator import _get_ocr_engine
 from .schema import AnnotatedTextToken, DetectedElement
 
@@ -86,12 +88,12 @@ def _parse_voltage_callout(raw: str) -> Optional[str]:
     return None
 
 
-def _build_framed_digit_strip(gray_crop: np.ndarray) -> Optional[np.ndarray]:
-    """
-    Tight-crop dark glyph ink from a small patch, normalize height to 30px, and wrap it
-    in `P:<glyph> Q:<glyph>` framing so RapidOCR's CRNN (`text_recognizer`) recognizes
-    even isolated single digits (`1`..`9`) with high accuracy.
-    """
+def _prepare_isolated_pin_crop(
+    gray_crop: np.ndarray,
+    *,
+    normalize_contrast: bool = False,
+) -> Optional[np.ndarray]:
+    """Tight-crop dark glyph ink from a small pin-number patch with clean paper margins."""
     if gray_crop is None or gray_crop.size == 0:
         return None
     if gray_crop.ndim == 3:
@@ -100,9 +102,15 @@ def _build_framed_digit_strip(gray_crop: np.ndarray) -> Optional[np.ndarray]:
     if h < 5 or w < 3:
         return None
 
-    ink_mask = gray_crop < 185
-    if int(ink_mask.sum()) < 8:
-        return None
+    bg = float(np.percentile(gray_crop, 90))
+    paper = int(np.clip(round(bg), 215, 255))
+    thr = min(195, max(125, int(round(bg - 30))))
+    ink_mask = gray_crop < thr
+    if int(ink_mask.sum()) < 6:
+        ink_mask = gray_crop < 185
+        if int(ink_mask.sum()) < 6:
+            return None
+
     ys, xs = np.where(ink_mask)
     y0, y1 = max(0, int(ys.min()) - 2), min(h, int(ys.max()) + 3)
     x0, x1 = max(0, int(xs.min()) - 2), min(w, int(xs.max()) + 3)
@@ -111,98 +119,89 @@ def _build_framed_digit_strip(gray_crop: np.ndarray) -> Optional[np.ndarray]:
     if th < 5 or tw < 2:
         return None
 
-    target_h = 30
-    sc = target_h / float(th)
-    new_w = max(8, min(96, int(round(tw * sc))))
-    # Stretch contrast cleanly so faded vintage digits are crisp black-on-white
-    lo, hi = float(np.percentile(tight, 5)), float(np.percentile(tight, 95))
-    if hi > lo + 15:
-        tight_norm = np.clip((tight.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
-    else:
-        tight_norm = tight
-    glyph = cv2.resize(tight_norm, (new_w, target_h), interpolation=cv2.INTER_CUBIC)
-    glyph_bgr = cv2.cvtColor(glyph, cv2.COLOR_GRAY2BGR)
+    if normalize_contrast:
+        lo, hi = float(np.percentile(tight, 5)), float(np.percentile(tight, 95))
+        if hi > lo + 15:
+            tight = np.clip((tight.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
+            paper = 255
 
-    pref1 = np.full((target_h, 38, 3), 255, dtype=np.uint8)
-    cv2.putText(pref1, "P:", (4, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.80, (0, 0, 0), 2, cv2.LINE_AA)
-    pref2 = np.full((target_h, 46, 3), 255, dtype=np.uint8)
-    cv2.putText(pref2, "Q:", (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.80, (0, 0, 0), 2, cv2.LINE_AA)
-
-    strip = np.hstack([pref1, glyph_bgr, pref2, glyph_bgr])
-    return cv2.copyMakeBorder(strip, 7, 7, 8, 12, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-
-
-def _parse_framed_pin_text(raw_text: str, max_pin: int = 40) -> Optional[int]:
-    """Extract the pin integer from a `P:<tok1> Q:<tok2>` recognizer prediction."""
-    norm = unicodedata.normalize("NFKC", (raw_text or "").strip())
-    if not norm:
-        return None
-    # Try splitting around the `Q:` / `Q` delimiter
-    m = re.search(r"P[:\s.]*([0-9A-Za-z|!?]{1,3})\s*Q[:\s.]*([0-9A-Za-z|!?]{1,3})", norm, re.IGNORECASE)
-    if m:
-        v1 = _parse_pin_int(m.group(1), max_pin=max_pin)
-        v2 = _parse_pin_int(m.group(2), max_pin=max_pin)
-        if v1 is not None and v1 == v2:
-            return v1
-        if v1 is not None:
-            return v1
-        if v2 is not None:
-            return v2
-    # Fallback: extract any clean 1-2 digit token after `P:` or `Q:`
-    cands: List[int] = []
-    for part in re.findall(r"[PQ][:\s.]*([0-9A-Za-z|!?]{1,2})", norm, re.IGNORECASE):
-        v = _parse_pin_int(part, max_pin=max_pin)
-        if v is not None:
-            cands.append(v)
-    if len(cands) >= 2 and cands[0] == cands[1]:
-        return cands[0]
-    if cands:
-        return cands[0]
-    # Last resort: strip P/Q prefixes and check numeric tokens
-    nums = [int(t) for t in re.findall(r"\d{1,2}", norm) if 1 <= int(t) <= max_pin]
-    if len(nums) >= 2 and nums[0] == nums[1]:
-        return nums[0]
-    return nums[0] if nums else None
+    pad_y = max(3, int(round(0.15 * th)))
+    pad_x = max(4, int(round(0.20 * th)))
+    return cv2.copyMakeBorder(tight, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=paper)
 
 
 def _recognize_isolated_pin_crops(
     crops: Sequence[np.ndarray],
     max_pin: int = 40,
 ) -> List[Optional[int]]:
-    """Batch-recognize a list of isolated grayscale pin-digit crops via RapidOCR text_recognizer."""
+    """
+    Batch-recognize isolated grayscale pin-digit crops directly via `electronics_ocr`
+    (`recognize_general_ocr_crops`), with zero RapidOCR dependencies.
+    """
     results: List[Optional[int]] = [None] * len(crops)
     valid_indices: List[int] = []
-    strips: List[np.ndarray] = []
+    raw_valid: List[np.ndarray] = []
 
     for idx, crop in enumerate(crops):
-        st = _build_framed_digit_strip(crop)
-        if st is not None:
-            valid_indices.append(idx)
-            strips.append(st)
+        if crop is None or not isinstance(crop, np.ndarray) or crop.size == 0:
+            continue
+        g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        if g.shape[0] < 5 or g.shape[1] < 3:
+            continue
+        if int((g < 195).sum()) < 6:
+            continue
+        valid_indices.append(idx)
+        raw_valid.append(g)
 
-    if not strips:
+    if not raw_valid:
         return results
 
-    try:
-        engine = _get_ocr_engine()
-        text_rec = getattr(engine, "text_recognizer", None)
-        if text_rec is not None:
-            rec_out = text_rec(strips)
-            preds = rec_out[0] if isinstance(rec_out, tuple) else rec_out
-            for idx, pred in zip(valid_indices, preds):
-                txt = str(pred[0]) if isinstance(pred, (list, tuple)) and len(pred) >= 1 else ""
-                results[idx] = _parse_framed_pin_text(txt, max_pin=max_pin)
-            return results
-    except Exception:
-        pass
-
-    # Fallback when text_recognizer is unavailable (e.g. mocked engine in tests)
-    for idx, st in zip(valid_indices, strips):
+    if is_electronics_ocr_available():
         try:
-            res, _ = _get_ocr_engine()(st)
+            preds_strip = recognize_general_ocr_crops(raw_valid, strip_borders=True)
+            retry_pos: List[int] = []
+            retry_crops: List[np.ndarray] = []
+            best_confs: Dict[int, float] = {}
+
+            for pos, (idx, (txt, conf)) in enumerate(zip(valid_indices, preds_strip)):
+                val = _parse_pin_int(txt, max_pin=max_pin)
+                if val is not None and conf >= 0.40:
+                    results[idx] = val
+                    best_confs[idx] = float(conf)
+                if val is None or conf < 0.65:
+                    prep = _prepare_isolated_pin_crop(raw_valid[pos], normalize_contrast=True)
+                    if prep is not None:
+                        retry_pos.append(idx)
+                        retry_crops.append(prep)
+
+            if retry_crops:
+                preds_raw = recognize_general_ocr_crops(retry_crops, strip_borders=False)
+                for idx, (txt, conf) in zip(retry_pos, preds_raw):
+                    val = _parse_pin_int(txt, max_pin=max_pin)
+                    if val is not None and conf >= 0.45:
+                        prev_c = best_confs.get(idx, -1.0)
+                        if results[idx] is None or float(conf) > prev_c + 0.08:
+                            results[idx] = val
+                            best_confs[idx] = float(conf)
+            return results
+        except Exception:
+            pass
+
+    # Fallback when electronics_ocr weights are absent (e.g. mocked engine in tests)
+    for idx, g in zip(valid_indices, raw_valid):
+        prep = _prepare_isolated_pin_crop(g, normalize_contrast=True)
+        if prep is None:
+            continue
+        try:
+            up = cv2.resize(
+                prep,
+                (max(16, prep.shape[1] * 2), max(24, prep.shape[0] * 2)),
+                interpolation=cv2.INTER_CUBIC,
+            )
+            res, _ = _get_ocr_engine()(cv2.cvtColor(up, cv2.COLOR_GRAY2BGR))
             if res:
                 txt = " ".join(str(item[1]) for item in res if len(item) >= 2)
-                results[idx] = _parse_framed_pin_text(txt, max_pin=max_pin)
+                results[idx] = _parse_pin_int(txt, max_pin=max_pin)
         except Exception:
             continue
     return results
@@ -602,14 +601,120 @@ def _discover_dip_interior_digit_pins(
     return discovered
 
 
-def _find_opamp_triangle_vertices(
+def _measure_triangle_wall_coverage(
+    binary: np.ndarray,
+    v1: Tuple[float, float],
+    v2: Tuple[float, float],
+    v3: Tuple[float, float],
+    tol: int = 2,
+) -> Tuple[float, float, float]:
+    """
+    Sample foreground ink coverage along all 3 triangle edges `(v1-v2, v2-v3, v3-v1)`
+    with `+-tol` px perpendicular tolerance so drawn triangle walls are cleanly distinguished
+    from open wire loops or empty spaces.
+    """
+    ih, iw = binary.shape[:2]
+    ink = (binary > 0).astype(np.uint8)
+    covs: List[float] = []
+    for a, b in ((v1, v2), (v2, v3), (v3, v1)):
+        dx = b[0] - a[0]
+        dy = b[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length < 10.0:
+            covs.append(0.0)
+            continue
+        n_steps = max(10, int(round(length * 0.85)))
+        hits = 0
+        valid = 0
+        # Skip the extreme 8% corners to avoid slight corner rounding/gaps
+        for k in range(max(1, int(n_steps * 0.08)), max(2, int(n_steps * 0.92))):
+            t = k / float(n_steps)
+            px = int(round(a[0] + t * dx))
+            py = int(round(a[1] + t * dy))
+            if px < 0 or px >= iw or py < 0 or py >= ih:
+                continue
+            valid += 1
+            x0, x1 = max(0, px - tol), min(iw, px + tol + 1)
+            y0, y1 = max(0, py - tol), min(ih, py + tol + 1)
+            if np.any(ink[y0:y1, x0:x1]):
+                hits += 1
+        covs.append(hits / float(max(1, valid)))
+    return (covs[0], covs[1], covs[2])
+
+
+def _classify_triangle_vertices(
+    pts: Sequence[Tuple[float, float]],
+) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], str]:
+    """
+    Given 3 triangle vertices `pts`, identify the axis-aligned flat base pair `(v_base_a, v_base_b)`,
+    the opposite `v_apex`, and `apex_dir in ('R', 'L', 'U', 'D')`.
+
+    Ordering guarantee:
+      - For `'R'` / `'L'` (vertical flat base): `v_base_a` is top (`y` smaller), `v_base_b` is bottom.
+      - For `'U'` / `'D'` (horizontal flat base): `v_base_a` is left (`x` smaller), `v_base_b` is right.
+    """
+    best_pair: Optional[Tuple[int, int, int, str, float]] = None
+    for i in range(3):
+        for j in range(i + 1, 3):
+            k = 3 - i - j
+            pa, pb, pk = pts[i], pts[j], pts[k]
+            dx = abs(pa[0] - pb[0])
+            dy = abs(pa[1] - pb[1])
+            edge_len = math.hypot(dx, dy)
+            if edge_len < 6.0:
+                continue
+            mid_x = 0.5 * (pa[0] + pb[0])
+            mid_y = 0.5 * (pa[1] + pb[1])
+            # Prefer a base edge nearly vertical (L/R op-amp) or nearly horizontal (U/D op-amp)
+            # AND apex pointing predominantly perpendicular to that base!
+            if dy >= dx:
+                # Vertical base candidate
+                tilt = dx / max(1.0, dy)
+                perp_dist = abs(pk[0] - mid_x)
+                if perp_dist < 4.0:
+                    continue
+                apex_dir = "R" if pk[0] > mid_x else "L"
+                score = tilt - 0.15 * min(1.5, perp_dist / max(1.0, dy))
+            else:
+                # Horizontal base candidate
+                tilt = dy / max(1.0, dx)
+                perp_dist = abs(pk[1] - mid_y)
+                if perp_dist < 4.0:
+                    continue
+                apex_dir = "D" if pk[1] > mid_y else "U"
+                score = tilt - 0.15 * min(1.5, perp_dist / max(1.0, dx))
+            if best_pair is None or score < best_pair[4]:
+                best_pair = (i, j, k, apex_dir, score)
+
+    if best_pair is None:
+        pts_sorted = sorted(pts, key=lambda p: p[0])
+        base_pts = sorted(pts_sorted[:2], key=lambda p: p[1])
+        return base_pts[0], base_pts[1], pts_sorted[2], "R"
+
+    i, j, k, apex_dir, _ = best_pair
+    if apex_dir in ("R", "L"):
+        base_pts = sorted([pts[i], pts[j]], key=lambda p: p[1])
+    else:
+        base_pts = sorted([pts[i], pts[j]], key=lambda p: p[0])
+    return base_pts[0], base_pts[1], pts[k], apex_dir
+
+
+def _fit_opamp_triangle_geom(
     binary: np.ndarray,
     bbox: Tuple[int, int, int, int],
-) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], bool]:
+) -> Tuple[
+    Tuple[float, float],
+    Tuple[float, float],
+    Tuple[float, float],
+    str,
+    float,
+    Tuple[float, float, float],
+    bool,
+]:
     """
-    Locate exact (v_base_top, v_base_bot, v_apex, points_right) of a triangular op-amp
-    inside `bbox` by fitting its largest hollow triangular contour (falling back cleanly
-    to `bbox` corners if lines are slightly broken).
+    Fit an exact drawn triangle inside `bbox`, supporting ALL 4 apex directions (`R`, `L`, `U`, `D`).
+
+    Returns `(v_base_a, v_base_b, v_apex, apex_dir, fill_ratio, wall_covs, fitted_ok)`.
     """
     ih, iw = binary.shape[:2]
     bx, by, bw, bh = [int(v) for v in bbox]
@@ -617,110 +722,373 @@ def _find_opamp_triangle_vertices(
     rx0, ry0 = max(0, bx - pad), max(0, by - pad)
     rx1, ry1 = min(iw, bx + bw + pad), min(ih, by + bh + pad)
     roi = (binary[ry0:ry1, rx0:rx1] > 0).astype(np.uint8) * 255
+    rh, rw = roi.shape[:2]
 
-    # Determine orientation from vertical ink near left vs right edge of bbox
+    # Estimate dominant flat base side for initial interior seed probing
     lx_i = max(0, bx - rx0)
-    rx_i = min(roi.shape[1] - 1, bx + bw - rx0)
-    left_ink = int(roi[:, max(0, lx_i - 5) : min(roi.shape[1], lx_i + 14)].sum())
-    right_ink = int(roi[:, max(0, rx_i - 14) : min(roi.shape[1], rx_i + 5)].sum())
+    rx_i = min(rw - 1, bx + bw - rx0)
+    ty_i = max(0, by - ry0)
+    by_i = min(rh - 1, by + bh - ry0)
+    left_ink = int(roi[:, max(0, lx_i - 5) : min(rw, lx_i + 14)].sum())
+    right_ink = int(roi[:, max(0, rx_i - 14) : min(rw, rx_i + 5)].sum())
+    top_ink = int(roi[max(0, ty_i - 5) : min(rh, ty_i + 14), :].sum())
+    bot_ink = int(roi[max(0, by_i - 14) : min(rh, by_i + 5), :].sum())
     points_right = left_ink >= right_ink
 
-    # Strategy 1 (cleanest & wire-immune): Extract the hollow WHITE interior of the triangle!
-    # Even with 7 wires attached outside, the triangle interior is a single crisp triangular region.
-    white_roi = (roi == 0).astype(np.uint8) * 255
-    n_w, w_lbl, w_stats, _ = cv2.connectedComponentsWithStats(white_roi, connectivity=4)
-    # Sample near the center of the triangle bbox (offset slightly toward base side where it's widest)
-    cx_i = int(round((bx + (0.35 if points_right else 0.65) * bw) - rx0))
-    cy_i = int(round((by + 0.50 * bh) - ry0))
+    # Strategy 1 (cleanest & wire-immune): Extract hollow WHITE interior CC of the triangle!
+    # Try raw ROI first; if a 1-2px low-DPI wall crack opens the interior, retry on 1px-sealed ROI.
     interior_lbl = 0
-    for dy_s in (0, -8, 8, -16, 16, -24, 24):
-        for dx_s in (0, -8, 8, -16, 16):
-            sy, sx = cy_i + dy_s, cx_i + dx_s
-            if 0 <= sy < white_roi.shape[0] and 0 <= sx < white_roi.shape[1]:
-                lbl = int(w_lbl[sy, sx])
-                if lbl > 0:
-                    # Must NOT touch the outer ROI border (that's exterior page background!)
-                    st_x = int(w_stats[lbl, cv2.CC_STAT_LEFT])
-                    st_y = int(w_stats[lbl, cv2.CC_STAT_TOP])
-                    st_w = int(w_stats[lbl, cv2.CC_STAT_WIDTH])
-                    st_h = int(w_stats[lbl, cv2.CC_STAT_HEIGHT])
-                    st_a = int(w_stats[lbl, cv2.CC_STAT_AREA])
-                    if (
-                        st_x > 1
-                        and st_y > 1
-                        and st_x + st_w < white_roi.shape[1] - 1
-                        and st_y + st_h < white_roi.shape[0] - 1
-                        and st_a >= 0.14 * bw * bh
-                    ):
-                        interior_lbl = lbl
-                        break
+    best_inner_area = 0
+    best_w_lbl: Optional[np.ndarray] = None
+    best_pad_dilate = 5
+    probe_centers = [
+        (int(round((bx + (0.35 if points_right else 0.65) * bw) - rx0)), int(round((by + 0.50 * bh) - ry0))),
+        (int(round((bx + 0.50 * bw) - rx0)), int(round((by + 0.50 * bh) - ry0))),
+        (int(round((bx + 0.50 * bw) - rx0)), int(round((by + (0.35 if top_ink >= bot_ink else 0.65) * bh) - ry0))),
+    ]
+    for try_roi, dil_k in ((roi, 5), (cv2.dilate(roi, np.ones((3, 3), np.uint8)), 7)):
+        white_roi = (try_roi == 0).astype(np.uint8) * 255
+        _, w_lbl, w_stats, _ = cv2.connectedComponentsWithStats(white_roi, connectivity=4)
+        for pcx, pcy in probe_centers:
+            for dy_s in (0, -8, 8, -16, 16, -24, 24):
+                for dx_s in (0, -8, 8, -16, 16):
+                    sy, sx = pcy + dy_s, pcx + dx_s
+                    if 0 <= sy < rh and 0 <= sx < rw:
+                        lbl = int(w_lbl[sy, sx])
+                        if lbl > 0:
+                            st_x = int(w_stats[lbl, cv2.CC_STAT_LEFT])
+                            st_y = int(w_stats[lbl, cv2.CC_STAT_TOP])
+                            st_w = int(w_stats[lbl, cv2.CC_STAT_WIDTH])
+                            st_h = int(w_stats[lbl, cv2.CC_STAT_HEIGHT])
+                            st_a = int(w_stats[lbl, cv2.CC_STAT_AREA])
+                            if (
+                                st_x > 1
+                                and st_y > 1
+                                and st_x + st_w < rw - 1
+                                and st_y + st_h < rh - 1
+                                and st_a >= 0.14 * bw * bh
+                                and st_a > best_inner_area
+                            ):
+                                best_inner_area = st_a
+                                interior_lbl = lbl
+                                best_w_lbl = w_lbl
+                                best_pad_dilate = dil_k
         if interior_lbl > 0:
             break
 
     best_tri: Optional[List[Tuple[float, float]]] = None
-    if interior_lbl > 0:
-        inner_mask = (w_lbl == interior_lbl).astype(np.uint8) * 255
-        # Dilate by 2px so vertices sit right on the drawn black triangle stroke center!
-        inner_mask = cv2.dilate(inner_mask, np.ones((5, 5), np.uint8))
+    fill_ratio = 0.0
+    if interior_lbl > 0 and best_w_lbl is not None:
+        inner_mask = (best_w_lbl == interior_lbl).astype(np.uint8) * 255
+        # Dilate back out onto the drawn black triangle stroke center!
+        inner_mask = cv2.dilate(inner_mask, np.ones((best_pad_dilate, best_pad_dilate), np.uint8))
         icnts, _ = cv2.findContours(inner_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if icnts:
             big = max(icnts, key=cv2.contourArea)
             hull = cv2.convexHull(big)
+            hull_area = float(cv2.contourArea(hull))
             perim = float(cv2.arcLength(hull, True))
-            # Minimum enclosing triangle on the convex hull is exact even if internal RefDes touches an edge
             ret_area, tri_pts = cv2.minEnclosingTriangle(hull)
             if tri_pts is not None and ret_area > 0.15 * bw * bh:
                 pts_2d = np.asarray(tri_pts, dtype=np.float32).reshape(-1, 2)
                 if len(pts_2d) == 3:
                     best_tri = [(float(p[0] + rx0), float(p[1] + ry0)) for p in pts_2d]
+                    fill_ratio = hull_area / max(1.0, float(ret_area))
             if best_tri is None:
                 for eps in (0.04, 0.06, 0.09, 0.12):
                     approx = cv2.approxPolyDP(hull, eps * perim, True)
                     if len(approx) == 3:
                         pts_2d = np.asarray(approx, dtype=np.float32).reshape(-1, 2)
                         best_tri = [(float(p[0] + rx0), float(p[1] + ry0)) for p in pts_2d]
+                        tri_a = abs(
+                            0.5
+                            * (
+                                (pts_2d[1][0] - pts_2d[0][0]) * (pts_2d[2][1] - pts_2d[0][1])
+                                - (pts_2d[2][0] - pts_2d[0][0]) * (pts_2d[1][1] - pts_2d[0][1])
+                            )
+                        )
+                        fill_ratio = hull_area / max(1.0, float(tri_a))
                         break
 
     if best_tri is not None:
-        pts_sorted = sorted(best_tri, key=lambda p: p[0])
-        if abs(pts_sorted[0][0] - pts_sorted[1][0]) <= abs(pts_sorted[1][0] - pts_sorted[2][0]):
-            base_pts = sorted(pts_sorted[:2], key=lambda p: p[1])
-            return base_pts[0], base_pts[1], pts_sorted[2], True
-        else:
-            base_pts = sorted(pts_sorted[1:], key=lambda p: p[1])
-            return base_pts[0], base_pts[1], pts_sorted[0], False
+        va, vb, vapex, apex_dir = _classify_triangle_vertices(best_tri)
+        wall_covs = _measure_triangle_wall_coverage(binary, va, vb, vapex)
+        return va, vb, vapex, apex_dir, fill_ratio, wall_covs, True
 
-    # Fallback: snap vertical base line inside bbox
+    # Fallback: snap dominant straight base line inside bbox
     ink = (binary > 0).astype(np.uint8)
     cy = by + 0.5 * bh
-    if points_right:
-        # Refine exact left base X
-        search_x0, search_x1 = max(0, bx - 8), min(iw, bx + max(10, int(bw * 0.22)))
-        col_cov = ink[max(0, by + 6) : min(ih, by + bh - 6), search_x0:search_x1].mean(axis=0)
-        base_x = float(search_x0 + int(np.argmax(col_cov))) if col_cov.size and float(col_cov.max()) >= 0.50 else float(bx)
-        return (base_x, float(by)), (base_x, float(by + bh)), (float(bx + bw), cy), True
+    cx = bx + 0.5 * bw
+    if max(left_ink, right_ink) >= max(top_ink, bot_ink) * 0.85:
+        if points_right:
+            search_x0, search_x1 = max(0, bx - 8), min(iw, bx + max(10, int(bw * 0.22)))
+            col_cov = ink[max(0, by + 6) : min(ih, by + bh - 6), search_x0:search_x1].mean(axis=0)
+            base_x = float(search_x0 + int(np.argmax(col_cov))) if col_cov.size and float(col_cov.max()) >= 0.50 else float(bx)
+            va, vb, vapex, apex_dir = (base_x, float(by)), (base_x, float(by + bh)), (float(bx + bw), cy), "R"
+        else:
+            search_x0, search_x1 = max(0, bx + bw - max(10, int(bw * 0.22))), min(iw, bx + bw + 8)
+            col_cov = ink[max(0, by + 6) : min(ih, by + bh - 6), search_x0:search_x1].mean(axis=0)
+            base_x = float(search_x0 + int(np.argmax(col_cov))) if col_cov.size and float(col_cov.max()) >= 0.50 else float(bx + bw)
+            va, vb, vapex, apex_dir = (base_x, float(by)), (base_x, float(by + bh)), (float(bx), cy), "L"
     else:
-        search_x0, search_x1 = max(0, bx + bw - max(10, int(bw * 0.22))), min(iw, bx + bw + 8)
-        col_cov = ink[max(0, by + 6) : min(ih, by + bh - 6), search_x0:search_x1].mean(axis=0)
-        base_x = float(search_x0 + int(np.argmax(col_cov))) if col_cov.size and float(col_cov.max()) >= 0.50 else float(bx + bw)
-        return (base_x, float(by)), (base_x, float(by + bh)), (float(bx), cy), False
+        if top_ink >= bot_ink:
+            search_y0, search_y1 = max(0, by - 8), min(ih, by + max(10, int(bh * 0.22)))
+            row_cov = ink[search_y0:search_y1, max(0, bx + 6) : min(iw, bx + bw - 6)].mean(axis=1)
+            base_y = float(search_y0 + int(np.argmax(row_cov))) if row_cov.size and float(row_cov.max()) >= 0.50 else float(by)
+            va, vb, vapex, apex_dir = (float(bx), base_y), (float(bx + bw), base_y), (cx, float(by + bh)), "D"
+        else:
+            search_y0, search_y1 = max(0, by + bh - max(10, int(bh * 0.22))), min(ih, by + bh + 8)
+            row_cov = ink[search_y0:search_y1, max(0, bx + 6) : min(iw, bx + bw - 6)].mean(axis=1)
+            base_y = float(search_y0 + int(np.argmax(row_cov))) if row_cov.size and float(row_cov.max()) >= 0.50 else float(by + bh)
+            va, vb, vapex, apex_dir = (float(bx), base_y), (float(bx + bw), base_y), (cx, float(by)), "U"
+
+    wall_covs = _measure_triangle_wall_coverage(binary, va, vb, vapex)
+    return va, vb, vapex, apex_dir, 0.0, wall_covs, False
+
+
+def _is_isosceles_opamp_triangle(
+    va: Tuple[float, float],
+    vb: Tuple[float, float],
+    vapex: Tuple[float, float],
+    apex_dir: str,
+) -> bool:
+    """
+    Verify that `(va, vb, vapex)` has genuine axis-aligned isosceles op-amp proportions:
+      - Base edge within ~14 deg of pure horizontal or vertical,
+      - Both sloped walls symmetric in length (ratio >= 0.78),
+      - Apex centered near the base midpoint (proj in [0.28, 0.72]),
+      - Reasonable base-to-altitude aspect ratio in [0.50, 1.95].
+    """
+    base_dx = abs(vb[0] - va[0])
+    base_dy = abs(vb[1] - va[1])
+    base_len = math.hypot(base_dx, base_dy)
+    if base_len < 20.0:
+        return False
+    if apex_dir in ("R", "L"):
+        # Vertical base
+        if base_dy < 16.0 or (base_dx / base_dy) > 0.26:
+            return False
+        base_mid_x = 0.5 * (va[0] + vb[0])
+        altitude = abs(vapex[0] - base_mid_x)
+        y_lo, y_hi = min(va[1], vb[1]), max(va[1], vb[1])
+        apex_proj = (vapex[1] - y_lo) / max(1.0, y_hi - y_lo)
+    else:
+        # Horizontal base
+        if base_dx < 16.0 or (base_dy / base_dx) > 0.26:
+            return False
+        base_mid_y = 0.5 * (va[1] + vb[1])
+        altitude = abs(vapex[1] - base_mid_y)
+        x_lo, x_hi = min(va[0], vb[0]), max(va[0], vb[0])
+        apex_proj = (vapex[0] - x_lo) / max(1.0, x_hi - x_lo)
+
+    if altitude < 18.0:
+        return False
+    ratio_ba = base_len / altitude
+    if not (0.50 <= ratio_ba <= 1.95):
+        return False
+    if not (0.28 <= apex_proj <= 0.72):
+        return False
+    l1 = math.hypot(vapex[0] - va[0], vapex[1] - va[1])
+    l2 = math.hypot(vapex[0] - vb[0], vapex[1] - vb[1])
+    if min(l1, l2) / max(1.0, max(l1, l2)) < 0.78:
+        return False
+    return True
+
+
+def has_valid_opamp_triangle(
+    binary: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+) -> Tuple[bool, str, Tuple[int, int, int, int]]:
+    """
+    Verify whether `bbox` encloses a genuine drawn triangular op-amp / triangular IC package
+    (isosceles hollow triangle with high triangle fill ratio >= 0.72 and all 3 walls drawn,
+    clearly distinct from a 4-walled rectangular DIP IC).
+
+    Returns `(is_valid_triangle, apex_dir, snapped_bbox)`.
+    """
+    ih, iw = binary.shape[:2]
+    bx, by, bw, bh = [int(v) for v in bbox]
+    if min(bw, bh) < 24 or max(bw, bh) / float(max(1, min(bw, bh))) > 2.6:
+        return False, "R", (bx, by, bw, bh)
+
+    va, vb, vapex, apex_dir, fill_ratio, wall_covs, fitted_ok = _fit_opamp_triangle_geom(binary, (bx, by, bw, bh))
+    if not _is_isosceles_opamp_triangle(va, vb, vapex, apex_dir):
+        return False, apex_dir, (bx, by, bw, bh)
+    xs = [va[0], vb[0], vapex[0]]
+    ys = [va[1], vb[1], vapex[1]]
+    tx0 = max(0, int(round(min(xs))))
+    ty0 = max(0, int(round(min(ys))))
+    tx1 = min(iw - 1, int(round(max(xs))))
+    ty1 = min(ih - 1, int(round(max(ys))))
+    tw, th = tx1 - tx0, ty1 - ty0
+    if min(tw, th) < 24 or max(tw, th) / float(max(1, min(tw, th))) > 2.2:
+        return False, apex_dir, (bx, by, bw, bh)
+    # A genuine triangular op-amp fills most of its detection bbox (reject tiny internal
+    # amplifier triangles drawn inside a large rectangular DIP IC block diagram like uPC1161!)
+    if tw < 0.65 * bw or th < 0.65 * bh:
+        return False, apex_dir, (bx, by, bw, bh)
+
+    mean_cov = sum(wall_covs) / 3.0
+    min_cov = min(wall_covs)
+    # Reject 4-walled rectangles (even badged/shaded DIP frames with >=3 walls >= 0.55)
+    rect_covs = measure_ic_frame_walls(binary, (bx, by, bw, bh))
+    if sum(1 for c in rect_covs if c >= 0.55) >= 3:
+        return False, apex_dir, (bx, by, bw, bh)
+
+    if fitted_ok and fill_ratio >= 0.72 and mean_cov >= 0.60 and min_cov >= 0.42:
+        return True, apex_dir, (tx0, ty0, tw, th)
+    if (not fitted_ok) and mean_cov >= 0.74 and min_cov >= 0.60:
+        return True, apex_dir, (tx0, ty0, tw, th)
+    return False, apex_dir, (bx, by, bw, bh)
+
+
+def _find_opamp_triangle_vertices(
+    binary: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], bool]:
+    """
+    Backwards-compatible wrapper returning `(v_base_a, v_base_b, v_apex, points_right)`.
+    """
+    va, vb, vapex, apex_dir, _, _, _ = _fit_opamp_triangle_geom(binary, bbox)
+    return va, vb, vapex, (apex_dir in ("R", "D"))
+
+
+def _detect_opamp_input_polarities(
+    binary: np.ndarray,
+    v_base_a: Tuple[float, float],
+    v_base_b: Tuple[float, float],
+    v_apex: Tuple[float, float],
+    apex_dir: str,
+    leads: List[Dict[str, Any]],
+) -> Optional[bool]:
+    """
+    Inspect the interior of the op-amp triangle immediately inward of the two flat-base
+    input leads to detect `+` and `-` polarity glyphs.
+
+    Tags matching base leads with `"input_polarity": "+" | "-"` and returns:
+      - `False` for standard orientation (`-` on top/left input, `+` on bottom/right input),
+      - `True` for flipped orientation (`+` on top/left input, `-` on bottom/right input),
+      - `None` if polarity glyphs could not be unambiguously resolved.
+    """
+    base_side = {"R": "L", "L": "R", "U": "B", "D": "T"}[apex_dir]
+    base_leads = [ld for ld in leads if ld.get("side") == base_side]
+    if len(base_leads) != 2:
+        return None
+    if apex_dir in ("R", "L"):
+        base_leads.sort(key=lambda d: float(d["y"]))
+    else:
+        base_leads.sort(key=lambda d: float(d["x"]))
+
+    ih, iw = binary.shape[:2]
+    ink = (binary > 0).astype(np.uint8)
+    tri_span = max(
+        20.0,
+        abs(v_apex[0] - 0.5 * (v_base_a[0] + v_base_b[0]))
+        if apex_dir in ("R", "L")
+        else abs(v_apex[1] - 0.5 * (v_base_a[1] + v_base_b[1])),
+    )
+    depth_min = max(4, int(round(tri_span * 0.05)))
+    depth_max = max(16, min(32, int(round(tri_span * 0.30))))
+    half_lat = max(7, min(15, int(round(tri_span * 0.14))))
+
+    scores: List[Tuple[str, float]] = []
+    for ld in base_leads:
+        lx, ly = int(round(float(ld["x"]))), int(round(float(ld["y"])))
+        if apex_dir == "R":
+            x0, x1 = min(iw, lx + depth_min), min(iw, lx + depth_max)
+            y0, y1 = max(0, ly - half_lat), min(ih, ly + half_lat + 1)
+        elif apex_dir == "L":
+            x0, x1 = max(0, lx - depth_max), max(0, lx - depth_min)
+            y0, y1 = max(0, ly - half_lat), min(ih, ly + half_lat + 1)
+        elif apex_dir == "D":
+            x0, x1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1)
+            y0, y1 = min(ih, ly + depth_min), min(ih, ly + depth_max)
+        else:  # "U"
+            x0, x1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1)
+            y0, y1 = max(0, ly - depth_max), max(0, ly - depth_min)
+
+        if x1 - x0 < 5 or y1 - y0 < 5:
+            scores.append(("?", 0.0))
+            continue
+        sub = ink[y0:y1, x0:x1] * 255
+        n_l, _, st, _ = cv2.connectedComponentsWithStats(sub, connectivity=8)
+        best_kind = "?"
+        best_conf = 0.0
+        sh, sw = sub.shape[:2]
+        for lid in range(1, n_l):
+            bx_c = int(st[lid, cv2.CC_STAT_LEFT])
+            by_c = int(st[lid, cv2.CC_STAT_TOP])
+            bw_c = int(st[lid, cv2.CC_STAT_WIDTH])
+            bh_c = int(st[lid, cv2.CC_STAT_HEIGHT])
+            area_c = int(st[lid, cv2.CC_STAT_AREA])
+            if area_c < 4 or max(bw_c, bh_c) < 4:
+                continue
+            # Skip wall-touching fragments that span almost the full ROI edge
+            if bw_c >= sw - 1 or bh_c >= sh - 1:
+                continue
+            aspect = bw_c / float(max(1, bh_c))
+            fill = area_c / float(max(1, bw_c * bh_c))
+            if aspect >= 1.85 and bh_c <= max(5, int(round(bw_c * 0.55))) and fill >= 0.45:
+                # Crisp horizontal '-' minus bar
+                conf = min(1.0, aspect * 0.35)
+                if conf > best_conf:
+                    best_kind, best_conf = "-", conf
+            elif 0.62 <= aspect <= 1.60 and bw_c >= 5 and bh_c >= 5 and 0.18 <= fill <= 0.72:
+                # Crisp '+' cross: check ink across both center row and center column of CC
+                sub_cc = sub[by_c : by_c + bh_c, bx_c : bx_c + bw_c]
+                mid_r = bh_c // 2
+                mid_c = bw_c // 2
+                h_cov = float((sub_cc[max(0, mid_r - 1) : min(bh_c, mid_r + 2), :] > 0).any(axis=0).mean())
+                v_cov = float((sub_cc[:, max(0, mid_c - 1) : min(bw_c, mid_c + 2)] > 0).any(axis=1).mean())
+                if h_cov >= 0.75 and v_cov >= 0.75:
+                    conf = 0.5 * (h_cov + v_cov)
+                    if conf > best_conf:
+                        best_kind, best_conf = "+", conf
+        scores.append((best_kind, best_conf))
+
+    k0, k1 = scores[0][0], scores[1][0]
+    if k0 == "-" and k1 == "+":
+        base_leads[0]["input_polarity"] = "-"
+        base_leads[1]["input_polarity"] = "+"
+        return False
+    if k0 == "+" and k1 == "-":
+        base_leads[0]["input_polarity"] = "+"
+        base_leads[1]["input_polarity"] = "-"
+        return True
+    if k0 == "+" and k1 == "?":
+        base_leads[0]["input_polarity"] = "+"
+        base_leads[1]["input_polarity"] = "-"
+        return True
+    if k0 == "-" and k1 == "?":
+        base_leads[0]["input_polarity"] = "-"
+        base_leads[1]["input_polarity"] = "+"
+        return False
+    if k0 == "?" and k1 == "-":
+        base_leads[0]["input_polarity"] = "+"
+        base_leads[1]["input_polarity"] = "-"
+        return True
+    if k0 == "?" and k1 == "+":
+        base_leads[0]["input_polarity"] = "-"
+        base_leads[1]["input_polarity"] = "+"
+        return False
+    return None
 
 
 def _detect_opamp_perimeter_leads(
     binary: np.ndarray,
     bbox: Tuple[int, int, int, int],
-) -> Tuple[List[Dict[str, Any]], Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], bool]]:
+) -> Tuple[List[Dict[str, Any]], Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], str]]:
     """
     Detect ALL physical wires entering a triangular op-amp IC along its 3 exact
-    geometric edges (vertical base, top slanted edge, bottom slanted edge, and apex)
-    without morphological ring merging — cleanly capturing all 7 pins of TA7136P
-    (`1, 2` left, `7, 5` top slant, `6` apex, `4, 3` bottom slant) or 3/5/8-pin op-amps!
+    geometric edges (flat base, two slanted edges, and apex) across ALL 4 orientations
+    (`R`, `L`, `U`, `D`) without morphological ring merging — cleanly capturing 3-pin,
+    5-pin, 7-pin TA7136P, 8-pin RC4558P-L, 9/15-pin Yamaha IG02980/IG02950, and STK-463!
     """
     ih, iw = binary.shape[:2]
     bx, by, bw, bh = [int(v) for v in bbox]
-    v_top, v_bot, v_apex, points_right = _find_opamp_triangle_vertices(binary, bbox)
-    if bw < 28 or bh < 24:
-        return [], (v_top, v_bot, v_apex, points_right)
+    v_a, v_b, v_apex, apex_dir, _, _, _ = _fit_opamp_triangle_geom(binary, bbox)
+    if bw < 24 or bh < 24:
+        return [], (v_a, v_b, v_apex, apex_dir)
 
     ink = (binary > 0).astype(np.uint8)
     leads: List[Dict[str, Any]] = []
@@ -736,100 +1104,212 @@ def _detect_opamp_perimeter_leads(
                 groups.append([int(idx)])
         return [0.5 * (g[0] + g[-1]) for g in groups if (g[-1] - g[0] + 1) <= 16]
 
-    base_x = 0.5 * (v_top[0] + v_bot[0])
-    y_top_base = min(v_top[1], v_bot[1])
-    y_bot_base = max(v_top[1], v_bot[1])
-    tri_h = max(1.0, y_bot_base - y_top_base)
-    tri_w = max(1.0, abs(v_apex[0] - base_x))
+    if apex_dir in ("R", "L"):
+        points_right = apex_dir == "R"
+        v_top, v_bot = (v_a, v_b) if v_a[1] <= v_b[1] else (v_b, v_a)
+        base_x = 0.5 * (v_top[0] + v_bot[0])
+        y_top_base = min(v_top[1], v_bot[1])
+        y_bot_base = max(v_top[1], v_bot[1])
+        tri_h = max(1.0, y_bot_base - y_top_base)
+        tri_w = max(1.0, abs(v_apex[0] - base_x))
 
-    # 1. Vertical base edge -> horizontal entering wires (e.g. inverting/non-inverting pins 1, 2)
-    y_lo = max(0, int(round(y_top_base)) + 5)
-    y_hi = min(ih, int(round(y_bot_base)) - 5)
-    if points_right:
-        xa, xb = max(0, int(round(base_x)) - 17), max(0, int(round(base_x)) - 3)
-        base_side = "L"
-    else:
-        xa, xb = min(iw, int(round(base_x)) + 3), min(iw, int(round(base_x)) + 17)
-        base_side = "R"
-    if y_hi > y_lo + 4 and xb - xa >= 6:
-        strip = ink[y_lo:y_hi, xa:xb]
-        row_r = strip.mean(axis=1)
-        s_u = np.pad(strip[1:, :], ((0, 1), (0, 0)))
-        s_d = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-        row_blend = 0.65 * row_r + 0.35 * np.maximum(strip, np.maximum(s_u, s_d)).mean(axis=1)
-        for cy_rel in _cluster_indices(np.where(row_blend >= 0.78)[0], min_gap=10):
-            gy = y_lo + cy_rel
-            leads.append({
-                "side": base_side,
-                "x": round(float(base_x), 1),
-                "y": round(float(gy), 1),
-                "rel_pos": round(float(max(0.0, min(1.0, (gy - y_top_base) / tri_h))), 4),
-                "connected": True,
-            })
-
-    # 2. Apex -> horizontal exiting wire (output pin, e.g. pin 6)
-    ax, ay = v_apex
-    ay_lo, ay_hi = max(0, int(round(ay)) - 12), min(ih, int(round(ay)) + 13)
-    if points_right:
-        axa, axb = min(iw, int(round(ax)) + 3), min(iw, int(round(ax)) + 19)
-        apex_side = "R"
-    else:
-        axa, axb = max(0, int(round(ax)) - 19), max(0, int(round(ax)) - 3)
-        apex_side = "L"
-    if ay_hi > ay_lo + 2 and axb - axa >= 6:
-        strip = ink[ay_lo:ay_hi, axa:axb]
-        row_r = strip.mean(axis=1)
-        hit = np.where(row_r >= 0.72)[0]
-        if hit.size > 0:
-            gy = ay_lo + float(np.mean(hit))
-            leads.append({
-                "side": apex_side,
-                "x": round(float(ax), 1),
-                "y": round(float(gy), 1),
-                "rel_pos": round(float(max(0.0, min(1.0, (gy - y_top_base) / tri_h))), 4),
-                "connected": True,
-            })
-
-    # 3. Top and Bottom slanted edges -> vertical entering wires (e.g. pins 7, 5 top and 4, 3 bottom)
-    x_min_s = int(round(min(base_x, ax) + max(8.0, tri_w * 0.08)))
-    x_max_s = int(round(max(base_x, ax) - max(12.0, tri_w * 0.12)))
-    if x_max_s > x_min_s + 4:
-        for side, v_start, direction in (
-            ("T", v_top, -1),
-            ("B", v_bot, +1),
-        ):
-            xs_hits: List[int] = []
-            for x in range(max(0, x_min_s), min(iw, x_max_s + 1)):
-                t = (x - v_start[0]) / max(1e-6, (ax - v_start[0])) if abs(ax - v_start[0]) > 1e-6 else 0.0
-                if t < 0.04 or t > 0.92:
-                    continue
-                y_edge = v_start[1] + t * (ay - v_start[1])
-                if direction < 0:
-                    ya = max(0, int(round(y_edge)) - 26)
-                    yb = max(0, int(round(y_edge)) - 3)
-                    gap_a, gap_b = max(0, int(round(y_edge)) - 8), max(0, int(round(y_edge)) - 2)
-                else:
-                    ya = min(ih, int(round(y_edge)) + 3)
-                    yb = min(ih, int(round(y_edge)) + 26)
-                    gap_a, gap_b = min(ih, int(round(y_edge)) + 2), min(ih, int(round(y_edge)) + 8)
-                if yb - ya < 12 or gap_b - gap_a < 4:
-                    continue
-                col_raw = float(ink[ya:yb, x].mean())
-                col_3 = float(ink[ya:yb, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
-                gap_touch = float(ink[gap_a:gap_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
-                if 0.65 * col_raw + 0.35 * col_3 >= 0.82 and gap_touch >= 0.85:
-                    xs_hits.append(x)
-
-            for cx in _cluster_indices(np.array(xs_hits, dtype=np.int32), min_gap=8):
-                t = (cx - v_start[0]) / max(1e-6, (ax - v_start[0]))
-                y_edge = v_start[1] + t * (ay - v_start[1])
+        # 1. Vertical base edge -> horizontal entering wires (inverting/non-inverting inputs)
+        probe_b = max(9, min(17, int(round(tri_w * 0.24))))
+        y_lo = max(0, int(round(y_top_base)) + max(3, int(round(tri_h * 0.05))))
+        y_hi = min(ih, int(round(y_bot_base)) - max(3, int(round(tri_h * 0.05))))
+        if points_right:
+            xa, xb = max(0, int(round(base_x)) - probe_b), max(0, int(round(base_x)) - 2)
+            base_side = "L"
+        else:
+            xa, xb = min(iw, int(round(base_x)) + 2), min(iw, int(round(base_x)) + probe_b)
+            base_side = "R"
+        if y_hi > y_lo + 4 and xb - xa >= 5:
+            strip = ink[y_lo:y_hi, xa:xb]
+            row_r = strip.mean(axis=1)
+            s_u = np.pad(strip[1:, :], ((0, 1), (0, 0)))
+            s_d = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
+            row_blend = 0.65 * row_r + 0.35 * np.maximum(strip, np.maximum(s_u, s_d)).mean(axis=1)
+            thr_b = 0.70 if min(tri_w, tri_h) < 68.0 else 0.78
+            for cy_rel in _cluster_indices(np.where(row_blend >= thr_b)[0], min_gap=max(6, min(10, int(tri_h * 0.14)))):
+                gy = y_lo + cy_rel
                 leads.append({
-                    "side": side,
-                    "x": round(float(cx), 1),
-                    "y": round(float(y_edge), 1),
-                    "rel_pos": round(float(max(0.0, min(1.0, (cx - min(base_x, ax)) / tri_w))), 4),
+                    "side": base_side,
+                    "x": round(float(base_x), 1),
+                    "y": round(float(gy), 1),
+                    "rel_pos": round(float(max(0.0, min(1.0, (gy - y_top_base) / tri_h))), 4),
                     "connected": True,
                 })
+
+        # 2. Apex -> horizontal exiting wire (output pin)
+        ax, ay = v_apex
+        probe_a = max(10, min(19, int(round(tri_w * 0.26))))
+        ay_lo, ay_hi = max(0, int(round(ay)) - 12), min(ih, int(round(ay)) + 13)
+        if points_right:
+            axa, axb = min(iw, int(round(ax)) + 2), min(iw, int(round(ax)) + probe_a)
+            apex_side = "R"
+        else:
+            axa, axb = max(0, int(round(ax)) - probe_a), max(0, int(round(ax)) - 2)
+            apex_side = "L"
+        if ay_hi > ay_lo + 2 and axb - axa >= 5:
+            strip = ink[ay_lo:ay_hi, axa:axb]
+            row_r = strip.mean(axis=1)
+            s_u = np.pad(strip[1:, :], ((0, 1), (0, 0)))
+            s_d = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
+            row_ab = 0.65 * row_r + 0.35 * np.maximum(strip, np.maximum(s_u, s_d)).mean(axis=1)
+            thr_a = 0.65 if min(tri_w, tri_h) < 68.0 else 0.72
+            hit = np.where(row_ab >= thr_a)[0]
+            if hit.size > 0:
+                gy = ay_lo + float(np.mean(hit))
+                leads.append({
+                    "side": apex_side,
+                    "x": round(float(ax), 1),
+                    "y": round(float(gy), 1),
+                    "rel_pos": round(float(max(0.0, min(1.0, (gy - y_top_base) / tri_h))), 4),
+                    "connected": True,
+                })
+
+        # 3. Top and Bottom slanted edges -> vertical entering wires
+        x_min_s = int(round(min(base_x, ax) + max(8.0, tri_w * 0.08)))
+        x_max_s = int(round(max(base_x, ax) - max(12.0, tri_w * 0.12)))
+        if x_max_s > x_min_s + 4:
+            for side, v_start, direction in (
+                ("T", v_top, -1),
+                ("B", v_bot, +1),
+            ):
+                xs_hits: List[int] = []
+                for x in range(max(0, x_min_s), min(iw, x_max_s + 1)):
+                    denom_x = ax - v_start[0]
+                    t = (x - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
+                    if t < 0.04 or t > 0.92:
+                        continue
+                    y_edge = v_start[1] + t * (ay - v_start[1])
+                    if direction < 0:
+                        ya = max(0, int(round(y_edge)) - 26)
+                        yb = max(0, int(round(y_edge)) - 3)
+                        gap_a, gap_b = max(0, int(round(y_edge)) - 8), max(0, int(round(y_edge)) - 2)
+                    else:
+                        ya = min(ih, int(round(y_edge)) + 3)
+                        yb = min(ih, int(round(y_edge)) + 26)
+                        gap_a, gap_b = min(ih, int(round(y_edge)) + 2), min(ih, int(round(y_edge)) + 8)
+                    if yb - ya < 12 or gap_b - gap_a < 4:
+                        continue
+                    col_raw = float(ink[ya:yb, x].mean())
+                    col_3 = float(ink[ya:yb, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
+                    gap_touch = float(ink[gap_a:gap_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
+                    if 0.65 * col_raw + 0.35 * col_3 >= 0.82 and gap_touch >= 0.85:
+                        xs_hits.append(x)
+
+                for cx in _cluster_indices(np.array(xs_hits, dtype=np.int32), min_gap=8):
+                    denom_x = ax - v_start[0]
+                    t = (cx - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
+                    y_edge = v_start[1] + t * (ay - v_start[1])
+                    leads.append({
+                        "side": side,
+                        "x": round(float(cx), 1),
+                        "y": round(float(y_edge), 1),
+                        "rel_pos": round(float(max(0.0, min(1.0, (cx - min(base_x, ax)) / tri_w))), 4),
+                        "connected": True,
+                    })
+    else:
+        # Vertical op-amp triangle (apex_dir == "D" or "U")
+        points_down = apex_dir == "D"
+        v_left, v_right = (v_a, v_b) if v_a[0] <= v_b[0] else (v_b, v_a)
+        base_y = 0.5 * (v_left[1] + v_right[1])
+        x_left_base = min(v_left[0], v_right[0])
+        x_right_base = max(v_left[0], v_right[0])
+        tri_w = max(1.0, x_right_base - x_left_base)
+        tri_h = max(1.0, abs(v_apex[1] - base_y))
+
+        # 1. Horizontal base edge -> vertical entering wires
+        x_lo = max(0, int(round(x_left_base)) + 5)
+        x_hi = min(iw, int(round(x_right_base)) - 5)
+        if points_down:
+            ya, yb = max(0, int(round(base_y)) - 17), max(0, int(round(base_y)) - 3)
+            base_side = "T"
+        else:
+            ya, yb = min(ih, int(round(base_y)) + 3), min(ih, int(round(base_y)) + 17)
+            base_side = "B"
+        if x_hi > x_lo + 4 and yb - ya >= 6:
+            strip = ink[ya:yb, x_lo:x_hi]
+            col_r = strip.mean(axis=0)
+            s_l = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
+            s_r = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
+            col_blend = 0.65 * col_r + 0.35 * np.maximum(strip, np.maximum(s_l, s_r)).mean(axis=0)
+            for cx_rel in _cluster_indices(np.where(col_blend >= 0.78)[0], min_gap=10):
+                gx = x_lo + cx_rel
+                leads.append({
+                    "side": base_side,
+                    "x": round(float(gx), 1),
+                    "y": round(float(base_y), 1),
+                    "rel_pos": round(float(max(0.0, min(1.0, (gx - x_left_base) / tri_w))), 4),
+                    "connected": True,
+                })
+
+        # 2. Apex -> vertical exiting wire
+        ax, ay = v_apex
+        ax_lo, ax_hi = max(0, int(round(ax)) - 12), min(iw, int(round(ax)) + 13)
+        if points_down:
+            aya, ayb = min(ih, int(round(ay)) + 3), min(ih, int(round(ay)) + 19)
+            apex_side = "B"
+        else:
+            aya, ayb = max(0, int(round(ay)) - 19), max(0, int(round(ay)) - 3)
+            apex_side = "T"
+        if ax_hi > ax_lo + 2 and ayb - aya >= 6:
+            strip = ink[aya:ayb, ax_lo:ax_hi]
+            col_r = strip.mean(axis=0)
+            hit = np.where(col_r >= 0.72)[0]
+            if hit.size > 0:
+                gx = ax_lo + float(np.mean(hit))
+                leads.append({
+                    "side": apex_side,
+                    "x": round(float(gx), 1),
+                    "y": round(float(ay), 1),
+                    "rel_pos": round(float(max(0.0, min(1.0, (gx - x_left_base) / tri_w))), 4),
+                    "connected": True,
+                })
+
+        # 3. Left and Right slanted edges -> horizontal entering wires
+        y_min_s = int(round(min(base_y, ay) + max(8.0, tri_h * 0.08)))
+        y_max_s = int(round(max(base_y, ay) - max(12.0, tri_h * 0.12)))
+        if y_max_s > y_min_s + 4:
+            for side, v_start, direction in (
+                ("L", v_left, -1),
+                ("R", v_right, +1),
+            ):
+                ys_hits: List[int] = []
+                for y in range(max(0, y_min_s), min(ih, y_max_s + 1)):
+                    denom_y = ay - v_start[1]
+                    t = (y - v_start[1]) / denom_y if abs(denom_y) > 1e-6 else 0.0
+                    if t < 0.04 or t > 0.92:
+                        continue
+                    x_edge = v_start[0] + t * (ax - v_start[0])
+                    if direction < 0:
+                        xa = max(0, int(round(x_edge)) - 26)
+                        xb = max(0, int(round(x_edge)) - 3)
+                        gap_a, gap_b = max(0, int(round(x_edge)) - 8), max(0, int(round(x_edge)) - 2)
+                    else:
+                        xa = min(iw, int(round(x_edge)) + 3)
+                        xb = min(iw, int(round(x_edge)) + 26)
+                        gap_a, gap_b = min(iw, int(round(x_edge)) + 2), min(iw, int(round(x_edge)) + 8)
+                    if xb - xa < 12 or gap_b - gap_a < 4:
+                        continue
+                    row_raw = float(ink[y, xa:xb].mean())
+                    row_3 = float(ink[max(0, y - 1) : min(ih, y + 2), xa:xb].max(axis=0).mean())
+                    gap_touch = float(ink[max(0, y - 1) : min(ih, y + 2), gap_a:gap_b].max(axis=0).mean())
+                    if 0.65 * row_raw + 0.35 * row_3 >= 0.82 and gap_touch >= 0.85:
+                        ys_hits.append(y)
+
+                for cy in _cluster_indices(np.array(ys_hits, dtype=np.int32), min_gap=8):
+                    denom_y = ay - v_start[1]
+                    t = (cy - v_start[1]) / denom_y if abs(denom_y) > 1e-6 else 0.0
+                    x_edge = v_start[0] + t * (ax - v_start[0])
+                    leads.append({
+                        "side": side,
+                        "x": round(float(x_edge), 1),
+                        "y": round(float(cy), 1),
+                        "rel_pos": round(float(max(0.0, min(1.0, (cy - min(base_y, ay)) / tri_h))), 4),
+                        "connected": True,
+                    })
 
     # Deduplicate any overlapping corner hits within 12px
     dedup: List[Dict[str, Any]] = []
@@ -837,13 +1317,225 @@ def _detect_opamp_perimeter_leads(
         if any(math.hypot(ld["x"] - d["x"], ld["y"] - d["y"]) < 12.0 for d in dedup):
             continue
         dedup.append(ld)
-    return dedup, (v_top, v_bot, v_apex, points_right)
+    return dedup, (v_a, v_b, v_apex, apex_dir)
+
+
+def detect_triangular_opamps(
+    binary: np.ndarray,
+    existing_elements: Sequence[DetectedElement] = (),
+    *,
+    bgr: Optional[np.ndarray] = None,
+    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
+    min_dim: int = 28,
+    max_dim: int = 620,
+) -> List[DetectedElement]:
+    """
+    Fast, wire-immune deterministic detector for hollow triangular integrated circuits
+    (op-amps, comparators, triangular hybrid amp blocks) pointing Right, Left, Up, or Down.
+
+    Uses the double geometric separation criterion on enclosed white interiors (plus red-channel
+    recovery for pink-halftone shaded Toshiba/Japanese manual triangles):
+      - `hull_area / minEnclosingTriangle_area >= 0.72` (triangles ~0.85-0.98 vs rects ~0.50),
+      - `hull_area / (bbox_w * bbox_h) <= 0.64` (triangles ~0.50 vs rects ~0.95 / circles ~0.78),
+      - all 3 drawn triangle walls verified in ink (`mean >= 0.58, min >= 0.42`),
+      - at least 2 flat-base leads (or 1 base + >= 1 rail) AND >= 1 apex lead.
+    """
+    if binary is None or binary.size == 0:
+        return []
+
+    ih, iw = binary.shape[:2]
+    # Build clean scan masks: primary binary + optional red-channel binary for pink-shaded triangles
+    scan_bins: List[np.ndarray] = [(binary > 0).astype(np.uint8) * 255]
+    if bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (ih, iw):
+        red_diff = bgr[:, :, 2].astype(np.int16) - bgr[:, :, 1].astype(np.int16)
+        if float(np.mean(red_diff >= 12)) >= 0.004:
+            red_ch = bgr[:, :, 2]
+            red_bin = (red_ch < 175).astype(np.uint8) * 255
+            scan_bins.append(red_bin)
+
+    existing_boxes: List[Tuple[int, int, int, int, str]] = [
+        (int(e.bbox[0]), int(e.bbox[1]), int(e.bbox[2]), int(e.bbox[3]), str(e.comp_type))
+        for e in existing_elements
+    ]
+    excl_list = list(exclude_rects or [])
+    rot_map = {"R": "R0", "L": "M0", "D": "R90", "U": "R270"}
+
+    found: List[DetectedElement] = []
+
+    def _overlaps_existing(tx0: int, ty0: int, tw: int, th: int) -> bool:
+        tx1, ty1 = tx0 + tw, ty0 + th
+        tcx, tcy = tx0 + 0.5 * tw, ty0 + 0.5 * th
+        for rx0, ry0, rx1, ry1 in excl_list:
+            if rx0 <= tcx <= rx1 and ry0 <= tcy <= ry1:
+                return True
+        area_t = float(max(1, tw * th))
+        for ex, ey, ew, eh, ect in existing_boxes:
+            ix0, iy0 = max(tx0, ex), max(ty0, ey)
+            ix1, iy1 = min(tx1, ex + ew), min(ty1, ey + eh)
+            if ix1 <= ix0 or iy1 <= iy0:
+                continue
+            inter = float((ix1 - ix0) * (iy1 - iy0))
+            area_e = float(max(1, ew * eh))
+            iou = inter / max(1.0, area_t + area_e - inter)
+            cov_min = inter / min(area_t, area_e)
+            if ect in ("opamp", "opamp2", "ic") and (iou >= 0.25 or cov_min >= 0.45):
+                return True
+            if ect in ("diode", "zener", "gnd") and iou >= 0.40:
+                return True
+        for fe in found:
+            fx, fy, fw, fh = fe.bbox
+            ix0, iy0 = max(tx0, fx), max(ty0, fy)
+            ix1, iy1 = min(tx1, fx + fw), min(ty1, fy + fh)
+            if ix1 > ix0 and iy1 > iy0:
+                inter = float((ix1 - ix0) * (iy1 - iy0))
+                if inter / min(area_t, float(max(1, fw * fh))) >= 0.35:
+                    return True
+        return False
+
+    for bin_img in scan_bins:
+        # Try both crisp raw white interiors AND 1px-sealed interiors (recovers low-DPI triangles
+        # with a 1-2px scan crack in a diagonal edge while measuring walls & leads on raw bin_img!)
+        sealed = cv2.dilate(bin_img, np.ones((3, 3), np.uint8))
+        for search_bin, pad_out in ((bin_img, 2), (sealed, 3)):
+            white = (search_bin == 0).astype(np.uint8) * 255
+            n_lbl, lbl_map, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=4)
+            for lid in range(1, n_lbl):
+                sx = int(stats[lid, cv2.CC_STAT_LEFT])
+                sy = int(stats[lid, cv2.CC_STAT_TOP])
+                sw = int(stats[lid, cv2.CC_STAT_WIDTH])
+                sh = int(stats[lid, cv2.CC_STAT_HEIGHT])
+                area = int(stats[lid, cv2.CC_STAT_AREA])
+                if sx <= 1 or sy <= 1 or sx + sw >= iw - 1 or sy + sh >= ih - 1:
+                    continue
+                if sw < min_dim or sh < min_dim or sw > max_dim or sh > max_dim:
+                    continue
+                if area < 340:
+                    continue
+                aspect = max(sw, sh) / float(max(1, min(sw, sh)))
+                if aspect > 2.35:
+                    continue
+                box_fill = area / float(max(1, sw * sh))
+                if box_fill < 0.26 or box_fill > 0.62:
+                    continue
+
+                # Extract tight ROI mask for fast contour + minEnclosingTriangle check
+                sub_m = (lbl_map[sy : sy + sh, sx : sx + sw] == lid).astype(np.uint8) * 255
+                cnts, _ = cv2.findContours(sub_m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                if not cnts:
+                    continue
+                big = max(cnts, key=cv2.contourArea)
+                hull = cv2.convexHull(big)
+                hull_area = float(cv2.contourArea(hull))
+                if hull_area < 340.0 or (hull_area / float(max(1, sw * sh))) > 0.64:
+                    continue
+                tri_area, tri_pts = cv2.minEnclosingTriangle(hull)
+                if tri_pts is None or tri_area < 360.0:
+                    continue
+                tri_fill = hull_area / max(1.0, float(tri_area))
+                if tri_fill < 0.76:
+                    continue
+
+                pts_g = [(float(p[0] + sx), float(p[1] + sy)) for p in np.asarray(tri_pts, dtype=np.float32).reshape(-1, 2)]
+                if len(pts_g) != 3:
+                    continue
+                va, vb, vapex, apex_dir = _classify_triangle_vertices(pts_g)
+                if not _is_isosceles_opamp_triangle(va, vb, vapex, apex_dir):
+                    continue
+                # Expand slightly from interior white onto drawn ink wall centerline
+                tx0 = max(0, int(round(min(p[0] for p in pts_g))) - pad_out)
+                ty0 = max(0, int(round(min(p[1] for p in pts_g))) - pad_out)
+                tx1 = min(iw - 1, int(round(max(p[0] for p in pts_g))) + pad_out)
+                ty1 = min(ih - 1, int(round(max(p[1] for p in pts_g))) + pad_out)
+                tw, th = tx1 - tx0, ty1 - ty0
+                if min(tw, th) < min_dim or _overlaps_existing(tx0, ty0, tw, th):
+                    continue
+
+                # Verify all 3 drawn triangle walls have solid ink on the UN-DILATED binary!
+                wall_covs = _measure_triangle_wall_coverage(bin_img, va, vb, vapex, tol=3)
+                if (sum(wall_covs) / 3.0) < 0.62 or min(wall_covs) < 0.45:
+                    continue
+
+                # Reject if this triangle encloses >= 2 existing discrete components (wire frame triangle)
+                enclosed_other = sum(
+                    1
+                    for ex, ey, ew, eh, ect in existing_boxes
+                    if ect not in ("opamp", "opamp2", "ic", "gnd")
+                    and (tx0 + 6) <= (ex + 0.5 * ew) <= (tx1 - 6)
+                    and (ty0 + 6) <= (ey + 0.5 * eh) <= (ty1 - 6)
+                )
+                if enclosed_other >= 2:
+                    continue
+
+                # Verify real electrical leads on base & apex via perimeter lead detector
+                leads, _ = _detect_opamp_perimeter_leads(bin_img, (tx0, ty0, tw, th))
+                base_side = {"R": "L", "L": "R", "U": "B", "D": "T"}[apex_dir]
+                apex_side = {"R": "R", "L": "L", "U": "T", "D": "B"}[apex_dir]
+                base_leads = [ld for ld in leads if ld["side"] == base_side]
+                apex_leads = [ld for ld in leads if ld["side"] == apex_side]
+                rail_leads = [ld for ld in leads if ld["side"] not in (base_side, apex_side)]
+
+                if not (len(apex_leads) >= 1 and (len(base_leads) >= 2 or (len(base_leads) >= 1 and len(rail_leads) >= 1))):
+                    continue
+
+                pol_flipped = _detect_opamp_input_polarities(bin_img, va, vb, vapex, apex_dir, leads)
+                comp_type = "opamp2" if (len(leads) >= 4 or len(rail_leads) >= 1) else "opamp"
+                conf = round(min(0.96, 0.85 + 0.07 * min(1.0, (tri_fill - 0.74) / 0.22) + 0.04 * (len(base_leads) >= 2)), 3)
+
+                ports_out: List[Dict[str, Any]] = []
+                for ld in leads:
+                    pname = None
+                    if ld["side"] == apex_side:
+                        pname = "out"
+                    elif ld.get("input_polarity") == "+":
+                        pname = "in_pos"
+                    elif ld.get("input_polarity") == "-":
+                        pname = "in_neg"
+                    ports_out.append({
+                        "name": pname or f"p_{ld['side']}",
+                        "side": ld["side"],
+                        "x": float(ld["x"]),
+                        "y": float(ld["y"]),
+                        "source": "triangle_opamp",
+                    })
+
+                ann: Dict[str, Any] = {
+                    "ic_shape": "triangle",
+                    "apex_dir": apex_dir,
+                }
+                if pol_flipped is not None:
+                    ann["invert_polarity_flipped"] = bool(pol_flipped)
+
+                found.append(
+                    DetectedElement(
+                        id="",
+                        comp_type=comp_type,
+                        bbox=(tx0, ty0, tw, th),
+                        cx=tx0 + 0.5 * tw,
+                        cy=ty0 + 0.5 * th,
+                        rotation=rot_map[apex_dir],
+                        confidence=conf,
+                        ports=ports_out,
+                        annotations=ann,
+                        vector_evidence={
+                            "triangular_ic": True,
+                            "ic_shape": "triangle",
+                            "apex_dir": apex_dir,
+                            "tri_fill": round(tri_fill, 3),
+                            "wall_cov": round(sum(wall_covs) / 3.0, 3),
+                            "base_port_count": len(base_leads),
+                            "apex_port_count": len(apex_leads),
+                            "rail_port_count": len(rail_leads),
+                            "inferred_rotation": rot_map[apex_dir],
+                        },
+                    )
+                )
+    return found
 
 
 def _discover_opamp_exterior_digit_cands(
     gray: np.ndarray,
     binary: np.ndarray,
-    tri_info: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], bool],
+    tri_info: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], Any],
     leads: Sequence[Dict[str, Any]],
 ) -> List[Tuple[int, float, float]]:
     """
@@ -951,8 +1643,9 @@ def _ocr_strip_pin_tokens(
     max_pin: int = 40,
 ) -> List[Tuple[int, float, float]]:
     """
-    Run upscaled RapidOCR on an interior/exterior pin strip (e.g. entire top row
-    `1 2 3 4 5 6 7 8` inside a DIP IC box) and return [(pin_int, gx, gy), ...].
+    Run upscaled native OCR (`_get_ocr_engine()`) on an interior/exterior pin strip
+    (e.g. entire top row `1 2 3 4 5 6 7 8` inside a DIP IC box) and return
+    `[(pin_int, gx, gy), ...]`.
     """
     ih, iw = gray.shape[:2]
     xa, ya = max(0, x0), max(0, y0)
@@ -1266,6 +1959,14 @@ def extract_ic_pins_and_numbers(
     elif ctype in ("opamp", "opamp2"):
         frame = (bx, by, bw, bh)
         leads, tri_info = _detect_opamp_perimeter_leads(binary, frame)
+        va_t, vb_t, vapex_t, apex_dir_t = tri_info
+        pol_flipped = _detect_opamp_input_polarities(binary, va_t, vb_t, vapex_t, apex_dir_t, leads)
+        element.annotations["ic_shape"] = "triangle"
+        element.annotations["apex_dir"] = apex_dir_t
+        element.vector_evidence["ic_shape"] = "triangle"
+        element.vector_evidence["apex_dir"] = apex_dir_t
+        if pol_flipped is not None:
+            element.annotations["invert_polarity_flipped"] = bool(pol_flipped)
     else:
         return (bx, by, bw, bh), []
 
@@ -1280,6 +1981,7 @@ def extract_ic_pins_and_numbers(
     volt_cands: List[Tuple[str, float, float]] = []
 
     pad_tok = 46.0
+    max_p_tok = 14 if ctype in ("opamp", "opamp2") else 40
     for tok in tokens:
         if not (fx0 - pad_tok <= tok.cx <= fx1 + pad_tok and fy0 - pad_tok <= tok.cy <= fy1 + pad_tok):
             continue
@@ -1287,9 +1989,29 @@ def extract_ic_pins_and_numbers(
         if v_str:
             volt_cands.append((v_str, tok.cx, tok.cy))
             continue
-        v_pin = _parse_pin_int(tok.text, max_pin=14 if ctype in ("opamp", "opamp2") else 40)
+        v_pin = _parse_pin_int(tok.text, max_pin=max_p_tok)
         if v_pin is not None:
-            pin_cands.append((v_pin, tok.cx, tok.cy))
+            cand_cx, cand_cy = tok.cx, tok.cy
+            # Wall-clipped exterior pin guard: if an exterior pin token bbox straddles the
+            # IC/opamp left or right vertical border wall (e.g. TA7136P pin '1' + left wall '|'
+            # read as '11'), clip strictly outside the wall and re-read the isolated digit!
+            tx0, ty0, tbw, tbh = tok.bbox
+            tx1, ty1 = tx0 + tbw, ty0 + tbh
+            straddles_left = tx0 < (fx0 - 2) and tx1 > (fx0 + 2)
+            straddles_right = tx0 < (fx1 - 2) and tx1 > (fx1 + 2)
+            if (straddles_left or straddles_right) and (v_pin > len(leads) or "1" in str(v_pin)):
+                cx0_w = max(0, int(tx0)) if straddles_left else min(iw, int(fx1) + 2)
+                cx1_w = min(iw, int(fx0) - 2) if straddles_left else min(iw, int(tx1))
+                cy0_w, cy1_w = max(0, int(ty0)), min(ih, int(ty1))
+                if cx1_w - cx0_w >= 5 and cy1_w - cy0_w >= 8:
+                    wall_res = _recognize_isolated_pin_crops(
+                        [gray[cy0_w:cy1_w, cx0_w:cx1_w]],
+                        max_pin=max_p_tok,
+                    )
+                    if wall_res and wall_res[0] is not None:
+                        v_pin = int(wall_res[0])
+                        cand_cx = 0.5 * (cx0_w + cx1_w)
+            pin_cands.append((v_pin, cand_cx, cand_cy))
 
     # Targeted strip/glyph OCR for any leads still missing an OCR pin number
     missing_ocr = any(ld.get("ocr_pin") is None for ld in leads)
@@ -1566,8 +2288,36 @@ def enrich_ic_elements_with_pins(
                 drop_indices.append(idx)
                 continue
             if not has_valid_ic_frame(binary, snapped):
-                # Always preserve an IC confirmed by an explicit OCR part number (e.g. low-res 1024px scans!)
-                if not el.part_number or min(sbw, sbh) < 16 or max(sbw, sbh) / max(1.0, float(min(sbw, sbh))) > 9.5:
+                # Check whether this YOLO 'ic' box is actually a triangular op-amp IC!
+                is_tri, tri_dir, tri_box = has_valid_opamp_triangle(binary, el.bbox)
+                if is_tri:
+                    el.comp_type = "opamp"
+                    el.bbox = tri_box
+                    el.cx = tri_box[0] + 0.5 * tri_box[2]
+                    el.cy = tri_box[1] + 0.5 * tri_box[3]
+                    el.rotation = {"R": "R0", "L": "M0", "D": "R90", "U": "R270"}[tri_dir]
+                    el.annotations["ic_shape"] = "triangle"
+                    el.annotations["apex_dir"] = tri_dir
+                    continue
+                # Preserve an IC confirmed by an explicit OCR part number (either already attached
+                # OR sitting inside the frame in Layer 2 `ocr_tokens`) OR a deterministic vector DIP IC
+                # (`pin_count >= 6`) on low-DPI dense scans!
+                has_interior_ic_tok = any(
+                    tok.role == "part_number"
+                    and tok.comp_hint in ("ic", "opamp", "opamp2", None)
+                    and (sx - 12) <= tok.cx <= (sx + sbw + 12)
+                    and (sy - 12) <= tok.cy <= (sy + sbh + 12)
+                    for tok in (ocr_tokens or ())
+                )
+                is_vec_dip = (
+                    el.annotations.get("source") != "vision"
+                    and int((el.vector_evidence or {}).get("pin_count", 0)) >= 6
+                )
+                if (
+                    (not el.part_number and not has_interior_ic_tok and not is_vec_dip)
+                    or min(sbw, sbh) < 16
+                    or max(sbw, sbh) / max(1.0, float(min(sbw, sbh))) > 9.5
+                ):
                     drop_indices.append(idx)
                     continue
             el.bbox = snapped

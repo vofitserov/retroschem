@@ -1,0 +1,888 @@
+{
+  "tile_id": "toshiba_val_06_psu_reg",
+  "brand": "toshiba",
+  "split": "val",
+  "stage": "multi_brand_tiles_val",
+  "notes": "Toshiba SA-725 PSU Regulator: D902 1S1885 diode, D907 02Z15A zener, Q901, polcaps, resistors",
+  "image_path": "training/multi_brand_tiles/images/toshiba_val_06_psu_reg.png",
+  "img_w": 1260,
+  "img_h": 1780,
+  "model": "gemini-4-neon",
+  "tile_summary": "Toshiba SA-725 power supply regulator schematic tile showing transistor Q901, diodes D901/D902/D907, fuse F902, capacitors, resistor R903, connector S401-4, and red-boxed voltage callouts with moderate text density.",
+  "audit_summary": "Added 1 missed partial RefDes token ('C90') at the right border above '0.02' (#27). All 30 Pass-1 detections have accurate transcriptions, categories, orientations, and tight bounding boxes.",
+  "pass1_count": 30,
+  "pass2_added": 1,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 31,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "C904",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        590,
+        279,
+        148,
+        67
+      ],
+      "bbox_xyxy": [
+        590,
+        279,
+        738,
+        346
+      ],
+      "raw_norm_box": [
+        157,
+        470,
+        191,
+        583
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_000.png",
+      "crop_w": 148,
+      "crop_h": 67
+    },
+    {
+      "idx": 1,
+      "text": "0.02",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        750,
+        279,
+        124,
+        63
+      ],
+      "bbox_xyxy": [
+        750,
+        279,
+        874,
+        342
+      ],
+      "raw_norm_box": [
+        158,
+        597,
+        191,
+        692
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_001.png",
+      "crop_w": 124,
+      "crop_h": 63
+    },
+    {
+      "idx": 2,
+      "text": "F902",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        994,
+        302,
+        158,
+        63
+      ],
+      "bbox_xyxy": [
+        994,
+        302,
+        1152,
+        365
+      ],
+      "raw_norm_box": [
+        171,
+        790,
+        204,
+        913
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_002.png",
+      "crop_w": 158,
+      "crop_h": 63
+    },
+    {
+      "idx": 3,
+      "text": "C905",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        503,
+        329,
+        142,
+        71
+      ],
+      "bbox_xyxy": [
+        503,
+        329,
+        645,
+        400
+      ],
+      "raw_norm_box": [
+        188,
+        399,
+        223,
+        510
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_003.png",
+      "crop_w": 142,
+      "crop_h": 71
+    },
+    {
+      "idx": 4,
+      "text": "S401-4",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        133,
+        384,
+        276,
+        76
+      ],
+      "bbox_xyxy": [
+        133,
+        384,
+        409,
+        460
+      ],
+      "raw_norm_box": [
+        216,
+        107,
+        258,
+        323
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_004.png",
+      "crop_w": 276,
+      "crop_h": 76
+    },
+    {
+      "idx": 5,
+      "text": "1.6A",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        965,
+        380,
+        116,
+        62
+      ],
+      "bbox_xyxy": [
+        965,
+        380,
+        1081,
+        442
+      ],
+      "raw_norm_box": [
+        215,
+        767,
+        248,
+        856
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_005.png",
+      "crop_w": 116,
+      "crop_h": 62
+    },
+    {
+      "idx": 6,
+      "text": "UL",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        1100,
+        381,
+        75,
+        60
+      ],
+      "bbox_xyxy": [
+        1100,
+        381,
+        1175,
+        441
+      ],
+      "raw_norm_box": [
+        215,
+        874,
+        248,
+        932
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_006.png",
+      "crop_w": 75,
+      "crop_h": 60
+    },
+    {
+      "idx": 7,
+      "text": "1000/25",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        470,
+        396,
+        199,
+        73
+      ],
+      "bbox_xyxy": [
+        470,
+        396,
+        669,
+        469
+      ],
+      "raw_norm_box": [
+        226,
+        374,
+        260,
+        526
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_007.png",
+      "crop_w": 199,
+      "crop_h": 73
+    },
+    {
+      "idx": 8,
+      "text": "D902",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        690,
+        529,
+        154,
+        61
+      ],
+      "bbox_xyxy": [
+        690,
+        529,
+        844,
+        590
+      ],
+      "raw_norm_box": [
+        297,
+        548,
+        330,
+        669
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_008.png",
+      "crop_w": 154,
+      "crop_h": 61
+    },
+    {
+      "idx": 9,
+      "text": "1S1885",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        885,
+        513,
+        287,
+        93
+      ],
+      "bbox_xyxy": [
+        885,
+        513,
+        1172,
+        606
+      ],
+      "raw_norm_box": [
+        290,
+        703,
+        340,
+        929
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_009.png",
+      "crop_w": 287,
+      "crop_h": 93
+    },
+    {
+      "idx": 10,
+      "text": "15V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        911,
+        616,
+        117,
+        70
+      ],
+      "bbox_xyxy": [
+        911,
+        616,
+        1028,
+        686
+      ],
+      "raw_norm_box": [
+        347,
+        728,
+        382,
+        811
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_010.png",
+      "crop_w": 117,
+      "crop_h": 70
+    },
+    {
+      "idx": 11,
+      "text": "R903",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        687,
+        637,
+        154,
+        70
+      ],
+      "bbox_xyxy": [
+        687,
+        637,
+        841,
+        707
+      ],
+      "raw_norm_box": [
+        361,
+        546,
+        394,
+        667
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_011.png",
+      "crop_w": 154,
+      "crop_h": 70
+    },
+    {
+      "idx": 12,
+      "text": "1.5K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        711,
+        694,
+        125,
+        65
+      ],
+      "bbox_xyxy": [
+        711,
+        694,
+        836,
+        759
+      ],
+      "raw_norm_box": [
+        393,
+        569,
+        425,
+        659
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_012.png",
+      "crop_w": 125,
+      "crop_h": 65
+    },
+    {
+      "idx": 13,
+      "text": "C908",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1001,
+        692,
+        153,
+        63
+      ],
+      "bbox_xyxy": [
+        1001,
+        692,
+        1154,
+        755
+      ],
+      "raw_norm_box": [
+        390,
+        794,
+        423,
+        915
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_013.png",
+      "crop_w": 153,
+      "crop_h": 63
+    },
+    {
+      "idx": 14,
+      "text": "16.8V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        472,
+        727,
+        140,
+        69
+      ],
+      "bbox_xyxy": [
+        472,
+        727,
+        612,
+        796
+      ],
+      "raw_norm_box": [
+        412,
+        379,
+        446,
+        481
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_014.png",
+      "crop_w": 140,
+      "crop_h": 69
+    },
+    {
+      "idx": 15,
+      "text": "0.022",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        989,
+        757,
+        157,
+        64
+      ],
+      "bbox_xyxy": [
+        989,
+        757,
+        1146,
+        821
+      ],
+      "raw_norm_box": [
+        426,
+        787,
+        460,
+        910
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_015.png",
+      "crop_w": 157,
+      "crop_h": 64
+    },
+    {
+      "idx": 16,
+      "text": "C906",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1003,
+        909,
+        143,
+        71
+      ],
+      "bbox_xyxy": [
+        1003,
+        909,
+        1146,
+        980
+      ],
+      "raw_norm_box": [
+        514,
+        797,
+        547,
+        909
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_016.png",
+      "crop_w": 143,
+      "crop_h": 71
+    },
+    {
+      "idx": 17,
+      "text": "470/16",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        989,
+        968,
+        199,
+        70
+      ],
+      "bbox_xyxy": [
+        989,
+        968,
+        1188,
+        1038
+      ],
+      "raw_norm_box": [
+        547,
+        786,
+        580,
+        938
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_017.png",
+      "crop_w": 199,
+      "crop_h": 70
+    },
+    {
+      "idx": 18,
+      "text": "C907",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        492,
+        1083,
+        155,
+        65
+      ],
+      "bbox_xyxy": [
+        492,
+        1083,
+        647,
+        1148
+      ],
+      "raw_norm_box": [
+        609,
+        391,
+        643,
+        511
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_018.png",
+      "crop_w": 155,
+      "crop_h": 65
+    },
+    {
+      "idx": 19,
+      "text": "C902",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1129,
+        1095,
+        131,
+        62
+      ],
+      "bbox_xyxy": [
+        1129,
+        1095,
+        1260,
+        1157
+      ],
+      "raw_norm_box": [
+        615,
+        897,
+        649,
+        1000
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_019.png",
+      "crop_w": 131,
+      "crop_h": 62
+    },
+    {
+      "idx": 20,
+      "text": "14.5V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        186,
+        1103,
+        171,
+        63
+      ],
+      "bbox_xyxy": [
+        186,
+        1103,
+        357,
+        1166
+      ],
+      "raw_norm_box": [
+        620,
+        148,
+        654,
+        281
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_020.png",
+      "crop_w": 171,
+      "crop_h": 63
+    },
+    {
+      "idx": 21,
+      "text": "470/16",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        468,
+        1165,
+        193,
+        63
+      ],
+      "bbox_xyxy": [
+        468,
+        1165,
+        661,
+        1228
+      ],
+      "raw_norm_box": [
+        654,
+        372,
+        688,
+        524
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_021.png",
+      "crop_w": 193,
+      "crop_h": 63
+    },
+    {
+      "idx": 22,
+      "text": "0.02",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1135,
+        1165,
+        124,
+        67
+      ],
+      "bbox_xyxy": [
+        1135,
+        1165,
+        1259,
+        1232
+      ],
+      "raw_norm_box": [
+        655,
+        902,
+        689,
+        998
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_022.png",
+      "crop_w": 124,
+      "crop_h": 67
+    },
+    {
+      "idx": 23,
+      "text": "Q901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        197,
+        1186,
+        209,
+        94
+      ],
+      "bbox_xyxy": [
+        197,
+        1186,
+        406,
+        1280
+      ],
+      "raw_norm_box": [
+        667,
+        158,
+        718,
+        323
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_023.png",
+      "crop_w": 209,
+      "crop_h": 94
+    },
+    {
+      "idx": 24,
+      "text": "D907",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        787,
+        1279,
+        150,
+        62
+      ],
+      "bbox_xyxy": [
+        787,
+        1279,
+        937,
+        1341
+      ],
+      "raw_norm_box": [
+        719,
+        625,
+        752,
+        742
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_024.png",
+      "crop_w": 150,
+      "crop_h": 62
+    },
+    {
+      "idx": 25,
+      "text": "2SC496-Y",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        164,
+        1295,
+        471,
+        105
+      ],
+      "bbox_xyxy": [
+        164,
+        1295,
+        635,
+        1400
+      ],
+      "raw_norm_box": [
+        731,
+        130,
+        783,
+        504
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_025.png",
+      "crop_w": 471,
+      "crop_h": 105
+    },
+    {
+      "idx": 26,
+      "text": "02Z15A",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        684,
+        1357,
+        334,
+        96
+      ],
+      "bbox_xyxy": [
+        684,
+        1357,
+        1018,
+        1453
+      ],
+      "raw_norm_box": [
+        763,
+        544,
+        815,
+        807
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_026.png",
+      "crop_w": 334,
+      "crop_h": 96
+    },
+    {
+      "idx": 27,
+      "text": "C90",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1143,
+        1370,
+        117,
+        72
+      ],
+      "bbox_xyxy": [
+        1143,
+        1370,
+        1260,
+        1442
+      ],
+      "raw_norm_box": [
+        773,
+        908,
+        807,
+        1000
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_027.png",
+      "crop_w": 117,
+      "crop_h": 72
+    },
+    {
+      "idx": 28,
+      "text": "0.02",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1137,
+        1445,
+        123,
+        72
+      ],
+      "bbox_xyxy": [
+        1137,
+        1445,
+        1260,
+        1517
+      ],
+      "raw_norm_box": [
+        815,
+        904,
+        849,
+        1000
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_028.png",
+      "crop_w": 123,
+      "crop_h": 72
+    },
+    {
+      "idx": 29,
+      "text": "D901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        830,
+        1624,
+        113,
+        62
+      ],
+      "bbox_xyxy": [
+        830,
+        1624,
+        943,
+        1686
+      ],
+      "raw_norm_box": [
+        913,
+        660,
+        946,
+        748
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_029.png",
+      "crop_w": 113,
+      "crop_h": 62
+    },
+    {
+      "idx": 30,
+      "text": "M4C-41",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        730,
+        1715,
+        310,
+        65
+      ],
+      "bbox_xyxy": [
+        730,
+        1715,
+        1040,
+        1780
+      ],
+      "raw_norm_box": [
+        964,
+        581,
+        1000,
+        825
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/val/toshiba_val_06_psu_reg_030.png",
+      "crop_w": 310,
+      "crop_h": 65
+    }
+  ]
+}

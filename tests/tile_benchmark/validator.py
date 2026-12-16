@@ -33,7 +33,9 @@ IGNORED_ORACLE_TYPES = {"other", "switch"}
 
 TYPE_FAMILY = {
     "res": "res",
+    "varres": "res",
     "cap": "cap",
+    "varcap": "cap",
     "polcap": "cap",
     "ind": "mag",
     "transformer": "mag",

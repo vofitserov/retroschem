@@ -1,0 +1,1449 @@
+{
+  "tile_id": "yamaha_tr_11_mpx_lower_diodes",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "mpx",
+  "is_non_circuit": false,
+  "notes": "MPX lower stage D201/D202, VR203/VR204, TR205, C203..C211, R214..R222",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_11_mpx_lower_diodes.png",
+  "img_w": 1160,
+  "img_h": 1160,
+  "model": "gemini-4-neon",
+  "tile_summary": "Yamaha CR-620 MPX lower stage schematic tile with moderate text density featuring diodes D201/D202, transistor TR205, trimmers VR203/VR204, switch SW101, and associated resistors and capacitors.",
+  "audit_summary": "All 51 Pass-1 detections verified against the clean tile; every readable horizontal and vertical token is accurately transcribed, categorized, oriented, and tightly boxed, with no missed tokens or false positives.",
+  "pass1_count": 51,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 51,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "1.2K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        3,
+        0,
+        57,
+        21
+      ],
+      "bbox_xyxy": [
+        3,
+        0,
+        60,
+        21
+      ],
+      "raw_norm_box": [
+        0,
+        3,
+        18,
+        52
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_000.png",
+      "crop_w": 57,
+      "crop_h": 21
+    },
+    {
+      "idx": 1,
+      "text": "22K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        172,
+        0,
+        65,
+        20
+      ],
+      "bbox_xyxy": [
+        172,
+        0,
+        237,
+        20
+      ],
+      "raw_norm_box": [
+        0,
+        148,
+        16,
+        203
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_001.png",
+      "crop_w": 65,
+      "crop_h": 20
+    },
+    {
+      "idx": 2,
+      "text": "R214",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        489,
+        14,
+        63,
+        24
+      ],
+      "bbox_xyxy": [
+        489,
+        14,
+        552,
+        38
+      ],
+      "raw_norm_box": [
+        13,
+        421,
+        31,
+        476
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_002.png",
+      "crop_w": 63,
+      "crop_h": 24
+    },
+    {
+      "idx": 3,
+      "text": "C208",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        564,
+        1,
+        62,
+        27
+      ],
+      "bbox_xyxy": [
+        564,
+        1,
+        626,
+        28
+      ],
+      "raw_norm_box": [
+        1,
+        487,
+        19,
+        540
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_003.png",
+      "crop_w": 62,
+      "crop_h": 27
+    },
+    {
+      "idx": 4,
+      "text": "10/16",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        564,
+        16,
+        67,
+        29
+      ],
+      "bbox_xyxy": [
+        564,
+        16,
+        631,
+        45
+      ],
+      "raw_norm_box": [
+        19,
+        487,
+        38,
+        543
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_004.png",
+      "crop_w": 67,
+      "crop_h": 29
+    },
+    {
+      "idx": 5,
+      "text": "R222",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        768,
+        14,
+        62,
+        22
+      ],
+      "bbox_xyxy": [
+        768,
+        14,
+        830,
+        36
+      ],
+      "raw_norm_box": [
+        12,
+        661,
+        30,
+        715
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_005.png",
+      "crop_w": 62,
+      "crop_h": 22
+    },
+    {
+      "idx": 6,
+      "text": "33K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        494,
+        66,
+        48,
+        23
+      ],
+      "bbox_xyxy": [
+        494,
+        66,
+        542,
+        89
+      ],
+      "raw_norm_box": [
+        58,
+        427,
+        76,
+        467
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_006.png",
+      "crop_w": 48,
+      "crop_h": 23
+    },
+    {
+      "idx": 7,
+      "text": "C218",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        981,
+        54,
+        23,
+        67
+      ],
+      "bbox_xyxy": [
+        981,
+        54,
+        1004,
+        121
+      ],
+      "raw_norm_box": [
+        46,
+        847,
+        103,
+        864
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_007.png",
+      "crop_w": 67,
+      "crop_h": 23
+    },
+    {
+      "idx": 8,
+      "text": "0.001",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1004,
+        62,
+        24,
+        59
+      ],
+      "bbox_xyxy": [
+        1004,
+        62,
+        1028,
+        121
+      ],
+      "raw_norm_box": [
+        49,
+        867,
+        103,
+        885
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_008.png",
+      "crop_w": 59,
+      "crop_h": 24
+    },
+    {
+      "idx": 9,
+      "text": "R216",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        573,
+        79,
+        22,
+        61
+      ],
+      "bbox_xyxy": [
+        573,
+        79,
+        595,
+        140
+      ],
+      "raw_norm_box": [
+        68,
+        495,
+        119,
+        511
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_009.png",
+      "crop_w": 61,
+      "crop_h": 22
+    },
+    {
+      "idx": 10,
+      "text": "15K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        631,
+        80,
+        22,
+        46
+      ],
+      "bbox_xyxy": [
+        631,
+        80,
+        653,
+        126
+      ],
+      "raw_norm_box": [
+        69,
+        545,
+        108,
+        562
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_010.png",
+      "crop_w": 46,
+      "crop_h": 22
+    },
+    {
+      "idx": 11,
+      "text": "22K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        777,
+        68,
+        50,
+        23
+      ],
+      "bbox_xyxy": [
+        777,
+        68,
+        827,
+        91
+      ],
+      "raw_norm_box": [
+        60,
+        669,
+        77,
+        712
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_011.png",
+      "crop_w": 50,
+      "crop_h": 23
+    },
+    {
+      "idx": 12,
+      "text": "220K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        140,
+        112,
+        29,
+        74
+      ],
+      "bbox_xyxy": [
+        140,
+        112,
+        169,
+        186
+      ],
+      "raw_norm_box": [
+        97,
+        123,
+        159,
+        144
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_012.png",
+      "crop_w": 74,
+      "crop_h": 29
+    },
+    {
+      "idx": 13,
+      "text": "1S1555",
+      "orientation": "V",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        490,
+        99,
+        34,
+        92
+      ],
+      "bbox_xyxy": [
+        490,
+        99,
+        524,
+        191
+      ],
+      "raw_norm_box": [
+        86,
+        424,
+        164,
+        450
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_013.png",
+      "crop_w": 92,
+      "crop_h": 34
+    },
+    {
+      "idx": 14,
+      "text": "1S2473",
+      "orientation": "V",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        528,
+        99,
+        32,
+        92
+      ],
+      "bbox_xyxy": [
+        528,
+        99,
+        560,
+        191
+      ],
+      "raw_norm_box": [
+        86,
+        455,
+        164,
+        482
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_014.png",
+      "crop_w": 92,
+      "crop_h": 32
+    },
+    {
+      "idx": 15,
+      "text": "100/6.3",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        808,
+        99,
+        24,
+        88
+      ],
+      "bbox_xyxy": [
+        808,
+        99,
+        832,
+        187
+      ],
+      "raw_norm_box": [
+        86,
+        698,
+        160,
+        717
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_015.png",
+      "crop_w": 88,
+      "crop_h": 24
+    },
+    {
+      "idx": 16,
+      "text": "VR204",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        868,
+        101,
+        21,
+        81
+      ],
+      "bbox_xyxy": [
+        868,
+        101,
+        889,
+        182
+      ],
+      "raw_norm_box": [
+        88,
+        749,
+        157,
+        767
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_016.png",
+      "crop_w": 81,
+      "crop_h": 21
+    },
+    {
+      "idx": 17,
+      "text": "100K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        921,
+        104,
+        23,
+        61
+      ],
+      "bbox_xyxy": [
+        921,
+        104,
+        944,
+        165
+      ],
+      "raw_norm_box": [
+        90,
+        796,
+        141,
+        813
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_017.png",
+      "crop_w": 61,
+      "crop_h": 23
+    },
+    {
+      "idx": 18,
+      "text": "R204",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        80,
+        119,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        80,
+        119,
+        102,
+        182
+      ],
+      "raw_norm_box": [
+        103,
+        70,
+        156,
+        87
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_018.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 19,
+      "text": "C203",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        329,
+        131,
+        23,
+        70
+      ],
+      "bbox_xyxy": [
+        329,
+        131,
+        352,
+        201
+      ],
+      "raw_norm_box": [
+        113,
+        285,
+        173,
+        302
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_019.png",
+      "crop_w": 70,
+      "crop_h": 23
+    },
+    {
+      "idx": 20,
+      "text": "100/16",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        392,
+        119,
+        25,
+        82
+      ],
+      "bbox_xyxy": [
+        392,
+        119,
+        417,
+        201
+      ],
+      "raw_norm_box": [
+        103,
+        340,
+        173,
+        357
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_020.png",
+      "crop_w": 82,
+      "crop_h": 25
+    },
+    {
+      "idx": 21,
+      "text": "D201",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        418,
+        117,
+        33,
+        67
+      ],
+      "bbox_xyxy": [
+        418,
+        117,
+        451,
+        184
+      ],
+      "raw_norm_box": [
+        101,
+        362,
+        158,
+        387
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_021.png",
+      "crop_w": 67,
+      "crop_h": 33
+    },
+    {
+      "idx": 22,
+      "text": "C210",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        647,
+        125,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        647,
+        125,
+        669,
+        188
+      ],
+      "raw_norm_box": [
+        108,
+        558,
+        160,
+        575
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_022.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 23,
+      "text": "680P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        711,
+        122,
+        23,
+        64
+      ],
+      "bbox_xyxy": [
+        711,
+        122,
+        734,
+        186
+      ],
+      "raw_norm_box": [
+        106,
+        613,
+        159,
+        631
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_023.png",
+      "crop_w": 64,
+      "crop_h": 23
+    },
+    {
+      "idx": 24,
+      "text": "C211",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        786,
+        119,
+        22,
+        57
+      ],
+      "bbox_xyxy": [
+        786,
+        119,
+        808,
+        176
+      ],
+      "raw_norm_box": [
+        103,
+        678,
+        151,
+        695
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_024.png",
+      "crop_w": 57,
+      "crop_h": 22
+    },
+    {
+      "idx": 25,
+      "text": "or",
+      "orientation": "V",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        533,
+        202,
+        25,
+        27
+      ],
+      "bbox_xyxy": [
+        533,
+        202,
+        558,
+        229
+      ],
+      "raw_norm_box": [
+        176,
+        460,
+        198,
+        480
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_025.png",
+      "crop_w": 27,
+      "crop_h": 25
+    },
+    {
+      "idx": 26,
+      "text": "VR203",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        573,
+        200,
+        22,
+        80
+      ],
+      "bbox_xyxy": [
+        573,
+        200,
+        595,
+        280
+      ],
+      "raw_norm_box": [
+        173,
+        495,
+        240,
+        512
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_026.png",
+      "crop_w": 80,
+      "crop_h": 22
+    },
+    {
+      "idx": 27,
+      "text": "10KB",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        631,
+        187,
+        22,
+        62
+      ],
+      "bbox_xyxy": [
+        631,
+        187,
+        653,
+        249
+      ],
+      "raw_norm_box": [
+        162,
+        545,
+        214,
+        562
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_027.png",
+      "crop_w": 62,
+      "crop_h": 22
+    },
+    {
+      "idx": 28,
+      "text": "R221",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        799,
+        268,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        799,
+        268,
+        821,
+        331
+      ],
+      "raw_norm_box": [
+        231,
+        690,
+        284,
+        707
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_028.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 29,
+      "text": "47K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        853,
+        272,
+        24,
+        60
+      ],
+      "bbox_xyxy": [
+        853,
+        272,
+        877,
+        332
+      ],
+      "raw_norm_box": [
+        234,
+        736,
+        286,
+        756
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_029.png",
+      "crop_w": 60,
+      "crop_h": 24
+    },
+    {
+      "idx": 30,
+      "text": "C209",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        583,
+        403,
+        66,
+        23
+      ],
+      "bbox_xyxy": [
+        583,
+        403,
+        649,
+        426
+      ],
+      "raw_norm_box": [
+        348,
+        503,
+        366,
+        559
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_030.png",
+      "crop_w": 66,
+      "crop_h": 23
+    },
+    {
+      "idx": 31,
+      "text": "R215",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        225,
+        430,
+        23,
+        60
+      ],
+      "bbox_xyxy": [
+        225,
+        430,
+        248,
+        490
+      ],
+      "raw_norm_box": [
+        371,
+        195,
+        422,
+        213
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_031.png",
+      "crop_w": 60,
+      "crop_h": 23
+    },
+    {
+      "idx": 32,
+      "text": "68K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        285,
+        425,
+        26,
+        60
+      ],
+      "bbox_xyxy": [
+        285,
+        425,
+        311,
+        485
+      ],
+      "raw_norm_box": [
+        367,
+        246,
+        417,
+        267
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_032.png",
+      "crop_w": 60,
+      "crop_h": 26
+    },
+    {
+      "idx": 33,
+      "text": "0.0047",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        582,
+        428,
+        85,
+        24
+      ],
+      "bbox_xyxy": [
+        582,
+        428,
+        667,
+        452
+      ],
+      "raw_norm_box": [
+        370,
+        502,
+        388,
+        575
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_033.png",
+      "crop_w": 85,
+      "crop_h": 24
+    },
+    {
+      "idx": 34,
+      "text": "R228",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        954,
+        538,
+        74,
+        25
+      ],
+      "bbox_xyxy": [
+        954,
+        538,
+        1028,
+        563
+      ],
+      "raw_norm_box": [
+        464,
+        828,
+        483,
+        881
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_034.png",
+      "crop_w": 74,
+      "crop_h": 25
+    },
+    {
+      "idx": 35,
+      "text": "33K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        975,
+        597,
+        47,
+        21
+      ],
+      "bbox_xyxy": [
+        975,
+        597,
+        1022,
+        618
+      ],
+      "raw_norm_box": [
+        514,
+        840,
+        533,
+        881
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_035.png",
+      "crop_w": 47,
+      "crop_h": 21
+    },
+    {
+      "idx": 36,
+      "text": "D202",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        363,
+        654,
+        66,
+        33
+      ],
+      "bbox_xyxy": [
+        363,
+        654,
+        429,
+        687
+      ],
+      "raw_norm_box": [
+        563,
+        313,
+        591,
+        368
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_036.png",
+      "crop_w": 66,
+      "crop_h": 33
+    },
+    {
+      "idx": 37,
+      "text": "C235",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        684,
+        716,
+        71,
+        28
+      ],
+      "bbox_xyxy": [
+        684,
+        716,
+        755,
+        744
+      ],
+      "raw_norm_box": [
+        619,
+        591,
+        639,
+        650
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_037.png",
+      "crop_w": 71,
+      "crop_h": 28
+    },
+    {
+      "idx": 38,
+      "text": "1S1555",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        358,
+        727,
+        91,
+        33
+      ],
+      "bbox_xyxy": [
+        358,
+        727,
+        449,
+        760
+      ],
+      "raw_norm_box": [
+        627,
+        309,
+        654,
+        387
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_038.png",
+      "crop_w": 91,
+      "crop_h": 33
+    },
+    {
+      "idx": 39,
+      "text": "TR205",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        941,
+        724,
+        93,
+        28
+      ],
+      "bbox_xyxy": [
+        941,
+        724,
+        1034,
+        752
+      ],
+      "raw_norm_box": [
+        625,
+        811,
+        646,
+        892
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_039.png",
+      "crop_w": 93,
+      "crop_h": 28
+    },
+    {
+      "idx": 40,
+      "text": "47/25",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        684,
+        744,
+        76,
+        33
+      ],
+      "bbox_xyxy": [
+        684,
+        744,
+        760,
+        777
+      ],
+      "raw_norm_box": [
+        643,
+        590,
+        665,
+        654
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_040.png",
+      "crop_w": 76,
+      "crop_h": 33
+    },
+    {
+      "idx": 41,
+      "text": "2SA1015(O.Y)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        940,
+        756,
+        186,
+        29
+      ],
+      "bbox_xyxy": [
+        940,
+        756,
+        1126,
+        785
+      ],
+      "raw_norm_box": [
+        653,
+        810,
+        676,
+        970
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_041.png",
+      "crop_w": 186,
+      "crop_h": 29
+    },
+    {
+      "idx": 42,
+      "text": "or",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        320,
+        768,
+        33,
+        35
+      ],
+      "bbox_xyxy": [
+        320,
+        768,
+        353,
+        803
+      ],
+      "raw_norm_box": [
+        667,
+        281,
+        687,
+        303
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_042.png",
+      "crop_w": 33,
+      "crop_h": 35
+    },
+    {
+      "idx": 43,
+      "text": "1S2473",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        358,
+        765,
+        93,
+        33
+      ],
+      "bbox_xyxy": [
+        358,
+        765,
+        451,
+        798
+      ],
+      "raw_norm_box": [
+        660,
+        309,
+        687,
+        389
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_043.png",
+      "crop_w": 93,
+      "crop_h": 33
+    },
+    {
+      "idx": 44,
+      "text": "2SA999(E.F)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        942,
+        800,
+        191,
+        31
+      ],
+      "bbox_xyxy": [
+        942,
+        800,
+        1133,
+        831
+      ],
+      "raw_norm_box": [
+        691,
+        813,
+        715,
+        976
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_044.png",
+      "crop_w": 191,
+      "crop_h": 31
+    },
+    {
+      "idx": 45,
+      "text": "SW101-2",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        486,
+        963,
+        138,
+        35
+      ],
+      "bbox_xyxy": [
+        486,
+        963,
+        624,
+        998
+      ],
+      "raw_norm_box": [
+        835,
+        419,
+        855,
+        537
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_045.png",
+      "crop_w": 138,
+      "crop_h": 35
+    },
+    {
+      "idx": 46,
+      "text": "SW101-3",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        755,
+        972,
+        112,
+        23
+      ],
+      "bbox_xyxy": [
+        755,
+        972,
+        867,
+        995
+      ],
+      "raw_norm_box": [
+        839,
+        650,
+        857,
+        746
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_046.png",
+      "crop_w": 112,
+      "crop_h": 23
+    },
+    {
+      "idx": 47,
+      "text": "AM",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        498,
+        1019,
+        38,
+        32
+      ],
+      "bbox_xyxy": [
+        498,
+        1019,
+        536,
+        1051
+      ],
+      "raw_norm_box": [
+        879,
+        430,
+        905,
+        461
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_047.png",
+      "crop_w": 38,
+      "crop_h": 32
+    },
+    {
+      "idx": 48,
+      "text": "OFF",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        861,
+        1015,
+        44,
+        33
+      ],
+      "bbox_xyxy": [
+        861,
+        1015,
+        905,
+        1048
+      ],
+      "raw_norm_box": [
+        876,
+        742,
+        902,
+        779
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_048.png",
+      "crop_w": 44,
+      "crop_h": 33
+    },
+    {
+      "idx": 49,
+      "text": "SW101-1",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        79,
+        1038,
+        109,
+        24
+      ],
+      "bbox_xyxy": [
+        79,
+        1038,
+        188,
+        1062
+      ],
+      "raw_norm_box": [
+        895,
+        68,
+        916,
+        161
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_049.png",
+      "crop_w": 109,
+      "crop_h": 24
+    },
+    {
+      "idx": 50,
+      "text": "LOCAL",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        234,
+        1023,
+        81,
+        32
+      ],
+      "bbox_xyxy": [
+        234,
+        1023,
+        315,
+        1055
+      ],
+      "raw_norm_box": [
+        883,
+        202,
+        908,
+        271
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_11_mpx_lower_diodes_050.png",
+      "crop_w": 81,
+      "crop_h": 32
+    }
+  ]
+}

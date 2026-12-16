@@ -6,7 +6,7 @@
     "y": 0.545,
     "w": 0.075,
     "h": 0.095,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       1124,
       3709,
@@ -24,7 +24,7 @@
     "y": 0.22,
     "w": 0.09,
     "h": 0.085,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       1000,
       1497,
@@ -42,7 +42,7 @@
     "y": 0.215,
     "w": 0.095,
     "h": 0.095,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       1572,
       1463,
@@ -60,7 +60,7 @@
     "y": 0.3,
     "w": 0.095,
     "h": 0.095,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       1315,
       2042,
@@ -78,7 +78,7 @@
     "y": 0.355,
     "w": 0.095,
     "h": 0.105,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       2953,
       2416,
@@ -96,7 +96,7 @@
     "y": 0.35,
     "w": 0.095,
     "h": 0.125,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       4525,
       2382,
@@ -114,7 +114,7 @@
     "y": 0.46,
     "w": 0.1,
     "h": 0.1,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       4001,
       3131,
@@ -132,7 +132,7 @@
     "y": 0.165,
     "w": 0.105,
     "h": 0.115,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       6097,
       1123,
@@ -150,7 +150,7 @@
     "y": 0.7,
     "w": 0.115,
     "h": 0.078,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       1096,
       4764,
@@ -168,7 +168,7 @@
     "y": 0.31,
     "w": 0.085,
     "h": 0.125,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       5811,
       2110,
@@ -186,7 +186,7 @@
     "y": 0.315,
     "w": 0.095,
     "h": 0.115,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       6478,
       2144,
@@ -204,7 +204,7 @@
     "y": 0.71,
     "w": 0.095,
     "h": 0.115,
-    "source_image": "tests/real_circuits/360edf-tuner.png",
+    "source_image": "schematics/pioneer_sx550.png",
     "pixel_bbox": [
       5859,
       4832,

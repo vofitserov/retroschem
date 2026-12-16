@@ -1,0 +1,1868 @@
+{
+  "tile_id": "yamaha_tr_08_am_ic301_la1240",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "am_if",
+  "notes": "AM IC301 LA1240 (16-pin DIP), T301, R304..R310, C308..C322, gnds",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_08_am_ic301_la1240.png",
+  "img_w": 1200,
+  "img_h": 1120,
+  "model": "gemini-4-neon",
+  "tile_summary": "AM IF schematic tile centered on 16-pin IC301 (LA1240) with transformer T301 (GE10023) and dense surrounding horizontal and vertical resistor and capacitor labels.",
+  "audit_summary": "Verified all 66 Pass-1 detections against the clean schematic tile; every readable token is accurately transcribed with tight bounding boxes and correct orientations. Cut-off partial labels on the far-right border, electrolytic '+' polarity marks, and Yamaha concentric-circle component icons were appropriately excluded.",
+  "pass1_count": 66,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 66,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "T301",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        169,
+        21,
+        61,
+        22
+      ],
+      "bbox_xyxy": [
+        169,
+        21,
+        230,
+        43
+      ],
+      "raw_norm_box": [
+        19,
+        141,
+        37,
+        193
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_000.png",
+      "crop_w": 61,
+      "crop_h": 22
+    },
+    {
+      "idx": 1,
+      "text": "GE10023",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        149,
+        47,
+        117,
+        24
+      ],
+      "bbox_xyxy": [
+        149,
+        47,
+        266,
+        71
+      ],
+      "raw_norm_box": [
+        42,
+        125,
+        62,
+        222
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_001.png",
+      "crop_w": 117,
+      "crop_h": 24
+    },
+    {
+      "idx": 2,
+      "text": "C314",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        815,
+        110,
+        22,
+        62
+      ],
+      "bbox_xyxy": [
+        815,
+        110,
+        837,
+        172
+      ],
+      "raw_norm_box": [
+        99,
+        680,
+        152,
+        696
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_002.png",
+      "crop_w": 62,
+      "crop_h": 22
+    },
+    {
+      "idx": 3,
+      "text": "0.01",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        836,
+        118,
+        27,
+        50
+      ],
+      "bbox_xyxy": [
+        836,
+        118,
+        863,
+        168
+      ],
+      "raw_norm_box": [
+        104,
+        697,
+        150,
+        714
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_003.png",
+      "crop_w": 50,
+      "crop_h": 27
+    },
+    {
+      "idx": 4,
+      "text": "C308",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        510,
+        198,
+        23,
+        69
+      ],
+      "bbox_xyxy": [
+        510,
+        198,
+        533,
+        267
+      ],
+      "raw_norm_box": [
+        179,
+        425,
+        236,
+        442
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_004.png",
+      "crop_w": 69,
+      "crop_h": 23
+    },
+    {
+      "idx": 5,
+      "text": "C306",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        431,
+        198,
+        32,
+        72
+      ],
+      "bbox_xyxy": [
+        431,
+        198,
+        463,
+        270
+      ],
+      "raw_norm_box": [
+        182,
+        364,
+        240,
+        381
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_005.png",
+      "crop_w": 72,
+      "crop_h": 32
+    },
+    {
+      "idx": 6,
+      "text": "0.001",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        456,
+        202,
+        26,
+        66
+      ],
+      "bbox_xyxy": [
+        456,
+        202,
+        482,
+        268
+      ],
+      "raw_norm_box": [
+        182,
+        382,
+        239,
+        399
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_006.png",
+      "crop_w": 66,
+      "crop_h": 26
+    },
+    {
+      "idx": 7,
+      "text": "0.01",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        532,
+        207,
+        24,
+        50
+      ],
+      "bbox_xyxy": [
+        532,
+        207,
+        556,
+        257
+      ],
+      "raw_norm_box": [
+        185,
+        444,
+        230,
+        461
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_007.png",
+      "crop_w": 50,
+      "crop_h": 24
+    },
+    {
+      "idx": 8,
+      "text": "R304",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        584,
+        218,
+        66,
+        22
+      ],
+      "bbox_xyxy": [
+        584,
+        218,
+        650,
+        240
+      ],
+      "raw_norm_box": [
+        195,
+        487,
+        212,
+        540
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_008.png",
+      "crop_w": 66,
+      "crop_h": 22
+    },
+    {
+      "idx": 9,
+      "text": "C312",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        729,
+        212,
+        59,
+        22
+      ],
+      "bbox_xyxy": [
+        729,
+        212,
+        788,
+        234
+      ],
+      "raw_norm_box": [
+        190,
+        608,
+        208,
+        656
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_009.png",
+      "crop_w": 59,
+      "crop_h": 22
+    },
+    {
+      "idx": 10,
+      "text": "R308",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1095,
+        223,
+        23,
+        64
+      ],
+      "bbox_xyxy": [
+        1095,
+        223,
+        1118,
+        287
+      ],
+      "raw_norm_box": [
+        199,
+        914,
+        256,
+        930
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_010.png",
+      "crop_w": 64,
+      "crop_h": 23
+    },
+    {
+      "idx": 11,
+      "text": "C316",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        897,
+        232,
+        22,
+        60
+      ],
+      "bbox_xyxy": [
+        897,
+        232,
+        919,
+        292
+      ],
+      "raw_norm_box": [
+        206,
+        748,
+        260,
+        764
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_011.png",
+      "crop_w": 60,
+      "crop_h": 22
+    },
+    {
+      "idx": 12,
+      "text": "0.01",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        964,
+        242,
+        25,
+        48
+      ],
+      "bbox_xyxy": [
+        964,
+        242,
+        989,
+        290
+      ],
+      "raw_norm_box": [
+        215,
+        804,
+        259,
+        822
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_012.png",
+      "crop_w": 48,
+      "crop_h": 25
+    },
+    {
+      "idx": 13,
+      "text": "C319",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1003,
+        231,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        1003,
+        231,
+        1025,
+        294
+      ],
+      "raw_norm_box": [
+        207,
+        836,
+        262,
+        853
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_013.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 14,
+      "text": "10/16",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1068,
+        238,
+        24,
+        67
+      ],
+      "bbox_xyxy": [
+        1068,
+        238,
+        1092,
+        305
+      ],
+      "raw_norm_box": [
+        213,
+        891,
+        273,
+        908
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_014.png",
+      "crop_w": 67,
+      "crop_h": 24
+    },
+    {
+      "idx": 15,
+      "text": "100",
+      "orientation": "V",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        1150,
+        238,
+        22,
+        43
+      ],
+      "bbox_xyxy": [
+        1150,
+        238,
+        1172,
+        281
+      ],
+      "raw_norm_box": [
+        212,
+        959,
+        250,
+        976
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_015.png",
+      "crop_w": 43,
+      "crop_h": 22
+    },
+    {
+      "idx": 16,
+      "text": "3.3K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        588,
+        271,
+        54,
+        23
+      ],
+      "bbox_xyxy": [
+        588,
+        271,
+        642,
+        294
+      ],
+      "raw_norm_box": [
+        242,
+        491,
+        261,
+        535
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_016.png",
+      "crop_w": 54,
+      "crop_h": 23
+    },
+    {
+      "idx": 17,
+      "text": "0.01",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        725,
+        280,
+        49,
+        25
+      ],
+      "bbox_xyxy": [
+        725,
+        280,
+        774,
+        305
+      ],
+      "raw_norm_box": [
+        251,
+        605,
+        270,
+        645
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_017.png",
+      "crop_w": 49,
+      "crop_h": 25
+    },
+    {
+      "idx": 18,
+      "text": "1",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        409,
+        327,
+        9,
+        20
+      ],
+      "bbox_xyxy": [
+        409,
+        327,
+        418,
+        347
+      ],
+      "raw_norm_box": [
+        292,
+        340,
+        309,
+        348
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_018.png",
+      "crop_w": 9,
+      "crop_h": 20
+    },
+    {
+      "idx": 19,
+      "text": "2",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        481,
+        322,
+        19,
+        31
+      ],
+      "bbox_xyxy": [
+        481,
+        322,
+        500,
+        353
+      ],
+      "raw_norm_box": [
+        293,
+        400,
+        310,
+        412
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_019.png",
+      "crop_w": 19,
+      "crop_h": 31
+    },
+    {
+      "idx": 20,
+      "text": "3",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        555,
+        326,
+        16,
+        22
+      ],
+      "bbox_xyxy": [
+        555,
+        326,
+        571,
+        348
+      ],
+      "raw_norm_box": [
+        293,
+        463,
+        310,
+        474
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_020.png",
+      "crop_w": 16,
+      "crop_h": 22
+    },
+    {
+      "idx": 21,
+      "text": "4",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        630,
+        328,
+        16,
+        20
+      ],
+      "bbox_xyxy": [
+        630,
+        328,
+        646,
+        348
+      ],
+      "raw_norm_box": [
+        293,
+        526,
+        310,
+        538
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_021.png",
+      "crop_w": 16,
+      "crop_h": 20
+    },
+    {
+      "idx": 22,
+      "text": "5",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        701,
+        328,
+        16,
+        20
+      ],
+      "bbox_xyxy": [
+        701,
+        328,
+        717,
+        348
+      ],
+      "raw_norm_box": [
+        294,
+        585,
+        311,
+        597
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_022.png",
+      "crop_w": 16,
+      "crop_h": 20
+    },
+    {
+      "idx": 23,
+      "text": "6",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        774,
+        326,
+        15,
+        21
+      ],
+      "bbox_xyxy": [
+        774,
+        326,
+        789,
+        347
+      ],
+      "raw_norm_box": [
+        292,
+        646,
+        309,
+        658
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_023.png",
+      "crop_w": 15,
+      "crop_h": 21
+    },
+    {
+      "idx": 24,
+      "text": "7",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        849,
+        326,
+        12,
+        20
+      ],
+      "bbox_xyxy": [
+        849,
+        326,
+        861,
+        346
+      ],
+      "raw_norm_box": [
+        291,
+        706,
+        309,
+        718
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_024.png",
+      "crop_w": 12,
+      "crop_h": 20
+    },
+    {
+      "idx": 25,
+      "text": "8",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        920,
+        320,
+        21,
+        31
+      ],
+      "bbox_xyxy": [
+        920,
+        320,
+        941,
+        351
+      ],
+      "raw_norm_box": [
+        291,
+        767,
+        308,
+        779
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_025.png",
+      "crop_w": 21,
+      "crop_h": 31
+    },
+    {
+      "idx": 26,
+      "text": "IC301",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        514,
+        378,
+        77,
+        34
+      ],
+      "bbox_xyxy": [
+        514,
+        378,
+        591,
+        412
+      ],
+      "raw_norm_box": [
+        338,
+        429,
+        367,
+        492
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_026.png",
+      "crop_w": 77,
+      "crop_h": 34
+    },
+    {
+      "idx": 27,
+      "text": "LA1240",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        637,
+        380,
+        100,
+        33
+      ],
+      "bbox_xyxy": [
+        637,
+        380,
+        737,
+        413
+      ],
+      "raw_norm_box": [
+        340,
+        530,
+        368,
+        613
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_027.png",
+      "crop_w": 100,
+      "crop_h": 33
+    },
+    {
+      "idx": 28,
+      "text": "16",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        393,
+        435,
+        28,
+        21
+      ],
+      "bbox_xyxy": [
+        393,
+        435,
+        421,
+        456
+      ],
+      "raw_norm_box": [
+        388,
+        327,
+        406,
+        350
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_028.png",
+      "crop_w": 28,
+      "crop_h": 21
+    },
+    {
+      "idx": 29,
+      "text": "15",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        469,
+        434,
+        29,
+        21
+      ],
+      "bbox_xyxy": [
+        469,
+        434,
+        498,
+        455
+      ],
+      "raw_norm_box": [
+        388,
+        391,
+        406,
+        414
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_029.png",
+      "crop_w": 29,
+      "crop_h": 21
+    },
+    {
+      "idx": 30,
+      "text": "14",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        542,
+        435,
+        29,
+        20
+      ],
+      "bbox_xyxy": [
+        542,
+        435,
+        571,
+        455
+      ],
+      "raw_norm_box": [
+        389,
+        452,
+        406,
+        474
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_030.png",
+      "crop_w": 29,
+      "crop_h": 20
+    },
+    {
+      "idx": 31,
+      "text": "13",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        613,
+        435,
+        29,
+        22
+      ],
+      "bbox_xyxy": [
+        613,
+        435,
+        642,
+        457
+      ],
+      "raw_norm_box": [
+        389,
+        512,
+        406,
+        533
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_031.png",
+      "crop_w": 29,
+      "crop_h": 22
+    },
+    {
+      "idx": 32,
+      "text": "12",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        688,
+        429,
+        33,
+        32
+      ],
+      "bbox_xyxy": [
+        688,
+        429,
+        721,
+        461
+      ],
+      "raw_norm_box": [
+        388,
+        574,
+        406,
+        596
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_032.png",
+      "crop_w": 33,
+      "crop_h": 32
+    },
+    {
+      "idx": 33,
+      "text": "11",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        764,
+        435,
+        24,
+        20
+      ],
+      "bbox_xyxy": [
+        764,
+        435,
+        788,
+        455
+      ],
+      "raw_norm_box": [
+        388,
+        637,
+        406,
+        657
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_033.png",
+      "crop_w": 24,
+      "crop_h": 20
+    },
+    {
+      "idx": 34,
+      "text": "10",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        836,
+        434,
+        27,
+        20
+      ],
+      "bbox_xyxy": [
+        836,
+        434,
+        863,
+        454
+      ],
+      "raw_norm_box": [
+        388,
+        696,
+        406,
+        719
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_034.png",
+      "crop_w": 27,
+      "crop_h": 20
+    },
+    {
+      "idx": 35,
+      "text": "9",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        921,
+        434,
+        15,
+        21
+      ],
+      "bbox_xyxy": [
+        921,
+        434,
+        936,
+        455
+      ],
+      "raw_norm_box": [
+        388,
+        767,
+        405,
+        780
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_035.png",
+      "crop_w": 15,
+      "crop_h": 21
+    },
+    {
+      "idx": 36,
+      "text": "R311",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        347,
+        456,
+        63,
+        29
+      ],
+      "bbox_xyxy": [
+        347,
+        456,
+        410,
+        485
+      ],
+      "raw_norm_box": [
+        408,
+        290,
+        428,
+        342
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_036.png",
+      "crop_w": 63,
+      "crop_h": 29
+    },
+    {
+      "idx": 37,
+      "text": "100",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        352,
+        474,
+        54,
+        31
+      ],
+      "bbox_xyxy": [
+        352,
+        474,
+        406,
+        505
+      ],
+      "raw_norm_box": [
+        429,
+        294,
+        450,
+        338
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_037.png",
+      "crop_w": 54,
+      "crop_h": 31
+    },
+    {
+      "idx": 38,
+      "text": "C315",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        880,
+        543,
+        61,
+        23
+      ],
+      "bbox_xyxy": [
+        880,
+        543,
+        941,
+        566
+      ],
+      "raw_norm_box": [
+        485,
+        734,
+        504,
+        783
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_038.png",
+      "crop_w": 61,
+      "crop_h": 23
+    },
+    {
+      "idx": 39,
+      "text": "0.01",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        886,
+        567,
+        49,
+        23
+      ],
+      "bbox_xyxy": [
+        886,
+        567,
+        935,
+        590
+      ],
+      "raw_norm_box": [
+        507,
+        738,
+        525,
+        779
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_039.png",
+      "crop_w": 49,
+      "crop_h": 23
+    },
+    {
+      "idx": 40,
+      "text": "470/6.3",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        41,
+        603,
+        22,
+        92
+      ],
+      "bbox_xyxy": [
+        41,
+        603,
+        63,
+        695
+      ],
+      "raw_norm_box": [
+        538,
+        34,
+        621,
+        52
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_040.png",
+      "crop_w": 92,
+      "crop_h": 22
+    },
+    {
+      "idx": 41,
+      "text": "R303",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        538,
+        593,
+        23,
+        69
+      ],
+      "bbox_xyxy": [
+        538,
+        593,
+        561,
+        662
+      ],
+      "raw_norm_box": [
+        531,
+        450,
+        590,
+        466
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_041.png",
+      "crop_w": 69,
+      "crop_h": 23
+    },
+    {
+      "idx": 42,
+      "text": "10K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        593,
+        604,
+        22,
+        47
+      ],
+      "bbox_xyxy": [
+        593,
+        604,
+        615,
+        651
+      ],
+      "raw_norm_box": [
+        539,
+        496,
+        581,
+        512
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_042.png",
+      "crop_w": 47,
+      "crop_h": 22
+    },
+    {
+      "idx": 43,
+      "text": "C304",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        16,
+        608,
+        22,
+        69
+      ],
+      "bbox_xyxy": [
+        16,
+        608,
+        38,
+        677
+      ],
+      "raw_norm_box": [
+        543,
+        14,
+        604,
+        30
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_043.png",
+      "crop_w": 69,
+      "crop_h": 22
+    },
+    {
+      "idx": 44,
+      "text": "C313",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        728,
+        622,
+        61,
+        24
+      ],
+      "bbox_xyxy": [
+        728,
+        622,
+        789,
+        646
+      ],
+      "raw_norm_box": [
+        557,
+        608,
+        576,
+        657
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_044.png",
+      "crop_w": 61,
+      "crop_h": 24
+    },
+    {
+      "idx": 45,
+      "text": "R305",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        654,
+        628,
+        64,
+        25
+      ],
+      "bbox_xyxy": [
+        654,
+        628,
+        718,
+        653
+      ],
+      "raw_norm_box": [
+        562,
+        545,
+        581,
+        597
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_045.png",
+      "crop_w": 64,
+      "crop_h": 25
+    },
+    {
+      "idx": 46,
+      "text": "10K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        663,
+        684,
+        46,
+        22
+      ],
+      "bbox_xyxy": [
+        663,
+        684,
+        709,
+        706
+      ],
+      "raw_norm_box": [
+        612,
+        553,
+        630,
+        590
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_046.png",
+      "crop_w": 46,
+      "crop_h": 22
+    },
+    {
+      "idx": 47,
+      "text": "0.0047",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        722,
+        679,
+        86,
+        34
+      ],
+      "bbox_xyxy": [
+        722,
+        679,
+        808,
+        713
+      ],
+      "raw_norm_box": [
+        612,
+        607,
+        631,
+        672
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_047.png",
+      "crop_w": 86,
+      "crop_h": 34
+    },
+    {
+      "idx": 48,
+      "text": "R306",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        724,
+        703,
+        68,
+        32
+      ],
+      "bbox_xyxy": [
+        724,
+        703,
+        792,
+        735
+      ],
+      "raw_norm_box": [
+        633,
+        608,
+        651,
+        659
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_048.png",
+      "crop_w": 68,
+      "crop_h": 32
+    },
+    {
+      "idx": 49,
+      "text": "C318",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1008,
+        693,
+        62,
+        24
+      ],
+      "bbox_xyxy": [
+        1008,
+        693,
+        1070,
+        717
+      ],
+      "raw_norm_box": [
+        620,
+        840,
+        639,
+        891
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_049.png",
+      "crop_w": 62,
+      "crop_h": 24
+    },
+    {
+      "idx": 50,
+      "text": "C309",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        466,
+        733,
+        23,
+        66
+      ],
+      "bbox_xyxy": [
+        466,
+        733,
+        489,
+        799
+      ],
+      "raw_norm_box": [
+        654,
+        389,
+        713,
+        406
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_050.png",
+      "crop_w": 66,
+      "crop_h": 23
+    },
+    {
+      "idx": 51,
+      "text": "4.7/25",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        510,
+        724,
+        26,
+        80
+      ],
+      "bbox_xyxy": [
+        510,
+        724,
+        536,
+        804
+      ],
+      "raw_norm_box": [
+        647,
+        427,
+        716,
+        446
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_051.png",
+      "crop_w": 80,
+      "crop_h": 26
+    },
+    {
+      "idx": 52,
+      "text": "C310",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        540,
+        736,
+        22,
+        61
+      ],
+      "bbox_xyxy": [
+        540,
+        736,
+        562,
+        797
+      ],
+      "raw_norm_box": [
+        656,
+        451,
+        711,
+        467
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_052.png",
+      "crop_w": 61,
+      "crop_h": 22
+    },
+    {
+      "idx": 53,
+      "text": "3.3/25",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        584,
+        721,
+        27,
+        78
+      ],
+      "bbox_xyxy": [
+        584,
+        721,
+        611,
+        799
+      ],
+      "raw_norm_box": [
+        644,
+        488,
+        713,
+        507
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_053.png",
+      "crop_w": 78,
+      "crop_h": 27
+    },
+    {
+      "idx": 54,
+      "text": "1K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        748,
+        757,
+        30,
+        19
+      ],
+      "bbox_xyxy": [
+        748,
+        757,
+        778,
+        776
+      ],
+      "raw_norm_box": [
+        675,
+        624,
+        692,
+        648
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_054.png",
+      "crop_w": 30,
+      "crop_h": 19
+    },
+    {
+      "idx": 55,
+      "text": "0.022",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1003,
+        759,
+        78,
+        26
+      ],
+      "bbox_xyxy": [
+        1003,
+        759,
+        1081,
+        785
+      ],
+      "raw_norm_box": [
+        679,
+        836,
+        699,
+        900
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_055.png",
+      "crop_w": 78,
+      "crop_h": 26
+    },
+    {
+      "idx": 56,
+      "text": "C307",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        363,
+        784,
+        22,
+        70
+      ],
+      "bbox_xyxy": [
+        363,
+        784,
+        385,
+        854
+      ],
+      "raw_norm_box": [
+        699,
+        303,
+        761,
+        320
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_056.png",
+      "crop_w": 70,
+      "crop_h": 22
+    },
+    {
+      "idx": 57,
+      "text": "0.0022",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        700,
+        771,
+        24,
+        82
+      ],
+      "bbox_xyxy": [
+        700,
+        771,
+        724,
+        853
+      ],
+      "raw_norm_box": [
+        689,
+        584,
+        761,
+        601
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_057.png",
+      "crop_w": 82,
+      "crop_h": 24
+    },
+    {
+      "idx": 58,
+      "text": "C317",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        965,
+        776,
+        21,
+        63
+      ],
+      "bbox_xyxy": [
+        965,
+        776,
+        986,
+        839
+      ],
+      "raw_norm_box": [
+        694,
+        804,
+        748,
+        821
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_058.png",
+      "crop_w": 63,
+      "crop_h": 21
+    },
+    {
+      "idx": 59,
+      "text": "C321",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1089,
+        765,
+        22,
+        60
+      ],
+      "bbox_xyxy": [
+        1089,
+        765,
+        1111,
+        825
+      ],
+      "raw_norm_box": [
+        681,
+        908,
+        735,
+        924
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_059.png",
+      "crop_w": 60,
+      "crop_h": 22
+    },
+    {
+      "idx": 60,
+      "text": "47/16",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1160,
+        770,
+        22,
+        70
+      ],
+      "bbox_xyxy": [
+        1160,
+        770,
+        1182,
+        840
+      ],
+      "raw_norm_box": [
+        689,
+        967,
+        750,
+        984
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_060.png",
+      "crop_w": 70,
+      "crop_h": 22
+    },
+    {
+      "idx": 61,
+      "text": "0.01",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        384,
+        791,
+        22,
+        51
+      ],
+      "bbox_xyxy": [
+        384,
+        791,
+        406,
+        842
+      ],
+      "raw_norm_box": [
+        708,
+        322,
+        751,
+        338
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_061.png",
+      "crop_w": 51,
+      "crop_h": 22
+    },
+    {
+      "idx": 62,
+      "text": "C311",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        675,
+        790,
+        22,
+        57
+      ],
+      "bbox_xyxy": [
+        675,
+        790,
+        697,
+        847
+      ],
+      "raw_norm_box": [
+        704,
+        563,
+        754,
+        580
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_062.png",
+      "crop_w": 57,
+      "crop_h": 22
+    },
+    {
+      "idx": 63,
+      "text": "R307",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        813,
+        786,
+        22,
+        67
+      ],
+      "bbox_xyxy": [
+        813,
+        786,
+        835,
+        853
+      ],
+      "raw_norm_box": [
+        701,
+        678,
+        761,
+        695
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_063.png",
+      "crop_w": 67,
+      "crop_h": 22
+    },
+    {
+      "idx": 64,
+      "text": "(K)0.01",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        986,
+        787,
+        26,
+        93
+      ],
+      "bbox_xyxy": [
+        986,
+        787,
+        1012,
+        880
+      ],
+      "raw_norm_box": [
+        703,
+        822,
+        785,
+        841
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_064.png",
+      "crop_w": 93,
+      "crop_h": 26
+    },
+    {
+      "idx": 65,
+      "text": "1M",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        846,
+        809,
+        20,
+        40
+      ],
+      "bbox_xyxy": [
+        846,
+        809,
+        866,
+        849
+      ],
+      "raw_norm_box": [
+        721,
+        706,
+        758,
+        722
+      ],
+      "crop_path": "training/gemini_ocr_dataset/crops/train/yamaha_tr_08_am_ic301_la1240_065.png",
+      "crop_w": 40,
+      "crop_h": 20
+    }
+  ]
+}

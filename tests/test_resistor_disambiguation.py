@@ -19,7 +19,7 @@ Disambiguation (`backend/vector_decomp/ocr_annotator.py`):
 4. Color-aware red-ink DC bias voltage rejection (`bgr` kwarg on `extract_ocr_tokens` and
    `extract_local_ocr_for_elements`) on synthetic red-on-white & real Yamaha/Toshiba crops.
 5. Joint dual-token `(RefDes, Value)` stack scoring & explicit-unit resistor value preference.
-6. Real-world integration gates on Pioneer SX-550 (`360edf-tuner.png`) and Yamaha CR-620 tiles.
+6. Real-world integration gates on Pioneer SX-550 (`pioneer_sx550.png`) and Yamaha CR-620 tiles.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vintage_library import parse_spice_value
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SX550_PATH = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
+SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 YAMAHA_TILE_DIR = ROOT_DIR / "training" / "yamaha_tiles" / "images"
 TOSHIBA_TILE_DIR = ROOT_DIR / "training" / "multi_brand_tiles" / "images"
 
@@ -453,7 +453,7 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
     def _assert_no_non_e24_bare_res(comps, label: str):
         bad = []
         for c in comps:
-            if c.type != "res":
+            if c.type not in ("res", "varres"):
                 continue
             v = (c.value or "").strip()
             if re.fullmatch(r"\d+(?:\.\d+)?", v):
@@ -466,13 +466,15 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
                     bad.append((c.refdes, v))
         assert not bad, f"{label} has non-E24/decimal>=10 bare resistor values: {bad}"
 
-    # 1. Yamaha Power Driver (tr_18): VR701='10k' (not '707'), R717='390' (from '2P390')
+    # 1. Yamaha Power Driver (tr_18): VR701='10k' (now classified as varres, not '707'), R717='390' (from '2P390')
     p_tr18 = YAMAHA_TILE_DIR / "tr_18_driver_upper_ic701_ic703.png"
     res18 = extract_schematic_from_gif(p_tr18.read_bytes(), filename=p_tr18.name, options=CVOptions())
     comps18 = res18["schematic"].components
     _assert_no_non_e24_bare_res(comps18, "Yamaha tr_18")
-    by_ref18 = {(c.refdes or "").upper(): c for c in comps18 if c.type == "res"}
-    assert "VR701" in by_ref18 and by_ref18["VR701"].value == "10k", f"VR701 wrong: {by_ref18.get('VR701')}"
+    by_ref18 = {(c.refdes or "").upper(): c for c in comps18 if c.type in ("res", "varres")}
+    assert "VR701" in by_ref18 and by_ref18["VR701"].value == "10k" and by_ref18["VR701"].type == "varres", (
+        f"VR701 wrong: {by_ref18.get('VR701')}"
+    )
     assert "R717" in by_ref18 and by_ref18["R717"].value == "390", f"R717 wrong: {by_ref18.get('R717')}"
 
     # 2. Yamaha MPX (val_02): no '25' cap-rating leak, R225 recovered
@@ -501,7 +503,7 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
 @pytest.mark.skipif(not SX550_PATH.is_file(), reason="Full Pioneer SX-550 scan not present")
 def test_real_pioneer_sx550_zero_non_e24_resistor_errors_and_all_28_part_numbers():
     """
-    Full-sheet Pioneer SX-550 (`360edf-tuner.png`) regression & accuracy gate:
+    Full-sheet Pioneer SX-550 (`pioneer_sx550.png`) regression & accuracy gate:
       - ZERO non-E24 bare-integer resistor values (baseline had 7: R57=23, R81=38, R88=42,
         R104=34, R127=94, R189=58, R182=600).
       - All 28/28 printed Pioneer SX-550 part numbers remain matched!

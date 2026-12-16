@@ -1,0 +1,4789 @@
+{
+  "dataset_dir": "/Users/vofitserov/CircutConverter/training/gemini_ocr_dataset",
+  "modes": [
+    "single",
+    "local"
+  ],
+  "single": {
+    "val_before": {
+      "mode": "single",
+      "n_tiles": 10,
+      "total_gt": 570,
+      "total_preds": 609,
+      "det_recall": 0.9859649122807017,
+      "det_precision": 0.9359605911330049,
+      "det_f1": 0.9603122498718444,
+      "exact_recall": 0.9052631578947369,
+      "exact_precision": 0.8472906403940886,
+      "exact_f1": 0.8753180661577608,
+      "fuzzy_recall": 0.9508771929824561,
+      "fuzzy_precision": 0.8916256157635468,
+      "fuzzy_f1": 0.9202986922831573,
+      "mean_runtime_ms": 362.0994791970588,
+      "breakdown": {
+        "overall": {
+          "total": 570,
+          "det_tp": 562,
+          "exact_tp": 516,
+          "fuzzy_tp": 542,
+          "det_recall": 0.9859649122807017,
+          "exact_recall": 0.9052631578947369,
+          "fuzzy_recall": 0.9508771929824561
+        },
+        "horizontal": {
+          "total": 367,
+          "det_tp": 360,
+          "exact_tp": 329,
+          "fuzzy_tp": 346,
+          "det_recall": 0.9809264305177112,
+          "exact_recall": 0.896457765667575,
+          "fuzzy_recall": 0.9427792915531336
+        },
+        "vertical": {
+          "total": 203,
+          "det_tp": 202,
+          "exact_tp": 187,
+          "fuzzy_tp": 196,
+          "det_recall": 0.9950738916256158,
+          "exact_recall": 0.9211822660098522,
+          "fuzzy_recall": 0.9655172413793104
+        },
+        "subscript": {
+          "total": 92,
+          "det_tp": 92,
+          "exact_tp": 90,
+          "fuzzy_tp": 92,
+          "det_recall": 1.0,
+          "exact_recall": 0.9782608695652174,
+          "fuzzy_recall": 1.0
+        },
+        "numbers": {
+          "total": 156,
+          "det_tp": 154,
+          "exact_tp": 143,
+          "fuzzy_tp": 147,
+          "det_recall": 0.9871794871794872,
+          "exact_recall": 0.9166666666666666,
+          "fuzzy_recall": 0.9423076923076923
+        },
+        "short_1_2": {
+          "total": 133,
+          "det_tp": 128,
+          "exact_tp": 118,
+          "fuzzy_tp": 119,
+          "det_recall": 0.9624060150375939,
+          "exact_recall": 0.8872180451127819,
+          "fuzzy_recall": 0.8947368421052632
+        },
+        "pin_number": {
+          "total": 65,
+          "det_tp": 64,
+          "exact_tp": 62,
+          "fuzzy_tp": 62,
+          "det_recall": 0.9846153846153847,
+          "exact_recall": 0.9538461538461539,
+          "fuzzy_recall": 0.9538461538461539
+        },
+        "refdes": {
+          "total": 224,
+          "det_tp": 223,
+          "exact_tp": 213,
+          "fuzzy_tp": 220,
+          "det_recall": 0.9955357142857143,
+          "exact_recall": 0.9508928571428571,
+          "fuzzy_recall": 0.9821428571428571
+        },
+        "value": {
+          "total": 172,
+          "det_tp": 171,
+          "exact_tp": 162,
+          "fuzzy_tp": 167,
+          "det_recall": 0.9941860465116279,
+          "exact_recall": 0.9418604651162791,
+          "fuzzy_recall": 0.9709302325581395
+        },
+        "part_number": {
+          "total": 35,
+          "det_tp": 34,
+          "exact_tp": 22,
+          "fuzzy_tp": 32,
+          "det_recall": 0.9714285714285714,
+          "exact_recall": 0.6285714285714286,
+          "fuzzy_recall": 0.9142857142857143
+        }
+      },
+      "per_tile": [
+        {
+          "tile_id": "tile_01_mic_preamp",
+          "brand": "pioneer",
+          "n_gt": 30,
+          "n_pred": 30,
+          "det_recall": 1.0,
+          "exact_recall": 1.0,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 271.7
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "brand": "pioneer",
+          "n_gt": 55,
+          "n_pred": 56,
+          "det_recall": 1.0,
+          "exact_recall": 0.9636363636363636,
+          "fuzzy_recall": 0.9818181818181818,
+          "runtime_ms": 298.0
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "brand": "pioneer",
+          "n_gt": 65,
+          "n_pred": 70,
+          "det_recall": 0.9846153846153847,
+          "exact_recall": 0.8923076923076924,
+          "fuzzy_recall": 0.9384615384615385,
+          "runtime_ms": 257.9
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "brand": "pioneer",
+          "n_gt": 59,
+          "n_pred": 60,
+          "det_recall": 0.9830508474576272,
+          "exact_recall": 0.9661016949152542,
+          "fuzzy_recall": 0.9830508474576272,
+          "runtime_ms": 328.1
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "brand": "toshiba",
+          "n_gt": 64,
+          "n_pred": 76,
+          "det_recall": 1.0,
+          "exact_recall": 0.96875,
+          "fuzzy_recall": 0.96875,
+          "runtime_ms": 600.7
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "brand": "toshiba",
+          "n_gt": 36,
+          "n_pred": 41,
+          "det_recall": 1.0,
+          "exact_recall": 0.8888888888888888,
+          "fuzzy_recall": 0.8888888888888888,
+          "runtime_ms": 354.8
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "brand": "toshiba",
+          "n_gt": 31,
+          "n_pred": 29,
+          "det_recall": 0.967741935483871,
+          "exact_recall": 0.8387096774193549,
+          "fuzzy_recall": 0.9354838709677419,
+          "runtime_ms": 362.0
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "brand": "yamaha",
+          "n_gt": 70,
+          "n_pred": 73,
+          "det_recall": 1.0,
+          "exact_recall": 0.8714285714285714,
+          "fuzzy_recall": 0.9285714285714286,
+          "runtime_ms": 361.6
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "brand": "yamaha",
+          "n_gt": 67,
+          "n_pred": 70,
+          "det_recall": 1.0,
+          "exact_recall": 0.9701492537313433,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 262.1
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "brand": "yamaha",
+          "n_gt": 93,
+          "n_pred": 104,
+          "det_recall": 0.946236559139785,
+          "exact_recall": 0.7741935483870968,
+          "fuzzy_recall": 0.9032258064516129,
+          "runtime_ms": 524.1
+        }
+      ],
+      "missed_examples": [
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "-19V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            560,
+            343,
+            76,
+            34
+          ],
+          "detected": true,
+          "pred_text": "-9V"
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "4.7/35",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            568,
+            497,
+            48,
+            65
+          ],
+          "detected": true,
+          "pred_text": "47u"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "1",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            409,
+            167,
+            9,
+            28
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C61",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            333,
+            195,
+            41,
+            53
+          ],
+          "detected": true,
+          "pred_text": "C67"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "3",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            555,
+            270,
+            22,
+            41
+          ],
+          "detected": true,
+          "pred_text": "T3"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "NO",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            282,
+            35,
+            33
+          ],
+          "detected": true,
+          "pred_text": "0"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "1.6K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            563,
+            319,
+            40,
+            54
+          ],
+          "detected": true,
+          "pred_text": "..6K"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C100",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            226,
+            404,
+            38,
+            47
+          ],
+          "detected": true,
+          "pred_text": "C103"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "51K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            421,
+            33,
+            41
+          ],
+          "detected": true,
+          "pred_text": "151H"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "100/50",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            455,
+            4,
+            40,
+            101
+          ],
+          "detected": true,
+          "pred_text": "100/S0"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "(5W)",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            12,
+            45,
+            74
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "\u03bcPC1161",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            752,
+            1274,
+            385,
+            126
+          ],
+          "detected": true,
+          "pred_text": "116"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "16",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            402,
+            1580,
+            66,
+            69
+          ],
+          "detected": true,
+          "pred_text": "6"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "0.6V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            609,
+            0,
+            127,
+            39
+          ],
+          "detected": true,
+          "pred_text": "2V"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "22K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            926,
+            0,
+            117,
+            33
+          ],
+          "detected": true,
+          "pred_text": "ZR"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "D108",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1118,
+            0,
+            143,
+            34
+          ],
+          "detected": true,
+          "pred_text": "U100"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "33K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            184,
+            684,
+            123,
+            61
+          ],
+          "detected": true,
+          "pred_text": "3.3k"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "1.6A",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            965,
+            380,
+            116,
+            62
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "UL",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            1100,
+            381,
+            75,
+            60
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "16.8V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            472,
+            727,
+            140,
+            69
+          ],
+          "detected": true,
+          "pred_text": "6.8V"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "2SC496-Y",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            1295,
+            471,
+            105
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "C90",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1143,
+            1370,
+            117,
+            72
+          ],
+          "detected": true,
+          "pred_text": "C9C"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "05",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            290,
+            26,
+            28
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R121",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            13,
+            297,
+            66,
+            29
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "\u03bcPC577H",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            172,
+            408,
+            130,
+            35
+          ],
+          "detected": true,
+          "pred_text": "4PC577H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "9.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            237,
+            473,
+            31,
+            68
+          ],
+          "detected": true,
+          "pred_text": ".3"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TC101",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            394,
+            724,
+            27,
+            85
+          ],
+          "detected": true,
+          "pred_text": "C101"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "10\u03bcH",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            851,
+            847,
+            34,
+            72
+          ],
+          "detected": true,
+          "pred_text": "10H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TR2",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1077,
+            873,
+            43,
+            31
+          ],
+          "detected": true,
+          "pred_text": "4"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R201",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1104,
+            1012,
+            16,
+            58
+          ],
+          "detected": true,
+          "pred_text": "201"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "27",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            284,
+            1098,
+            22,
+            22
+          ],
+          "detected": true,
+          "pred_text": "7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "R710",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            340,
+            203,
+            67,
+            22
+          ],
+          "detected": true,
+          "pred_text": "R7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "10KB",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            257,
+            254,
+            62,
+            22
+          ],
+          "detected": true,
+          "pred_text": "210k"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD667(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            707,
+            95,
+            184,
+            42
+          ],
+          "detected": true,
+          "pred_text": "2SD667"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            905,
+            104,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "28.8",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            745,
+            149,
+            65,
+            27
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR805",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            801,
+            137,
+            90,
+            39
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD669(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            63,
+            187,
+            182,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SD669"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            246,
+            194,
+            28,
+            25
+          ],
+          "detected": true,
+          "pred_text": "0R"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1624(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            64,
+            212,
+            215,
+            46
+          ],
+          "detected": true,
+          "pred_text": "SC1624"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "27.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            887,
+            244,
+            29,
+            74
+          ],
+          "detected": true,
+          "pred_text": "27."
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR803",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            333,
+            352,
+            89,
+            44
+          ],
+          "detected": true,
+          "pred_text": "TR1803"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1815(Y,GR)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            432,
+            441,
+            209,
+            45
+          ],
+          "detected": true,
+          "pred_text": "2SC1815"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC2320(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            438,
+            477,
+            201,
+            46
+          ],
+          "detected": true,
+          "pred_text": "2SC232"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "WZ061",
+          "orientation": "V",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            575,
+            538,
+            34,
+            93
+          ],
+          "detected": true,
+          "pred_text": "190ZA0"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-6.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            507,
+            625,
+            27,
+            81
+          ],
+          "detected": true,
+          "pred_text": "C9"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            583,
+            639,
+            25,
+            28
+          ],
+          "detected": true,
+          "pred_text": "10"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-41.6",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            315,
+            814,
+            68,
+            32
+          ],
+          "detected": true,
+          "pred_text": "-416"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SB649(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            945,
+            155,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SB649"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA999(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            413,
+            949,
+            176,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA999"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            123,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA814(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            982,
+            166,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SA814"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            374,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA1015(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            412,
+            987,
+            204,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA1015"
+        }
+      ]
+    },
+    "val_after": {
+      "mode": "single",
+      "n_tiles": 10,
+      "total_gt": 570,
+      "total_preds": 621,
+      "det_recall": 0.987719298245614,
+      "det_precision": 0.9210950080515298,
+      "det_f1": 0.9532444428657482,
+      "exact_recall": 0.9070175438596492,
+      "exact_precision": 0.8325281803542673,
+      "exact_f1": 0.8681780016792612,
+      "fuzzy_recall": 0.9526315789473684,
+      "fuzzy_precision": 0.8760064412238325,
+      "fuzzy_f1": 0.9127136044048738,
+      "mean_runtime_ms": 367.1098248101771,
+      "breakdown": {
+        "overall": {
+          "total": 570,
+          "det_tp": 563,
+          "exact_tp": 517,
+          "fuzzy_tp": 543,
+          "det_recall": 0.987719298245614,
+          "exact_recall": 0.9070175438596492,
+          "fuzzy_recall": 0.9526315789473684
+        },
+        "horizontal": {
+          "total": 367,
+          "det_tp": 361,
+          "exact_tp": 330,
+          "fuzzy_tp": 347,
+          "det_recall": 0.9836512261580381,
+          "exact_recall": 0.8991825613079019,
+          "fuzzy_recall": 0.9455040871934605
+        },
+        "vertical": {
+          "total": 203,
+          "det_tp": 202,
+          "exact_tp": 187,
+          "fuzzy_tp": 196,
+          "det_recall": 0.9950738916256158,
+          "exact_recall": 0.9211822660098522,
+          "fuzzy_recall": 0.9655172413793104
+        },
+        "subscript": {
+          "total": 92,
+          "det_tp": 92,
+          "exact_tp": 90,
+          "fuzzy_tp": 92,
+          "det_recall": 1.0,
+          "exact_recall": 0.9782608695652174,
+          "fuzzy_recall": 1.0
+        },
+        "numbers": {
+          "total": 156,
+          "det_tp": 155,
+          "exact_tp": 144,
+          "fuzzy_tp": 148,
+          "det_recall": 0.9935897435897436,
+          "exact_recall": 0.9230769230769231,
+          "fuzzy_recall": 0.9487179487179487
+        },
+        "short_1_2": {
+          "total": 133,
+          "det_tp": 129,
+          "exact_tp": 119,
+          "fuzzy_tp": 120,
+          "det_recall": 0.9699248120300752,
+          "exact_recall": 0.8947368421052632,
+          "fuzzy_recall": 0.9022556390977443
+        },
+        "pin_number": {
+          "total": 65,
+          "det_tp": 65,
+          "exact_tp": 63,
+          "fuzzy_tp": 63,
+          "det_recall": 1.0,
+          "exact_recall": 0.9692307692307692,
+          "fuzzy_recall": 0.9692307692307692
+        },
+        "refdes": {
+          "total": 224,
+          "det_tp": 223,
+          "exact_tp": 213,
+          "fuzzy_tp": 220,
+          "det_recall": 0.9955357142857143,
+          "exact_recall": 0.9508928571428571,
+          "fuzzy_recall": 0.9821428571428571
+        },
+        "value": {
+          "total": 172,
+          "det_tp": 171,
+          "exact_tp": 162,
+          "fuzzy_tp": 167,
+          "det_recall": 0.9941860465116279,
+          "exact_recall": 0.9418604651162791,
+          "fuzzy_recall": 0.9709302325581395
+        },
+        "part_number": {
+          "total": 35,
+          "det_tp": 34,
+          "exact_tp": 22,
+          "fuzzy_tp": 32,
+          "det_recall": 0.9714285714285714,
+          "exact_recall": 0.6285714285714286,
+          "fuzzy_recall": 0.9142857142857143
+        }
+      },
+      "per_tile": [
+        {
+          "tile_id": "tile_01_mic_preamp",
+          "brand": "pioneer",
+          "n_gt": 30,
+          "n_pred": 30,
+          "det_recall": 1.0,
+          "exact_recall": 1.0,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 183.0
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "brand": "pioneer",
+          "n_gt": 55,
+          "n_pred": 55,
+          "det_recall": 1.0,
+          "exact_recall": 0.9636363636363636,
+          "fuzzy_recall": 0.9818181818181818,
+          "runtime_ms": 265.3
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "brand": "pioneer",
+          "n_gt": 65,
+          "n_pred": 72,
+          "det_recall": 1.0,
+          "exact_recall": 0.9076923076923077,
+          "fuzzy_recall": 0.9538461538461539,
+          "runtime_ms": 265.6
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "brand": "pioneer",
+          "n_gt": 59,
+          "n_pred": 60,
+          "det_recall": 0.9830508474576272,
+          "exact_recall": 0.9661016949152542,
+          "fuzzy_recall": 0.9830508474576272,
+          "runtime_ms": 344.1
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "brand": "toshiba",
+          "n_gt": 64,
+          "n_pred": 78,
+          "det_recall": 1.0,
+          "exact_recall": 0.96875,
+          "fuzzy_recall": 0.96875,
+          "runtime_ms": 666.9
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "brand": "toshiba",
+          "n_gt": 36,
+          "n_pred": 46,
+          "det_recall": 1.0,
+          "exact_recall": 0.8888888888888888,
+          "fuzzy_recall": 0.8888888888888888,
+          "runtime_ms": 331.9
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "brand": "toshiba",
+          "n_gt": 31,
+          "n_pred": 33,
+          "det_recall": 0.967741935483871,
+          "exact_recall": 0.8387096774193549,
+          "fuzzy_recall": 0.9354838709677419,
+          "runtime_ms": 409.3
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "brand": "yamaha",
+          "n_gt": 70,
+          "n_pred": 74,
+          "det_recall": 1.0,
+          "exact_recall": 0.8714285714285714,
+          "fuzzy_recall": 0.9285714285714286,
+          "runtime_ms": 374.4
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "brand": "yamaha",
+          "n_gt": 67,
+          "n_pred": 69,
+          "det_recall": 1.0,
+          "exact_recall": 0.9701492537313433,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 277.3
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "brand": "yamaha",
+          "n_gt": 93,
+          "n_pred": 104,
+          "det_recall": 0.946236559139785,
+          "exact_recall": 0.7741935483870968,
+          "fuzzy_recall": 0.9032258064516129,
+          "runtime_ms": 553.2
+        }
+      ],
+      "missed_examples": [
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "-19V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            560,
+            343,
+            76,
+            34
+          ],
+          "detected": true,
+          "pred_text": "-9V"
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "4.7/35",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            568,
+            497,
+            48,
+            65
+          ],
+          "detected": true,
+          "pred_text": "47u"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C61",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            333,
+            195,
+            41,
+            53
+          ],
+          "detected": true,
+          "pred_text": "C67"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "3",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            555,
+            270,
+            22,
+            41
+          ],
+          "detected": true,
+          "pred_text": "T3"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "NO",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            282,
+            35,
+            33
+          ],
+          "detected": true,
+          "pred_text": "0"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "1.6K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            563,
+            319,
+            40,
+            54
+          ],
+          "detected": true,
+          "pred_text": "..6K"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C100",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            226,
+            404,
+            38,
+            47
+          ],
+          "detected": true,
+          "pred_text": "C103"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "51K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            421,
+            33,
+            41
+          ],
+          "detected": true,
+          "pred_text": "151H"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "100/50",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            455,
+            4,
+            40,
+            101
+          ],
+          "detected": true,
+          "pred_text": "100/S0"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "(5W)",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            12,
+            45,
+            74
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "\u03bcPC1161",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            752,
+            1274,
+            385,
+            126
+          ],
+          "detected": true,
+          "pred_text": "116"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "16",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            402,
+            1580,
+            66,
+            69
+          ],
+          "detected": true,
+          "pred_text": "6"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "0.6V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            609,
+            0,
+            127,
+            39
+          ],
+          "detected": true,
+          "pred_text": "2V"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "22K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            926,
+            0,
+            117,
+            33
+          ],
+          "detected": true,
+          "pred_text": "ZR"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "D108",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1118,
+            0,
+            143,
+            34
+          ],
+          "detected": true,
+          "pred_text": "U100"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "33K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            184,
+            684,
+            123,
+            61
+          ],
+          "detected": true,
+          "pred_text": "3.3k"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "1.6A",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            965,
+            380,
+            116,
+            62
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "UL",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            1100,
+            381,
+            75,
+            60
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "16.8V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            472,
+            727,
+            140,
+            69
+          ],
+          "detected": true,
+          "pred_text": "6.8V"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "2SC496-Y",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            1295,
+            471,
+            105
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "C90",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1143,
+            1370,
+            117,
+            72
+          ],
+          "detected": true,
+          "pred_text": "C9C"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "05",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            290,
+            26,
+            28
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R121",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            13,
+            297,
+            66,
+            29
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "\u03bcPC577H",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            172,
+            408,
+            130,
+            35
+          ],
+          "detected": true,
+          "pred_text": "4PC577H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "9.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            237,
+            473,
+            31,
+            68
+          ],
+          "detected": true,
+          "pred_text": ".3"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TC101",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            394,
+            724,
+            27,
+            85
+          ],
+          "detected": true,
+          "pred_text": "C101"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "10\u03bcH",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            851,
+            847,
+            34,
+            72
+          ],
+          "detected": true,
+          "pred_text": "10H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TR2",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1077,
+            873,
+            43,
+            31
+          ],
+          "detected": true,
+          "pred_text": "4"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R201",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1104,
+            1012,
+            16,
+            58
+          ],
+          "detected": true,
+          "pred_text": "201"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "27",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            284,
+            1098,
+            22,
+            22
+          ],
+          "detected": true,
+          "pred_text": "7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "R710",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            340,
+            203,
+            67,
+            22
+          ],
+          "detected": true,
+          "pred_text": "R7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "10KB",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            257,
+            254,
+            62,
+            22
+          ],
+          "detected": true,
+          "pred_text": "210k"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD667(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            707,
+            95,
+            184,
+            42
+          ],
+          "detected": true,
+          "pred_text": "2SD667"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            905,
+            104,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "28.8",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            745,
+            149,
+            65,
+            27
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR805",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            801,
+            137,
+            90,
+            39
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD669(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            63,
+            187,
+            182,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SD669"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            246,
+            194,
+            28,
+            25
+          ],
+          "detected": true,
+          "pred_text": "0R"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1624(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            64,
+            212,
+            215,
+            46
+          ],
+          "detected": true,
+          "pred_text": "SC1624"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "27.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            887,
+            244,
+            29,
+            74
+          ],
+          "detected": true,
+          "pred_text": "27."
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR803",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            333,
+            352,
+            89,
+            44
+          ],
+          "detected": true,
+          "pred_text": "TR1803"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1815(Y,GR)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            432,
+            441,
+            209,
+            45
+          ],
+          "detected": true,
+          "pred_text": "2SC1815"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC2320(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            438,
+            477,
+            201,
+            46
+          ],
+          "detected": true,
+          "pred_text": "2SC232"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "WZ061",
+          "orientation": "V",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            575,
+            538,
+            34,
+            93
+          ],
+          "detected": true,
+          "pred_text": "190ZA0"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-6.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            507,
+            625,
+            27,
+            81
+          ],
+          "detected": true,
+          "pred_text": "C9"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            583,
+            639,
+            25,
+            28
+          ],
+          "detected": true,
+          "pred_text": "10"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-41.6",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            315,
+            814,
+            68,
+            32
+          ],
+          "detected": true,
+          "pred_text": "-416"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SB649(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            945,
+            155,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SB649"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA999(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            413,
+            949,
+            176,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA999"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            123,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA814(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            982,
+            166,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SA814"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            374,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA1015(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            412,
+            987,
+            204,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA1015"
+        }
+      ]
+    }
+  },
+  "local": {
+    "val_before": {
+      "mode": "local",
+      "n_tiles": 10,
+      "total_gt": 570,
+      "total_preds": 583,
+      "det_recall": 0.9631578947368421,
+      "det_precision": 0.9536878216123499,
+      "det_f1": 0.958399464981232,
+      "exact_recall": 0.8631578947368421,
+      "exact_precision": 0.8439108061749572,
+      "exact_f1": 0.8534258456201215,
+      "fuzzy_recall": 0.9175438596491228,
+      "fuzzy_precision": 0.8987993138936535,
+      "fuzzy_f1": 0.9080748655127909,
+      "mean_runtime_ms": 303.3977541956119,
+      "breakdown": {
+        "overall": {
+          "total": 570,
+          "det_tp": 549,
+          "exact_tp": 492,
+          "fuzzy_tp": 523,
+          "det_recall": 0.9631578947368421,
+          "exact_recall": 0.8631578947368421,
+          "fuzzy_recall": 0.9175438596491228
+        },
+        "horizontal": {
+          "total": 367,
+          "det_tp": 348,
+          "exact_tp": 305,
+          "fuzzy_tp": 327,
+          "det_recall": 0.9482288828337875,
+          "exact_recall": 0.8310626702997275,
+          "fuzzy_recall": 0.8910081743869209
+        },
+        "vertical": {
+          "total": 203,
+          "det_tp": 201,
+          "exact_tp": 187,
+          "fuzzy_tp": 196,
+          "det_recall": 0.9901477832512315,
+          "exact_recall": 0.9211822660098522,
+          "fuzzy_recall": 0.9655172413793104
+        },
+        "subscript": {
+          "total": 92,
+          "det_tp": 92,
+          "exact_tp": 90,
+          "fuzzy_tp": 92,
+          "det_recall": 1.0,
+          "exact_recall": 0.9782608695652174,
+          "fuzzy_recall": 1.0
+        },
+        "numbers": {
+          "total": 156,
+          "det_tp": 152,
+          "exact_tp": 136,
+          "fuzzy_tp": 141,
+          "det_recall": 0.9743589743589743,
+          "exact_recall": 0.8717948717948718,
+          "fuzzy_recall": 0.9038461538461539
+        },
+        "short_1_2": {
+          "total": 133,
+          "det_tp": 128,
+          "exact_tp": 115,
+          "fuzzy_tp": 116,
+          "det_recall": 0.9624060150375939,
+          "exact_recall": 0.8646616541353384,
+          "fuzzy_recall": 0.8721804511278195
+        },
+        "pin_number": {
+          "total": 65,
+          "det_tp": 64,
+          "exact_tp": 59,
+          "fuzzy_tp": 59,
+          "det_recall": 0.9846153846153847,
+          "exact_recall": 0.9076923076923077,
+          "fuzzy_recall": 0.9076923076923077
+        },
+        "refdes": {
+          "total": 224,
+          "det_tp": 213,
+          "exact_tp": 201,
+          "fuzzy_tp": 209,
+          "det_recall": 0.9508928571428571,
+          "exact_recall": 0.8973214285714286,
+          "fuzzy_recall": 0.9330357142857143
+        },
+        "value": {
+          "total": 172,
+          "det_tp": 170,
+          "exact_tp": 155,
+          "fuzzy_tp": 162,
+          "det_recall": 0.9883720930232558,
+          "exact_recall": 0.9011627906976745,
+          "fuzzy_recall": 0.9418604651162791
+        },
+        "part_number": {
+          "total": 35,
+          "det_tp": 34,
+          "exact_tp": 23,
+          "fuzzy_tp": 34,
+          "det_recall": 0.9714285714285714,
+          "exact_recall": 0.6571428571428571,
+          "fuzzy_recall": 0.9714285714285714
+        }
+      },
+      "per_tile": [
+        {
+          "tile_id": "tile_01_mic_preamp",
+          "brand": "pioneer",
+          "n_gt": 30,
+          "n_pred": 30,
+          "det_recall": 1.0,
+          "exact_recall": 1.0,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 164.4
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "brand": "pioneer",
+          "n_gt": 55,
+          "n_pred": 56,
+          "det_recall": 1.0,
+          "exact_recall": 0.9636363636363636,
+          "fuzzy_recall": 0.9818181818181818,
+          "runtime_ms": 259.7
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "brand": "pioneer",
+          "n_gt": 65,
+          "n_pred": 70,
+          "det_recall": 0.9846153846153847,
+          "exact_recall": 0.8923076923076924,
+          "fuzzy_recall": 0.9384615384615385,
+          "runtime_ms": 246.2
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "brand": "pioneer",
+          "n_gt": 59,
+          "n_pred": 60,
+          "det_recall": 0.9830508474576272,
+          "exact_recall": 0.9661016949152542,
+          "fuzzy_recall": 0.9830508474576272,
+          "runtime_ms": 337.1
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "brand": "toshiba",
+          "n_gt": 64,
+          "n_pred": 51,
+          "det_recall": 0.796875,
+          "exact_recall": 0.59375,
+          "fuzzy_recall": 0.671875,
+          "runtime_ms": 325.8
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "brand": "toshiba",
+          "n_gt": 36,
+          "n_pred": 40,
+          "det_recall": 1.0,
+          "exact_recall": 0.8611111111111112,
+          "fuzzy_recall": 0.8611111111111112,
+          "runtime_ms": 282.0
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "brand": "toshiba",
+          "n_gt": 31,
+          "n_pred": 30,
+          "det_recall": 1.0,
+          "exact_recall": 0.8709677419354839,
+          "fuzzy_recall": 0.967741935483871,
+          "runtime_ms": 315.7
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "brand": "yamaha",
+          "n_gt": 70,
+          "n_pred": 73,
+          "det_recall": 1.0,
+          "exact_recall": 0.8714285714285714,
+          "fuzzy_recall": 0.9285714285714286,
+          "runtime_ms": 345.2
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "brand": "yamaha",
+          "n_gt": 67,
+          "n_pred": 70,
+          "det_recall": 1.0,
+          "exact_recall": 0.9701492537313433,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 266.5
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "brand": "yamaha",
+          "n_gt": 93,
+          "n_pred": 103,
+          "det_recall": 0.9354838709677419,
+          "exact_recall": 0.7741935483870968,
+          "fuzzy_recall": 0.9032258064516129,
+          "runtime_ms": 491.3
+        }
+      ],
+      "missed_examples": [
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "-19V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            560,
+            343,
+            76,
+            34
+          ],
+          "detected": true,
+          "pred_text": "-9V"
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "4.7/35",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            568,
+            497,
+            48,
+            65
+          ],
+          "detected": true,
+          "pred_text": "47u"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "1",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            409,
+            167,
+            9,
+            28
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C61",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            333,
+            195,
+            41,
+            53
+          ],
+          "detected": true,
+          "pred_text": "C67"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "3",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            555,
+            270,
+            22,
+            41
+          ],
+          "detected": true,
+          "pred_text": "T3"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "NO",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            282,
+            35,
+            33
+          ],
+          "detected": true,
+          "pred_text": "0"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "1.6K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            563,
+            319,
+            40,
+            54
+          ],
+          "detected": true,
+          "pred_text": "..6K"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C100",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            226,
+            404,
+            38,
+            47
+          ],
+          "detected": true,
+          "pred_text": "C103"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "51K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            421,
+            33,
+            41
+          ],
+          "detected": true,
+          "pred_text": "151H"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "100/50",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            455,
+            4,
+            40,
+            101
+          ],
+          "detected": true,
+          "pred_text": "100/S0"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "(5W)",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            12,
+            45,
+            74
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R204",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            692,
+            107,
+            152,
+            62
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C217",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1072,
+            84,
+            139,
+            61
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R203",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            226,
+            138,
+            152,
+            62
+          ],
+          "detected": true,
+          "pred_text": "7"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C216",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1647,
+            114,
+            135,
+            61
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "22K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            704,
+            168,
+            108,
+            62
+          ],
+          "detected": true,
+          "pred_text": "2ZR"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "0.022",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            1046,
+            150,
+            179,
+            63
+          ],
+          "detected": true,
+          "pred_text": "9"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "470/16",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            1631,
+            183,
+            209,
+            61
+          ],
+          "detected": true,
+          "pred_text": "4"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C202",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            171,
+            635,
+            154,
+            63
+          ],
+          "detected": true,
+          "pred_text": "02"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "470P",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            180,
+            718,
+            161,
+            62
+          ],
+          "detected": true,
+          "pred_text": "170p"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "10V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            486,
+            866,
+            98,
+            63
+          ],
+          "detected": true,
+          "pred_text": "110V"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "470P",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            685,
+            862,
+            166,
+            67
+          ],
+          "detected": true,
+          "pred_text": "470f"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "L201",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1674,
+            1140,
+            133,
+            63
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "L202",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1675,
+            1236,
+            148,
+            63
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "\u03bcPC1161",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            752,
+            1274,
+            385,
+            126
+          ],
+          "detected": true,
+          "pred_text": "C116"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "13.5V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            18,
+            1574,
+            161,
+            65
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "16",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            402,
+            1580,
+            66,
+            69
+          ],
+          "detected": true,
+          "pred_text": "1"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "15",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            623,
+            1578,
+            62,
+            70
+          ],
+          "detected": true,
+          "pred_text": "1"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "14",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            829,
+            1579,
+            60,
+            66
+          ],
+          "detected": true,
+          "pred_text": "121"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "13",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            1028,
+            1580,
+            65,
+            68
+          ],
+          "detected": true,
+          "pred_text": "1"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "1.9V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            1393,
+            1633,
+            112,
+            62
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R209",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1385,
+            1701,
+            149,
+            62
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C204",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            452,
+            1728,
+            147,
+            64
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R222",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            662,
+            1757,
+            141,
+            61
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C213",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            873,
+            1750,
+            149,
+            69
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C203",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1124,
+            1753,
+            146,
+            63
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "12K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            1399,
+            1766,
+            103,
+            54
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "0.6V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            609,
+            0,
+            127,
+            39
+          ],
+          "detected": true,
+          "pred_text": "2V"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "22K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            926,
+            0,
+            117,
+            33
+          ],
+          "detected": true,
+          "pred_text": "ZR"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "D108",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1118,
+            0,
+            143,
+            34
+          ],
+          "detected": true,
+          "pred_text": "U100"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "33K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            184,
+            684,
+            123,
+            61
+          ],
+          "detected": true,
+          "pred_text": "3.3k"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "33K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            288,
+            1210,
+            113,
+            63
+          ],
+          "detected": true,
+          "pred_text": "3.3k"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "1.6A",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            965,
+            380,
+            116,
+            62
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "UL",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            1100,
+            381,
+            75,
+            60
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "16.8V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            472,
+            727,
+            140,
+            69
+          ],
+          "detected": true,
+          "pred_text": "6.8V"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "C90",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1143,
+            1370,
+            117,
+            72
+          ],
+          "detected": true,
+          "pred_text": "C9C"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "05",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            290,
+            26,
+            28
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R121",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            13,
+            297,
+            66,
+            29
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "\u03bcPC577H",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            172,
+            408,
+            130,
+            35
+          ],
+          "detected": true,
+          "pred_text": "4PC577H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "9.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            237,
+            473,
+            31,
+            68
+          ],
+          "detected": true,
+          "pred_text": ".3"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TC101",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            394,
+            724,
+            27,
+            85
+          ],
+          "detected": true,
+          "pred_text": "C101"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "10\u03bcH",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            851,
+            847,
+            34,
+            72
+          ],
+          "detected": true,
+          "pred_text": "10H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TR2",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1077,
+            873,
+            43,
+            31
+          ],
+          "detected": true,
+          "pred_text": "4"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R201",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1104,
+            1012,
+            16,
+            58
+          ],
+          "detected": true,
+          "pred_text": "201"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "27",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            284,
+            1098,
+            22,
+            22
+          ],
+          "detected": true,
+          "pred_text": "7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "R710",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            340,
+            203,
+            67,
+            22
+          ],
+          "detected": true,
+          "pred_text": "R7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "10KB",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            257,
+            254,
+            62,
+            22
+          ],
+          "detected": true,
+          "pred_text": "210k"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD667(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            707,
+            95,
+            184,
+            42
+          ],
+          "detected": true,
+          "pred_text": "2SD667"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            905,
+            104,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "28.8",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            745,
+            149,
+            65,
+            27
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR805",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            801,
+            137,
+            90,
+            39
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD669(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            63,
+            187,
+            182,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SD669"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            246,
+            194,
+            28,
+            25
+          ],
+          "detected": true,
+          "pred_text": "0R"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1624(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            64,
+            212,
+            215,
+            46
+          ],
+          "detected": true,
+          "pred_text": "SC1624"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "27.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            887,
+            244,
+            29,
+            74
+          ],
+          "detected": true,
+          "pred_text": "27."
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR803",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            333,
+            352,
+            89,
+            44
+          ],
+          "detected": true,
+          "pred_text": "TR1803"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1815(Y,GR)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            432,
+            441,
+            209,
+            45
+          ],
+          "detected": true,
+          "pred_text": "2SC1815"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC2320(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            438,
+            477,
+            201,
+            46
+          ],
+          "detected": true,
+          "pred_text": "2SC232"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "WZ061",
+          "orientation": "V",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            575,
+            538,
+            34,
+            93
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-6.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            507,
+            625,
+            27,
+            81
+          ],
+          "detected": true,
+          "pred_text": "C9"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            583,
+            639,
+            25,
+            28
+          ],
+          "detected": true,
+          "pred_text": "10"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-41.6",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            315,
+            814,
+            68,
+            32
+          ],
+          "detected": true,
+          "pred_text": "-416"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SB649(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            945,
+            155,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SB649"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA999(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            413,
+            949,
+            176,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA999"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            123,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA814(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            982,
+            166,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SA814"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            374,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA1015(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            412,
+            987,
+            204,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA1015"
+        }
+      ]
+    },
+    "val_after": {
+      "mode": "local",
+      "n_tiles": 10,
+      "total_gt": 570,
+      "total_preds": 598,
+      "det_recall": 0.9631578947368421,
+      "det_precision": 0.9331103678929766,
+      "det_f1": 0.9478960706229635,
+      "exact_recall": 0.8649122807017544,
+      "exact_precision": 0.8244147157190636,
+      "exact_f1": 0.8441780821917808,
+      "fuzzy_recall": 0.9192982456140351,
+      "fuzzy_precision": 0.8779264214046822,
+      "fuzzy_f1": 0.8981361471232545,
+      "mean_runtime_ms": 317.7883585100062,
+      "breakdown": {
+        "overall": {
+          "total": 570,
+          "det_tp": 549,
+          "exact_tp": 493,
+          "fuzzy_tp": 524,
+          "det_recall": 0.9631578947368421,
+          "exact_recall": 0.8649122807017544,
+          "fuzzy_recall": 0.9192982456140351
+        },
+        "horizontal": {
+          "total": 367,
+          "det_tp": 348,
+          "exact_tp": 306,
+          "fuzzy_tp": 328,
+          "det_recall": 0.9482288828337875,
+          "exact_recall": 0.8337874659400545,
+          "fuzzy_recall": 0.8937329700272479
+        },
+        "vertical": {
+          "total": 203,
+          "det_tp": 201,
+          "exact_tp": 187,
+          "fuzzy_tp": 196,
+          "det_recall": 0.9901477832512315,
+          "exact_recall": 0.9211822660098522,
+          "fuzzy_recall": 0.9655172413793104
+        },
+        "subscript": {
+          "total": 92,
+          "det_tp": 92,
+          "exact_tp": 90,
+          "fuzzy_tp": 92,
+          "det_recall": 1.0,
+          "exact_recall": 0.9782608695652174,
+          "fuzzy_recall": 1.0
+        },
+        "numbers": {
+          "total": 156,
+          "det_tp": 153,
+          "exact_tp": 137,
+          "fuzzy_tp": 142,
+          "det_recall": 0.9807692307692307,
+          "exact_recall": 0.8782051282051282,
+          "fuzzy_recall": 0.9102564102564102
+        },
+        "short_1_2": {
+          "total": 133,
+          "det_tp": 129,
+          "exact_tp": 116,
+          "fuzzy_tp": 117,
+          "det_recall": 0.9699248120300752,
+          "exact_recall": 0.8721804511278195,
+          "fuzzy_recall": 0.8796992481203008
+        },
+        "pin_number": {
+          "total": 65,
+          "det_tp": 65,
+          "exact_tp": 60,
+          "fuzzy_tp": 60,
+          "det_recall": 1.0,
+          "exact_recall": 0.9230769230769231,
+          "fuzzy_recall": 0.9230769230769231
+        },
+        "refdes": {
+          "total": 224,
+          "det_tp": 212,
+          "exact_tp": 201,
+          "fuzzy_tp": 209,
+          "det_recall": 0.9464285714285714,
+          "exact_recall": 0.8973214285714286,
+          "fuzzy_recall": 0.9330357142857143
+        },
+        "value": {
+          "total": 172,
+          "det_tp": 170,
+          "exact_tp": 155,
+          "fuzzy_tp": 162,
+          "det_recall": 0.9883720930232558,
+          "exact_recall": 0.9011627906976745,
+          "fuzzy_recall": 0.9418604651162791
+        },
+        "part_number": {
+          "total": 35,
+          "det_tp": 34,
+          "exact_tp": 23,
+          "fuzzy_tp": 34,
+          "det_recall": 0.9714285714285714,
+          "exact_recall": 0.6571428571428571,
+          "fuzzy_recall": 0.9714285714285714
+        }
+      },
+      "per_tile": [
+        {
+          "tile_id": "tile_01_mic_preamp",
+          "brand": "pioneer",
+          "n_gt": 30,
+          "n_pred": 30,
+          "det_recall": 1.0,
+          "exact_recall": 1.0,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 172.0
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "brand": "pioneer",
+          "n_gt": 55,
+          "n_pred": 55,
+          "det_recall": 1.0,
+          "exact_recall": 0.9636363636363636,
+          "fuzzy_recall": 0.9818181818181818,
+          "runtime_ms": 260.5
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "brand": "pioneer",
+          "n_gt": 65,
+          "n_pred": 72,
+          "det_recall": 1.0,
+          "exact_recall": 0.9076923076923077,
+          "fuzzy_recall": 0.9538461538461539,
+          "runtime_ms": 256.0
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "brand": "pioneer",
+          "n_gt": 59,
+          "n_pred": 60,
+          "det_recall": 0.9830508474576272,
+          "exact_recall": 0.9661016949152542,
+          "fuzzy_recall": 0.9830508474576272,
+          "runtime_ms": 319.6
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "brand": "toshiba",
+          "n_gt": 64,
+          "n_pred": 55,
+          "det_recall": 0.78125,
+          "exact_recall": 0.59375,
+          "fuzzy_recall": 0.671875,
+          "runtime_ms": 366.7
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "brand": "toshiba",
+          "n_gt": 36,
+          "n_pred": 46,
+          "det_recall": 1.0,
+          "exact_recall": 0.8611111111111112,
+          "fuzzy_recall": 0.8611111111111112,
+          "runtime_ms": 311.2
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "brand": "toshiba",
+          "n_gt": 31,
+          "n_pred": 34,
+          "det_recall": 1.0,
+          "exact_recall": 0.8709677419354839,
+          "fuzzy_recall": 0.967741935483871,
+          "runtime_ms": 371.0
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "brand": "yamaha",
+          "n_gt": 70,
+          "n_pred": 74,
+          "det_recall": 1.0,
+          "exact_recall": 0.8714285714285714,
+          "fuzzy_recall": 0.9285714285714286,
+          "runtime_ms": 360.3
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "brand": "yamaha",
+          "n_gt": 67,
+          "n_pred": 69,
+          "det_recall": 1.0,
+          "exact_recall": 0.9701492537313433,
+          "fuzzy_recall": 1.0,
+          "runtime_ms": 256.1
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "brand": "yamaha",
+          "n_gt": 93,
+          "n_pred": 103,
+          "det_recall": 0.9354838709677419,
+          "exact_recall": 0.7741935483870968,
+          "fuzzy_recall": 0.9032258064516129,
+          "runtime_ms": 504.6
+        }
+      ],
+      "missed_examples": [
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "-19V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            560,
+            343,
+            76,
+            34
+          ],
+          "detected": true,
+          "pred_text": "-9V"
+        },
+        {
+          "tile_id": "tile_08_af_muting",
+          "gt_text": "4.7/35",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            568,
+            497,
+            48,
+            65
+          ],
+          "detected": true,
+          "pred_text": "47u"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C61",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            333,
+            195,
+            41,
+            53
+          ],
+          "detected": true,
+          "pred_text": "C67"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "3",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            555,
+            270,
+            22,
+            41
+          ],
+          "detected": true,
+          "pred_text": "T3"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "NO",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            282,
+            35,
+            33
+          ],
+          "detected": true,
+          "pred_text": "0"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "1.6K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            563,
+            319,
+            40,
+            54
+          ],
+          "detected": true,
+          "pred_text": "..6K"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "C100",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": true,
+          "bbox": [
+            226,
+            404,
+            38,
+            47
+          ],
+          "detected": true,
+          "pred_text": "C103"
+        },
+        {
+          "tile_id": "tile_09_phono_eq_rch",
+          "gt_text": "51K",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            421,
+            33,
+            41
+          ],
+          "detected": true,
+          "pred_text": "151H"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "100/50",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            455,
+            4,
+            40,
+            101
+          ],
+          "detected": true,
+          "pred_text": "100/S0"
+        },
+        {
+          "tile_id": "tile_12_psu_reg",
+          "gt_text": "(5W)",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            650,
+            12,
+            45,
+            74
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R204",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            692,
+            107,
+            152,
+            62
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C217",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1072,
+            84,
+            139,
+            61
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R203",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            226,
+            138,
+            152,
+            62
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C216",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1647,
+            114,
+            135,
+            61
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "22K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            704,
+            168,
+            108,
+            62
+          ],
+          "detected": true,
+          "pred_text": "2ZR"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "0.022",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            1046,
+            150,
+            179,
+            63
+          ],
+          "detected": true,
+          "pred_text": "9"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "470/16",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            1631,
+            183,
+            209,
+            61
+          ],
+          "detected": true,
+          "pred_text": "4"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C202",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            171,
+            635,
+            154,
+            63
+          ],
+          "detected": true,
+          "pred_text": "02"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "470P",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            180,
+            718,
+            161,
+            62
+          ],
+          "detected": true,
+          "pred_text": "170p"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "10V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            486,
+            866,
+            98,
+            63
+          ],
+          "detected": true,
+          "pred_text": "110V"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "470P",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            685,
+            862,
+            166,
+            67
+          ],
+          "detected": true,
+          "pred_text": "470f"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "L201",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1674,
+            1140,
+            133,
+            63
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "L202",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1675,
+            1236,
+            148,
+            63
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "\u03bcPC1161",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            752,
+            1274,
+            385,
+            126
+          ],
+          "detected": true,
+          "pred_text": "C116"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "13.5V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            18,
+            1574,
+            161,
+            65
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "16",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            402,
+            1580,
+            66,
+            69
+          ],
+          "detected": true,
+          "pred_text": "1"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "15",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            623,
+            1578,
+            62,
+            70
+          ],
+          "detected": true,
+          "pred_text": "1"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "14",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            829,
+            1579,
+            60,
+            66
+          ],
+          "detected": true,
+          "pred_text": "121"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "13",
+          "orientation": "H",
+          "category": "pin_number",
+          "has_subscript": false,
+          "bbox": [
+            1028,
+            1580,
+            65,
+            68
+          ],
+          "detected": true,
+          "pred_text": "1"
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "1.9V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            1393,
+            1633,
+            112,
+            62
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R209",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1385,
+            1701,
+            149,
+            62
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C204",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            452,
+            1728,
+            147,
+            64
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "R222",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            662,
+            1757,
+            141,
+            61
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C213",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            873,
+            1750,
+            149,
+            69
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "C203",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1124,
+            1753,
+            146,
+            63
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_01_mpx_upc1161",
+          "gt_text": "12K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            1399,
+            1766,
+            103,
+            54
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "0.6V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            609,
+            0,
+            127,
+            39
+          ],
+          "detected": true,
+          "pred_text": "2V"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "22K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            926,
+            0,
+            117,
+            33
+          ],
+          "detected": true,
+          "pred_text": "ZR"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "D108",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1118,
+            0,
+            143,
+            34
+          ],
+          "detected": true,
+          "pred_text": "U100"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "33K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            184,
+            684,
+            123,
+            61
+          ],
+          "detected": true,
+          "pred_text": "3.3k"
+        },
+        {
+          "tile_id": "toshiba_val_05_if_t104_diodes",
+          "gt_text": "33K",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            288,
+            1210,
+            113,
+            63
+          ],
+          "detected": true,
+          "pred_text": "3.3k"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "1.6A",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            965,
+            380,
+            116,
+            62
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "UL",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            1100,
+            381,
+            75,
+            60
+          ],
+          "detected": true,
+          "pred_text": "1.6AUL"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "16.8V",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            472,
+            727,
+            140,
+            69
+          ],
+          "detected": true,
+          "pred_text": "6.8V"
+        },
+        {
+          "tile_id": "toshiba_val_06_psu_reg",
+          "gt_text": "C90",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1143,
+            1370,
+            117,
+            72
+          ],
+          "detected": true,
+          "pred_text": "C9C"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "05",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            0,
+            290,
+            26,
+            28
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R121",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            13,
+            297,
+            66,
+            29
+          ],
+          "detected": true,
+          "pred_text": "25"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "\u03bcPC577H",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            172,
+            408,
+            130,
+            35
+          ],
+          "detected": true,
+          "pred_text": "4PC577H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "9.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            237,
+            473,
+            31,
+            68
+          ],
+          "detected": true,
+          "pred_text": ".3"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TC101",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            394,
+            724,
+            27,
+            85
+          ],
+          "detected": true,
+          "pred_text": "C101"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "10\u03bcH",
+          "orientation": "V",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            851,
+            847,
+            34,
+            72
+          ],
+          "detected": true,
+          "pred_text": "10H"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "TR2",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1077,
+            873,
+            43,
+            31
+          ],
+          "detected": true,
+          "pred_text": "4"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "R201",
+          "orientation": "V",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            1104,
+            1012,
+            16,
+            58
+          ],
+          "detected": true,
+          "pred_text": "201"
+        },
+        {
+          "tile_id": "yamaha_val_01_if_ic102_disc",
+          "gt_text": "27",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            284,
+            1098,
+            22,
+            22
+          ],
+          "detected": true,
+          "pred_text": "7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "R710",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            340,
+            203,
+            67,
+            22
+          ],
+          "detected": true,
+          "pred_text": "R7"
+        },
+        {
+          "tile_id": "yamaha_val_03_driver_ic702_ic704",
+          "gt_text": "10KB",
+          "orientation": "H",
+          "category": "value",
+          "has_subscript": false,
+          "bbox": [
+            257,
+            254,
+            62,
+            22
+          ],
+          "detected": true,
+          "pred_text": "210k"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD667(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            707,
+            95,
+            184,
+            42
+          ],
+          "detected": true,
+          "pred_text": "2SD667"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            905,
+            104,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "28.8",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            745,
+            149,
+            65,
+            27
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR805",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            801,
+            137,
+            90,
+            39
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SD669(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            63,
+            187,
+            182,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SD669"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            246,
+            194,
+            28,
+            25
+          ],
+          "detected": true,
+          "pred_text": "0R"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1624(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            64,
+            212,
+            215,
+            46
+          ],
+          "detected": true,
+          "pred_text": "SC1624"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "27.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            887,
+            244,
+            29,
+            74
+          ],
+          "detected": true,
+          "pred_text": "27."
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "TR803",
+          "orientation": "H",
+          "category": "refdes",
+          "has_subscript": false,
+          "bbox": [
+            333,
+            352,
+            89,
+            44
+          ],
+          "detected": true,
+          "pred_text": "TR1803"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC1815(Y,GR)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            432,
+            441,
+            209,
+            45
+          ],
+          "detected": true,
+          "pred_text": "2SC1815"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SC2320(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            438,
+            477,
+            201,
+            46
+          ],
+          "detected": true,
+          "pred_text": "2SC232"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "WZ061",
+          "orientation": "V",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            575,
+            538,
+            34,
+            93
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-6.3",
+          "orientation": "V",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            507,
+            625,
+            27,
+            81
+          ],
+          "detected": true,
+          "pred_text": "C9"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "V",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            583,
+            639,
+            25,
+            28
+          ],
+          "detected": true,
+          "pred_text": "10"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "-41.6",
+          "orientation": "H",
+          "category": "voltage",
+          "has_subscript": false,
+          "bbox": [
+            315,
+            814,
+            68,
+            32
+          ],
+          "detected": true,
+          "pred_text": "-416"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SB649(C,D)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            945,
+            155,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SB649"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA999(E,F)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            413,
+            949,
+            176,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA999"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            123,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA814(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            164,
+            982,
+            166,
+            35
+          ],
+          "detected": true,
+          "pred_text": "2SA814"
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "or",
+          "orientation": "H",
+          "category": "other",
+          "has_subscript": false,
+          "bbox": [
+            374,
+            993,
+            27,
+            25
+          ],
+          "detected": false,
+          "pred_text": ""
+        },
+        {
+          "tile_id": "yamaha_val_06_power_supply_reg",
+          "gt_text": "2SA1015(O,Y)",
+          "orientation": "H",
+          "category": "part_number",
+          "has_subscript": false,
+          "bbox": [
+            412,
+            987,
+            204,
+            37
+          ],
+          "detected": true,
+          "pred_text": "2SA1015"
+        }
+      ]
+    }
+  }
+}

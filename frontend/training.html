@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RetroSchem — Real-Schematic Training Data Explorer</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/layered_viewer.css" />
+  <link rel="stylesheet" href="/training.css" />
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">Skip to training tiles</a>
+
+  <!-- Sticky Top Navigation -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="14" cy="14" r="11" stroke-opacity="0.45" />
+            <path d="M4 14h5l2-5 3 10 3-10 2 5h5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>RetroSchem</strong>
+          <small>Real-Schematic Training Data Explorer &middot; YOLOv11n-Pose</small>
+        </span>
+      </a>
+
+      <nav class="nav-actions" aria-label="Primary navigation">
+        <span id="navTotalPill" class="pill-stat" title="Total indexed real schematic training tiles">
+          <span class="dot-live" aria-hidden="true"></span>
+          <span id="navTotalTiles" class="tabular-nums">&mdash;</span> labeled tiles
+        </span>
+        <a class="btn btn-ghost btn-sm" href="/">Storefront</a>
+        <a class="btn btn-ghost btn-sm" href="/workbench.html">Simulator Workbench</a>
+        <a class="btn btn-nav-active btn-sm" href="/training.html" aria-current="page">Training Data</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="mainContent" class="page">
+    <!-- Hero & Dataset Overview -->
+    <section class="hero-overview" aria-labelledby="trainingHeading">
+      <div class="hero-head">
+        <div class="hero-copy">
+          <div class="eyebrow">Real Vintage Service Manuals &middot; YOLOv11n-Pose Keypoints &middot; Gemini Audited</div>
+          <h1 id="trainingHeading">Training Data Explorer</h1>
+          <p class="hero-sub">
+            Inspect every real-schematic training tile across Pioneer SX-550, Yamaha CR-620, Toshiba SA-725, DIP/SIP IC tiles, and board-edge external ports. Open any tile to pan, zoom up to 800%, toggle live vector overlays, and audit pin keypoints.
+          </p>
+        </div>
+
+        <!-- 4-Column KPI Strip -->
+        <div class="kpi-strip" aria-label="Dataset totals">
+          <div class="kpi-card kpi-teal">
+            <span class="kpi-label">Total Real Tiles</span>
+            <strong id="kpiTotalTiles" class="tabular-nums">&mdash;</strong>
+            <span class="kpi-sub">Curated train &amp; val crops</span>
+          </div>
+          <div class="kpi-card kpi-blue">
+            <span class="kpi-label">YOLO-Pose Labels</span>
+            <strong id="kpiYoloLabels" class="tabular-nums">&mdash;</strong>
+            <span class="kpi-sub">20-class boxes &amp; pin keypoints</span>
+          </div>
+          <div class="kpi-card kpi-amber">
+            <span class="kpi-label">Gemini Audited</span>
+            <strong id="kpiGeminiObjects" class="tabular-nums">&mdash;</strong>
+            <span class="kpi-sub">RefDes, values &amp; part #s</span>
+          </div>
+          <div class="kpi-card kpi-purple">
+            <span class="kpi-label">External Ports</span>
+            <strong id="kpiExternalPorts" class="tabular-nums">&mdash;</strong>
+            <span class="kpi-sub">Board-edge pin ground truth</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Clickable Quick-Filter Dataset Cards -->
+      <div id="datasetCards" class="dataset-cards" role="group" aria-label="Quick-filter by dataset">
+        <div class="dataset-card-skeleton" aria-hidden="true"></div>
+        <div class="dataset-card-skeleton" aria-hidden="true"></div>
+        <div class="dataset-card-skeleton" aria-hidden="true"></div>
+        <div class="dataset-card-skeleton" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <!-- Sticky Filter & Search Bar -->
+    <section class="filter-sticky-wrap" aria-label="Filter and search training tiles">
+      <search>
+        <form id="filterForm" class="filter-bar card" autocomplete="off">
+          <div class="filter-search-field">
+            <label for="filterSearch" class="sr-only">Search tiles by ID, RefDes, or part number</label>
+            <svg class="search-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <circle cx="8.8" cy="8.8" r="5.8" />
+              <path d="M13.2 13.2L17 17" stroke-linecap="round" />
+            </svg>
+            <input
+              id="filterSearch"
+              name="q"
+              type="search"
+              placeholder="Search tile ID, RefDes, part # (HA1138, 2SC945A, W03B)…"
+            />
+          </div>
+
+          <div class="filter-selects">
+            <label class="filter-select-wrap">
+              <span>Dataset</span>
+              <select id="filterDataset" name="dataset">
+                <option value="">All Datasets</option>
+              </select>
+            </label>
+
+            <label class="filter-select-wrap">
+              <span>Brand</span>
+              <select id="filterBrand" name="brand">
+                <option value="">All Brands</option>
+              </select>
+            </label>
+
+            <label class="filter-select-wrap">
+              <span>Split</span>
+              <select id="filterSplit" name="split">
+                <option value="">All Splits</option>
+              </select>
+            </label>
+
+            <label class="filter-select-wrap">
+              <span>Kind</span>
+              <select id="filterKind" name="kind">
+                <option value="">All Kinds</option>
+              </select>
+            </label>
+
+            <label class="filter-select-wrap">
+              <span>Component Class</span>
+              <select id="filterClass" name="cls">
+                <option value="">All Classes</option>
+              </select>
+            </label>
+          </div>
+
+          <button id="btnResetFilters" type="button" class="btn btn-ghost btn-sm filter-reset-btn" disabled>
+            Reset Filters
+          </button>
+        </form>
+      </search>
+
+      <div class="results-bar">
+        <div class="results-bar-left">
+          <p id="resultsStatus" class="results-status" role="status" aria-live="polite">Loading training catalog…</p>
+          <div id="activeFilterChips" class="active-filter-chips" aria-label="Active filters"></div>
+        </div>
+        <div class="results-bar-right">
+          <label class="page-size-label">
+            <span>Per page</span>
+            <select id="pageSizeSelect" aria-label="Tiles per page">
+              <option value="24" selected>24</option>
+              <option value="48">48</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- Gallery Grid + States + Pagination -->
+    <section class="gallery-section" aria-labelledby="galleryHeading">
+      <h2 id="galleryHeading" class="sr-only">Labeled Schematic Tiles</h2>
+
+      <div id="galleryError" class="state-card state-error" hidden role="alert">
+        <strong id="galleryErrorTitle">Unable to load training tiles</strong>
+        <p id="galleryErrorMsg" class="muted">Check that the backend API is running and try again.</p>
+        <button id="btnRetryLoad" type="button" class="btn btn-secondary btn-sm">Retry</button>
+      </div>
+
+      <div id="galleryEmpty" class="state-card state-empty" hidden>
+        <div class="empty-glyph" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="6" y="8" width="28" height="24" rx="4" stroke-opacity="0.45" />
+            <path d="M12 20h4l2-4 3 8 2-4h5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <strong>No training tiles match your filters</strong>
+        <p class="muted">Try broadening your search query or resetting one of the active dataset, brand, split, or component class filters.</p>
+        <button id="btnEmptyReset" type="button" class="btn btn-secondary btn-sm">Reset All Filters</button>
+      </div>
+
+      <div id="tileGrid" class="tile-grid" aria-busy="true"></div>
+
+      <nav id="paginationBar" class="pagination-bar" aria-label="Gallery pagination" hidden>
+        <div class="pagination-controls">
+          <button id="btnPrevPage" type="button" class="btn btn-secondary btn-sm">&larr; Prev</button>
+          <div id="paginationPages" class="pagination-pages"></div>
+          <span id="paginationInfo" class="pagination-info mono tabular-nums">Page 1 of 1</span>
+          <button id="btnNextPage" type="button" class="btn btn-secondary btn-sm">Next &rarr;</button>
+        </div>
+      </nav>
+    </section>
+  </main>
+
+  <!-- Native Full-Viewport Split Interactive Label Inspector Dialog -->
+  <dialog id="inspectorDialog" class="inspector-dialog" closedby="any" aria-labelledby="inspectorTitle">
+    <div class="inspector-shell">
+      <!-- Inspector Header -->
+      <header class="inspector-header">
+        <div class="inspector-header-left">
+          <div class="tile-stepper" role="group" aria-label="Step between tiles">
+            <button id="btnPrevTile" type="button" class="btn btn-secondary btn-xs" title="Previous tile (Left Arrow)" aria-label="Previous tile">&larr;</button>
+            <span id="inspectorCounter" class="stepper-counter mono tabular-nums">1 / 24</span>
+            <button id="btnNextTile" type="button" class="btn btn-secondary btn-xs" title="Next tile (Right Arrow)" aria-label="Next tile">&rarr;</button>
+          </div>
+          <div class="inspector-title-group">
+            <h2 id="inspectorTitle" class="mono">Loading tile…</h2>
+            <div id="inspectorBadges" class="inspector-badges"></div>
+          </div>
+        </div>
+
+        <div id="inspectorWorkspaceTabs" class="seg-tabs inspector-workspace-tabs" role="tablist" aria-label="Inspector workspace">
+          <button type="button" class="seg-tab active" data-workspace="labels" role="tab" aria-selected="true">
+            Ground-Truth Labels
+          </button>
+          <button type="button" class="seg-tab seg-tab-layers" data-workspace="layers" role="tab" aria-selected="false">
+            Conversion &amp; 5-Stage Layers <span class="tab-pill">5</span>
+          </button>
+        </div>
+
+        <div class="inspector-header-right">
+          <span id="unsavedBadge" class="badge badge-unsaved" hidden>Unsaved changes</span>
+          <button id="btnRevertOriginal" type="button" class="btn btn-danger-ghost btn-xs" hidden title="Restore original unedited labels from .bak backup">Revert Original</button>
+          <button id="btnToggleEditMode" type="button" class="btn btn-edit-toggle btn-xs" aria-pressed="false" title="Toggle interactive label editor (E)">Edit Labels</button>
+          <a id="btnOpenRawImg" class="btn btn-ghost btn-xs" href="#" target="_blank" rel="noopener">Raw PNG &#8599;</a>
+          <button id="btnCloseInspector" type="button" class="icon-close" title="Close inspector (Esc)" aria-label="Close label inspector">&times;</button>
+        </div>
+      </header>
+
+      <!-- Inspector Split Body (Ground-Truth Labels Workspace) -->
+      <div id="inspectorSplit" class="inspector-split">
+        <!-- LEFT STAGE: Zoomable/Pannable Schematic + Pixel-Aligned Interactive SVG -->
+        <section class="inspector-stage-pane" aria-label="Interactive schematic label canvas">
+          <!-- Mode Tabs + Zoom Controls -->
+          <div class="stage-toolbar">
+            <div id="layerModeTabs" class="seg-tabs" role="tablist" aria-label="Annotation overlay layer">
+              <button type="button" class="seg-tab active" data-mode="yolo" role="tab" aria-selected="true">
+                YOLO-Pose <span id="tabCountYolo" class="tab-count tabular-nums">0</span>
+              </button>
+              <button type="button" class="seg-tab" data-mode="gemini" role="tab" aria-selected="false">
+                Gemini Audited <span id="tabCountGemini" class="tab-count tabular-nums">0</span>
+              </button>
+              <button type="button" class="seg-tab" data-mode="ports" role="tab" aria-selected="false">
+                External Ports <span id="tabCountPorts" class="tab-count tabular-nums">0</span>
+              </button>
+              <button type="button" class="seg-tab" data-mode="pass1" role="tab" aria-selected="false" hidden>
+                Pass 1 PNG
+              </button>
+              <button type="button" class="seg-tab" data-mode="pass2" role="tab" aria-selected="false" hidden>
+                Pass 2 PNG
+              </button>
+            </div>
+
+            <div class="zoom-group" role="group" aria-label="Schematic zoom controls">
+              <button id="btnZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
+              <button id="btnZoomReset" type="button" class="zoom-readout tabular-nums" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
+              <button id="btnZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
+              <button id="btnZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to Stage" aria-label="Fit schematic to stage">Fit</button>
+            </div>
+          </div>
+
+          <!-- Interactive Label Editor Toolbar (visible in Edit Mode) -->
+          <div id="editorToolbar" class="editor-toolbar" hidden role="toolbar" aria-label="Interactive label editing tools">
+            <div class="editor-toolbar-left">
+              <label class="editor-inline-field">
+                <span>Layer</span>
+                <select id="editorLayerSelect" aria-label="Target annotation layer"></select>
+              </label>
+
+              <div class="editor-tool-group" role="group" aria-label="Canvas edit tools">
+                <button id="btnToolSelect" type="button" class="btn btn-xs editor-tool-btn active" aria-pressed="true" title="Select, move, resize &amp; drag pins (V)">Select</button>
+                <button id="btnToolDraw" type="button" class="btn btn-xs editor-tool-btn" aria-pressed="false" title="Click and drag to draw a new box (B)">+ Draw Box</button>
+              </div>
+
+              <label id="editorDrawClassWrap" class="editor-inline-field">
+                <span>New Class</span>
+                <select id="editorDrawClass" aria-label="Class for newly drawn boxes"></select>
+              </label>
+
+              <button id="btnDeleteSelected" type="button" class="btn btn-danger-ghost btn-xs" disabled title="Delete selected annotation (Delete / Backspace)">Delete</button>
+            </div>
+
+            <div class="editor-toolbar-right">
+              <div class="editor-history-group" role="group" aria-label="Undo and redo history">
+                <button id="btnUndo" type="button" class="btn btn-ghost btn-xs" disabled title="Undo (Ctrl/Cmd+Z)">Undo</button>
+                <button id="btnRedo" type="button" class="btn btn-ghost btn-xs" disabled title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
+              </div>
+              <button id="btnCancelEdits" type="button" class="btn btn-ghost btn-xs" title="Discard unsaved changes and exit edit mode">Cancel</button>
+              <button id="btnSaveEdits" type="button" class="btn btn-primary-teal btn-xs" disabled title="Save changes to disk (Ctrl/Cmd+S)">Save Changes</button>
+            </div>
+          </div>
+
+          <!-- Overlay Toggles + Per-Class Color Legend -->
+          <div id="overlayControlsBar" class="overlay-controls-bar">
+            <div class="overlay-toggles" role="group" aria-label="Overlay visibility toggles">
+              <button id="toggleBoxes" type="button" class="toggle-chip" aria-pressed="true">Boxes</button>
+              <button id="toggleKeypoints" type="button" class="toggle-chip" aria-pressed="true">Pin Keypoints</button>
+              <button id="toggleTextTags" type="button" class="toggle-chip" aria-pressed="true">Text Tags</button>
+              <button id="toggleJunctions" type="button" class="toggle-chip" aria-pressed="true">Junctions &amp; Crossings</button>
+            </div>
+
+            <div class="class-legend-wrap">
+              <button id="btnShowAllClasses" type="button" class="legend-reset-btn" hidden>Show all</button>
+              <div id="classLegend" class="class-legend" role="group" aria-label="Filter visible classes on this tile"></div>
+            </div>
+          </div>
+
+          <!-- Interactive Pan/Zoom Stage -->
+          <div id="stageViewport" class="stage-viewport" tabindex="0" aria-label="Zoomable schematic canvas">
+            <div id="stageTransformLayer" class="stage-transform-layer">
+              <img id="stageImage" class="stage-image" alt="Schematic tile" decoding="async" fetchpriority="high" />
+              <svg id="stageSvg" class="stage-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+
+            <div id="stageLoading" class="stage-loading" hidden role="status" aria-live="polite">
+              <div class="progress-spinner" aria-hidden="true"></div>
+              <span>Loading schematic tile…</span>
+            </div>
+
+            <div id="stagePinTooltip" class="stage-pin-tooltip mono" hidden></div>
+
+            <div class="stage-hud">
+              <span id="stageHudHover" class="stage-hud-hover">Hover or click any box or port &middot; Drag to pan &middot; Scroll to zoom</span>
+              <span class="stage-hud-right">
+                <span id="stageHudCoords" class="mono tabular-nums"></span>
+                <span class="stage-hud-keys">&larr;/&rarr; tile &middot; +/&minus;/0 zoom &middot; Esc close</span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT SIDEBAR: Metadata, Audit Summary, Searchable Labels Table, Raw YOLO -->
+        <aside class="inspector-sidebar" aria-label="Tile metadata and labels table">
+          <!-- Metadata, Part Numbers & Audit Summary -->
+          <section class="sidebar-meta">
+            <dl id="inspectorMetaDl" class="inspector-meta-dl"></dl>
+
+            <div id="inspectorPartsBox" class="parts-box" hidden>
+              <span class="audit-box-title">Part #</span>
+              <div id="inspectorPartsChips" class="parts-chips"></div>
+            </div>
+
+            <div id="inspectorAuditBox" class="audit-box" hidden>
+              <div class="audit-box-head">
+                <span class="audit-box-title">Gemini Audit Summary</span>
+                <div class="audit-box-head-right">
+                  <div id="auditDiffBadges" class="audit-diff-badges"></div>
+                  <button id="btnToggleAuditExpand" type="button" class="text-toggle-btn" aria-expanded="false" hidden>More</button>
+                </div>
+              </div>
+              <p id="auditSummaryText" class="audit-summary-text is-clamped"></p>
+            </div>
+
+            <div id="inspectorNotesBox" class="notes-box" hidden>
+              <span class="audit-box-title">Tile Notes</span>
+              <p id="inspectorNotesText" class="notes-text"></p>
+            </div>
+          </section>
+
+          <!-- Inline Selected Annotation Attribute Editor (visible in Edit Mode) -->
+          <section id="selectedEditorPanel" class="selected-editor-panel" hidden aria-label="Selected annotation attribute editor">
+            <div class="selected-editor-head">
+              <div class="selected-editor-title-wrap">
+                <span id="selectedEditorDot" class="cls-dot" hidden></span>
+                <h3 id="selectedEditorTitle">Selected Annotation</h3>
+              </div>
+              <button id="btnDeleteAttr" type="button" class="btn btn-danger-ghost btn-xs" hidden>Delete</button>
+            </div>
+            <div id="selectedEditorBody" class="selected-editor-body"></div>
+          </section>
+
+          <!-- Searchable Labels / Ports Table -->
+          <section class="sidebar-table-section" aria-labelledby="labelsTableHeading">
+            <div class="labels-panel-head">
+              <h3 id="labelsTableHeading">YOLO-Pose Labels</h3>
+              <span id="labelsTableCount" class="count-pill mono tabular-nums">0</span>
+            </div>
+
+            <div class="labels-filter-row">
+              <label for="tableFilterSearch" class="sr-only">Filter annotations in this tile</label>
+              <input id="tableFilterSearch" type="search" placeholder="Filter class, RefDes, part #, pin…" />
+              <label for="tableFilterClass" class="sr-only">Filter annotations by class</label>
+              <select id="tableFilterClass">
+                <option value="">All classes</option>
+              </select>
+            </div>
+
+            <div id="labelsTableWrap" class="labels-table-wrap">
+              <table class="labels-table">
+                <thead id="labelsTableHead"></thead>
+                <tbody id="labelsTableBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Collapsible Raw YOLO-Pose .txt Preview -->
+          <details id="rawYoloDrawer" class="raw-yolo-drawer">
+            <summary class="raw-yolo-summary">
+              <span class="raw-yolo-summary-left">
+                <span class="raw-yolo-chevron" aria-hidden="true">&#9656;</span>
+                <span>Raw YOLO-Pose <code>.txt</code></span>
+                <span id="rawYoloLineCount" class="muted mono tabular-nums">(0 lines)</span>
+              </span>
+              <button id="btnCopyRawYolo" type="button" class="btn btn-secondary btn-xs">Copy</button>
+            </summary>
+            <pre id="rawYoloPre" class="raw-yolo-pre mono"></pre>
+          </details>
+        </aside>
+      </div>
+
+      <!-- Conversion & 5-Stage Layers Workspace (mounted from shared /js/layered_viewer.js) -->
+      <div id="inspectorLayeredWorkspace" class="inspector-layered-workspace" hidden role="tabpanel" aria-label="Conversion and 5-stage detection layers"></div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/js/training.js"></script>
+</body>
+</html>

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .models import (
     ComponentModel,
@@ -31,10 +31,16 @@ from .vintage_library import (
     GRID_SIZE,
     SYMBOL_LIBRARY,
     VINTAGE_MODELS,
+    SymbolDef,
     format_si_value,
+    get_tapped_ind_tap_fraction,
     get_world_pins,
+    is_tapped_inductor,
+    parse_spice_value,
     parse_transformer_value,
     snap_to_grid,
+    split_tapped_inductance,
+    transform_point,
 )
 
 
@@ -155,6 +161,9 @@ def _resolve_custom_symbol_specs(
     sym_sigs: Dict[str, Tuple[Any, ...]] = {}
 
     for comp in schematic.components:
+        if comp.type in ("ind", "ind_tapped"):
+            # Tapped inductors export natively as coupled standard LTspice `SYMBOL ind` pairs + K directive
+            continue
         cpins = getattr(comp, "custom_pins", None)
         if not cpins:
             continue
@@ -205,7 +214,28 @@ def _resolve_custom_symbol_specs(
                 "connected": bool(p.get("connected", True)),
             })
 
+        shape = "triangle" if comp.type in ("opamp", "opamp2") else "rect"
+        apex_dir = ""
+        if shape == "triangle":
+            ann_c = comp.annotations or {}
+            apex_dir = str(ann_c.get("apex_dir") or "").upper()
+            if apex_dir not in ("R", "L", "U", "D"):
+                side_cnt = {"T": 0, "B": 0, "L": 0, "R": 0}
+                for p in norm_pins:
+                    side_cnt[p["side"]] = side_cnt.get(p["side"], 0) + 1
+                if side_cnt["R"] == 1 and side_cnt["L"] >= 1:
+                    apex_dir = "R"
+                elif side_cnt["L"] == 1 and side_cnt["R"] >= 1:
+                    apex_dir = "L"
+                elif side_cnt["B"] == 1 and side_cnt["T"] >= 1:
+                    apex_dir = "D"
+                elif side_cnt["T"] == 1 and side_cnt["B"] >= 1:
+                    apex_dir = "U"
+                else:
+                    apex_dir = "R"
         sig = (
+            shape,
+            apex_dir,
             (bx0, by0, bx1, by1),
             tuple((p["name"], p["dx"], p["dy"], p["order"], p["side"]) for p in norm_pins),
         )
@@ -230,6 +260,9 @@ def _resolve_custom_symbol_specs(
                 "value": raw_label or sym_name,
                 "bbox": (bx0, by0, bx1, by1),
                 "pins": norm_pins,
+                "shape": shape,
+                "apex_dir": apex_dir,
+                "flipped_pol": bool((comp.annotations or {}).get("invert_polarity_flipped", False)),
             }
 
     return comp_id_to_sym, sym_specs
@@ -238,7 +271,8 @@ def _resolve_custom_symbol_specs(
 def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
     """
     Generate authentic LTspice `Version 4` / `SymbolType BLOCK` `.asy` symbol files
-    for every multi-pin IC (and multi-pin op-amp) carrying `custom_pins`.
+    for every multi-pin IC (rectangular DIP/SIP) and multi-pin triangular op-amp
+    carrying `custom_pins`.
 
     Returns `{ "<symbol_name>.asy": asy_content }` whose `PIN dx dy` coordinates
     match the corresponding `SYMBOL <symbol_name> <cx> <cy> <rot>` placements in
@@ -254,17 +288,91 @@ def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
         cy = snap_to_grid(0.5 * (by0 + by1))
         pins = spec["pins"]
         val_label = spec["value"]
+        shape = spec.get("shape", "rect")
 
         lines: List[str] = [
             "Version 4",
             "SymbolType BLOCK",
-            f"RECTANGLE Normal {bx0} {by0} {bx1} {by1}",
+        ]
+
+        if shape == "triangle":
+            apex_dir = spec.get("apex_dir", "R")
+            r_pins = [p for p in pins if p["side"] == "R"]
+            l_pins = [p for p in pins if p["side"] == "L"]
+            t_pins = [p for p in pins if p["side"] == "T"]
+            b_pins = [p for p in pins if p["side"] == "B"]
+            if apex_dir == "R":
+                apex_y = r_pins[0]["dy"] if len(r_pins) == 1 else cy
+                va, vb, vap = (bx0, by0), (bx0, by1), (bx1, apex_y)
+                base_side, apex_side = "L", "R"
+            elif apex_dir == "L":
+                apex_y = l_pins[0]["dy"] if len(l_pins) == 1 else cy
+                va, vb, vap = (bx1, by0), (bx1, by1), (bx0, apex_y)
+                base_side, apex_side = "R", "L"
+            elif apex_dir == "D":
+                apex_x = b_pins[0]["dx"] if len(b_pins) == 1 else cx
+                va, vb, vap = (bx0, by0), (bx1, by0), (apex_x, by1)
+                base_side, apex_side = "T", "B"
+            else:
+                apex_x = t_pins[0]["dx"] if len(t_pins) == 1 else cx
+                va, vb, vap = (bx0, by1), (bx1, by1), (apex_x, by0)
+                base_side, apex_side = "B", "T"
+
+            # 3 triangle body edges
+            lines.append(f"LINE Normal {va[0]} {va[1]} {vb[0]} {vb[1]}")
+            lines.append(f"LINE Normal {va[0]} {va[1]} {vap[0]} {vap[1]}")
+            lines.append(f"LINE Normal {vb[0]} {vb[1]} {vap[0]} {vap[1]}")
+
+            # Lead stubs from sloped triangle edges out to grid-aligned T/B (or L/R) pins
+            for p in pins:
+                sd = p["side"]
+                if sd in (base_side, apex_side):
+                    continue
+                pdx, pdy = int(p["dx"]), int(p["dy"])
+                if apex_dir in ("R", "L"):
+                    denom = vap[0] - va[0]
+                    t_s = max(0.02, min(0.98, (pdx - va[0]) / float(denom))) if denom != 0 else 0.5
+                    v_st = va if sd == "T" else vb
+                    wy_wall = int(round(v_st[1] + t_s * (vap[1] - v_st[1])))
+                    if abs(pdy - wy_wall) >= 2:
+                        lines.append(f"LINE Normal {pdx} {pdy} {pdx} {wy_wall}")
+                else:
+                    denom = vap[1] - va[1]
+                    t_s = max(0.02, min(0.98, (pdy - va[1]) / float(denom))) if denom != 0 else 0.5
+                    v_st = va if sd == "L" else vb
+                    wx_wall = int(round(v_st[0] + t_s * (vap[0] - v_st[0])))
+                    if abs(pdx - wx_wall) >= 2:
+                        lines.append(f"LINE Normal {pdx} {pdy} {wx_wall} {pdy}")
+
+            # Input polarity '-' and '+' strokes inside flat base
+            base_pins_s = sorted(
+                [p for p in pins if p["side"] == base_side],
+                key=lambda q: q["dy"] if apex_dir in ("R", "L") else q["dx"],
+            )
+            if len(base_pins_s) >= 2:
+                in_x = 10 if apex_dir == "R" else (-10 if apex_dir == "L" else 0)
+                in_y = 10 if apex_dir == "D" else (-10 if apex_dir == "U" else 0)
+                flipped = bool(spec.get("flipped_pol", False))
+                for idx_bp, bp in enumerate((base_pins_s[0], base_pins_s[-1])):
+                    gx = int(bp["dx"]) + in_x
+                    gy = int(bp["dy"]) + in_y
+                    lines.append(f"LINE Normal {gx - 4} {gy} {gx + 4} {gy}")
+                    is_plus = flipped if idx_bp == 0 else (not flipped)
+                    if is_plus:
+                        lines.append(f"LINE Normal {gx} {gy - 4} {gx} {gy + 4}")
+
+            desc = f"RetroSchem auto-generated triangular OpAmp IC symbol ({len(pins)} pins)"
+        else:
+            lines.append(f"RECTANGLE Normal {bx0} {by0} {bx1} {by1}")
+            desc = f"RetroSchem auto-generated multi-pin IC symbol ({len(pins)} pins)"
+
+        lines.extend([
             f"WINDOW 0 {cx} {by0 - 16} Bottom 2",
             f"WINDOW 3 {cx} {cy} Center 2",
             "SYMATTR Prefix X",
             f"SYMATTR Value {val_label}",
-            f"SYMATTR Description RetroSchem auto-generated multi-pin IC symbol ({len(pins)} pins)",
-        ]
+            f"SYMATTR Description {desc}",
+        ])
         for p in pins:
             just = justify_map.get(p["side"], "LEFT")
             lines.append(f"PIN {p['dx']} {p['dy']} {just} 8")
@@ -278,6 +386,66 @@ def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
 
 # Convenient alias
 export_ltspice_asy_map = export_ltspice_asy_files
+
+
+def _spice_inst_name(comp: ComponentModel, used_upper: Set[str], sym: SymbolDef) -> str:
+    """
+    Derive a valid, unique LTspice `InstName` without mutating `comp.refdes`.
+    Uses `comp.refdes` verbatim when present and unique; uses `f"{sym.prefix}_{comp.id}"`
+    when `comp.refdes` is empty `""`, and appends `_{k}` for multi-board duplicates.
+    """
+    raw = (comp.refdes or "").strip()
+    if raw:
+        base = re.sub(r"\s+", "_", raw)
+    else:
+        safe_id = re.sub(r"[^A-Za-z0-9_]+", "_", (comp.id or "1").strip()).strip("_") or "1"
+        base = f"{sym.prefix}_{safe_id}"
+    cand = base
+    k = 2
+    while cand.upper() in used_upper:
+        cand = f"{base}_{k}"
+        k += 1
+    used_upper.add(cand.upper())
+    return cand
+
+
+def _ind_origin_and_rot_for_pins(
+    ax: int, ay: int, bx: int, by: int
+) -> Tuple[int, int, str]:
+    """
+    Compute exact LTspice `SYMBOL ind` origin `(ox, oy)` and rotation (`R0`/`R90`/`R180`/`R270`)
+    so Pin 1 lands on `(ax, ay)` and Pin 2 lands on `(bx, by)` (axis-aligned, 80 units apart).
+    """
+    dx = bx - ax
+    dy = by - ay
+    if abs(dy) >= abs(dx):
+        if dy >= 0:
+            return snap_to_grid(ax - 16), snap_to_grid(ay - 16), "R0"
+        return snap_to_grid(ax + 16), snap_to_grid(ay + 16), "R180"
+    if dx >= 0:
+        return snap_to_grid(ax - 16), snap_to_grid(ay + 16), "R270"
+    return snap_to_grid(ax + 16), snap_to_grid(ay - 16), "R90"
+
+
+def _tapped_ind_ltspice_geometry(
+    cx: int, cy: int, rot: str
+) -> Dict[str, Tuple[int, int]]:
+    """
+    Map local R0 tapped-inductor anchor points through `rot` onto the 16-unit LTspice grid:
+      W1=(16,16), W2=(16,96), WT=(48,48), M1=(96,16), M2=(96,96), MT=(96,48).
+    """
+    pts: Dict[str, Tuple[int, int]] = {}
+    for key, (lx, ly) in (
+        ("W1", (16, 16)),
+        ("W2", (16, 96)),
+        ("WT", (48, 48)),
+        ("M1", (96, 16)),
+        ("M2", (96, 96)),
+        ("MT", (96, 48)),
+    ):
+        tx, ty = transform_point(lx, ly, rot)
+        pts[key] = (snap_to_grid(cx + tx), snap_to_grid(cy + ty))
+    return pts
 
 
 def export_ltspice_asc(
@@ -295,9 +463,29 @@ def export_ltspice_asc(
         f"SHEET 1 {width} {height}",
     ]
 
-    # 1. Wires (split cleanly at explicit junctions)
+    # 1. Wires (split cleanly at explicit junctions) + clean varres wiper tap wires
     for x1, y1, x2, y2 in _split_wires_at_junctions(schematic.wires, schematic.junctions):
         lines.append(f"WIRE {x1} {y1} {x2} {y2}")
+    for comp in schematic.components:
+        if comp.type == "varres":
+            cx = snap_to_grid(comp.x)
+            cy = snap_to_grid(comp.y)
+            rot = (comp.rotation or "R0").upper()
+            wdx, wdy = transform_point(48, 48, rot)
+            mdx, mdy = transform_point(16, 48, rot)
+            wx, wy = snap_to_grid(cx + wdx), snap_to_grid(cy + wdy)
+            mx, my = snap_to_grid(cx + mdx), snap_to_grid(cy + mdy)
+            if (wx, wy) != (mx, my):
+                lines.append(f"WIRE {wx} {wy} {mx} {my}")
+        elif is_tapped_inductor(comp):
+            # Wire the shared middle-tap node between coupled half-inductors L<ref>_1, L<ref>_2 and pin TAP
+            cx = snap_to_grid(comp.x)
+            cy = snap_to_grid(comp.y)
+            rot = (comp.rotation or "R0").upper()
+            g = _tapped_ind_ltspice_geometry(cx, cy, rot)
+            lines.append(f"WIRE {g['M1'][0]} {g['M1'][1]} {g['MT'][0]} {g['MT'][1]}")
+            lines.append(f"WIRE {g['MT'][0]} {g['MT'][1]} {g['M2'][0]} {g['M2'][1]}")
+            lines.append(f"WIRE {g['WT'][0]} {g['WT'][1]} {g['MT'][0]} {g['MT'][1]}")
 
     # 2. Flags (Ground "0" and named net labels)
     for lbl in schematic.labels:
@@ -307,6 +495,7 @@ def export_ltspice_asc(
         lines.append(f"FLAG {lx} {ly} {name}")
 
     # 3. Symbols
+    used_upper: Set[str] = set()
     used_models: List[str] = []
     k_directives: List[str] = []
     extra_comments: List[Tuple[int, int, str]] = []
@@ -318,6 +507,7 @@ def export_ltspice_asc(
         sym = SYMBOL_LIBRARY.get(comp.type)
         if not sym:
             continue
+        inst = _spice_inst_name(comp, used_upper, sym)
         cx = snap_to_grid(comp.x)
         cy = snap_to_grid(comp.y)
         rot = (comp.rotation or "R0").upper()
@@ -325,18 +515,43 @@ def export_ltspice_asc(
         model_name = (comp.model or comp.part_number or val or sym.default_model or "").strip()
         max_y = max(max_y, cy + 128)
 
+        if is_tapped_inductor(comp):
+            # Export tapped coil as 2 series-aiding coupled LTspice `SYMBOL ind` halves sharing the TAP node
+            l_base = inst if inst.upper().startswith("L") else f"L_{inst}"
+            l1_name = f"{l_base}_1"
+            l2_name = f"{l_base}_2"
+            l_tot = parse_spice_value(val)
+            l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
+            tap_f = get_tapped_ind_tap_fraction(comp)
+            l1_val, l2_val, k_val = split_tapped_inductance(l_tot, tap_f, k=0.99)
+            g = _tapped_ind_ltspice_geometry(cx, cy, rot)
+            o1x, o1y, r1 = _ind_origin_and_rot_for_pins(g["W1"][0], g["W1"][1], g["M1"][0], g["M1"][1])
+            o2x, o2y, r2 = _ind_origin_and_rot_for_pins(g["M2"][0], g["M2"][1], g["W2"][0], g["W2"][1])
+            lines.append(f"SYMBOL ind {o1x} {o1y} {r1}")
+            lines.append(f"SYMATTR InstName {l1_name}")
+            lines.append(f"SYMATTR Value {format_si_value(l1_val)}")
+            lines.append(f"SYMBOL ind {o2x} {o2y} {r2}")
+            lines.append(f"SYMATTR InstName {l2_name}")
+            lines.append(f"SYMATTR Value {format_si_value(l2_val)}")
+            k_directives.append(f"K_{l_base} {l1_name} {l2_name} {k_val:.4g}")
+            extra_comments.append(
+                (cx, max(16, cy - 16), f";TappedInd {inst} {val} (tap={int(round(tap_f * 100))}%)")
+            )
+            max_y = max(max_y, g["M1"][1] + 48, g["M2"][1] + 48)
+            continue
+
         if comp.type == "transformer":
             # Emit two coupled LTspice inductors aligned to exact P1/P2 and S1/S2 pins
             lp, ls, k = parse_transformer_value(val)
-            lp_name = f"L_{comp.refdes}_P"
-            ls_name = f"L_{comp.refdes}_S"
+            lp_name = f"L_{inst}_P"
+            ls_name = f"L_{inst}_S"
             lines.append(f"SYMBOL ind {cx - 16} {cy} R0")
             lines.append(f"SYMATTR InstName {lp_name}")
             lines.append(f"SYMATTR Value {format_si_value(lp)}")
             lines.append(f"SYMBOL ind {cx + 80} {cy} M0")
             lines.append(f"SYMATTR InstName {ls_name}")
             lines.append(f"SYMATTR Value {format_si_value(ls)}")
-            k_directives.append(f"K_{comp.refdes} {lp_name} {ls_name} {k:.4g}")
+            k_directives.append(f"K_{inst} {lp_name} {ls_name} {k:.4g}")
             ann = comp.annotations or {}
             wc = ann.get("winding_count")
             core_t = ann.get("core_type")
@@ -346,7 +561,7 @@ def export_ltspice_asc(
                     bits.append(f"{wc}-winding")
                 if core_t:
                     bits.append(f"{core_t} core")
-                extra_comments.append((cx, max(16, cy - 16), f";Transformer {comp.refdes} ({', '.join(bits)})"))
+                extra_comments.append((cx, max(16, cy - 16), f";Transformer {inst} ({', '.join(bits)})"))
             continue
 
         if comp.type == "antenna":
@@ -354,8 +569,29 @@ def export_ltspice_asc(
             pins = get_world_pins("antenna", cx, cy, rot)
             rf_x = snap_to_grid(pins[0]["x"]) if pins else cx
             rf_y = snap_to_grid(pins[0]["y"]) if pins else cy
-            lines.append(f"FLAG {rf_x} {rf_y} {comp.refdes}")
-            extra_comments.append((cx, max(16, cy), f";ANT {comp.refdes} {val}"))
+            lines.append(f"FLAG {rf_x} {rf_y} {inst}")
+            extra_comments.append((cx, max(16, cy), f";ANT {inst} {val}"))
+            continue
+
+        if comp.type == "varres":
+            try:
+                wiper = float((comp.params or {}).get("wiper", 0.5))
+            except (TypeError, ValueError):
+                wiper = 0.5
+            wiper = max(0.0, min(1.0, wiper))
+            lines.append(f"SYMBOL res {cx} {cy} {rot}")
+            lines.append(f"SYMATTR InstName {inst}")
+            lines.append(f"SYMATTR Value {val}")
+            extra_comments.append(
+                (cx, max(16, cy - 16), f";VarRes {inst} {val} (wiper={int(round(wiper * 100))}%)")
+            )
+            continue
+
+        if comp.type == "varcap":
+            lines.append(f"SYMBOL cap {cx} {cy} {rot}")
+            lines.append(f"SYMATTR InstName {inst}")
+            lines.append(f"SYMATTR Value {val}")
+            extra_comments.append((cx, max(16, cy - 16), f";VarCap {inst} {val}"))
             continue
 
         if comp.type == "ic" or (comp.id in comp_id_to_sym and comp.type in ("opamp", "opamp2")):
@@ -363,7 +599,7 @@ def export_ltspice_asc(
             custom_sym = comp_id_to_sym.get(comp.id)
             sym_ref = custom_sym if custom_sym else sym.ltspice_symbol
             lines.append(f"SYMBOL {sym_ref} {cx} {cy} {rot}")
-            lines.append(f"SYMATTR InstName {comp.refdes}")
+            lines.append(f"SYMATTR InstName {inst}")
             lines.append(f"SYMATTR Value {ic_label}")
             ann = comp.annotations or {}
             ic_pins = ann.get("ic_pins") or []
@@ -384,7 +620,7 @@ def export_ltspice_asc(
                 subckt_pins = ["IN1", "IN2", "OUT1", "OUT2"]
             ann_str = f" [{', '.join(ann_bits)}]" if ann_bits else ""
             tag_prefix = ";IC" if comp.type == "ic" else ";OpAmp"
-            extra_comments.append((cx, max(16, cy - 16), f"{tag_prefix} {comp.refdes} {ic_label}{ann_str}"))
+            extra_comments.append((cx, max(16, cy - 16), f"{tag_prefix} {inst} {ic_label}{ann_str}"))
             if ic_label not in ic_subckts:
                 ic_subckts[ic_label] = subckt_pins
             if comp.custom_bbox and len(comp.custom_bbox) == 4:
@@ -392,7 +628,7 @@ def export_ltspice_asc(
             continue
 
         lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
-        lines.append(f"SYMATTR InstName {comp.refdes}")
+        lines.append(f"SYMATTR InstName {inst}")
 
         if comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener"):
             lines.append(f"SYMATTR Value {model_name}")
@@ -404,7 +640,7 @@ def export_ltspice_asc(
             ic_pins = ann.get("ic_pins") or []
             if len(ic_pins) >= 4:
                 pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
-                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {comp.refdes} {model_name} pins=[{pin_nums}]"))
+                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {inst} {model_name} pins=[{pin_nums}]"))
             needs_opamp_lib = True
         elif comp.type == "opamp2":
             lines.append(f"SYMATTR Value {model_name}")
@@ -412,7 +648,7 @@ def export_ltspice_asc(
             ic_pins = ann.get("ic_pins") or []
             if len(ic_pins) >= 4:
                 pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
-                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {comp.refdes} {model_name} pins=[{pin_nums}]"))
+                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {inst} {model_name} pins=[{pin_nums}]"))
             needs_opamp_lib = True
         else:
             lines.append(f"SYMATTR Value {val}")
@@ -589,8 +825,13 @@ def import_ltspice_asc(asc_text: str, title: str = "Imported LTspice Schematic")
                 attr_key, attr_val = m.group(1), m.group(2).strip()
                 if attr_key == "InstName":
                     current_comp.refdes = attr_val
-                    if current_comp.type == "opamp2" and attr_val.upper().startswith("IC"):
+                    up_inst = attr_val.upper()
+                    if current_comp.type == "opamp2" and up_inst.startswith("IC"):
                         current_comp.type = "ic"
+                    elif current_comp.type == "res" and up_inst.startswith(("VR", "RV")):
+                        current_comp.type = "varres"
+                    elif current_comp.type == "cap" and up_inst.startswith(("VC", "TC")):
+                        current_comp.type = "varcap"
                 elif attr_key == "Value":
                     current_comp.value = attr_val
                     if current_comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"):

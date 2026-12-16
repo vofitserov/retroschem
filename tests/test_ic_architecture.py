@@ -63,7 +63,7 @@ from backend.vintage_library import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 IC_TILES_DIR = REPO_ROOT / "tests" / "tile_benchmark" / "tiles_sx550_ics"
-YAMAHA_PATH = REPO_ROOT / "tests" / "real_circuits" / "yamaha_schematic_2a6e70.jpg"
+YAMAHA_PATH = REPO_ROOT / "schematics" / "yamaha_cr620.jpg"
 SYMBOLS_JS = REPO_ROOT / "frontend" / "js" / "symbols.js"
 CANVAS_JS = REPO_ROOT / "frontend" / "js" / "canvas.js"
 
@@ -109,8 +109,9 @@ def _point_on_any_wire_or_label(
 
 
 def _parse_asy_pins(asy_text: str) -> Tuple[Tuple[int, int, int, int], List[Dict[str, object]]]:
-    """Parse RECTANGLE and PIN / PINATTR entries from an LTspice .asy file string."""
+    """Parse RECTANGLE (for DIP ICs) or triangle LINE body bounds (for triangular OpAmps) + PINs."""
     rect = None
+    tri_pts: List[Tuple[int, int]] = []
     pins: List[Dict[str, object]] = []
     cur: Dict[str, object] | None = None
     for raw_ln in asy_text.splitlines():
@@ -118,6 +119,10 @@ def _parse_asy_pins(asy_text: str) -> Tuple[Tuple[int, int, int, int], List[Dict
         if ln.startswith("RECTANGLE "):
             parts = ln.split()
             rect = (int(parts[2]), int(parts[3]), int(parts[4]), int(parts[5]))
+        elif ln.startswith("LINE Normal ") and len(tri_pts) < 6:
+            parts = ln.split()
+            tri_pts.append((int(parts[2]), int(parts[3])))
+            tri_pts.append((int(parts[4]), int(parts[5])))
         elif ln.startswith("PIN "):
             parts = ln.split()
             cur = {"dx": int(parts[1]), "dy": int(parts[2]), "justify": parts[3]}
@@ -126,7 +131,11 @@ def _parse_asy_pins(asy_text: str) -> Tuple[Tuple[int, int, int, int], List[Dict
             cur["name"] = ln.split(None, 2)[2]
         elif ln.startswith("PINATTR SpiceOrder ") and cur is not None:
             cur["order"] = int(ln.split(None, 2)[2])
-    assert rect is not None, f"Missing RECTANGLE in .asy:\n{asy_text}"
+    if rect is None and len(tri_pts) >= 6:
+        xs = [p[0] for p in tri_pts]
+        ys = [p[1] for p in tri_pts]
+        rect = (min(xs), min(ys), max(xs), max(ys))
+    assert rect is not None, f"Missing RECTANGLE or triangle LINE body in .asy:\n{asy_text}"
     return rect, pins
 
 
@@ -642,8 +651,11 @@ def _assert_first_class_ic_invariants(
     asy_files = export_ltspice_asy_files(sch)
     asc = export_ltspice_asc(sch)
     sym_map = _parse_asc_symbols(asc)
-    assert ic.refdes in sym_map, f"{ctx_name}: {ic.refdes} missing from exported .asc"
-    sym_name, cx, cy, rot = sym_map[ic.refdes]
+    from backend.vintage_library import SYMBOL_LIBRARY
+    ic_sym = SYMBOL_LIBRARY.get(ic.type)
+    expected_inst = (ic.refdes or "").strip() or f"{(ic_sym.prefix if ic_sym else 'U')}_{ic.id}"
+    assert expected_inst in sym_map, f"{ctx_name}: {expected_inst} missing from exported .asc"
+    sym_name, cx, cy, rot = sym_map[expected_inst]
     asy_fname = f"{sym_name}.asy"
     assert asy_fname in asy_files, f"{ctx_name}: {asy_fname} missing from export_ltspice_asy_files: {list(asy_files)}"
     rect, asy_pins = _parse_asy_pins(asy_files[asy_fname])
@@ -655,13 +667,13 @@ def _assert_first_class_ic_invariants(
     for ap in asy_pins:
         tx, ty = transform_point(int(ap["dx"]), int(ap["dy"]), rot)
         assert (cx + tx, cy + ty) == world_by_name[str(ap["name"])], (
-            f"{ctx_name} ({ic.refdes}): .asy pin {ap['name']} world coord mismatch"
+            f"{ctx_name} ({expected_inst}): .asy pin {ap['name']} world coord mismatch"
         )
 
-    # Live SPICE netlist emits X<refdes> with live topology nets
+    # Live SPICE netlist emits X<inst> with live topology nets (without mutating unlabeled ic.refdes)
     cir = generate_spice_netlist(sch, topology=topo)
-    assert re.search(rf"^X{re.escape(ic.refdes)}\s+", cir, re.MULTILINE), (
-        f"{ctx_name}: missing live subcircuit instance X{ic.refdes} in SPICE netlist"
+    assert re.search(rf"^X{re.escape(expected_inst)}\s+", cir, re.MULTILINE), (
+        f"{ctx_name}: missing live subcircuit instance X{expected_inst} in SPICE netlist"
     )
 
 

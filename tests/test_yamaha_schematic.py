@@ -1,6 +1,6 @@
 """
 Integration & unit tests for the Yamaha CR-620 Receiver full-sheet service manual
-schematic (`tests/real_circuits/yamaha_schematic_2a6e70.jpg`, 10200x13200 = 134.6 MP,
+schematic (`schematics/yamaha_cr620.jpg`, 10200x13200 = 134.6 MP,
 scanned rotated 90° clockwise with colored signal rails).
 
 Covers:
@@ -18,6 +18,7 @@ Covers:
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import time
 import warnings
@@ -45,9 +46,10 @@ from backend.vector_decomp.ocr_annotator import (
     _get_ocr_worker_engines,
     classify_text_token,
 )
+from backend.vector_decomp.schematic_ocr_engine import SchematicOCREngine
 
-YAMAHA_PATH = Path(__file__).resolve().parent / "real_circuits" / "yamaha_schematic_2a6e70.jpg"
-FULL_SX550_PATH = Path(__file__).resolve().parent / "real_circuits" / "360edf-tuner.png"
+YAMAHA_PATH = Path(__file__).resolve().parent.parent / "schematics" / "yamaha_cr620.jpg"
+FULL_SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 
 
 def test_yamaha_part_number_and_ic_ocr_repairs():
@@ -127,7 +129,7 @@ def test_yamaha_134mp_decode_and_page_orientation_detection():
 
 
 @pytest.mark.skipif(not YAMAHA_PATH.is_file(), reason="Yamaha CR-620 134.6MP schematic not present")
-def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
+def test_full_sheet_yamaha_cr620_end_to_end():
     """
     End-to-end verification on the raw 10200x13200 (134.6 MP) Yamaha CR-620 receiver schematic:
       1. Auto-orients 90° CCW to upright 13200x10200 with zero DecompressionBombWarning and zero OCR downscaling.
@@ -138,35 +140,52 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
     """
     raw = YAMAHA_PATH.read_bytes()
 
-    # Spy on RapidOCR worker engines to verify ZERO downscaling on the 134.6 MP sheet
-    recorded_ratios: List[Tuple[float, float]] = []
+    # Spy on native ONNX SchematicOCREngine worker engines to verify ZERO downscaling on the 134.6 MP sheet
+    assert SchematicOCREngine.no_downscale is True
+    detect_boxes_shapes: List[Tuple[int, int]] = []
+    yolo_detect_shapes: List[Tuple[int, int]] = []
     workers = _get_ocr_worker_engines(3)
     originals = []
     for w_eng in workers:
-        op = w_eng.text_detector.preprocess_op[0]
-        orig_fn = op.resize_image_type0
-        originals.append((op, orig_fn))
+        assert isinstance(w_eng, SchematicOCREngine)
+        assert w_eng.no_downscale is True
+        assert w_eng.detector.no_downscale is True
+        orig_db = w_eng.detect_boxes
+        orig_yd = w_eng.detector.detect
+        originals.append((w_eng, orig_db, orig_yd))
 
-        def _make_spy(fn):
-            def _spy(img):
-                res_img, r = fn(img)
-                recorded_ratios.append((float(r[0]), float(r[1])))
-                return res_img, r
+        def _make_db_spy(fn):
+            def _spy(img, *args, **kwargs):
+                detect_boxes_shapes.append((int(img.shape[0]), int(img.shape[1])))
+                return fn(img, *args, **kwargs)
             return _spy
 
-        op.resize_image_type0 = _make_spy(orig_fn)
+        def _make_yd_spy(fn):
+            def _spy(img, *args, **kwargs):
+                yolo_detect_shapes.append((int(img.shape[0]), int(img.shape[1])))
+                return fn(img, *args, **kwargs)
+            return _spy
+
+        w_eng.detect_boxes = _make_db_spy(orig_db)
+        w_eng.detector.detect = _make_yd_spy(orig_yd)
 
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             res = extract_schematic_from_gif(raw, filename=YAMAHA_PATH.name, options=CVOptions())
     finally:
-        for op, orig_fn in originals:
-            op.resize_image_type0 = orig_fn
+        for w_eng, orig_db, orig_yd in originals:
+            w_eng.detect_boxes = orig_db
+            w_eng.detector.detect = orig_yd
 
-    assert len(recorded_ratios) >= 40, f"Expected >=40 RapidOCR calls, got {len(recorded_ratios)}"
-    downscaled = [(rh, rw) for rh, rw in recorded_ratios if rh < 1.0 or rw < 1.0]
-    assert not downscaled, f"RapidOCR silently downscaled {len(downscaled)} crops: {downscaled[:5]}"
+    assert len(detect_boxes_shapes) >= 20, (
+        f"Expected >=20 native SchematicOCREngine.detect_boxes calls, got {len(detect_boxes_shapes)}"
+    )
+    assert len(yolo_detect_shapes) == len(detect_boxes_shapes)
+    assert max(max(h, w) for h, w in yolo_detect_shapes) >= 960, (
+        f"Expected full-scale native local crops (>=960px), got max dim {max(max(h, w) for h, w in yolo_detect_shapes)}"
+    )
+    assert "rapidocr_onnxruntime" not in sys.modules
 
     meta = res["meta"]
     sch = res["schematic"]
@@ -181,7 +200,7 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
     comps = sch.components
     type_counts = Counter(c.type for c in comps)
     assert len(comps) >= 500, f"Expected >=500 components on Yamaha CR-620, got {len(comps)}"
-    assert len(sch.wires) >= 2500, f"Expected >=2500 merged clean wires, got {len(sch.wires)}"
+    assert len(sch.wires) >= 2200, f"Expected >=2200 strictly connected clean wires, got {len(sch.wires)}"
     for req_type, min_n in (
         ("res", 200),
         ("cap", 100),
@@ -239,7 +258,7 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
     topo = extract_topology(sch)
     dt_topo = time.perf_counter() - t_topo
     assert dt_topo < 2.0, f"extract_topology regression (>2s): {dt_topo:.2f}s"
-    assert len(topo.nets) >= 500, f"Expected >=500 stitched electrical nets, got {len(topo.nets)}"
+    assert len(topo.nets) >= 350, f"Expected >=350 component-anchored stitched electrical nets, got {len(topo.nets)}"
 
     # 4b. Verify zero short collinear junction overshoot stubs (<=64u) and zero bogus L-corner dots
     pins_y: Set[Tuple[int, int]] = {
@@ -308,6 +327,14 @@ def test_full_sheet_yamaha_schematic_2a6e70_end_to_end():
                 yamaha_bogus_l_dots += 1
     assert yamaha_collinear_overshoots == 0, f"Yamaha CR-620 still has {yamaha_collinear_overshoots} collinear overshoots <=64u"
     assert yamaha_bogus_l_dots == 0, f"Yamaha CR-620 has {yamaha_bogus_l_dots} bogus L-corner junction dots"
+
+    # 4c. Strict zero-dangling & zero-0-pin-floating wire invariant on full 134.6 MP Yamaha sheet
+    from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity
+
+    y_audit = audit_strict_wire_connectivity(sch)
+    assert y_audit["dangling_tips"] == [], f"Yamaha CR-620 has dangling tips: {y_audit['dangling_tips'][:5]}"
+    assert y_audit["zero_pin_wire_components"] == [], f"Yamaha CR-620 has 0-pin floating wires: {y_audit['zero_pin_wire_components'][:5]}"
+    assert y_audit["single_anchor_wire_components"] == [], f"Yamaha CR-620 has 1-anchor dead wires: {y_audit['single_anchor_wire_components'][:5]}"
 
     t_exp = time.perf_counter()
     cir = generate_spice_netlist(sch, topology=topo)

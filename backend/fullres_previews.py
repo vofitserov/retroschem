@@ -2,7 +2,8 @@
 Full-Native-Resolution Preview & Diagnostic Layer Engine for RetroSchem.
 
 Serves 100% native-resolution schematic images and diagnostic inspection layers
-(`original`, `preprocessed`, `vectors`, `wires`, `detections`) with ZERO 2400px
+(`original`, `preprocessed`, `vectors`, `wires`, `detections`, `layer_background`,
+`layer_text`, `layer_components`, `layer_lines`) with ZERO 2400px
 downscaling across Storefront (`/api/jobs/{job_id}/image/{layer}`) and Workbench
 (`/api/assets/{asset_id}/{layer}`) views.
 
@@ -67,6 +68,11 @@ VALID_LAYERS: Tuple[str, ...] = (
     "vectors",
     "wires",
     "detections",
+    "layer_background",
+    "layer_text",
+    "layer_text_removed",
+    "layer_components",
+    "layer_lines",
 )
 
 _EXT_TO_MIME: Dict[str, str] = {
@@ -92,12 +98,12 @@ _SVG_ATTR_RE = re.compile(r'([a-zA-Z0-9_-]+)="([^"]*)"')
 
 
 def build_job_preview_urls(job_id: str) -> Dict[str, str]:
-    """Return canonical full-resolution HTTP image URLs for all 5 Storefront job layers."""
+    """Return canonical full-resolution HTTP image URLs for all 9 Storefront job layers."""
     return {layer: f"/api/jobs/{job_id}/image/{layer}" for layer in VALID_LAYERS}
 
 
 def build_asset_preview_urls(asset_id: str) -> Dict[str, str]:
-    """Return canonical full-resolution HTTP image URLs for all 5 Workbench asset layers."""
+    """Return canonical full-resolution HTTP image URLs for all 9 Workbench asset layers."""
     return {layer: f"/api/assets/{asset_id}/{layer}" for layer in VALID_LAYERS}
 
 
@@ -763,6 +769,12 @@ def _render_detections_fullres(
             col = (40, 200, 235)
         elif ctype == "ic":
             col = (240, 120, 175)
+        elif ctype == "varres":
+            col = (55, 205, 195)   # Teal-gold for variable resistor
+        elif ctype == "varcap":
+            col = (180, 225, 55)   # Cyan-green for variable capacitor
+        elif ctype == "polcap":
+            col = (35, 165, 245)   # Warm amber-orange for polarized capacitor
         elif is_vision:
             col = (235, 130, 30)
         elif conf >= 0.78:
@@ -771,6 +783,18 @@ def _render_detections_fullres(
             col = (30, 170, 240)
 
         cv2.rectangle(det_vis, (bx, by), (bx + bw_b, by + bh_b), col, box_t)
+
+        # Draw capacitor (+) polarity badge when present
+        pm = ann.get("plus_mark")
+        if isinstance(pm, dict) and "x" in pm and "y" in pm:
+            pmx = int(round(float(pm["x"]) * ann_sx))
+            pmy = int(round(float(pm["y"]) * ann_sy))
+            pr_plus = max(6, min(14, int(round(3.0 * s))))
+            cv2.circle(det_vis, (pmx, pmy), pr_plus, (25, 195, 255), -1, cv2.LINE_AA)
+            cv2.circle(det_vis, (pmx, pmy), pr_plus + 1, (20, 20, 20), max(1, box_t // 2), cv2.LINE_AA)
+            arm = max(3, pr_plus - 2)
+            cv2.line(det_vis, (pmx - arm, pmy), (pmx + arm, pmy), (15, 15, 15), max(1, lbl_t), cv2.LINE_AA)
+            cv2.line(det_vis, (pmx, pmy - arm), (pmx, pmy + arm), (15, 15, 15), max(1, lbl_t), cv2.LINE_AA)
 
         ic_pins = ann.get("ic_pins") or []
         if ic_pins:
@@ -837,6 +861,428 @@ def _render_detections_fullres(
     return _encode_bgr_png(det_vis, compress_level=1)
 
 
+def _find_catalog_entry(meta: Dict[str, Any], layer_id: str) -> Optional[Dict[str, Any]]:
+    layers_meta = meta.get("layers")
+    if not isinstance(layers_meta, dict):
+        return None
+    catalog = layers_meta.get("catalog")
+    if not isinstance(catalog, list):
+        return None
+    for entry in catalog:
+        if isinstance(entry, dict) and entry.get("id") == layer_id:
+            return entry
+    return None
+
+
+def _render_layer_background_fullres(
+    gray: np.ndarray,
+    meta: Dict[str, Any],
+) -> bytes:
+    """
+    Render full-native-resolution Layer 1 (Background & Dotted Outlines) as compact
+    indexed palette PNG: clean ink in mint-white, dotted/dashed tracks in amber-orange,
+    and excluded non-circuit blocks in slate-crimson outline + subtle hatch.
+    """
+    cv2 = _get_cv2()
+    np = _get_np()
+    h, w = gray.shape[:2]
+    _, bin_full = cv2.threshold(gray, 215, 255, cv2.THRESH_BINARY_INV)
+    idx = (bin_full > 0).astype(np.uint8)
+
+    s = max(1.0, float(max(w, h)) / 2400.0)
+    work_w = float(meta.get("work_width") or w)
+    work_h = float(meta.get("work_height") or h)
+    sx = float(w) / work_w if work_w > 1.0 else 1.0
+    sy = float(h) / work_h if work_h > 1.0 else 1.0
+    thick = max(2, min(6, int(round(1.5 * s))))
+    dash_t = max(2, min(5, int(round(1.3 * s))))
+
+    # Draw excluded non-circuit blocks (title/legend tables) clearly
+    blocks: List[Tuple[int, int, int, int]] = []
+    for blk in meta.get("non_circuit_blocks") or []:
+        if isinstance(blk, (list, tuple)) and len(blk) == 4:
+            bx0, by0, bx1, by1 = [int(round(float(v))) for v in blk]
+            blocks.append((bx0, by0, bx1, by1))
+
+    cat_bg = _find_catalog_entry(meta, "layer_background")
+    if cat_bg is not None:
+        for item in cat_bg.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            bb = item.get("bbox")
+            if not (isinstance(bb, (list, tuple)) and len(bb) == 4):
+                continue
+            ix, iy, iw_i, ih_i = [float(v) for v in bb]
+            x0 = max(0, min(w - 1, int(round(ix * sx))))
+            y0 = max(0, min(h - 1, int(round(iy * sy))))
+            x1 = max(x0 + 1, min(w, int(round((ix + iw_i) * sx))))
+            y1 = max(y0 + 1, min(h, int(round((iy + ih_i) * sy))))
+            if item.get("kind") == "excluded_block":
+                blocks.append((x0, y0, x1, y1))
+            else:
+                # Dotted / dashed border track highlight in amber-orange
+                if (x1 - x0) >= (y1 - y0):
+                    ym = (y0 + y1) // 2
+                    cv2.line(idx, (x0, ym), (x1, ym), 2, dash_t, cv2.LINE_8)
+                else:
+                    xm = (x0 + x1) // 2
+                    cv2.line(idx, (xm, y0), (xm, y1), 2, dash_t, cv2.LINE_8)
+
+    for bx0, by0, bx1, by1 in blocks:
+        x0 = max(0, min(w - 1, bx0))
+        y0 = max(0, min(h - 1, by0))
+        x1 = max(x0 + 1, min(w - 1, bx1))
+        y1 = max(y0 + 1, min(h - 1, by1))
+        # Tint ink inside excluded block to muted slate-red, draw bold crimson border + sparse hatch
+        sub = idx[y0:y1, x0:x1]
+        sub[sub == 1] = 3
+        cv2.rectangle(idx, (x0, y0), (x1, y1), 4, thick, cv2.LINE_8)
+        step = max(48, int(round(36 * s)))
+        bw_b = x1 - x0
+        bh_b = y1 - y0
+        for d in range(-bh_b, bw_b, step):
+            px0 = x0 + max(0, d)
+            py0 = y0 + max(0, -d)
+            px1 = x0 + min(bw_b, d + bh_b)
+            py1 = y0 + min(bh_b, bw_b - d)
+            if px1 > px0 and py1 > py0:
+                cv2.line(idx, (px0, py0), (px1, py1), 3, max(1, thick // 2), cv2.LINE_8)
+
+    palette = [
+        (30, 24, 20),     # 0: deep charcoal background (matches layers.py BGR (20,24,30))
+        (210, 235, 175),  # 1: crisp clean circuit ink (matches BGR (175,235,210))
+        (255, 145, 45),   # 2: amber-orange masked dotted/dashed outlines
+        (130, 82, 92),    # 3: muted crimson-slate ink inside excluded non-circuit blocks
+        (245, 105, 85),   # 4: bold coral-red non-circuit block borders
+    ]
+    return _encode_palette_png(idx, palette)
+
+
+def _render_layer_text_fullres(
+    gray: np.ndarray,
+    meta: Dict[str, Any],
+    ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
+) -> bytes:
+    """
+    Render full-native-resolution Layer 2 (Text & OCR Labels) directly on crisp
+    grayscale schematic pixels with category-colored bounding boxes and H/V badges.
+    """
+    cv2 = _get_cv2()
+    h, w = gray.shape[:2]
+    vis_txt = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+
+    s = max(1.0, float(max(w, h)) / 2400.0)
+    work_w = float(meta.get("work_width") or w)
+    work_h = float(meta.get("work_height") or h)
+    sx = float(w) / work_w if work_w > 1.0 else 1.0
+    sy = float(h) / work_h if work_h > 1.0 else 1.0
+    box_t = max(2, min(4, int(round(0.95 * s))))
+    lbl_scale = min(0.76, max(0.38, 0.18 * s))
+    lbl_t = max(1, min(2, int(round(0.5 * s))))
+
+    cat_colors = {
+        "refdes": (235, 130, 30),
+        "nominal_value": (40, 185, 95),
+        "transistor_code": (190, 60, 235),
+        "ic_code": (220, 90, 170),
+        "part_number": (180, 75, 235),
+        "voltage_point": (30, 150, 245),
+        "external_connection": (30, 200, 235),
+        "net_label": (210, 180, 40),
+        "label": (140, 140, 150),
+    }
+
+    tokens: List[Dict[str, Any]] = []
+    if ocr_tokens:
+        tokens = [t for t in ocr_tokens if isinstance(t, dict)]
+    if not tokens:
+        cat_txt = _find_catalog_entry(meta, "layer_text")
+        if cat_txt is not None:
+            tokens = [t for t in (cat_txt.get("items") or []) if isinstance(t, dict)]
+
+    draw_labels = len(tokens) <= 2500
+    for tok in tokens:
+        bb = tok.get("bbox")
+        if not (isinstance(bb, (list, tuple)) and len(bb) == 4):
+            continue
+        tx = int(round(float(bb[0]) * sx))
+        ty = int(round(float(bb[1]) * sy))
+        tw_b = max(2, int(round(float(bb[2]) * sx)))
+        th_b = max(2, int(round(float(bb[3]) * sy)))
+        cat = str(tok.get("category") or tok.get("role") or tok.get("kind") or "label")
+        col = cat_colors.get(cat, (160, 100, 230))
+        cv2.rectangle(vis_txt, (tx, ty), (tx + tw_b, ty + th_b), col, box_t)
+        if draw_labels:
+            tdir = str(tok.get("direction") or "H")
+            dbadge = "V↓" if tdir == "V_DOWN" else ("V" if tdir == "V" else "H")
+            txt_s = str(tok.get("text") or "")
+            if txt_s:
+                ty_lbl = max(int(round(16 * lbl_scale)) + 3, ty - max(4, int(round(2.0 * s))))
+                tag = f"[{dbadge}] {txt_s}"
+                cv2.putText(vis_txt, tag, (tx, ty_lbl), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale, (255, 255, 255), lbl_t + 2, cv2.LINE_AA)
+                cv2.putText(vis_txt, tag, (tx, ty_lbl), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale, col, lbl_t, cv2.LINE_AA)
+
+    return _encode_bgr_png(vis_txt, compress_level=1)
+
+
+def _render_layer_text_removed_fullres(
+    gray: np.ndarray,
+    meta: Dict[str, Any],
+    ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
+) -> bytes:
+    """
+    Render full-native-resolution clean text-removed grayscale schematic — the exact
+    dotted-outline-free & text-free image fed into component recognition (zero overlay boxes).
+    """
+    cv2 = _get_cv2()
+    h, w = gray.shape[:2]
+    vis_clean = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+
+    work_w = float(meta.get("work_width") or w)
+    work_h = float(meta.get("work_height") or h)
+    sx = float(w) / work_w if work_w > 1.0 else 1.0
+    sy = float(h) / work_h if work_h > 1.0 else 1.0
+
+    tokens: List[Dict[str, Any]] = [t for t in (ocr_tokens or []) if isinstance(t, dict)]
+    if not tokens:
+        cat_txt = _find_catalog_entry(meta, "layer_text")
+        if cat_txt is not None:
+            tokens = [t for t in (cat_txt.get("items") or []) if isinstance(t, dict)]
+    for tok in tokens:
+        bb = tok.get("bbox")
+        if not (isinstance(bb, (list, tuple)) and len(bb) == 4):
+            continue
+        x0 = max(0, min(w - 1, int(round(float(bb[0]) * sx))))
+        y0 = max(0, min(h - 1, int(round(float(bb[1]) * sy))))
+        x1 = max(x0 + 1, min(w, int(round((float(bb[0]) + float(bb[2])) * sx))))
+        y1 = max(y0 + 1, min(h, int(round((float(bb[1]) + float(bb[3])) * sy))))
+        vis_clean[y0:y1, x0:x1] = (248, 248, 248)
+
+    return _encode_bgr_png(vis_clean, compress_level=1)
+
+
+def _render_layer_components_fullres(
+    gray: np.ndarray,
+    prims: _ParsedSvgPrimitives,
+    crossings: Sequence[Tuple[int, int]],
+    components: Sequence[Dict[str, Any]],
+    meta: Dict[str, Any],
+    ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
+) -> bytes:
+    """
+    Render full-native-resolution Layer 3 (Components, Polarity & Topology) on text-masked
+    grayscale pixels with component boxes (`varres`/`varcap`/`polcap` distinct colors),
+    pin keypoints, capacitor (+) polarity badges, dot/T junctions, crossings & external ports.
+    """
+    cv2 = _get_cv2()
+    h, w = gray.shape[:2]
+    vis_comp = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+
+    s = max(1.0, float(max(w, h)) / 2400.0)
+    work_w = float(meta.get("work_width") or w)
+    work_h = float(meta.get("work_height") or h)
+    sx = float(w) / work_w if work_w > 1.0 else 1.0
+    sy = float(h) / work_h if work_h > 1.0 else 1.0
+
+    box_t = max(2, min(5, int(round(1.1 * s))))
+    pin_r = max(3, min(7, int(round(1.5 * s))))
+    junc_r = max(5, min(11, int(round(2.4 * s))))
+    cross_sz = max(10, min(24, int(round(5.2 * s))))
+    cross_t = max(2, min(4, int(round(0.95 * s))))
+    lbl_scale = min(0.78, max(0.40, 0.19 * s))
+    lbl_t = max(1, min(2, int(round(0.55 * s))))
+    pr_plus = max(7, min(15, int(round(3.2 * s))))
+
+    # Softly mask OCR text regions so Layer 3 focuses cleanly on circuit geometry
+    tokens: List[Dict[str, Any]] = [t for t in (ocr_tokens or []) if isinstance(t, dict)]
+    if not tokens:
+        cat_txt = _find_catalog_entry(meta, "layer_text")
+        if cat_txt is not None:
+            tokens = [t for t in (cat_txt.get("items") or []) if isinstance(t, dict)]
+    for tok in tokens:
+        bb = tok.get("bbox")
+        if not (isinstance(bb, (list, tuple)) and len(bb) == 4):
+            continue
+        x0 = max(0, min(w - 1, int(round(float(bb[0]) * sx))))
+        y0 = max(0, min(h - 1, int(round(float(bb[1]) * sy))))
+        x1 = max(x0 + 1, min(w, int(round((float(bb[0]) + float(bb[2])) * sx))))
+        y1 = max(y0 + 1, min(h, int(round((float(bb[1]) + float(bb[3])) * sy))))
+        vis_comp[y0:y1, x0:x1] = (248, 248, 248)
+
+    # Gather plus marks from both component annotations and Stage 3 catalog
+    plus_pts: List[Tuple[int, int, str]] = []
+    seen_plus: List[Tuple[int, int]] = []
+
+    def _add_plus(px_f: float, py_f: float, side: str) -> None:
+        px_i = int(round(px_f * sx))
+        py_i = int(round(py_f * sy))
+        if not any((px_i - ox) ** 2 + (py_i - oy) ** 2 <= 100 for ox, oy in seen_plus):
+            seen_plus.append((px_i, py_i))
+            plus_pts.append((px_i, py_i, side))
+
+    for comp in components:
+        bbox = comp.get("source_bbox")
+        if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+            continue
+        bx, by, bw_b, bh_b = [int(round(float(v))) for v in bbox]
+        if bw_b <= 1 or bh_b <= 1:
+            continue
+        ctype = str(comp.get("type") or "")
+        ann = comp.get("annotations") or {}
+
+        if ctype == "varres":
+            col = (55, 205, 195)   # Teal-gold
+        elif ctype == "varcap":
+            col = (180, 225, 55)   # Cyan-green
+        elif ctype == "polcap":
+            col = (35, 165, 245)   # Warm amber-orange
+        elif ctype in ("ic", "opamp", "opamp2"):
+            col = (225, 95, 180)
+        elif ctype in ("transformer", "ind"):
+            col = (200, 75, 230)
+        elif ctype in ("diode", "zener"):
+            col = (40, 175, 240)
+        elif ctype == "antenna":
+            col = (40, 200, 235)
+        elif ctype == "gnd":
+            col = (90, 195, 90)
+        else:
+            col = (235, 130, 30)
+
+        cv2.rectangle(vis_comp, (bx, by), (bx + bw_b, by + bh_b), col, box_t)
+        for p in ann.get("ports") or []:
+            if isinstance(p, dict) and "x" in p and "y" in p:
+                px_i = int(round(float(p["x"]) * sx))
+                py_i = int(round(float(p["y"]) * sy))
+                cv2.circle(vis_comp, (px_i, py_i), pin_r, (0, 215, 255), -1)
+                cv2.circle(vis_comp, (px_i, py_i), pin_r + 1, (20, 20, 20), 1)
+
+        pm = ann.get("plus_mark")
+        if isinstance(pm, dict) and "x" in pm and "y" in pm:
+            _add_plus(float(pm["x"]), float(pm["y"]), str(pm.get("side") or ""))
+
+        refdes = str(comp.get("refdes") or "").strip()
+        tag = refdes if refdes else ctype.upper()
+        ty_lbl = max(int(round(16 * lbl_scale)) + 4, by - max(5, int(round(2.5 * s))))
+        cv2.putText(vis_comp, tag, (bx, ty_lbl), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale, (255, 255, 255), lbl_t + 2, cv2.LINE_AA)
+        cv2.putText(vis_comp, tag, (bx, ty_lbl), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale, col, lbl_t, cv2.LINE_AA)
+
+    cat_comp = _find_catalog_entry(meta, "layer_components")
+    cat_items = (cat_comp.get("items") or {}) if isinstance(cat_comp, dict) else {}
+    if isinstance(cat_items, dict):
+        for pm in cat_items.get("plus_marks") or []:
+            if isinstance(pm, dict) and "x" in pm and "y" in pm:
+                _add_plus(float(pm["x"]), float(pm["y"]), str(pm.get("side") or ""))
+
+    # Draw capacitor (+) polarity badges
+    for pmx, pmy, side in plus_pts:
+        cv2.circle(vis_comp, (pmx, pmy), pr_plus, (25, 195, 255), -1, cv2.LINE_AA)
+        cv2.circle(vis_comp, (pmx, pmy), pr_plus + 1, (20, 20, 20), max(1, box_t // 2), cv2.LINE_AA)
+        arm = max(4, pr_plus - 3)
+        cv2.line(vis_comp, (pmx - arm, pmy), (pmx + arm, pmy), (15, 15, 15), max(2, lbl_t), cv2.LINE_AA)
+        cv2.line(vis_comp, (pmx, pmy - arm), (pmx, pmy + arm), (15, 15, 15), max(2, lbl_t), cv2.LINE_AA)
+        plbl = f"+{side}" if side else "+"
+        cv2.putText(vis_comp, plbl, (pmx + pr_plus + 3, pmy + 4), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale * 0.85, (255, 255, 255), lbl_t + 2, cv2.LINE_AA)
+        cv2.putText(vis_comp, plbl, (pmx + pr_plus + 3, pmy + 4), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale * 0.85, (10, 125, 220), lbl_t, cv2.LINE_AA)
+
+    # Draw junctions (prefer Stage 3 catalog dot/tee separation when present)
+    cat_juncs = cat_items.get("junctions") if isinstance(cat_items, dict) else None
+    if isinstance(cat_juncs, list) and cat_juncs:
+        for jp in cat_juncs:
+            if not isinstance(jp, dict) or "x" not in jp or "y" not in jp:
+                continue
+            jx = int(round(float(jp["x"]) * sx))
+            jy = int(round(float(jp["y"]) * sy))
+            if jp.get("kind") == "tee":
+                cv2.drawMarker(vis_comp, (jx, jy), (235, 210, 40), cv2.MARKER_DIAMOND, max(10, junc_r * 2), max(2, cross_t))
+            else:
+                cv2.circle(vis_comp, (jx, jy), junc_r, (40, 220, 80), -1)
+    else:
+        for jx, jy in prims.junctions:
+            cv2.circle(vis_comp, (int(round(jx)), int(round(jy))), junc_r, (40, 220, 80), -1)
+
+    # Draw insulated crossings
+    cat_cross = cat_items.get("crossings") if isinstance(cat_items, dict) else None
+    if isinstance(cat_cross, list) and cat_cross:
+        for cp in cat_cross:
+            if isinstance(cp, dict) and "x" in cp and "y" in cp:
+                cx_i = int(round(float(cp["x"]) * sx))
+                cy_i = int(round(float(cp["y"]) * sy))
+                cv2.drawMarker(vis_comp, (cx_i, cy_i), (45, 45, 240), cv2.MARKER_TILTED_CROSS, cross_sz, cross_t)
+    else:
+        for cx_i, cy_i in crossings:
+            cv2.drawMarker(vis_comp, (cx_i, cy_i), (45, 45, 240), cv2.MARKER_TILTED_CROSS, cross_sz, cross_t)
+
+    # Draw external ports clearly
+    ext_ports = (cat_items.get("external_ports") if isinstance(cat_items, dict) else None) or meta.get("external_ports") or []
+    sq_sz = max(12, min(26, int(round(6.0 * s))))
+    for ep in ext_ports:
+        if not isinstance(ep, dict) or "x" not in ep or "y" not in ep:
+            continue
+        ex_i = int(round(float(ep["x"]) * sx))
+        ey_i = int(round(float(ep["y"]) * sy))
+        cv2.drawMarker(vis_comp, (ex_i, ey_i), (235, 65, 235), cv2.MARKER_SQUARE, sq_sz, max(2, cross_t))
+        ename = str(ep.get("name") or ep.get("label_name") or "")
+        if ename:
+            cv2.putText(vis_comp, ename, (ex_i + sq_sz // 2 + 4, max(16, ey_i - 4)), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale * 0.9, (255, 255, 255), lbl_t + 2, cv2.LINE_AA)
+            cv2.putText(vis_comp, ename, (ex_i + sq_sz // 2 + 4, max(16, ey_i - 4)), cv2.FONT_HERSHEY_SIMPLEX, lbl_scale * 0.9, (210, 40, 210), lbl_t, cv2.LINE_AA)
+
+    return _encode_bgr_png(vis_comp, compress_level=1)
+
+
+def _render_layer_lines_fullres(
+    gray: np.ndarray,
+    prims: _ParsedSvgPrimitives,
+    crossings: Sequence[Tuple[int, int]],
+    meta: Dict[str, Any],
+) -> bytes:
+    """
+    Render full-native-resolution Layer 4 (Connected Wire Lines & Nets) as a fast
+    indexed palette PNG with wires, green junctions, red crossings & magenta external ports.
+    """
+    cv2 = _get_cv2()
+    np = _get_np()
+    h, w = gray.shape[:2]
+    _, bin_full = cv2.threshold(gray, 215, 255, cv2.THRESH_BINARY_INV)
+    idx = (bin_full > 0).astype(np.uint8)
+
+    s = max(1.0, float(max(w, h)) / 2400.0)
+    work_w = float(meta.get("work_width") or w)
+    work_h = float(meta.get("work_height") or h)
+    sx = float(w) / work_w if work_w > 1.0 else 1.0
+    sy = float(h) / work_h if work_h > 1.0 else 1.0
+    wire_t = max(2, min(5, int(round(1.15 * s))))
+    junc_r = max(5, min(12, int(round(2.8 * s))))
+    cross_sz = max(10, min(28, int(round(6.5 * s))))
+    cross_t = max(2, min(5, int(round(1.1 * s))))
+    sq_sz = max(12, min(28, int(round(6.0 * s))))
+
+    for x1, y1, x2, y2 in prims.wire_lines:
+        cv2.line(idx, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))), 2, wire_t, cv2.LINE_8)
+
+    for jx, jy in prims.junctions:
+        cv2.circle(idx, (int(round(jx)), int(round(jy))), junc_r, 3, -1, cv2.LINE_8)
+
+    for cx, cy in crossings:
+        cv2.drawMarker(idx, (cx, cy), 4, cv2.MARKER_TILTED_CROSS, cross_sz, cross_t, cv2.LINE_8)
+
+    for ep in meta.get("external_ports") or []:
+        if isinstance(ep, dict) and "x" in ep and "y" in ep:
+            ex_i = int(round(float(ep["x"]) * sx))
+            ey_i = int(round(float(ep["y"]) * sy))
+            cv2.drawMarker(idx, (ex_i, ey_i), 5, cv2.MARKER_SQUARE, sq_sz, cross_t, cv2.LINE_8)
+
+    palette = [
+        (28, 22, 18),     # 0: deep dark background
+        (78, 65, 55),     # 1: subtle schematic ink underlay
+        (255, 220, 80),   # 2: luminous gold-cyan traced wire segments
+        (120, 255, 70),   # 3: bright emerald junctions
+        (255, 70, 70),    # 4: crimson insulated crossings
+        (245, 95, 240),   # 5: bright magenta external port markers
+    ]
+    return _encode_palette_png(idx, palette)
+
+
 def render_fullres_layer(
     layer: str,
     *,
@@ -848,6 +1294,7 @@ def render_fullres_layer(
     vector_svg: str = "",
     previews: Optional[Dict[str, str]] = None,
     crop_box: Optional[Sequence[Any]] = None,
+    ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Tuple[bytes, str, int, int]:
     """
     Produce a 100% full-native-resolution image for `layer` (zero 2400px downscaling).
@@ -910,6 +1357,18 @@ def render_fullres_layer(
         gray = _native_gray_from_bgr(bgr)
         return _render_preprocessed_fullres(gray, meta), "image/png", orig_w, orig_h
 
+    if layer_clean == "layer_background":
+        gray = _native_gray_from_bgr(bgr)
+        return _render_layer_background_fullres(gray, meta), "image/png", orig_w, orig_h
+
+    if layer_clean == "layer_text":
+        gray = _native_gray_from_bgr(bgr)
+        return _render_layer_text_fullres(gray, meta, ocr_tokens=ocr_tokens), "image/png", orig_w, orig_h
+
+    if layer_clean == "layer_text_removed":
+        gray = _native_gray_from_bgr(bgr)
+        return _render_layer_text_removed_fullres(gray, meta, ocr_tokens=ocr_tokens), "image/png", orig_w, orig_h
+
     prims = _parse_vector_svg(vector_svg, orig_w, orig_h)
     if layer_clean == "vectors":
         return _render_vectors_fullres(orig_w, orig_h, prims, components), "image/png", orig_w, orig_h
@@ -925,6 +1384,17 @@ def render_fullres_layer(
 
     if layer_clean == "wires":
         return _render_wires_fullres(gray, prims, crossings), "image/png", orig_w, orig_h
+
+    if layer_clean == "layer_lines":
+        return _render_layer_lines_fullres(gray, prims, crossings, meta), "image/png", orig_w, orig_h
+
+    if layer_clean == "layer_components":
+        return (
+            _render_layer_components_fullres(gray, prims, crossings, components, meta, ocr_tokens=ocr_tokens),
+            "image/png",
+            orig_w,
+            orig_h,
+        )
 
     return _render_detections_fullres(gray, prims, crossings, components, meta), "image/png", orig_w, orig_h
 
@@ -993,9 +1463,13 @@ def get_job_fullres_layer(
     # Load persisted job artifacts and lazily generate at 100% native scale
     raw_bytes = orig_path.read_bytes()
     preview_cache_path = job_dir / "preview_cache.json"
-    preview_payload: Dict[str, Any] = (
-        json.loads(preview_cache_path.read_text(encoding="utf-8")) if preview_cache_path.exists() else {}
-    )
+    view_cache_path = job_dir / "job_view.json"
+    if preview_cache_path.exists():
+        preview_payload: Dict[str, Any] = json.loads(preview_cache_path.read_text(encoding="utf-8"))
+    elif view_cache_path.exists():
+        preview_payload = json.loads(view_cache_path.read_text(encoding="utf-8"))
+    else:
+        preview_payload = {}
     sch_path = job_dir / "schematic.json"
     schematic = preview_payload.get("schematic") or (
         json.loads(sch_path.read_text(encoding="utf-8")) if sch_path.exists() else {}
@@ -1011,6 +1485,7 @@ def get_job_fullres_layer(
     svg_path = job_dir / "vector.svg"
     vector_svg = svg_path.read_text(encoding="utf-8") if svg_path.exists() else ""
     previews = preview_payload.get("previews") or {}
+    ocr_tokens = preview_payload.get("ocr_tokens") or None
     if crop_box is None:
         crop_box = _normalize_crop_box(preview_payload.get("crop_box"))
 
@@ -1024,6 +1499,7 @@ def get_job_fullres_layer(
         vector_svg=vector_svg,
         previews=previews,
         crop_box=crop_box,
+        ocr_tokens=ocr_tokens,
     )
 
     if media_type in ("image/png", "image/jpeg"):

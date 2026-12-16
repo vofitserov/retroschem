@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Slice diverse native-resolution training & spatially-disjoint held-out validation tiles
-from the Yamaha CR-620 service manual schematic (`tests/real_circuits/yamaha_schematic_2a6e70.jpg`,
+from the Yamaha CR-620 service manual schematic (`schematics/yamaha_cr620.jpg`,
 rotated 90° CCW to upright 13200x10200) and run iterative two-pass Gemini API annotation
 (Pass 1 structured detection -> color-coded visual overlay -> Pass 2 self-verification & refinement).
 
@@ -29,7 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-YAMAHA_SRC_PATH = REPO_ROOT / "tests" / "real_circuits" / "yamaha_schematic_2a6e70.jpg"
+YAMAHA_SRC_PATH = REPO_ROOT / "schematics" / "yamaha_cr620.jpg"
 DEFAULT_OUT_DIR = REPO_ROOT / "training" / "yamaha_tiles"
 
 # 18 electronic component classes (junction/crossing are distilled deterministically + teacher)

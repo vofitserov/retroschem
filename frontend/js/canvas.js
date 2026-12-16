@@ -456,7 +456,11 @@ export class SchematicEditor {
   _autoNextRefDes(compType) {
     const sym = this.symbolLib[compType];
     const pref = sym?.prefix || "X";
-    const used = new Set(this.schematic.components.map((c) => c.refdes.toUpperCase()));
+    const used = new Set(
+      this.schematic.components
+        .map((c) => String(c.refdes || "").trim().toUpperCase())
+        .filter(Boolean)
+    );
     let n = 1;
     while (used.has(`${pref}${n}`)) n += 1;
     return `${pref}${n}`;
@@ -970,16 +974,22 @@ export class SchematicEditor {
       ctx.restore();
     }
 
-    // 8b. Hovered Pin Snap Ring & Tooltip (works natively on all custom IC pins!)
+    // 8b. Hovered Pin Snap Ring & Tooltip (works natively on all custom IC pins and unlabeled components!)
     if (this.hoveredPin && !this.dragging && !this.panning) {
       const { comp, pin } = this.hoveredPin;
       const pinNet = this.pointToNet.get(`${pin.x},${pin.y}`);
       const isNc = pin.connected === false && !pinNet;
+      const compLabel = (comp.refdes || "").trim() || (comp.type || "PART").toUpperCase();
+      const plusMark = comp.type === "polcap" ? comp.annotations?.plus_mark : null;
+      const polSuffix =
+        plusMark && pin.name === "+"
+          ? ` [+ ${plusMark.side || "pos"}${plusMark.x != null && plusMark.y != null ? ` @${Math.round(plusMark.x)},${Math.round(plusMark.y)}` : ""}]`
+          : "";
       const tag = pinNet
-        ? `${comp.refdes}.${pin.name} (${pinNet})`
+        ? `${compLabel}.${pin.name}${polSuffix} (${pinNet})`
         : isNc
-        ? `${comp.refdes}.${pin.name} (NC)`
-        : `${comp.refdes}.${pin.name}`;
+        ? `${compLabel}.${pin.name}${polSuffix} (NC)`
+        : `${compLabel}.${pin.name}${polSuffix}`;
       ctx.save();
       ctx.strokeStyle = this.lightMode ? "#0284c7" : "#38bdf8";
       ctx.fillStyle = this.lightMode ? "rgba(2, 132, 199, 0.16)" : "rgba(56, 189, 248, 0.20)";
@@ -1040,7 +1050,7 @@ export class SchematicEditor {
         ctx,
         {
           id: "ghost",
-          refdes: sym.prefix + "?",
+          refdes: this._autoNextRefDes(this.placeType),
           type: this.placeType,
           value: sym.default_value,
           model: sym.default_model,

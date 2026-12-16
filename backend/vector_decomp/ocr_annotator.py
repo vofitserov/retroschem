@@ -1,7 +1,7 @@
 """
 Stage 4 of the vector-first analog circuit decomposition engine:
-100% Local Offline RapidOCR Text Extraction & Joint Schematic Annotation
-(Schematic Number / RefDes + SPICE Value + Semiconductor/IC Part Number).
+100% Local Offline Pure-ONNX Schematic Text Extraction (`YOLOv11n-Text` + `electronics_ocr`)
+& Joint Schematic Annotation (Schematic Number / RefDes + SPICE Value + Semiconductor/IC Part Number).
 
 Public API:
 - extract_ocr_tokens(gray, binary, *, is_dense_sheet=False, min_wire_length=24, bgr=None)
@@ -34,31 +34,15 @@ from ..vintage_library import (
     format_si_value,
     parse_spice_value,
 )
+from .ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from .schema import AnnotatedTextToken, DetectedElement
 
 # ---------------------------------------------------------------------------
-# Lazy singleton & thread-safe worker pool for offline RapidOCR (100% local)
+# Lazy singleton & thread-safe worker pool for 100% pure-ONNX SchematicOCREngine
+# (YOLOv11n-Text + electronics_ocr; ZERO RapidOCR dependencies!)
 # ---------------------------------------------------------------------------
 _OCR_ENGINE = None
 _OCR_POOL_LOCK = threading.Lock()
-_OCR_WORKER_POOL: List[Any] = []
-
-
-def _configure_ocr_engine_no_downscale(eng: Any) -> Any:
-    """
-    Guarantee RapidOCR's internal DBNet text detector NEVER silently downscales
-    crops via `limit_type='max'`. With `limit_type='min'` and crops padded to an
-    exact multiple of 32, `DetResizeForTest` always runs at >= 1.000x native scale.
-    """
-    td = getattr(eng, "text_detector", None)
-    pre_ops = getattr(td, "preprocess_op", None)
-    if isinstance(pre_ops, (list, tuple)):
-        for op in pre_ops:
-            if hasattr(op, "limit_type") and hasattr(op, "limit_side_len"):
-                op.limit_type = "min"
-                if hasattr(op, "resize_type"):
-                    op.resize_type = 0
-    return eng
 
 
 def _pad_crop_for_native_ocr(
@@ -68,20 +52,13 @@ def _pad_crop_for_native_ocr(
     limit_side_len: int = 736,
 ) -> np.ndarray:
     """
-    Guarantee RapidOCR's `DetResizeForTest(limit_type='min', limit_side_len=736)`
-    NEVER downscales `img_bgr` (even by 1px rounding to mult-of-32).
-    If `DetResizeForTest` already upscales both dimensions to >= native `(h, w)`
-    and `min(h, w) >= min_side`, returns `img_bgr` untouched (100% parity on small
-    low-DPI scans). Otherwise right/bottom-pads with white (255,255,255) to the next
-    multiple of 32 while preserving exact (0, 0) coordinates.
+    Right/bottom-pad compact crops with crisp white (255, 255, 255) to at least
+    `min_side` and an exact multiple of 32 while preserving exact `(0, 0)` pixel
+    coordinates (zero downscaling).
     """
     h, w = img_bgr.shape[:2]
-    if h >= min_side and w >= min_side:
-        ratio = (float(limit_side_len) / float(min(h, w))) if min(h, w) < limit_side_len else 1.0
-        det_h = int(round(int(h * ratio) / 32) * 32)
-        det_w = int(round(int(w * ratio) / 32) * 32)
-        if det_h >= h and det_w >= w:
-            return img_bgr
+    if h >= min_side and w >= min_side and (h % 32 == 0) and (w % 32 == 0):
+        return img_bgr
     target_h = max(min_side, ((h + 31) // 32) * 32)
     target_w = max(min_side, ((w + 31) // 32) * 32)
     pad_b = target_h - h
@@ -94,71 +71,30 @@ def _pad_crop_for_native_ocr(
 
 
 def _get_ocr_engine():
+    """Return the singleton pure-ONNX `SchematicOCREngine` (`YOLOv11n-Text` + `electronics_ocr`)."""
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
-        from rapidocr_onnxruntime import RapidOCR
+        from .schematic_ocr_engine import get_schematic_ocr_engine
 
-        _OCR_ENGINE = _configure_ocr_engine_no_downscale(RapidOCR())
+        _OCR_ENGINE = get_schematic_ocr_engine()
     return _OCR_ENGINE
 
 
-def _create_thread_limited_ocr_engine(intra_threads: int = 2):
-    """
-    Create a dedicated RapidOCR instance with bounded ONNX Runtime intra-op threads
-    so concurrent workers do not oversubscribe CPU cores or race on mutable thresholds.
-    """
-    from rapidocr_onnxruntime import RapidOCR
-
-    eng = _configure_ocr_engine_no_downscale(RapidOCR())
-    try:
-        import onnxruntime as ort
-
-        for mod in (
-            getattr(eng, "text_detector", None),
-            getattr(eng, "text_recognizer", None),
-            getattr(eng, "text_cls", None),
-        ):
-            infer = getattr(mod, "infer", None)
-            sess = getattr(infer, "session", None)
-            model_path = getattr(sess, "_model_path", None)
-            if not model_path:
-                continue
-            so = ort.SessionOptions()
-            so.log_severity_level = 4
-            so.enable_cpu_mem_arena = False
-            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            so.intra_op_num_threads = max(1, int(intra_threads))
-            so.inter_op_num_threads = 1
-            infer.session = ort.InferenceSession(
-                model_path,
-                sess_options=so,
-                providers=["CPUExecutionProvider"],
-            )
-    except Exception:
-        pass
-    return eng
-
-
 def _get_ocr_worker_engines(n_workers: int) -> List[Any]:
-    """Return `n_workers` thread-safe RapidOCR engine instances (cached lazily)."""
+    """Return `n_workers` thread-safe `SchematicOCREngine` instances (cached lazily)."""
     n_req = max(1, min(int(n_workers), 3))
+    base = _get_ocr_engine()
     if n_req == 1:
-        return [_get_ocr_engine()]
+        return [base]
 
     # Respect monkeypatched/mocked _OCR_ENGINE in unit tests
-    base = _get_ocr_engine()
-    try:
-        from rapidocr_onnxruntime import RapidOCR
+    from .schematic_ocr_engine import SchematicOCREngine, get_schematic_ocr_worker_engines
 
-        if not isinstance(base, RapidOCR):
-            return [base]
-    except Exception:
+    if not isinstance(base, SchematicOCREngine):
         return [base]
 
     with _OCR_POOL_LOCK:
-        while len(_OCR_WORKER_POOL) < n_req:
-            _OCR_WORKER_POOL.append(_create_thread_limited_ocr_engine(intra_threads=2))
-        return list(_OCR_WORKER_POOL[:n_req])
+        return get_schematic_ocr_worker_engines(n_req)
 
 
 # ---------------------------------------------------------------------------
@@ -535,7 +471,24 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "1S1555": "diode",
     "1S1588": "diode",
     "1S2076": "diode",
+    "1S2076A": "diode",
     "1S953": "diode",
+    "1SS82": "diode",
+    "1SS133": "diode",
+    "1SS176": "diode",
+    "DS442": "diode",
+    "10D1": "diode",
+    "10D2": "diode",
+    "10D4": "diode",
+    "10D6": "diode",
+    "10E1": "diode",
+    "10E2": "diode",
+    "U05B": "diode",
+    "U05C": "diode",
+    "S1B01": "diode",
+    "S1B01-02": "diode",
+    "S2B01": "diode",
+    "M4C-41": "diode",
     "WO6A": "diode",
     "W06A": "diode",
     "W06B": "diode",
@@ -548,6 +501,17 @@ _KNOWN_PART_HINTS: Dict[str, str] = {
     "STV3H": "diode",
     "STV4H": "diode",
     "STV2H": "diode",
+    "02Z6.2A": "zener",
+    "02Z12A": "zener",
+    "02Z15A": "zener",
+    "02Z18A": "zener",
+    "02Z24A": "zener",
+    "05Z12Y": "zener",
+    "05Z15Y": "zener",
+    "EQA01-06R": "zener",
+    "EQA01-13R": "zener",
+    "EQA01-15R": "zener",
+    "EQA01-35R": "zener",
     "HZ6B": "zener",
     "HZ6C": "zener",
     "HZ8B": "zener",
@@ -639,9 +603,17 @@ _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^1[S5]\d{4}[A-Z]{0,2}$"), "diode"),
     (re.compile(r"^1SS\d{2,4}[A-Z]?$"), "diode"),
     (re.compile(r"^1SR\d{2,4}[A-Z]?$"), "diode"),
-    (re.compile(r"^STV\d[A-Z]?$"), "diode"),
+    (re.compile(r"^STV-?\d[A-Z]?$"), "diode"),
     (re.compile(r"^W[O0][36][A-Z]?$"), "diode"),
     (re.compile(r"^ERC\d{2}-\d{2}[A-Z]?$"), "diode"),
+    (re.compile(r"^M4[A-Z]-?\d{2}$"), "diode"),
+    (re.compile(r"^S[12]B\d{2}(?:-\d{2})?$"), "diode"),
+    (re.compile(r"^10[DE]\d$"), "diode"),
+    (re.compile(r"^DS\d{3}[A-Z]?$"), "diode"),
+    (re.compile(r"^U0[56][A-Z]$"), "diode"),
+    (re.compile(r"^0[25]Z\d{1,2}(?:\.\d)?[A-Z]{0,2}$"), "zener"),
+    (re.compile(r"^EQA\d{2}-\d{2}[A-Z]?$"), "zener"),
+    (re.compile(r"^MTZ[J]?\d{1,2}(?:\.\d)?[A-Z]?$"), "zener"),
     (re.compile(r"^WZ-?\d{2,3}[A-Z]?$"), "zener"),
     (re.compile(r"^BZ-?\d{2,3}[A-Z]?$"), "zener"),
     (re.compile(r"^HZ\d{1,2}[A-Z](?:-\d)?$"), "zener"),
@@ -679,7 +651,7 @@ _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^TDA\d{4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^TBA\d{3,4}[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^STK-?\d{3,4}[A-Z0-9-]*$"), "ic"),
-    (re.compile(r"^UPC\d{3,4}[A-Z0-9-]*$"), "ic"),
+    (re.compile(r"^UPC(?:\d{4}[A-Z0-9-]*|\d{3}[A-Z][A-Z0-9-]*)$"), "ic"),
     (re.compile(r"^CD4[05]\d{2}[A-Z]{0,2}$"), "ic"),
     (re.compile(r"^(?:SN)?74(?:LS|HC|HCT|ALS|AC|ACT|S|F|C)?\d{2,4}[A-Z]?$"), "ic"),
     (re.compile(r"^CA30\d{2}[A-Z]?$"), "ic"),
@@ -721,10 +693,10 @@ _PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
 # RefDes prefix mapping (order longer prefixes first in regex!)
 _REFDES_PREFIX_TO_HINT: Dict[str, str] = {
     "ANT": "antenna",
-    "VR": "res",
-    "RV": "res",
-    "VC": "cap",
-    "TC": "cap",
+    "VR": "varres",
+    "RV": "varres",
+    "VC": "varcap",
+    "TC": "varcap",
     "TR": "npn",
     "ZD": "zener",
     "CR": "diode",
@@ -751,7 +723,7 @@ _RE_ANT_BARE = re.compile(r"^(?:(?:FM|AM|RF)\s*)?(ANT(?:ENNA)?\.?)$", re.IGNOREC
 
 # Net / power rail / signal port regex
 _RE_NET_LABEL = re.compile(
-    r"^(?:GND|GNO|0V|OV|AGND|DGND|PGND|EARTH|COM|VCC|VDD|VEE|VSS|"
+    r"^(?:GND|GNO|GMD|GMO|0V|OV|AGND|DGND|PGND|EARTH|COM|VCC|VDD|VEE|VSS|"
     r"B\+|\+B|\+VE|-VE|\+V|-V|[+-]\d{1,3}(?:\.\d+)?V|"
     r"VIN|VOUT|IN|OUT|INPUT|OUTPUT|SIG|SIGN?AL|AF\s*OUT|RF\s*IN)$",
     re.IGNORECASE,
@@ -814,8 +786,8 @@ def _repair_part_number_ocr(cand: str) -> str:
     """
     up = cand.upper().strip()
     # Strip trailing Japanese service manual multiplicity suffix like 'x2', '×2', 'x4', or '-1'
-    # (never strip '-140' on WZ-140, '-320' on BZ-320, '-02' on ERC01-02, or '-P'!)
-    if up.startswith(("WZ", "BZ", "ERC")):
+    # (never strip '-140' on WZ-140, '-320' on BZ-320, '-02' on ERC01-02, '-41' on M4C-41, or '-P'!)
+    if up.startswith(("WZ", "BZ", "ERC", "EQA", "M4", "S1B", "S2B", "STV")):
         up = re.sub(r"[X×]\d+$", "", up)
     else:
         up = re.sub(r"(?:[X×]\d+|-\d)$", "", up)
@@ -831,6 +803,11 @@ def _repair_part_number_ocr(cand: str) -> str:
     up = up.rstrip("-")
     if len(up) >= 5 and up.endswith("X") and up[:-1] in _KNOWN_PART_HINTS:
         up = up[:-1]
+    # Strip OCR-confused '×N' multiplicity suffix ('V4'/'K4'/'Y2') ONLY when exact base is in _KNOWN_PART_HINTS
+    # (e.g. '1S1886K4' / '1S1886V4' -> '1S1886')
+    m_mult_ocr = re.fullmatch(r"(.{5,})[VKY]([2-6])", up)
+    if m_mult_ocr and m_mult_ocr.group(1) in _KNOWN_PART_HINTS:
+        up = m_mult_ocr.group(1)
     # Remove stray internal comma/dot in OPA part numbers like QPA,2134
     up = re.sub(r"^([OQ]PA)[.,](\d{3,4})", r"OPA\2", up)
     if up.startswith("QPA") and len(up) >= 6 and up[3:6].isdigit():
@@ -868,13 +845,17 @@ def _repair_part_number_ocr(cand: str) -> str:
     if re.fullmatch(r"WO[36][A-C]", up):
         up = "W0" + up[2:]
 
-    # NEC stylized italic μPC prefix OCR repair ('从PC577H'->'PC577H', 'APC577H'->'UPC577H')
+    # NEC stylized italic μPC prefix OCR repair ('从PC577H'->'UPC577H', 'μPC1161'->'UPC1161', 'APC577H'->'UPC577H')
     # ONLY accepted when exact hit in _KNOWN_PART_HINTS!
-    m_upc = re.fullmatch(r"[AUI1L]?PC(\d{3,4}[A-Z]{0,2})", up)
+    m_upc = re.fullmatch(r"[AUI1L\u039c\u03bc\u00b5]?PC(\d{3,4}[A-Z]{0,2})", up)
     if m_upc:
         cand_upc = "UPC" + m_upc.group(1)
         if cand_upc in _KNOWN_PART_HINTS:
             up = cand_upc
+
+    # Package suffix '-I'/'-1' -> '-L' OCR repair on exact known hyphenated parts (e.g. 'RC4558P-I' -> 'RC4558P-L')
+    if up.endswith(("-I", "-1")) and (up[:-1] + "L") in _KNOWN_PART_HINTS:
+        up = up[:-1] + "L"
 
     # Yamaha custom IG0xxxx IC OCR repair ('1G02920'->'IG02920', '1602950'/'602950'->'IG02950', '602980'->'IG02980')
     # ONLY accepted when exact hit in _KNOWN_PART_HINTS!
@@ -884,12 +865,38 @@ def _repair_part_number_ocr(cand: str) -> str:
         if cand_ig in _KNOWN_PART_HINTS:
             up = cand_ig
 
+    # Normalize STV-3H -> STV3H
+    m_stv = re.fullmatch(r"STV-(\d[A-Z]?)", up)
+    if m_stv:
+        up = "STV" + m_stv.group(1)
+
+    # Toshiba M4C-41 bridge rectifier OCR repair (e.g. 'M4C-4D', 'M4C-4I', 'M4C41' -> 'M4C-41')
+    m_m4 = re.fullmatch(r"M4([A-Z])-?([0-9ILOD]{2})", up)
+    if m_m4:
+        m4_tr = str.maketrans({"I": "1", "L": "1", "D": "1", "O": "0"})
+        d_m4 = m_m4.group(2).translate(m4_tr)
+        if d_m4.isdigit():
+            up = f"M4{m_m4.group(1)}-{d_m4}"
+
+    # Toshiba 02Z / 05Z Zener diode OCR repair (e.g. '02ZI5A', 'O2Z15A', '02Z1SA' -> '02Z15A')
+    m_02z = re.fullmatch(r"[0O]([25])Z([0-9IOLS]{1,2}(?:\.[0-9IOLS])?)([A-Z]{0,2})", up)
+    if m_02z:
+        z_tr = str.maketrans({"I": "1", "L": "1", "O": "0", "S": "5"})
+        v_str = m_02z.group(2).translate(z_tr)
+        if re.fullmatch(r"\d{1,2}(?:\.\d)?", v_str):
+            up = f"0{m_02z.group(1)}Z{v_str}{m_02z.group(3)}"
+
     # JIS 5<->S repair: 25A/B/C/D/K/J -> 2SA/B/C/D/K/J (including digit-glitched body like '25AB16')
     if re.match(r"^25[ABCDKJ][0-9A-Z]{2,5}$", up):
         up = "2S" + up[2:]
-    # JIS 1S diode repair: 15xxxx / ISxxxx / LSxxxx -> 1Sxxxx (e.g. 152473, IS2473 -> 1S2473)
-    elif re.match(r"^(?:15|[IL][S5])\d{4}[A-Z]{0,2}$", up):
-        up = "1S" + up[2:]
+    # JIS 1S diode repair: 15xxxx / ISxxxx / ISI885 / LSxxxx -> 1Sxxxx (e.g. 152473, IS2473 -> 1S2473, ISI885 -> 1S1885)
+    elif re.match(r"^(?:15|[1IL][S5])[0-9IOLS]{4}[A-Z]{0,2}$", up):
+        m_1s = re.fullmatch(r"(?:15|[1IL][S5])([0-9IOLS]{4})([A-Z]{0,2})", up)
+        if m_1s:
+            d_tr = str.maketrans({"I": "1", "L": "1", "O": "0", "S": "5"})
+            body_1s = m_1s.group(1).translate(d_tr)
+            if body_1s.isdigit():
+                up = "1S" + body_1s + m_1s.group(2)
     # Common 7<->1 OCR confusion on 1S2473 diode (1S2413 -> 1S2473)
     elif up == "1S2413":
         up = "1S2473"
@@ -900,12 +907,22 @@ def _repair_part_number_ocr(cand: str) -> str:
         up = "2SC945"
     elif re.match(r"^2SC743[68]$", up):
         up = "2SC1438"
-    elif re.match(r"^[0-9A-Z]?\.?H[A4][IJ1][1I]?3[7T]$", up):
+    elif re.match(r"^[0-9A-Z]?\.?[HKX][A4][IJ1][1I]?3[7T]$", up):
         up = "HA1137"
-    elif re.match(r"^[0-9A-Z]?\.?H[A4][IJ1R]?[1I]?[5S]6W?(?:-?P)?$", up):
+    elif re.match(r"^[0-9A-Z]?\.?[HKA][A4][IJ1R(]?[1I]?[5S]6[WN]?(?:-?P)?$", up) and (
+        "56W" in up or "S6W" in up or "56N" in up or "S6N" in up or up.startswith("HA")
+    ):
+        up = "HA1156W-P" if up.endswith("P") else "HA1156W"
+    elif re.fullmatch(r"1156[WN]-?P?", up):
         up = "HA1156W-P" if up.endswith("P") else "HA1156W"
     elif re.match(r"^[0-9A-Z]?\.?H[A4][/IJL1][IJL1]?2[1IL][1IL]$", up):
         up = "HA11211"
+    elif re.match(r"^0P\.?[A4](\d{3,4}[A-Z]{0,2})$", up):
+        m_opa = re.fullmatch(r"0P\.?[A4](\d{3,4}[A-Z]{0,2})", up)
+        if m_opa:
+            up = "OPA" + m_opa.group(1)
+    elif re.match(r"^0P(07|27|37|275|177)[A-Z]?$", up):
+        up = "O" + up[1:]
     elif re.match(r"^2[S5]A735$", up):
         up = "2SA735"
     elif re.match(r"^S([ABCDKJ]\d{3,4}[A-Z]?)$", up):
@@ -944,8 +961,29 @@ def _repair_part_number_ocr(cand: str) -> str:
                         break
 
     # Toshiba WZ / BZ zener hyphen normalization (WZ140 -> WZ-140, BZ320 -> BZ-320)
+    # and clipped leading 'W' repair ('1Z-140'/'VZ-140' -> 'WZ-140' ONLY when exact hit in _KNOWN_PART_HINTS!)
     if re.fullmatch(r"[WB]Z\d{2,3}[A-Z]?", up):
         up = up[:2] + "-" + up[2:]
+    else:
+        m_wz_clip = re.fullmatch(r"[1IVL]Z-?(\d{2,3}[A-Z]?)", up)
+        if m_wz_clip:
+            cand_wz = "WZ-" + m_wz_clip.group(1)
+            if cand_wz in _KNOWN_PART_HINTS:
+                up = cand_wz
+
+    # Hitachi HZ-series Zener OCR repair (dash/grade/wire artifact as '1'/'I', e.g. 'HZ61B'/'HZ6IB'/'HZ6B1' -> 'HZ6B')
+    if up.startswith("HZ") and up not in _KNOWN_PART_HINTS:
+        m_hz_ins = re.fullmatch(r"HZ(\d{1,2})[1I]([A-C])", up)
+        if m_hz_ins:
+            cand_hz = f"HZ{m_hz_ins.group(1)}{m_hz_ins.group(2)}"
+            if cand_hz in _KNOWN_PART_HINTS:
+                up = cand_hz
+        else:
+            m_hz_tr = re.fullmatch(r"HZ(\d{1,2}[A-C])[12]", up)
+            if m_hz_tr:
+                cand_hz = f"HZ{m_hz_tr.group(1)}"
+                if cand_hz in _KNOWN_PART_HINTS:
+                    up = cand_hz
 
     return up
 
@@ -971,6 +1009,15 @@ def _match_part_number(token_str: str) -> Optional[Tuple[str, str, Optional[str]
                 suf = repaired[-trim:]
                 if re.fullmatch(r"[A-Z-]{1,2}", suf):
                     hint = _KNOWN_PART_HINTS[repaired[:-trim]]
+                    break
+        # Also recover exact hyphenated known parts with 1-2 trailing grazed-junction noise digits
+        # (e.g. Toshiba bridge rectifier 'M4C-41' touching a junction dot read as 'M4C-415' / 'M4C-4159')
+        if hint is None and "-" in repaired:
+            for trim in (1, 2):
+                cand_base = repaired[:-trim]
+                if len(cand_base) >= 6 and "-" in cand_base and cand_base in _KNOWN_PART_HINTS:
+                    repaired = cand_base
+                    hint = _KNOWN_PART_HINTS[cand_base]
                     break
 
     # 2. Regex family rules
@@ -1042,7 +1089,7 @@ def _format_normalized_value(val: float, raw_unit: str, comp_hint: Optional[str]
         return "300Ω"
     if raw_unit == "Ω" and abs(val - 75.0) < 1e-6:
         return "75Ω"
-    if comp_hint == "res" and 0.01 <= val < 1.0:
+    if comp_hint in ("res", "varres") and 0.01 <= val < 1.0:
         return f"{val:g}"
     return format_si_value(val)
 
@@ -1149,6 +1196,9 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
 
     # 1. Semiconductor / IC / Op-Amp / Diode Part Number (checked BEFORE refdes so J201/BC109/LM358/TA7136P/UF4004 win!)
     pn_match = _match_part_number(t_norm)
+    if pn_match is None and len(t_norm) >= 6 and t_norm.endswith("or"):
+        # Vintage schematic alternative-part suffix glued onto part number (e.g. 'WZ130or' -> 'WZ-130')
+        pn_match = _match_part_number(t_norm[:-2])
     if pn_match is not None:
         pn_text, pn_hint, spice_model = pn_match
         return {
@@ -1165,7 +1215,7 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
     # 2. Net / Power Rail / Signal Port label
     if _RE_NET_LABEL.fullmatch(t_norm):
         up = t_norm.upper()
-        if up in ("GND", "GNO", "0V", "OV", "AGND", "DGND", "PGND", "EARTH", "COM"):
+        if up in ("GND", "GNO", "GMD", "GMO", "0V", "OV", "AGND", "DGND", "PGND", "EARTH", "COM"):
             return {
                 "text": "0",
                 "role": "net",
@@ -1228,7 +1278,9 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             "extra": {"raw_unit": "V"},
         }
 
-    # Repair targeted OCR glitches on refdes seen on real vintage GIFs (RSL->R5L, CSL->C5L, EC4L->C4L, 2C5->C5)
+    # Repair targeted OCR glitches on refdes seen on real vintage GIFs (RSL->R5L, CSL->C5L, EC4L->C4L, 2C5->C5),
+    # 1<->I/l confusion immediately after single-letter prefix (CI06->C106, LI02->L102, RI15->R115, QI03->Q103),
+    # and trailing digit-alias letters on vintage subscript RefDes (R6S/R6s->R65, C1o/C5O->C10/C50, R5T->R57, R6g->R69)
     ref_cand = t_norm
     repaired_from: Optional[str] = None
     m_s5 = re.fullmatch(r"([RCLDQTU])S([LR])", ref_cand)
@@ -1236,20 +1288,47 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
         repaired_from = ref_cand
         ref_cand = f"{m_s5.group(1)}5{m_s5.group(2)}"
     else:
-        m_cap_lead = re.fullmatch(r"(?:[ES2A])(C\d{1,2}[LR]?)", ref_cand)
-        if m_cap_lead:
+        m_i1_ref = re.fullmatch(r"([RCLQDT])([Il])(\d{1,2}[A-Za-z]?)", ref_cand)
+        if m_i1_ref:
             repaired_from = ref_cand
-            ref_cand = m_cap_lead.group(1)
+            ref_cand = f"{m_i1_ref.group(1)}1{m_i1_ref.group(3)}"
+        else:
+            m_cap_lead = re.fullmatch(r"(?:[ES2A])(C\d{1,2}[LR]?)", ref_cand)
+            if m_cap_lead:
+                repaired_from = ref_cand
+                ref_cand = m_cap_lead.group(1)
+            else:
+                # Repair trailing digit-lookalike letter on passive/discrete RefDes (preserve A/B/C/D/L/R/K/M/P/N/U/V!)
+                m_tail_alias = re.fullmatch(
+                    r"(VR|RV|VC|TC|TR|ZD|CR|R|C|L|T|D|Q|J)([1-9]\d?)([SsOoTtIiZz]|g|q)",
+                    ref_cand,
+                )
+                if m_tail_alias:
+                    _tail_digit_map = {
+                        "S": "5", "s": "5",
+                        "O": "0", "o": "0",
+                        "T": "7", "t": "7",
+                        "I": "1", "i": "1",
+                        "Z": "2", "z": "2",
+                        "g": "9", "q": "9",
+                    }
+                    repaired_from = ref_cand
+                    ref_cand = f"{m_tail_alias.group(1)}{m_tail_alias.group(2)}{_tail_digit_map[m_tail_alias.group(3)]}"
 
     m_ref = _RE_REFDES.fullmatch(ref_cand)
     if m_ref:
         pref_u = m_ref.group(1).upper()
         num_u = m_ref.group(2).upper()
-        # Reject voltage annotations ('I2V', 'V5V', 'Q6V' for '0.6V') and leading-zero OCR
-        # garbage ('J0Q' from '100/35', 'D001L' from '0.01') as RefDes!
+        # Reject voltage annotations ('I2V', 'V5V', 'Q6V' for '0.6V'), glued resistor/cap
+        # values ('R220K', 'R470K', 'R1M', 'C10P'), and leading-zero OCR garbage ('J0Q', 'D001L') as RefDes!
+        is_glued_val_suffix = (
+            (pref_u == "R" and num_u[-1] in ("K", "M"))
+            or (pref_u == "C" and num_u[-1] in ("P", "N", "U"))
+        )
         if not (
             (pref_u in ("I", "V", "Q", "D") and num_u.endswith("V"))
             or num_u.startswith("0")
+            or is_glued_val_suffix
         ):
             canon, orig, hint = _canonicalize_refdes(pref_u, m_ref.group(2))
             return {
@@ -1298,8 +1377,12 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             }
 
     # 6. Electrolytic capacitance/voltage rating pairs:
-    #    '47uF/25V', '100u/16V', '47/16', '47/6', '10/25', '4.7/35', '0.1/35', '0.47/50', '47/25x2'
+    #    '47uF/25V', '100u/16V', '47/16', '47/6', '10/25', '4.7/35', '4.7/35L', '4.7/35/L', '10/25NP', '0.1/35', '0.47/50', '47/25x2'
     cap_v_cand = re.sub(r"(?i)[x×]\d+$", "", t_norm)
+    # Strip vintage low-leakage / non-polarized electrolytic suffix ('4.7/35L', '4.7/35/L', '10/25NP', '47/16BP')
+    m_cap_grade = re.fullmatch(r"(.+?/(\d+(?:\.\d+)?)[Vv]?)/?(?:L|NP|BP)", cap_v_cand)
+    if m_cap_grade and m_cap_grade.group(2) in _CAP_VOLT_RATINGS:
+        cap_v_cand = m_cap_grade.group(1)
     # Repair common scan OCR glitches on '0.1/35' -> 'Q1/35', '0.47/10' -> '047/10', '10/35' -> '1Q/35'
     m_q_dec = re.fullmatch(r"[OQ](\d)/(\d+(?:\.\d+)?)[Vv]?", cap_v_cand)
     if m_q_dec and m_q_dec.group(2) in _CAP_VOLT_RATINGS:
@@ -1311,16 +1394,20 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             cap_v_cand = f"0.{m_0xx.group(1)}/{m_0xx.group(2)}"
 
     m_cap_v = re.fullmatch(
-        r"\+?(\d+(?:\.\d+)?)(u[Ff]?|n[Ff]?|p[Ff]?)?/(\d+(?:\.\d+)?)[Vv]?",
+        r"\+?(\d+(?:\.\d+)?)(u[Ff]?|n[Ff]?|p[Ff]?|[Vv])?/(\d+(?:\.\d+)?)([Vv])?",
         cap_v_cand,
     )
     if m_cap_v:
-        c_num_s, c_unit, v_rat = m_cap_v.groups()
-        if c_unit or v_rat in _CAP_VOLT_RATINGS:
+        c_num_s, c_unit, v_rat, v_trail = m_cap_v.groups()
+        # Treat stray 'V' before '/' (e.g. '1V/5V' OCR glitch for '1/5V') as bare uF
+        if c_unit and c_unit.upper() == "V":
+            c_unit = None
+        valid_volt = (v_rat in _CAP_VOLT_RATINGS) or (bool(v_trail) and v_rat in {"5", "5.5", "6", "6.3", "10", "16", "25", "35", "50"})
+        if c_unit or valid_volt:
             eff_str = f"{c_num_s}{c_unit or 'u'}"
             c_val = parse_spice_value(eff_str)
             if c_val is not None and c_val > 0:
-                # Bare vintage 'uF/V' rating (e.g. '0.1/35', '0.47/50', '10/25', '47/6') is always electrolytic (polcap)
+                # Bare vintage 'uF/V' rating (e.g. '0.1/35', '0.47/50', '10/25', '47/6', '1/5V') is always electrolytic (polcap)
                 c_hint = "polcap" if (c_unit is None or c_val >= 1e-6) else "cap"
                 return {
                     "text": format_si_value(c_val),
@@ -1365,10 +1452,21 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
     had_plus = t_norm.startswith("+") and val_cand != t_norm
     val_extra: Dict[str, Any] = {}
 
+    # Vertical/vintage OCR value repairs:
+    # - 'IM' / 'Im' / 'lM' / '1IM' -> '1M' (1 Megohm resistor)
+    # - Glued blurred resistor prefix + explicit E24 value: 'R220K' -> '220K', 'Rs22K' -> '22K', 'Re430K' -> '430K'
+    #   (strictly 1-3 digit mantissa <= 999 so 4-digit glued RefDes+Value like 'R6430K' never becomes '6.43Meg'!)
+    if re.fullmatch(r"(?:1?[IlL]|[1IlL]{2})[Mm]", val_cand):
+        val_cand = "1M"
+    else:
+        m_glued_rval = re.fullmatch(r"[Rr][a-z]?(\d{1,3}(?:\.\d+)?[KkMm])", val_cand)
+        if m_glued_rval:
+            val_cand = m_glued_rval.group(1)
+
     # Strip potentiometer taper suffix:
     # - Hyphenated: '100-B', '10K-B', '100K-A', '50K-B1'
-    # - Unhyphenated vintage taper: '10KB', '50KA', '100KB', '250KA', '10KC', '500KB', '1MB', '50KW'
-    #   (Strict `(?:[Kk]|M)[ABCW]` so lowercase '10mA' stays current and 'kb' never matches!)
+    # - Unhyphenated vintage taper: '10KB', '50KA', '100KB', '250KA', '100KA2', '50KB1', '10KC', '500KB', '1MB', '50KW'
+    #   (Strict `(?:[Kk]|M)[ABCW]\d?` so lowercase '10mA' stays current and 'kb' never matches!)
     is_pot_taper = False
     m_pot = re.fullmatch(r"(\d+(?:\.\d+)?(?:[KkMmRr])?)-([ABCW]\d?)", val_cand)
     if m_pot:
@@ -1377,12 +1475,19 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
         val_extra["pot_taper"] = m_pot.group(2).upper()
         val_extra["explicit_unit"] = True
     else:
-        m_pot_uh = re.fullmatch(r"(\d+(?:\.\d+)?(?:[Kk]|M))([ABCW])", val_cand)
+        m_pot_uh = re.fullmatch(r"(\d+(?:\.\d+)?(?:[Kk]|M))([ABCW]\d?)", val_cand)
         if m_pot_uh:
             val_cand = m_pot_uh.group(1)
             is_pot_taper = True
             val_extra["pot_taper"] = m_pot_uh.group(2)
             val_extra["explicit_unit"] = True
+        else:
+            # Explicit k-ohm resistor with trailing tolerance code ('15KM', '10KJ', '47KM')
+            m_res_tol = re.fullmatch(r"(\d+(?:\.\d+)?[Kk])([JM])", val_cand)
+            if m_res_tol:
+                val_cand = m_res_tol.group(1)
+                val_extra["tolerance"] = m_res_tol.group(2)
+                val_extra["explicit_unit"] = True
 
     # Strip power/fusible resistor wattage notations:
     # 1. Parenthetical wattage: '150(5W)', '12(1/2W)', '1.5M(1/2)'
@@ -1432,16 +1537,24 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
                         val_extra["explicit_unit"] = True
             if not is_power_res:
                 # Japanese power-resistor wattage prefix: '5P0.47', '2P390', '2P10', '2P22', '1P4.7', '1P47', '3P100', '1/2P2.2M'
-                # Requires decimal, explicit K/M/R/Ω unit, or >=2 digits after uppercase 'P'
-                # so 1-digit RKM picofarads ('4p7', '2P2', '3P3') remain capacitors!
+                # Also handles OCR 'O'->'0' ('5PO.47') and dropped decimal in '5p047'/'5P047' -> '0.47'
+                # while keeping 1-digit RKM picofarads ('4p7', '2P2', '3P3') as capacitors and rejecting
+                # nonexistent wattages like '9P010' (9W)!
                 m_jp_pwr = re.fullmatch(
-                    r"([1-9]|10|1/[248])P(\d+\.\d+[KkMmRrΩ]?|\d+[KkMmRrΩ]|\d{2,4})",
+                    r"([12357]|10|1/[248])(?:P([0-9O]+\.\d+[KkMmRrΩ]?|[0O]\d{2}|\d+[KkMmRrΩ]|\d{2,4})|p([0O]\.\d+|[0O]\d{2}))",
                     val_cand,
                 )
                 if m_jp_pwr:
-                    jp_tail = m_jp_pwr.group(2)
+                    jp_tail = (m_jp_pwr.group(2) or m_jp_pwr.group(3) or "").replace("O", "0")
+                    jp_valid_tail = True
+                    if re.fullmatch(r"0\d{2}", jp_tail):
+                        # Only standard E24 sub-ohm dropped-decimal values (e.g. '047'->'0.47', '022'->'0.22')
+                        if int(jp_tail[1:]) not in {15, 22, 27, 33, 39, 47, 56, 68, 82}:
+                            jp_valid_tail = False
+                        else:
+                            jp_tail = f"0.{jp_tail[1:]}"
                     # Guard against test-point OCR 'TP104' -> '1P104': bare integer tails must be standard E24!
-                    if (not jp_tail.isdigit()) or (int(jp_tail) in _E24_BARE_RES_VALS):
+                    if jp_valid_tail and ((not jp_tail.isdigit()) or (int(jp_tail) in _E24_BARE_RES_VALS)):
                         val_cand = jp_tail
                         is_power_res = True
                         val_extra["wattage"] = f"{m_jp_pwr.group(1)}W"
@@ -1459,20 +1572,31 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
                         }
 
     # Vintage decimal-uF ceramic/film capacitor notation without unit: '0.01', '0.018', '0.047', '0.001', '0.0035', '0.47'
-    if not had_plus and not is_pot_taper and not is_power_res and re.fullmatch(r"0\.\d{1,5}", val_cand):
-        dec_f = float(val_cand)
-        if 0.0001 <= dec_f <= 0.68:
-            c_val = dec_f * 1e-6
-            return {
-                "text": format_si_value(c_val),
-                "role": "value",
-                "comp_hint": "cap",
-                "parsed_value": c_val,
-                "orig_refdes": None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {"implied_uf": True},
-            }
+    # Also recover comma-decimal ('0,001.', '0,022') and wire-grazed 3-4 decimal film caps ('10.022', '10.0022', 'T0.0039l')
+    if not had_plus and not is_pot_taper and not is_power_res:
+        dec_cap_cand: Optional[str] = None
+        if re.fullmatch(r"0\.\d{1,5}", val_cand):
+            dec_cap_cand = val_cand
+        elif re.fullmatch(r"0,\d{1,5}\.?", t_raw.strip()):
+            dec_cap_cand = t_raw.strip().rstrip(".").replace(",", ".")
+        else:
+            m_grazed_cap = re.fullmatch(r"[1IlT](0\.0\d{2,3})[1Il|]?", t_raw.strip())
+            if m_grazed_cap:
+                dec_cap_cand = m_grazed_cap.group(1)
+        if dec_cap_cand is not None:
+            dec_f = float(dec_cap_cand)
+            if 0.0001 <= dec_f <= 0.68:
+                c_val = dec_f * 1e-6
+                return {
+                    "text": format_si_value(c_val),
+                    "role": "value",
+                    "comp_hint": "cap",
+                    "parsed_value": c_val,
+                    "orig_refdes": None,
+                    "spice_model": None,
+                    "multiplicity": 1,
+                    "extra": {"implied_uf": True},
+                }
 
     # Reject coil turn-count abbreviations like '40t', '60T' (so 't' is never parsed as Tera!)
     m_turns = re.fullmatch(r"(\d{1,4})[tT]", val_cand)
@@ -1561,6 +1685,21 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
         # bare decimals without unit (DC bias voltages like '41.2', '38.7', '133.0' or sections '2.1'),
         # and non-E24 bare integers (clipped RefDeses like '707', cap voltage ratings like '25'/'35',
         # or stray numbers like '23', '34', '38', '42', '58', '94', '600').
+        # Reject clipped trailing-dot 1-2 digit DC bias voltages like '15.', '12.' (from '15.8V', '12.4V')!
+        # Preserve 3-digit bare resistors with stray trailing period like '470.' / '220.'.
+        if not had_plus and not is_pot_taper and not is_power_res and re.fullmatch(r"\d{1,2}\.", val_cand):
+            return {
+                "text": val_cand,
+                "role": "other",
+                "comp_hint": None,
+                "parsed_value": None,
+                "orig_refdes": None,
+                "spice_model": None,
+                "multiplicity": 1,
+                "extra": {"dc_voltage_note": True},
+            }
+        if re.fullmatch(r"\d+\.", val_cand):
+            val_cand = val_cand[:-1]
         is_bare_num = (
             bool(re.fullmatch(r"\d+(?:\.\d+)?", val_cand))
             and not had_plus
@@ -1662,6 +1801,18 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             # Bare E24 integer (e.g. '47', '100', '220', '390', '470', '500') or pot/power resistor
             hint = "res" if (is_pot_taper or is_power_res) else None
 
+        if not math.isfinite(val) or abs(val) >= 1e18:
+            return {
+                "text": t_raw,
+                "role": "other",
+                "comp_hint": None,
+                "parsed_value": None,
+                "orig_refdes": None,
+                "spice_model": None,
+                "multiplicity": 1,
+                "extra": {},
+            }
+
         norm_text = _format_normalized_value(val, raw_unit, hint)
         if raw_unit:
             val_extra["raw_unit"] = raw_unit
@@ -1729,14 +1880,17 @@ def _parse_refdes_sequence(seq_str: str) -> Tuple[List[str], Optional[str]]:
         return [], None
 
     # Guard against electrolytic capacitor value/voltage ratings misparsed as slash RefDes pairs
-    # (e.g. 'C24/50' from 'C24 1/50', or 'j0Q/35' from '100/35' -> NEVER 'C24, C50' or 'J0Q, J35'!)
+    # (e.g. 'C24/50' from 'C24 1/50', 'C241/5' from 'C24 1/50', or 'j0Q/35' from '100/35' -> NEVER 'C24, C50' or 'C241, C5'!)
     if has_slash and len(parts) == 2:
         p0_c = _strip_edge_noise(parts[0])
         p1_c = _strip_edge_noise(parts[1])
         m0 = _RE_REFDES.fullmatch(p0_c)
-        if m0 and re.fullmatch(r"\d{1,3}", p1_c) and p1_c in _CAP_VOLT_RATINGS:
+        if m0 and re.fullmatch(r"\d{1,3}", p1_c):
             n0_s = m0.group(2)
-            if (not n0_s.isdigit()) or n0_s.startswith("0") or abs(int(p1_c) - int(n0_s)) > 4:
+            if p1_c in _CAP_VOLT_RATINGS:
+                if (not n0_s.isdigit()) or n0_s.startswith("0") or abs(int(p1_c) - int(n0_s)) > 4:
+                    return [], None
+            if m0.group(1).upper() == "C" and n0_s.isdigit() and len(n0_s) >= 3 and len(p1_c) == 1:
                 return [], None
 
     ref_list: List[str] = []
@@ -1969,9 +2123,16 @@ def _is_prose_banner(raw_txt: str) -> bool:
         return False
     if len(words) == 2 and _match_part_number(words[0] + words[1]) is not None:
         return False
-    # Never reject short semiconductor/IC callout lines containing a known part number
-    # (e.g. 'Qs HA1156W-P', 'IC2 HA1156W-P', 'Q1 2SC1312') as descriptive prose!
-    if len(words) <= 4 and any(_match_part_number(w) is not None for w in words):
+    # Never reject semiconductor/IC callout lines containing a known part number
+    # (e.g. 'Qs HA1156W-P', 'IC2 HA1156W-P', 'Ds, D4 STV3Hx2 Ds, De WO6Ax2.') as descriptive prose!
+    if (
+        len(words) <= 8
+        and not any(lw in _PROSE_STOPWORDS for lw in low_words)
+        and any(
+            _match_part_number(re.sub(r"(?i)[x×]\d+$", "", w.split(",")[-1].rstrip(".,;:"))) is not None
+            for w in words
+        )
+    ):
         return False
     if len(words) >= 3:
         return True
@@ -2168,6 +2329,8 @@ def _extract_tokens_from_raw_box(
     # - '2 2K' -> '2.2K', '3 3K' -> '3.3K', '4 7/25' -> '4.7/25'
     # - '0 068' -> '0.068', '0 01' -> '0.01'
     # - '100K A2' / '100K↑ A2' -> '100K'
+    # Repair vertical 'IR4 M' -> 'R4 1M' BEFORE space-unit collapsing turns '4 M' into '4M'!
+    s_clean = re.sub(r"^[1IlL]([RCLD]\d{1,2})\s+M$", r"\1 1M", s_clean)
     s_clean = re.sub(r"(\d)\s+([KkMmPp]|[uµμm]H|[uµμnp]F)\b", r"\1\2", s_clean)
     s_clean = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", s_clean)
     s_clean = re.sub(r"(\d)\s*-\s*([ABC]\d?)\b", r"\1-\2", s_clean)
@@ -2188,6 +2351,36 @@ def _extract_tokens_from_raw_box(
     )
     # Collapse spaced/doubled hyphens inside part numbers: 'HA1156W -- p' -> 'HA1156W-p', 'WZ - 140' -> 'WZ-140'
     s_clean = re.sub(r"([A-Za-z0-9])\s*-+\s*([A-Za-z0-9])", r"\1-\2", s_clean)
+    # Collapse spaced Japanese Zener part numbers: 'WZ 061' -> 'WZ-061', 'HZ 6C' -> 'HZ6C', 'BZ 320' -> 'BZ-320'
+    s_clean = re.sub(r"(?i)\b([WB]Z)\s+(\d{2,3}[A-Z]?)\b", r"\1-\2", s_clean)
+    s_clean = re.sub(r"(?i)\b(HZ)\s+(\d{1,2}[A-Z](?:-\d)?)\b", r"\1\2", s_clean)
+    # Split glued resistor RefDes + decimal E24 value BEFORE dot-separator rule!
+    # e.g. 'R554.3K' -> 'R55 4.3K', 'R603.6K' -> 'R60 3.6K', 'R24.7M' -> 'R2 4.7M'
+    m_glued_dec = re.fullmatch(r"([Rr][1-9]\d{0,2})([1-9])\.(\d)([KkMm])", s_clean)
+    if m_glued_dec and int(m_glued_dec.group(2) + m_glued_dec.group(3)) in _E24_BASE_MANTISSAS:
+        s_clean = f"{m_glued_dec.group(1)} {m_glued_dec.group(2)}.{m_glued_dec.group(3)}{m_glued_dec.group(4)}"
+    else:
+        # Split glued resistor RefDes + integer E24 SI value when whole integer is NOT E24:
+        # e.g. 'R6430K' -> 'R6 430K', 'R6411K' -> 'R64 11K', 'R8110K' -> 'R8 110K', 'R922K' -> 'R9 22K'
+        # (Preserves 'R220K' intact as value '220K' since 220 is itself E24!)
+        m_glued_int = re.fullmatch(r"([Rr])([1-9]\d{2,5})([KkMm])", s_clean)
+        if m_glued_int:
+            d_all = m_glued_int.group(2)
+            u_all = m_glued_int.group(3)
+            if not (len(d_all) <= 3 and int(d_all) in _E24_BARE_RES_VALS):
+                # Prefer longest valid E24 suffix (3 digits before 2 digits before 1 digit)
+                for v_len in (3, 2, 1):
+                    r_len = len(d_all) - v_len
+                    if not (1 <= r_len <= 3):
+                        continue
+                    r_part, v_part = d_all[:r_len], d_all[r_len:]
+                    if v_part.startswith("0"):
+                        continue
+                    v_int = int(v_part)
+                    valid_v = (v_int in _E24_BARE_RES_VALS) or (v_len == 1 and v_int >= 1)
+                    if valid_v:
+                        s_clean = f"{m_glued_int.group(1)}{r_part} {v_part}{u_all}"
+                        break
     # Handle 'R22.10K' or 'C14. 0.01' where dot replaced space between refdes and value
     s_clean = re.sub(r"^([RCL]\d{1,3})[.,]\s*(\d+(?:\.\d+)?(?:[KkMmPp]|/\d{1,3})?)$", r"\1 \2", s_clean)
     s = s_clean
@@ -2329,6 +2522,11 @@ def _extract_tokens_from_raw_box(
     # Do NOT swallow a leading valid RefDes like 'Q2 2SC535', 'Q3 2SC461', 'Q13 2SD313', 'IC1 HA1137' —
     # let step 4 split and link refdes_list=[refdes]!
     s_no_mult = re.sub(r"(?i)\s*[x×]\s*\d\s*$", "", s).strip()
+    if s_no_mult == s:
+        # Handle vintage multiplicity 'x2'..'x6' misread as 'V2'..'V6' on exact known parts (e.g. '1S1886V4' -> '1S1886')
+        m_vmult = re.fullmatch(r"([A-Za-z0-9-]{4,})\s*[Vv]\s*([2-6])", s)
+        if m_vmult and _repair_part_number_ocr(_strip_edge_noise(m_vmult.group(1))) in _KNOWN_PART_HINTS:
+            s_no_mult = m_vmult.group(1).strip()
     joined_no_space = _strip_edge_noise(s_no_mult.replace(" ", ""))
     if " " in s_no_mult:
         ws = s_no_mult.split()
@@ -2385,6 +2583,7 @@ def _extract_tokens_from_raw_box(
 
     # 4. Split combined single-box tokens like 'R1 10k', 'C2=10uF', 'Q1 2N2222', 'IC1 HA1137', '75K R63910K'
     sub_parts = [p for p in re.split(r"[\s=:]+", s) if p]
+    long_legend_pn_only = False
     if len(sub_parts) > 4:
         # Check if full string is SPICE waveform
         if re.search(r"(?i)\b(sin|sine|pulse)\b", s):
@@ -2400,7 +2599,18 @@ def _extract_tokens_from_raw_box(
                     comp_hint="voltage",
                 )
             ]
-        return []
+        # Never drop multi-device diode/transistor callout legends split into 5..10 chunks
+        # (e.g. 'Ds, D4 STV3Hx2 Ds, De WO6Ax2.' -> extract both STV3H and W06A!)
+        if len(sub_parts) <= 10 and any(
+            classify_text_token(
+                re.sub(r"(?i)[x×]\d+$", "", _strip_edge_noise(sp.split(",")[-1]).rstrip(".,;:"))
+            ).get("role")
+            == "part_number"
+            for sp in sub_parts
+        ):
+            long_legend_pn_only = True
+        else:
+            return []
 
     is_vert_box = bh > 1.35 * bw
     tokens: List[AnnotatedTextToken] = []
@@ -2409,6 +2619,13 @@ def _extract_tokens_from_raw_box(
         if _is_coil_loop_gibberish(sp):
             continue
         info = classify_text_token(sp)
+        if info["role"] == "other":
+            sp_pn_tail = _strip_edge_noise(sp.split(",")[-1]).rstrip(".,;:")
+            sp_pn_tail = re.sub(r"(?i)[x×]\d+$", "", sp_pn_tail)
+            if sp_pn_tail and sp_pn_tail != sp:
+                tail_info = classify_text_token(sp_pn_tail)
+                if tail_info.get("role") == "part_number":
+                    info = tail_info
         if is_vert_box:
             # Vertical text reads bottom-to-top: earlier sub_parts sit lower in Y
             sub_y1 = y1 - int(round((bh * idx) / max(1, n_sub)))
@@ -2474,6 +2691,22 @@ def _extract_tokens_from_raw_box(
             glued = _split_glued_refdes_value(sp)
             if glued is not None:
                 g_ref, g_val = glued
+                sx0, sy0, sw0, sh0 = sub_bbox
+                if g_ref:
+                    r_frac = max(0.25, min(0.70, float(len(g_ref)) / float(max(2, len(g_ref) + len(g_val)))))
+                    if is_vert_box:
+                        # Bottom-to-top vertical text: prefix sits in lower part, value in upper part
+                        split_h = max(1, int(round(sh0 * r_frac)))
+                        b_ref = (sx0, sy0 + sh0 - split_h, sw0, split_h)
+                        b_val = (sx0, sy0, sw0, max(1, sh0 - split_h))
+                    else:
+                        split_w = max(1, int(round(sw0 * r_frac)))
+                        b_ref = (sx0, sy0, split_w, sh0)
+                        b_val = (sx0 + split_w, sy0, max(1, sw0 - split_w), sh0)
+                else:
+                    b_ref = sub_bbox
+                    b_val = sub_bbox
+
                 if g_ref:
                     r_info = classify_text_token(g_ref)
                     if r_info["role"] == "refdes":
@@ -2482,9 +2715,9 @@ def _extract_tokens_from_raw_box(
                                 AnnotatedTextToken(
                                     text=r_info["text"],
                                     raw_text=g_ref,
-                                    cx=sub_cx,
-                                    cy=sub_cy,
-                                    bbox=sub_bbox,
+                                    cx=b_ref[0] + b_ref[2] / 2.0,
+                                    cy=b_ref[1] + b_ref[3] / 2.0,
+                                    bbox=b_ref,
                                     score=score,
                                     role="refdes",
                                     comp_hint=r_info["comp_hint"],
@@ -2500,9 +2733,9 @@ def _extract_tokens_from_raw_box(
                             AnnotatedTextToken(
                                 text=v_info["text"],
                                 raw_text=g_val,
-                                cx=sub_cx,
-                                cy=sub_cy,
-                                bbox=sub_bbox,
+                                cx=b_val[0] + b_val[2] / 2.0,
+                                cy=b_val[1] + b_val[3] / 2.0,
+                                bbox=b_val,
                                 score=score,
                                 role="value",
                                 comp_hint=v_info["comp_hint"],
@@ -2514,6 +2747,8 @@ def _extract_tokens_from_raw_box(
                 continue
 
         if not info["text"]:
+            continue
+        if long_legend_pn_only and info["role"] not in ("part_number", "refdes", "multi_refdes"):
             continue
         tokens.append(
             _set_token_extra(
@@ -2578,12 +2813,46 @@ def _build_iec_wall_protection_mask(binary: np.ndarray) -> np.ndarray:
     return protect
 
 
+def classify_token_category(tok: AnnotatedTextToken) -> str:
+    """Assign a rich semantic Text Layer category to an `AnnotatedTextToken`."""
+    role = tok.role
+    hint = tok.comp_hint
+    txt_u = (tok.text or "").strip().upper()
+    if role == "part_number":
+        if hint in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+            return "transistor_code"
+        if hint in ("ic", "opamp", "opamp2"):
+            return "ic_code"
+        return "part_number"
+    if role == "value":
+        if hint == "voltage" or re.fullmatch(r"[+-]?\d+(?:\.\d+)?V", txt_u):
+            return "voltage_point"
+        return "nominal_value"
+    if role in ("refdes", "multi_refdes"):
+        return "refdes"
+    if role == "net":
+        if re.fullmatch(r"(?:VCC|VDD|VEE|VSS|B\+|\+B|\+VE|-VE|\+V|-V|[+-]\d+(?:\.\d+)?V)", txt_u):
+            return "voltage_point"
+        if txt_u in ("IN", "OUT", "VIN", "VOUT", "INPUT", "OUTPUT", "RF IN", "AF OUT"):
+            return "external_connection"
+        return "net_label"
+    if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d+)?V", txt_u):
+        return "voltage_point"
+    if re.fullmatch(r"\d{1,2}", txt_u):
+        return "external_connection"
+    return "label"
+
+
 def _dedup_raw_ocr_boxes(
-    raw_items: List[Tuple[List[List[float]], str, float]]
-) -> List[Tuple[List[List[float]], str, float]]:
+    raw_items: Sequence[Tuple[Any, ...]],
+    *,
+    return_meta: bool = False,
+) -> List[Tuple[Any, ...]]:
     """
-    Deduplicate overlapping OCR detections (from overlapping tiles or adaptive upscale pass),
-    preferring detections that yield valid electronics roles over 'other' and higher confidence.
+    Deduplicate overlapping OCR detections (from overlapping tiles, upscale pass,
+    or CC residual pass), preferring detections that yield valid electronics roles
+    over 'other' and higher confidence. Preserves explicit reading direction
+    (`"H"`, `"V"`, `"V_DOWN"`) and optional metadata dict when `return_meta=True`.
     """
     role_rank = {
         "part_number": 5,
@@ -2594,8 +2863,11 @@ def _dedup_raw_ocr_boxes(
         "other": 0,
     }
 
-    scored_items: List[Tuple[float, List[List[float]], str, float, float, float, float, float, str]] = []
-    for box, txt, sc in raw_items:
+    scored_items: List[Tuple[float, List[List[float]], str, float, float, float, float, float, str, str, Dict[str, Any]]] = []
+    for item in raw_items:
+        box, txt, sc = item[0], item[1], item[2]
+        tdir = str(item[3]) if len(item) >= 4 else "H"
+        meta = dict(item[4]) if (len(item) >= 5 and isinstance(item[4], dict)) else {}
         xs = [float(pt[0]) for pt in box]
         ys = [float(pt[1]) for pt in box]
         x0, x1 = min(xs), max(xs)
@@ -2612,17 +2884,67 @@ def _dedup_raw_ocr_boxes(
         clean_bonus = 0.12 if all(ord(c) < 128 for c in txt) else 0.0
         # Slight bonus for more specific refdes like ZD1 vs D1
         spec_bonus = 0.05 if any(t.role == "refdes" and len(t.text) >= 3 for t in preview_toks) else 0.0
-        quality = best_r * 1.0 + sc + hint_bonus + clean_bonus + spec_bonus
-        scored_items.append((quality, box, txt, sc, cx, cy, bw, bh, top_role))
+        # Orientation-geometry consistency: never let a sideways V misread on a wide H box
+        # (e.g. 'Q9' on a 132x80 '18uH') override a clean H reading, and never let a weak
+        # empty/CJK eOCR-rescued H box override clean native tall vertical text!
+        # Note: RapidOCR's `get_crop_img_list` auto-rotates tall boxes (bh >= 1.5*bw) upright
+        # during the H pass, so do NOT penalize valid tall H-pass detections (e.g. Yamaha '225')!
+        orig_r_sc = float(meta.get("orig_rapid_score", sc))
+        orig_r_ascii = bool(meta.get("orig_rapid_has_ascii", True))
+        is_weak_eocr_h = bool(
+            tdir == "H"
+            and meta.get("eocr_rescued")
+            and (not orig_r_ascii or orig_r_sc < 0.35)
+        )
+        orient_bonus = 0.0
+        if tdir in ("V", "V_DOWN"):
+            if bw >= 1.25 * bh:
+                orient_bonus = -1.60
+        else:
+            if is_weak_eocr_h:
+                orient_bonus = -0.35
+            elif bw >= 1.15 * bh:
+                orient_bonus = 0.25
+            elif (
+                not meta.get("eocr_rescued")
+                and orig_r_sc >= 0.55
+                and re.fullmatch(r"\d{1,2}", txt.strip())
+                and bw >= 0.72 * bh
+            ):
+                # Protect genuine RapidOCR upright horizontal pin numbers ('12', '13', '15', '26')
+                # from sideways V RefDes hallucinations, WITHOUT letting eOCR-rescued single-digit
+                # guesses (e.g. '7' on a 0.08 box) kill real vertical values like '2K'!
+                orient_bonus = 4.20
+        # Slight preference for primary detector boxes over CC residual proposals at identical role+score;
+        # among overlapping `other`/prose boxes, prefer higher detector confidence & fuller word span
+        # so a clipped half-word stub never suppresses the full enclosing word!
+        src_bonus = -0.04 if meta.get("source") == "cc_residual" else 0.0
+        det_span_bonus = 0.0
+        if top_role == "other" and meta.get("native_eocr"):
+            det_span_bonus = 0.50 * float(meta.get("det_conf", sc)) + 0.02 * min(14, len(txt.strip()))
+        quality = best_r * 1.0 + sc + hint_bonus + clean_bonus + spec_bonus + orient_bonus + src_bonus + det_span_bonus
+        scored_items.append((quality, box, txt, sc, cx, cy, bw, bh, top_role, tdir, meta))
 
     scored_items.sort(key=lambda it: it[0], reverse=True)
 
-    kept: List[Tuple[List[List[float]], str, float, float, float, float, float, str]] = []
-    for _, box, txt, sc, cx, cy, bw, bh, top_role in scored_items:
+    kept: List[Tuple[List[List[float]], str, float, float, float, float, float, str, str, Dict[str, Any]]] = []
+    for _, box, txt, sc, cx, cy, bw, bh, top_role, tdir, meta in scored_items:
         x0, y0, x1, y1 = cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0
         area = bw * bh
+        cand_clean_native_v = bool(
+            tdir in ("V", "V_DOWN")
+            and bh >= 1.25 * bw
+            and not meta.get("eocr_rescued")
+            and bool(meta.get("orig_rapid_has_ascii", True))
+            and float(meta.get("orig_rapid_score", sc)) >= 0.45
+        )
         dup = False
-        for kbox, ktxt, ksc, kcx, kcy, kbw, kbh, krole in kept:
+        for kbox, ktxt, ksc, kcx, kcy, kbw, kbh, krole, kdir, kmeta in kept:
+            # Never let a weak empty/CJK eOCR-rescued H box (e.g. a wide box spanning vertical
+            # labels + a component body) suppress a clean native 90° CW vertical token!
+            if cand_clean_native_v and kdir == "H" and kmeta.get("eocr_rescued"):
+                if not bool(kmeta.get("orig_rapid_has_ascii", True)) or float(kmeta.get("orig_rapid_score", ksc)) < 0.35:
+                    continue
             kx0, ky0, kx1, ky1 = kcx - kbw / 2.0, kcy - kbh / 2.0, kcx + kbw / 2.0, kcy + kbh / 2.0
             ix0, iy0 = max(x0, kx0), max(y0, ky0)
             ix1, iy1 = min(x1, kx1), min(y1, ky1)
@@ -2653,9 +2975,11 @@ def _dedup_raw_ocr_boxes(
                 dup = True
                 break
         if not dup:
-            kept.append((box, txt, sc, cx, cy, bw, bh, top_role))
+            kept.append((box, txt, sc, cx, cy, bw, bh, top_role, tdir, meta))
 
-    return [(b, t, s) for b, t, s, _, _, _, _, _ in kept]
+    if return_meta:
+        return [(b, t, s, d, m) for b, t, s, _, _, _, _, _, d, m in kept]
+    return [(b, t, s, d) for b, t, s, _, _, _, _, _, d, _ in kept]
 
 
 def _clean_stipple_for_ocr(rgb: np.ndarray, binary: np.ndarray) -> np.ndarray:
@@ -2813,6 +3137,1472 @@ def _apply_red_ink_dc_voltage_filter(
     return True
 
 
+# ---------------------------------------------------------------------------
+# High-Recall OCR Detection, Electronics-OCR Rescue & CC Residual Proposals
+# ---------------------------------------------------------------------------
+
+_VALID_SINGLE_SCHEMATIC_LETTERS: Set[str] = {
+    "B", "E", "C", "G", "D", "S", "L", "R", "A", "K", "T", "P", "N", "X", "Y", "M", "H", "V",
+}
+_STRICT_SINGLE_SCHEMATIC_LETTERS: Set[str] = {"I", "O"}
+_RE_SHORT_NUM_OR_VOLT = re.compile(
+    r"^(?:[+-]?\d{1,3}(?:\.\d+)?V?|\d{1,2}|[+-][BV]|T\.?P\.?\d*|IN|OUT|GND|AM|FM|IF|RF|AF|NC)$",
+    re.IGNORECASE,
+)
+
+
+def _has_cjk_chars(s: str) -> bool:
+    return any(
+        0x4E00 <= ord(c) <= 0x9FFF
+        or 0x3400 <= ord(c) <= 0x4DBF
+        or 0x3000 <= ord(c) <= 0x30FF
+        for c in s
+    )
+
+
+def _quick_domain_bonus(raw_txt: str) -> float:
+    raw = (raw_txt or "").strip()
+    if not raw:
+        return -0.50
+    cands = [raw]
+    compact = re.sub(r"\s+", "", raw)
+    if compact and compact != raw:
+        cands.append(compact)
+    parts = [p for p in re.split(r"\s+", raw) if p]
+    if len(parts) >= 2:
+        cands.extend(parts)
+    best = 0.0
+    for c in cands:
+        info = classify_text_token(c)
+        role = info.get("role", "other")
+        hint = info.get("comp_hint")
+        if role in ("part_number", "multi_refdes"):
+            best = max(best, 0.48)
+        elif role == "refdes":
+            best = max(best, 0.38)
+        elif role == "value":
+            best = max(best, 0.36 if hint is not None else 0.18)
+        elif role == "net":
+            best = max(best, 0.22)
+        else:
+            cu = c.strip().upper()
+            if _RE_SHORT_NUM_OR_VOLT.fullmatch(cu):
+                best = max(best, 0.14)
+            elif cu in _VALID_SINGLE_SCHEMATIC_LETTERS:
+                best = max(best, 0.10)
+    return best
+
+
+_RE_DECIMAL_RECOVERY_CAND = re.compile(
+    r"^(?:[1-9]\s?[0-9][KkMmUuPpNn]|[RrCcLl]\d{1,2}[1-9][0-9][KkMm]|[1-9][0-9]/\d{1,3}V?)$"
+)
+_RE_SHORT_PORT_PROSE_KEEP = re.compile(
+    r"^(?:AM|FM|ANT|EXT|GND|AUX|TAPE|PHONO|PRE|MAIN|OUT|IN|MIC|SPK?|REC|PB|MON|MUT|MET|"
+    r"S\.?MET|IND|IF|RF|AF|OSC|DET|B[+-]|[+-]B|VCC|VDD|VSS|AM-?EXT|FM-?ANT|AM-?ANT)$"
+)
+
+
+def _run_native_schematic_ocr_pass(
+    eng: Any,
+    img_bgr: np.ndarray,
+    cfg: OCRRecallConfig,
+    *,
+    conf_thresh: Optional[float] = None,
+) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
+    """
+    100% RapidOCR-free native ONNX schematic OCR pass (`YOLOv11n-Text` + `electronics_ocr`):
+      1. Detects all 5 native schematic text classes (`text_H`, `text_V`, `text_sub_H`,
+         `text_sub_V`, `text_prose`) at native resolution (zero downscaling, zero
+         destructive H-pass whitening before V pass!).
+      2. Recognizes horizontal boxes via batched `electronics_ocr` and vertical boxes
+         (`text_V`/`text_sub_V`) via batched dual-orientation `0°/180°` `electronics_ocr`
+         with dual-view stripped/raw arbitration on subscripts and weak reads.
+      3. Applies surgical ink-guided clipped-glyph snapping (`snap_and_expand_text_box`)
+         ONLY on empty/low-conf/clipped/subscript-stub detections to recover clipped
+         leading `R/C/Q/D/-`, lowered subscripts, and trailing `P/K/M/V` without ever
+         expanding clean tight boxes into adjacent wires.
+      4. Runs pixel-verified decimal-dot recovery (`47M` -> `4.7M`, `82K` -> `8.2K`,
+         `8 2K` -> `8.2K`, `47/35` -> `4.7/35`) on eligible H & V detections.
+    """
+    out: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
+    if img_bgr is None or img_bgr.size == 0:
+        return out
+
+    eff_conf = float(conf_thresh) if conf_thresh is not None else float(cfg.yolo_text_conf_thresh)
+    min_rec_score = float(cfg.native_eocr_min_score)
+
+    if not hasattr(eng, "detect_and_recognize"):
+        # Mocked / custom callable engine fallback for unit tests
+        res_fb, _ = eng(img_bgr, box_thresh=eff_conf, text_score=min_rec_score)
+        if res_fb:
+            for box, txt, sc in res_fb:
+                pts = [[float(pt[0]), float(pt[1])] for pt in box]
+                out.append(
+                    (
+                        pts,
+                        str(txt),
+                        float(sc),
+                        "H",
+                        {
+                            "source": "yolo_text",
+                            "det_conf": float(sc),
+                            "eocr_verified": True,
+                            "eocr_score": float(sc),
+                            "native_eocr": True,
+                        },
+                    )
+                )
+        return out
+
+    recognized, _ = eng.detect_and_recognize(
+        img_bgr,
+        conf_thresh=eff_conf,
+        iou_thresh=float(cfg.yolo_text_iou_thresh),
+        include_prose=bool(cfg.yolo_text_include_prose),
+        snap_boxes=False,
+        strip_borders=True,
+    )
+    if not recognized:
+        return out
+
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    h_img, w_img = gray.shape[:2]
+
+    # Surgical ink-guided clipped-glyph snapping ONLY on weak/clipped/subscript-stub boxes
+    if cfg.yolo_text_snap_boxes:
+        try:
+            from .schematic_ocr_engine import snap_and_expand_text_box
+
+            snap_idxs: List[int] = []
+            snap_dets: List[Any] = []
+            for i, (det, txt, sc, _tdir) in enumerate(recognized):
+                if det.is_prose:
+                    continue
+                t_s = (txt or "").strip()
+                alnum = re.sub(r"[^A-Za-z0-9]", "", t_s)
+                needs_snap = (
+                    not t_s
+                    or float(sc) < 0.78
+                    or (det.is_subscript and len(alnum) <= 2)
+                    or (2 <= len(alnum) <= 7 and _quick_domain_bonus(t_s) < 0.14)
+                )
+                if not needs_snap:
+                    continue
+                sdet = snap_and_expand_text_box(gray, det)
+                if sdet.bbox != det.bbox:
+                    snap_idxs.append(i)
+                    snap_dets.append(sdet)
+
+            if snap_dets:
+                snap_res = eng.recognize_boxes(gray, snap_dets, strip_borders=True)
+                for idx_i, (sdet, s_txt, s_sc, s_dir) in zip(snap_idxs, snap_res):
+                    s_clean = (s_txt or "").strip()
+                    if not s_clean:
+                        continue
+                    orig_det, orig_txt, orig_sc, orig_dir = recognized[idx_i]
+                    o_clean = (orig_txt or "").strip()
+                    o_bonus = _quick_domain_bonus(o_clean)
+                    s_bonus = _quick_domain_bonus(s_clean)
+                    o_tot = float(orig_sc) + o_bonus
+                    s_tot = float(s_sc) + s_bonus
+                    if (
+                        (not o_clean and float(s_sc) >= 0.55)
+                        or (o_bonus < 0.14 and s_bonus >= 0.22 and float(s_sc) >= 0.65)
+                        or (s_tot > o_tot + 0.03)
+                    ):
+                        recognized[idx_i] = (sdet, s_clean, float(s_sc), s_dir)
+        except Exception:
+            pass
+
+    # Dangling hyphenated part-number ink extension:
+    # When YOLO clips a hyphenated part number to a bare '-140' / '-463' / 'WZ-' stub
+    # (role='other'), step glyph-by-glyph into the wire-erased ink along the same
+    # horizontal baseline and accept ONLY if it upgrades to a verified part_number!
+    if recognized:
+        try:
+            from .schematic_ocr_engine import TextBoxDet
+
+            hyp_idxs: List[int] = []
+            hyp_dets: List[Any] = []
+            for idx_h, (det_h, txt_h, _sc_h, _dir_h) in enumerate(recognized):
+                if det_h.is_prose or det_h.orientation != "H":
+                    continue
+                t_h = (txt_h or "").strip()
+                if not t_h or "-" not in t_h:
+                    continue
+                is_left_stub = bool(re.fullmatch(r"-\d{2,4}[A-Za-z]?", t_h))
+                is_right_stub = bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9]{1,4}-", t_h))
+                if not (is_left_stub or is_right_stub):
+                    continue
+                if classify_text_token(t_h).get("role", "other") != "other":
+                    continue
+                bx, by, bw_b, bh_b = det_h.bbox
+                if bh_b < 10 or bh_b > 160 or bw_b < 12:
+                    continue
+                reach = min(240, max(36, int(round(3.0 * bh_b))))
+                sy0 = max(0, by - max(4, int(round(0.20 * bh_b))))
+                sy1 = min(h_img, by + bh_b + max(4, int(round(0.20 * bh_b))))
+                sx0 = max(0, bx - reach) if is_left_stub else bx
+                sx1 = (bx + bw_b) if is_left_stub else min(w_img, bx + bw_b + reach)
+                if sx1 - sx0 <= bw_b + 8 or sy1 - sy0 < 8:
+                    continue
+                strip = gray[sy0:sy1, sx0:sx1]
+                bg_val = int(np.percentile(strip, 75))
+                thr = min(185, max(80, bg_val - 24))
+                ink_s = (strip < thr).astype(np.uint8) * 255
+                wk = max(20, min(strip.shape[1] - 1, int(round(1.65 * bh_b))))
+                hk = max(20, min(strip.shape[0] - 1, int(round(1.65 * bh_b))))
+                if wk >= 20:
+                    hw = cv2.morphologyEx(ink_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk, 1)))
+                    ink_s = cv2.bitwise_and(ink_s, cv2.bitwise_not(hw))
+                if hk >= 20:
+                    vw = cv2.morphologyEx(ink_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, hk)))
+                    ink_s = cv2.bitwise_and(ink_s, cv2.bitwise_not(vw))
+                n_c, _, st_c, _ = cv2.connectedComponentsWithStats(ink_s, connectivity=8)
+                if n_c <= 1:
+                    continue
+                loc_by0, loc_by1 = by - sy0, by + bh_b - sy0
+                cands_g: List[Tuple[int, int, int, int]] = []
+                for cid in range(1, n_c):
+                    gx = int(st_c[cid, cv2.CC_STAT_LEFT])
+                    gy = int(st_c[cid, cv2.CC_STAT_TOP])
+                    gcw = int(st_c[cid, cv2.CC_STAT_WIDTH])
+                    gch = int(st_c[cid, cv2.CC_STAT_HEIGHT])
+                    ga = int(st_c[cid, cv2.CC_STAT_AREA])
+                    if ga < 12 or gch < max(6, int(round(0.36 * bh_b))) or gch > int(round(1.38 * bh_b)):
+                        continue
+                    if gcw > int(round(1.85 * bh_b)):
+                        continue
+                    ov_y = max(0, min(loc_by1, gy + gch) - max(loc_by0, gy))
+                    if ov_y < int(round(0.45 * gch)):
+                        continue
+                    cands_g.append((sx0 + gx, sy0 + gy, sx0 + gx + gcw, sy0 + gy + gch))
+                if not cands_g:
+                    continue
+                max_gap = max(10, int(round(0.60 * bh_b)))
+                nx0, ny0, nx1, ny1 = bx, by, bx + bw_b, by + bh_b
+                added = 0
+                if is_left_stub:
+                    # Walk leftward from nx0
+                    cands_g.sort(key=lambda r: -r[2])
+                    for gx0, gy0, gx1, gy1 in cands_g:
+                        if gx0 >= nx0:
+                            continue
+                        gap = nx0 - gx1
+                        if gap <= max_gap and added < 4:
+                            nx0 = min(nx0, gx0)
+                            ny0 = min(ny0, gy0)
+                            ny1 = max(ny1, gy1)
+                            added += 1
+                else:
+                    # Walk rightward from nx1
+                    cands_g.sort(key=lambda r: r[0])
+                    for gx0, gy0, gx1, gy1 in cands_g:
+                        if gx1 <= nx1:
+                            continue
+                        gap = gx0 - nx1
+                        if gap <= max_gap and added < 4:
+                            nx1 = max(nx1, gx1)
+                            ny0 = min(ny0, gy0)
+                            ny1 = max(ny1, gy1)
+                            added += 1
+                if added > 0:
+                    pad_x = max(2, int(round(0.08 * bh_b)))
+                    pad_y = max(2, int(round(0.06 * bh_b)))
+                    fx0 = max(0, nx0 - pad_x)
+                    fy0 = max(0, ny0 - pad_y)
+                    fx1 = min(w_img, nx1 + pad_x)
+                    fy1 = min(h_img, ny1 + pad_y)
+                    hyp_idxs.append(idx_h)
+                    hyp_dets.append(
+                        TextBoxDet(
+                            bbox=(fx0, fy0, fx1 - fx0, fy1 - fy0),
+                            class_id=0,
+                            class_name="text_H",
+                            orientation="H",
+                            is_subscript=False,
+                            is_prose=False,
+                            confidence=float(det_h.confidence),
+                        )
+                    )
+            if hyp_dets:
+                h_res = eng.recognize_boxes(gray, hyp_dets, strip_borders=True)
+                for idx_h, (hdet, h_txt, h_sc, h_dir) in zip(hyp_idxs, h_res):
+                    h_clean = (h_txt or "").strip()
+                    if (
+                        h_clean
+                        and float(h_sc) >= 0.78
+                        and classify_text_token(h_clean).get("role", "other") == "part_number"
+                    ):
+                        recognized[idx_h] = (hdet, h_clean, float(h_sc), h_dir)
+        except Exception:
+            pass
+
+    # Overlapping & multi-fragment same-orientation chain union recovery:
+    # When a dash-dot outline, stipple, giant font, or tile seam splits a single label
+    # (e.g. '1S24' + '1.6/.441/2' -> '1S2473', 'WZ-' + '-140' -> 'WZ-140',
+    # 'μP(' + 'C116' + '1' -> 'μPC1161', 'μP(' + '1161' -> 'μPC1161'),
+    # test the single-line union box and replace ONLY if it upgrades to a clean domain token!
+    if len(recognized) >= 2:
+        try:
+            from .schematic_ocr_engine import TextBoxDet
+
+            n_rec = len(recognized)
+            roles_r = [
+                classify_text_token(str(recognized[k][1] or "").strip()).get("role", "other")
+                if not recognized[k][0].is_prose
+                else "prose"
+                for k in range(n_rec)
+            ]
+            _SEMI_PREFIXES = (
+                "2S", "1S", "HA", "TA", "LA", "BA", "KA", "AN",
+                "UP", "PC", "M4", "RC", "WZ", "BZ", "ST", "ER",
+                "MC", "LM", "NE", "TL", "SN", "CD", "TC", "HD", "IG",
+            )
+
+            def _norm_pfx(s: str) -> str:
+                return (
+                    s.replace("μ", "U")
+                    .replace("µ", "U")
+                    .replace("Μ", "U")
+                    .upper()
+                )
+
+            # Build candidate union groups (chains of 2..3 boxes), sorted left-to-right for H
+            h_sorted = sorted(
+                [k for k in range(n_rec) if recognized[k][0].orientation == "H"],
+                key=lambda k: (recognized[k][0].bbox[0], recognized[k][0].bbox[1]),
+            )
+            union_groups: List[Tuple[List[int], Any, bool]] = []
+            used_frag: Set[int] = set()
+
+            # Pass 1: Horizontal 2..3-box same-line chains starting from an 'other'/'prose' fragment
+            # whose prefix/hyphen indicates a split semiconductor/IC part number (e.g. 'μP(' + 'C116' + '1').
+            for pos_a, idx_a in enumerate(h_sorted):
+                if idx_a in used_frag or roles_r[idx_a] not in ("other", "prose"):
+                    continue
+                ta = str(recognized[idx_a][1] or "").strip()
+                ta_n = _norm_pfx(ta)
+                has_semi_clue = ("-" in ta) or ta_n.startswith(_SEMI_PREFIXES)
+                if not has_semi_clue:
+                    continue
+                da = recognized[idx_a][0]
+                cx0, cy0, cw, ch = da.bbox
+                cx1, cy1 = cx0 + cw, cy0 + ch
+                chain = [idx_a]
+                for idx_b in h_sorted[pos_a + 1 :]:
+                    if idx_b in used_frag or len(chain) >= 3:
+                        continue
+                    db = recognized[idx_b][0]
+                    bx0, by0, bw_b, bh_b = db.bbox
+                    bx1, by1 = bx0 + bw_b, by0 + bh_b
+                    if bx0 > cx1 + max(12, int(round(0.48 * max(ch, bh_b)))):
+                        continue
+                    oh = max(0, min(cy1, by1) - max(cy0, by0))
+                    if oh < int(round(0.55 * min(ch, bh_b))):
+                        continue
+                    if abs((cy0 + 0.5 * ch) - (by0 + 0.5 * bh_b)) > 0.36 * max(ch, bh_b):
+                        continue
+                    if bh_b < 0.50 * ch or bh_b > 1.90 * ch:
+                        continue
+                    nx0, ny0 = min(cx0, bx0), min(cy0, by0)
+                    nx1, ny1 = max(cx1, bx1), max(cy1, by1)
+                    if (ny1 - ny0) > int(round(1.45 * max(ch, bh_b))) or (nx1 - nx0) > max(480, int(round(10.0 * max(ch, bh_b)))):
+                        continue
+                    chain.append(idx_b)
+                    cx0, cy0, cx1, cy1 = nx0, ny0, nx1, ny1
+                    ch = cy1 - cy0
+                if len(chain) >= 2:
+                    all_other = all(roles_r[m] in ("other", "prose") for m in chain)
+                    udet = TextBoxDet(
+                        bbox=(cx0, cy0, cx1 - cx0, cy1 - cy0),
+                        class_id=0,
+                        class_name="text_H",
+                        orientation="H",
+                        is_subscript=any(bool(recognized[m][0].is_subscript) for m in chain),
+                        is_prose=False,
+                        confidence=max(float(recognized[m][0].confidence) for m in chain),
+                    )
+                    union_groups.append((chain, udet, all_other))
+                    used_frag.update(chain)
+
+            # Pass 2: Pairwise overlapping same-orientation fragment union (H or V, e.g. '1S24' + '1.6/.441/2')
+            for i in range(n_rec):
+                if i in used_frag:
+                    continue
+                di = recognized[i][0]
+                ix0, iy0, iw, ih = di.bbox
+                ix1, iy1 = ix0 + iw, iy0 + ih
+                ai = float(max(1, iw * ih))
+                for j in range(i + 1, n_rec):
+                    if j in used_frag:
+                        continue
+                    both_other = (roles_r[i] in ("other", "prose")) and (roles_r[j] in ("other", "prose"))
+                    one_other = (roles_r[i] in ("other", "prose")) or (roles_r[j] in ("other", "prose"))
+                    if not one_other:
+                        continue
+                    dj = recognized[j][0]
+                    if dj.orientation != di.orientation:
+                        continue
+                    jx0, jy0, jw, jh = dj.bbox
+                    jx1, jy1 = jx0 + jw, jy0 + jh
+                    ow = max(0, min(ix1, jx1) - max(ix0, jx0))
+                    oh = max(0, min(iy1, jy1) - max(iy0, jy0))
+                    inter = float(ow * oh)
+                    aj = float(max(1, jw * jh))
+                    min_ov_req = 0.22 if both_other else 0.40
+                    if ow <= 0 or oh <= 0 or (inter / min(ai, aj)) < min_ov_req:
+                        continue
+                    ux0, uy0 = min(ix0, jx0), min(iy0, jy0)
+                    ux1, uy1 = max(ix1, jx1), max(iy1, jy1)
+                    uw, uh = ux1 - ux0, uy1 - uy0
+                    if di.orientation == "H":
+                        if abs((iy0 + 0.5 * ih) - (jy0 + 0.5 * jh)) > 0.38 * max(ih, jh):
+                            continue
+                        if uh > int(round(1.45 * max(ih, jh))) or uw > max(480, int(round(10.0 * max(ih, jh)))):
+                            continue
+                    else:
+                        if abs((ix0 + 0.5 * iw) - (jx0 + 0.5 * jw)) > 0.38 * max(iw, jw):
+                            continue
+                        if uw > int(round(1.45 * max(iw, jw))) or uh > max(480, int(round(10.0 * max(iw, jw)))):
+                            continue
+                    udet = TextBoxDet(
+                        bbox=(ux0, uy0, uw, uh),
+                        class_id=0 if di.orientation == "H" else 1,
+                        class_name="text_H" if di.orientation == "H" else "text_V",
+                        orientation=di.orientation,
+                        is_subscript=bool(di.is_subscript or dj.is_subscript),
+                        is_prose=False,
+                        confidence=max(float(di.confidence), float(dj.confidence)),
+                    )
+                    union_groups.append(([i, j], udet, both_other))
+                    used_frag.add(i)
+                    used_frag.add(j)
+                    break
+
+            if union_groups:
+                u_res = eng.recognize_boxes(gray, [g[1] for g in union_groups], strip_borders=True)
+                drop_idxs: Set[int] = set()
+                replace_map: Dict[int, Tuple[Any, str, float, str]] = {}
+                for (idxs, _, all_other), (udet, u_txt, u_sc, u_dir) in zip(union_groups, u_res):
+                    u_clean = (u_txt or "").strip()
+                    if not u_clean or float(u_sc) < 0.72:
+                        continue
+                    u_role = classify_text_token(u_clean).get("role", "other")
+                    is_port_tag = bool(_RE_SHORT_PORT_PROSE_KEEP.fullmatch(u_clean.upper()))
+                    if all_other:
+                        ok_u = (u_role in ("part_number", "refdes", "value", "multi_refdes") or is_port_tag)
+                    else:
+                        # When overriding a non-other fragment (e.g. 'μP(' + 'C116' + '1' -> 'μPC1161'),
+                        # strictly require upgrading to a full semiconductor/IC part_number!
+                        ok_u = (u_role == "part_number" and float(u_sc) >= 0.78)
+                    if ok_u:
+                        replace_map[idxs[0]] = (udet, u_clean, float(u_sc), u_dir)
+                        drop_idxs.update(idxs[1:])
+                if replace_map:
+                    recognized = [
+                        replace_map[k] if k in replace_map else recognized[k]
+                        for k in range(n_rec)
+                        if k not in drop_idxs
+                    ]
+        except Exception:
+            pass
+
+    # Pixel-verified decimal-dot recovery on eligible H & V detections ('47M'->'4.7M', '82K'->'8.2K')
+    from .vertical_ocr import recover_missing_decimal_dot
+
+    for det, raw_txt, sc, tdir in recognized:
+        txt_s = (raw_txt or "").strip()
+        sc_f = float(sc)
+        if not det.is_prose:
+            if not txt_s or sc_f < min_rec_score:
+                continue
+            if "." not in txt_s and _RE_DECIMAL_RECOVERY_CAND.fullmatch(txt_s):
+                bx, by, bw_b, bh_b = det.bbox
+                px0 = max(0, bx - 2)
+                py0 = max(0, by - 2)
+                px1 = min(w_img, bx + bw_b + 2)
+                py1 = min(h_img, by + bh_b + 2)
+                if px1 > px0 + 4 and py1 > py0 + 4:
+                    crop_d = img_bgr[py0:py1, px0:px1]
+                    if tdir == "V":
+                        crop_d = cv2.rotate(crop_d, cv2.ROTATE_90_CLOCKWISE)
+                    elif tdir == "V_DOWN":
+                        crop_d = cv2.rotate(crop_d, cv2.ROTATE_90_COUNTERCLOCKWISE)
+                    txt_s = recover_missing_decimal_dot(txt_s, crop_d)
+
+        meta: Dict[str, Any] = {
+            "source": "yolo_text",
+            "class_name": det.class_name,
+            "det_conf": float(det.confidence),
+            "is_subscript": bool(det.is_subscript),
+            "is_prose": bool(det.is_prose),
+            "eocr_verified": True,
+            "eocr_score": sc_f,
+            "native_eocr": True,
+        }
+        out.append((det.quad, txt_s, sc_f, tdir, meta))
+    return out
+
+
+def _extract_cc_residual_raw_items(
+    ocr_rgb: np.ndarray,
+    binary: Optional[np.ndarray],
+    existing_raw_items: Sequence[Tuple[Any, ...]],
+    cfg: OCRRecallConfig,
+    *,
+    color_bgr: Optional[np.ndarray] = None,
+    eng: Optional[Any] = None,
+    component_bboxes: Optional[Sequence[Tuple[int, int, int, int]]] = None,
+) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
+    """
+    Wire-Erased Connected-Component Residual Text Proposal Pass:
+    Finds compact 1-6 character text clusters (horizontal AND vertical — pin numbers
+    `1..24`, bare numbers `47`/`100`, single letters `B`/`E`/`C`/`L`/`R`, tiny
+    subscripts `R2`/`C4`/`Q9`) left behind by DBNet, batch-recognizes them with
+    `electronics_ocr` (+ optional RapidOCR CRNN cross-check), and emits strictly
+    verified alphanumeric detections.
+    """
+    if not cfg.enable_cc_residual_pass or ocr_rgb is None or ocr_rgb.size == 0:
+        return []
+
+    try:
+        from .electronics_ocr import (
+            is_electronics_ocr_available,
+            recognize_general_dual_orientation,
+            recognize_general_ocr_crops,
+        )
+    except Exception:
+        return []
+    if not is_electronics_ocr_available():
+        return []
+
+    h, w = ocr_rgb.shape[:2]
+    if h < 24 or w < 24:
+        return []
+
+    # 1. Strip ONLY pale/wide red/pink highlighter ribbons (keep crisp dark/red voltage ink!)
+    work_bgr = ocr_rgb.copy()
+    if color_bgr is not None and color_bgr.ndim == 3 and color_bgr.shape[:2] == (h, w):
+        b_c = color_bgr[:, :, 0].astype(np.int16)
+        g_c = color_bgr[:, :, 1].astype(np.int16)
+        r_c = color_bgr[:, :, 2].astype(np.int16)
+        # Pale highlighter ribbon: bright pink/salmon background (NOT thin saturated red ink digits!)
+        pale_ribbon = ((r_c - b_c) >= 24) & (r_c >= 165) & (g_c >= 115)
+        if np.any(pale_ribbon):
+            work_bgr[pale_ribbon] = (255, 255, 255)
+
+    gray_w = cv2.cvtColor(work_bgr, cv2.COLOR_BGR2GRAY) if work_bgr.ndim == 3 else work_bgr
+    if binary is not None and binary.shape[:2] == (h, w):
+        ink = cv2.bitwise_or((binary > 0).astype(np.uint8) * 255, (gray_w < 172).astype(np.uint8) * 255)
+    else:
+        ink = (gray_w < 175).astype(np.uint8) * 255
+
+    # 2. Gather existing DBNet boxes & median text font height FIRST so CC scale adapts to scan DPI!
+    existing_rects: List[Tuple[int, int, int, int]] = []
+    text_heights: List[float] = []
+    for item in existing_raw_items:
+        box, sc = item[0], float(item[2])
+        if sc < min(cfg.det_text_score, 0.30):
+            continue
+        xs = [int(round(pt[0])) for pt in box]
+        ys = [int(round(pt[1])) for pt in box]
+        bx0, bx1 = max(0, min(xs)), min(w, max(xs))
+        by0, by1 = max(0, min(ys)), min(h, max(ys))
+        if bx1 <= bx0 + 1 or by1 <= by0 + 1:
+            continue
+        existing_rects.append((bx0, by0, bx1, by1))
+        bw_e, bh_e = bx1 - bx0, by1 - by0
+        short_side = min(bw_e, bh_e)
+        if 8 <= short_side <= 96:
+            text_heights.append(float(short_side))
+
+    med_txt_h = float(np.median(text_heights)) if text_heights else 22.0
+    eff_min_h = max(int(cfg.cc_min_glyph_h), int(round(med_txt_h * 0.42)))
+    eff_max_h = max(int(cfg.cc_max_glyph_h), int(round(med_txt_h * 1.65)))
+    eff_max_w = max(int(cfg.cc_max_glyph_w), int(round(med_txt_h * 1.65)))
+    eff_max_area = max(int(cfg.cc_max_glyph_area), int(round(med_txt_h * med_txt_h * 1.15)))
+
+    # 3. Morphologically erase long orthogonal wires (scaled to font height so tall DPI letters stay intact!)
+    wk_target = max(int(cfg.cc_min_wire_len), int(round(med_txt_h * 1.55)))
+    wk = max(24, min(wk_target, max(24, min(h, w) // 5)))
+    h_wires = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk, 1)))
+    v_wires = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wk)))
+    long_wires = cv2.bitwise_or(h_wires, v_wires)
+    k3 = np.ones((3, 3), np.uint8)
+    h_wires_dil = cv2.dilate(h_wires, k3, iterations=1)
+    v_wires_dil = cv2.dilate(v_wires, k3, iterations=1)
+    long_wires_dil = cv2.bitwise_or(h_wires_dil, v_wires_dil)
+
+    # Wire-whitened grayscale canvas for clean cropping (preserves anti-aliased glyph strokes!)
+    clean_gray = gray_w.copy()
+    clean_gray[long_wires > 0] = 255
+
+    resid = cv2.bitwise_and(ink, cv2.bitwise_not(long_wires))
+
+    # Mask already-detected DBNet boxes in `resid`
+    for bx0, by0, bx1, by1 in existing_rects:
+        # Inset 1px so grazed neighboring missed glyphs stay visible
+        ex0 = min(bx1, bx0 + 1)
+        ey0 = min(by1, by0 + 1)
+        ex1 = max(ex0, bx1 - 1)
+        ey1 = max(ey0, by1 - 1)
+        if ex1 > ex0 and ey1 > ey0:
+            resid[ey0:ey1, ex0:ex1] = 0
+
+    # Optional masking of shrunk non-container component interiors (NEVER mask ICs/opamps/IEC rects!)
+    if component_bboxes:
+        for bx, by, bw_c, bh_c in component_bboxes:
+            if bw_c < 18 or bh_c < 18 or max(bw_c, bh_c) > 150:
+                continue
+            ix = max(5, int(round(bw_c * 0.25)))
+            iy = max(5, int(round(bh_c * 0.25)))
+            rx0, ry0 = max(0, int(bx) + ix), max(0, int(by) + iy)
+            rx1, ry1 = min(w, int(bx + bw_c) - ix), min(h, int(by + bh_c) - iy)
+            if rx1 > rx0 + 2 and ry1 > ry0 + 2:
+                resid[ry0:ry1, rx0:rx1] = 0
+
+    # 4. Extract glyph-sized non-bridging, non-wire-corner connected components
+    n_cc, lbl, stats, cents = cv2.connectedComponentsWithStats(resid, connectivity=8)
+    if n_cc <= 1:
+        return []
+
+    # (x0, y0, x1, y1, cw, ch, area, cx, cy, wire_touch_frac)
+    glyphs: List[Tuple[int, int, int, int, int, int, int, float, float, float]] = []
+    # Also keep compact minus/dot helpers to attach to nearby horizontal digit clusters
+    sign_helpers: List[Tuple[int, int, int, int]] = []
+    dash_max_thick = max(5, int(round(0.20 * med_txt_h)))
+
+    for cid in range(1, n_cc):
+        x = int(stats[cid, cv2.CC_STAT_LEFT])
+        y = int(stats[cid, cv2.CC_STAT_TOP])
+        cw = int(stats[cid, cv2.CC_STAT_WIDTH])
+        ch = int(stats[cid, cv2.CC_STAT_HEIGHT])
+        area = int(stats[cid, cv2.CC_STAT_AREA])
+
+        # Capture standalone minus signs / decimal dots as helpers (never standalone proposals)
+        if 3 <= cw <= max(14, int(round(0.65 * med_txt_h))) and 1 <= ch <= dash_max_thick and area >= 4 and cw >= 2 * ch:
+            sign_helpers.append((x, y, x + cw, y + ch))
+            continue
+
+        if area < cfg.cc_min_glyph_area or area > eff_max_area:
+            continue
+        if cw < cfg.cc_min_glyph_w or cw > eff_max_w or ch < eff_min_h or ch > eff_max_h:
+            continue
+
+        fill_ratio = float(area) / float(max(1, cw * ch))
+        sub_mask = (lbl[y : y + ch, x : x + cw] == cid)
+        sub_hw = (h_wires_dil[y : y + ch, x : x + cw] > 0) & sub_mask
+        sub_vw = (v_wires_dil[y : y + ch, x : x + cw] > 0) & sub_mask
+        touches_h = bool(np.any(sub_hw))
+        touches_v = bool(np.any(sub_vw))
+
+        # CRITICAL: A CC touching BOTH a horizontal long wire AND a vertical long wire is a
+        # wire elbow ('L'), T-junction ('T'), or crossing ('+') — NEVER real text!
+        if touches_h and touches_v:
+            continue
+
+        sub_w = sub_hw | sub_vw
+        w_touch_px = int(np.count_nonzero(sub_w))
+        w_touch_frac = float(w_touch_px) / float(max(1, area))
+
+        # Reject filled junction dots touching a wire
+        if fill_ratio >= 0.70 and cw <= max(11, int(round(0.45 * med_txt_h))) and ch <= max(11, int(round(0.45 * med_txt_h))) and w_touch_px > 0:
+            continue
+        # Reject ultra-thin wire slivers / dashed border strokes
+        if min(cw, ch) <= dash_max_thick and max(cw, ch) >= 3.8 * max(1, min(cw, ch)) and (w_touch_px > 0 or min(cw, ch) <= 3):
+            continue
+        # Reject wire-bridging circuit symbols (diodes, resistor zigzags, cap plates, coil arcs)
+        if w_touch_px > 0 and max(cw, ch) >= 12:
+            ys_w, xs_w = np.nonzero(sub_w)
+            if (cw >= 12 and (int(xs_w.max()) - int(xs_w.min())) >= max(10, int(0.58 * cw))) or (
+                ch >= 12 and (int(ys_w.max()) - int(ys_w.min())) >= max(10, int(0.58 * ch))
+            ):
+                continue
+
+        glyphs.append((x, y, x + cw, y + ch, cw, ch, area, float(cents[cid, 0]), float(cents[cid, 1]), w_touch_frac))
+
+    if not glyphs:
+        return []
+
+    # 5. Build horizontal clusters, vertical clusters, and isolated single-glyph candidates
+    def _is_covered_by_existing(x0: int, y0: int, x1: int, y1: int) -> bool:
+        ba = float(max(1, (x1 - x0) * (y1 - y0)))
+        for ex0, ey0, ex1, ey1 in existing_rects:
+            iw = max(0, min(x1, ex1) - max(x0, ex0))
+            ih = max(0, min(y1, ey1) - max(y0, ey0))
+            if iw > 0 and ih > 0:
+                inter = float(iw * ih)
+                if inter / ba >= 0.55:
+                    return True
+        return False
+
+    # Horizontal clustering (left-to-right; allows lowered subscript y-shift!)
+    h_order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][0], glyphs[i][1]))
+    h_used: Set[int] = set()
+    h_clusters: List[List[int]] = []
+    for idx in h_order:
+        if idx in h_used:
+            continue
+        cluster = [idx]
+        h_used.add(idx)
+        cx0, cy0, cx1, cy1 = glyphs[idx][0], glyphs[idx][1], glyphs[idx][2], glyphs[idx][3]
+        ch_ref = float(glyphs[idx][5])
+        changed = True
+        while changed and len(cluster) < cfg.cc_max_cluster_chars:
+            changed = False
+            max_gap = max(8.0, 0.72 * max(ch_ref, float(cy1 - cy0)))
+            best_j: Optional[int] = None
+            best_dx = 1e9
+            for j in h_order:
+                if j in h_used:
+                    continue
+                gx0, gy0, gx1, gy1, gcw, gch = glyphs[j][:6]
+                dx = float(gx0 - cx1)
+                if dx < -3.0 or dx > max_gap:
+                    continue
+                if (gx1 - cx0) > 220:
+                    continue
+                # Height compatibility (allows subscripts down to 0.42x height of capital letter!)
+                if gch < 0.38 * ch_ref or gch > 2.3 * ch_ref:
+                    continue
+                # Vertical alignment: overlap OR lowered subscript sitting cleanly along bottom half
+                y_ov = min(cy1, gy1) - max(cy0, gy0)
+                min_h_pair = float(min(cy1 - cy0, gch))
+                is_aligned = (y_ov >= 0.30 * min_h_pair) or (
+                    y_ov >= -0.15 * ch_ref and gy0 >= cy0 + 0.15 * ch_ref and gy1 <= cy1 + 0.55 * ch_ref
+                )
+                if not is_aligned:
+                    continue
+                if dx < best_dx:
+                    best_dx = dx
+                    best_j = j
+            if best_j is not None:
+                cluster.append(best_j)
+                h_used.add(best_j)
+                gx0, gy0, gx1, gy1 = glyphs[best_j][:4]
+                cx0, cy0 = min(cx0, gx0), min(cy0, gy0)
+                cx1, cy1 = max(cx1, gx1), max(cy1, gy1)
+                ch_ref = max(ch_ref, float(glyphs[best_j][5]))
+                changed = True
+        h_clusters.append(cluster)
+
+    # Vertical clustering (top-to-bottom)
+    v_clusters: List[List[int]] = []
+    if cfg.cc_enable_vertical:
+        v_order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][1], glyphs[i][0]))
+        v_used: Set[int] = set()
+        for idx in v_order:
+            if idx in v_used:
+                continue
+            cluster = [idx]
+            v_used.add(idx)
+            cx0, cy0, cx1, cy1 = glyphs[idx][0], glyphs[idx][1], glyphs[idx][2], glyphs[idx][3]
+            cw_ref = float(glyphs[idx][4])
+            changed = True
+            while changed and len(cluster) < cfg.cc_max_cluster_chars:
+                changed = False
+                max_gap = max(8.0, 0.72 * max(cw_ref, float(cx1 - cx0)))
+                best_j = None
+                best_dy = 1e9
+                for j in v_order:
+                    if j in v_used:
+                        continue
+                    gx0, gy0, gx1, gy1, gcw, gch = glyphs[j][:6]
+                    dy = float(gy0 - cy1)
+                    if dy < -3.0 or dy > max_gap:
+                        continue
+                    if (gy1 - cy0) > 220:
+                        continue
+                    if gcw < 0.38 * cw_ref or gcw > 2.3 * cw_ref:
+                        continue
+                    x_ov = min(cx1, gx1) - max(cx0, gx0)
+                    min_w_pair = float(min(cx1 - cx0, gcw))
+                    if x_ov < 0.30 * min_w_pair:
+                        continue
+                    if dy < best_dy:
+                        best_dy = dy
+                        best_j = j
+                if best_j is not None:
+                    cluster.append(best_j)
+                    v_used.add(best_j)
+                    gx0, gy0, gx1, gy1 = glyphs[best_j][:4]
+                    cx0, cy0 = min(cx0, gx0), min(cy0, gy0)
+                    cx1, cy1 = max(cx1, gx1), max(cy1, gy1)
+                    cw_ref = max(cw_ref, float(glyphs[best_j][4]))
+                    changed = True
+            if len(cluster) >= 2:
+                v_clusters.append(cluster)
+
+    # Collect prioritized candidate proposal boxes: (priority, x0, y0, x1, y1, orient_hint, n_chars)
+    raw_props: List[Tuple[float, int, int, int, int, str, int]] = []
+    in_multi_v: Set[int] = {i for cl in v_clusters for i in cl}
+
+    for cl in h_clusters:
+        x0 = min(glyphs[i][0] for i in cl)
+        y0 = min(glyphs[i][1] for i in cl)
+        x1 = max(glyphs[i][2] for i in cl)
+        y1 = max(glyphs[i][3] for i in cl)
+        # Expand left slightly if a leading '-' sign sits right beside a horizontal cluster
+        for sx0, sy0, sx1, sy1 in sign_helpers:
+            if 0 <= (x0 - sx1) <= 10 and sy0 >= y0 - 2 and sy1 <= y1 + 2:
+                x0 = min(x0, sx0)
+                break
+        bw_c, bh_c = x1 - x0, y1 - y0
+        if len(cl) == 1:
+            g = glyphs[cl[0]]
+            # Skip isolated single glyphs already participating in a clean vertical multi-glyph word
+            if cl[0] in in_multi_v:
+                continue
+            # Single glyph must be cleanly isolated (minimal wire contact) and match font scale!
+            if g[9] > 0.12:
+                continue
+            asp = float(bw_c) / float(max(1, bh_c))
+            if asp < 0.16 or asp > 1.45:
+                continue
+            if bh_c < max(9, eff_min_h) or bh_c > min(eff_max_h, max(48, int(round(med_txt_h * 1.45)))):
+                continue
+            prio = 1.0 - min(0.8, abs(bh_c - med_txt_h) / max(12.0, med_txt_h))
+        else:
+            # Reject dashed-line clusters where most member CCs are flat thin dashes
+            n_dash = sum(
+                1 for i in cl
+                if min(glyphs[i][4], glyphs[i][5]) <= dash_max_thick
+                and max(glyphs[i][4], glyphs[i][5]) >= 2.6 * max(1, min(glyphs[i][4], glyphs[i][5]))
+            )
+            if n_dash >= max(2, int(math.ceil(0.60 * len(cl)))):
+                continue
+            if bw_c < int(0.85 * bh_c) or bh_c > eff_max_h * 1.4 or bh_c < eff_min_h:
+                continue
+            prio = 2.0 + 0.15 * len(cl) - min(0.8, abs(bh_c - med_txt_h) / max(12.0, med_txt_h))
+
+        px0, py0 = max(0, x0 - 3), max(0, y0 - 3)
+        px1, py1 = min(w, x1 + 3), min(h, y1 + 3)
+        if not _is_covered_by_existing(px0, py0, px1, py1):
+            raw_props.append((prio, px0, py0, px1, py1, "H", len(cl)))
+
+    for cl in v_clusters:
+        x0 = min(glyphs[i][0] for i in cl)
+        y0 = min(glyphs[i][1] for i in cl)
+        x1 = max(glyphs[i][2] for i in cl)
+        y1 = max(glyphs[i][3] for i in cl)
+        bw_c, bh_c = x1 - x0, y1 - y0
+        n_dash = sum(
+            1 for i in cl
+            if min(glyphs[i][4], glyphs[i][5]) <= dash_max_thick
+            and max(glyphs[i][4], glyphs[i][5]) >= 2.6 * max(1, min(glyphs[i][4], glyphs[i][5]))
+        )
+        if n_dash >= max(2, int(math.ceil(0.60 * len(cl)))):
+            continue
+        if bh_c < int(1.10 * bw_c) or bw_c > eff_max_w * 1.4 or bw_c < eff_min_h:
+            continue
+        prio = 1.9 + 0.15 * len(cl) - min(0.8, abs(bw_c - med_txt_h) / max(12.0, med_txt_h))
+        px0, py0 = max(0, x0 - 3), max(0, y0 - 3)
+        px1, py1 = min(w, x1 + 3), min(h, y1 + 3)
+        if not _is_covered_by_existing(px0, py0, px1, py1):
+            raw_props.append((prio, px0, py0, px1, py1, "V", len(cl)))
+
+    if not raw_props:
+        return []
+
+    # NMS & cap proposals per tile
+    raw_props.sort(key=lambda p: p[0], reverse=True)
+    kept_props: List[Tuple[int, int, int, int, str, int]] = []
+    for _, x0, y0, x1, y1, orient, n_ch in raw_props:
+        ba = float(max(1, (x1 - x0) * (y1 - y0)))
+        dup = False
+        for kx0, ky0, kx1, ky1, kor, _ in kept_props:
+            iw = max(0, min(x1, kx1) - max(x0, kx0))
+            ih = max(0, min(y1, ky1) - max(y0, ky0))
+            if iw > 0 and ih > 0:
+                inter = float(iw * ih)
+                ka = float(max(1, (kx1 - kx0) * (ky1 - ky0)))
+                iou = inter / max(1.0, ba + ka - inter)
+                if iou >= 0.45 or (kor == orient and inter / min(ba, ka) >= 0.72):
+                    dup = True
+                    break
+        if not dup:
+            kept_props.append((x0, y0, x1, y1, orient, n_ch))
+            if len(kept_props) >= cfg.cc_max_proposals_per_tile:
+                break
+
+    h_props = [p for p in kept_props if p[4] == "H"]
+    v_props = [p for p in kept_props if p[4] == "V"]
+
+    # 6. Batched ONNX recognition with electronics_ocr (+ optional RapidOCR cross-check)
+    recognized: List[Tuple[int, int, int, int, str, float, str, int, np.ndarray]] = []
+    if h_props:
+        h_crops = [clean_gray[y0:y1, x0:x1] for x0, y0, x1, y1, _, _ in h_props]
+        h_res = recognize_general_ocr_crops(h_crops, strip_borders=True)
+        for (x0, y0, x1, y1, _, n_ch), crop_g, (txt, sc) in zip(h_props, h_crops, h_res):
+            recognized.append((x0, y0, x1, y1, txt, float(sc), "H", n_ch, crop_g))
+
+    if v_props:
+        v_crops_90 = [
+            cv2.rotate(clean_gray[y0:y1, x0:x1], cv2.ROTATE_90_CLOCKWISE)
+            for x0, y0, x1, y1, _, _ in v_props
+        ]
+        v_res = recognize_general_dual_orientation(v_crops_90, strip_borders=True)
+        for (x0, y0, x1, y1, _, n_ch), crop_90, (txt, sc, vdir) in zip(v_props, v_crops_90, v_res):
+            crop_up = cv2.rotate(crop_90, cv2.ROTATE_180) if vdir == "V_DOWN" else crop_90
+            recognized.append((x0, y0, x1, y1, txt, float(sc), vdir, n_ch, crop_up))
+
+    # Optional independent recognizer cross-check (disabled when `eng` is native `electronics_ocr`
+    # to avoid self-agreement score inflation!)
+    rapid_agree: Dict[int, Tuple[str, float]] = {}
+    if (
+        cfg.cc_cross_check_rapidocr
+        and eng is not None
+        and hasattr(eng, "text_recognizer")
+        and getattr(eng, "engine_name", "") != "schematic_onnx_ocr"
+    ):
+        cc_check_idxs: List[int] = []
+        cc_check_imgs: List[np.ndarray] = []
+        lo_band = min(cfg.cc_min_score, cfg.cc_min_score_single) - 0.10
+        hi_band = max(cfg.cc_min_score, cfg.cc_min_score_single) + 0.08
+        for idx_r, (_, _, _, _, txt, sc, _, _, crop_g) in enumerate(recognized):
+            if not txt.strip() or not _has_ascii_alnum(txt):
+                continue
+            if lo_band <= sc <= hi_band:
+                ch_g, cw_g = crop_g.shape[:2]
+                if ch_g >= 6 and cw_g >= 3:
+                    bgr_c = cv2.cvtColor(crop_g, cv2.COLOR_GRAY2BGR)
+                    if ch_g < 32:
+                        sf = 40.0 / float(ch_g)
+                        bgr_c = cv2.resize(bgr_c, (max(8, int(round(cw_g * sf))), 40), interpolation=cv2.INTER_CUBIC)
+                    bgr_c = cv2.copyMakeBorder(bgr_c, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                    cc_check_idxs.append(idx_r)
+                    cc_check_imgs.append(bgr_c)
+        if cc_check_imgs:
+            try:
+                r_res, _ = eng.text_recognizer(cc_check_imgs)
+                for idx_r, rr in zip(cc_check_idxs, r_res):
+                    rapid_agree[idx_r] = (str(rr[0] or "").strip(), float(rr[1] or 0.0))
+            except Exception:
+                pass
+
+    # 7. Strict precision gate on CC residual detections
+    out_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
+    max_single_span = max(54, int(round(med_txt_h * 1.65)))
+    for idx_r, (x0, y0, x1, y1, txt, sc, tdir, n_ch, _) in enumerate(recognized):
+        t_clean = (txt or "").strip()
+        if not t_clean or not _has_ascii_alnum(t_clean) or _is_coil_loop_gibberish(t_clean):
+            continue
+        # Reject repeating dashed-line / border-stub noise like '4-4-4-', '--', '1.'
+        if "--" in t_clean or t_clean.count("-") >= 2 or re.fullmatch(r"[A-Za-z0-9][.,:;]+", t_clean):
+            continue
+        alnum = re.sub(r"[^A-Za-z0-9]", "", t_clean)
+        if not alnum:
+            continue
+
+        agreed = False
+        if idx_r in rapid_agree:
+            r_t, r_s = rapid_agree[idx_r]
+            if r_s >= 0.35 and re.sub(r"[^A-Za-z0-9]", "", r_t).upper() == alnum.upper():
+                agreed = True
+                sc = max(sc, min(0.99, sc + 0.07))
+
+        bw_p = x1 - x0
+        bh_p = y1 - y0
+
+        if len(alnum) == 1:
+            ch_u = alnum.upper()
+            if ch_u.isdigit():
+                if not cfg.allow_single_digit_tokens:
+                    continue
+                req = cfg.cc_min_score_single - (0.05 if agreed else 0.0)
+                if sc < req:
+                    continue
+            elif ch_u in _VALID_SINGLE_SCHEMATIC_LETTERS:
+                if not cfg.allow_single_letter_tokens:
+                    continue
+                # Wire corners often resemble 'L'/'T'; require stronger evidence for those
+                extra_guard = 0.05 if ch_u in ("L", "T") else 0.02
+                req = min(0.96, cfg.cc_min_score_single + extra_guard) - (0.05 if agreed else 0.0)
+                if sc < req:
+                    continue
+            elif ch_u in _STRICT_SINGLE_SCHEMATIC_LETTERS:
+                if not (cfg.allow_single_letter_tokens and agreed and sc >= 0.92):
+                    continue
+            else:
+                continue
+            # Single-char box must remain genuinely compact relative to tile font size
+            if max(bw_p, bh_p) > max_single_span:
+                continue
+        else:
+            info = classify_text_token(t_clean)
+            role = info.get("role", "other")
+            hint = info.get("comp_hint")
+            is_known_short = bool(_RE_SHORT_NUM_OR_VOLT.fullmatch(t_clean.replace(" ", "")))
+            if role in ("refdes", "part_number", "multi_refdes") or (role == "value" and hint is not None):
+                req = max(0.62, cfg.cc_min_score - 0.04)
+            elif role in ("value", "net") or is_known_short:
+                req = cfg.cc_min_score
+            else:
+                # Reject random 2-letter non-domain gibberish ('RF', 'RP', 'TF', 'CY') from CC residual
+                # unless confirmed by RapidOCR agreement at very high confidence!
+                if len(alnum) <= 2 and not agreed:
+                    continue
+                req = min(0.93, cfg.cc_min_score + 0.09)
+            if agreed:
+                req = max(0.60, req - 0.05)
+            if sc < req:
+                continue
+
+        pts = [[float(x0), float(y0)], [float(x1), float(y0)], [float(x1), float(y1)], [float(x0), float(y1)]]
+        out_items.append(
+            (
+                pts,
+                t_clean,
+                float(sc),
+                tdir,
+                {"source": "cc_residual", "eocr_verified": True, "rapid_agreed": agreed},
+            )
+        )
+
+    return out_items
+
+
+def _should_accept_raw_box_text(
+    raw_txt: str,
+    score: float,
+    meta: Dict[str, Any],
+    cfg: OCRRecallConfig,
+) -> bool:
+    """Smart retention rule for single-char tokens (`0..9`, `B/E/C/L/R`) vs noise."""
+    stripped_alnum = re.sub(r"[^A-Za-z0-9]", "", raw_txt)
+    if len(stripped_alnum) == 0:
+        return False
+    if len(stripped_alnum) >= 2:
+        return True
+
+    ch_u = stripped_alnum.upper()
+    is_digit = ch_u.isdigit()
+    is_letter = ch_u in _VALID_SINGLE_SCHEMATIC_LETTERS or ch_u in _STRICT_SINGLE_SCHEMATIC_LETTERS
+    if is_digit and not cfg.allow_single_digit_tokens:
+        return score >= cfg.single_char_min_score
+    if not is_digit and is_letter and not cfg.allow_single_letter_tokens:
+        return score >= cfg.single_char_min_score
+
+    if meta.get("eocr_verified"):
+        eocr_sc = float(meta.get("eocr_score", score))
+        if is_digit:
+            return eocr_sc >= cfg.single_char_eocr_min_score
+        if ch_u in _VALID_SINGLE_SCHEMATIC_LETTERS:
+            return eocr_sc >= cfg.single_char_eocr_min_score
+        if ch_u in _STRICT_SINGLE_SCHEMATIC_LETTERS:
+            return eocr_sc >= max(0.88, cfg.single_char_eocr_min_score + 0.10)
+        return False
+
+    return score >= cfg.single_char_min_score
+
+
+def _should_keep_bare_value_token(
+    tok: AnnotatedTextToken,
+    meta: Dict[str, Any],
+    cfg: OCRRecallConfig,
+) -> bool:
+    """Keep bare unitless E24 numbers when score >= bare_num_min_score OR verified by eOCR."""
+    if not (tok.role == "value" and tok.comp_hint is None):
+        return True
+    if tok.score >= cfg.bare_num_min_score:
+        return True
+    if meta.get("eocr_verified") and float(meta.get("eocr_score", tok.score)) >= cfg.bare_num_eocr_min_score:
+        return True
+    return False
+
+
+def _find_ink_valley_split(
+    crop_bgr: np.ndarray,
+    *,
+    axis: str,
+    min_valley_px: int,
+) -> Optional[Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]]]:
+    """
+    Find the widest clean whitespace valley splitting a merged 2-token box
+    (e.g. `R65 910K`, `C109 10/25`, `Q1 2SC535`) along its reading axis
+    (`axis="x"` for horizontal boxes, `axis="y"` for vertical boxes).
+
+    Returns two tightened local sub-boxes `(box_a, box_b)` in `(x0, y0, x1, y1)`
+    crop-local coordinates, or `None` if no clean interior blank valley exists.
+    """
+    if crop_bgr is None or crop_bgr.size == 0:
+        return None
+    ch, cw = crop_bgr.shape[:2]
+    if ch < 8 or cw < 8:
+        return None
+
+    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if crop_bgr.ndim == 3 else crop_bgr
+    bg = float(np.percentile(gray, 90))
+    thr = min(188, max(118, int(round(bg - 42.0))))
+    bw = (gray < thr).astype(np.uint8)
+
+    # Erase grazed long border wires spanning >= 82% of reading axis so they don't fill the valley
+    if axis == "x":
+        long_k = max(16, int(round(0.82 * cw)))
+        if long_k < cw:
+            h_line = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (long_k, 1)))
+            bw = cv2.bitwise_and(bw, cv2.bitwise_not(h_line))
+        proj = bw.sum(axis=0)
+        span_len = cw
+        short_len = ch
+    else:
+        long_k = max(16, int(round(0.82 * ch)))
+        if long_k < ch:
+            v_line = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, long_k)))
+            bw = cv2.bitwise_and(bw, cv2.bitwise_not(v_line))
+        proj = bw.sum(axis=1)
+        span_len = ch
+        short_len = cw
+
+    nz = np.nonzero(proj > 0)[0]
+    if nz.size < 12:
+        return None
+    ink_lo = int(nz[0])
+    ink_hi = int(nz[-1]) + 1
+    min_part = max(8, int(round(0.45 * short_len)))
+    if (ink_hi - ink_lo) < (2 * min_part + min_valley_px):
+        return None
+
+    # Locate widest interior blank (or <= 1px speck) run strictly between the two ink halves
+    best_v: Optional[Tuple[int, int, int]] = None  # (width, v0, v1)
+    i = ink_lo + min_part
+    limit = ink_hi - min_part
+    while i < limit:
+        if proj[i] <= 1:
+            j = i
+            while j < limit and proj[j] <= 1:
+                j += 1
+            vw = j - i
+            if vw >= min_valley_px:
+                # Verify both sides have genuine ink mass
+                if int(proj[ink_lo:i].sum()) >= 14 and int(proj[j:ink_hi].sum()) >= 14:
+                    if best_v is None or vw > best_v[0]:
+                        best_v = (vw, i, j)
+            i = j
+        else:
+            i += 1
+
+    if best_v is None:
+        return None
+    _, v0, v1 = best_v
+
+    def _tight_local(lx0: int, ly0: int, lx1: int, ly1: int) -> Optional[Tuple[int, int, int, int]]:
+        sub = bw[ly0:ly1, lx0:lx1]
+        ys, xs = np.nonzero(sub > 0)
+        if ys.size < 8:
+            return None
+        tx0 = max(lx0, lx0 + int(xs.min()) - 2)
+        ty0 = max(ly0, ly0 + int(ys.min()) - 2)
+        tx1 = min(lx1, lx0 + int(xs.max()) + 3)
+        ty1 = min(ly1, ly0 + int(ys.max()) + 3)
+        if (tx1 - tx0) < 4 or (ty1 - ty0) < 4:
+            return None
+        return (tx0, ty0, tx1, ty1)
+
+    if axis == "x":
+        box_a = _tight_local(0, 0, v0, ch)
+        box_b = _tight_local(v1, 0, cw, ch)
+    else:
+        box_a = _tight_local(0, 0, cw, v0)
+        box_b = _tight_local(0, v1, cw, ch)
+
+    if box_a is None or box_b is None:
+        return None
+    return (box_a, box_b)
+
+
+def _split_merged_raw_boxes_with_eocr(
+    img_bgr: np.ndarray,
+    raw_items: Sequence[Tuple[List[List[float]], str, float, str, Dict[str, Any]]],
+    cfg: OCRRecallConfig,
+) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
+    """
+    Split wide/tall merged boxes (e.g. `R65 910K`, `C109 10/25`, or garbled merged
+    RefDes+Value boxes) along clean interior whitespace valleys into two tight,
+    individually localized & `electronics_ocr`-verified boxes so neither token
+    swallows the other.
+    """
+    if not cfg.enable_merged_box_split or not raw_items or img_bgr is None or img_bgr.size == 0:
+        return list(raw_items)
+
+    try:
+        from .electronics_ocr import (
+            is_electronics_ocr_available,
+            recognize_general_dual_orientation,
+            recognize_general_ocr_crops,
+        )
+        from .vertical_ocr import recover_missing_decimal_dot
+
+        if not is_electronics_ocr_available():
+            return list(raw_items)
+    except Exception:
+        return list(raw_items)
+
+    h_img, w_img = img_bgr.shape[:2]
+    # Candidate jobs: (item_idx, trigger_kind, is_vert, gbox_a, gbox_b, crop_a, crop_b)
+    h_jobs: List[Tuple[int, str, Tuple[int, int, int, int], Tuple[int, int, int, int], np.ndarray, np.ndarray]] = []
+    v_jobs: List[Tuple[int, str, Tuple[int, int, int, int], Tuple[int, int, int, int], np.ndarray, np.ndarray]] = []
+
+    for idx, (box, raw_txt, sc, tdir, meta) in enumerate(raw_items):
+        txt = (raw_txt or "").strip()
+        if not txt or meta.get("is_prose") or meta.get("class_name") == "text_prose":
+            continue
+        if meta.get("source") == "cc_residual":
+            continue
+        # Never split shared multi-device legends or spaced part numbers ('WZ 061', 'BC 338')
+        if parse_shared_legend(txt) is not None:
+            continue
+        words = [w_i for w_i in re.split(r"\s+", txt) if w_i]
+        if len(words) >= 4:
+            continue
+        if len(words) == 2:
+            # Protect spaced unit values ('560 K', '8 2K') and spaced part numbers ('WZ 061', 'BC 338')
+            if re.fullmatch(r"\d+(?:\.\d+)?\s+(?:[KkMmPpVv]|[uµμm]H|[uµμnp]F)", txt):
+                continue
+            if re.fullmatch(r"[1-9]\s+[0-9][KkMmUuPpNn]", txt):
+                continue
+            if not _RE_REFDES.fullmatch(_strip_edge_noise(words[0])):
+                if _match_part_number(_strip_edge_noise(txt.replace(" ", ""))) is not None:
+                    continue
+
+        xs = [int(round(float(pt[0]))) for pt in box]
+        ys = [int(round(float(pt[1]))) for pt in box]
+        bx0, bx1 = max(0, min(xs)), min(w_img, max(xs))
+        by0, by1 = max(0, min(ys)), min(h_img, max(ys))
+        bw, bh = bx1 - bx0, by1 - by0
+        if bw < 10 or bh < 10:
+            continue
+
+        is_vert = (tdir in ("V", "V_DOWN")) or (bh > 1.35 * bw)
+        long_side = bh if is_vert else bw
+        short_side = bw if is_vert else bh
+        if short_side < 8 or short_side > 92 or long_side > 420:
+            continue
+        if long_side < max(34, int(round(2.05 * short_side))):
+            continue
+
+        # Determine trigger kind:
+        #   "known_pair": text already splits into 2 valid electronics tokens (e.g. 'R65 910K', 'R603.6K')
+        #   "weak_wide":  full-box decode is weak/other and may have merged two separate labels
+        trigger: Optional[str] = None
+        if len(words) == 2:
+            r0 = classify_text_token(words[0]).get("role", "other")
+            r1 = classify_text_token(words[1]).get("role", "other")
+            if r0 in ("refdes", "value", "part_number") and r1 in ("refdes", "value", "part_number"):
+                trigger = "known_pair"
+        elif len(words) == 1:
+            glued = _split_glued_refdes_value(txt)
+            if glued is not None and glued[0] is not None:
+                trigger = "known_pair"
+
+        if trigger is None:
+            q_bonus = _quick_domain_bonus(txt)
+            if (q_bonus < 0.20 or float(sc) < 0.72) and long_side >= max(42, int(round(2.45 * short_side))):
+                trigger = "weak_wide"
+
+        if trigger is None:
+            continue
+
+        crop = img_bgr[by0:by1, bx0:bx1]
+        min_v_px = (
+            max(3, int(round(0.22 * short_side)))
+            if trigger == "known_pair"
+            else max(5, int(round(0.42 * short_side)))
+        )
+        split_res = _find_ink_valley_split(crop, axis="y" if is_vert else "x", min_valley_px=min_v_px)
+        if split_res is None:
+            continue
+
+        (ax0, ay0, ax1, ay1), (cx0, cy0, cx1, cy1) = split_res
+        ga = (bx0 + ax0, by0 + ay0, bx0 + ax1, by0 + ay1)
+        gb = (bx0 + cx0, by0 + cy0, bx0 + cx1, by0 + cy1)
+        crop_a = img_bgr[ga[1] : ga[3], ga[0] : ga[2]]
+        crop_b = img_bgr[gb[1] : gb[3], gb[0] : gb[2]]
+        if crop_a.size == 0 or crop_b.size == 0:
+            continue
+
+        if is_vert:
+            v_jobs.append((idx, trigger, ga, gb, crop_a, crop_b))
+        else:
+            h_jobs.append((idx, trigger, ga, gb, crop_a, crop_b))
+
+    if not h_jobs and not v_jobs:
+        return list(raw_items)
+
+    replacements: Dict[int, List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]] = {}
+
+    def _pts_from_xyxy(b: Tuple[int, int, int, int]) -> List[List[float]]:
+        return [
+            [float(b[0]), float(b[1])],
+            [float(b[2]), float(b[1])],
+            [float(b[2]), float(b[3])],
+            [float(b[0]), float(b[3])],
+        ]
+
+    def _eval_pair(
+        orig_item: Tuple[List[List[float]], str, float, str, Dict[str, Any]],
+        trigger: str,
+        ga: Tuple[int, int, int, int],
+        gb: Tuple[int, int, int, int],
+        ta: str,
+        sa: float,
+        da: str,
+        tb: str,
+        sb: float,
+        db: str,
+    ) -> Optional[List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]]:
+        ta_s = (ta or "").strip()
+        tb_s = (tb or "").strip()
+        if not ta_s or not tb_s or not _has_ascii_alnum(ta_s) or not _has_ascii_alnum(tb_s):
+            return None
+        if _is_coil_loop_gibberish(ta_s) or _is_coil_loop_gibberish(tb_s):
+            return None
+        ia = classify_text_token(ta_s)
+        ib = classify_text_token(tb_s)
+        ra = ia.get("role", "other")
+        rb = ib.get("role", "other")
+        ba = _quick_domain_bonus(ta_s)
+        bb = _quick_domain_bonus(tb_s)
+        _, orig_txt, orig_sc, _, orig_meta = orig_item
+        orig_bonus = _quick_domain_bonus(orig_txt)
+
+        valid_roles = ("refdes", "value", "part_number", "net")
+        if trigger == "known_pair":
+            if ra in valid_roles and rb in valid_roles and min(sa, sb) >= 0.50:
+                pass
+            else:
+                return None
+        else:
+            # Strict gate on weak/garbled merged boxes: both halves must be genuine high-conf domain/numeric tokens!
+            a_ok = (ra in ("refdes", "value", "part_number")) or (sa >= 0.85 and _is_numeric_or_voltage_like(ta_s))
+            b_ok = (rb in ("refdes", "value", "part_number")) or (sb >= 0.85 and _is_numeric_or_voltage_like(tb_s))
+            if not (a_ok and b_ok and (ra in ("refdes", "value", "part_number") or rb in ("refdes", "value", "part_number"))):
+                return None
+            if min(sa, sb) < 0.65:
+                return None
+            mean_new = 0.5 * ((sa + ba) + (sb + bb))
+            if mean_new < (float(orig_sc) + orig_bonus + 0.12):
+                return None
+
+        ma = dict(orig_meta)
+        ma["eocr_verified"] = True
+        ma["eocr_score"] = float(sa)
+        ma["split_from_merged"] = True
+        mb = dict(orig_meta)
+        mb["eocr_verified"] = True
+        mb["eocr_score"] = float(sb)
+        mb["split_from_merged"] = True
+        return [
+            (_pts_from_xyxy(ga), ta_s, float(sa), da, ma),
+            (_pts_from_xyxy(gb), tb_s, float(sb), db, mb),
+        ]
+
+    if h_jobs:
+        crops_flat: List[np.ndarray] = []
+        for _, _, _, _, ca, cb in h_jobs:
+            crops_flat.append(ca)
+            crops_flat.append(cb)
+        preds_h = recognize_general_ocr_crops(crops_flat, strip_borders=True)
+        for k, (idx, trigger, ga, gb, ca, cb) in enumerate(h_jobs):
+            ta_raw, sa = preds_h[2 * k]
+            tb_raw, sb = preds_h[2 * k + 1]
+            ta = recover_missing_decimal_dot(str(ta_raw or ""), ca)
+            tb = recover_missing_decimal_dot(str(tb_raw or ""), cb)
+            rep = _eval_pair(raw_items[idx], trigger, ga, gb, ta, float(sa), "H", tb, float(sb), "H")
+            if rep is not None:
+                replacements[idx] = rep
+
+    if v_jobs:
+        crops_v_flat: List[np.ndarray] = []
+        for _, _, _, _, ca, cb in v_jobs:
+            crops_v_flat.append(cv2.rotate(ca, cv2.ROTATE_90_CLOCKWISE))
+            crops_v_flat.append(cv2.rotate(cb, cv2.ROTATE_90_CLOCKWISE))
+        preds_v = recognize_general_dual_orientation(crops_v_flat, strip_borders=True)
+        for k, (idx, trigger, ga, gb, ca, cb) in enumerate(v_jobs):
+            ta_raw, sa, da = preds_v[2 * k]
+            tb_raw, sb, db = preds_v[2 * k + 1]
+            ca_up = cv2.rotate(crops_v_flat[2 * k], cv2.ROTATE_180) if da == "V_DOWN" else crops_v_flat[2 * k]
+            cb_up = cv2.rotate(crops_v_flat[2 * k + 1], cv2.ROTATE_180) if db == "V_DOWN" else crops_v_flat[2 * k + 1]
+            ta = recover_missing_decimal_dot(str(ta_raw or ""), ca_up)
+            tb = recover_missing_decimal_dot(str(tb_raw or ""), cb_up)
+            rep = _eval_pair(raw_items[idx], trigger, ga, gb, ta, float(sa), da, tb, float(sb), db)
+            if rep is not None:
+                replacements[idx] = rep
+
+    if not replacements:
+        return list(raw_items)
+
+    out_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
+    for idx, item in enumerate(raw_items):
+        if idx in replacements:
+            out_items.extend(replacements[idx])
+        else:
+            out_items.append(item)
+    return out_items
+
+
+def _rescue_single_letter_subscript_probes(
+    src_gray: np.ndarray,
+    tokens: List[AnnotatedTextToken],
+) -> List[AnnotatedTextToken]:
+    """
+    Rescue wide/tall single-letter RefDes stubs ('R', 'C', 'L', 'Q', 'D' where RapidOCR
+    dropped the lowered subscript digits — e.g. 'C' -> 'C111' 99.9%) using batched
+    `electronics_ocr.recognize_refdes_crops`, then prune any un-upgraded temporary probes!
+    """
+    probes = [t for t in tokens if _get_token_extra(t).get("_subscript_probe_only") and t.role == "other"]
+    if probes and src_gray is not None and src_gray.size > 0:
+        try:
+            from .electronics_ocr import is_electronics_ocr_available, recognize_refdes_crops
+
+            if is_electronics_ocr_available():
+                h_g, w_g = src_gray.shape[:2]
+                for t in probes:
+                    pref = re.sub(r"[^A-Za-z]", "", (t.raw_text or t.text or "")).upper()[:1]
+                    if pref not in ("R", "C", "L", "Q", "D"):
+                        continue
+                    tx, ty, tw, th = t.bbox
+                    x0 = max(0, tx - 4)
+                    y0 = max(0, ty - 4)
+                    x1 = min(w_g, tx + tw + 4)
+                    y1 = min(h_g, ty + th + 4)
+                    if x1 <= x0 + 8 or y1 <= y0 + 8:
+                        continue
+                    patch = src_gray[y0:y1, x0:x1]
+                    cands_imgs = [patch]
+                    if t.direction in ("V", "V_DOWN") or th >= tw:
+                        cands_imgs.append(cv2.rotate(patch, cv2.ROTATE_90_CLOCKWISE))
+                    res_list = recognize_refdes_crops(
+                        cands_imgs,
+                        allowed_prefixes=[pref],
+                        strip_borders=True,
+                    )
+                    best_ref, best_sc = None, 0.0
+                    for rc, rsc in res_list:
+                        if rc and float(rsc) > best_sc:
+                            best_ref, best_sc = rc, float(rsc)
+                    if best_ref and best_sc >= 0.72:
+                        info = classify_text_token(best_ref)
+                        if info.get("role") == "refdes":
+                            t.text = info["text"]
+                            t.role = "refdes"
+                            t.comp_hint = info.get("comp_hint")
+                            t.score = best_sc
+                            t.category = classify_token_category(t)
+        except Exception:
+            pass
+
+    kept: List[AnnotatedTextToken] = []
+    for t in tokens:
+        ext_t = _get_token_extra(t)
+        if ext_t.get("_subscript_probe_only") and t.role == "other":
+            continue
+        ext_t.pop("_subscript_probe_only", None)
+        kept.append(t)
+    return kept
+
+
 def extract_ocr_tokens(
     gray: np.ndarray,
     binary: np.ndarray,
@@ -2820,21 +4610,25 @@ def extract_ocr_tokens(
     is_dense_sheet: bool = False,
     min_wire_length: int = 24,
     bgr: Optional[np.ndarray] = None,
+    recall_config: Optional[OCRRecallConfig] = None,
 ) -> Tuple[List[AnnotatedTextToken], np.ndarray]:
     """
-    Run 100% offline RapidOCR on a schematic image (horizontal + 90° CW vertical pass),
-    classify all tokens into structured electronics roles (refdes, multi_refdes, value,
-    part_number, net, other), and return (tokens, no_text_binary) with text pixels safely
-    masked using connected-component containment while preserving:
+    Run 100% offline RapidOCR + Electronics-OCR recall pipeline on a schematic image
+    (horizontal + 90° CW vertical pass + optional multi-scale upscale + wire-erased CC
+    residual text proposal pass), classify all tokens into structured electronics roles,
+    and return `(tokens, no_text_binary)` with strict CC-safe text masking preserving:
       1. Long continuous wires (H/V morphological protection)
       2. Outer walls of European IEC rectangular resistors & DIP IC frames
       3. Solid filled graphical symbols & wire-bridging circuit symbols (resistors, coils, diodes)
+      4. Single-character & CC-residual safety guards (never clip diode/cap/wire strokes)
     """
     tokens: List[AnnotatedTextToken] = []
     no_text_bin = binary.copy()
 
     if gray is None or binary is None or gray.size == 0 or binary.size == 0:
         return tokens, no_text_bin
+
+    cfg = get_ocr_recall_config(recall_config)
 
     if gray.ndim == 3:
         rgb = gray
@@ -2848,86 +4642,116 @@ def extract_ocr_tokens(
     # Only apply OCR-side halftone stipple whitening on non-dense crops/tiles;
     # on low-DPI full-chassis dense scans, tiny text glyph fragments have area<=14px!
     ocr_rgb = rgb if is_dense_sheet else _clean_stipple_for_ocr(rgb, binary)
-    raw_ocr_items: List[Tuple[List[List[float]], str, float]] = []
+    raw_ocr_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
 
     try:
         ocr = _get_ocr_engine()
-        if is_dense_sheet and max(w, h) >= 1000:
-            # 3x2 overlapping tile grid so small vintage Japanese/US service manual labels stay crisp
-            nx, ny = 3, 2
-            ov = 60
-            for ty in range(ny):
-                for tx in range(nx):
-                    x0_t = max(0, int(w * tx / nx) - (ov if tx > 0 else 0))
-                    x1_t = min(w, int(w * (tx + 1) / nx) + (ov if tx < nx - 1 else 0))
-                    y0_t = max(0, int(h * ty / ny) - (ov if ty > 0 else 0))
-                    y1_t = min(h, int(h * (ty + 1) / ny) + (ov if ty < ny - 1 else 0))
-                    tile = _pad_crop_for_native_ocr(ocr_rgb[y0_t:y1_t, x0_t:x1_t])
-                    res_t, _ = ocr(tile, box_thresh=0.35, text_score=0.35)
-                    if res_t:
-                        for box, txt, sc in res_t:
-                            shifted = [[float(pt[0]) + x0_t, float(pt[1]) + y0_t] for pt in box]
-                            raw_ocr_items.append((shifted, str(txt), float(sc)))
-        else:
-            padded_rgb = _pad_crop_for_native_ocr(ocr_rgb)
-            res_full, _ = ocr(padded_rgb, box_thresh=0.36, text_score=0.35)
-            if res_full:
-                for box, txt, sc in res_full:
-                    pts = [[float(pt[0]), float(pt[1])] for pt in box]
-                    raw_ocr_items.append((pts, str(txt), float(sc)))
 
-            # 90° CW rotated pass to capture 90°-CCW vertical schematic labels (bottom-to-top)
-            # common in vintage service manuals (e.g. R121 51K, C109 10/25, L2 2.2uH)
-            if max(w, h) >= 340:
-                ph_p, pw_p = padded_rgb.shape[:2]
-                rgb90 = cv2.rotate(padded_rgb, cv2.ROTATE_90_CLOCKWISE)
-                res90, _ = ocr(rgb90, box_thresh=0.36, text_score=0.35)
-                if res90:
-                    for box, txt, sc in res90:
-                        sc_f = float(sc)
-                        if sc_f < 0.35:
-                            continue
-                        rxs = [float(pt[0]) for pt in box]
-                        rys = [float(pt[1]) for pt in box]
-                        rw_r = max(rxs) - min(rxs)
-                        rh_r = max(rys) - min(rys)
-                        # Only accept detections that read horizontally in 90°CW space (genuinely vertical in original!)
-                        if rw_r < 0.85 * rh_r:
-                            continue
-                        # Inverse of ROTATE_90_CLOCKWISE: orig_x = ry, orig_y = (ph_p - 1) - rx
-                        orig_pts = [[float(pt[1]), float(ph_p - 1) - float(pt[0])] for pt in box]
-                        raw_ocr_items.append((orig_pts, str(txt), sc_f))
+        # Primary 100% pure-ONNX 5-class YOLOv11n-Text + electronics_ocr pass
+        # (handles BOTH H & V natively at >=1.0x resolution with internal 960px tiling!)
+        primary_items = _run_native_schematic_ocr_pass(ocr, ocr_rgb, cfg)
+        raw_ocr_items.extend(primary_items)
 
-            # Adaptive 2x upscale pass for compact tiny-font schematics (e.g. 540-750px ESP GIFs with ~11px text)
-            if max(w, h) <= 900 and raw_ocr_items:
-                horiz_bhs = [
-                    max(pt[1] for pt in b) - min(pt[1] for pt in b)
-                    for b, _, _ in raw_ocr_items
-                    if (max(pt[0] for pt in b) - min(pt[0] for pt in b))
-                    >= (max(pt[1] for pt in b) - min(pt[1] for pt in b))
-                ]
-                med_bh = float(np.median(horiz_bhs)) if horiz_bhs else 20.0
-                if med_bh < 15.0:
-                    up_scale = 2.0
-                    up_rgb = _pad_crop_for_native_ocr(
-                        cv2.resize(
-                            ocr_rgb,
-                            (int(round(w * up_scale)), int(round(h * up_scale))),
-                            interpolation=cv2.INTER_CUBIC,
-                        )
-                    )
-                    res_up, _ = ocr(up_rgb, box_thresh=0.38, text_score=0.35)
-                    if res_up:
-                        for box, txt, sc in res_up:
-                            unscaled = [[float(pt[0]) / up_scale, float(pt[1]) / up_scale] for pt in box]
-                            raw_ocr_items.append((unscaled, str(txt), float(sc)))
+        # Adaptive 2.0x upscale pass ONLY for tiny-font low-DPI GIFs & compressed overviews
+        # (e.g. 372-800px web GIFs with 11-13px bitmap text or 1850px overviews with <=13px text;
+        # NEVER fires on 600-DPI schematic tiles where median text height is 22-45px!)
+        if max(w, h) <= 2000 and raw_ocr_items:
+            horiz_bhs = [
+                max(pt[1] for pt in it[0]) - min(pt[1] for pt in it[0])
+                for it in raw_ocr_items
+                if not it[4].get("is_prose")
+                and (max(pt[0] for pt in it[0]) - min(pt[0] for pt in it[0]))
+                >= (max(pt[1] for pt in it[0]) - min(pt[1] for pt in it[0]))
+            ]
+            med_bh = float(np.median(horiz_bhs)) if horiz_bhs else 20.0
+            bh_limit = 14.5 if (not is_dense_sheet and max(w, h) <= 950) else 14.2
+            if med_bh < bh_limit:
+                up_scale = 2.0
+                # Prefer un-denoised `color_bgr` when available so median denoise never blurs 6-12px text!
+                up_src = (
+                    color_bgr
+                    if (color_bgr is not None and color_bgr.ndim == 3 and color_bgr.shape[:2] == (h, w))
+                    else ocr_rgb
+                )
+                up_rgb = cv2.resize(
+                    up_src,
+                    (int(round(w * up_scale)), int(round(h * up_scale))),
+                    interpolation=cv2.INTER_CUBIC,
+                )
+                up_items = _run_native_schematic_ocr_pass(ocr, up_rgb, cfg)
+                native_boxes: List[Tuple[int, float, float, float, float, float, float, bool]] = []
+                for ni, (nb, ntxt, nsc, _, nmeta) in enumerate(raw_ocr_items):
+                    nxs = [float(p[0]) for p in nb]
+                    nys = [float(p[1]) for p in nb]
+                    n_role = classify_text_token(ntxt).get("role", "other") if not nmeta.get("is_prose") else "prose"
+                    n_valid = n_role in ("part_number", "refdes", "value", "net")
+                    native_boxes.append((ni, min(nxs), min(nys), max(nxs), max(nys), float(nsc), _quick_domain_bonus(ntxt), n_valid))
+                drop_native_idxs: Set[int] = set()
+                added_up_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
+                for box, txt, sc, tdir, meta in up_items:
+                    unscaled = [[float(pt[0]) / up_scale, float(pt[1]) / up_scale] for pt in box]
+                    uxs = [float(p[0]) for p in unscaled]
+                    uys = [float(p[1]) for p in unscaled]
+                    ux0, ux1, uy0, uy1 = min(uxs), max(uxs), min(uys), max(uys)
+                    uarea = max(1.0, (ux1 - ux0) * (uy1 - uy0))
+                    u_role = classify_text_token(txt).get("role", "other") if not meta.get("is_prose") else "prose"
+                    u_valid = u_role in ("part_number", "refdes", "value", "net")
+                    ub = max(_quick_domain_bonus(txt), 0.30 if u_valid else 0.0)
+                    blocked = False
+                    ov_natives: List[Tuple[int, float, float, bool]] = []
+                    for ni, nx0, ny0, nx1, ny1, nsc, nbonus, nvalid in native_boxes:
+                        iw = max(0.0, min(ux1, nx1) - max(ux0, nx0))
+                        ih = max(0.0, min(uy1, ny1) - max(uy0, ny0))
+                        if iw <= 0.0 or ih <= 0.0:
+                            continue
+                        inter = iw * ih
+                        narea = max(1.0, (nx1 - nx0) * (ny1 - ny0))
+                        if (inter / max(1.0, uarea + narea - inter) >= 0.25) or (inter / max(1.0, min(uarea, narea)) >= 0.50):
+                            ov_natives.append((ni, nsc, nbonus, nvalid))
+                    if ov_natives:
+                        best_nb = max(x[2] for x in ov_natives)
+                        best_nsc = max(x[1] for x in ov_natives)
+                        any_nvalid = any(x[3] for x in ov_natives)
+                        # Let crisp 2.0x upscale REPLACE tiny-font 1.0x reads whenever it upgrades
+                        # non-domain -> domain ('BC559'/'HA1137'/'GND'), OR achieves higher confidence
+                        # (+0.04) / higher bonus across valid domain tokens ('IN'@1.00 replacing '1N'@0.89)!
+                        if (
+                            (u_valid and not any_nvalid)
+                            or (u_valid and any_nvalid and (ub > best_nb + 1e-6 or float(sc) > best_nsc + 0.04))
+                            or ((not u_valid) and (not any_nvalid) and float(sc) > best_nsc + 0.03)
+                        ):
+                            for ni, _, _, _ in ov_natives:
+                                drop_native_idxs.add(ni)
+                        else:
+                            blocked = True
+                    if not blocked:
+                        m_up = dict(meta)
+                        m_up["source"] = "upscale"
+                        added_up_items.append((unscaled, txt, sc, tdir, m_up))
+                if drop_native_idxs:
+                    raw_ocr_items = [it for ni, it in enumerate(raw_ocr_items) if ni not in drop_native_idxs]
+                raw_ocr_items.extend(added_up_items)
+
+        # Wire-erased connected-component residual text proposal pass (finds left-behind numbers/pins/subscripts!)
+        if cfg.enable_cc_residual_pass and not (is_dense_sheet and max(w, h) > 2600):
+            cc_items = _extract_cc_residual_raw_items(
+                ocr_rgb,
+                binary,
+                raw_ocr_items,
+                cfg,
+                color_bgr=color_bgr,
+                eng=ocr,
+            )
+            raw_ocr_items.extend(cc_items)
     except Exception:
         raw_ocr_items = []
 
     if not raw_ocr_items:
         return tokens, no_text_bin
 
-    results = _dedup_raw_ocr_boxes(raw_ocr_items)
+    results = _dedup_raw_ocr_boxes(raw_ocr_items, return_meta=True)
+    if cfg.enable_merged_box_split:
+        results = _split_merged_raw_boxes_with_eocr(ocr_rgb, results, cfg)
 
     # Protection masks: (1) long continuous orthogonal wires, (2) IEC resistor & IC outer walls,
     # (3) solid filled graphical symbols (diodes / Zeners / arrowheads) so overlapping text boxes
@@ -3011,14 +4835,42 @@ def extract_ocr_tokens(
             if frac_inside >= 0.72 or (allow_partial and frac_inside >= 0.50 and cc_area <= 220):
                 roi_bin[in_mask] = 0
 
-    for box, raw_txt, score in results:
-        if score < 0.35 or not raw_txt.strip():
-            continue
+    def _safe_erase_prose_box(ex0: int, ey0: int, ex1: int, ey1: int) -> None:
+        """
+        Cleanly erase self-contained bold header/prose glyphs (including vertical letter
+        stems like 'T'/'E'/'L' inside 'VOLTAGE'/'SELECT' that `wire_k` puts in `long_wires`)
+        ONLY when the entire connected component lies strictly inside `[ex0..ex1, ey0..ey1]`
+        and does NOT extend outward into any circuit wire or table border!
+        """
+        if ex1 <= ex0 + 2 or ey1 <= ey0 + 2:
+            return
+        pad_p = 4
+        wx0 = max(0, ex0 - pad_p)
+        wy0 = max(0, ey0 - pad_p)
+        wx1 = min(w, ex1 + pad_p)
+        wy1 = min(h, ey1 + pad_p)
+        sub_b = binary[wy0:wy1, wx0:wx1]
+        if not np.any(sub_b):
+            return
+        sub_h, sub_w = sub_b.shape[:2]
+        n_pc, p_lbl, p_st, _ = cv2.connectedComponentsWithStats(sub_b, connectivity=8)
+        bw_p = ex1 - ex0
+        roi_out = no_text_bin[wy0:wy1, wx0:wx1]
+        for pid in range(1, n_pc):
+            px = int(p_st[pid, cv2.CC_STAT_LEFT])
+            py = int(p_st[pid, cv2.CC_STAT_TOP])
+            pcw = int(p_st[pid, cv2.CC_STAT_WIDTH])
+            pch = int(p_st[pid, cv2.CC_STAT_HEIGHT])
+            # Strictly contained inside the padded prose window (never touches an outer wire/table line!)
+            if px <= 0 or py <= 0 or (px + pcw) >= (sub_w - 1) or (py + pch) >= (sub_h - 1):
+                continue
+            # Never erase a wide horizontal rule / underline
+            if pcw >= int(0.85 * bw_p) and pch <= 6:
+                continue
+            roi_out[p_lbl == pid] = 0
 
-        # Never erase or emit pure non-ASCII / CJK-only false detections OR coil-loop gibberish ('00', '0000', '0000000')
-        if not _has_ascii_alnum(raw_txt) or _is_coil_loop_gibberish(raw_txt):
-            continue
-
+    min_emit_score = float(cfg.native_eocr_min_score)
+    for box, raw_txt, score, tdir, meta in results:
         xs = [int(round(pt[0])) for pt in box]
         ys = [int(round(pt[1])) for pt in box]
         bx0, bx1 = max(0, min(xs)), min(w, max(xs))
@@ -3027,37 +4879,114 @@ def extract_ocr_tokens(
         if bw <= 1 or bh <= 1:
             continue
 
+        det_conf = float(meta.get("det_conf", score))
+        is_prose_det = bool(meta.get("is_prose") or meta.get("class_name") == "text_prose")
+
+        # High-confidence `text_prose` boxes (headers, notes, table titles):
+        # Safely mask text pixels in `no_text_bin` (protecting wires/walls/symbols) WITHOUT
+        # emitting spurious component tokens, unless the box carries a genuine shared legend
+        # or semiconductor part number!
+        if is_prose_det:
+            if (
+                cfg.erase_prose_in_no_text_bin
+                and meta.get("source") != "upscale"
+                and det_conf >= 0.32
+                and bw <= w * 0.45
+                and bh <= h * 0.14
+            ):
+                _safe_erase_box(bx0, by0, bx1, by1, allow_partial=False)
+                if det_conf >= 0.42:
+                    _safe_erase_prose_box(bx0, by0, bx1, by1)
+            has_legend_or_pn = bool(
+                raw_txt.strip()
+                and (
+                    parse_shared_legend(raw_txt) is not None
+                    or _match_part_number(_strip_edge_noise(raw_txt.replace(" ", ""))) is not None
+                    or _RE_SHORT_PORT_PROSE_KEEP.fullmatch(raw_txt.strip().upper())
+                )
+            )
+            if not has_legend_or_pn:
+                continue
+
+        if (score < min_emit_score and not meta.get("eocr_verified")) or not raw_txt.strip():
+            continue
+
+        # Never erase or emit pure non-ASCII / CJK-only false detections OR coil-loop gibberish ('00', '0000', '0000000')
+        if not _has_ascii_alnum(raw_txt) or _is_coil_loop_gibberish(raw_txt):
+            continue
+
         # Tall narrow vertical schematic label (e.g. 'R53 100K' or 'C109 10/25') must NOT be treated as a giant banner!
         is_vertical_label = (
-            bh > bw * 1.35 and bw <= max(70, int(w * 0.11)) and bh <= int(h * 0.48)
+            (tdir in ("V", "V_DOWN") or bh > bw * 1.35)
+            and bw <= max(70, int(w * 0.11))
+            and bh <= int(h * 0.48)
         )
         # Giant title banners: erase text pixels (protecting wires/walls/symbols), emit no component tokens
         if bw > w * 0.34 or (bh > h * 0.15 and not is_vertical_label):
-            if bh <= h * 0.09:
+            if (
+                bh <= h * 0.09
+                and det_conf >= 0.40
+                and score >= 0.45
+                and meta.get("source") not in ("cc_residual", "upscale")
+            ):
                 _safe_erase_box(bx0, by0, bx1, by1)
             continue
 
-        # Protect tiny single-character marks ('+', '-', 'E', '1', '2', '3') from erasing symbol geometry
+        # Smart short-token retention: accept verified single digits / terminal letters while
+        # keeping `no_text_bin` strictly protected from single-char or CC-residual erasures!
+        # Also admit wide/tall single-letter RefDes stubs ('R','C','L','Q','D' at >=0.34) as
+        # temporary `_subscript_probe_only` candidates for `rescue_subscript_refdes_tokens`!
         stripped_alnum = re.sub(r"[^A-Za-z0-9]", "", raw_txt)
-        if len(stripped_alnum) <= 1 and score < 0.72:
-            continue
+        is_subscript_probe_only = False
+        if not _should_accept_raw_box_text(raw_txt, score, meta, cfg):
+            if (
+                len(stripped_alnum) == 1
+                and stripped_alnum.upper() in ("R", "C", "L", "Q", "D")
+                and bw >= 28
+                and bh >= 28
+                and score >= 0.34
+            ):
+                is_subscript_probe_only = True
+            else:
+                continue
 
+        eff_dir = tdir if tdir in ("V", "V_DOWN") else ("V" if bh > 1.35 * max(1, bw) else "H")
+        eff_ang = 270.0 if eff_dir == "V_DOWN" else (90.0 if eff_dir == "V" else 0.0)
         new_toks = _extract_tokens_from_raw_box(raw_txt, bx0, by0, bx1, by1, score)
+        for t in new_toks:
+            t.direction = eff_dir
+            t.angle_deg = eff_ang
+            if meta.get("source"):
+                _set_token_extra(t, {"source": meta["source"]})
+            if is_subscript_probe_only:
+                _set_token_extra(t, {"_subscript_probe_only": True})
+            t.category = classify_token_category(t)
         if color_bgr is not None:
             for t in new_toks:
                 _apply_red_ink_dc_voltage_filter(t, color_bgr, src_w=w, src_h=h)
-        # Filter out low-confidence bare unitless numbers (commonly garbled pin/wire numbers on dense scans)
-        new_toks = [
-            t for t in new_toks
-            if not (t.role == "value" and t.comp_hint is None and t.score < 0.48)
-        ]
+                t.category = classify_token_category(t)
+        # Smart bare-number retention (keeps verified E24 bare numbers while rejecting low-conf wire noise)
+        new_toks = [t for t in new_toks if _should_keep_bare_value_token(t, meta, cfg)]
         tokens.extend(new_toks)
 
-        # Safe text masking on no_text_bin (CC-aware so adjacent resistor zigzags & coils are NEVER clipped!)
+        # DECOUPLED SAFETY GUARD for `no_text_bin` (Layers 3 & 4):
+        # Aggressive high-recall passes (`cc_residual`, `upscale`, single-char marks, and
+        # low-confidence detections) emit full Layer 2 OCR tokens WITHOUT erasing Layer 3/4
+        # component or wire pixels!
+        if len(stripped_alnum) <= 1 and not cfg.erase_single_char_in_no_text_bin:
+            continue
+        if meta.get("source") == "cc_residual" and not cfg.erase_cc_residual_in_no_text_bin:
+            continue
+        if meta.get("source") == "upscale":
+            continue
+        if det_conf < 0.32 or score < min_emit_score:
+            continue
+
+        # Safe text masking on no_text_bin (CC-aware so adjacent resistor zigzags, coils & DIP IC walls are NEVER clipped!)
         touches_iec_wall = bool(np.any(iec_walls[by0:by1, bx0:bx1] > 0))
-        is_res_val = any(t.role == "value" and t.comp_hint in ("res", None) for t in new_toks)
-        if (touches_iec_wall or is_res_val) and bw >= 10 and bh >= 10:
-            # Shrink inward so IEC resistor outer frame walls stay crisp and unbroken!
+        is_val_box = any(t.role == "value" for t in new_toks)
+        if (touches_iec_wall or is_val_box) and bw >= 10 and bh >= 10:
+            # Shrink inward so IEC resistor & DIP IC outer frame walls stay crisp and unbroken!
             pad_x = min(3, max(1, bw // 6))
             pad_y = min(3, max(1, bh // 6))
             ex0 = min(bx1 - 1, bx0 + pad_x)
@@ -3067,10 +4996,37 @@ def extract_ocr_tokens(
         else:
             ex0, ey0, ex1, ey1 = bx0, by0, bx1, by1
 
-        # Only erase boxes that produced a real token OR high-confidence text (never low-conf 'other' graphic artifacts!)
+        # Only erase boxes that produced a real domain token OR high-confidence native text
         has_domain_tok = any(t.role != "other" for t in new_toks)
-        if has_domain_tok or score >= 0.55:
-            _safe_erase_box(ex0, ey0, ex1, ey1, allow_partial=has_domain_tok and not touches_iec_wall)
+        if has_domain_tok or (det_conf >= 0.32 and score >= cfg.native_eocr_erase_min_score):
+            _safe_erase_box(
+                ex0,
+                ey0,
+                ex1,
+                ey1,
+                allow_partial=has_domain_tok and (not touches_iec_wall) and min(bw, bh) >= 16,
+            )
+
+    # Rescue vintage lowered-subscript RefDes tokens garbled into role='other' or suspicious aliases
+    # (e.g. Pioneer 'RsT'->'R57', 'Cns'->'C75', 'Cso'->'C50', 'Rs1'->'R61', 'R12!'->'R121')
+    try:
+        from .subscript_refdes import rescue_subscript_refdes_tokens
+
+        src_g_sub = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
+        rescue_subscript_refdes_tokens(
+            src_g_sub,
+            tokens,
+            bgr=color_bgr,
+            eng=_get_ocr_engine(),
+            classify_fn=classify_text_token,
+            classify_cat_fn=classify_token_category,
+        )
+    except Exception:
+        pass
+
+    # Rescue single-letter RefDes subscript stubs ('C' -> 'C111') and prune un-upgraded probes
+    src_g_prb = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
+    tokens = _rescue_single_letter_subscript_probes(src_g_prb, tokens)
 
     # Link stacked standalone 'multi_refdes' / single 'refdes' legends with adjacent 'part_number'
     _link_stacked_multi_refdes(tokens)
@@ -3135,20 +5091,36 @@ def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
         ):
             continue
         best_pt: Optional[AnnotatedTextToken] = None
-        best_d = 125.0
+        best_rank = float("inf")
+        mx0, my0, mw, mh = mt.bbox
+        mx1 = mx0 + mw
+        my1 = my0 + mh
         for pt in tokens:
             if pt.role != "part_number" or len(pt.refdes_list) >= 2:
                 continue
             if not _hints_same_family(mt.comp_hint, pt.comp_hint):
                 continue
+            px0, py0, pw, ph = pt.bbox
             dx = pt.cx - mt.cx
             dy = pt.cy - mt.cy
-            d = math.hypot(dx, dy)
-            if d < best_d and (
-                (abs(dx) <= 125.0 and -16.0 <= dy <= 80.0)
-                or (-16.0 <= dx <= 125.0 and abs(dy) <= 36.0)
-            ):
-                best_d = d
+            # Stacked vertical header (multi_refdes directly above part_number)
+            gap_y = py0 - my1
+            is_stacked = (
+                abs(dx) <= max(125.0, 0.65 * (mw + pw))
+                and -16.0 <= gap_y <= max(65.0, 1.5 * ph)
+                and -16.0 <= dy <= max(80.0, 1.8 * ph + 0.5 * mh)
+            )
+            # Inline horizontal header (multi_refdes immediately left of part_number, e.g. 'D5, D6' + 'W06A')
+            gap_x = px0 - mx1
+            is_inline = (
+                -16.0 <= gap_x <= max(105.0, 1.8 * ph)
+                and abs(dy) <= max(36.0, 0.75 * ph)
+            )
+            if not (is_stacked or is_inline):
+                continue
+            rank_d = max(0.0, gap_x) + 0.35 * abs(dy) if is_inline else max(0.0, gap_y) + 0.35 * abs(dx)
+            if rank_d < best_rank:
+                best_rank = rank_d
                 best_pt = pt
         if best_pt is not None:
             best_pt.refdes_list = list(mt.refdes_list)
@@ -3209,24 +5181,30 @@ def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
             pt.refdes_list = best_refs
 
     # 3. Also link single-device '<RefDes>' sitting right above/left of an unlinked 'part_number'
-    #    (e.g. 'Q3' above '2SC945A', 'D2' above '1S2473', 'Q6' beside '2SC945', 'Q1' beside '2SK55')
+    #    (e.g. 'Q3' above '2SC945A', 'D2' above '1S2473', 'Q6' beside '2SC945', 'Q1' beside '2SK55',
+    #     and Toshiba/Pioneer high-DPI 'Q401' above 'RC4558P' / 'Q103' above 'HA11211')
     for pt in tokens:
         if pt.role != "part_number" or pt.refdes_list:
             continue
+        pt_scale = max(1.0, min(3.0, float(pt.bbox[3]) / 36.0))
         best_rt: Optional[AnnotatedTextToken] = None
-        best_d = 105.0
+        best_d = 105.0 * pt_scale
+        pt_fam = _family_of(pt.comp_hint)
         for rt in tokens:
             if rt.role != "refdes":
                 continue
-            if not _hints_same_family(rt.comp_hint, pt.comp_hint):
+            same_fam = _hints_same_family(rt.comp_hint, pt.comp_hint) or (
+                rt.text.upper().startswith("Q") and pt_fam in ("ic", "opamp")
+            )
+            if not same_fam:
                 continue
             # Stacked right above or directly to the left of the part_number
             dx = pt.cx - rt.cx
             dy = pt.cy - rt.cy
             d = math.hypot(dx, dy)
             if d < best_d and (
-                (abs(dx) <= 105.0 and -12.0 <= dy <= 68.0)
-                or (-12.0 <= dx <= 115.0 and abs(dy) <= 30.0)
+                (abs(dx) <= 105.0 * pt_scale and -12.0 * pt_scale <= dy <= 68.0 * pt_scale)
+                or (-12.0 * pt_scale <= dx <= 115.0 * pt_scale and abs(dy) <= 30.0 * pt_scale)
             ):
                 best_d = d
                 best_rt = rt
@@ -3239,7 +5217,8 @@ def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
 # ---------------------------------------------------------------------------
 
 _TRANSISTOR_TYPES: Set[str] = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
-_CAP_TYPES: Set[str] = {"cap", "polcap"}
+_RES_TYPES: Set[str] = {"res", "varres"}
+_CAP_TYPES: Set[str] = {"cap", "polcap", "varcap"}
 _DIODE_TYPES: Set[str] = {"diode", "zener"}
 _OPAMP_TYPES: Set[str] = {"opamp", "opamp2"}
 _MAG_TYPES: Set[str] = {"ind", "transformer"}
@@ -3249,7 +5228,7 @@ _SOURCE_TYPES: Set[str] = {"voltage", "current"}
 def _family_of(comp_type: Optional[str]) -> Optional[str]:
     if not comp_type:
         return None
-    if comp_type == "res":
+    if comp_type in _RES_TYPES:
         return "res"
     if comp_type in _CAP_TYPES:
         return "cap"
@@ -3453,73 +5432,111 @@ def _find_res_refdes_value_pairs(
     tokens: Sequence[AnnotatedTextToken],
     *,
     allow_assigned_refdes: bool = False,
+    search_radius: float = 95.0,
+    include_caps: bool = False,
+    excluded_token_ids: Optional[Set[int]] = None,
 ) -> Tuple[Dict[int, AnnotatedTextToken], Dict[int, AnnotatedTextToken]]:
     """
-    Identify tight 1-to-1 stacked or side-by-side `(res_refdes_tok, res_val_tok)` pairs
-    sharing local text-block spacing (horizontal stacked like `R309` / `220` or `VR701` / `10KB`,
-    vertical side-by-side like `R207` | `100` or `R808` | `3.9K`, or inline `R309 220`).
+    Identify tight 1-to-1 stacked or side-by-side `(refdes_tok, val_tok)` pairs
+    sharing local text-block spacing (horizontal stacked like `R309` / `220`, `VR701` / `10KB`,
+    `C423` / `100P`, `C501` / `4.7/35`, vertical side-by-side like `R207` | `100` or `C109` | `10/25`,
+    or inline `R309 220`). Automatically scales spacing tolerances for high-DPI schematics.
     Returns `(ref_id_to_val, val_id_to_ref)` keyed by `id(tok)`.
     """
+    excl = excluded_token_ids or set()
+    dpi_scale = max(1.0, float(search_radius) / 95.0)
+
+    def _pair_group(
+        refs: Sequence[AnnotatedTextToken],
+        vals: Sequence[AnnotatedTextToken],
+        *,
+        is_res: bool,
+    ) -> List[Tuple[float, AnnotatedTextToken, AnnotatedTextToken]]:
+        group_cands: List[Tuple[float, AnnotatedTextToken, AnnotatedTextToken]] = []
+        for rt in refs:
+            rx0, ry0, rbw, rbh = rt.bbox
+            rx1, ry1 = rx0 + rbw, ry0 + rbh
+            r_vert = rbh > 1.25 * rbw
+            r_num = _extract_res_refdes_num(rt.text) if is_res else None
+            for vt in vals:
+                vx0, vy0, vbw, vbh = vt.bbox
+                vx1, vy1 = vx0 + vbw, vy0 + vbh
+                # Never pair a RefDes with an overlapping bare-int fragment of itself (e.g. R220 + clipped 220)
+                if (
+                    is_res
+                    and vt.comp_hint is None
+                    and r_num is not None
+                    and (vt.text or "").strip() == str(r_num)
+                    and _tokens_bbox_overlap_ratio(rt, vt) >= 0.25
+                ):
+                    continue
+
+                v_vert = vbh > 1.25 * vbw
+                gap_x = max(rx0 - vx1, vx0 - rx1, 0)
+                gap_y = max(ry0 - vy1, vy0 - ry1, 0)
+                score_pair: Optional[float] = None
+
+                if r_vert and v_vert:
+                    # Side-by-side vertical labels (e.g. R207 beside 100, R227 beside 10K, C109 beside 10/25)
+                    dy_c = abs(rt.cy - vt.cy)
+                    if dy_c <= max(32.0 * dpi_scale, 0.65 * max(rbh, vbh)) and gap_x <= max(28.0 * dpi_scale, 1.45 * max(rbw, vbw)):
+                        score_pair = gap_x + 0.45 * dy_c
+                elif not r_vert and not v_vert:
+                    # Horizontally stacked (e.g. R309 above 220, VR701 above 10KB, C423 above 100P)
+                    dx_c = abs(rt.cx - vt.cx)
+                    dy_c = abs(rt.cy - vt.cy)
+                    if dx_c <= max(28.0 * dpi_scale, 0.65 * max(rbw, vbw)) and gap_y <= max(26.0 * dpi_scale, 1.35 * max(rbh, vbh)):
+                        order_bias = 0.0 if vt.cy >= rt.cy else 4.0 * dpi_scale
+                        score_pair = gap_y + 0.45 * dx_c + order_bias
+                    elif dy_c <= max(14.0 * dpi_scale, 0.55 * min(rbh, vbh)) and gap_x <= max(26.0 * dpi_scale, 1.15 * max(rbh, vbh)):
+                        score_pair = gap_x + 0.50 * dy_c + 2.0 * dpi_scale
+
+                if score_pair is not None:
+                    # Prefer explicit-unit values over neutral bare integers when equally close
+                    if is_res and vt.comp_hint not in ("res", "varres"):
+                        score_pair += 10.0 * dpi_scale
+                    group_cands.append((score_pair, rt, vt))
+        return group_cands
+
     res_refs = [
         t for t in tokens
-        if t.role == "refdes"
-        and t.comp_hint == "res"
+        if id(t) not in excl
+        and t.role == "refdes"
+        and t.comp_hint in ("res", "varres")
         and (allow_assigned_refdes or t.assigned_element_id is None)
     ]
     res_vals = [
         t for t in tokens
-        if t.role == "value"
-        and t.comp_hint in ("res", None)
+        if id(t) not in excl
+        and t.role == "value"
+        and t.comp_hint in ("res", "varres", None)
         and t.assigned_element_id is None
     ]
-    if not res_refs or not res_vals:
-        return {}, {}
-
     cands: List[Tuple[float, AnnotatedTextToken, AnnotatedTextToken]] = []
-    for rt in res_refs:
-        rx0, ry0, rbw, rbh = rt.bbox
-        rx1, ry1 = rx0 + rbw, ry0 + rbh
-        r_vert = rbh > 1.25 * rbw
-        r_num = _extract_res_refdes_num(rt.text)
-        for vt in res_vals:
-            vx0, vy0, vbw, vbh = vt.bbox
-            vx1, vy1 = vx0 + vbw, vy0 + vbh
-            # Never pair a RefDes with an overlapping bare-int fragment of itself (e.g. R220 + clipped 220)
-            if (
-                vt.comp_hint is None
-                and r_num is not None
-                and (vt.text or "").strip() == str(r_num)
-                and _tokens_bbox_overlap_ratio(rt, vt) >= 0.25
-            ):
-                continue
+    if res_refs and res_vals:
+        cands.extend(_pair_group(res_refs, res_vals, is_res=True))
 
-            v_vert = vbh > 1.25 * vbw
-            gap_x = max(rx0 - vx1, vx0 - rx1, 0)
-            gap_y = max(ry0 - vy1, vy0 - ry1, 0)
-            score_pair: Optional[float] = None
+    if include_caps:
+        cap_refs = [
+            t for t in tokens
+            if id(t) not in excl
+            and t.role == "refdes"
+            and t.comp_hint in ("cap", "polcap", "varcap")
+            and (allow_assigned_refdes or t.assigned_element_id is None)
+        ]
+        # Only pair explicit-unit cap/polcap values (never bare unhinted integers!)
+        cap_vals = [
+            t for t in tokens
+            if id(t) not in excl
+            and t.role == "value"
+            and t.comp_hint in ("cap", "polcap", "varcap")
+            and t.assigned_element_id is None
+        ]
+        if cap_refs and cap_vals:
+            cands.extend(_pair_group(cap_refs, cap_vals, is_res=False))
 
-            if r_vert and v_vert:
-                # Side-by-side vertical labels (e.g. R207 beside 100, R227 beside 10K)
-                dy_c = abs(rt.cy - vt.cy)
-                if dy_c <= max(32.0, 0.65 * max(rbh, vbh)) and gap_x <= max(28.0, 1.45 * max(rbw, vbw)):
-                    score_pair = gap_x + 0.45 * dy_c
-            else:
-                # Horizontally stacked (e.g. R309 above 220, VR701 above 10KB, R717 above 2P390)
-                dx_c = abs(rt.cx - vt.cx)
-                dy_c = abs(rt.cy - vt.cy)
-                if dx_c <= max(28.0, 0.65 * max(rbw, vbw)) and gap_y <= max(26.0, 1.35 * max(rbh, vbh)):
-                    # Slight preference when value sits directly below RefDes
-                    order_bias = 0.0 if vt.cy >= rt.cy else 4.0
-                    score_pair = gap_y + 0.45 * dx_c + order_bias
-                elif dy_c <= max(14.0, 0.55 * min(rbh, vbh)) and gap_x <= max(26.0, 1.15 * max(rbh, vbh)):
-                    # Inline horizontal pair (e.g. 'R309 220')
-                    score_pair = gap_x + 0.50 * dy_c + 2.0
-
-            if score_pair is not None:
-                # Prefer explicit-unit resistor values over neutral bare integers when equally close
-                if vt.comp_hint != "res":
-                    score_pair += 10.0
-                cands.append((score_pair, rt, vt))
+    if not cands:
+        return {}, {}
 
     cands.sort(key=lambda item: item[0])
     ref_to_val: Dict[int, AnnotatedTextToken] = {}
@@ -3547,14 +5564,14 @@ def _resolve_contextual_rkm_subohm(
     or `R105` in `R1xx`) and a second adjacent `R\\d{2}` token sits far outside the local series,
     reclassify the `R\\d{2}` token as a sub-ohm resistor value instead of losing the value!
     """
-    res_els = [el for el in elements if el.comp_type == "res"]
+    res_els = [el for el in elements if el.comp_type in ("res", "varres")]
     if not res_els:
         return
 
     # Collect all local resistor RefDes numbers (excluding candidate 2-digit sub-ohm tokens themselves when checking bands)
     all_res_refs: List[Tuple[float, float, int, AnnotatedTextToken]] = []
     for t in tokens:
-        if t.role == "refdes" and t.comp_hint == "res":
+        if t.role == "refdes" and t.comp_hint in ("res", "varres"):
             rn = _extract_res_refdes_num(t.text)
             if rn is not None:
                 all_res_refs.append((t.cx, t.cy, rn, t))
@@ -3644,6 +5661,8 @@ def _recover_clipped_resistor_refdes(
     refdes_anchor: Dict[str, AnnotatedTextToken],
     assigned_scores: Dict[str, List[float]],
     stage_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
+    blocked_token_ids: Optional[Set[int]] = None,
+    blocked_element_ids: Optional[Set[str]] = None,
 ) -> None:
     """
     Stage-Local / Sheet-Wide RefDes Numbering Series Consistency:
@@ -3652,7 +5671,12 @@ def _recover_clipped_resistor_refdes(
     already present nearby) adjacent to an unlabeled resistor into recovered RefDes `R{N}`
     when `N` falls inside the local stage's `[min_R - 8, max_R + 8]` series and is unused!
     """
-    unlabeled_res = [el for el in elements if el.comp_type == "res" and el.refdes is None]
+    blk_els = blocked_element_ids or set()
+    blk_toks = blocked_token_ids or set()
+    unlabeled_res = [
+        el for el in elements
+        if el.id not in blk_els and el.comp_type in ("res", "varres") and el.refdes is None
+    ]
     if not unlabeled_res:
         return
 
@@ -3660,13 +5684,13 @@ def _recover_clipped_resistor_refdes(
     local_ref_records: List[Tuple[float, float, int]] = []
     used_res_nums: Set[int] = set()
     for el in elements:
-        if el.comp_type == "res" and el.refdes:
+        if el.comp_type in ("res", "varres") and el.refdes:
             rn = _extract_res_refdes_num(el.refdes)
             if rn is not None:
                 local_ref_records.append((el.cx, el.cy, rn))
                 used_res_nums.add(rn)
     for t in tokens:
-        if t.role == "refdes" and t.comp_hint == "res":
+        if t.role == "refdes" and t.comp_hint in ("res", "varres"):
             rn = _extract_res_refdes_num(t.text)
             if rn is not None:
                 local_ref_records.append((t.cx, t.cy, rn))
@@ -3686,7 +5710,7 @@ def _recover_clipped_resistor_refdes(
     ]
     unlabeled_non_res = [
         el for el in elements
-        if el.comp_type not in ("res", "gnd") and el.refdes is None
+        if el.comp_type not in ("res", "varres", "gnd") and el.refdes is None
     ]
 
     # Collect candidate promotions: (priority_tier, d_ce, el, tok, n_val)
@@ -3694,7 +5718,7 @@ def _recover_clipped_resistor_refdes(
     max_d = min(search_radius, 95.0)
 
     for tok in tokens:
-        if tok.assigned_element_id is not None:
+        if tok.assigned_element_id is not None or id(tok) in blk_toks:
             continue
         n_val = _extract_clipped_refdes_candidate_int(tok)
         if n_val is None or n_val in used_res_nums:
@@ -3788,6 +5812,189 @@ def _recover_clipped_resistor_refdes(
             roles.append("refdes")
 
 
+def _detect_text_interior_vec_ghosts(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+) -> Set[str]:
+    """
+    When YOLO (`vis_*`) is active alongside vector fallback (`vec_*`), identify tiny
+    `vec_*` false-positive artifacts sitting directly inside an OCR text glyph box
+    (e.g., triangle inside '4' of 'Q401', strokes inside 'C423'/'C501') so they never
+    steal RefDes/PartNumber/Value labels away from genuine `vis_*` components!
+    Returns empty set on pure vector-only / synthetic unit-test runs (zero `vis_*`).
+    """
+    vis_els = [e for e in elements if str(e.id).startswith("vis_") and e.comp_type != "gnd"]
+    if not vis_els:
+        return set()
+    vec_els = [e for e in elements if str(e.id).startswith("vec_") and e.comp_type != "gnd"]
+    if not vec_els:
+        return set()
+
+    non_ic_spans = [
+        max(e.bbox[2], e.bbox[3])
+        for e in vis_els
+        if e.comp_type not in ("ic", "transformer", "opamp", "opamp2")
+    ]
+    med_vis_span = float(np.median(non_ic_spans)) if non_ic_spans else 44.0
+    has_vis_ic_opamp = any(e.comp_type in ("ic", "opamp", "opamp2") for e in vis_els)
+    dom_toks = [
+        t for t in tokens
+        if t.role in ("refdes", "part_number", "value", "multi_refdes")
+        and t.bbox[2] >= 12 and t.bbox[3] >= 12
+    ]
+
+    ghost_ids: Set[str] = set()
+    for el in vec_els:
+        ex, ey, ew, eh = el.bbox
+        e_span = max(ew, eh)
+        e_area = float(max(1, ew * eh))
+        if has_vis_ic_opamp and el.comp_type in ("opamp", "opamp2", "ic") and e_span < 0.72 * med_vis_span:
+            ghost_ids.add(el.id)
+            continue
+        if e_span >= 0.78 * med_vis_span:
+            continue
+        for tok in dom_toks:
+            tx, ty, tw, th = tok.bbox
+            t_area = float(max(1, tw * th))
+            if e_area > 0.45 * t_area:
+                continue
+            ix0, iy0 = max(ex, tx), max(ey, ty)
+            ix1, iy1 = min(ex + ew, tx + tw), min(ey + eh, ty + th)
+            if ix1 > ix0 and iy1 > iy0:
+                inter = float((ix1 - ix0) * (iy1 - iy0))
+                if (inter / e_area) >= 0.55:
+                    ghost_ids.add(el.id)
+                    break
+    return ghost_ids
+
+
+def _detect_association_ghost_tokens(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+) -> Tuple[Set[int], Set[int]]:
+    """
+    Identify Layer-5 association-only token filters (WITHOUT modifying or removing any
+    Layer-2 OCR tokens):
+      1. `ghost_tok_ids`:
+         - Cross-line vertical ghosts from the 90° CW pass whose tall bbox spans across
+           >= 2 vertically stacked horizontal labels (e.g. Toshiba 'R8' reading the left
+           edge of 'R115' + '820', or '2K' reading the right edge of 'R112' + '68K').
+         - Strongly horizontal-aspect low-confidence `V`/`V_DOWN` 2-char hallucinations
+           (e.g. wide `82x39` box misread as `'Im'` at `sc=0.41` over a resistor body).
+      2. `ic_pin_tok_ids`:
+         - Bare unitless 2-digit integers (`10..44`, `role='value', comp_hint=None`)
+           sitting along a large IC/op-amp perimeter accompanied by pin-number digits,
+           so IC pin numbers never steal resistor/capacitor value slots or clipped RefDeses!
+    """
+    ghost_tok_ids: Set[int] = set()
+    ic_pin_tok_ids: Set[int] = set()
+
+    horiz_toks = [
+        t for t in tokens
+        if t.direction == "H"
+        and t.bbox[2] > 1.10 * max(1, t.bbox[3])
+        and t.role in ("refdes", "value", "part_number", "multi_refdes", "other")
+    ]
+
+    for tok in tokens:
+        if tok.role not in ("refdes", "value"):
+            continue
+        tx, ty, tw, th = tok.bbox
+        tx1, ty1 = tx + tw, ty + th
+
+        # 1a. Aspect-contradictory low-conf vertical 2-char hallucination (e.g. 'Im' on 82x39 H box)
+        raw_s = (tok.raw_text or tok.text or "").strip()
+        if (
+            tok.direction in ("V", "V_DOWN")
+            and tw >= 1.50 * max(1, th)
+            and tok.score < 0.56
+            and len(raw_s) <= 2
+        ):
+            ghost_tok_ids.add(id(tok))
+            continue
+
+        # 1b. Cross-line vertical ghost spanning >= 2 vertically stacked horizontal tokens
+        is_tall_v = (th > 1.25 * max(1, tw)) or (tok.direction in ("V", "V_DOWN") and th > tw)
+        if is_tall_v and horiz_toks:
+            overlapped_h: List[AnnotatedTextToken] = []
+            for ht in horiz_toks:
+                if ht is tok:
+                    continue
+                hx, hy, hw, hh = ht.bbox
+                ix0, iy0 = max(tx, hx), max(ty, hy)
+                ix1, iy1 = min(tx1, hx + hw), min(ty1, hy + hh)
+                if ix1 > ix0 and iy1 > iy0:
+                    if (ix1 - ix0) >= 0.25 * min(tw, hw) and (iy1 - iy0) >= 0.25 * min(th, hh):
+                        overlapped_h.append(ht)
+            if len(overlapped_h) >= 2:
+                overlapped_h.sort(key=lambda t: t.cy)
+                # Confirm at least two overlapped horizontal tokens sit on distinct vertical rows
+                found_stack = False
+                for a_i in range(len(overlapped_h)):
+                    ha = overlapped_h[a_i]
+                    for b_i in range(a_i + 1, len(overlapped_h)):
+                        hb = overlapped_h[b_i]
+                        if abs(hb.cy - ha.cy) >= 0.50 * min(ha.bbox[3], hb.bbox[3]):
+                            # Require horizontal alignment between the stacked rows and clean domain/score superiority
+                            h_ov = min(ha.bbox[0] + ha.bbox[2], hb.bbox[0] + hb.bbox[2]) - max(ha.bbox[0], hb.bbox[0])
+                            has_dom = (ha.role in ("refdes", "value", "part_number")) or (hb.role in ("refdes", "value", "part_number"))
+                            max_h_sc = max(ha.score, hb.score)
+                            if h_ov > 0 and has_dom and (tok.score < 0.78 or max_h_sc > tok.score + 0.08):
+                                found_stack = True
+                                break
+                    if found_stack:
+                        break
+                if found_stack:
+                    ghost_tok_ids.add(id(tok))
+                    continue
+
+    # 2. IC / Op-Amp perimeter bare pin-number guard
+    ic_els = [
+        e for e in elements
+        if e.comp_type in ("ic", "opamp", "opamp2") and max(e.bbox[2], e.bbox[3]) >= 90
+    ]
+    if ic_els:
+        passive_els = [
+            e for e in elements
+            if e.comp_type in ("res", "varres", "cap", "polcap", "varcap")
+        ]
+        pin_like_toks = [
+            t for t in tokens
+            if re.fullmatch(r"[1-9]\d?", (t.text or "").strip())
+            and 1 <= int((t.text or "").strip()) <= 44
+        ]
+        for tok in tokens:
+            if tok.role != "value" or tok.comp_hint is not None:
+                continue
+            txt_s = (tok.text or "").strip()
+            if not re.fullmatch(r"[1-4]\d", txt_s):
+                continue
+            iv = int(txt_s)
+            if not (10 <= iv <= 44):
+                continue
+            for ic_el in ic_els:
+                d_ic, _, _ = _token_element_distance(tok, ic_el)
+                if d_ic > 36.0:
+                    continue
+                # Confirm this IC actually has other pin-like numbers along its perimeter
+                ic_pin_neighbors = sum(
+                    1 for pt in pin_like_toks
+                    if pt is not tok and _token_element_distance(pt, ic_el)[0] <= 42.0
+                )
+                if ic_pin_neighbors < 2:
+                    continue
+                # Ensure not tightly hugging a passive element far closer than the IC
+                closer_passive = any(
+                    _token_element_distance(tok, pel)[0] <= min(20.0, 0.75 * max(1.0, d_ic))
+                    for pel in passive_els
+                )
+                if not closer_passive:
+                    ic_pin_tok_ids.add(id(tok))
+                    break
+
+    return ghost_tok_ids, ic_pin_tok_ids
+
+
 def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optional[float]:
     """
     Return a distance-cost multiplier (< 1.0 = strong compatible preference, > 1.0 = weak fallback,
@@ -3801,27 +6008,49 @@ def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optio
     t_fam = _family_of(hint)
     e_fam = _family_of(ctype)
 
-    # Neutral bare numeric values (e.g. '47', '100', '220', '390', '470'): allowed on resistors & capacitors only
-    # (Explicit-unit resistor values carry comp_hint='res' and get strictly stronger preference than bare ints!)
+    # Neutral bare numeric values (e.g. '47', '100', '220', '390', '470'): allowed on resistors &
+    # caps/polcaps with strictly weaker preference than explicit-unit values (never on varcaps!)
     if hint is None:
         if tok.role == "value":
-            if ctype == "res":
+            if ctype in ("res", "varres"):
                 return 1.28
-            if ctype in ("polcap", "cap"):
-                return 1.0
+            if ctype == "polcap":
+                return 1.45
+            if ctype == "cap":
+                return 1.65
             return None
         return 1.25
 
     # Exact type match -> strongest preference
     if hint == ctype:
-        if ctype == "res" and tok.role == "value":
+        if ctype in ("res", "varres", "cap", "polcap", "varcap") and tok.role == "value":
             return 0.45
         if ctype in ("ic", "antenna", "zener"):
             return 0.48
         return 0.52
 
-    # Same semantic family (e.g. Q1(npn) <-> pnp/njf, 47u(polcap) <-> cap, U1A(opamp) <-> opamp2, 10mH(ind) <-> transformer)
+    # Same semantic family (e.g. Q1(npn) <-> pnp/njf, 47u(polcap) <-> cap, VR1(varres) <-> res, VC1(varcap) <-> cap)
     if t_fam == e_fam:
+        if ctype == "varres" and tok.role == "value" and hint == "res":
+            return 0.45
+        if ctype in ("cap", "varcap") and tok.role == "value" and hint in ("cap", "polcap"):
+            return 0.50
+        if ctype == "polcap" and tok.role == "value" and hint == "cap":
+            return 0.52
+        if ctype == "res" and tok.role == "refdes" and hint == "varres":
+            return 0.54
+        if ctype == "cap" and tok.role == "refdes" and hint == "varcap":
+            return 0.54
+        # Keep inductor ('L*') vs transformer ('T*') RefDes distinct when both exist nearby
+        if tok.role == "refdes" and e_fam == "mag" and hint != ctype:
+            return 1.45
+        # Standard BJT RefDes ('Q*', 'TR*' -> hint='npn') fits PNP strongly, whereas MOSFET/JFET
+        # prefixes ('M*', 'J*') on BJT symbols carry softer fallback weight so stray 'M2'/'J6' never steals from 'Q*'!
+        if tok.role == "refdes" and ctype in ("npn", "pnp"):
+            if hint == "npn":
+                return 0.56
+            if hint in ("nmos", "pmos", "njf", "pjf"):
+                return 0.95
         return 0.62
 
     # Special cross-family domain affinities:
@@ -3844,6 +6073,16 @@ def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optio
     # 5. Battery/supply voltage value ('12V', '5V') can bind to a zener diode only weakly
     if hint == "voltage" and tok.role == "value" and ctype == "zener":
         return 1.20
+    # 6. Vintage Japanese schematics (Pioneer, Toshiba, Sony, Kenwood) label ICs & op-amps
+    #    with 'Q' prefix (e.g. Q1 HA1137, Q2 HA1138, Q3 HA1156W-P, Q9/Q10 TA7136P, Q103 HA11211).
+    #    Allow Q* RefDes on ic/opamp/opamp2 with softer weight (0.78) than transistors (0.52)
+    #    so discrete transistors still win any nearby Q* first while IC/op-amp Q* labels bind cleanly!
+    if (
+        tok.role == "refdes"
+        and tok.text.upper().startswith("Q")
+        and e_fam in ("ic", "opamp")
+    ):
+        return 0.78
 
     # Strictly block cross-family label stealing (e.g. R1/10k on a cap, C1/10n on a resistor, BC109 on a diode)
     return None
@@ -3855,6 +6094,8 @@ def _token_element_distance(
 ) -> Tuple[float, float, bool]:
     """
     Compute (edge_dist, weighted_geom_dist, is_inside_bbox) between a token and an element.
+    Includes a cardinal off-axis term (zero when aligned directly above/below/left/right
+    of the component) to prevent diagonal crossing swaps between side-by-side neighbors.
     """
     bx, by, bw, bh = el.bbox
     tx, ty, tw, th = tok.bbox
@@ -3872,7 +6113,8 @@ def _token_element_distance(
     d_centers = math.hypot(tok.cx - el.cx, tok.cy - el.cy)
     is_inside = (d_ce == 0.0)
 
-    geom_d = 0.68 * d_box + 0.32 * d_ce + 0.08 * d_centers
+    off_axis = 0.45 * min(dx_b, dy_b) + 0.35 * min(dx_c, dy_c)
+    geom_d = 0.68 * d_box + 0.32 * d_ce + 0.08 * d_centers + off_axis
     if is_inside:
         geom_d *= 0.55
 
@@ -3892,7 +6134,9 @@ def _solve_global_assignment(
 ) -> List[Tuple[int, int, float]]:
     """
     Solve global minimum-cost 1-to-1 bipartite assignment between `elements` and `cand_tokens`
-    using SciPy's Hungarian algorithm (`linear_sum_assignment`) with dummy unmatch columns.
+    using SciPy's Hungarian algorithm (`linear_sum_assignment`) with calibrated per-element
+    dummy unmatch columns and DPI-invariant mildly convex distance costs (preventing
+    multi-element domino chain shifts when one neighbor's label was missed by OCR).
     Returns list of (el_idx, tok_idx, cost) for accepted assignments.
     """
     n_el = len(elements)
@@ -3902,10 +6146,13 @@ def _solve_global_assignment(
 
     blocked = blocked_element_ids or set()
     big_m = 1e6
-    # Unmatched cost threshold: any feasible assignment strictly below this is accepted
-    unmatch_cost = max(search_radius * 1.85, 160.0)
+    dpi_scale = max(1.0, float(search_radius) / 95.0)
 
-    # Cost matrix: rows = elements, cols = cand_tokens + n_el dummy "no-token" columns
+    # Cost matrix: rows = elements, cols = cand_tokens + n_el dummy "no-token" columns.
+    # IMPORTANT: Keep `unmatch_cost` UNIFORM across all rows so larger components (ICs,
+    # transformers) never receive an artificial unmatch-subsidy to steal tokens from smaller
+    # neighbors! Instead, normalize large-element distances by `search_radius / eff_radius`.
+    unmatch_cost = max(search_radius * 0.82, 78.0)
     cost = np.full((n_el, n_tok + n_el), big_m, dtype=np.float64)
     for i in range(n_el):
         cost[i, n_tok + i] = unmatch_cost
@@ -3916,16 +6163,42 @@ def _solve_global_assignment(
             continue
         bx, by, bw, bh = el.bbox
         eff_radius = max(search_radius, min(180.0, 0.9 * max(bw, bh) + 55.0))
+        large_el_norm = (search_radius / eff_radius) if (eff_radius > search_radius and el.comp_type in ("ic", "opamp", "opamp2", "transformer")) else 1.0
         anchor = anchor_tokens.get(el.id) if anchor_tokens else None
-        el_res_num = _extract_res_refdes_num(el.refdes) if (is_value_pass and el.comp_type == "res") else None
+        el_res_num = _extract_res_refdes_num(el.refdes) if (is_value_pass and el.comp_type in ("res", "varres")) else None
 
         for j, tok in enumerate(cand_tokens):
             compat = _compatibility_weight(tok, el)
             if compat is None:
                 continue
             d_ce, geom_d, is_inside = _token_element_distance(tok, el)
+            stacked_pn_near_anchor = False
             if d_ce > eff_radius:
-                continue
+                # Allow a part_number stacked right beside/under an element's OWN assigned RefDes
+                # (e.g. Toshiba hi-res 'D902' + '1S1885', 'D907' + '02Z15A')!
+                if anchor is not None and tok.role == "part_number" and d_ce <= eff_radius * 1.9:
+                    ax, ay, aw, ah = anchor.bbox
+                    tx, ty, tw, th = tok.bbox
+                    a_dx = max(0.0, ax - (tx + tw), tx - (ax + aw))
+                    a_dy = max(0.0, ay - (ty + th), ty - (ay + ah))
+                    if math.hypot(a_dx, a_dy) <= max(36.0, 0.45 * search_radius):
+                        stacked_pn_near_anchor = True
+                        geom_d = min(geom_d, math.hypot(a_dx, a_dy) + 0.35 * d_ce)
+                if not stacked_pn_near_anchor:
+                    continue
+
+            # Guard against low-conf bare unhinted integers sitting directly inside a small 2-terminal
+            # symbol body (e.g. curved capacitor plate misread as '33' at sc=0.42), and never give
+            # bare unhinted integers the `0.55x` inside-bbox bonus over explicit-unit values!
+            if (
+                is_value_pass
+                and tok.comp_hint is None
+                and is_inside
+                and el.comp_type in ("res", "varres", "cap", "polcap", "varcap")
+            ):
+                if max(bw, bh) <= 95 and tok.score < 0.60:
+                    continue
+                geom_d = geom_d / 0.55
 
             # Never assign the same numeric ID as both a resistor's RefDes number and its bare value
             # unless two physically separate, non-overlapping OCR tokens exist with that number!
@@ -3950,12 +6223,12 @@ def _solve_global_assignment(
 
             # Guard against stealing a value/part_number that is tightly stacked directly beneath
             # or beside a DIFFERENT unassigned RefDes label (e.g. R7L stealing R3L's stacked '10k')
-            if unassigned_refdes and el.refdes is not None and d_ce > 28.0:
+            if unassigned_refdes and el.refdes is not None and d_ce > 28.0 * dpi_scale:
                 belongs_to_other_ref = any(
                     uref.text.upper() != el.refdes.upper()
                     and (
-                        (abs(tok.cx - uref.cx) <= 18.0 and 4.0 <= (tok.cy - uref.cy) <= 34.0)
-                        or (abs(tok.cy - uref.cy) <= 22.0 and 4.0 <= abs(tok.cx - uref.cx) <= 38.0)
+                        (abs(tok.cx - uref.cx) <= 18.0 * dpi_scale and 4.0 <= (tok.cy - uref.cy) <= 34.0 * dpi_scale)
+                        or (abs(tok.cy - uref.cy) <= 22.0 * dpi_scale and 4.0 <= abs(tok.cx - uref.cx) <= 38.0 * dpi_scale)
                     )
                     for uref in unassigned_refdes
                 )
@@ -3964,46 +6237,86 @@ def _solve_global_assignment(
 
             partner = paired_partner_map.get(id(tok)) if paired_partner_map else None
 
-            if not is_value_pass and tok.role == "refdes" and el.comp_type == "res" and partner is not None:
+            # Mildly convex DPI-invariant distance prevents multi-component domino chain shifts
+            geom_scaled = geom_d * large_el_norm
+            eff_geom = geom_scaled * (1.0 + 0.85 * (geom_scaled / max(search_radius, 40.0)))
+
+            if (
+                not is_value_pass
+                and tok.role == "refdes"
+                and el.comp_type in ("res", "varres", "cap", "polcap", "varcap")
+                and partner is not None
+            ):
                 # Joint dual-token (RefDes, Value) stack scoring in Pass 1:
-                # blend the companion value's proximity so stacked pairs bind to the right resistor!
+                # blend the companion value's proximity so stacked pairs bind to the right component!
                 d_ce_v, geom_d_v, _ = _token_element_distance(partner, el)
                 if d_ce_v <= eff_radius:
-                    joint_geom = 0.65 * geom_d + 0.35 * geom_d_v
+                    geom_v_scaled = geom_d_v * large_el_norm
+                    eff_geom_v = geom_v_scaled * (1.0 + 0.85 * (geom_v_scaled / max(search_radius, 40.0)))
+                    joint_geom = 0.65 * eff_geom + 0.35 * eff_geom_v
                     c_val = (joint_geom + 4.0) * compat * 0.84
                 else:
-                    c_val = (geom_d + 4.0) * compat
-            elif is_value_pass and el.comp_type == "res" and tok.role == "value" and tok.comp_hint is None:
+                    c_val = (eff_geom + 4.0) * compat
+            elif is_value_pass and el.comp_type in ("res", "varres") and tok.role == "value" and tok.comp_hint is None:
                 # Neutral bare E24 resistor integer: strongly yield to explicit-unit values
                 # unless tightly paired with THIS element's own RefDes anchor!
                 is_own_pair = (anchor is not None and partner is anchor)
                 if is_own_pair:
-                    c_val = (geom_d + 4.0) * 0.85
+                    c_val = (eff_geom + 4.0) * 0.85
                 else:
-                    c_val = (geom_d + 18.0) * compat
+                    c_val = (eff_geom + 18.0) * compat
+            elif is_value_pass and el.comp_type in ("cap", "polcap") and tok.role == "value" and tok.comp_hint is None:
+                # Neutral bare integer on cap/polcap: yield strongly to explicit-unit ('560P', '0.47/10', '47/25')!
+                c_val = (eff_geom + 22.0) * compat
             else:
-                c_val = (geom_d + 4.0) * compat
+                c_val = (eff_geom + 4.0) * compat
 
             # Joint dual-token pair affinity & cross-swap guard in Pass 4
-            if is_value_pass and el.comp_type == "res" and partner is not None:
+            if is_value_pass and el.comp_type in ("res", "varres", "cap", "polcap", "varcap") and partner is not None:
                 if anchor is not None and partner is anchor:
                     c_val *= 0.48
                 elif partner.assigned_element_id is not None and partner.assigned_element_id != el.id:
                     c_val *= 1.85
             elif anchor is not None:
-                # Stacked / side-by-side label affinity (handles both horizontal stacks & vertical side-by-side!)
+                # DPI-scaled stacked / side-by-side label affinity (handles both horizontal stacks & vertical side-by-side!)
                 adx = abs(tok.cx - anchor.cx)
                 ady = tok.cy - anchor.cy
                 both_vert = (tok.bbox[3] > 1.25 * tok.bbox[2]) and (anchor.bbox[3] > 1.25 * anchor.bbox[2])
-                if both_vert and abs(ady) <= 28.0 and adx <= 46.0:
+                if both_vert and abs(ady) <= 28.0 * dpi_scale and adx <= 46.0 * dpi_scale:
                     c_val *= 0.58
-                elif adx <= 28.0 and -10.0 <= ady <= 42.0:
+                elif adx <= 28.0 * dpi_scale and -10.0 * dpi_scale <= ady <= 42.0 * dpi_scale:
                     c_val *= 0.62
-                elif math.hypot(tok.cx - anchor.cx, tok.cy - anchor.cy) <= 42.0:
+                elif math.hypot(tok.cx - anchor.cx, tok.cy - anchor.cy) <= 42.0 * dpi_scale:
                     c_val *= 0.78
 
-            # Slight boost for higher OCR confidence
-            c_val *= (1.06 - 0.10 * min(1.0, max(0.0, tok.score)))
+            # Parallel-orientation affinity for 2-terminal components using explicit TextLayer
+            # reading direction (`tok.direction` preserved from OCR pass, with bbox fallback):
+            # vertical labels flanking a vertical component prefer that vertical component,
+            # while orthogonal labels at medium distance yield to same-orientation neighbors.
+            if el.comp_type in ("res", "varres", "cap", "polcap", "varcap", "ind", "diode", "zener"):
+                rot_u = str(el.rotation or "R0").upper()
+                if bh > 1.25 * max(1, bw):
+                    el_vert, el_horiz = True, False
+                elif bw > 1.25 * max(1, bh):
+                    el_vert, el_horiz = False, True
+                else:
+                    el_vert = rot_u in ("R0", "R180")
+                    el_horiz = rot_u in ("R90", "R270")
+                tok_tw, tok_th = tok.bbox[2], tok.bbox[3]
+                if tok_th > 1.25 * max(1, tok_tw):
+                    tok_vert, tok_horiz = True, False
+                elif tok_tw > 1.25 * max(1, tok_th):
+                    tok_vert, tok_horiz = False, True
+                else:
+                    tok_vert = tok.direction in ("V", "V_DOWN")
+                    tok_horiz = not tok_vert
+                if ((el_vert and tok_vert) or (el_horiz and tok_horiz)) and tok.score >= 0.56:
+                    c_val *= 0.82
+                elif ((el_vert and tok_horiz) or (el_horiz and tok_vert)) and geom_d >= 16.0:
+                    c_val *= (1.08 if (tok_horiz and tok.score >= 0.72) else 1.20)
+
+            # Meaningful confidence tie-breaker favoring clean OCR readings over low-conf ghosts
+            c_val *= (1.12 - 0.18 * min(1.0, max(0.0, tok.score)))
 
             if c_val < unmatch_cost:
                 cost[i, j] = c_val
@@ -4044,7 +6357,11 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
         elif hint == "ic" and old in ("opamp", "opamp2", "ic"):
             new_type = "ic"
     elif source == "refdes":
-        if hint == "zener" and old == "diode":
+        if hint == "varres" and old == "res":
+            new_type = "varres"
+        elif hint == "varcap" and old == "cap":
+            new_type = "varcap"
+        elif hint == "zener" and old == "diode":
             new_type = "zener"
         elif hint == "antenna" and old in ("ind", "antenna"):
             new_type = "antenna"
@@ -4063,12 +6380,17 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
         elif hint == "antenna" and old == "antenna":
             new_type = "antenna"
     elif source == "cross_family":
-        if hint in ("polcap", "cap", "res", "diode", "zener", "ind", "npn", "pnp", "njf", "pjf", "opamp"):
+        if hint in ("polcap", "cap", "varcap", "res", "varres", "diode", "zener", "ind", "npn", "pnp", "njf", "pjf", "opamp"):
             new_type = hint
 
     if new_type and new_type != old:
         el.annotations.setdefault("type_refined_from", old)
-        el.comp_type = new_type
+        if old in _DIODE_TYPES and new_type in _DIODE_TYPES:
+            from .diode_verifier import sync_diode_zener_rotation
+
+            sync_diode_zener_rotation(el, new_type)
+        else:
+            el.comp_type = new_type
 
 
 def _apply_part_number_to_element(
@@ -4110,6 +6432,19 @@ def annotate_elements_with_ocr(
       - annotations (structured provenance & refinement metadata)
     Returns (elements, tokens, net_flags).
     """
+    # Auto-scale search_radius on ultra-high-DPI scans (e.g. Toshiba 85px symbols)
+    # while leaving Pioneer (~42px), Yamaha (~48px), and vintage GIFs (~25px) untouched at 95.0!
+    if not _is_large_sheet_cluster and elements and search_radius <= 100.0:
+        _non_ic_spans = [
+            max(el.bbox[2], el.bbox[3])
+            for el in elements
+            if el.comp_type not in ("ic", "transformer", "gnd", "opamp", "opamp2")
+        ]
+        if len(_non_ic_spans) >= 4:
+            _med_span = float(np.median(_non_ic_spans))
+            if _med_span > 58.0:
+                search_radius = max(search_radius, min(230.0, 2.55 * _med_span))
+
     # Guard split electrolytic voltage-rating tokens ('16', '25', '35', '50', '63', '/25') adjacent to cap tokens
     _guard_adjacent_cap_voltage_tokens(tokens)
 
@@ -4130,15 +6465,33 @@ def annotate_elements_with_ocr(
     assigned_scores: Dict[str, List[float]] = {el.id: [] for el in elements}
     el_by_id: Dict[str, DetectedElement] = {el.id: el for el in elements}
 
-    # Pre-link tight (res RefDes, res Value) label pairs for joint Pass-1 RefDes scoring
-    ref_to_val_pair, _ = _find_res_refdes_value_pairs(tokens, allow_assigned_refdes=False)
+    # Layer-5 association-only guards (never alter Layer-2 tokens or no_text_bin!):
+    # 1. Text-interior tiny `vec_*` false positives (when YOLO `vis_*` is active)
+    # 2. Cross-line vertical ghosts & aspect-contradictory low-conf vertical hallucinations
+    # 3. Bare 2-digit IC perimeter pin numbers (`10..44`)
+    vec_ghost_ids = _detect_text_interior_vec_ghosts(elements, tokens)
+    ghost_tok_ids, ic_pin_tok_ids = _detect_association_ghost_tokens(elements, tokens)
+    val_excluded_tok_ids = ghost_tok_ids | ic_pin_tok_ids
+
+    # Pre-link tight (RefDes, Value) label pairs (resistors + explicit-unit capacitors) for joint Pass-1 scoring
+    ref_to_val_pair, _ = _find_res_refdes_value_pairs(
+        tokens,
+        allow_assigned_refdes=False,
+        search_radius=search_radius,
+        include_caps=True,
+        excluded_token_ids=val_excluded_tok_ids,
+    )
 
     # --- Pass 1: Single-device RefDes global assignment ---
-    single_ref_toks = [t for t in tokens if t.role == "refdes" and t.assigned_element_id is None]
+    single_ref_toks = [
+        t for t in tokens
+        if t.role == "refdes" and t.assigned_element_id is None and id(t) not in ghost_tok_ids
+    ]
     ref_matches = _solve_global_assignment(
         elements,
         single_ref_toks,
         search_radius=search_radius,
+        blocked_element_ids=vec_ghost_ids,
         paired_partner_map=ref_to_val_pair,
         is_value_pass=False,
     )
@@ -4173,6 +6526,8 @@ def annotate_elements_with_ocr(
         refdes_anchor=refdes_anchor,
         assigned_scores=assigned_scores,
         stage_context=_stage_res_refdes_context,
+        blocked_token_ids=val_excluded_tok_ids,
+        blocked_element_ids=vec_ghost_ids,
     )
     _resolve_contextual_rkm_subohm(
         elements,
@@ -4181,6 +6536,36 @@ def annotate_elements_with_ocr(
         stage_context=_stage_res_refdes_context,
         after_pass1=True,
     )
+
+    # Recover vertical/low-DPI diode/zener RefDes where leading 'D' was misread as '0'
+    # (e.g. Yamaha '0807' directly flanking Zener D807!)
+    _used_refs_upper = {e.refdes.upper() for e in elements if e.refdes}
+    for el in elements:
+        if el.comp_type not in _DIODE_TYPES or el.refdes is not None:
+            continue
+        best_d0_tok = None
+        best_d0_dist = min(76.0, search_radius * 0.85)
+        for tok in tokens:
+            if tok.assigned_element_id is not None or tok.role != "other" or tok.score < 0.50:
+                continue
+            m_d0 = re.fullmatch(r"0([1-9]\d{1,2})", (tok.text or "").strip())
+            if not m_d0:
+                continue
+            cand_ref = f"D{m_d0.group(1)}"
+            if cand_ref in _used_refs_upper:
+                continue
+            d_ce, _, _ = _token_element_distance(tok, el)
+            if d_ce < best_d0_dist:
+                best_d0_dist = d_ce
+                best_d0_tok = tok
+        if best_d0_tok is not None:
+            repaired_ref = "D" + best_d0_tok.text.strip()[1:]
+            el.refdes = repaired_ref
+            el.annotations["orig_refdes"] = best_d0_tok.raw_text
+            best_d0_tok.assigned_element_id = el.id
+            refdes_anchor[el.id] = best_d0_tok
+            assigned_scores[el.id].append(best_d0_tok.score)
+            _used_refs_upper.add(repaired_ref.upper())
 
     # --- Pass 2: Shared Multi-Device & Single-Device Callout Legends ---
     # ('Q1, Q2 2SK30AW', 'Q5, Q6 2SA726 x2', 'Q3, Q4 2SC1438 x2', 'D1, D2 1S2473',
@@ -4214,6 +6599,8 @@ def annotate_elements_with_ocr(
             best_el: Optional[DetectedElement] = None
             best_d = legend_name_radius
             for el in elements:
+                if el.id in vec_ghost_ids:
+                    continue
                 if el.refdes and el.refdes.upper() == r_name.upper():
                     if _compatibility_weight(pn_tok, el) is None:
                         continue
@@ -4241,7 +6628,7 @@ def annotate_elements_with_ocr(
             cands: List[Tuple[float, DetectedElement]] = []
             already_ids = {m.id for m in matched_els}
             for el in elements:
-                if el.id in already_ids or el.part_number is not None:
+                if el.id in already_ids or el.id in vec_ghost_ids or el.part_number is not None:
                     continue
                 if el.refdes is not None and el.refdes.upper() not in {r.upper() for r in remaining_refs}:
                     continue
@@ -4307,7 +6694,7 @@ def annotate_elements_with_ocr(
         mult_radius = max(search_radius * 8.5, 820.0) if is_single_stage else max(search_radius * 2.2, 230.0)
         cands: List[Tuple[float, DetectedElement]] = []
         for el in elements:
-            if el.part_number is not None:
+            if el.id in vec_ghost_ids or el.part_number is not None:
                 continue
             compat = _compatibility_weight(pn_tok, el)
             if compat is None:
@@ -4346,7 +6733,8 @@ def annotate_elements_with_ocr(
             # 1. Exact refdes match anywhere in the stage (unique or nearest compatible element)
             ref_hits = [
                 el for el in elements
-                if el.part_number is None
+                if el.id not in vec_ghost_ids
+                and el.part_number is None
                 and el.refdes and el.refdes.upper() == r_name
                 and _compatibility_weight(pn_tok, el) is not None
             ]
@@ -4363,7 +6751,8 @@ def annotate_elements_with_ocr(
                 #    bind this callout legend to it!
                 compat_els = [
                     el for el in elements
-                    if el.part_number is None
+                    if el.id not in vec_ghost_ids
+                    and el.part_number is None
                     and el.refdes is None
                     and _compatibility_weight(pn_tok, el) is not None
                     and _token_element_distance(pn_tok, el)[0] <= 520.0
@@ -4386,7 +6775,7 @@ def annotate_elements_with_ocr(
         legend_radius = max(search_radius * 2.0, 190.0)
         cands_m: List[Tuple[float, DetectedElement]] = []
         for el in elements:
-            if el.refdes is not None:
+            if el.id in vec_ghost_ids or el.refdes is not None:
                 continue
             compat = _compatibility_weight(mt, el)
             if compat is None:
@@ -4408,7 +6797,10 @@ def annotate_elements_with_ocr(
                 assigned_scores[el.id].append(mt.score)
 
     # --- Pass 3: Single-device Part Number global assignment ---
-    unassigned_refs = [t for t in tokens if t.role == "refdes" and t.assigned_element_id is None]
+    unassigned_refs = [
+        t for t in tokens
+        if t.role == "refdes" and t.assigned_element_id is None and id(t) not in ghost_tok_ids
+    ]
     single_pn_toks = [
         t for t in tokens
         if t.role == "part_number"
@@ -4421,7 +6813,7 @@ def annotate_elements_with_ocr(
             )
         )
     ]
-    already_has_pn = {el.id for el in elements if el.part_number is not None}
+    already_has_pn = {el.id for el in elements if el.part_number is not None} | vec_ghost_ids
     pn_matches = _solve_global_assignment(
         elements,
         single_pn_toks,
@@ -4436,6 +6828,54 @@ def annotate_elements_with_ocr(
         tok.assigned_element_id = el.id
         _apply_part_number_to_element(el, tok)
         assigned_scores[el.id].append(tok.score)
+
+    # High-DPI margin-callout BJT part-number fallback (runs STRICTLY AFTER Pass 3 global assignment!):
+    # On 600-DPI service manuals (BJT diameter ~85-95px), draftsmen often place a transistor's
+    # part number along the bottom power rail 3.0-4.4x span directly below the symbol
+    # (e.g. Yamaha TR804 '2SA999(E,F)' 342px below TR804). Bind any STILL-unassigned BJT
+    # part_number (skipping 'or <alt>' lines directly beneath an already-assigned PN!) to
+    # the closest unassigned high-DPI BJT in the same column.
+    assigned_pn_locs = [
+        (t.cx, t.cy)
+        for t in tokens
+        if t.role == "part_number" and t.assigned_element_id is not None
+    ]
+    for pn_tok in tokens:
+        if (
+            pn_tok.role != "part_number"
+            or pn_tok.assigned_element_id is not None
+            or pn_tok.comp_hint not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+            or pn_tok.score < 0.85
+        ):
+            continue
+        if any(abs(pn_tok.cx - ax) <= 75.0 and 0.0 < (pn_tok.cy - ay) <= 70.0 for ax, ay in assigned_pn_locs):
+            continue
+        best_bjt: Optional[DetectedElement] = None
+        best_d = 1e9
+        for el in elements:
+            if (
+                el.id in vec_ghost_ids
+                or el.part_number is not None
+                or el.comp_type not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+            ):
+                continue
+            espan = max(el.bbox[2], el.bbox[3])
+            if espan < 72:
+                continue
+            if _compatibility_weight(pn_tok, el) is None:
+                continue
+            max_r = min(390.0, 4.4 * espan)
+            d_ce, _, _ = _token_element_distance(pn_tok, el)
+            if d_ce > max_r or abs(el.cx - pn_tok.cx) > 1.85 * espan:
+                continue
+            if d_ce < best_d:
+                best_d = d_ce
+                best_bjt = el
+        if best_bjt is not None:
+            pn_tok.assigned_element_id = best_bjt.id
+            _apply_part_number_to_element(best_bjt, pn_tok)
+            assigned_scores[best_bjt.id].append(pn_tok.score)
+            assigned_pn_locs.append((pn_tok.cx, pn_tok.cy))
 
     # Handle single part_number tokens with explicit multiplicity suffix like '2SA726 x2' (no refdes list)
     for tok in single_pn_toks:
@@ -4468,13 +6908,23 @@ def annotate_elements_with_ocr(
             tok.assigned_element_id = ",".join(sorted(already_assigned_ids))
 
     # --- Pass 4: Component Value global assignment ---
-    _, val_to_ref_pair = _find_res_refdes_value_pairs(tokens, allow_assigned_refdes=True)
-    val_toks = [t for t in tokens if t.role == "value" and t.assigned_element_id is None]
+    _, val_to_ref_pair = _find_res_refdes_value_pairs(
+        tokens,
+        allow_assigned_refdes=True,
+        search_radius=search_radius,
+        include_caps=True,
+        excluded_token_ids=val_excluded_tok_ids,
+    )
+    val_toks = [
+        t for t in tokens
+        if t.role == "value" and t.assigned_element_id is None and id(t) not in val_excluded_tok_ids
+    ]
     val_matches = _solve_global_assignment(
         elements,
         val_toks,
         search_radius=search_radius,
         anchor_tokens=refdes_anchor,
+        blocked_element_ids=vec_ghost_ids,
         unassigned_refdes=unassigned_refs,
         paired_partner_map=val_to_ref_pair,
         is_value_pass=True,
@@ -4494,7 +6944,7 @@ def annotate_elements_with_ocr(
             parsed_v = val_num * 1e-6
             val_str = format_si_value(parsed_v)
             el.annotations["recovered_micro_unit"] = True
-        elif el.comp_type == "res" and val_str.endswith("Ω"):
+        elif el.comp_type in ("res", "varres") and val_str.endswith("Ω"):
             # Keep crisp SPICE value on resistors while preserving 300Ω on antennas
             val_str = format_si_value(parsed_v) if parsed_v is not None else val_str.replace("Ω", "")
 
@@ -4549,7 +6999,7 @@ def annotate_elements_with_ocr(
     # Only runs on elements whose visual type failed to bind ANY same-family RefDes/Value/PartNumber
     # AND has unambiguous tightly-collocated unassigned OCR evidence right next to it!
     for el in elements:
-        if el.comp_type in ("gnd", "ic", "opamp", "opamp2", "transformer"):
+        if el.id in vec_ghost_ids or el.comp_type in ("gnd", "ic", "opamp", "opamp2", "transformer"):
             continue
         if el.refdes is not None or el.value is not None or el.part_number is not None:
             continue
@@ -4629,14 +7079,14 @@ def annotate_elements_with_ocr(
                 d_ce, _, _ = _token_element_distance(tok, el)
                 if d_ce > 38.0:
                     continue
-                if tok.role == "refdes" and tok.comp_hint == "res":
+                if tok.role == "refdes" and tok.comp_hint in ("res", "varres"):
                     if near_r_ref is None or d_ce < near_r_ref[0]:
                         near_r_ref = (d_ce, tok)
-                elif tok.role == "value" and tok.comp_hint == "res":
+                elif tok.role == "value" and tok.comp_hint in ("res", "varres"):
                     if near_r_val is None or d_ce < near_r_val[0]:
                         near_r_val = (d_ce, tok)
             if near_r_ref is not None and near_r_val is not None:
-                _refine_comp_type_from_evidence(el, "res", source="cross_family")
+                _refine_comp_type_from_evidence(el, near_r_ref[1].comp_hint or "res", source="cross_family")
                 el.refdes = near_r_ref[1].text
                 near_r_ref[1].assigned_element_id = el.id
                 el.value = near_r_val[1].text
@@ -4645,8 +7095,14 @@ def annotate_elements_with_ocr(
                 near_r_val[1].assigned_element_id = el.id
                 assigned_scores[el.id].extend([near_r_ref[1].score, near_r_val[1].score])
                 continue
-            # Also allow a single very tight unambiguous *K/*M value (<= 22px) on a low-conf cap/voltage
-            if near_r_val is not None and near_r_val[0] <= 22.0 and el.confidence < 0.88:
+            # Also allow a single very tight unambiguous *K/*M value (<= 22px) on a low-conf cap/voltage,
+            # but never override a pixel-verified `polcap` from a lone value token without a corroborating R*/VR* RefDes.
+            if (
+                near_r_val is not None
+                and near_r_val[0] <= 22.0
+                and el.confidence < 0.88
+                and not (el.comp_type == "polcap" and el.annotations.get("pixel_diode_verdict") == "polcap")
+            ):
                 _refine_comp_type_from_evidence(el, "res", source="cross_family")
                 el.value = near_r_val[1].text
                 if near_r_val[1].parsed_value is not None:
@@ -4781,7 +7237,7 @@ def _median_element_span(elements: Sequence[DetectedElement]) -> float:
     passive_spans = [
         float(max(el.bbox[2], el.bbox[3]))
         for el in elements
-        if el.comp_type in ("res", "cap", "polcap", "diode", "zener")
+        if el.comp_type in ("res", "varres", "cap", "polcap", "varcap", "diode", "zener")
         and max(el.bbox[2], el.bbox[3]) > 0
     ]
     if len(passive_spans) >= 3:
@@ -5223,7 +7679,7 @@ def _prepare_local_ocr_crop(
         ct = el.comp_type
         ex, ey, bw, bh = el.bbox
         if bh > 1.15 * bw or (
-            ct in ("res", "cap", "polcap", "ind", "diode", "zener", "transformer")
+            ct in ("res", "varres", "cap", "polcap", "varcap", "ind", "diode", "zener", "transformer")
             and bh >= 0.90 * bw
         ):
             has_vertical_symbol_hint = True
@@ -5291,7 +7747,7 @@ def _prepare_local_ocr_crop(
 
 def _has_vertical_text_candidates(
     crop_bgr: np.ndarray,
-    raw_0deg: Sequence[Tuple[List[List[float]], str, float]],
+    raw_0deg: Sequence[Tuple[Any, ...]],
     has_vertical_symbol_hint: bool,
 ) -> bool:
     """
@@ -5302,7 +7758,8 @@ def _has_vertical_text_candidates(
     """
     if has_vertical_symbol_hint:
         return True
-    for box, txt, sc in raw_0deg:
+    for item in raw_0deg:
+        box, txt, sc = item[0], item[1], item[2]
         if sc < 0.30 or _is_coil_loop_gibberish(txt):
             continue
         xs = [pt[0] for pt in box]
@@ -5316,7 +7773,8 @@ def _has_vertical_text_candidates(
     h, w = crop_bgr.shape[:2]
     gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
     ink = (gray < 178).astype(np.uint8) * 255
-    for box, _, sc in raw_0deg:
+    for item in raw_0deg:
+        box, sc = item[0], item[2]
         if sc < 0.35:
             continue
         xs = [int(pt[0]) for pt in box]
@@ -5357,87 +7815,26 @@ def _has_vertical_text_candidates(
 def _run_selective_90cw_ocr(
     eng: Any,
     crop_bgr: np.ndarray,
-    raw_0deg: Sequence[Tuple[List[List[float]], str, float]],
-) -> List[Tuple[List[List[float]], str, float]]:
+    raw_0deg: Sequence[Tuple[Any, ...]],
+    *,
+    recall_config: Optional[OCRRecallConfig] = None,
+    return_meta: bool = False,
+) -> List[Tuple[Any, ...]]:
     """
-    Run a fast 90° CW vertical OCR pass on `crop_bgr`:
-      1. Whiten already-recognized horizontal 0° boxes so RapidOCR does not re-read them.
-      2. Run text detection once on the rotated crop and filter `dt_boxes` BEFORE
-         angle-cls/recognition to ONLY boxes reading horizontally in 90° CW space
-         (genuinely vertical labels in original coordinates).
-      3. Map surviving boxes cleanly back to original unrotated crop coordinates.
+    Compatibility wrapper: with native 5-class `SchematicOCREngine`, vertical labels
+    (`text_V` / `text_sub_V`) are already detected and recognized in the primary
+    `_run_native_schematic_ocr_pass` without destructive H-pass whitening. Returns
+    vertical-only native items if invoked directly.
     """
-    sh, sw = crop_bgr.shape[:2]
-    src90 = crop_bgr.copy()
-    for box, _, sc in raw_0deg:
-        if sc < 0.45:
-            continue
-        xs = [int(pt[0]) for pt in box]
-        ys = [int(pt[1]) for pt in box]
-        bx0, bx1 = max(0, min(xs)), min(sw, max(xs))
-        by0, by1 = max(0, min(ys)), min(sh, max(ys))
-        if (bx1 - bx0) > 1.25 * max(1, by1 - by0):
-            src90[by0:by1, bx0:bx1] = 255
-
-    rgb90 = cv2.rotate(src90, cv2.ROTATE_90_CLOCKWISE)
-    out: List[Tuple[List[List[float]], str, float]] = []
-
-    # Fast path: detect -> filter to genuinely vertical labels -> recognize only those!
-    if (
-        hasattr(eng, "text_detector")
-        and hasattr(eng, "text_recognizer")
-        and hasattr(eng, "sorted_boxes")
-        and hasattr(eng, "get_crop_img_list")
-        and getattr(eng, "use_text_det", True)
-        and min(rgb90.shape[:2]) > getattr(eng, "min_height", 30)
-    ):
-        try:
-            eng.text_detector.postprocess_op.box_thresh = 0.36
-            eng.text_detector.postprocess_op.unclip_ratio = 1.6
-            dt_boxes, _ = eng.text_detector(rgb90)
-            if dt_boxes is None or len(dt_boxes) == 0:
-                return out
-            dt_boxes = eng.sorted_boxes(dt_boxes)
-            kept_boxes = []
-            for b in dt_boxes:
-                rxs = b[:, 0]
-                rys = b[:, 1]
-                rw_r = float(rxs.max() - rxs.min())
-                rh_r = float(rys.max() - rys.min())
-                if rw_r >= 0.85 * max(1.0, rh_r):
-                    kept_boxes.append(b)
-            if not kept_boxes:
-                return out
-            crop_list = eng.get_crop_img_list(rgb90, kept_boxes)
-            if getattr(eng, "use_angle_cls", False) and hasattr(eng, "text_cls"):
-                crop_list, _, _ = eng.text_cls(crop_list)
-            rec_res, _ = eng.text_recognizer(crop_list)
-            for b, rec in zip(kept_boxes, rec_res):
-                txt, sc = str(rec[0]), float(rec[1])
-                if sc < 0.35:
-                    continue
-                orig_pts = [[float(pt[1]), float(sh - 1) - float(pt[0])] for pt in b.tolist()]
-                out.append((orig_pts, txt, sc))
-            return out
-        except Exception:
-            pass
-
-    # Fallback path (e.g., mocked OCR engine in unit tests)
-    res90, _ = eng(rgb90, box_thresh=0.36, text_score=0.35)
-    if res90:
-        for box, txt, sc in res90:
-            sc_f = float(sc)
-            if sc_f < 0.35:
-                continue
-            rxs = [float(pt[0]) for pt in box]
-            rys = [float(pt[1]) for pt in box]
-            rw_r = max(rxs) - min(rxs)
-            rh_r = max(rys) - min(rys)
-            if rw_r < 0.85 * max(1.0, rh_r):
-                continue
-            orig_pts = [[float(pt[1]), float(sh - 1) - float(pt[0])] for pt in box]
-            out.append((orig_pts, str(txt), sc_f))
-    return out
+    cfg = get_ocr_recall_config(recall_config)
+    rich = [
+        item
+        for item in _run_native_schematic_ocr_pass(eng, crop_bgr, cfg)
+        if item[3] in ("V", "V_DOWN")
+    ]
+    if return_meta:
+        return rich
+    return [(b, t, s, d) for b, t, s, d, _ in rich]
 
 
 def _dedup_local_tokens(
@@ -5591,6 +7988,7 @@ def extract_local_ocr_for_elements(
     target_tile_px: int = 960,
     max_workers: int = 4,
     bgr: Optional[np.ndarray] = None,
+    recall_config: Optional[OCRRecallConfig] = None,
 ) -> List[AnnotatedTextToken]:
     """
     Strategy 2: Detect-First, Component-Guided Local OCR for large full-page schematics.
@@ -5603,16 +8001,17 @@ def extract_local_ocr_for_elements(
       2. Masks excluded regions, clustered 2D halftone stipple dots, and CC-safe shrunken
          solid symbol cores so coil loops ('0000') are suppressed without clipping nearby
          labels or internal IC/IEC markings.
-      3. Keeps text in RapidOCR's ~26-38px sweet spot (native 1.0x on 600 DPI sheets;
-         auto-upscales tiny low-DPI fonts and auto-downscales giant 1200+ DPI scans).
-      4. Runs horizontal (0°) RapidOCR plus selective fast 90° CW vertical OCR ONLY on
-         crops with vertical label candidates.
+      3. Keeps text in RapidOCR's ~26-38px sweet spot (native >= 1.0x on 600 DPI sheets;
+         auto-upscales tiny low-DPI fonts with ZERO downscaling).
+      4. Runs tunable horizontal (0°) + vertical (90° CW) DBNet passes with `electronics_ocr`
+         rescue and optional wire-erased CC residual text proposals.
       5. Maps coordinates back to full-sheet space, classifies electronics roles,
          deduplicates seam overlaps in O(M), and links local stacked shared legends.
     """
     if gray is None or gray.size == 0 or not elements:
         return []
 
+    cfg = get_ocr_recall_config(recall_config)
     h, w = gray.shape[:2]
     is_color = gray.ndim == 3
     color_bgr = _resolve_color_bgr(gray, bgr)
@@ -5645,6 +8044,11 @@ def extract_local_ocr_for_elements(
     for eng in engines:
         eng_queue.put(eng)
 
+    _CC_MASKABLE_TYPES = {
+        "ind", "res", "diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "gnd",
+    }
+    min_emit_score = min(cfg.det_text_score, cfg.vert_text_score)
+
     def _process_crop(
         crop_spec: Tuple[int, int, int, int, List[DetectedElement]]
     ) -> List[AnnotatedTextToken]:
@@ -5658,6 +8062,11 @@ def extract_local_ocr_for_elements(
         else:
             crop_bgr = cv2.cvtColor(gray[cy0:cy1, cx0:cx1], cv2.COLOR_GRAY2BGR)
 
+        crop_color_bgr = (
+            color_bgr[cy0:cy1, cx0:cx1]
+            if (color_bgr is not None and color_bgr.shape[:2] == (h, w))
+            else None
+        )
         crop_bin = (
             binary[cy0:cy1, cx0:cx1]
             if (binary is not None and binary.shape[:2] == (h, w))
@@ -5689,28 +8098,40 @@ def extract_local_ocr_for_elements(
             scale = 1.0
             work_bgr = clean_bgr
 
-        # Right/bottom-pad to >=64px AND exact multiple of 32 so RapidOCR's DBNet
-        # DetResizeForTest (limit_type='min') NEVER downscales even by 1px rounding!
-        work_bgr = _pad_crop_for_native_ocr(work_bgr, min_side=64)
-
-        raw_scaled_0: List[Tuple[List[List[float]], str, float]] = []
-        raw_scaled_all: List[Tuple[List[List[float]], str, float]] = []
+        raw_scaled_all: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
 
         eng = eng_queue.get()
         try:
-            res0, _ = eng(work_bgr, box_thresh=0.36, text_score=0.35)
-            if res0:
-                for box, txt, sc in res0:
-                    pts = [[float(pt[0]), float(pt[1])] for pt in box]
-                    item = (pts, str(txt), float(sc))
-                    raw_scaled_0.append(item)
-                    raw_scaled_all.append(item)
+            # Unified 100% pure-ONNX native pass (BOTH H & V natively, zero H-whitening!)
+            res_native = _run_native_schematic_ocr_pass(eng, work_bgr, cfg)
+            raw_scaled_all.extend(res_native)
 
-            if max(work_bgr.shape[:2]) >= 160 and _has_vertical_text_candidates(
-                work_bgr, raw_scaled_0, has_vert_hint
-            ):
-                raw_90 = _run_selective_90cw_ocr(eng, work_bgr, raw_scaled_0)
-                raw_scaled_all.extend(raw_90)
+            # Optional wire-erased CC residual text proposal pass on clean unpadded crop
+            if cfg.enable_cc_residual_pass and cfg.cc_enable_local_crops:
+                inv_sc_cc = 1.0 / scale
+                existing_crop_space = [
+                    ([[pt[0] * inv_sc_cc, pt[1] * inv_sc_cc] for pt in it[0]], it[1], it[2], it[3])
+                    for it in raw_scaled_all
+                ]
+                local_mask_boxes = [
+                    (el.bbox[0] - cx0, el.bbox[1] - cy0, el.bbox[2], el.bbox[3])
+                    for el in local_els
+                    if el.comp_type in _CC_MASKABLE_TYPES
+                    and float(el.confidence) >= 0.75
+                    and not (el.comp_type == "res" and el.vector_evidence.get("iec_rect"))
+                ]
+                cc_items = _extract_cc_residual_raw_items(
+                    clean_bgr,
+                    crop_bin,
+                    existing_crop_space,
+                    cfg,
+                    color_bgr=crop_color_bgr,
+                    eng=eng,
+                    component_bboxes=local_mask_boxes,
+                )
+                for box, txt, sc, tdir, meta in cc_items:
+                    sc_pts = [[float(pt[0]) * scale, float(pt[1]) * scale] for pt in box]
+                    raw_scaled_all.append((sc_pts, txt, sc, tdir, meta))
         except Exception:
             return []
         finally:
@@ -5719,18 +8140,36 @@ def extract_local_ocr_for_elements(
         if not raw_scaled_all:
             return []
 
-        # Map raw boxes back into full-sheet image coordinates and dedup within crop
+        # Map raw boxes back into crop-local coordinates, dedup, optionally split merged RefDes+Value
+        # boxes at clean whitespace valleys, then shift into full-sheet image coordinates
         inv_s = 1.0 / scale
-        raw_global: List[Tuple[List[List[float]], str, float]] = []
-        for box, txt, sc in raw_scaled_all:
-            gpts = [[pt[0] * inv_s + cx0, pt[1] * inv_s + cy0] for pt in box]
-            raw_global.append((gpts, txt, sc))
+        raw_local: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
+        for box, txt, sc, tdir, meta in raw_scaled_all:
+            lpts = [[pt[0] * inv_s, pt[1] * inv_s] for pt in box]
+            raw_local.append((lpts, txt, sc, tdir, meta))
 
-        deduped = _dedup_raw_ocr_boxes(raw_global)
+        deduped_local = _dedup_raw_ocr_boxes(raw_local, return_meta=True)
+        if cfg.enable_merged_box_split:
+            deduped_local = _split_merged_raw_boxes_with_eocr(clean_bgr, deduped_local, cfg)
+
+        deduped: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = [
+            ([[pt[0] + cx0, pt[1] + cy0] for pt in box], txt, sc, tdir, meta)
+            for box, txt, sc, tdir, meta in deduped_local
+        ]
         crop_tokens: List[AnnotatedTextToken] = []
 
-        for box, raw_txt, score in deduped:
-            if score < 0.35 or not raw_txt.strip():
+        for box, raw_txt, score, tdir, meta in deduped:
+            if meta.get("is_prose") or meta.get("class_name") == "text_prose":
+                has_legend_or_pn = bool(
+                    raw_txt.strip()
+                    and (
+                        parse_shared_legend(raw_txt) is not None
+                        or _match_part_number(_strip_edge_noise(raw_txt.replace(" ", ""))) is not None
+                    )
+                )
+                if not has_legend_or_pn:
+                    continue
+            if (score < min_emit_score and not meta.get("eocr_verified")) or not raw_txt.strip():
                 continue
             if not _has_ascii_alnum(raw_txt) or _is_coil_loop_gibberish(raw_txt):
                 continue
@@ -5749,26 +8188,51 @@ def extract_local_ocr_for_elements(
             ):
                 continue
 
-            is_vert_lbl = bh_b > bw_b * 1.35 and bw_b <= max(85, int(cw_orig * 0.16))
+            is_vert_lbl = (tdir in ("V", "V_DOWN")) or (bh_b > bw_b * 1.35 and bw_b <= max(85, int(cw_orig * 0.16)))
             # Skip giant non-legend prose banners relative to crop scale
+            has_inline_pn = any(
+                _match_part_number(re.sub(r"(?i)[x×]\d+$", "", _strip_edge_noise(wp.split(",")[-1]).rstrip(".,;:"))) is not None
+                for wp in re.split(r"[\s=]+", raw_txt.strip())
+                if wp
+            )
             if (
                 (bw_b > max(460, int(cw_orig * 0.58)) or (bh_b > max(180, int(ch_orig * 0.28)) and not is_vert_lbl))
                 and parse_shared_legend(raw_txt) is None
+                and not has_inline_pn
             ):
                 continue
 
             stripped_alnum = re.sub(r"[^A-Za-z0-9]", "", raw_txt)
-            if len(stripped_alnum) <= 1 and score < 0.72:
-                continue
+            is_subscript_probe_only = False
+            if not _should_accept_raw_box_text(raw_txt, score, meta, cfg):
+                if (
+                    len(stripped_alnum) == 1
+                    and stripped_alnum.upper() in ("R", "C", "L", "Q", "D")
+                    and bw_b >= 28
+                    and bh_b >= 28
+                    and score >= 0.34
+                ):
+                    is_subscript_probe_only = True
+                else:
+                    continue
 
             new_toks = _extract_tokens_from_raw_box(raw_txt, bx0, by0, bx1, by1, score)
+            eff_dir = tdir if tdir in ("V", "V_DOWN") else ("V" if bh_b > bw_b * 1.45 else "H")
+            eff_angle = 90.0 if eff_dir == "V" else (270.0 if eff_dir == "V_DOWN" else 0.0)
             for t in new_toks:
+                t.direction = eff_dir
+                t.angle_deg = eff_angle
+                if meta.get("source"):
+                    _set_token_extra(t, {"source": meta["source"]})
+                if is_subscript_probe_only:
+                    _set_token_extra(t, {"_subscript_probe_only": True})
                 if color_bgr is not None:
                     _apply_red_ink_dc_voltage_filter(t, color_bgr, src_w=w, src_h=h)
-                if t.role == "value" and t.comp_hint is None and t.score < 0.48:
+                if not _should_keep_bare_value_token(t, meta, cfg):
                     continue
                 if excl_rects and _point_in_any_rect(t.cx, t.cy, excl_rects):
                     continue
+                t.category = classify_token_category(t)
                 crop_tokens.append(t)
 
         return crop_tokens
@@ -5846,10 +8310,10 @@ def extract_local_ocr_for_elements(
             bordered = cv2.copyMakeBorder(
                 cbgr, margin, margin, margin, margin, cv2.BORDER_CONSTANT, value=(255, 255, 255)
             )
-            padded = _pad_crop_for_native_ocr(bordered, min_side=64)
             eng = eng_queue.get()
             try:
-                res_c, _ = eng(padded, box_thresh=0.32, text_score=0.30)
+                rich_c = _run_native_schematic_ocr_pass(eng, bordered, cfg, conf_thresh=0.22)
+                res_c = [(b, t, s) for b, t, s, _, m in rich_c if not m.get("is_prose")]
             except Exception:
                 return []
             finally:
@@ -5907,6 +8371,9 @@ def extract_local_ocr_for_elements(
                     if nt.role in ("part_number", "multi_refdes", "refdes"):
                         if excl_rects and _point_in_any_rect(nt.cx, nt.cy, excl_rects):
                             continue
+                        nt.direction = "V" if (ty1 - ty0) > (tx1 - tx0) * 1.45 else "H"
+                        nt.angle_deg = 90.0 if nt.direction == "V" else 0.0
+                        nt.category = classify_token_category(nt)
                         out_toks.append(nt)
             return out_toks
 
@@ -5922,8 +8389,905 @@ def extract_local_ocr_for_elements(
             if polish_toks:
                 deduped_tokens = _dedup_local_tokens(list(deduped_tokens) + polish_toks)
 
+    # Batched vintage lowered-subscript RefDes rescue on all garbled 'other' & suspicious RefDes tokens
+    # (e.g. Pioneer 'RsT'->'R57', 'Cns'->'C75', 'Cso'->'C50', 'Rs1'->'R61', 'Rn!'->'R71', 'R12!'->'R121')
+    try:
+        from .subscript_refdes import rescue_subscript_refdes_tokens
+
+        src_gray_sub = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if is_color else gray
+        rescue_subscript_refdes_tokens(
+            src_gray_sub,
+            deduped_tokens,
+            bgr=color_bgr,
+            eng=engines[0],
+            classify_fn=classify_text_token,
+            classify_cat_fn=classify_token_category,
+        )
+    except Exception:
+        pass
+
+    src_gray_prb = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if is_color else gray
+    deduped_tokens = _rescue_single_letter_subscript_probes(src_gray_prb, deduped_tokens)
+    deduped_tokens = _rescue_unlabeled_component_side_refdes(
+        src_gray_prb,
+        elements,
+        deduped_tokens,
+        excl_rects=excl_rects,
+        recall_config=cfg,
+        color_bgr=color_bgr,
+    )
+
     _link_stacked_multi_refdes(deduped_tokens)
     return deduped_tokens
+
+
+def _extract_flank_text_clusters_local(
+    patch_gray: np.ndarray,
+    *,
+    mask_rects: Sequence[Tuple[int, int, int, int]],
+    min_wire_len: int,
+    max_clusters: int = 8,
+) -> Tuple[List[Tuple[int, int, int, int]], List[Tuple[int, int, int, int]], np.ndarray]:
+    """
+    Wire-erased connected-component cluster extractor on a compact local neighborhood
+    around an unlabeled component. Returns `(h_boxes, v_boxes, clean_gray)` in patch-local
+    `(x0, y0, x1, y1)` coordinates, completely free of long orthogonal wires,
+    neighboring component bodies, and already-covered strong OCR tokens.
+    """
+    ph, pw = patch_gray.shape[:2]
+    if ph < 16 or pw < 16:
+        return [], [], patch_gray
+
+    bg = float(np.percentile(patch_gray, 90))
+    thr = min(182, max(122, int(round(bg - 42.0))))
+    ink = (patch_gray < thr).astype(np.uint8) * 255
+
+    wk = max(24, min(int(min_wire_len), max(24, min(ph, pw) // 2)))
+    h_w = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk, 1)))
+    v_w = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wk)))
+    wires = cv2.bitwise_or(h_w, v_w)
+    k3 = np.ones((3, 3), np.uint8)
+    h_w_dil = cv2.dilate(h_w, k3, iterations=1)
+    v_w_dil = cv2.dilate(v_w, k3, iterations=1)
+
+    # Wire-whitened grayscale canvas so grazed orthogonal wires never masquerade as leading '1's!
+    clean_gray = patch_gray.copy()
+    clean_gray[wires > 0] = 255
+
+    resid = cv2.bitwise_and(ink, cv2.bitwise_not(wires))
+    for mx0, my0, mx1, my1 in mask_rects:
+        rx0, ry0 = max(0, mx0), max(0, my0)
+        rx1, ry1 = min(pw, mx1), min(ph, my1)
+        if rx1 > rx0 and ry1 > ry0:
+            resid[ry0:ry1, rx0:rx1] = 0
+
+    n_cc, lbl, stats, _ = cv2.connectedComponentsWithStats(resid, connectivity=8)
+    if n_cc <= 1:
+        return [], [], clean_gray
+
+    glyphs: List[Tuple[int, int, int, int, int, int]] = []
+    for cid in range(1, n_cc):
+        x = int(stats[cid, cv2.CC_STAT_LEFT])
+        y = int(stats[cid, cv2.CC_STAT_TOP])
+        cw = int(stats[cid, cv2.CC_STAT_WIDTH])
+        ch = int(stats[cid, cv2.CC_STAT_HEIGHT])
+        area = int(stats[cid, cv2.CC_STAT_AREA])
+        if area < 10 or area > 850 or cw < 2 or ch < 6 or cw > 48 or ch > 48:
+            continue
+        sub = (lbl[y : y + ch, x : x + cw] == cid)
+        th_w = bool(np.any((h_w_dil[y : y + ch, x : x + cw] > 0) & sub))
+        tv_w = bool(np.any((v_w_dil[y : y + ch, x : x + cw] > 0) & sub))
+        if th_w and tv_w:
+            continue
+        if min(cw, ch) <= 3 and max(cw, ch) >= 4.0 * max(1, min(cw, ch)):
+            continue
+        glyphs.append((x, y, x + cw, y + ch, cw, ch))
+
+    if len(glyphs) < 2:
+        return [], [], clean_gray
+
+    # Horizontal clustering (allows lowered subscript y-offset)
+    h_order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][0], glyphs[i][1]))
+    h_used: Set[int] = set()
+    h_boxes: List[Tuple[int, int, int, int]] = []
+    for i in h_order:
+        if i in h_used:
+            continue
+        cl = [i]
+        h_used.add(i)
+        cx0, cy0, cx1, cy1 = glyphs[i][:4]
+        ch_ref = float(glyphs[i][5])
+        changed = True
+        while changed and len(cl) < 7:
+            changed = False
+            max_gap = max(8.0, 0.75 * max(ch_ref, float(cy1 - cy0)))
+            best_j: Optional[int] = None
+            best_dx = 1e9
+            for j in h_order:
+                if j in h_used:
+                    continue
+                gx0, gy0, gx1, gy1, _, gch = glyphs[j]
+                dx = float(gx0 - cx1)
+                if dx < -3.0 or dx > max_gap or (gx1 - cx0) > 190:
+                    continue
+                if gch < 0.38 * ch_ref or gch > 2.3 * ch_ref:
+                    continue
+                y_ov = min(cy1, gy1) - max(cy0, gy0)
+                min_h_pair = float(min(cy1 - cy0, gch))
+                is_aligned = (y_ov >= 0.28 * min_h_pair) or (
+                    y_ov >= -0.15 * ch_ref and gy0 >= cy0 + 0.15 * ch_ref and gy1 <= cy1 + 0.55 * ch_ref
+                )
+                if not is_aligned:
+                    continue
+                if dx < best_dx:
+                    best_dx = dx
+                    best_j = j
+            if best_j is not None:
+                cl.append(best_j)
+                h_used.add(best_j)
+                gx0, gy0, gx1, gy1 = glyphs[best_j][:4]
+                cx0, cy0 = min(cx0, gx0), min(cy0, gy0)
+                cx1, cy1 = max(cx1, gx1), max(cy1, gy1)
+                ch_ref = max(ch_ref, float(glyphs[best_j][5]))
+                changed = True
+        if len(cl) >= 2:
+            bw_c, bh_c = cx1 - cx0, cy1 - cy0
+            if bw_c >= int(0.85 * bh_c) and 10 <= bh_c <= 60 and bw_c <= 200:
+                h_boxes.append((max(0, cx0 - 3), max(0, cy0 - 3), min(pw, cx1 + 3), min(ph, cy1 + 3)))
+
+    # Vertical clustering
+    v_order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][1], glyphs[i][0]))
+    v_used: Set[int] = set()
+    v_boxes: List[Tuple[int, int, int, int]] = []
+    for i in v_order:
+        if i in v_used:
+            continue
+        cl = [i]
+        v_used.add(i)
+        cx0, cy0, cx1, cy1 = glyphs[i][:4]
+        cw_ref = float(glyphs[i][4])
+        changed = True
+        while changed and len(cl) < 7:
+            changed = False
+            max_gap = max(8.0, 0.75 * max(cw_ref, float(cx1 - cx0)))
+            best_j = None
+            best_dy = 1e9
+            for j in v_order:
+                if j in v_used:
+                    continue
+                gx0, gy0, gx1, gy1, gcw, _ = glyphs[j]
+                dy = float(gy0 - cy1)
+                if dy < -3.0 or dy > max_gap or (gy1 - cy0) > 190:
+                    continue
+                if gcw < 0.38 * cw_ref or gcw > 2.3 * cw_ref:
+                    continue
+                x_ov = min(cx1, gx1) - max(cx0, gx0)
+                min_w_pair = float(min(cx1 - cx0, gcw))
+                if x_ov < 0.28 * min_w_pair:
+                    continue
+                if dy < best_dy:
+                    best_dy = dy
+                    best_j = j
+            if best_j is not None:
+                cl.append(best_j)
+                v_used.add(best_j)
+                gx0, gy0, gx1, gy1 = glyphs[best_j][:4]
+                cx0, cy0 = min(cx0, gx0), min(cy0, gy0)
+                cx1, cy1 = max(cx1, gx1), max(cy1, gy1)
+                cw_ref = max(cw_ref, float(glyphs[best_j][4]))
+                changed = True
+        if len(cl) >= 2:
+            bw_c, bh_c = cx1 - cx0, cy1 - cy0
+            if bh_c >= int(1.10 * bw_c) and 10 <= bw_c <= 60 and bh_c <= 200:
+                v_boxes.append((max(0, cx0 - 3), max(0, cy0 - 3), min(pw, cx1 + 3), min(ph, cy1 + 3)))
+
+    return h_boxes[:max_clusters], v_boxes[:max_clusters], clean_gray
+
+
+def _rescue_unlabeled_component_side_refdes(
+    src_gray: np.ndarray,
+    elements: Sequence[DetectedElement],
+    tokens: List[AnnotatedTextToken],
+    *,
+    excl_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
+    recall_config: Optional[OCRRecallConfig] = None,
+    color_bgr: Optional[np.ndarray] = None,
+) -> List[AnnotatedTextToken]:
+    """
+    Component-Guided Active OCR Re-Scan for unlabeled component flanks (missing
+    RefDes, missing nominal Values, and missing Semiconductor/IC Part Numbers).
+
+    Combines two ultra-high-precision batched `electronics_ocr` passes with ZERO
+    hallucinations and ZERO auto-numbering:
+      1. **Seeded RefDes flank expansion**: expands weak/clipped boxes near
+         unlabeled components (e.g. vertical `'5n'` -> `'R57'`, `'D5'`), requiring
+         unconstrained `electronics_ocr` confidence >= 0.90 + exact family prefix.
+      2. **Wire-erased ink-CC active flank re-scan** (when `cfg.enable_component_active_rescan`):
+         for any component still missing a nearby compatible RefDes, nominal Value,
+         or Part Number, extracts wire-erased residual ink glyph clusters from its
+         unclaimed flanks and runs batched `electronics_ocr` (H + dual-orientation V
+         + pixel decimal-dot recovery) gated by strict component-class conditioning
+         and high confidence thresholds (`>= 0.86` RefDes/PN, `>= 0.88` Value).
+    """
+    if src_gray is None or src_gray.size == 0 or not elements:
+        return tokens
+    try:
+        from .electronics_ocr import (
+            is_electronics_ocr_available,
+            recognize_general_dual_orientation,
+            recognize_general_ocr_crops,
+        )
+        from .vertical_ocr import recover_missing_decimal_dot
+
+        if not is_electronics_ocr_available():
+            return tokens
+    except Exception:
+        return tokens
+
+    cfg = get_ocr_recall_config(recall_config)
+
+    _PROBE_PREFIXES: Dict[str, Tuple[str, ...]] = {
+        "res": ("R",),
+        "varres": ("VR", "RV", "R"),
+        "cap": ("C",),
+        "polcap": ("C",),
+        "varcap": ("VC", "TC", "C"),
+        "diode": ("D", "CR"),
+        "zener": ("D", "ZD"),
+        "npn": ("Q", "TR"),
+        "pnp": ("Q", "TR"),
+        "njf": ("Q", "TR"),
+        "pjf": ("Q", "TR"),
+        "nmos": ("Q", "TR"),
+        "pmos": ("Q", "TR"),
+        "ind": ("L",),
+        "ic": ("IC", "U"),
+        "opamp": ("IC", "U"),
+        "opamp2": ("IC", "U"),
+    }
+    _VALUE_ELIGIBLE_TYPES: Set[str] = {"res", "varres", "cap", "polcap", "varcap", "ind", "zener"}
+    _PN_ELIGIBLE_TYPES: Set[str] = {
+        "npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic",
+    }
+
+    h_g, w_g = src_gray.shape[:2]
+    ref_tokens = [t for t in tokens if t.role == "refdes"]
+    val_tokens = [t for t in tokens if t.role == "value"]
+    pn_tokens = [t for t in tokens if t.role == "part_number"]
+    strong_tokens = [
+        t for t in tokens
+        if t.score >= 0.60 and t.role in ("refdes", "value", "part_number", "net", "multi_refdes")
+    ]
+    weak_seed_tokens = [
+        t for t in tokens
+        if t.role != "refdes"
+        and (
+            t.score < 0.60
+            or t.role == "other"
+            or (t.role == "value" and t.score < 0.65 and len((t.raw_text or t.text or "").strip()) <= 3)
+        )
+    ]
+
+    # Pre-index existing refdes locations for fast duplicate prevention
+    existing_ref_locs: Dict[str, List[Tuple[float, float]]] = {}
+    for rt in ref_tokens:
+        existing_ref_locs.setdefault((rt.text or "").upper(), []).append((rt.cx, rt.cy))
+
+    def _box_overlap_frac(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> float:
+        ax0, ay0, ax1, ay1 = a
+        bx0, by0, bx1, by1 = b
+        ix = max(0, min(ax1, bx1) - max(ax0, bx0))
+        iy = max(0, min(ay1, by1) - max(ay0, by0))
+        if ix <= 0 or iy <= 0:
+            return 0.0
+        inter = float(ix * iy)
+        area_a = float(max(1, (ax1 - ax0) * (ay1 - ay0)))
+        area_b = float(max(1, (bx1 - bx0) * (by1 - by0)))
+        return inter / min(area_a, area_b)
+
+    def _has_near_role(el: DetectedElement, role_toks: Sequence[AnnotatedTextToken], near_r: float) -> bool:
+        for rt in role_toks:
+            if _compatibility_weight(rt, el) is None:
+                continue
+            d_rt_el = _token_element_distance(rt, el)[0]
+            if d_rt_el > near_r:
+                continue
+            owned_by_other = any(
+                other is not el
+                and _compatibility_weight(rt, other) is not None
+                and _token_element_distance(rt, other)[0] + 6.0 < d_rt_el
+                for other in elements
+            )
+            if not owned_by_other:
+                return True
+        return False
+
+    # -----------------------------------------------------------------------
+    # Pass 1: Seeded RefDes flank expansion (preserves exact high-precision behavior)
+    # -----------------------------------------------------------------------
+    probe_jobs: List[Tuple[DetectedElement, Tuple[int, int, int, int], str, np.ndarray]] = []
+    if weak_seed_tokens:
+        for el in elements:
+            allowed_prefs = _PROBE_PREFIXES.get(el.comp_type)
+            if not allowed_prefs or el.comp_type in ("ic", "opamp", "opamp2"):
+                continue
+            ex, ey, ew, eh = el.bbox
+            if ew < 14 or eh < 14 or max(ew, eh) > 180:
+                continue
+            near_r = max(72.0, 1.35 * max(ew, eh))
+            if _has_near_role(el, ref_tokens, near_r):
+                continue
+
+            is_vert_el = eh > ew * 1.15
+            flanks: List[Tuple[Tuple[int, int, int, int], bool]] = []
+            if is_vert_el:
+                fw = max(44, int(round(0.72 * eh)))
+                py = max(8, int(round(0.16 * eh)))
+                flanks.append(((ex - fw, ey - py, ex + 2, ey + eh + py), True))
+                flanks.append(((ex + ew - 2, ey - py, ex + ew + fw, ey + eh + py), True))
+            else:
+                fw = max(52, int(round(1.25 * max(ew, eh))))
+                py = max(14, int(round(0.45 * eh)))
+                flanks.append(((ex - fw, ey - py, ex + 2, ey + eh + py), False))
+                fh = max(44, int(round(1.05 * max(ew, eh))))
+                px = max(12, int(round(0.35 * ew)))
+                flanks.append(((ex - px, ey - fh, ex + ew + px, ey + 2), False))
+
+            for (fx0, fy0, fx1, fy1), try_rot90 in flanks:
+                fx0 = max(0, fx0)
+                fy0 = max(0, fy0)
+                fx1 = min(w_g, fx1)
+                fy1 = min(h_g, fy1)
+                if fx1 - fx0 < 18 or fy1 - fy0 < 18:
+                    continue
+
+                # Trim flank edges away from any strong existing token that only grazes the border
+                for st in strong_tokens:
+                    sx0, sy0, sw, sh = st.bbox
+                    sx1, sy1 = sx0 + sw, sy0 + sh
+                    if sx1 <= fx0 or sx0 >= fx1 or sy1 <= fy0 or sy0 >= fy1:
+                        continue
+                    if sy1 > fy0 and sy1 < fy0 + (fy1 - fy0) * 0.45 and sy0 < fy0:
+                        fy0 = sy1
+                    elif sy0 < fy1 and sy0 > fy1 - (fy1 - fy0) * 0.45 and sy1 > fy1:
+                        fy1 = sy0
+                if fx1 - fx0 < 18 or fy1 - fy0 < 18:
+                    continue
+
+                fcx = 0.5 * (fx0 + fx1)
+                fcy = 0.5 * (fy0 + fy1)
+                if excl_rects and _point_in_any_rect(fcx, fcy, excl_rects):
+                    continue
+
+                d_self = math.hypot(el.cx - fcx, el.cy - fcy)
+                if any(
+                    other is not el
+                    and other.comp_type != "gnd"
+                    and (
+                        math.hypot(other.cx - fcx, other.cy - fcy) + 6.0 < d_self
+                        or _box_overlap_frac((fx0, fy0, fx1, fy1), (other.bbox[0], other.bbox[1], other.bbox[0] + other.bbox[2], other.bbox[1] + other.bbox[3])) >= 0.35
+                    )
+                    for other in elements
+                ):
+                    continue
+
+                if any(
+                    _box_overlap_frac((fx0, fy0, fx1, fy1), (st.bbox[0], st.bbox[1], st.bbox[0] + st.bbox[2], st.bbox[1] + st.bbox[3])) >= 0.45
+                    for st in strong_tokens
+                ):
+                    continue
+
+                if not any(
+                    _box_overlap_frac((fx0, fy0, fx1, fy1), (wt.bbox[0], wt.bbox[1], wt.bbox[0] + wt.bbox[2], wt.bbox[1] + wt.bbox[3])) >= 0.40
+                    for wt in weak_seed_tokens
+                ):
+                    continue
+
+                patch = src_gray[fy0:fy1, fx0:fx1]
+                dark_frac = float(np.mean(patch < 150))
+                if dark_frac < 0.015 or dark_frac > 0.55:
+                    continue
+
+                if try_rot90:
+                    probe_jobs.append((el, (fx0, fy0, fx1, fy1), "V", cv2.rotate(patch, cv2.ROTATE_90_CLOCKWISE)))
+                probe_jobs.append((el, (fx0, fy0, fx1, fy1), "H", patch))
+
+    added_tokens: List[AnnotatedTextToken] = []
+    rescued_boxes: List[Tuple[int, int, int, int]] = []
+    rescued_ref_els: Set[str] = set()
+
+    if probe_jobs:
+        try:
+            preds = recognize_general_ocr_crops([job[3] for job in probe_jobs], strip_borders=True)
+        except Exception:
+            preds = []
+        best_per_el: Dict[str, Tuple[float, Tuple[int, int, int, int], str, Dict[str, Any], str]] = {}
+        for (el, fbox, fdir, _), (pred_txt, pred_sc) in zip(probe_jobs, preds):
+            sc = float(pred_sc)
+            if not pred_txt or sc < 0.90:
+                continue
+            info = classify_text_token(pred_txt)
+            if info.get("role") != "refdes":
+                continue
+            ref_txt = str(info.get("text") or "").upper()
+            m_pref = re.match(r"^([A-Z]+)\d+[A-Z]?$", ref_txt)
+            if not m_pref or m_pref.group(1) not in _PROBE_PREFIXES.get(el.comp_type, ()):
+                continue
+            fcx = 0.5 * (fbox[0] + fbox[2])
+            fcy = 0.5 * (fbox[1] + fbox[3])
+            if any(math.hypot(rx - fcx, ry - fcy) <= 900.0 for rx, ry in existing_ref_locs.get(ref_txt, [])):
+                continue
+            prev = best_per_el.get(el.id)
+            if prev is None or sc > prev[0]:
+                best_per_el[el.id] = (sc, fbox, fdir, info, pred_txt)
+
+        ordered_rescues = sorted(best_per_el.items(), key=lambda x: x[1][0], reverse=True)
+        for el_id, (sc, (fx0, fy0, fx1, fy1), fdir, info, raw_pred) in ordered_rescues:
+            ref_txt = str(info["text"]).upper()
+            fcx = 0.5 * (fx0 + fx1)
+            fcy = 0.5 * (fy0 + fy1)
+            if any(math.hypot(rx - fcx, ry - fcy) <= 900.0 for rx, ry in existing_ref_locs.get(ref_txt, [])):
+                continue
+            existing_ref_locs.setdefault(ref_txt, []).append((fcx, fcy))
+            nt = AnnotatedTextToken(
+                text=info["text"],
+                raw_text=raw_pred,
+                cx=fcx,
+                cy=fcy,
+                bbox=(fx0, fy0, fx1 - fx0, fy1 - fy0),
+                score=sc,
+                role="refdes",
+                comp_hint=info.get("comp_hint"),
+                direction=fdir,
+                angle_deg=90.0 if fdir == "V" else 0.0,
+            )
+            _set_token_extra(nt, {"source": "eocr_side_probe"})
+            nt.category = classify_token_category(nt)
+            added_tokens.append(nt)
+            rescued_boxes.append((fx0, fy0, fx1, fy1))
+            rescued_ref_els.add(el_id)
+
+    # -----------------------------------------------------------------------
+    # Pass 2: Wire-erased ink-CC active flank re-scan (missing RefDes, Value, PN)
+    # -----------------------------------------------------------------------
+    if cfg.enable_component_active_rescan:
+        all_strong_now = list(strong_tokens) + added_tokens
+        active_h_jobs: List[Tuple[DetectedElement, bool, bool, bool, Tuple[int, int, int, int], np.ndarray]] = []
+        active_v_jobs: List[Tuple[DetectedElement, bool, bool, bool, Tuple[int, int, int, int], np.ndarray]] = []
+        seen_active_boxes: List[Tuple[int, int, int, int]] = []
+
+        for el in elements:
+            allowed_prefs = _PROBE_PREFIXES.get(el.comp_type)
+            if not allowed_prefs:
+                continue
+            ex, ey, ew, eh = el.bbox
+            if ew < 12 or eh < 12 or max(ew, eh) > 220:
+                continue
+            near_r = max(72.0, 1.35 * max(ew, eh))
+            needs_ref = (el.id not in rescued_ref_els) and (not _has_near_role(el, ref_tokens, near_r))
+            needs_val = (el.comp_type in _VALUE_ELIGIBLE_TYPES) and (not _has_near_role(el, val_tokens, near_r))
+            needs_pn = (el.comp_type in _PN_ELIGIBLE_TYPES) and (not _has_near_role(el, pn_tokens, near_r))
+            if not (needs_ref or needs_val or needs_pn):
+                continue
+
+            pad = max(56, min(115, int(round(1.45 * max(ew, eh)))))
+            nx0 = max(0, ex - pad)
+            ny0 = max(0, ey - pad)
+            nx1 = min(w_g, ex + ew + pad)
+            ny1 = min(h_g, ey + eh + pad)
+            if (nx1 - nx0) < 28 or (ny1 - ny0) < 28:
+                continue
+
+            # Build local mask rectangles: all component bodies (inset 1px) + strong existing tokens
+            mask_rects: List[Tuple[int, int, int, int]] = []
+            for other in elements:
+                ox, oy, ow, oh = other.bbox
+                if ox + ow <= nx0 or ox >= nx1 or oy + oh <= ny0 or oy >= ny1:
+                    continue
+                if other.comp_type == "res" and other.vector_evidence.get("iec_rect"):
+                    continue
+                if other.comp_type in ("ic", "opamp", "opamp2"):
+                    continue
+                mask_rects.append((ox - nx0 + 1, oy - ny0 + 1, ox + ow - nx0 - 1, oy + oh - ny0 - 1))
+            for st in all_strong_now:
+                sx, sy, sw, sh = st.bbox
+                if sx + sw <= nx0 or sx >= nx1 or sy + sh <= ny0 or sy >= ny1:
+                    continue
+                mask_rects.append((sx - nx0 + 1, sy - ny0 + 1, sx + sw - nx0 - 1, sy + sh - ny0 - 1))
+
+            local_gray = src_gray[ny0:ny1, nx0:nx1]
+            h_cl, v_cl, local_clean_gray = _extract_flank_text_clusters_local(
+                local_gray,
+                mask_rects=mask_rects,
+                min_wire_len=max(28, int(round(0.95 * max(ew, eh)))),
+                max_clusters=6,
+            )
+
+            for orient, cl_list in (("H", h_cl), ("V", v_cl)):
+                for lx0, ly0, lx1, ly1 in cl_list:
+                    gx0, gy0 = nx0 + lx0, ny0 + ly0
+                    gx1, gy1 = nx0 + lx1, ny0 + ly1
+                    fcx, fcy = 0.5 * (gx0 + gx1), 0.5 * (gy0 + gy1)
+                    if excl_rects and _point_in_any_rect(fcx, fcy, excl_rects):
+                        continue
+                    # Must sit within local flank reach of `el` and not belong to a closer component
+                    dx_e = max(0.0, ex - gx1, gx0 - (ex + ew))
+                    dy_e = max(0.0, ey - gy1, gy0 - (ey + eh))
+                    d_self = math.hypot(dx_e, dy_e)
+                    if d_self > near_r * 0.92:
+                        continue
+                    closer_other = False
+                    for other in elements:
+                        if other is el or other.comp_type == "gnd":
+                            continue
+                        ox, oy, ow, oh = other.bbox
+                        if _box_overlap_frac((gx0, gy0, gx1, gy1), (ox, oy, ox + ow, oy + oh)) >= 0.35:
+                            closer_other = True
+                            break
+                        odx = max(0.0, ox - gx1, gx0 - (ox + ow))
+                        ody = max(0.0, oy - gy1, gy0 - (oy + oh))
+                        if math.hypot(odx, ody) + 8.0 < d_self:
+                            closer_other = True
+                            break
+                    if closer_other:
+                        continue
+                    if any(
+                        _box_overlap_frac((gx0, gy0, gx1, gy1), (st.bbox[0], st.bbox[1], st.bbox[0] + st.bbox[2], st.bbox[1] + st.bbox[3])) >= 0.45
+                        for st in all_strong_now
+                    ):
+                        continue
+                    if any(_box_overlap_frac((gx0, gy0, gx1, gy1), sb) >= 0.65 for sb in seen_active_boxes):
+                        continue
+                    crop_p = local_clean_gray[ly0:ly1, lx0:lx1]
+                    if crop_p.size == 0:
+                        continue
+                    seen_active_boxes.append((gx0, gy0, gx1, gy1))
+                    if orient == "H":
+                        active_h_jobs.append((el, needs_ref, needs_val, needs_pn, (gx0, gy0, gx1, gy1), crop_p))
+                    else:
+                        active_v_jobs.append((el, needs_ref, needs_val, needs_pn, (gx0, gy0, gx1, gy1), crop_p))
+            if (len(active_h_jobs) + len(active_v_jobs)) >= 140:
+                break
+
+        active_preds: List[Tuple[DetectedElement, bool, bool, bool, Tuple[int, int, int, int], str, float, str]] = []
+        if active_h_jobs:
+            try:
+                res_ah = recognize_general_ocr_crops([j[5] for j in active_h_jobs], strip_borders=True)
+                for (el, nr, nv, npn, gbox, crop_p), (txt_r, sc_r) in zip(active_h_jobs, res_ah):
+                    txt_c = recover_missing_decimal_dot(str(txt_r or ""), crop_p)
+                    active_preds.append((el, nr, nv, npn, gbox, txt_c, float(sc_r), "H"))
+            except Exception:
+                pass
+        if active_v_jobs:
+            try:
+                v_rot = [cv2.rotate(j[5], cv2.ROTATE_90_CLOCKWISE) for j in active_v_jobs]
+                res_av = recognize_general_dual_orientation(v_rot, strip_borders=True)
+                for (el, nr, nv, npn, gbox, _), crop_90, (txt_r, sc_r, vdir) in zip(active_v_jobs, v_rot, res_av):
+                    crop_up = cv2.rotate(crop_90, cv2.ROTATE_180) if vdir == "V_DOWN" else crop_90
+                    txt_c = recover_missing_decimal_dot(str(txt_r or ""), crop_up)
+                    active_preds.append((el, nr, nv, npn, gbox, txt_c, float(sc_r), vdir))
+            except Exception:
+                pass
+
+        best_active_ref: Dict[str, Tuple[float, Tuple[int, int, int, int], str, Dict[str, Any], str]] = {}
+        best_active_val: Dict[str, Tuple[float, Tuple[int, int, int, int], str, Dict[str, Any], str]] = {}
+        best_active_pn: Dict[str, Tuple[float, Tuple[int, int, int, int], str, Dict[str, Any], str]] = {}
+
+        ref_min_sc = float(cfg.component_active_rescan_refdes_min_score)
+        val_min_sc = float(cfg.component_active_rescan_value_min_score)
+
+        for el, needs_ref, needs_val, needs_pn, gbox, pred_txt, sc, fdir in active_preds:
+            s_pred = (pred_txt or "").strip()
+            if not s_pred or not _has_ascii_alnum(s_pred) or _is_coil_loop_gibberish(s_pred):
+                continue
+            info = classify_text_token(s_pred)
+            role = info.get("role", "other")
+            hint = info.get("comp_hint")
+            fcx = 0.5 * (gbox[0] + gbox[2])
+            fcy = 0.5 * (gbox[1] + gbox[3])
+
+            if needs_ref and role == "refdes":
+                ref_txt = str(info.get("text") or "").upper()
+                req_r = max(ref_min_sc, 0.90 if len(ref_txt) <= 2 else ref_min_sc)
+                m_pref = re.match(r"^([A-Z]+)\d+[A-Z]?$", ref_txt)
+                # For unseeded CC active rescan, strictly require sheet-wide uniqueness
+                if sc >= req_r and m_pref and m_pref.group(1) in _PROBE_PREFIXES.get(el.comp_type, ()):
+                    if ref_txt not in existing_ref_locs:
+                        prev = best_active_ref.get(el.id)
+                        if prev is None or sc > prev[0]:
+                            best_active_ref[el.id] = (sc, gbox, fdir, info, s_pred)
+
+            elif needs_val and role == "value":
+                val_ok = False
+                req_v = val_min_sc
+                if el.comp_type in ("res", "varres"):
+                    v_txt = str(info.get("text") or "").strip()
+                    if hint in ("res", "varres"):
+                        # Guard against grazed-wire artifacts like '10.5(2W)' -> '10.5' (non-E24 bare float >= 10)
+                        if re.fullmatch(r"\d+(?:\.\d+)?", v_txt):
+                            fv = float(v_txt)
+                            iv = int(round(fv))
+                            if abs(fv - iv) > 1e-6:
+                                val_ok = fv < 10.0
+                            else:
+                                val_ok = (iv < 10) or (iv in _E24_BARE_RES_VALS)
+                        else:
+                            val_ok = True
+                    elif hint is None and re.fullmatch(r"\d{2,3}", s_pred) and int(s_pred) in _E24_BARE_RES_VALS:
+                        val_ok = True
+                        req_v = max(val_min_sc, 0.94)
+                elif el.comp_type in ("cap", "polcap", "varcap"):
+                    val_ok = hint in ("cap", "polcap", "varcap")
+                elif el.comp_type == "ind":
+                    val_ok = hint == "ind"
+                elif el.comp_type == "zener":
+                    val_ok = hint == "zener"
+                if val_ok and sc >= req_v:
+                    prev = best_active_val.get(el.id)
+                    if prev is None or sc > prev[0]:
+                        best_active_val[el.id] = (sc, gbox, fdir, info, s_pred)
+
+            elif needs_pn and role == "part_number":
+                if sc >= ref_min_sc and _hints_same_family(hint, el.comp_type):
+                    prev = best_active_pn.get(el.id)
+                    if prev is None or sc > prev[0]:
+                        best_active_pn[el.id] = (sc, gbox, fdir, info, s_pred)
+
+        # Emit unique rescued RefDes tokens (highest score first, sheet-wide unique for unseeded scan)
+        for _, (sc, (fx0, fy0, fx1, fy1), fdir, info, raw_pred) in sorted(
+            best_active_ref.items(), key=lambda kv: kv[1][0], reverse=True
+        ):
+            ref_txt = str(info["text"]).upper()
+            fcx, fcy = 0.5 * (fx0 + fx1), 0.5 * (fy0 + fy1)
+            if ref_txt in existing_ref_locs:
+                continue
+            existing_ref_locs.setdefault(ref_txt, []).append((fcx, fcy))
+            nt = AnnotatedTextToken(
+                text=info["text"],
+                raw_text=raw_pred,
+                cx=fcx,
+                cy=fcy,
+                bbox=(fx0, fy0, fx1 - fx0, fy1 - fy0),
+                score=sc,
+                role="refdes",
+                comp_hint=info.get("comp_hint"),
+                direction=fdir,
+                angle_deg=270.0 if fdir == "V_DOWN" else (90.0 if fdir == "V" else 0.0),
+            )
+            _set_token_extra(nt, {"source": "active_component_rescan"})
+            nt.category = classify_token_category(nt)
+            added_tokens.append(nt)
+            rescued_boxes.append((fx0, fy0, fx1, fy1))
+
+        # Emit rescued Value & PartNumber tokens (spatially deduped against newly rescued boxes)
+        for role_name, best_map in (("value", best_active_val), ("part_number", best_active_pn)):
+            for _, (sc, (fx0, fy0, fx1, fy1), fdir, info, raw_pred) in sorted(
+                best_map.items(), key=lambda kv: kv[1][0], reverse=True
+            ):
+                if any(_box_overlap_frac((fx0, fy0, fx1, fy1), rb) >= 0.55 for rb in rescued_boxes):
+                    continue
+                fcx, fcy = 0.5 * (fx0 + fx1), 0.5 * (fy0 + fy1)
+                nt = AnnotatedTextToken(
+                    text=info["text"],
+                    raw_text=raw_pred,
+                    cx=fcx,
+                    cy=fcy,
+                    bbox=(fx0, fy0, fx1 - fx0, fy1 - fy0),
+                    score=sc,
+                    role=role_name,
+                    comp_hint=info.get("comp_hint"),
+                    parsed_value=info.get("parsed_value") if role_name == "value" else None,
+                    direction=fdir,
+                    angle_deg=270.0 if fdir == "V_DOWN" else (90.0 if fdir == "V" else 0.0),
+                )
+                _set_token_extra(nt, {"source": "active_component_rescan"})
+                nt.category = classify_token_category(nt)
+                added_tokens.append(nt)
+                rescued_boxes.append((fx0, fy0, fx1, fy1))
+
+        # -------------------------------------------------------------------
+        # Pass 3: Active IC / Op-amp interior Part-Number re-scan
+        # Recovers large-font or stipple-shaded interior IC part numbers
+        # (e.g. 'μPC1161', 'HA11211', 'STK-463', 'RC4558P-L') when primary
+        # tiled detection fragments giant text inside an IC/op-amp body.
+        # -------------------------------------------------------------------
+        ic_pn_jobs: List[Tuple[DetectedElement, Tuple[int, int, int, int], np.ndarray]] = []
+        has_color_bg = (
+            color_bgr is not None
+            and color_bgr.ndim == 3
+            and color_bgr.shape[:2] == (h_g, w_g)
+        )
+        for el in elements:
+            if el.comp_type not in ("ic", "opamp", "opamp2"):
+                continue
+            ex, ey, ew, eh = el.bbox
+            if min(ew, eh) < 90 or max(ew, eh) > 3200:
+                continue
+            if excl_rects and _point_in_any_rect(el.cx, el.cy, excl_rects):
+                continue
+            near_ic_r = max(90.0, 0.35 * max(ew, eh))
+            if _has_near_role(el, pn_tokens, near_ic_r):
+                continue
+            ix0 = max(0, ex + int(round(0.08 * ew)))
+            iy0 = max(0, ey + int(round(0.10 * eh)))
+            ix1 = min(w_g, ex + ew - int(round(0.08 * ew)))
+            iy1 = min(h_g, ey + eh - int(round(0.10 * eh)))
+            rw, rh = ix1 - ix0, iy1 - iy0
+            if rw < 60 or rh < 40:
+                continue
+            roi_g = src_gray[iy0:iy1, ix0:ix1]
+            if has_color_bg:
+                roi_c = color_bgr[iy0:iy1, ix0:ix1]
+                rb = roi_c[:, :, 0].astype(np.int16)
+                rr = roi_c[:, :, 2].astype(np.int16)
+                ink_ic = ((roi_g < 158) & ((rr - rb) < 35)).astype(np.uint8) * 255
+                clean_ic_g = roi_g.copy()
+                clean_ic_g[(rr - rb) >= 28] = 255
+            else:
+                bg_p = int(np.percentile(roi_g, 75))
+                thr_ic = min(162, max(85, bg_p - 26))
+                ink_ic = (roi_g < thr_ic).astype(np.uint8) * 255
+                clean_ic_g = roi_g
+            wk_ic = max(32, min(min(rw, rh) - 2, int(round(0.24 * min(ew, eh)))))
+            if wk_ic >= 24:
+                hw_ic = cv2.morphologyEx(ink_ic, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk_ic, 1)))
+                vw_ic = cv2.morphologyEx(ink_ic, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wk_ic)))
+                ink_ic = cv2.bitwise_and(ink_ic, cv2.bitwise_not(cv2.bitwise_or(hw_ic, vw_ic)))
+            n_ic, _, st_ic, _ = cv2.connectedComponentsWithStats(ink_ic, connectivity=8)
+            if n_ic <= 2:
+                continue
+            min_gh = max(12, int(round(0.03 * eh)))
+            max_gh = int(round(0.45 * eh))
+            max_gw = int(round(0.35 * ew))
+            ic_glyphs: List[Tuple[int, int, int, int, int, int]] = []
+            for cid in range(1, n_ic):
+                gx = int(st_ic[cid, cv2.CC_STAT_LEFT])
+                gy = int(st_ic[cid, cv2.CC_STAT_TOP])
+                gcw = int(st_ic[cid, cv2.CC_STAT_WIDTH])
+                gch = int(st_ic[cid, cv2.CC_STAT_HEIGHT])
+                ga = int(st_ic[cid, cv2.CC_STAT_AREA])
+                if ga < 20 or gch < min_gh or gch > max_gh or gcw > max_gw:
+                    continue
+                ic_glyphs.append((gx, gy, gx + gcw, gy + gch, gcw, gch))
+            if len(ic_glyphs) < 3:
+                continue
+            ic_glyphs.sort(key=lambda g: (g[0], g[1]))
+            g_used: Set[int] = set()
+            ic_words: List[Tuple[int, int, int, int, int]] = []
+            for gi, g in enumerate(ic_glyphs):
+                if gi in g_used:
+                    continue
+                g_used.add(gi)
+                wx0, wy0, wx1, wy1 = g[0], g[1], g[2], g[3]
+                mh = g[5]
+                cnt_g = 1
+                changed = True
+                while changed and cnt_g < 16:
+                    changed = False
+                    for gj, g2 in enumerate(ic_glyphs):
+                        if gj in g_used:
+                            continue
+                        dx = g2[0] - wx1
+                        ov_y = max(0, min(wy1, g2[3]) - max(wy0, g2[1]))
+                        if (
+                            -8 <= dx <= max(10, int(round(0.42 * max(mh, g2[5]))))
+                            and ov_y >= int(round(0.45 * min(wy1 - wy0, g2[5])))
+                            and 0.45 * mh <= g2[5] <= 2.1 * mh
+                        ):
+                            g_used.add(gj)
+                            wx0 = min(wx0, g2[0])
+                            wy0 = min(wy0, g2[1])
+                            wx1 = max(wx1, g2[2])
+                            wy1 = max(wy1, g2[3])
+                            mh = max(mh, g2[5])
+                            cnt_g += 1
+                            changed = True
+                if cnt_g >= 2:
+                    ic_words.append((wx0, wy0, wx1, wy1, cnt_g))
+            if not ic_words:
+                continue
+            # Build candidate boxes: single words (>=3 glyphs) + adjacent same-baseline 2-word pairs
+            ic_cands: List[Tuple[int, int, int, int]] = []
+            for wx0, wy0, wx1, wy1, cnt_g in ic_words:
+                if cnt_g >= 3:
+                    ic_cands.append((wx0, wy0, wx1, wy1))
+            ic_words.sort(key=lambda r: (r[0], r[1]))
+            for wi in range(len(ic_words)):
+                ax0, ay0, ax1, ay1, ac = ic_words[wi]
+                ah = ay1 - ay0
+                for wj in range(wi + 1, len(ic_words)):
+                    bx0, by0, bx1, by1, bc = ic_words[wj]
+                    if ac + bc < 4:
+                        continue
+                    bh_w = by1 - by0
+                    gap_w = bx0 - ax1
+                    if gap_w < -6 or gap_w > max(14, int(round(0.75 * max(ah, bh_w)))):
+                        continue
+                    ov_y = max(0, min(ay1, by1) - max(ay0, by0))
+                    if ov_y < int(round(0.45 * min(ah, bh_w))):
+                        continue
+                    if bh_w < 0.52 * ah or bh_w > 1.90 * ah:
+                        continue
+                    ux0, uy0, ux1, uy1 = min(ax0, bx0), min(ay0, by0), max(ax1, bx1), max(ay1, by1)
+                    if (ux1 - ux0) <= int(round(0.88 * rw)):
+                        ic_cands.append((ux0, uy0, ux1, uy1))
+                        break
+            for cx0_l, cy0_l, cx1_l, cy1_l in ic_cands[:12]:
+                pad_c = max(4, int(round(0.10 * (cy1_l - cy0_l))))
+                px0 = max(0, cx0_l - pad_c)
+                py0 = max(0, cy0_l - pad_c)
+                px1 = min(rw, cx1_l + pad_c)
+                py1 = min(rh, cy1_l + pad_c)
+                crop_ic = clean_ic_g[py0:py1, px0:px1]
+                if crop_ic.size > 0:
+                    ic_pn_jobs.append((el, (ix0 + px0, iy0 + py0, ix0 + px1, iy0 + py1), crop_ic))
+            if len(ic_pn_jobs) >= 60:
+                break
+
+        rescued_ic_pn_boxes: List[Tuple[Tuple[int, int, int, int], str]] = []
+        if ic_pn_jobs:
+            try:
+                ic_preds = recognize_general_ocr_crops([j[2] for j in ic_pn_jobs], strip_borders=True)
+            except Exception:
+                ic_preds = []
+            best_ic_pn: Dict[str, Tuple[float, Tuple[int, int, int, int], Dict[str, Any], str]] = {}
+            for (el, gbox, _), (pred_txt, pred_sc) in zip(ic_pn_jobs, ic_preds):
+                sc = float(pred_sc)
+                s_pred = (pred_txt or "").strip()
+                if not s_pred or sc < 0.85:
+                    continue
+                info = classify_text_token(s_pred)
+                if info.get("role") != "part_number":
+                    continue
+                hint = info.get("comp_hint")
+                if not _hints_same_family(hint, el.comp_type):
+                    continue
+                prev = best_ic_pn.get(el.id)
+                if prev is None or sc > prev[0] or (abs(sc - prev[0]) < 0.03 and len(str(info["text"])) > len(str(prev[2]["text"]))):
+                    best_ic_pn[el.id] = (sc, gbox, info, s_pred)
+            for _, (sc, (fx0, fy0, fx1, fy1), info, raw_pred) in sorted(
+                best_ic_pn.items(), key=lambda kv: kv[1][0], reverse=True
+            ):
+                fcx, fcy = 0.5 * (fx0 + fx1), 0.5 * (fy0 + fy1)
+                nt = AnnotatedTextToken(
+                    text=info["text"],
+                    raw_text=raw_pred,
+                    cx=fcx,
+                    cy=fcy,
+                    bbox=(fx0, fy0, fx1 - fx0, fy1 - fy0),
+                    score=sc,
+                    role="part_number",
+                    comp_hint=info.get("comp_hint"),
+                    direction="H",
+                    angle_deg=0.0,
+                )
+                _set_token_extra(nt, {"source": "active_ic_interior_rescan"})
+                nt.category = classify_token_category(nt)
+                added_tokens.append(nt)
+                rescued_boxes.append((fx0, fy0, fx1, fy1))
+                rescued_ic_pn_boxes.append(((fx0, fy0, fx1, fy1), str(info["text"]).upper()))
+
+    if not added_tokens:
+        return tokens
+
+    # Drop weak (< 0.45) clipped non-RefDes fragments buried inside newly rescued boxes (e.g. '5n' inside 'R57'),
+    # plus clipped substring fragments buried inside newly rescued IC part numbers (e.g. 'C116' inside 'UPC1161').
+    cleaned: List[AnnotatedTextToken] = []
+    for t in tokens:
+        tb = (t.bbox[0], t.bbox[1], t.bbox[0] + t.bbox[2], t.bbox[1] + t.bbox[3])
+        if t.score < 0.45 and t.role != "refdes":
+            if any(_box_overlap_frac(tb, rb) >= 0.50 for rb in rescued_boxes):
+                continue
+        if cfg.enable_component_active_rescan and rescued_ic_pn_boxes and t.role != "part_number":
+            tn = (t.text or "").upper()
+            if any(
+                _box_overlap_frac(tb, pbox) >= 0.65 and (not tn or tn in ptxt or t.role == "other")
+                for pbox, ptxt in rescued_ic_pn_boxes
+            ):
+                continue
+        cleaned.append(t)
+    cleaned.extend(added_tokens)
+    return cleaned
 
 
 def _bisect_large_cluster(
@@ -6158,7 +9522,7 @@ def annotate_large_sheet_elements(
     # Precompute sheet-wide R/VR RefDes records so bisected sub-clusters still see their full stage series
     sheet_res_refs: List[Tuple[float, float, int, str]] = []
     for t in tok_list:
-        if t.role == "refdes" and t.comp_hint == "res":
+        if t.role == "refdes" and t.comp_hint in ("res", "varres"):
             rn = _extract_res_refdes_num(t.text)
             if rn is not None:
                 sheet_res_refs.append((t.cx, t.cy, rn, t.text.upper()))
@@ -6177,7 +9541,7 @@ def annotate_large_sheet_elements(
         for sub_e, sub_t in sub_clusters:
             if sub_e and sub_t:
                 stage_ctx: Optional[List[Tuple[float, float, int, str]]] = None
-                if sheet_res_ref_tree is not None and any(e.comp_type == "res" for e in sub_e):
+                if sheet_res_ref_tree is not None and any(e.comp_type in ("res", "varres") for e in sub_e):
                     min_x = min(e.cx for e in sub_e)
                     max_x = max(e.cx for e in sub_e)
                     min_y = min(e.cy for e in sub_e)
@@ -6258,11 +9622,16 @@ def annotate_large_sheet_elements(
                 d_ce, _, _ = _token_element_distance(pn_tok, el)
                 if d_ce > best_d:
                     continue
-                # Guard: do not steal from a much closer different part_number token
+                # Guard: do not steal from a genuinely LOCAL dedicated part_number token
+                # (never let a distant top-of-stage header legend like 'STV3H' 360px away block
+                # an explicit RefDes header match like 'D5, D6 W06A'!)
+                local_pn_guard_r = max(eff_radius * 1.45, 185.0)
                 has_closer_other = any(
                     op is not pn_tok
                     and op.text.upper() != pn_tok.text.upper()
                     and _compatibility_weight(op, el) is not None
+                    and (not op.refdes_list or r_up in {r.upper() for r in op.refdes_list})
+                    and _token_element_distance(op, el)[0] <= local_pn_guard_r
                     and _token_element_distance(op, el)[0] + 35.0 < d_ce
                     for op in all_pn_toks
                 )

@@ -39,6 +39,10 @@ export STRIPE_WEBHOOK_SECRET="whsec_..."      # optional, verifies POST /api/pay
 ./.venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
+## Original Schematics
+
+Reference full-resolution receiver service-manual scans (`pioneer_sx550.png`, `pioneer_sx3700.jpg`, `yamaha_cr620.jpg`, `toshiba_sa725.jpg`, `pioneer_sx550_overview.jpg`) and vintage single-circuit `.gif` schematics live under `schematics/` (see `schematics/README.md`). Strictly held-out scans reserved for validation only live under `schematics/validation/`.
+
 ## Run Tests & Benchmark
 
 ```bash

@@ -669,33 +669,46 @@ def _detect_opamps(
             continue
 
         _, _, _, apex_dir = _tri_apex_and_base(tri)
-        if apex_dir not in ("L", "R"):
+        if apex_dir not in ("L", "R", "U", "D"):
             continue
 
         ports = find_ports_for_bbox(bbox, wire_segs, margin=14)
-        base_side = "L" if apex_dir == "R" else "R"
-        apex_side = apex_dir
+        base_side = {"R": "L", "L": "R", "U": "B", "D": "T"}[apex_dir]
+        apex_side = {"R": "R", "L": "L", "U": "T", "D": "B"}[apex_dir]
+        rail_sides = ("T", "B") if apex_dir in ("L", "R") else ("L", "R")
         base_ports = [p for p in ports if p["side"] == base_side]
         apex_ports = [p for p in ports if p["side"] == apex_side]
-        rail_ports = [p for p in ports if p["side"] in ("T", "B")]
+        rail_ports = [p for p in ports if p["side"] in rail_sides]
 
-        # Primary requirement: >=2 wire ports on flat vertical base edge and >=1 at apex
+        # Primary requirement: >=2 wire ports on flat base edge and >=1 at apex
         strong_match = len(base_ports) >= 2 and len(apex_ports) >= 1
 
         # Fallback for noisy real scans where one input stub was put in symbol_segments
         relaxed_match = False
         if not strong_match and tri.area >= 480.0 and not tri.is_filled and len(base_ports) >= 1 and len(apex_ports) >= 1:
             extra_stubs = 0
-            edge_x = float(bx) if base_side == "L" else float(bx + bw)
-            for s in sym_segs:
-                if s.id in used_seg_ids or _seg_orient(s) != "H":
-                    continue
-                sx0, sx1 = min(s.x1, s.x2), max(s.x1, s.x2)
-                if by <= s.my <= by + bh:
-                    if base_side == "L" and sx0 < edge_x - 3 and abs(sx1 - edge_x) <= 8:
-                        extra_stubs += 1
-                    elif base_side == "R" and sx1 > edge_x + 3 and abs(sx0 - edge_x) <= 8:
-                        extra_stubs += 1
+            if apex_dir in ("L", "R"):
+                edge_x = float(bx) if base_side == "L" else float(bx + bw)
+                for s in sym_segs:
+                    if s.id in used_seg_ids or _seg_orient(s) != "H":
+                        continue
+                    sx0, sx1 = min(s.x1, s.x2), max(s.x1, s.x2)
+                    if by <= s.my <= by + bh:
+                        if base_side == "L" and sx0 < edge_x - 3 and abs(sx1 - edge_x) <= 8:
+                            extra_stubs += 1
+                        elif base_side == "R" and sx1 > edge_x + 3 and abs(sx0 - edge_x) <= 8:
+                            extra_stubs += 1
+            else:
+                edge_y = float(by) if base_side == "T" else float(by + bh)
+                for s in sym_segs:
+                    if s.id in used_seg_ids or _seg_orient(s) != "V":
+                        continue
+                    sy0, sy1 = min(s.y1, s.y2), max(s.y1, s.y2)
+                    if bx <= s.mx <= bx + bw:
+                        if base_side == "T" and sy0 < edge_y - 3 and abs(sy1 - edge_y) <= 8:
+                            extra_stubs += 1
+                        elif base_side == "B" and sy1 > edge_y + 3 and abs(sy0 - edge_y) <= 8:
+                            extra_stubs += 1
             if len(base_ports) + extra_stubs >= 2:
                 relaxed_match = True
 
@@ -704,7 +717,7 @@ def _detect_opamps(
 
         total_ports = len(ports)
         comp_type = "opamp2" if (total_ports >= 4 or len(rail_ports) >= 1) else "opamp"
-        rot = "M0" if apex_dir == "L" else "R0"
+        rot = {"R": "R0", "L": "M0", "D": "R90", "U": "R270"}[apex_dir]
         conf = 0.95 if (strong_match and total_ports >= 4) else (0.93 if strong_match else 0.84)
 
         el = DetectedElement(
@@ -716,8 +729,14 @@ def _detect_opamps(
             rotation=rot,
             confidence=conf,
             ports=ports,
+            annotations={
+                "ic_shape": "triangle",
+                "apex_dir": apex_dir,
+            },
             vector_evidence={
                 "triangle_id": tri.id,
+                "triangular_ic": True,
+                "ic_shape": "triangle",
                 "area": round(tri.area, 1),
                 "apex_dir": apex_dir,
                 "base_port_count": len(base_ports),
@@ -1523,23 +1542,35 @@ def _detect_zener_wings_on_bar(
     base_len: float,
     tri_span: float,
 ) -> List[VecSegment]:
-    """Find bent Zener cathode wings attached near both endpoints of `bar`."""
+    """
+    Find bent Zener cathode wings attached near both endpoints of `bar`.
+    Requires genuine wings projecting to OPPOSITE sides of the cathode bar line
+    so thick straight cathode bar end-caps never trigger false Zeners.
+    """
     bar_ang = _seg_angle_deg(bar)
     bar_len = _seg_len(bar)
+    if bar_len < 6.0:
+        return []
     end_a = (bar.x1, bar.y1)
     end_b = (bar.x2, bar.y2)
-    end_tol = max(6.0, 0.38 * bar_len)
+    bvx = (end_b[0] - end_a[0]) / bar_len
+    bvy = (end_b[1] - end_a[1]) / bar_len
+    # Unit normal to cathode bar
+    bnx, bny = -bvy, bvx
+    end_tol = max(5.0, 0.34 * bar_len)
+    min_wing_len = max(3.5, 0.18 * bar_len)
+    min_perp_proj = max(2.2, 0.12 * bar_len)
 
-    wings_a: List[VecSegment] = []
-    wings_b: List[VecSegment] = []
+    wings_a: List[Tuple[VecSegment, float]] = []
+    wings_b: List[Tuple[VecSegment, float]] = []
     for s in sym_segs:
         if s.id in used_seg_ids or s.id in bar_src_ids:
             continue
         sl = _seg_len(s)
-        if not (2.5 <= sl <= max(18.0, 0.95 * bar_len)):
+        if not (min_wing_len <= sl <= max(18.0, 0.90 * bar_len)):
             continue
         adiff = _angle_diff(_seg_angle_deg(s), bar_ang)
-        if adiff < 15.0:
+        if adiff < 22.0:
             continue
         # Reject the diode triangle's own sloped edges reaching back to base_mid
         if (
@@ -1551,15 +1582,28 @@ def _detect_zener_wings_on_bar(
             and sl > 0.72 * tri_span
         ):
             continue
-        da = min(math.hypot(s.x1 - end_a[0], s.y1 - end_a[1]), math.hypot(s.x2 - end_a[0], s.y2 - end_a[1]))
-        db = min(math.hypot(s.x1 - end_b[0], s.y1 - end_b[1]), math.hypot(s.x2 - end_b[0], s.y2 - end_b[1]))
+        d_a1 = math.hypot(s.x1 - end_a[0], s.y1 - end_a[1])
+        d_a2 = math.hypot(s.x2 - end_a[0], s.y2 - end_a[1])
+        da = min(d_a1, d_a2)
+        d_b1 = math.hypot(s.x1 - end_b[0], s.y1 - end_b[1])
+        d_b2 = math.hypot(s.x2 - end_b[0], s.y2 - end_b[1])
+        db = min(d_b1, d_b2)
         if da <= end_tol and da < db:
-            wings_a.append(s)
+            far_pt = (s.x2, s.y2) if d_a1 <= d_a2 else (s.x1, s.y1)
+            perp_sign = (far_pt[0] - end_a[0]) * bnx + (far_pt[1] - end_a[1]) * bny
+            if abs(perp_sign) >= min_perp_proj:
+                wings_a.append((s, perp_sign))
         elif db <= end_tol and db < da:
-            wings_b.append(s)
+            far_pt = (s.x2, s.y2) if d_b1 <= d_b2 else (s.x1, s.y1)
+            perp_sign = (far_pt[0] - end_b[0]) * bnx + (far_pt[1] - end_b[1]) * bny
+            if abs(perp_sign) >= min_perp_proj:
+                wings_b.append((s, perp_sign))
 
-    if wings_a and wings_b:
-        return [wings_a[0], wings_b[0]]
+    # Match one wing on each end projecting to OPPOSITE sides of the cathode bar!
+    for wa, pa in wings_a:
+        for wb, pb in wings_b:
+            if pa * pb < 0.0:
+                return [wa, wb]
     return []
 
 
