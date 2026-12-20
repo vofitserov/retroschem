@@ -26,7 +26,7 @@ def run_tiled_vision(ctx: LargeSheetContext, detector: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Step A2: geometric sweep for op-amp triangles & diagonal bridge diodes missed by YOLO
+# Step A2: geometric sweep for diagonal bridge diodes missed by YOLO
 # ---------------------------------------------------------------------------
 
 def _shift_interior_detection_to_global(el: DetectedElement, tx0: int, ty0: int, tx1: int, ty1: int) -> bool:
@@ -43,15 +43,14 @@ def _shift_interior_detection_to_global(el: DetectedElement, tx0: int, ty0: int,
     return True
 
 
-def _scan_tile_for_opamps_and_bridges(
+def _scan_tile_for_bridges(
     ctx: LargeSheetContext,
     tw: Any,
-    dims: Tuple[int, int, int, int],
+    dims: Tuple[int, int],
 ) -> List[DetectedElement]:
     from ..diode_verifier import detect_diagonal_bridge_diodes
-    from ..ic_pin_extractor import detect_triangular_opamps
 
-    tri_min_dim, tri_max_dim, bridge_min_dim, bridge_max_dim = dims
+    bridge_min_dim, bridge_max_dim = dims
     elements = ctx.elements
     tx0, ty0, tx1, ty1 = int(tw.x0), int(tw.y0), int(tw.x1), int(tw.y1)
     local_exist = [
@@ -74,24 +73,10 @@ def _scan_tile_for_opamps_and_bridges(
     ]
     tile_bin = _binarize_tile_fast(ctx.gray[ty0:ty1, tx0:tx1], ctx.opts)
     tile_bgr = ctx.bgr_work[ty0:ty1, tx0:tx1] if ctx.bgr_work is not None else None
-    local_found = detect_triangular_opamps(
-        tile_bin,
-        existing_elements=local_exist,
-        bgr=tile_bgr,
-        exclude_rects=local_excl,
-        min_dim=tri_min_dim,
-        max_dim=tri_max_dim,
-    )
     shifted: List[DetectedElement] = []
-    for op in local_found:
-        if not _shift_interior_detection_to_global(op, tx0, ty0, tx1, ty1):
-            continue
-        op.comp_type = "opamp"
-        shifted.append(op)
-
     local_bridge = detect_diagonal_bridge_diodes(
         tile_bin,
-        existing_elements=local_exist + local_found,
+        existing_elements=local_exist,
         bgr=tile_bgr,
         exclude_rects=local_excl,
         min_dim=bridge_min_dim,
@@ -118,17 +103,15 @@ def _overlaps_existing(op: DetectedElement, elements: Sequence[DetectedElement])
     return False
 
 
-def detect_missed_opamps_and_bridges(ctx: LargeSheetContext) -> None:
-    """Scan active (non-legend) tiles for op-amp triangles and 45-degree bridge diodes."""
+def detect_missed_bridge_diodes(ctx: LargeSheetContext) -> None:
+    """Scan active (non-legend) tiles for 45-degree bridge diodes."""
     tile_plan = ctx.tile_plan
     est_sym_px = float(getattr(tile_plan, "estimated_symbol_px", 80.0) or 80.0)
     dims = (
-        max(36, int(round(est_sym_px * 0.50))),
-        max(480, int(round(est_sym_px * 6.5))),
         max(16, int(round(est_sym_px * 0.25))),
         max(110, int(round(est_sym_px * 1.65))),
     )
-    active_tri_windows = [
+    active_windows = [
         tw
         for tw in getattr(tile_plan, "active_windows", tile_plan.windows)
         if not any(
@@ -136,24 +119,24 @@ def detect_missed_opamps_and_bridges(ctx: LargeSheetContext) -> None:
             for bx0, by0, bx1, by1 in ctx.non_circuit_blocks
         )
     ]
-    if not active_tri_windows:
+    if not active_windows:
         return
 
     def _scan(tw: Any) -> List[DetectedElement]:
-        return _scan_tile_for_opamps_and_bridges(ctx, tw, dims)
+        return _scan_tile_for_bridges(ctx, tw, dims)
 
-    extra_opamps: List[DetectedElement] = []
-    if ctx.max_workers > 1 and len(active_tri_windows) > 1:
+    extra_bridges: List[DetectedElement] = []
+    if ctx.max_workers > 1 and len(active_windows) > 1:
         with ThreadPoolExecutor(max_workers=ctx.max_workers) as pool:
-            for batch in pool.map(propagate(_scan), active_tri_windows):
-                extra_opamps.extend(batch)
+            for batch in pool.map(propagate(_scan), active_windows):
+                extra_bridges.extend(batch)
     else:
-        for tw in active_tri_windows:
-            extra_opamps.extend(_scan(tw))
+        for tw in active_windows:
+            extra_bridges.extend(_scan(tw))
 
     # Deduplicate across overlapping tiles against existing elements & each other
     elements = ctx.elements
-    for op in sorted(extra_opamps, key=lambda e: -e.confidence):
+    for op in sorted(extra_bridges, key=lambda e: -e.confidence):
         if not _overlaps_existing(op, elements):
             op.id = f"vis_tri_{len(elements) + 1}"
             elements.append(op)

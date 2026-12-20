@@ -13,7 +13,7 @@ from ...models import CVOptions
 from .annotate_stage import annotate_with_ocr
 from .context import LargeSheetContext, renumber_elements
 from .detect_stage import (
-    detect_missed_opamps_and_bridges,
+    detect_missed_bridge_diodes,
     detect_variable_passives_and_plus_marks,
     run_tiled_vision,
     verify_diode_polarity,
@@ -85,7 +85,7 @@ def _extract_large_schematic(
         symbol_px=getattr(ctx.tile_plan, "estimated_symbol_px", None) or None,
         stroke_w=sheet_stroke_width(ctx.gray),
     )
-    detect_missed_opamps_and_bridges(ctx)
+    detect_missed_bridge_diodes(ctx)
     verify_diode_polarity(ctx)
     detect_variable_passives_and_plus_marks(ctx)
 

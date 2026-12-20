@@ -44,8 +44,8 @@ def _inner_pink_fraction(ctx: LargeSheetContext, x: int, y: int, w: int, h: int,
 
 
 def _refine_ic_frame(ctx: LargeSheetContext, idx: int, el: DetectedElement) -> bool:
-    """Snap one `ic` box to its ink frame (or re-type it as an op-amp). Returns False to drop it."""
-    from ..ic_pin_extractor import has_valid_ic_frame, has_valid_opamp_triangle, snap_ic_bbox_to_frame
+    """Snap one `ic` box to its ink frame. Returns False to drop it."""
+    from ..ic_pin_extractor import has_valid_ic_frame, snap_ic_bbox_to_frame
 
     elements, opts, bgr_work = ctx.elements, ctx.opts, ctx.bgr_work
     bx, by, bw, bh = el.bbox
@@ -80,20 +80,6 @@ def _refine_ic_frame(ctx: LargeSheetContext, idx: int, el: DetectedElement) -> b
             and (inner_pink_frac >= _sp("color_ic_pink_frac_min") or (el.confidence >= 0.85 and min(sw, sh) >= 120))
         )
         if not is_shaded_badged_ic:
-            # A non-rectangular 'ic' box may actually be a triangular op-amp
-            tri_check_bin = roi_bin
-            if bgr_work is not None and inner_pink_frac >= _sp("color_ic_pink_frac_min"):
-                tri_check_bin = _binarize_tile_fast(bgr_work[ry0:ry1, rx0:rx1, 2], opts)
-            is_tri, tri_dir, tri_local = has_valid_opamp_triangle(tri_check_bin, (bx - rx0, by - ry0, bw, bh))
-            if is_tri and enclosed_after < 2:
-                el.comp_type = "opamp"
-                el.bbox = (tri_local[0] + rx0, tri_local[1] + ry0, tri_local[2], tri_local[3])
-                el.cx = el.bbox[0] + 0.5 * el.bbox[2]
-                el.cy = el.bbox[1] + 0.5 * el.bbox[3]
-                el.rotation = {"R": "R0", "L": "M0", "D": "R90", "U": "R270"}[tri_dir]
-                el.annotations["ic_shape"] = "triangle"
-                el.annotations["apex_dir"] = tri_dir
-                return True
             if not el.part_number or min(sw, sh) < 16 or max(sw, sh) / max(1.0, float(min(sw, sh))) > 9.5:
                 return False
     el.bbox = (gx, gy, sw, sh)

@@ -83,7 +83,6 @@ from .graph_tracer import (
 )
 from .ic_pin_extractor import (
     bind_traced_nets_to_ic_pins,
-    detect_triangular_opamps,
     enrich_ic_elements_with_pins,
 )
 from .ocr_annotator import (
@@ -1870,7 +1869,7 @@ def extract_components_layer(
 ) -> ComponentsLayer:
     """
     Layer 3 — Components Layer:
-      Runs vectorization, wire-immune triangular op-amp detection, and YOLOv11n-pose detection on the
+      Runs vectorization and YOLOv11n-pose detection on the
       dotted-line-free & text-free canvas (`text_layer.no_text_gray` / `no_text_binary`).
 
       Stores component locations with exact connection points (`ports` / `ic_pins`),
@@ -1895,16 +1894,7 @@ def extract_components_layer(
         if not existing_b:
             vg.border_segments = list(bg_layer.border_segments)
 
-    # 2. Wire-immune triangular op-amp detector (recovers op-amps YOLO misses on low-res tiles)
-    tri_opamps = detect_triangular_opamps(
-        sym_bin,
-        existing_elements=[],
-        bgr=text_layer.no_text_bgr,
-    )
-    for idx_t, op_el in enumerate(tri_opamps, start=1):
-        op_el.id = f"tri_opamp_{idx_t}"
-
-    # 3. YOLOv11n-pose detection strictly on text-free, block-outline-free grayscale!
+    # 2. YOLOv11n-pose detection strictly on text-free, block-outline-free grayscale!
     vision_res: Optional[Any] = None
     if use_vision_model and _get_vision_detector is not None:
         try:
@@ -1943,7 +1933,6 @@ def extract_components_layer(
     geom = fuse_vision_and_vector_geometry(
         vision_res=vision_res,
         vg=vg,
-        tri_opamps=tri_opamps,
         ocr_tokens_for_ghost_guard=text_layer.tokens if text_layer.tokens else None,
         binary=sym_bin,
         gray=text_layer.no_text_gray,

@@ -5,7 +5,7 @@ Comprehensive unit & real-schematic integration tests for:
      component-connected boundary edge-port promotion).
   2. First-Class Triangular Integrated Circuits (Op-Amps):
      - 4-orientation (`R`, `L`, `U`, `D`) wire-immune hollow-triangle detection
-       (`detect_triangular_opamps`, `has_valid_opamp_triangle`) + `+`/`-` polarity detection,
+       (NN op-amp detection + triangle geometry fit) + `+`/`-` polarity detection,
      - Rescue of triangular op-amps misclassified as rectangular `ic`,
      - Low-DPI & hi-res real Pioneer `TA7136P` / `NE5532` triangular op-amp extraction,
      - Triangular LTspice `.asy` symbol export (triangle `LINE Normal` walls + sloped pin stubs),
@@ -43,11 +43,7 @@ from backend.vector_decomp.graph_tracer import (
     enforce_strictly_connected_wires,
     project_trace_to_schematic_grid,
 )
-from backend.vector_decomp.ic_pin_extractor import (
-    detect_triangular_opamps,
-    enrich_ic_elements_with_pins,
-    has_valid_opamp_triangle,
-)
+from backend.vector_decomp.ic_pin_extractor import enrich_ic_elements_with_pins
 from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import get_world_pins, snap_to_grid
 
@@ -366,30 +362,10 @@ def _draw_synthetic_opamp_canvas(apex_dir: str = "R", flipped_pol: bool = False)
     return img
 
 
-@pytest.mark.parametrize("apex_dir", ["R", "L", "U", "D"])
-def test_detect_triangular_opamps_all_four_orientations(apex_dir: str):
-    """Triangular op-amp detector recognizes right, left, upward, and downward op-amps + 5 leads."""
-    gray = _draw_synthetic_opamp_canvas(apex_dir=apex_dir, flipped_pol=False)
-    binary = (gray < 180).astype(np.uint8) * 255
-
-    found = detect_triangular_opamps(binary)
-    assert len(found) == 1, f"apex_dir={apex_dir}: expected 1 triangular opamp, got {found}"
-    op = found[0]
-    assert op.comp_type in ("opamp", "opamp2")
-    assert op.annotations.get("ic_shape") == "triangle"
-    assert op.annotations.get("apex_dir") == apex_dir
-    assert len(op.ports) >= 5
-    if apex_dir in ("R", "L"):
-        assert op.annotations.get("invert_polarity_flipped") is False
-
-
 def test_triangular_opamp_polarity_flip_and_ic_misclassification_rescue():
     """Verify flipped +/- polarity detection AND rescuing a YOLO 'ic' box on a triangle to 'opamp'."""
     gray = _draw_synthetic_opamp_canvas(apex_dir="R", flipped_pol=True)
     binary = (gray < 180).astype(np.uint8) * 255
-
-    is_tri, adir, _ = has_valid_opamp_triangle(binary, (108, 68, 144, 144))
-    assert is_tri is True and adir == "R"
 
     # Simulate YOLO misclassifying the triangular op-amp as a rectangular 'ic'
     misclassified = [
@@ -537,18 +513,14 @@ def test_real_schematics_strict_zero_dangling_and_zero_unconnected_wires(fixture
     )
 
 
-def test_lowres_phono_tile_recovers_triangular_opamp_with_zero_dangling_wires():
-    """Previously missed low-DPI Pioneer Phono EQ L-ch tile now detects its triangular op-amp + 0 dangling wires!"""
+def test_lowres_phono_tile_zero_dangling_wires():
+    """Low-DPI Pioneer Phono EQ L-ch tile extracts with 0 dangling / floating wires."""
     tile_path = PIONEER_LOWRES_DIR / "tile_08_phono_eq_lch.png"
     if not tile_path.is_file():
         pytest.skip(f"Fixture not found: {tile_path}")
 
     res = extract_schematic_from_gif(tile_path.read_bytes(), filename=tile_path.name, options=CVOptions())
     sch: SchematicModel = res["schematic"]
-    opamps = [c for c in sch.components if c.type in ("opamp", "opamp2")]
-    assert len(opamps) >= 1, "Expected triangular op-amp recovered on tile_08_phono_eq_lch.png"
-    assert (opamps[0].annotations or {}).get("ic_shape") == "triangle"
-    assert (opamps[0].annotations or {}).get("apex_dir") == "R"
 
     audit = audit_strict_wire_connectivity(sch)
     assert audit["dangling_tips"] == []

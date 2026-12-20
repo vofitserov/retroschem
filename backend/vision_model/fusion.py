@@ -38,7 +38,7 @@ from backend.vector_decomp.schema import (
     VecSegment,
     VectorGraph,
 )
-from backend.vision_model.schema import CLASS_PIN_COUNT, VisionDetection, VisionResult
+from backend.vision_model.schema import VisionDetection, VisionResult
 import logging
 
 _log = logging.getLogger(__name__)
@@ -71,25 +71,6 @@ TYPE_FAMILY: Dict[str, str] = {
     "gnd": "gnd",
 }
 
-_STRUCTURAL_ANN_KEYS: Tuple[str, ...] = (
-    "winding_count",
-    "core_type",
-    "core_bar_count",
-    "loop_count",
-    "coil_bboxes",
-    "has_shield_can",
-    "has_center_tap",
-    "is_tapped_coil",
-    "coil_taps",
-    "coil_pins_refined",
-    "winding_axis",
-    "bulge_dir",
-    "pin_count",
-    "circled",
-    "antenna_type",
-    "rail_port_count",
-    "crystal_terminals",
-)
 
 _TRANSISTOR_TYPES: Set[str] = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
 _DIODE_TYPES: Set[str] = {"diode", "zener"}
@@ -513,177 +494,6 @@ def _infer_missing_structural_metadata(el: DetectedElement, vg: VectorGraph) -> 
         if "core_type" not in ann:
             ev["core_type"] = "air"
             ann["core_type"] = "air"
-
-
-def _supplement_ports_from_vector(
-    vis_el: DetectedElement,
-    vec_el: DetectedElement,
-) -> None:
-    """
-    Preserve exact YOLO pose keypoints as primary ports; only supplement missing pins
-    from matched vector ports when YOLO emitted fewer keypoints than the symbol's pin count.
-    """
-    expected = CLASS_PIN_COUNT.get(vis_el.comp_type, 2)
-    if len(vis_el.ports) >= expected or not vec_el.ports:
-        return
-
-    min_sep = max(8.0, 0.22 * min(vis_el.bbox[2], vis_el.bbox[3]))
-    for vp in vec_el.ports:
-        if len(vis_el.ports) >= expected:
-            break
-        vx = float(vp.get("x", 0.0))
-        vy = float(vp.get("y", 0.0))
-        if all(math.hypot(vx - float(p["x"]), vy - float(p["y"])) >= min_sep for p in vis_el.ports):
-            extra = dict(vp)
-            extra.setdefault("source", "vector")
-            vis_el.ports.append(extra)
-
-
-def _enrich_vision_with_vector(
-    vis_el: DetectedElement,
-    vec_el: DetectedElement,
-    origin: str,
-) -> None:
-    """Enrich a Vision-derived DetectedElement with deterministic vector/magnetic evidence."""
-    vev = vec_el.vector_evidence or {}
-    vann = vec_el.annotations or {}
-
-    for k, v in vev.items():
-        if k not in vis_el.vector_evidence:
-            vis_el.vector_evidence[k] = v
-
-    for k in _STRUCTURAL_ANN_KEYS:
-        if k in vann and k not in vis_el.annotations:
-            vis_el.annotations[k] = vann[k]
-        elif k in vev and k not in vis_el.annotations:
-            vis_el.annotations[k] = vev[k]
-
-    vis_el.vector_evidence["matched_vector_type"] = vec_el.comp_type
-    vis_el.vector_evidence["matched_vector_origin"] = origin
-    vis_el.vector_evidence["matched_vector_conf"] = round(float(vec_el.confidence), 4)
-
-    # Preserve dual-supply 5-pin opamp2 when vector confirmed rail ports
-    if (
-        vis_el.comp_type == "opamp"
-        and vec_el.comp_type == "opamp2"
-        and int(vev.get("rail_port_count", 0)) >= 1
-    ):
-        vis_el.comp_type = "opamp2"
-
-    # Preserve deterministic closed IEC resistor rectangles (which may contain text digits inside)
-    # when vision mistakes a vertical rectangular resistor box for a cursive inductor coil
-    if (
-        vis_el.comp_type == "ind"
-        and vec_el.comp_type == "res"
-        and vev.get("style") == "iec_rect"
-        and vec_el.confidence >= 0.88
-    ):
-        vis_el.annotations.setdefault("type_refined_from", "ind")
-        vis_el.comp_type = "res"
-
-    # Let high-confidence structural vector detections refine weak/borderline vision classes
-    vis_conf = float(vis_el.annotations.get("vision_conf", vis_el.confidence))
-    bw_v, bh_v = vis_el.bbox[2], vis_el.bbox[3]
-    elong = float(max(bw_v, bh_v)) / max(1.0, float(min(bw_v, bh_v)))
-    single_coil_confirmed = (
-        vis_el.comp_type == "transformer"
-        and vec_el.comp_type == "ind"
-        and int(vev.get("winding_count", 1)) == 1
-        and len(vev.get("coil_bboxes") or []) <= 1
-        and vec_el.confidence >= 0.90
-        and (vis_conf < 0.58 or (vis_conf < 0.85 and vec_el.confidence >= 0.92 and elong >= 1.85))
-    )
-    if single_coil_confirmed:
-        # Single-winding iron/ferrite-core coil confirmed by magnetic_detector (not a 2-winding transformer!)
-        vis_el.annotations.setdefault("type_refined_from", "transformer")
-        vis_el.comp_type = "ind"
-        vis_el.annotations["winding_count"] = 1
-        vis_el.vector_evidence["winding_count"] = 1
-    elif vis_conf < 0.58 and vec_el.confidence >= 0.85:
-        if vec_el.comp_type == "transformer" and int(vev.get("winding_count", 0)) >= 2:
-            vis_el.comp_type = "transformer"
-        elif vec_el.comp_type == "ic" and int(vev.get("pin_count", 0)) >= 6:
-            vis_el.comp_type = "ic"
-        elif vec_el.comp_type == "antenna" and vev.get("antenna_type") in (
-            "dipole",
-            "whip",
-            "fork_whip",
-            "whip_fork",
-            "whip_trident",
-        ):
-            vis_el.comp_type = "antenna"
-
-    # Boost fused confidence when vision & vector agree on the same type family
-    if _family_of(vis_el.comp_type) == _family_of(vec_el.comp_type):
-        vis_el.confidence = min(
-            0.99,
-            max(vis_el.confidence, 0.55 * vis_el.confidence + 0.45 * vec_el.confidence + 0.06),
-        )
-        vis_el.annotations["source"] = "vision+vector"
-        vis_el.vector_evidence["source"] = "vision+vector"
-
-    _supplement_ports_from_vector(vis_el, vec_el)
-
-
-def _match_vector_to_vision(
-    ve: DetectedElement,
-    vis_elements: Sequence[DetectedElement],
-) -> Optional[int]:
-    """Return the index of the best overlapping vision element for `ve`, or None."""
-    vfam = _family_of(ve.comp_type)
-    v_max = float(max(ve.bbox[2], ve.bbox[3], 1))
-    best_idx: Optional[int] = None
-    best_score = -1.0
-
-    for idx, vd in enumerate(vis_elements):
-        iou, contain, cdist = _bbox_metrics(ve.bbox, vd.bbox)
-        dfam = _family_of(vd.comp_type)
-        d_max = float(max(vd.bbox[2], vd.bbox[3], 1))
-        same_fam = (vfam == dfam)
-
-        matched = False
-        if vd.comp_type == "transformer" and ve.comp_type in ("ind", "transformer", "antenna"):
-            if contain >= 0.38 or iou >= 0.20:
-                matched = True
-        elif same_fam:
-            if iou >= 0.20 or contain >= 0.42 or cdist <= 0.52 * max(v_max, d_max):
-                matched = True
-        else:
-            if iou >= 0.36 or contain >= 0.65 or cdist <= 0.35 * min(v_max, d_max):
-                matched = True
-
-        if not matched:
-            continue
-
-        score = (0.35 if same_fam else 0.0) + 1.2 * iou + 0.6 * contain - (cdist / max(v_max, d_max, 20.0)) * 0.25
-        if score > best_score:
-            best_score = score
-            best_idx = idx
-
-    return best_idx
-
-
-def _keep_unmatched_tri_opamp(
-    ve: DetectedElement,
-    has_vision_detections: bool,
-    vg: VectorGraph,
-) -> bool:
-    """Decide whether a deterministic triangular op-amp with no matching vision box is kept."""
-    if not has_vision_detections:
-        return True
-    ev = ve.vector_evidence or {}
-    if vg.is_dense_sheet:
-        return ve.confidence >= 0.80
-    if ve.comp_type == "opamp2" and int(ev.get("rail_port_count", 0)) >= 1 and ve.confidence >= 0.85:
-        return True
-    if (
-        bool(ev.get("triangular_ic"))
-        and int(ev.get("base_port_count", 0)) >= 2
-        and int(ev.get("apex_port_count", 0)) >= 1
-        and ve.confidence >= 0.86
-    ):
-        return True
-    return ve.confidence >= 0.90
 
 
 def _is_ocr_text_ghost_vision_fp(
@@ -1363,7 +1173,6 @@ def _fuse_junctions_and_crossings_typed(
 def fuse_vision_and_vector_geometry(
     vision_res: Optional[VisionResult],
     vg: VectorGraph,
-    tri_opamps: Sequence[DetectedElement] = (),
     *,
     ocr_tokens_for_ghost_guard: Optional[Sequence[AnnotatedTextToken]] = None,
     vision_conf_thresh: float = 0.28,
@@ -1374,8 +1183,8 @@ def fuse_vision_and_vector_geometry(
     bgr: Optional[np.ndarray] = None,
 ) -> GeometryFusionResult:
     """
-    Layer 3 Geometry-Only Fusion: fuse YOLOv11n-pose detections + deterministic
-    triangular op-amps (`tri_opamps`) + VectorGraph structural metadata + pixel-verified diode/polcap & 45° bridge diodes +
+    Layer 3 Geometry-Only Fusion: fuse YOLOv11n-pose detections + VectorGraph structural
+    metadata + pixel-verified diode/polcap & 45° bridge diodes +
     separated dot junctions, T-junctions, and plain crossings — WITHOUT performing
     OCR label assignment (which runs strictly in Stage 5 after LineLayer tracing).
     """
@@ -1391,10 +1200,7 @@ def fuse_vision_and_vector_geometry(
     )
 
     if not has_vision:
-        raw_elements = [copy.deepcopy(e) for e in tri_opamps]
-        for idx, el in enumerate(raw_elements, start=1):
-            if not el.id:
-                el.id = f"vec_{idx}"
+        raw_elements: List[DetectedElement] = []
         if binary is not None and not vg.is_dense_sheet:
             diag_diodes = detect_diagonal_bridge_diodes(
                 binary,
@@ -1448,30 +1254,7 @@ def fuse_vision_and_vector_geometry(
         _vision_det_to_element(det, alt, vg, binary=binary) for det, alt in kept_vis
     ]
 
-    # 2. Match deterministic triangular op-amps against vision detections: enrich matched
-    #    vision boxes with triangle metadata, keep confident unmatched ones as fallbacks.
-    fallback_elements: List[DetectedElement] = []
-    has_vis_dets = bool(vis_elements) or bool(getattr(vision_res, "model_name", ""))
-    for ve in (copy.deepcopy(e) for e in tri_opamps):
-        match_idx = _match_vector_to_vision(ve, vis_elements)
-        if match_idx is not None:
-            _enrich_vision_with_vector(vis_elements[match_idx], ve, "vector")
-            continue
-        if not _keep_unmatched_tri_opamp(ve, has_vis_dets, vg):
-            continue
-        overlaps_crystal = False
-        for vd in vis_elements:
-            iou_v, cont_v, _ = _bbox_metrics(ve.bbox, vd.bbox)
-            if vd.comp_type == "crystal" and vd.confidence >= 0.28 and (iou_v >= 0.20 or cont_v >= 0.50):
-                overlaps_crystal = True
-                break
-        if overlaps_crystal:
-            continue
-        ve.annotations.setdefault("source", "vector_fallback")
-        ve.vector_evidence.setdefault("source", "vector_fallback")
-        fallback_elements.append(ve)
-
-    # 2b. Suppress any residual vision-only `antenna`/`ind` text-ghost FP overlapping Layer 2 text regions
+    # 2. Suppress any residual vision-only `antenna`/`ind` text-ghost FP overlapping Layer 2 text regions
     #     and vision-only `ind` FPs fired on multi-circle mechanical switches (e.g. 3-circle SPDT slide switch)
     text_ghosts_suppressed = 0
     if vis_elements:
@@ -1525,9 +1308,6 @@ def fuse_vision_and_vector_geometry(
     fused_elements: List[DetectedElement] = []
     for idx, el in enumerate(vis_elements, start=1):
         el.id = f"vis_{idx}"
-        fused_elements.append(el)
-    for idx, el in enumerate(fallback_elements, start=1):
-        el.id = f"vec_{idx}"
         fused_elements.append(el)
 
     # 4b. Recover 45-degree diagonal diamond bridge rectifier diodes (e.g. Toshiba D901 M4C-41)
@@ -1624,7 +1404,6 @@ def fuse_vision_and_vector_geometry(
             "vision_inference_ms": round(float(vision_res.inference_ms), 2),
             "vision_accepted": len(vis_elements),
             "text_ghosts_suppressed": text_ghosts_suppressed,
-            "tri_opamps_kept_fallback": len(fallback_elements),
             "junctions_fused": len(all_j),
             "dot_junctions_fused": len(dot_j),
             "t_junctions_fused": len(tee_j),
