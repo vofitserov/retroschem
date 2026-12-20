@@ -1,0 +1,146 @@
+[
+ {
+  "type": "res",
+  "refdes": "R9",
+  "value": "22",
+  "part_number": null,
+  "cx_norm": 0.228,
+  "cy_norm": 0.309
+ },
+ {
+  "type": "res",
+  "refdes": "R15",
+  "value": "100",
+  "part_number": null,
+  "cx_norm": 0.526,
+  "cy_norm": 0.366
+ },
+ {
+  "type": "npn",
+  "refdes": null,
+  "value": "2SC535",
+  "part_number": "2SC535",
+  "cx_norm": 0.104,
+  "cy_norm": 0.369
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.322,
+  "cy_norm": 0.403
+ },
+ {
+  "type": "transformer",
+  "refdes": "T5",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.386,
+  "cy_norm": 0.398
+ },
+ {
+  "type": "crystal",
+  "refdes": "F1",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.634,
+  "cy_norm": 0.412
+ },
+ {
+  "type": "res",
+  "refdes": "R16",
+  "value": "330",
+  "part_number": null,
+  "cx_norm": 0.727,
+  "cy_norm": 0.407
+ },
+ {
+  "type": "ic",
+  "refdes": "Q5",
+  "value": "HA120",
+  "part_number": "HA120",
+  "cx_norm": 0.839,
+  "cy_norm": 0.42
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.938,
+  "cy_norm": 0.416
+ },
+ {
+  "type": "res",
+  "refdes": "R8",
+  "value": "1k",
+  "part_number": null,
+  "cx_norm": 0.172,
+  "cy_norm": 0.525
+ },
+ {
+  "type": "cap",
+  "refdes": "C9",
+  "value": "10n",
+  "part_number": null,
+  "cx_norm": 0.233,
+  "cy_norm": 0.518
+ },
+ {
+  "type": "cap",
+  "refdes": "C16",
+  "value": "47n",
+  "part_number": null,
+  "cx_norm": 0.743,
+  "cy_norm": 0.539
+ },
+ {
+  "type": "cap",
+  "refdes": "C17",
+  "value": "47n",
+  "part_number": null,
+  "cx_norm": 0.939,
+  "cy_norm": 0.538
+ },
+ {
+  "type": "cap",
+  "refdes": "C15",
+  "value": "470f",
+  "part_number": null,
+  "cx_norm": 0.016,
+  "cy_norm": 0.584
+ },
+ {
+  "type": "ind",
+  "refdes": "L3",
+  "value": "2.2uH",
+  "part_number": null,
+  "cx_norm": 0.682,
+  "cy_norm": 0.775
+ },
+ {
+  "type": "res",
+  "refdes": "R10",
+  "value": "100",
+  "part_number": null,
+  "cx_norm": 0.103,
+  "cy_norm": 0.865
+ },
+ {
+  "type": "ext_port",
+  "refdes": "PIN_4",
+  "value": "4",
+  "part_number": null,
+  "cx_norm": 0.295,
+  "cy_norm": 0.468
+ },
+ {
+  "type": "ext_port",
+  "refdes": null,
+  "value": "EXT_1",
+  "part_number": null,
+  "cx_norm": 0.45,
+  "cy_norm": 0.467
+ }
+]

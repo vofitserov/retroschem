@@ -1,0 +1,74 @@
+[
+ {
+  "type": "diode",
+  "refdes": "D101",
+  "value": "1S1555",
+  "part_number": "1S1555",
+  "cx_norm": 0.647,
+  "cy_norm": 0.069
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.973,
+  "cy_norm": 0.171
+ },
+ {
+  "type": "res",
+  "refdes": "R116",
+  "value": "150k",
+  "part_number": null,
+  "cx_norm": 0.768,
+  "cy_norm": 0.208
+ },
+ {
+  "type": "crystal",
+  "refdes": "T103",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.361,
+  "cy_norm": 0.431
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.014,
+  "cy_norm": 0.534
+ },
+ {
+  "type": "transformer",
+  "refdes": "T1",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.542,
+  "cy_norm": 0.55
+ },
+ {
+  "type": "cap",
+  "refdes": "C2",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.735,
+  "cy_norm": 0.515
+ },
+ {
+  "type": "transformer",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.201,
+  "cy_norm": 0.552
+ },
+ {
+  "type": "res",
+  "refdes": "R117",
+  "value": "820",
+  "part_number": null,
+  "cx_norm": 0.086,
+  "cy_norm": 0.784
+ }
+]

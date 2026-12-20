@@ -1,0 +1,245 @@
+{
+ "tile_summary": "FM-IF amplifier stage around NPN transistor Q101 (2SC1923-O) with input termination resistor R101, 10.7MHz ceramic filter Z101, base bias voltage divider R103/R104, and emitter resistor R105 bypassed by capacitor C103.",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "res",
+   "refdes": "R101",
+   "value": "1K",
+   "part_number": null,
+   "cx_norm": 0.084,
+   "cy_norm": 0.691,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.084,
+   "cy_norm": 0.825,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "crystal",
+   "refdes": "Z101",
+   "value": "10.7MM",
+   "part_number": null,
+   "cx_norm": 0.233,
+   "cy_norm": 0.68,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.233,
+   "cy_norm": 0.782,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": "R103",
+   "value": "6.8K",
+   "part_number": null,
+   "cx_norm": 0.312,
+   "cy_norm": 0.852,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.312,
+   "cy_norm": 0.942,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "res",
+   "refdes": "R104",
+   "value": "22K",
+   "part_number": null,
+   "cx_norm": 0.391,
+   "cy_norm": 0.94,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "npn",
+   "refdes": "Q101",
+   "value": null,
+   "part_number": "2SC1923-O",
+   "cx_norm": 0.506,
+   "cy_norm": 0.617,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "res",
+   "refdes": "R105",
+   "value": "1K",
+   "part_number": null,
+   "cx_norm": 0.546,
+   "cy_norm": 0.766,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.546,
+   "cy_norm": 0.858,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E11",
+   "type": "cap",
+   "refdes": "C103",
+   "value": "0.022",
+   "part_number": null,
+   "cx_norm": 0.631,
+   "cy_norm": 0.77,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.631,
+   "cy_norm": 0.858,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "R101.1",
+    "Z101.1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1",
+    "E2"
+   ],
+   "pin_details": [
+    "R101.2",
+    "E2"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3",
+    "E4"
+   ],
+   "pin_details": [
+    "Z101.GND",
+    "E4"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E3",
+    "E5",
+    "E7",
+    "E8"
+   ],
+   "pin_details": [
+    "Z101.2",
+    "R103.1",
+    "R104.1",
+    "Q101.B"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E5",
+    "E6"
+   ],
+   "pin_details": [
+    "R103.2",
+    "E6"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E8",
+    "E9",
+    "E11"
+   ],
+   "pin_details": [
+    "Q101.E",
+    "R105.1",
+    "C103.1"
+   ]
+  },
+  {
+   "net_id": "N7",
+   "members": [
+    "E9",
+    "E10"
+   ],
+   "pin_details": [
+    "R105.2",
+    "E10"
+   ]
+  },
+  {
+   "net_id": "N8",
+   "members": [
+    "E11",
+    "E12"
+   ],
+   "pin_details": [
+    "C103.2",
+    "E12"
+   ]
+  }
+ ]
+}

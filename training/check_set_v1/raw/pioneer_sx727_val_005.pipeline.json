@@ -1,0 +1,42 @@
+[
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.232,
+  "cy_norm": 0.145
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.226,
+  "cy_norm": 0.245
+ },
+ {
+  "type": "polcap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.293,
+  "cy_norm": 0.252
+ },
+ {
+  "type": "pnp",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.406,
+  "cy_norm": 0.298
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.318,
+  "cy_norm": 0.42
+ }
+]

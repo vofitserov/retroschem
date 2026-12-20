@@ -70,3 +70,6 @@ training/tiles_1000/images/
 training/tiles_1000/auto_labels/
 training/layout_eval_runs/*/comparisons/
 *.json.bak
+
+training/check_set_v1/overlays/
+tools/ablation_results/

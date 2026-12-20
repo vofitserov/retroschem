@@ -1,0 +1,354 @@
+[
+ {
+  "type": "polcap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.362,
+  "cy_norm": 0.422
+ },
+ {
+  "type": "diode",
+  "refdes": "D1",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.227,
+  "cy_norm": 0.469
+ },
+ {
+  "type": "res",
+  "refdes": "R4",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.022,
+  "cy_norm": 0.543
+ },
+ {
+  "type": "crystal",
+  "refdes": "F3",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.108,
+  "cy_norm": 0.533
+ },
+ {
+  "type": "ind",
+  "refdes": "L6",
+  "value": "2.2uH",
+  "part_number": null,
+  "cx_norm": 0.731,
+  "cy_norm": 0.524
+ },
+ {
+  "type": "res",
+  "refdes": "R196",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.058,
+  "cy_norm": 0.549
+ },
+ {
+  "type": "cap",
+  "refdes": "C22",
+  "value": "47n",
+  "part_number": null,
+  "cx_norm": 0.176,
+  "cy_norm": 0.563
+ },
+ {
+  "type": "cap",
+  "refdes": "C25",
+  "value": "10n",
+  "part_number": null,
+  "cx_norm": 0.291,
+  "cy_norm": 0.56
+ },
+ {
+  "type": "res",
+  "refdes": "R22",
+  "value": "330",
+  "part_number": null,
+  "cx_norm": 0.495,
+  "cy_norm": 0.548
+ },
+ {
+  "type": "cap",
+  "refdes": "C20",
+  "value": "15p",
+  "part_number": null,
+  "cx_norm": 0.038,
+  "cy_norm": 0.624
+ },
+ {
+  "type": "res",
+  "refdes": "R28",
+  "value": "560",
+  "part_number": null,
+  "cx_norm": 0.198,
+  "cy_norm": 0.6
+ },
+ {
+  "type": "res",
+  "refdes": "R21",
+  "value": "470",
+  "part_number": null,
+  "cx_norm": 0.247,
+  "cy_norm": 0.59
+ },
+ {
+  "type": "polcap",
+  "refdes": "C27",
+  "value": "470n",
+  "part_number": null,
+  "cx_norm": 0.408,
+  "cy_norm": 0.613
+ },
+ {
+  "type": "cap",
+  "refdes": "C75",
+  "value": "47n",
+  "part_number": null,
+  "cx_norm": 0.712,
+  "cy_norm": 0.616
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.745,
+  "cy_norm": 0.616
+ },
+ {
+  "type": "cap",
+  "refdes": "C76",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.804,
+  "cy_norm": 0.617
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.174,
+  "cy_norm": 0.662
+ },
+ {
+  "type": "cap",
+  "refdes": "C23",
+  "value": "470n",
+  "part_number": null,
+  "cx_norm": 0.22,
+  "cy_norm": 0.663
+ },
+ {
+  "type": "cap",
+  "refdes": "C24",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.267,
+  "cy_norm": 0.662
+ },
+ {
+  "type": "cap",
+  "refdes": "C86",
+  "value": "10n",
+  "part_number": null,
+  "cx_norm": 0.363,
+  "cy_norm": 0.666
+ },
+ {
+  "type": "polcap",
+  "refdes": "C33",
+  "value": "47p",
+  "part_number": null,
+  "cx_norm": 0.629,
+  "cy_norm": 0.677
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": "35k",
+  "part_number": null,
+  "cx_norm": 0.667,
+  "cy_norm": 0.712
+ },
+ {
+  "type": "ic",
+  "refdes": "Q6",
+  "value": "TA7061AP",
+  "part_number": "TA7061AP",
+  "cx_norm": 0.742,
+  "cy_norm": 0.711
+ },
+ {
+  "type": "transformer",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.927,
+  "cy_norm": 0.724
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": "12",
+  "part_number": null,
+  "cx_norm": 0.976,
+  "cy_norm": 0.711
+ },
+ {
+  "type": "res",
+  "refdes": "R8",
+  "value": "5k",
+  "part_number": null,
+  "cx_norm": 0.836,
+  "cy_norm": 0.745
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.879,
+  "cy_norm": 0.75
+ },
+ {
+  "type": "ic",
+  "refdes": "Q5",
+  "value": "HA1137",
+  "part_number": "HA1137",
+  "cx_norm": 0.311,
+  "cy_norm": 0.803
+ },
+ {
+  "type": "res",
+  "refdes": "R26",
+  "value": "6.8k",
+  "part_number": null,
+  "cx_norm": 0.551,
+  "cy_norm": 0.79
+ },
+ {
+  "type": "ind",
+  "refdes": "L5",
+  "value": "1uH",
+  "part_number": null,
+  "cx_norm": 0.602,
+  "cy_norm": 0.782
+ },
+ {
+  "type": "cap",
+  "refdes": "C32",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.665,
+  "cy_norm": 0.788
+ },
+ {
+  "type": "cap",
+  "refdes": "C34",
+  "value": "47n",
+  "part_number": null,
+  "cx_norm": 0.744,
+  "cy_norm": 0.81
+ },
+ {
+  "type": "cap",
+  "refdes": "C36",
+  "value": "47n",
+  "part_number": null,
+  "cx_norm": 0.802,
+  "cy_norm": 0.81
+ },
+ {
+  "type": "ind",
+  "refdes": "L4",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.931,
+  "cy_norm": 0.836
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.256,
+  "cy_norm": 0.975
+ },
+ {
+  "type": "res",
+  "refdes": "R81",
+  "value": "22k",
+  "part_number": null,
+  "cx_norm": 0.305,
+  "cy_norm": 0.955
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.366,
+  "cy_norm": 0.962
+ },
+ {
+  "type": "polcap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.409,
+  "cy_norm": 0.946
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": "8.2k",
+  "part_number": null,
+  "cx_norm": 0.547,
+  "cy_norm": 0.974
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": "1k",
+  "part_number": null,
+  "cx_norm": 0.593,
+  "cy_norm": 0.971
+ },
+ {
+  "type": "ext_port",
+  "refdes": "PIN_22",
+  "value": "22",
+  "part_number": null,
+  "cx_norm": 0.072,
+  "cy_norm": 0.42
+ },
+ {
+  "type": "ext_port",
+  "refdes": "PIN_28",
+  "value": "28",
+  "part_number": null,
+  "cx_norm": 0.435,
+  "cy_norm": 0.422
+ },
+ {
+  "type": "ext_port",
+  "refdes": "PIN_27",
+  "value": "27",
+  "part_number": null,
+  "cx_norm": 0.553,
+  "cy_norm": 0.419
+ },
+ {
+  "type": "ext_port",
+  "refdes": "K4",
+  "value": "K4",
+  "part_number": null,
+  "cx_norm": 0.867,
+  "cy_norm": 0.691
+ }
+]

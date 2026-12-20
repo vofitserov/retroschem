@@ -1,0 +1,231 @@
+{
+ "tile_summary": "Schematic tile showing six vertical RCA input/output jacks on the left sharing a common shield bus, a 5-pin DIN tape connector with three associated resistors (two shunt to the shield bus and one series to the third jack) and a ground symbol on pin 2, and a partially visible rotary selector switch wafer S1-5/5 F on the right.",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.135,
+   "cy_norm": 0.028,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.135,
+   "cy_norm": 0.365,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.135,
+   "cy_norm": 0.495,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.135,
+   "cy_norm": 0.63,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.135,
+   "cy_norm": 0.762,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.135,
+   "cy_norm": 0.896,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "res",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.228,
+   "cy_norm": 0.145,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "res",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.228,
+   "cy_norm": 0.242,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "res",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.318,
+   "cy_norm": 0.426,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.408,
+   "cy_norm": 0.205,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E11",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.408,
+   "cy_norm": 0.426,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "switch",
+   "refdes": "S1-5/5 F",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.867,
+   "cy_norm": 0.498,
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2",
+    "E3",
+    "E4",
+    "E5",
+    "E6",
+    "E7",
+    "E8"
+   ],
+   "pin_details": [
+    "E1.shield",
+    "E2.shield",
+    "E3.shield",
+    "E4.shield",
+    "E5.shield",
+    "E6.shield",
+    "E7.1",
+    "E8.1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E7",
+    "E10"
+   ],
+   "pin_details": [
+    "E7.2",
+    "E10.1"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E8",
+    "E9",
+    "E10"
+   ],
+   "pin_details": [
+    "E8.2",
+    "E9.1",
+    "E10.4"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E10",
+    "E11"
+   ],
+   "pin_details": [
+    "E10.2",
+    "E11"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E3",
+    "E9"
+   ],
+   "pin_details": [
+    "E3.tip",
+    "E9.2"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E5",
+    "E10"
+   ],
+   "pin_details": [
+    "E5.tip",
+    "E10.5"
+   ]
+  }
+ ]
+}

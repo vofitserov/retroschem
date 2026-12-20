@@ -1,0 +1,58 @@
+[
+ {
+  "type": "npn",
+  "refdes": "Q101",
+  "value": "2SC1923-O",
+  "part_number": "2SC1923-O",
+  "cx_norm": 0.504,
+  "cy_norm": 0.615
+ },
+ {
+  "type": "crystal",
+  "refdes": "Z101",
+  "value": "10.7MHz",
+  "part_number": null,
+  "cx_norm": 0.235,
+  "cy_norm": 0.681
+ },
+ {
+  "type": "res",
+  "refdes": "R101",
+  "value": "1k",
+  "part_number": null,
+  "cx_norm": 0.083,
+  "cy_norm": 0.689
+ },
+ {
+  "type": "res",
+  "refdes": "R105",
+  "value": "1k",
+  "part_number": null,
+  "cx_norm": 0.548,
+  "cy_norm": 0.767
+ },
+ {
+  "type": "cap",
+  "refdes": "C103",
+  "value": "22n",
+  "part_number": null,
+  "cx_norm": 0.632,
+  "cy_norm": 0.772
+ },
+ {
+  "type": "res",
+  "refdes": "R103",
+  "value": "6.8k",
+  "part_number": null,
+  "cx_norm": 0.312,
+  "cy_norm": 0.851
+ },
+ {
+  "type": "res",
+  "refdes": "R104",
+  "value": "22k",
+  "part_number": null,
+  "cx_norm": 0.39,
+  "cy_norm": 0.94
+ }
+]

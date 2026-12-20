@@ -1,0 +1,18 @@
+[
+ {
+  "type": "ic",
+  "refdes": "Q2",
+  "value": "HA12010",
+  "part_number": "HA12010",
+  "cx_norm": 0.319,
+  "cy_norm": 0.311
+ },
+ {
+  "type": "ic",
+  "refdes": "Q3",
+  "value": "HA12010",
+  "part_number": "HA12010",
+  "cx_norm": 0.32,
+  "cy_norm": 0.668
+ }
+]

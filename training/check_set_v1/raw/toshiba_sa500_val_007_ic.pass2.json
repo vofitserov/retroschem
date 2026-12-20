@@ -1,0 +1,168 @@
+{
+ "tile_summary": "Pilot lamp power circuit showing a partial power transformer secondary winding (BLUE) feeding fuse F01 (2.0A) and six parallel pilot lamps (PL01 through PL05 and PL07), along with an isolated top-view diagram of voltage selector connector J12 below.",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "transformer",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.05,
+   "cy_norm": 0.1,
+   "is_partial_on_border": true,
+   "winding_count": 1,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "refdes": "F01",
+   "value": "2.0A",
+   "part_number": null,
+   "cx_norm": 0.189,
+   "cy_norm": 0.044,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "other",
+   "refdes": "PL01",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.275,
+   "cy_norm": 0.102,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "other",
+   "refdes": "PL02",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.382,
+   "cy_norm": 0.102,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "other",
+   "refdes": "PL03",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.493,
+   "cy_norm": 0.101,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "other",
+   "refdes": "PL04",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.604,
+   "cy_norm": 0.101,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "other",
+   "refdes": "PL05",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.713,
+   "cy_norm": 0.1,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "other",
+   "refdes": "PL07",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.827,
+   "cy_norm": 0.097,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "other",
+   "refdes": "J12",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.489,
+   "cy_norm": 0.568,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2"
+   ],
+   "pin_details": [
+    "E1.top",
+    "F01.L"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2",
+    "E3",
+    "E4",
+    "E5",
+    "E6",
+    "E7",
+    "E8"
+   ],
+   "pin_details": [
+    "F01.R",
+    "PL01.1",
+    "PL02.1",
+    "PL03.1",
+    "PL04.1",
+    "PL05.1",
+    "PL07.1"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E1",
+    "E3",
+    "E4",
+    "E5",
+    "E6",
+    "E7",
+    "E8"
+   ],
+   "pin_details": [
+    "E1.bottom",
+    "PL01.2",
+    "PL02.2",
+    "PL03.2",
+    "PL04.2",
+    "PL05.2",
+    "PL07.2"
+   ]
+  }
+ ]
+}

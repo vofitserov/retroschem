@@ -1,0 +1,66 @@
+[
+ {
+  "type": "res",
+  "refdes": null,
+  "value": "0",
+  "part_number": null,
+  "cx_norm": 0.025,
+  "cy_norm": 0.34
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.333,
+  "cy_norm": 0.634
+ },
+ {
+  "type": "polcap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.141,
+  "cy_norm": 0.697
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.233,
+  "cy_norm": 0.815
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.226,
+  "cy_norm": 0.914
+ },
+ {
+  "type": "polcap",
+  "refdes": null,
+  "value": "1p",
+  "part_number": null,
+  "cx_norm": 0.293,
+  "cy_norm": 0.922
+ },
+ {
+  "type": "npn",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.899,
+  "cy_norm": 0.982
+ },
+ {
+  "type": "ext_port",
+  "refdes": null,
+  "value": "EXT_4",
+  "part_number": null,
+  "cx_norm": 0.138,
+  "cy_norm": 0.574
+ }
+]

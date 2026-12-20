@@ -1,0 +1,82 @@
+[
+ {
+  "type": "crystal",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.064,
+  "cy_norm": 0.103
+ },
+ {
+  "type": "ind",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.277,
+  "cy_norm": 0.1
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": "5k",
+  "part_number": null,
+  "cx_norm": 0.385,
+  "cy_norm": 0.096
+ },
+ {
+  "type": "ind",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.496,
+  "cy_norm": 0.106
+ },
+ {
+  "type": "ind",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.604,
+  "cy_norm": 0.1
+ },
+ {
+  "type": "ind",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.714,
+  "cy_norm": 0.099
+ },
+ {
+  "type": "pnp",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.163,
+  "cy_norm": 0.213
+ },
+ {
+  "type": "voltage",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.676,
+  "cy_norm": 0.639
+ },
+ {
+  "type": "ext_port",
+  "refdes": null,
+  "value": "EXT_1",
+  "part_number": null,
+  "cx_norm": 0.384,
+  "cy_norm": 0.528
+ },
+ {
+  "type": "ext_port",
+  "refdes": null,
+  "value": "EXT_2",
+  "part_number": null,
+  "cx_norm": 0.453,
+  "cy_norm": 0.528
+ }
+]

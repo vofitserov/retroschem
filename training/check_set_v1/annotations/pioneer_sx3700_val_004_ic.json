@@ -1,0 +1,331 @@
+{
+ "tile_summary": "Fluorescent display (FL) driver section showing comparator/FL driver ICs Q2 and Q3 (both HA12010) driving fluorescent display tube V1 (AAV-009).",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "ic",
+   "refdes": "Q2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.32,
+   "cy_norm": 0.311,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "ic",
+   "refdes": "Q3",
+   "value": null,
+   "part_number": "HA12010",
+   "cx_norm": 0.321,
+   "cy_norm": 0.668,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "other",
+   "refdes": "V1",
+   "value": null,
+   "part_number": "AAV-009",
+   "cx_norm": 0.836,
+   "cy_norm": 0.493,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2"
+   ],
+   "pin_details": [
+    "Q2.1",
+    "Q2.16",
+    "Q3.1",
+    "Q3.16"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.3",
+    "V1.29"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.4",
+    "V1.28"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.5",
+    "V1.27"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.6",
+    "V1.26"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.7",
+    "V1.25"
+   ]
+  },
+  {
+   "net_id": "N7",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.8",
+    "V1.24"
+   ]
+  },
+  {
+   "net_id": "N8",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.9",
+    "V1.10"
+   ]
+  },
+  {
+   "net_id": "N9",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.10",
+    "V1.9"
+   ]
+  },
+  {
+   "net_id": "N10",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.11",
+    "V1.8"
+   ]
+  },
+  {
+   "net_id": "N11",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.12",
+    "V1.7"
+   ]
+  },
+  {
+   "net_id": "N12",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.13",
+    "V1.6"
+   ]
+  },
+  {
+   "net_id": "N13",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "Q2.14",
+    "V1.4"
+   ]
+  },
+  {
+   "net_id": "N14",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.3",
+    "V1.23"
+   ]
+  },
+  {
+   "net_id": "N15",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.4",
+    "V1.22"
+   ]
+  },
+  {
+   "net_id": "N16",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.5",
+    "V1.21"
+   ]
+  },
+  {
+   "net_id": "N17",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.6",
+    "V1.20"
+   ]
+  },
+  {
+   "net_id": "N18",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.7",
+    "V1.19"
+   ]
+  },
+  {
+   "net_id": "N19",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.8",
+    "V1.17"
+   ]
+  },
+  {
+   "net_id": "N20",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.9",
+    "V1.16"
+   ]
+  },
+  {
+   "net_id": "N21",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.10",
+    "V1.15"
+   ]
+  },
+  {
+   "net_id": "N22",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.11",
+    "V1.14"
+   ]
+  },
+  {
+   "net_id": "N23",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.12",
+    "V1.13"
+   ]
+  },
+  {
+   "net_id": "N24",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.13",
+    "V1.12"
+   ]
+  },
+  {
+   "net_id": "N25",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.14",
+    "V1.11"
+   ]
+  },
+  {
+   "net_id": "N26",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "Q3.15",
+    "V1.5,18"
+   ]
+  }
+ ]
+}

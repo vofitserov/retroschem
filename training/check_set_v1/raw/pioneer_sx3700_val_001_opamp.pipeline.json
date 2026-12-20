@@ -1,0 +1,266 @@
+[
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.875,
+  "cy_norm": 0.011
+ },
+ {
+  "type": "cap",
+  "refdes": "C315",
+  "value": "10p",
+  "part_number": null,
+  "cx_norm": 0.798,
+  "cy_norm": 0.054
+ },
+ {
+  "type": "polcap",
+  "refdes": "C301",
+  "value": "3.3u",
+  "part_number": null,
+  "cx_norm": 0.364,
+  "cy_norm": 0.137
+ },
+ {
+  "type": "res",
+  "refdes": "R303",
+  "value": "47",
+  "part_number": null,
+  "cx_norm": 0.568,
+  "cy_norm": 0.138
+ },
+ {
+  "type": "cap",
+  "refdes": "C307",
+  "value": "100p",
+  "part_number": null,
+  "cx_norm": 0.666,
+  "cy_norm": 0.18
+ },
+ {
+  "type": "opamp2",
+  "refdes": "Q301",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.798,
+  "cy_norm": 0.178
+ },
+ {
+  "type": "varres",
+  "refdes": "R31",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.989,
+  "cy_norm": 0.182
+ },
+ {
+  "type": "res",
+  "refdes": "R301",
+  "value": "56k",
+  "part_number": null,
+  "cx_norm": 0.419,
+  "cy_norm": 0.288
+ },
+ {
+  "type": "cap",
+  "refdes": "C303",
+  "value": "220p",
+  "part_number": null,
+  "cx_norm": 0.507,
+  "cy_norm": 0.261
+ },
+ {
+  "type": "res",
+  "refdes": "R305",
+  "value": "82",
+  "part_number": null,
+  "cx_norm": 0.606,
+  "cy_norm": 0.304
+ },
+ {
+  "type": "cap",
+  "refdes": "C311",
+  "value": "1.2n",
+  "part_number": null,
+  "cx_norm": 0.859,
+  "cy_norm": 0.294
+ },
+ {
+  "type": "res",
+  "refdes": "R307",
+  "value": "48.7k",
+  "part_number": null,
+  "cx_norm": 0.731,
+  "cy_norm": 0.366
+ },
+ {
+  "type": "res",
+  "refdes": "R309",
+  "value": "3.9k",
+  "part_number": null,
+  "cx_norm": 0.864,
+  "cy_norm": 0.366
+ },
+ {
+  "type": "polcap",
+  "refdes": "C305",
+  "value": "330u",
+  "part_number": null,
+  "cx_norm": 0.604,
+  "cy_norm": 0.402
+ },
+ {
+  "type": "cap",
+  "refdes": "C309",
+  "value": "68n",
+  "part_number": null,
+  "cx_norm": 0.726,
+  "cy_norm": 0.437
+ },
+ {
+  "type": "cap",
+  "refdes": "C313",
+  "value": "18n",
+  "part_number": null,
+  "cx_norm": 0.868,
+  "cy_norm": 0.436
+ },
+ {
+  "type": "crystal",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.023,
+  "cy_norm": 0.511
+ },
+ {
+  "type": "cap",
+  "refdes": "C310",
+  "value": "68n",
+  "part_number": null,
+  "cx_norm": 0.727,
+  "cy_norm": 0.542
+ },
+ {
+  "type": "cap",
+  "refdes": "C314",
+  "value": "18n",
+  "part_number": null,
+  "cx_norm": 0.867,
+  "cy_norm": 0.542
+ },
+ {
+  "type": "polcap",
+  "refdes": "C306",
+  "value": "330u",
+  "part_number": null,
+  "cx_norm": 0.606,
+  "cy_norm": 0.576
+ },
+ {
+  "type": "res",
+  "refdes": "R308",
+  "value": "48.7k",
+  "part_number": null,
+  "cx_norm": 0.732,
+  "cy_norm": 0.613
+ },
+ {
+  "type": "res",
+  "refdes": "R310",
+  "value": "3.9k",
+  "part_number": null,
+  "cx_norm": 0.867,
+  "cy_norm": 0.612
+ },
+ {
+  "type": "res",
+  "refdes": "R302",
+  "value": "56k",
+  "part_number": null,
+  "cx_norm": 0.421,
+  "cy_norm": 0.641
+ },
+ {
+  "type": "cap",
+  "refdes": "C304",
+  "value": "220p",
+  "part_number": null,
+  "cx_norm": 0.509,
+  "cy_norm": 0.675
+ },
+ {
+  "type": "res",
+  "refdes": "R306",
+  "value": "82",
+  "part_number": null,
+  "cx_norm": 0.606,
+  "cy_norm": 0.671
+ },
+ {
+  "type": "cap",
+  "refdes": "C312",
+  "value": "1.2n",
+  "part_number": null,
+  "cx_norm": 0.867,
+  "cy_norm": 0.683
+ },
+ {
+  "type": "cap",
+  "refdes": "C308",
+  "value": "100p",
+  "part_number": null,
+  "cx_norm": 0.669,
+  "cy_norm": 0.798
+ },
+ {
+  "type": "opamp2",
+  "refdes": "Q302",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.8,
+  "cy_norm": 0.796
+ },
+ {
+  "type": "varres",
+  "refdes": "R314",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.989,
+  "cy_norm": 0.797
+ },
+ {
+  "type": "polcap",
+  "refdes": "C302",
+  "value": "3.3u",
+  "part_number": null,
+  "cx_norm": 0.368,
+  "cy_norm": 0.844
+ },
+ {
+  "type": "res",
+  "refdes": "R304",
+  "value": "47",
+  "part_number": null,
+  "cx_norm": 0.591,
+  "cy_norm": 0.845
+ },
+ {
+  "type": "cap",
+  "refdes": "C316",
+  "value": "10p",
+  "part_number": null,
+  "cx_norm": 0.801,
+  "cy_norm": 0.912
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.88,
+  "cy_norm": 0.974
+ }
+]

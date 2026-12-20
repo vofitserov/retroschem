@@ -1,0 +1,122 @@
+[
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.917,
+  "cy_norm": 0.011
+ },
+ {
+  "type": "diode",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.375,
+  "cy_norm": 0.069
+ },
+ {
+  "type": "cap",
+  "refdes": null,
+  "value": "100n",
+  "part_number": null,
+  "cx_norm": 0.624,
+  "cy_norm": 0.057
+ },
+ {
+  "type": "res",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.915,
+  "cy_norm": 0.061
+ },
+ {
+  "type": "ic",
+  "refdes": null,
+  "value": "TA-7054P",
+  "part_number": "TA-7054P",
+  "cx_norm": 0.408,
+  "cy_norm": 0.264
+ },
+ {
+  "type": "polcap",
+  "refdes": "C307",
+  "value": "100u",
+  "part_number": null,
+  "cx_norm": 0.604,
+  "cy_norm": 0.358
+ },
+ {
+  "type": "polcap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.197,
+  "cy_norm": 0.416
+ },
+ {
+  "type": "polcap",
+  "refdes": "C314",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.672,
+  "cy_norm": 0.604
+ },
+ {
+  "type": "res",
+  "refdes": "R90",
+  "value": "47",
+  "part_number": null,
+  "cx_norm": 0.916,
+  "cy_norm": 0.65
+ },
+ {
+  "type": "cap",
+  "refdes": "C312",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.176,
+  "cy_norm": 0.678
+ },
+ {
+  "type": "ind",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.275,
+  "cy_norm": 0.686
+ },
+ {
+  "type": "polcap",
+  "refdes": "C306",
+  "value": "100u",
+  "part_number": null,
+  "cx_norm": 0.491,
+  "cy_norm": 0.694
+ },
+ {
+  "type": "res",
+  "refdes": "R302",
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.378,
+  "cy_norm": 0.718
+ },
+ {
+  "type": "polcap",
+  "refdes": null,
+  "value": null,
+  "part_number": null,
+  "cx_norm": 0.05,
+  "cy_norm": 0.81
+ },
+ {
+  "type": "ext_port",
+  "refdes": "PIN_1",
+  "value": "1",
+  "part_number": null,
+  "cx_norm": 0.196,
+  "cy_norm": 0.759
+ }
+]
