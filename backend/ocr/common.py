@@ -1,0 +1,413 @@
+"""Shared OCR constants, regexes, token-extra accessors and small geometry helpers."""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Dict, Optional, Sequence, Set, Tuple
+
+import numpy as np
+
+from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+
+
+# RefDes prefix mapping (order longer prefixes first in regex!)
+_REFDES_PREFIX_TO_HINT: Dict[str, str] = {
+    "XTAL": "crystal",
+    "ANT": "antenna",
+    "VR": "varres",
+    "RV": "varres",
+    "VC": "varcap",
+    "TC": "varcap",
+    "TR": "npn",
+    "ZD": "zener",
+    "CR": "diode",
+    "IC": "ic",
+    "CF": "crystal",
+    "R": "res",
+    "C": "cap",
+    "L": "ind",
+    "T": "transformer",
+    "D": "diode",
+    "Q": "npn",
+    "J": "njf",
+    "M": "nmos",
+    "U": "opamp",
+    "V": "voltage",
+    "B": "voltage",
+    "I": "current",
+    "X": "crystal",
+    "Y": "crystal",
+    "Z": "crystal",
+    "F": "crystal",
+}
+
+
+_RE_REFDES = re.compile(
+    r"^(XTAL|ANT|VR|RV|VC|TC|TR|ZD|CR|IC|CF|R|C|L|T|D|Q|J|M|U|V|B|I|X|Y|Z|F)(\d{1,3}[A-Za-z]?)$",
+    re.IGNORECASE,
+)
+
+
+_RE_ANT_BARE = re.compile(r"^(?:(?:FM|AM|RF)\s*)?(ANT(?:ENNA)?\.?)$", re.IGNORECASE)
+
+
+# Net / power rail / signal port regex
+_RE_NET_LABEL = re.compile(
+    r"^(?:GND|GNO|GMD|GMO|0V|OV|AGND|DGND|PGND|EARTH|COM|VCC|VDD|VEE|VSS|"
+    r"B\+|\+B|\+VE|-VE|\+V|-V|[+-]\d{1,3}(?:\.\d+)?V|"
+    r"VIN|VOUT|IN|OUT|INPUT|OUTPUT|SIG|SIGN?AL|AF\s*OUT|RF\s*IN)$",
+    re.IGNORECASE,
+)
+
+
+# Common prose words found in schematic title banners / footnotes (not component tokens)
+_PROSE_STOPWORDS: Set[str] = {
+    "the", "and", "also", "can", "see", "text", "circuit", "details", "improves",
+    "material", "wire", "turns", "tolerance", "unless", "noted", "otherwise",
+    "schematic", "diagram", "model", "channel", "switch", "bright", "super",
+    "positive", "negative", "output", "input", "set", "use", "core", "fast",
+    "ultra", "utra", "speakers", "monitor", "tape", "function", "phono",
+    "stereo", "mono", "resistors", "capacitors", "voltage", "selector", "to",
+}
+
+
+# Standard electrolytic working voltages for "47/16", "47/6", "10/25" notation
+_CAP_VOLT_RATINGS: Set[str] = {
+    "6", "6.3", "10", "16", "25", "35", "50", "63", "80", "100", "160", "200", "250", "350", "400", "450"
+}
+
+
+# Standard vintage IEC 60063 E24 bare resistor values: {10..91} x {1, 10} + common trimmers/vintage parts
+_E24_BASE_MANTISSAS: Set[int] = {
+    10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30,
+    33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91,
+}
+
+
+_E24_BARE_RES_VALS: Set[int] = (
+    _E24_BASE_MANTISSAS
+    | {v * 10 for v in _E24_BASE_MANTISSAS}
+    | {50, 250, 500, 1000}
+)
+
+
+# Common electrolytic voltage ratings that collide with bare resistor integers when split from '/V' or 'uF'
+_ELECTROLYTIC_VOLT_GUARD_INTS: Set[int] = {16, 25, 35, 50, 63}
+
+
+# ---------------------------------------------------------------------------
+# Text Repair, Part Number Recognition, Value Normalization, Legend Parsing
+# ---------------------------------------------------------------------------
+
+def _has_ascii_alnum(s: str) -> bool:
+    return any(("0" <= c <= "9") or ("A" <= c <= "Z") or ("a" <= c <= "z") for c in s)
+
+
+def _strip_edge_noise(s: str) -> str:
+    """Strip stray non-ASCII/bracket/punctuation artifacts from ends while preserving +/- and Ω."""
+    t = s.strip().replace("μ", "u").replace("µ", "u").replace("Ω", "Ω")
+    t = re.sub(r"^[^A-Za-z0-9+\-.]+|[^A-Za-z0-9+\-.Ω/]+$", "", t)
+    return t
+
+
+def _canonicalize_refdes(pref: str, num: str) -> Tuple[str, Optional[str], str]:
+    """
+    Normalize a schematic reference designator.
+    Returns (canonical_refdes, orig_refdes_if_changed, comp_hint).
+    - TR1 -> Q1 (preserving orig_refdes='TR1')
+    - CR1 -> D1 (preserving orig_refdes='CR1')
+    - VR1, RV1, ZD1, IC1, U1A, ANT1, R2L, C1L, V1, B1, J1, M1, L1, T1 preserved cleanly.
+    """
+    p_up = pref.upper()
+    n_up = num.upper()
+    orig = f"{p_up}{n_up}"
+    hint = _REFDES_PREFIX_TO_HINT.get(p_up, "res")
+    if p_up == "TR":
+        return f"Q{n_up}", orig, hint
+    if p_up == "CR":
+        return f"D{n_up}", orig, hint
+    return orig, None, hint
+
+
+# Standard IEC 60063 E24 mantissas (1..910) for splitting glued vintage '<RefDes><Value>' strings
+_E24_RES_INT_VALS: Set[int] = {
+    1, 2, 3, 4, 5, 6, 7, 8, 9,
+    10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91,
+    100, 110, 120, 130, 150, 160, 180, 200, 220, 240, 270, 300, 330, 360, 390, 430, 470, 510, 560, 620, 680, 750, 820, 910,
+}
+
+
+_STD_CAP_P_VALS: Set[int] = {
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 18, 20, 22, 24, 27, 30, 33, 39, 47, 50, 56, 68, 82,
+    100, 120, 150, 180, 220, 270, 330, 390, 470, 560, 680, 820,
+    1000, 1200, 1500, 2200, 3300, 4700, 5600, 6800, 8200, 9100,
+}
+
+
+def _is_coil_loop_gibberish(raw_txt: str) -> bool:
+    """
+    Detect RapidOCR false reads on looped-helix inductor/transformer coils
+    (e.g. '00', '0000', '000000', '0000000', '0008000', '1000000', '88888', '0Q').
+    These must NEVER be emitted as tokens and NEVER erased from `no_text_bin`.
+    """
+    s = raw_txt.strip()
+    if not s or "." in s or "/" in s:
+        return False
+    compact = re.sub(r"[^A-Za-z0-9]", "", s)
+    if len(compact) < 2:
+        return False
+    return bool(re.fullmatch(r"(?:0[0Oo8Qq1Il]+|[0Oo8Qq]{2,}|[1Il][0Oo8Qq]{4,})", compact))
+
+
+_RE_NUM_OR_VOLT_LIKE = re.compile(
+    r"^[(\[]?[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*(?:m?[Vv])?[)\]]?$"
+)
+
+
+def _get_token_extra(tok: AnnotatedTextToken) -> Dict[str, Any]:
+    """Safely read optional semantic metadata dict attached to an AnnotatedTextToken."""
+    ext = getattr(tok, "extra", None)
+    return ext if isinstance(ext, dict) else {}
+
+
+def _set_token_extra(
+    tok: AnnotatedTextToken,
+    extra: Optional[Dict[str, Any]],
+) -> AnnotatedTextToken:
+    """Attach/merge semantic metadata dict onto an AnnotatedTextToken without altering schema."""
+    if extra:
+        cur = getattr(tok, "extra", None)
+        if isinstance(cur, dict):
+            cur.update(extra)
+        else:
+            setattr(tok, "extra", dict(extra))
+    elif not hasattr(tok, "extra"):
+        setattr(tok, "extra", {})
+    return tok
+
+
+def _is_numeric_or_voltage_like(raw_str: str) -> bool:
+    """True when a string looks like a DC bias voltage / numeric callout (e.g. '41.2', '-2.9', '30V', '0V', '0.6')."""
+    s = re.sub(r"^[,:;\s]+|[,:;\s]+$", "", (raw_str or "").strip())
+    if not s:
+        return False
+    return bool(_RE_NUM_OR_VOLT_LIKE.fullmatch(s))
+
+
+# ---------------------------------------------------------------------------
+# High-Recall OCR Detection, Electronics-OCR Rescue & CC Residual Proposals
+# ---------------------------------------------------------------------------
+
+_VALID_SINGLE_SCHEMATIC_LETTERS: Set[str] = {
+    "B", "E", "C", "G", "D", "S", "L", "R", "A", "K", "T", "P", "N", "X", "Y", "M", "H", "V",
+}
+
+
+_STRICT_SINGLE_SCHEMATIC_LETTERS: Set[str] = {"I", "O"}
+
+
+_RE_SHORT_NUM_OR_VOLT = re.compile(
+    r"^(?:[+-]?\d{1,3}(?:\.\d+)?V?|\d{1,2}|[+-][BV]|T\.?P\.?\d*|IN|OUT|GND|AM|FM|IF|RF|AF|NC)$",
+    re.IGNORECASE,
+)
+
+
+def _has_cjk_chars(s: str) -> bool:
+    return any(
+        0x4E00 <= ord(c) <= 0x9FFF
+        or 0x3400 <= ord(c) <= 0x4DBF
+        or 0x3000 <= ord(c) <= 0x30FF
+        for c in s
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public API 2: Component-Type-Compatible Weighted Global Annotation
+# ---------------------------------------------------------------------------
+
+_TRANSISTOR_TYPES: Set[str] = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
+
+
+_RES_TYPES: Set[str] = {"res", "varres"}
+
+
+_CAP_TYPES: Set[str] = {"cap", "polcap", "varcap"}
+
+
+_DIODE_TYPES: Set[str] = {"diode", "zener"}
+
+
+_OPAMP_TYPES: Set[str] = {"opamp", "opamp2"}
+
+
+_MAG_TYPES: Set[str] = {"ind", "transformer"}
+
+
+_SOURCE_TYPES: Set[str] = {"voltage", "current"}
+
+
+def _family_of(comp_type: Optional[str]) -> Optional[str]:
+    if not comp_type:
+        return None
+    if comp_type in _RES_TYPES:
+        return "res"
+    if comp_type in _CAP_TYPES:
+        return "cap"
+    if comp_type in _TRANSISTOR_TYPES:
+        return "transistor"
+    if comp_type in _DIODE_TYPES:
+        return "diode"
+    if comp_type in _OPAMP_TYPES:
+        return "opamp"
+    if comp_type == "ic":
+        return "ic"
+    if comp_type in _MAG_TYPES:
+        return "mag"
+    if comp_type == "crystal":
+        return "crystal"
+    if comp_type == "antenna":
+        return "antenna"
+    if comp_type in _SOURCE_TYPES:
+        return "source"
+    if comp_type in ("gnd", "ext_port"):
+        return comp_type
+    return None
+
+
+def _hints_same_family(h1: Optional[str], h2: Optional[str]) -> bool:
+    f1, f2 = _family_of(h1), _family_of(h2)
+    if f1 is None or f2 is None:
+        return True
+    if f1 == f2:
+        return True
+    if {f1, f2} == {"opamp", "ic"}:
+        return True
+    return False
+
+
+_SUBOHM_RKM_VALS: Set[int] = _E24_BASE_MANTISSAS | {25, 50}
+
+
+_RE_RES_REFDES_NUM = re.compile(r"^(?:VR|RV|R)([1-9]\d{0,2})[A-Za-z]?$", re.IGNORECASE)
+
+
+_RE_ANY_REFDES_NUM = re.compile(
+    r"^(?:XTAL|ANT|VR|RV|VC|TC|TR|ZD|CR|IC|CF|R|C|L|T|D|Q|J|M|U|V|B|I|X|Y|Z)([1-9]\d{0,2})[A-Za-z]?$",
+    re.IGNORECASE,
+)
+
+
+def _extract_res_refdes_num(ref_str: Optional[str]) -> Optional[int]:
+    if not ref_str:
+        return None
+    m = _RE_RES_REFDES_NUM.fullmatch(ref_str.strip())
+    return int(m.group(1)) if m else None
+
+
+def _extract_any_refdes_num_str(ref_str: Optional[str]) -> Optional[str]:
+    if not ref_str:
+        return None
+    m = _RE_ANY_REFDES_NUM.fullmatch(ref_str.strip())
+    return m.group(1) if m else None
+
+
+def _extract_clipped_refdes_candidate_int(tok: AnnotatedTextToken) -> Optional[int]:
+    """
+    Return the integer `N` (10..999) if `tok` is a bare integer token eligible for
+    stage-local clipped-RefDes inspection (excluding red-ink DC voltages & cap voltage ratings).
+    """
+    ext = _get_token_extra(tok)
+    if ext.get("dc_voltage_note") or ext.get("is_red_ink") or ext.get("cap_voltage_rating_fragment"):
+        return None
+    if tok.role == "other":
+        if ext.get("clipped_refdes_candidate") and isinstance(ext.get("bare_int"), int):
+            iv = int(ext["bare_int"])
+            return iv if 10 <= iv <= 999 else None
+        # Fallback for manually constructed AnnotatedTextToken('707', '707', ..., role='other')
+        txt = (tok.text or "").strip()
+        raw = (tok.raw_text or txt).strip()
+        if re.fullmatch(r"[1-9]\d{1,2}", txt) and re.fullmatch(r"[1-9]\d{1,2}", raw):
+            iv = int(txt)
+            if 10 <= iv <= 999 and iv not in _E24_BARE_RES_VALS:
+                return iv
+    elif tok.role == "value" and tok.comp_hint is None:
+        txt = (tok.text or "").strip()
+        raw = (tok.raw_text or txt).strip()
+        if re.fullmatch(r"[1-9]\d{1,2}", txt) and not raw.startswith(("/", "+", ".")):
+            iv = int(txt)
+            if 10 <= iv <= 999:
+                return iv
+    return None
+
+
+def _tokens_bbox_overlap_ratio(t1: AnnotatedTextToken, t2: AnnotatedTextToken) -> float:
+    x0, y0, w1, h1 = t1.bbox
+    kx0, ky0, w2, h2 = t2.bbox
+    iw = max(0, min(x0 + w1, kx0 + w2) - max(x0, kx0))
+    ih = max(0, min(y0 + h1, ky0 + h2) - max(y0, ky0))
+    inter = float(iw * ih)
+    return inter / max(1.0, float(min(max(1, w1 * h1), max(1, w2 * h2))))
+
+
+def _token_element_distance(
+    tok: AnnotatedTextToken,
+    el: DetectedElement,
+) -> Tuple[float, float, bool]:
+    """
+    Compute (edge_dist, weighted_geom_dist, is_inside_bbox) between a token and an element.
+    Includes a cardinal off-axis term (zero when aligned directly above/below/left/right
+    of the component) to prevent diagonal crossing swaps between side-by-side neighbors.
+    """
+    bx, by, bw, bh = el.bbox
+    tx, ty, tw, th = tok.bbox
+
+    # Box-to-box gap distance
+    dx_b = max(bx - (tx + tw), 0.0, tx - (bx + bw))
+    dy_b = max(by - (ty + th), 0.0, ty - (by + bh))
+    d_box = math.hypot(dx_b, dy_b)
+
+    # Token-center to element-bbox distance
+    dx_c = max(bx - tok.cx, 0.0, tok.cx - (bx + bw))
+    dy_c = max(by - tok.cy, 0.0, tok.cy - (by + bh))
+    d_ce = math.hypot(dx_c, dy_c)
+
+    d_centers = math.hypot(tok.cx - el.cx, tok.cy - el.cy)
+    is_inside = (d_ce == 0.0)
+
+    off_axis = 0.45 * min(dx_b, dy_b) + 0.35 * min(dx_c, dy_c)
+    geom_d = 0.68 * d_box + 0.32 * d_ce + 0.08 * d_centers + off_axis
+    if is_inside:
+        geom_d *= 0.55
+
+    return d_ce, geom_d, is_inside
+
+
+def _point_in_any_rect(
+    x: float, y: float, rects: Sequence[Tuple[int, int, int, int]]
+) -> bool:
+    for rx0, ry0, rx1, ry1 in rects:
+        if rx0 <= x <= rx1 and ry0 <= y <= ry1:
+            return True
+    return False
+
+
+def _median_element_span(elements: Sequence[DetectedElement]) -> float:
+    """Estimate typical component symbol span in pixels (preferring passives)."""
+    passive_spans = [
+        float(max(el.bbox[2], el.bbox[3]))
+        for el in elements
+        if el.comp_type in ("res", "varres", "cap", "polcap", "varcap", "diode", "zener")
+        and max(el.bbox[2], el.bbox[3]) > 0
+    ]
+    if len(passive_spans) >= 3:
+        return float(np.median(passive_spans))
+    non_gnd = [
+        float(max(el.bbox[2], el.bbox[3]))
+        for el in elements
+        if el.comp_type != "gnd" and max(el.bbox[2], el.bbox[3]) > 0
+    ]
+    if non_gnd:
+        return float(np.median(non_gnd))
+    all_spans = [float(max(el.bbox[2], el.bbox[3])) for el in elements if max(el.bbox[2], el.bbox[3]) > 0]
+    return float(np.median(all_spans)) if all_spans else 50.0

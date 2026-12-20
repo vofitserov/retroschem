@@ -1,0 +1,1873 @@
+"""Token -> component association (global Hungarian assignment passes)."""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from ..vintage_library import format_si_value
+from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from .common import (
+    _DIODE_TYPES,
+    _TRANSISTOR_TYPES,
+    _extract_res_refdes_num,
+    _family_of,
+    _get_token_extra,
+    _hints_same_family,
+    _set_token_extra,
+    _strip_edge_noise,
+    _token_element_distance,
+    _tokens_bbox_overlap_ratio,
+)
+from .repair import _repair_noisy_refdes_pair
+from .classify import _format_normalized_value, _match_part_number, classify_text_token
+from .associate_res import (
+    _find_res_refdes_value_pairs,
+    _guard_adjacent_cap_voltage_tokens,
+    _recover_clipped_resistor_refdes,
+    _resolve_contextual_rkm_subohm,
+)
+
+
+def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
+    """
+    Link detached multiplicity suffixes ('x2', '×4'), standalone `multi_refdes`
+    (e.g. 'Q1, Q2'), noisy subscript callout headers ('Qs, Q6', 'Q14, Qt5',
+    'Dr~ D10', 'Qn,' + 'Q12'), AND single-device callout `refdes` ('Q3' above
+    '2SC945A', 'Q3' beside '2SC461') with their companion `part_number` token.
+    """
+    # 0. Merge detached multiplicity suffix tokens ('x2', '×2', 'X4', '× 4') directly right of a part_number
+    for pt in tokens:
+        if pt.role != "part_number":
+            continue
+        raw_p = (pt.raw_text or "").strip()
+        if re.search(r"(?i)[x×]\s*[2-6]\s*$", raw_p):
+            continue
+        px0, py0, pw, ph = pt.bbox
+        px1 = px0 + pw
+        best_mt: Optional[AnnotatedTextToken] = None
+        best_k: Optional[str] = None
+        best_dx = 105.0
+        for mt in tokens:
+            if mt is pt or mt.assigned_element_id is not None:
+                continue
+            m_mult = re.fullmatch(r"(?i)[x×]\s*([2-6])", (mt.raw_text or "").strip())
+            if not m_mult:
+                continue
+            mx0 = mt.bbox[0]
+            gap_x = mx0 - px1
+            if -16.0 <= gap_x <= best_dx and abs(mt.cy - pt.cy) <= max(28.0, 0.85 * ph):
+                best_dx = max(0.0, gap_x)
+                best_mt = mt
+                best_k = m_mult.group(1)
+        if best_mt is not None and best_k is not None:
+            pt.raw_text = f"{raw_p} x{best_k}"
+            best_mt.assigned_element_id = "merged_mult"
+
+    # 0b. Preserve implicit x2 multiplicity when raw_text has an unreadable 2-item comma RefDes header
+    #     (e.g. 'Qw, Q 2SC1312' or 'Qn,Q: 2SA697') without an explicit 'x2' suffix yet
+    for pt in tokens:
+        if pt.role != "part_number" or len(pt.refdes_list) >= 2:
+            continue
+        raw_p = (pt.raw_text or "").strip()
+        if re.search(r"(?i)[x×]\s*[2-6]\s*$", raw_p):
+            continue
+        if re.match(r"^[QD][0-9A-Za-z.:?]{0,3}\s*,\s*[QD][0-9A-Za-z.:?]{0,3}\s+", raw_p, re.IGNORECASE):
+            pt.raw_text = f"{raw_p} x2"
+
+    # 1. Link clean standalone `multi_refdes` tokens to immediately adjacent `part_number`
+    for mt in tokens:
+        if mt.role != "multi_refdes" or len(mt.refdes_list) < 2:
+            continue
+        if any(
+            pt.role == "part_number" and pt.refdes_list == mt.refdes_list
+            and math.hypot(pt.cx - mt.cx, pt.cy - mt.cy) <= 160.0
+            for pt in tokens
+        ):
+            continue
+        best_pt: Optional[AnnotatedTextToken] = None
+        best_rank = float("inf")
+        mx0, my0, mw, mh = mt.bbox
+        mx1 = mx0 + mw
+        my1 = my0 + mh
+        for pt in tokens:
+            if pt.role != "part_number" or len(pt.refdes_list) >= 2:
+                continue
+            if not _hints_same_family(mt.comp_hint, pt.comp_hint):
+                continue
+            px0, py0, pw, ph = pt.bbox
+            dx = pt.cx - mt.cx
+            dy = pt.cy - mt.cy
+            # Stacked vertical header (multi_refdes directly above part_number)
+            gap_y = py0 - my1
+            is_stacked = (
+                abs(dx) <= max(125.0, 0.65 * (mw + pw))
+                and -16.0 <= gap_y <= max(65.0, 1.5 * ph)
+                and -16.0 <= dy <= max(80.0, 1.8 * ph + 0.5 * mh)
+            )
+            # Inline horizontal header (multi_refdes immediately left of part_number, e.g. 'D5, D6' + 'W06A')
+            gap_x = px0 - mx1
+            is_inline = (
+                -16.0 <= gap_x <= max(105.0, 1.8 * ph)
+                and abs(dy) <= max(36.0, 0.75 * ph)
+            )
+            if not (is_stacked or is_inline):
+                continue
+            rank_d = max(0.0, gap_x) + 0.35 * abs(dy) if is_inline else max(0.0, gap_y) + 0.35 * abs(dx)
+            if rank_d < best_rank:
+                best_rank = rank_d
+                best_pt = pt
+        if best_pt is not None:
+            best_pt.refdes_list = list(mt.refdes_list)
+            if best_pt.comp_hint:
+                mt.comp_hint = best_pt.comp_hint
+
+    # 2. Link noisy vintage subscript pair/range headers (single box like 'Qs, Q6' / 'Dr~ D10' /
+    #    'Q14, Qt5' / 'Ds, De', OR two adjacent tokens like 'Qn,' + 'Q12') sitting above/left of a part_number
+    for pt in tokens:
+        if pt.role != "part_number" or len(pt.refdes_list) >= 2:
+            continue
+        px0, py0, pw, ph = pt.bbox
+        above_left: List[AnnotatedTextToken] = []
+        for ht in tokens:
+            if ht is pt or ht.role in ("part_number", "value", "net"):
+                continue
+            dx = pt.cx - ht.cx
+            dy = pt.cy - ht.cy
+            if (abs(dx) <= max(135.0, 0.75 * pw + 55.0) and -14.0 <= dy <= 76.0) or (
+                -14.0 <= dx <= max(145.0, 0.75 * pw + 75.0) and abs(dy) <= 30.0
+            ):
+                above_left.append(ht)
+
+        if not above_left:
+            continue
+
+        # 2a. Single noisy header box (e.g. 'Qs, Q6', 'Q14, Qt5', 'Ds, De', 'Dr~ D10', 'Qn, Q8')
+        best_refs: List[str] = []
+        best_d = 140.0
+        for ht in above_left:
+            refs, rhint = _repair_noisy_refdes_pair(ht.raw_text or ht.text)
+            if len(refs) >= 2 and _hints_same_family(rhint, pt.comp_hint):
+                d = math.hypot(pt.cx - ht.cx, pt.cy - ht.cy)
+                if d < best_d:
+                    best_d = d
+                    best_refs = refs
+
+        # 2b. Two side-by-side header fragments on same line (e.g. 'Qn,' + 'Q12' above '2SB596')
+        if not best_refs and len(above_left) >= 2:
+            above_left.sort(key=lambda t: t.cx)
+            for i in range(len(above_left)):
+                ta = above_left[i]
+                for j in range(i + 1, len(above_left)):
+                    tb = above_left[j]
+                    if abs(ta.cy - tb.cy) > 22.0:
+                        continue
+                    gap = tb.bbox[0] - (ta.bbox[0] + ta.bbox[2])
+                    if -10.0 <= gap <= 65.0:
+                        combined = f"{(ta.raw_text or ta.text).strip()} {(tb.raw_text or tb.text).strip()}"
+                        refs, rhint = _repair_noisy_refdes_pair(combined)
+                        if len(refs) >= 2 and _hints_same_family(rhint, pt.comp_hint):
+                            d = math.hypot(pt.cx - 0.5 * (ta.cx + tb.cx), pt.cy - 0.5 * (ta.cy + tb.cy))
+                            if d < best_d:
+                                best_d = d
+                                best_refs = refs
+
+        if best_refs:
+            pt.refdes_list = best_refs
+
+    # 3. Also link single-device '<RefDes>' sitting right above/left of an unlinked 'part_number'
+    #    (e.g. 'Q3' above '2SC945A', 'D2' above '1S2473', 'Q6' beside '2SC945', 'Q1' beside '2SK55',
+    #     and Toshiba/Pioneer high-DPI 'Q401' above 'RC4558P' / 'Q103' above 'HA11211')
+    for pt in tokens:
+        if pt.role != "part_number" or pt.refdes_list:
+            continue
+        pt_scale = max(1.0, min(3.0, float(pt.bbox[3]) / 36.0))
+        best_rt: Optional[AnnotatedTextToken] = None
+        best_d = 105.0 * pt_scale
+        pt_fam = _family_of(pt.comp_hint)
+        for rt in tokens:
+            if rt.role != "refdes":
+                continue
+            same_fam = _hints_same_family(rt.comp_hint, pt.comp_hint) or (
+                rt.text.upper().startswith("Q") and pt_fam in ("ic", "opamp")
+            )
+            if not same_fam:
+                continue
+            # Stacked right above or directly to the left of the part_number
+            # (also support wide high-DPI inline headers like 'Q101' beside '2SC1923-O' via box-edge gap!)
+            dx = pt.cx - rt.cx
+            dy = pt.cy - rt.cy
+            d = math.hypot(dx, dy)
+            rx0, ry0, rw, rh = rt.bbox
+            px0, py0, pw, ph = pt.bbox
+            gap_x_inline = px0 - (rx0 + rw)
+            is_inline_edge = (
+                -16.0 * pt_scale <= gap_x_inline <= max(115.0, 1.5 * max(ph, rh))
+                and abs(dy) <= max(30.0 * pt_scale, 0.75 * max(ph, rh))
+            )
+            eff_d = (max(0.0, gap_x_inline) + 0.35 * abs(dy)) if is_inline_edge else d
+            if is_inline_edge or (
+                d < best_d
+                and (
+                    (abs(dx) <= 105.0 * pt_scale and -12.0 * pt_scale <= dy <= 68.0 * pt_scale)
+                    or (-12.0 * pt_scale <= dx <= 115.0 * pt_scale and abs(dy) <= 30.0 * pt_scale)
+                )
+            ):
+                if eff_d < best_d:
+                    best_d = eff_d
+                    best_rt = rt
+        if best_rt is not None:
+            pt.refdes_list = [best_rt.text]
+
+
+def _detect_text_interior_vec_ghosts(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+) -> Set[str]:
+    """
+    When YOLO (`vis_*`) is active alongside vector fallback (`vec_*`), identify tiny
+    `vec_*` false-positive artifacts sitting directly inside an OCR text glyph box
+    (e.g., triangle inside '4' of 'Q401', strokes inside 'C423'/'C501') so they never
+    steal RefDes/PartNumber/Value labels away from genuine `vis_*` components!
+    Returns empty set on pure vector-only / synthetic unit-test runs (zero `vis_*`).
+    """
+    vis_els = [e for e in elements if str(e.id).startswith("vis_") and e.comp_type != "gnd"]
+    if not vis_els:
+        return set()
+    vec_els = [e for e in elements if str(e.id).startswith("vec_") and e.comp_type != "gnd"]
+    if not vec_els:
+        return set()
+
+    non_ic_spans = [
+        max(e.bbox[2], e.bbox[3])
+        for e in vis_els
+        if e.comp_type not in ("ic", "transformer", "opamp", "opamp2")
+    ]
+    med_vis_span = float(np.median(non_ic_spans)) if non_ic_spans else 44.0
+    has_vis_ic_opamp = any(e.comp_type in ("ic", "opamp", "opamp2") for e in vis_els)
+    dom_toks = [
+        t for t in tokens
+        if t.role in ("refdes", "part_number", "value", "multi_refdes")
+        and t.bbox[2] >= 12 and t.bbox[3] >= 12
+    ]
+
+    ghost_ids: Set[str] = set()
+    for el in vec_els:
+        ex, ey, ew, eh = el.bbox
+        e_span = max(ew, eh)
+        e_area = float(max(1, ew * eh))
+        if has_vis_ic_opamp and el.comp_type in ("opamp", "opamp2", "ic") and e_span < 0.72 * med_vis_span:
+            ghost_ids.add(el.id)
+            continue
+        if e_span >= 0.78 * med_vis_span:
+            continue
+        for tok in dom_toks:
+            tx, ty, tw, th = tok.bbox
+            t_area = float(max(1, tw * th))
+            if e_area > 0.45 * t_area:
+                continue
+            ix0, iy0 = max(ex, tx), max(ey, ty)
+            ix1, iy1 = min(ex + ew, tx + tw), min(ey + eh, ty + th)
+            if ix1 > ix0 and iy1 > iy0:
+                inter = float((ix1 - ix0) * (iy1 - iy0))
+                if (inter / e_area) >= 0.55:
+                    ghost_ids.add(el.id)
+                    break
+    return ghost_ids
+
+
+def _detect_association_ghost_tokens(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+) -> Tuple[Set[int], Set[int]]:
+    """
+    Identify Layer-5 association-only token filters (WITHOUT modifying or removing any
+    Layer-2 OCR tokens):
+      1. `ghost_tok_ids`:
+         - Cross-line vertical ghosts from the 90° CW pass whose tall bbox spans across
+           >= 2 vertically stacked horizontal labels (e.g. Toshiba 'R8' reading the left
+           edge of 'R115' + '820', or '2K' reading the right edge of 'R112' + '68K').
+         - Strongly horizontal-aspect low-confidence `V`/`V_DOWN` 2-char hallucinations
+           (e.g. wide `82x39` box misread as `'Im'` at `sc=0.41` over a resistor body).
+      2. `ic_pin_tok_ids`:
+         - Bare unitless 2-digit integers (`10..44`, `role='value', comp_hint=None`)
+           sitting along a large IC/op-amp perimeter accompanied by pin-number digits,
+           so IC pin numbers never steal resistor/capacitor value slots or clipped RefDeses!
+    """
+    ghost_tok_ids: Set[int] = set()
+    ic_pin_tok_ids: Set[int] = set()
+
+    horiz_toks = [
+        t for t in tokens
+        if t.direction == "H"
+        and t.bbox[2] > 1.10 * max(1, t.bbox[3])
+        and t.role in ("refdes", "value", "part_number", "multi_refdes", "other")
+    ]
+
+    for tok in tokens:
+        if tok.role not in ("refdes", "value"):
+            continue
+        tx, ty, tw, th = tok.bbox
+        tx1, ty1 = tx + tw, ty + th
+
+        # 1a. Aspect-contradictory low-conf vertical 2-char hallucination (e.g. 'Im' on 82x39 H box)
+        raw_s = (tok.raw_text or tok.text or "").strip()
+        if (
+            tok.direction in ("V", "V_DOWN")
+            and tw >= 1.50 * max(1, th)
+            and tok.score < 0.56
+            and len(raw_s) <= 2
+        ):
+            ghost_tok_ids.add(id(tok))
+            continue
+
+        # 1b. Cross-line vertical ghost spanning >= 2 vertically stacked horizontal tokens
+        is_tall_v = (th > 1.25 * max(1, tw)) or (tok.direction in ("V", "V_DOWN") and th > tw)
+        if is_tall_v and horiz_toks:
+            overlapped_h: List[AnnotatedTextToken] = []
+            for ht in horiz_toks:
+                if ht is tok:
+                    continue
+                hx, hy, hw, hh = ht.bbox
+                ix0, iy0 = max(tx, hx), max(ty, hy)
+                ix1, iy1 = min(tx1, hx + hw), min(ty1, hy + hh)
+                if ix1 > ix0 and iy1 > iy0:
+                    if (ix1 - ix0) >= 0.25 * min(tw, hw) and (iy1 - iy0) >= 0.25 * min(th, hh):
+                        overlapped_h.append(ht)
+            if len(overlapped_h) >= 2:
+                overlapped_h.sort(key=lambda t: t.cy)
+                # Confirm at least two overlapped horizontal tokens sit on distinct vertical rows
+                found_stack = False
+                for a_i in range(len(overlapped_h)):
+                    ha = overlapped_h[a_i]
+                    for b_i in range(a_i + 1, len(overlapped_h)):
+                        hb = overlapped_h[b_i]
+                        if abs(hb.cy - ha.cy) >= 0.50 * min(ha.bbox[3], hb.bbox[3]):
+                            # Require horizontal alignment between the stacked rows and clean domain/score superiority
+                            h_ov = min(ha.bbox[0] + ha.bbox[2], hb.bbox[0] + hb.bbox[2]) - max(ha.bbox[0], hb.bbox[0])
+                            has_dom = (ha.role in ("refdes", "value", "part_number")) or (hb.role in ("refdes", "value", "part_number"))
+                            max_h_sc = max(ha.score, hb.score)
+                            if h_ov > 0 and has_dom and (tok.score < 0.78 or max_h_sc > tok.score + 0.08):
+                                found_stack = True
+                                break
+                    if found_stack:
+                        break
+                if found_stack:
+                    ghost_tok_ids.add(id(tok))
+                    continue
+
+    # 2. IC / Op-Amp perimeter bare pin-number guard
+    ic_els = [
+        e for e in elements
+        if e.comp_type in ("ic", "opamp", "opamp2") and max(e.bbox[2], e.bbox[3]) >= 90
+    ]
+    if ic_els:
+        passive_els = [
+            e for e in elements
+            if e.comp_type in ("res", "varres", "cap", "polcap", "varcap")
+        ]
+        pin_like_toks = [
+            t for t in tokens
+            if re.fullmatch(r"[1-9]\d?", (t.text or "").strip())
+            and 1 <= int((t.text or "").strip()) <= 44
+        ]
+        for tok in tokens:
+            if tok.role != "value" or tok.comp_hint is not None:
+                continue
+            txt_s = (tok.text or "").strip()
+            if not re.fullmatch(r"[1-4]\d", txt_s):
+                continue
+            iv = int(txt_s)
+            if not (10 <= iv <= 44):
+                continue
+            for ic_el in ic_els:
+                d_ic, _, _ = _token_element_distance(tok, ic_el)
+                if d_ic > 36.0:
+                    continue
+                # Confirm this IC actually has other pin-like numbers along its perimeter
+                ic_pin_neighbors = sum(
+                    1 for pt in pin_like_toks
+                    if pt is not tok and _token_element_distance(pt, ic_el)[0] <= 42.0
+                )
+                if ic_pin_neighbors < 2:
+                    continue
+                # Ensure not tightly hugging a passive element far closer than the IC
+                closer_passive = any(
+                    _token_element_distance(tok, pel)[0] <= min(20.0, 0.75 * max(1.0, d_ic))
+                    for pel in passive_els
+                )
+                if not closer_passive:
+                    ic_pin_tok_ids.add(id(tok))
+                    break
+
+    return ghost_tok_ids, ic_pin_tok_ids
+
+
+def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optional[float]:
+    """
+    Return a distance-cost multiplier (< 1.0 = strong compatible preference, > 1.0 = weak fallback,
+    None = strictly incompatible) for assigning `tok` to `el`.
+    """
+    ctype = el.comp_type
+    if ctype == "gnd":
+        return None
+
+    tok_extra = _get_token_extra(tok)
+    if tok_extra.get("dc_voltage_note") or tok_extra.get("gnd_hatch_artifact"):
+        return None
+    # Strictly filter DC voltage callouts ('1.5V', '3.1V', '2.4V', '5.6V') BEFORE crystal
+    # frequency or passive value binding (only allowed on voltage/zener symbols)!
+    if tok_extra.get("dc_voltage_callout") and ctype not in ("voltage", "zener"):
+        return None
+
+    hint = tok.comp_hint
+    t_fam = _family_of(hint)
+    e_fam = _family_of(ctype)
+
+    # Neutral bare numeric values (e.g. '47', '100', '220', '390', '470'): allowed on resistors &
+    # caps/polcaps with strictly weaker preference than explicit-unit values (never on varcaps!)
+    if hint is None:
+        if tok.role == "value":
+            if ctype in ("res", "varres"):
+                return 1.28
+            if ctype == "polcap":
+                return 1.45
+            if ctype == "cap":
+                return 1.65
+            return None
+        return 1.25
+
+    # Exact type match -> strongest preference
+    if hint == ctype:
+        if ctype in ("res", "varres", "cap", "polcap", "varcap") and tok.role == "value":
+            return 0.45
+        if ctype in ("ic", "antenna", "zener", "crystal"):
+            return 0.48
+        return 0.52
+
+    # Same semantic family (e.g. Q1(npn) <-> pnp/njf, 47u(polcap) <-> cap, VR1(varres) <-> res, VC1(varcap) <-> cap)
+    if t_fam == e_fam:
+        if ctype == "varres" and tok.role == "value" and hint == "res":
+            return 0.45
+        if ctype in ("cap", "varcap") and tok.role == "value" and hint in ("cap", "polcap"):
+            return 0.50
+        if ctype == "polcap" and tok.role == "value" and hint == "cap":
+            return 0.52
+        if ctype == "res" and tok.role == "refdes" and hint == "varres":
+            return 0.54
+        if ctype == "cap" and tok.role == "refdes" and hint == "varcap":
+            return 0.54
+        # Keep inductor ('L*') vs transformer ('T*') RefDes distinct when both exist nearby
+        if tok.role == "refdes" and e_fam == "mag" and hint != ctype:
+            return 1.45
+        # Standard BJT RefDes ('Q*', 'TR*' -> hint='npn') fits PNP strongly, whereas MOSFET/JFET
+        # prefixes ('M*', 'J*') on BJT symbols carry softer fallback weight so stray 'M2'/'J6' never steals from 'Q*'!
+        if tok.role == "refdes" and ctype in ("npn", "pnp"):
+            if hint == "npn":
+                return 0.56
+            if hint in ("nmos", "pmos", "njf", "pjf"):
+                return 0.95
+        return 0.62
+
+    # Special cross-family domain affinities:
+    # 1. '300Ω' / '75Ω' (hint='antenna'): strongly prefers antenna (0.48 above), also fits res if no antenna
+    if hint == "antenna" and tok.role == "value" and ctype == "res":
+        return 0.92
+    # 2. 'ANT' refdes can bind to an antenna (0.48 above) or a ferrite-bar coil (ind)
+    if hint == "antenna" and tok.role == "refdes" and ctype == "ind":
+        return 1.35
+    # 3. Op-amp <-> IC cross-compatibility (IC1 on an op-amp triangle, or TA7136P/LM386/NE5532 on an IC box)
+    if {t_fam, e_fam} == {"opamp", "ic"}:
+        if tok.role == "refdes" and tok.text.upper().startswith("IC"):
+            return 0.72
+        if tok.role == "part_number" and hint == "ic":
+            return 0.85
+        return 0.80
+    # 4. Zener voltage value ('5v6' -> '5.6V') can fallback to a voltage source if no diode/zener exists
+    if hint == "zener" and tok.role == "value" and ctype == "voltage":
+        return 1.25
+    # 5. Battery/supply voltage value ('12V', '5V') can bind to a zener diode only weakly
+    if hint == "voltage" and tok.role == "value" and ctype == "zener":
+        return 1.20
+    # 6. Vintage Japanese schematics (Pioneer, Toshiba, Sony, Kenwood) label ICs & op-amps
+    #    with 'Q' prefix (e.g. Q1 HA1137, Q2 HA1138, Q3 HA1156W-P, Q9/Q10 TA7136P, Q103 HA11211).
+    #    Allow Q* RefDes on ic/opamp/opamp2 with softer weight (0.78) than transistors (0.52)
+    #    so discrete transistors still win any nearby Q* first while IC/op-amp Q* labels bind cleanly!
+    if (
+        tok.role == "refdes"
+        and tok.text.upper().startswith("Q")
+        and e_fam in ("ic", "opamp")
+    ):
+        return 0.78
+    # 7. Vintage Japanese RF/IF sections sometimes designate 2-pin quartz/ceramic resonators with
+    #    'T*' (e.g. 'T103' in Toshiba SA-725): allow 'T*' RefDes on `crystal` with softer weight
+    #    (0.78) than transformers (0.52) so real transformers still win nearby 'T*' first!
+    if (
+        tok.role == "refdes"
+        and tok.text.upper().startswith("T")
+        and ctype == "crystal"
+    ):
+        return 0.78
+    # 8. Shorthand crystal/ceramic filter frequencies without 'Hz' ('10.7M', '455K', '3.58M', '19K', '4.5M')
+    #    parse as generic k/M values (`hint='res'`); allow them on `crystal` with softer weight (0.74)
+    #    ONLY when frequency >= 15kHz so resistor/misread DC-voltage values like '1.5K' (from '1.5V'!),
+    #    '2.2K', '3.3K', '5.6K', '10K' NEVER bind to a crystal as '1.5kHz'!
+    if (
+        tok.role == "value"
+        and ctype == "crystal"
+        and hint == "res"
+    ):
+        raw_clean = _strip_edge_noise((tok.raw_text or tok.text or "").replace(" ", ""))
+        ext_t = _get_token_extra(tok)
+        p_val = tok.parsed_value
+        if (
+            not ext_t.get("wattage")
+            and not ext_t.get("pot_taper")
+            and not ext_t.get("resistor_type")
+            and not ext_t.get("dc_voltage_callout")
+            and p_val is not None
+            and float(p_val) >= 15_000.0
+            and re.fullmatch(r"\d+(?:\.\d+)?[KkMm]", raw_clean)
+        ):
+            return 0.74
+
+    # Strictly block cross-family label stealing (e.g. R1/10k on a cap, C1/10n on a resistor, BC109 on a diode)
+    return None
+
+
+def _solve_global_assignment(
+    elements: List[DetectedElement],
+    cand_tokens: List[AnnotatedTextToken],
+    *,
+    search_radius: float,
+    anchor_tokens: Optional[Dict[str, AnnotatedTextToken]] = None,
+    blocked_element_ids: Optional[Set[str]] = None,
+    unassigned_refdes: Optional[List[AnnotatedTextToken]] = None,
+    paired_partner_map: Optional[Dict[int, AnnotatedTextToken]] = None,
+    is_value_pass: bool = False,
+) -> List[Tuple[int, int, float]]:
+    """
+    Solve global minimum-cost 1-to-1 bipartite assignment between `elements` and `cand_tokens`
+    using SciPy's Hungarian algorithm (`linear_sum_assignment`) with calibrated per-element
+    dummy unmatch columns and DPI-invariant mildly convex distance costs (preventing
+    multi-element domino chain shifts when one neighbor's label was missed by OCR).
+    Returns list of (el_idx, tok_idx, cost) for accepted assignments.
+    """
+    n_el = len(elements)
+    n_tok = len(cand_tokens)
+    if n_el == 0 or n_tok == 0:
+        return []
+
+    blocked = blocked_element_ids or set()
+    big_m = 1e6
+    dpi_scale = max(1.0, float(search_radius) / 95.0)
+
+    # Cost matrix: rows = elements, cols = cand_tokens + n_el dummy "no-token" columns.
+    # IMPORTANT: Keep `unmatch_cost` UNIFORM across all rows so larger components (ICs,
+    # transformers) never receive an artificial unmatch-subsidy to steal tokens from smaller
+    # neighbors! Instead, normalize large-element distances by `search_radius / eff_radius`.
+    unmatch_cost = max(search_radius * 0.82, 78.0)
+    cost = np.full((n_el, n_tok + n_el), big_m, dtype=np.float64)
+    for i in range(n_el):
+        cost[i, n_tok + i] = unmatch_cost
+
+    feasible_any = False
+    # Map each assigned RefDes anchor token id to its tightly paired value token in this Pass-4 batch
+    # so stray noise tokens (e.g. tiny '4P' near C20) don't steal from a tightly paired 'C20 15P' block!
+    anchor_to_paired_val: Dict[int, AnnotatedTextToken] = {}
+    if is_value_pass and paired_partner_map:
+        for _vtok in cand_tokens:
+            _p_ref = paired_partner_map.get(id(_vtok))
+            if _p_ref is not None and id(_p_ref) not in anchor_to_paired_val:
+                anchor_to_paired_val[id(_p_ref)] = _vtok
+
+    for i, el in enumerate(elements):
+        if el.id in blocked or el.comp_type in ("gnd", "ext_port"):
+            continue
+        bx, by, bw, bh = el.bbox
+        eff_radius = max(search_radius, min(180.0, 0.9 * max(bw, bh) + 55.0))
+        large_el_norm = (search_radius / eff_radius) if (eff_radius > search_radius and el.comp_type in ("ic", "opamp", "opamp2", "transformer")) else 1.0
+        anchor = anchor_tokens.get(el.id) if anchor_tokens else None
+        own_paired_val = anchor_to_paired_val.get(id(anchor)) if (is_value_pass and anchor is not None) else None
+        own_paired_val_in_reach = (
+            own_paired_val is not None
+            and _token_element_distance(own_paired_val, el)[0] <= eff_radius
+        )
+        el_res_num = _extract_res_refdes_num(el.refdes) if (is_value_pass and el.comp_type in ("res", "varres")) else None
+
+        for j, tok in enumerate(cand_tokens):
+            compat = _compatibility_weight(tok, el)
+            if compat is None:
+                continue
+            d_ce, geom_d, is_inside = _token_element_distance(tok, el)
+            stacked_pn_near_anchor = False
+            tok_eff_radius = eff_radius
+            tok_header_norm = large_el_norm
+            # Allow prominent header RefDes/part_number labels sitting cleanly above a transistor/IC/op-amp
+            # (e.g. Toshiba high-DPI 'Q101 2SC1923-O', 'TR03'/'TR04', 'TA7060' above opamp2) wider reach
+            # AND proportional cost normalization so valid stage headers don't exceed `unmatch_cost`!
+            if (
+                not is_value_pass
+                and el.comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "ic", "opamp", "opamp2")
+                and tok.role in ("refdes", "part_number")
+                and tok.cy < el.cy
+                and abs(tok.cx - el.cx) <= max(180.0, 1.55 * max(bw, bh))
+            ):
+                tok_eff_radius = max(eff_radius, min(380.0, 1.55 * max(bw, bh) + 75.0))
+                tx_h, _, tw_h, _ = tok.bbox
+                horiz_overlap = min(tx_h + tw_h, bx + bw) >= max(tx_h, bx) - 48
+                if tok_eff_radius > eff_radius and horiz_overlap and d_ce > eff_radius * 0.72:
+                    tok_header_norm = min(large_el_norm, max(0.28, search_radius / tok_eff_radius))
+            if d_ce > tok_eff_radius:
+                # Allow a part_number stacked right beside/under an element's OWN assigned RefDes
+                # (e.g. Toshiba hi-res 'D902' + '1S1885', 'D907' + '02Z15A')!
+                if anchor is not None and tok.role == "part_number" and d_ce <= tok_eff_radius * 1.9:
+                    ax, ay, aw, ah = anchor.bbox
+                    tx, ty, tw, th = tok.bbox
+                    a_dx = max(0.0, ax - (tx + tw), tx - (ax + aw))
+                    a_dy = max(0.0, ay - (ty + th), ty - (ay + ah))
+                    if math.hypot(a_dx, a_dy) <= max(36.0, 0.45 * search_radius):
+                        stacked_pn_near_anchor = True
+                        geom_d = min(geom_d, math.hypot(a_dx, a_dy) + 0.35 * d_ce)
+                if not stacked_pn_near_anchor:
+                    continue
+
+            # Guard against low-conf bare unhinted integers sitting directly inside a small 2-terminal
+            # symbol body (e.g. curved capacitor plate misread as '33' at sc=0.42), and never give
+            # bare unhinted integers the `0.55x` inside-bbox bonus over explicit-unit values!
+            if (
+                is_value_pass
+                and tok.comp_hint is None
+                and is_inside
+                and el.comp_type in ("res", "varres", "cap", "polcap", "varcap")
+            ):
+                if max(bw, bh) <= 95 and tok.score < 0.60:
+                    continue
+                geom_d = geom_d / 0.55
+
+            # Never assign the same numeric ID as both a resistor's RefDes number and its bare value
+            # unless two physically separate, non-overlapping OCR tokens exist with that number!
+            if (
+                is_value_pass
+                and el_res_num is not None
+                and tok.comp_hint is None
+                and (tok.text or "").strip() == str(el_res_num)
+            ):
+                if anchor is not None:
+                    same_phys = (
+                        tok is anchor
+                        or _tokens_bbox_overlap_ratio(tok, anchor) >= 0.25
+                        or math.hypot(tok.cx - anchor.cx, tok.cy - anchor.cy)
+                        < max(
+                            10.0,
+                            0.45 * min(max(tok.bbox[2], tok.bbox[3]), max(anchor.bbox[2], anchor.bbox[3])),
+                        )
+                    )
+                    if same_phys:
+                        continue
+
+            # Guard against stealing a value/part_number that is tightly stacked directly beneath
+            # or beside a DIFFERENT unassigned RefDes label (e.g. R7L stealing R3L's stacked '10k')
+            if unassigned_refdes and el.refdes is not None and d_ce > 28.0 * dpi_scale:
+                belongs_to_other_ref = any(
+                    uref.text.upper() != el.refdes.upper()
+                    and (
+                        (abs(tok.cx - uref.cx) <= 18.0 * dpi_scale and 4.0 <= (tok.cy - uref.cy) <= 34.0 * dpi_scale)
+                        or (abs(tok.cy - uref.cy) <= 22.0 * dpi_scale and 4.0 <= abs(tok.cx - uref.cx) <= 38.0 * dpi_scale)
+                    )
+                    for uref in unassigned_refdes
+                )
+                if belongs_to_other_ref:
+                    continue
+
+            partner = paired_partner_map.get(id(tok)) if paired_partner_map else None
+
+            # Mildly convex DPI-invariant distance prevents multi-component domino chain shifts
+            geom_scaled = geom_d * tok_header_norm
+            eff_geom = geom_scaled * (1.0 + 0.85 * (geom_scaled / max(search_radius, 40.0)))
+
+            if (
+                not is_value_pass
+                and tok.role == "refdes"
+                and el.comp_type in ("res", "varres", "cap", "polcap", "varcap")
+                and partner is not None
+            ):
+                # Joint dual-token (RefDes, Value) stack scoring in Pass 1:
+                # blend the companion value's proximity so stacked pairs bind to the right component!
+                d_ce_v, geom_d_v, _ = _token_element_distance(partner, el)
+                if d_ce_v <= eff_radius:
+                    geom_v_scaled = geom_d_v * large_el_norm
+                    eff_geom_v = geom_v_scaled * (1.0 + 0.85 * (geom_v_scaled / max(search_radius, 40.0)))
+                    joint_geom = 0.65 * eff_geom + 0.35 * eff_geom_v
+                    c_val = (joint_geom + 4.0) * compat * 0.84
+                else:
+                    c_val = (eff_geom + 4.0) * compat
+            elif is_value_pass and el.comp_type in ("res", "varres") and tok.role == "value" and tok.comp_hint is None:
+                # Neutral bare E24 resistor integer: strongly yield to explicit-unit values
+                # unless tightly paired with THIS element's own RefDes anchor!
+                is_own_pair = (anchor is not None and partner is anchor)
+                if is_own_pair:
+                    c_val = (eff_geom + 4.0) * 0.48
+                else:
+                    c_val = (eff_geom + 18.0) * compat
+            elif is_value_pass and el.comp_type in ("cap", "polcap") and tok.role == "value" and tok.comp_hint is None:
+                # Neutral bare integer on cap/polcap: yield strongly to explicit-unit ('560P', '0.47/10', '47/25')!
+                c_val = (eff_geom + 22.0) * compat
+            else:
+                c_val = (eff_geom + 4.0) * compat
+
+            # Joint dual-token pair affinity & cross-swap guard in Pass 4
+            if is_value_pass and el.comp_type in ("res", "varres", "cap", "polcap", "varcap") and partner is not None:
+                if anchor is not None and partner is anchor:
+                    c_val *= 0.36
+                elif partner.assigned_element_id is not None and partner.assigned_element_id != el.id:
+                    c_val *= 1.85
+            elif is_value_pass and own_paired_val_in_reach and tok is not own_paired_val and partner is None:
+                # Element's own RefDes already has a tightly paired value token in reach;
+                # discourage stray unpaired noise tokens (e.g. '4P' overriding 'C20 15P')!
+                c_val *= 1.45
+            elif anchor is not None:
+                # DPI-scaled stacked / side-by-side label affinity (handles both horizontal stacks & vertical side-by-side!)
+                adx = abs(tok.cx - anchor.cx)
+                ady = tok.cy - anchor.cy
+                both_vert = (tok.bbox[3] > 1.25 * tok.bbox[2]) and (anchor.bbox[3] > 1.25 * anchor.bbox[2])
+                if both_vert and abs(ady) <= 28.0 * dpi_scale and adx <= 46.0 * dpi_scale:
+                    c_val *= 0.58
+                elif adx <= 28.0 * dpi_scale and -10.0 * dpi_scale <= ady <= 42.0 * dpi_scale:
+                    c_val *= 0.62
+                elif math.hypot(tok.cx - anchor.cx, tok.cy - anchor.cy) <= 42.0 * dpi_scale:
+                    c_val *= 0.78
+
+            # Parallel-orientation affinity for 2-terminal components using explicit TextLayer
+            # reading direction (`tok.direction` preserved from OCR pass, with bbox fallback):
+            # vertical labels flanking a vertical component prefer that vertical component,
+            # while orthogonal labels at medium distance yield to same-orientation neighbors.
+            if el.comp_type in ("res", "varres", "cap", "polcap", "varcap", "ind", "diode", "zener"):
+                rot_u = str(el.rotation or "R0").upper()
+                if bh > 1.25 * max(1, bw):
+                    el_vert, el_horiz = True, False
+                elif bw > 1.25 * max(1, bh):
+                    el_vert, el_horiz = False, True
+                else:
+                    el_vert = rot_u in ("R0", "R180")
+                    el_horiz = rot_u in ("R90", "R270")
+                tok_tw, tok_th = tok.bbox[2], tok.bbox[3]
+                if tok_th > 1.25 * max(1, tok_tw):
+                    tok_vert, tok_horiz = True, False
+                elif tok_tw > 1.25 * max(1, tok_th):
+                    tok_vert, tok_horiz = False, True
+                else:
+                    tok_vert = tok.direction in ("V", "V_DOWN")
+                    tok_horiz = not tok_vert
+                if ((el_vert and tok_vert) or (el_horiz and tok_horiz)) and tok.score >= 0.56:
+                    c_val *= 0.82
+                elif ((el_vert and tok_horiz) or (el_horiz and tok_vert)) and geom_d >= 16.0:
+                    c_val *= (1.08 if (tok_horiz and tok.score >= 0.72) else 1.20)
+
+                # Perpendicular-side disambiguation for clearly oriented 2-terminal passives:
+                # gently penalize tokens sitting strictly off the narrow axial end-caps (likely
+                # belonging to an end-to-end stacked neighbor) when a flank token can claim the component.
+                if (
+                    not is_inside
+                    and not (anchor is not None and partner is anchor)
+                    and el.comp_type in ("res", "varres", "cap", "polcap", "varcap", "ind")
+                ):
+                    tx_p, ty_p, tw_p, th_p = tok.bbox
+                    dx_bp = max(bx - (tx_p + tw_p), 0.0, tx_p - (bx + bw))
+                    dy_bp = max(by - (ty_p + th_p), 0.0, ty_p - (by + bh))
+                    if bh > 1.45 * max(1, bw) and dy_bp > max(8.0, 0.35 * bw) and dx_bp <= 4.0:
+                        c_val *= 1.14
+                    elif bw > 1.45 * max(1, bh) and dx_bp > max(8.0, 0.35 * bh) and dy_bp <= 4.0:
+                        c_val *= 1.14
+
+            # Meaningful confidence tie-breaker favoring clean OCR readings over low-conf ghosts
+            c_val *= (1.12 - 0.18 * min(1.0, max(0.0, tok.score)))
+
+            if c_val < unmatch_cost:
+                cost[i, j] = c_val
+                feasible_any = True
+
+    if not feasible_any:
+        return []
+
+    row_ind, col_ind = linear_sum_assignment(cost)
+    matches: List[Tuple[int, int, float]] = []
+    for r, c in zip(row_ind, col_ind):
+        if c < n_tok and cost[r, c] < unmatch_cost:
+            matches.append((int(r), int(c), float(cost[r, c])))
+    return matches
+
+
+def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], source: str) -> None:
+    """
+    Refine `el.comp_type` when OCR provides strong, unambiguous domain evidence.
+    Records `el.annotations['type_refined_from']` whenever `comp_type` changes.
+    """
+    if not hint or hint == el.comp_type or el.comp_type in ("gnd", "ext_port"):
+        return
+
+    old = el.comp_type
+    new_type: Optional[str] = None
+
+    if source == "part_number":
+        # Unambiguous semiconductor / op-amp / IC part numbers override generic family detections
+        if hint in _TRANSISTOR_TYPES and old in _TRANSISTOR_TYPES:
+            new_type = hint
+        elif hint in _DIODE_TYPES and old in _DIODE_TYPES:
+            new_type = hint
+        elif hint == "opamp2" and old in ("opamp", "ic"):
+            new_type = "opamp2"
+        elif hint == "opamp" and old in ("ic", "opamp2"):
+            new_type = "opamp"
+        elif hint == "ic" and old in ("opamp", "opamp2", "ic"):
+            new_type = "ic"
+    elif source == "refdes":
+        if hint == "varres" and old == "res":
+            new_type = "varres"
+        elif hint == "varcap" and old == "cap":
+            new_type = "varcap"
+        elif hint == "zener" and old == "diode":
+            new_type = "zener"
+        elif hint == "antenna" and old in ("ind", "antenna"):
+            new_type = "antenna"
+        elif hint == "ic" and old == "ic":
+            new_type = "ic"
+        elif hint == "njf" and old in ("npn", "pnp"):
+            # RefDes 'J1' on a transistor symbol strongly indicates JFET
+            new_type = "njf"
+        elif hint == "nmos" and old in ("npn", "pnp"):
+            new_type = "nmos"
+    elif source == "value":
+        if hint == "zener" and old == "diode":
+            new_type = "zener"
+        elif hint == "polcap" and old in ("cap", "voltage"):
+            new_type = "polcap"
+        elif hint == "antenna" and old == "antenna":
+            new_type = "antenna"
+    elif source == "cross_family":
+        if hint in ("polcap", "cap", "varcap", "res", "varres", "diode", "zener", "ind", "npn", "pnp", "njf", "pjf", "opamp"):
+            new_type = hint
+
+    if new_type and new_type != old:
+        el.annotations.setdefault("type_refined_from", old)
+        if old in _DIODE_TYPES and new_type in _DIODE_TYPES:
+            from ..vector_decomp.diode_verifier import sync_diode_zener_rotation
+
+            sync_diode_zener_rotation(el, new_type)
+        else:
+            el.comp_type = new_type
+
+
+def _apply_part_number_to_element(
+    el: DetectedElement,
+    tok: AnnotatedTextToken,
+    *,
+    shared_legend: Optional[str] = None,
+) -> None:
+    """Attach a part_number token to `el`, refine `el.comp_type`, and populate metadata."""
+    el.part_number = tok.text
+    _refine_comp_type_from_evidence(el, tok.comp_hint, source="part_number")
+
+    # Populate spice_model if matched in VINTAGE_MODELS
+    pn_match = _match_part_number(tok.text)
+    if pn_match and pn_match[2]:
+        el.annotations["spice_model"] = pn_match[2]
+    if shared_legend:
+        el.annotations["shared_legend"] = shared_legend
+
+    roles = el.annotations.setdefault("token_roles", [])
+    if "part_number" not in roles:
+        roles.append("part_number")
+
+
+def annotate_elements_with_ocr(
+    elements: List[DetectedElement],
+    tokens: List[AnnotatedTextToken],
+    *,
+    search_radius: float = 95.0,
+    _is_large_sheet_cluster: bool = False,
+    _stage_res_refdes_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
+) -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]:
+    """
+    Jointly annotate every DetectedElement with:
+      - refdes (Schematic Number, canonicalizing TR1 -> Q1 while storing annotations['orig_refdes'])
+      - value (SPICE-normalized value + bare polcap µ recovery)
+      - part_number (ICs, Op-Amps, US/European/Japanese Transistors, FETs, Diodes, Zeners,
+                     including shared multi-device legends like 'Q1, Q2 2SK30AW')
+      - annotations (structured provenance & refinement metadata)
+    Returns (elements, tokens, net_flags).
+    """
+    # Auto-scale search_radius on ultra-high-DPI scans (e.g. Toshiba 85px symbols)
+    # while leaving Pioneer (~42px), Yamaha (~48px), and vintage GIFs (~25px) untouched at 95.0!
+    if not _is_large_sheet_cluster and elements and search_radius <= 100.0:
+        _non_ic_spans = [
+            max(el.bbox[2], el.bbox[3])
+            for el in elements
+            if el.comp_type not in ("ic", "transformer", "gnd", "opamp", "opamp2")
+        ]
+        if len(_non_ic_spans) >= 4:
+            _med_span = float(np.median(_non_ic_spans))
+            if _med_span > 58.0:
+                search_radius = max(search_radius, min(340.0, 2.65 * _med_span))
+
+    # Filter GND hatch strokes misread as '77' / '777' / '7777' near GND symbols
+    # and DC bias voltage callouts ('3.1V', '2.4V', '1.5V', '5.6V', '1.9V', '5.4V')
+    # sitting near IC/transistor/wire nodes rather than a genuine voltage/zener source!
+    _gnd_els = [el for el in elements if el.comp_type == "gnd"]
+    _volt_zener_els = [el for el in elements if el.comp_type in ("voltage", "zener")]
+    _ic_bjt_els = [el for el in elements if el.comp_type in ("ic", "opamp", "opamp2", "npn", "pnp", "njf", "pjf", "nmos", "pmos")]
+    for tok in tokens:
+        t_clean = re.sub(r"[^A-Za-z0-9.+-]", "", (tok.raw_text or tok.text or "").strip())
+        if _gnd_els and re.fullmatch(r"7{2,4}", t_clean):
+            for gel in _gnd_els:
+                gw, gh = gel.bbox[2], gel.bbox[3]
+                if _token_element_distance(tok, gel)[0] <= max(48.0, 1.45 * max(gw, gh)):
+                    tok.role = "other"
+                    tok.comp_hint = None
+                    _set_token_extra(tok, {"gnd_hatch_artifact": True})
+                    break
+        if tok.role == "value" and _get_token_extra(tok).get("dc_voltage_callout"):
+            # Decimal voltage callouts ('3.1V', '2.4V', '1.5V', '5.6V', '1.9V', '5.4V'):
+            # ONLY allow on a tightly adjacent real zener/voltage symbol that is strictly closer
+            # than any IC/transistor body; otherwise suppress as a DC bias operating-point callout!
+            d_vz = min((_token_element_distance(tok, e)[0] for e in _volt_zener_els), default=1e9)
+            d_act = min((_token_element_distance(tok, e)[0] for e in _ic_bjt_els), default=1e9)
+            if d_vz > 38.0 or d_act < d_vz:
+                tok.role = "other"
+                tok.comp_hint = None
+                _set_token_extra(tok, {"dc_voltage_note": True})
+
+    # Guard split electrolytic voltage-rating tokens ('16', '25', '35', '50', '63', '/25') adjacent to cap tokens
+    _guard_adjacent_cap_voltage_tokens(tokens)
+
+    # Disambiguate contextual European RKM sub-ohm values (e.g. 'R47' -> '0.47' beside 'R721' / 'R105')
+    _resolve_contextual_rkm_subohm(
+        elements,
+        tokens,
+        search_radius=search_radius,
+        stage_context=_stage_res_refdes_context,
+        after_pass1=False,
+    )
+
+    # Ensure stacked multi_refdes + part_number pairs are linked even if caller constructed tokens manually
+    _link_stacked_multi_refdes(tokens)
+
+    # Track assigned refdes anchor tokens per element (for stacked-label affinity!)
+    refdes_anchor: Dict[str, AnnotatedTextToken] = {}
+    assigned_scores: Dict[str, List[float]] = {el.id: [] for el in elements}
+    el_by_id: Dict[str, DetectedElement] = {el.id: el for el in elements}
+
+    # Layer-5 association-only guards (never alter Layer-2 tokens or no_text_bin!):
+    # 1. Text-interior tiny `vec_*` false positives (when YOLO `vis_*` is active)
+    # 2. Cross-line vertical ghosts & aspect-contradictory low-conf vertical hallucinations
+    # 3. Bare 2-digit IC perimeter pin numbers (`10..44`)
+    vec_ghost_ids = _detect_text_interior_vec_ghosts(elements, tokens)
+    ghost_tok_ids, ic_pin_tok_ids = _detect_association_ghost_tokens(elements, tokens)
+    val_excluded_tok_ids = ghost_tok_ids | ic_pin_tok_ids
+
+    # Pre-link tight (RefDes, Value) label pairs (resistors + explicit-unit capacitors) for joint Pass-1 scoring
+    ref_to_val_pair, _ = _find_res_refdes_value_pairs(
+        tokens,
+        allow_assigned_refdes=False,
+        search_radius=search_radius,
+        include_caps=True,
+        excluded_token_ids=val_excluded_tok_ids,
+    )
+
+    # --- Pass 1: Single-device RefDes global assignment ---
+    single_ref_toks = [
+        t for t in tokens
+        if t.role == "refdes" and t.assigned_element_id is None and id(t) not in ghost_tok_ids
+    ]
+    ref_matches = _solve_global_assignment(
+        elements,
+        single_ref_toks,
+        search_radius=search_radius,
+        blocked_element_ids=vec_ghost_ids,
+        paired_partner_map=ref_to_val_pair,
+        is_value_pass=False,
+    )
+    for el_idx, tok_idx, _ in ref_matches:
+        el = elements[el_idx]
+        tok = single_ref_toks[tok_idx]
+        el.refdes = tok.text
+        tok.assigned_element_id = el.id
+        refdes_anchor[el.id] = tok
+        assigned_scores[el.id].append(tok.score)
+
+        # Preserve orig_refdes whenever canonicalization/repair changed it (e.g. TR1 -> Q1)
+        info = classify_text_token(tok.raw_text)
+        orig_ref = info.get("orig_refdes")
+        if orig_ref and orig_ref.upper() != tok.text.upper():
+            el.annotations["orig_refdes"] = orig_ref
+        elif tok.raw_text.strip().upper() != tok.text.upper():
+            raw_clean = _strip_edge_noise(tok.raw_text)
+            if raw_clean and raw_clean.upper() != tok.text.upper():
+                el.annotations["orig_refdes"] = raw_clean
+
+        roles = el.annotations.setdefault("token_roles", [])
+        if "refdes" not in roles:
+            roles.append("refdes")
+        _refine_comp_type_from_evidence(el, tok.comp_hint, source="refdes")
+
+    # --- Pass 1b: Stage-Local Clipped Resistor RefDes Recovery & Post-Pass-1 Sub-Ohm RKM ---
+    _recover_clipped_resistor_refdes(
+        elements,
+        tokens,
+        search_radius=search_radius,
+        refdes_anchor=refdes_anchor,
+        assigned_scores=assigned_scores,
+        stage_context=_stage_res_refdes_context,
+        blocked_token_ids=val_excluded_tok_ids,
+        blocked_element_ids=vec_ghost_ids,
+    )
+    _resolve_contextual_rkm_subohm(
+        elements,
+        tokens,
+        search_radius=search_radius,
+        stage_context=_stage_res_refdes_context,
+        after_pass1=True,
+    )
+
+    # Recover vertical/low-DPI diode/zener RefDes where leading 'D' was misread as '0'
+    # (e.g. Yamaha '0807' directly flanking Zener D807!)
+    _used_refs_upper = {e.refdes.upper() for e in elements if e.refdes}
+    for el in elements:
+        if el.comp_type not in _DIODE_TYPES or el.refdes is not None:
+            continue
+        best_d0_tok = None
+        best_d0_dist = min(76.0, search_radius * 0.85)
+        for tok in tokens:
+            if tok.assigned_element_id is not None or tok.role != "other" or tok.score < 0.50:
+                continue
+            m_d0 = re.fullmatch(r"0([1-9]\d{1,2})", (tok.text or "").strip())
+            if not m_d0:
+                continue
+            cand_ref = f"D{m_d0.group(1)}"
+            if cand_ref in _used_refs_upper:
+                continue
+            d_ce, _, _ = _token_element_distance(tok, el)
+            if d_ce < best_d0_dist:
+                best_d0_dist = d_ce
+                best_d0_tok = tok
+        if best_d0_tok is not None:
+            repaired_ref = "D" + best_d0_tok.text.strip()[1:]
+            el.refdes = repaired_ref
+            el.annotations["orig_refdes"] = best_d0_tok.raw_text
+            best_d0_tok.assigned_element_id = el.id
+            refdes_anchor[el.id] = best_d0_tok
+            assigned_scores[el.id].append(best_d0_tok.score)
+            _used_refs_upper.add(repaired_ref.upper())
+
+    # --- Pass 2: Shared Multi-Device & Single-Device Callout Legends ---
+    # ('Q1, Q2 2SK30AW', 'Q5, Q6 2SA726 x2', 'Q3, Q4 2SC1438 x2', 'D1, D2 1S2473',
+    #  'Q10, Q11 TA7136P1 x2', 'Q1 2SK55', 'Q2 2SC535', 'Q3 2SC945A', 'Q6 2SC945', 'D2 1S2473')
+    # On large multi-stage sheets (`_is_large_sheet_cluster=True`), defer multi-device
+    # shared/multiplicity legends to `annotate_large_sheet_elements`'s global Hungarian
+    # solver so bisected sub-clusters never greedily steal another legend's devices!
+    is_single_stage = (not _is_large_sheet_cluster) and (len(elements) <= 85)
+    shared_pn_toks = (
+        []
+        if _is_large_sheet_cluster
+        else [
+            t for t in tokens
+            if t.role == "part_number" and len(t.refdes_list) >= 2 and t.assigned_element_id is None
+        ]
+    )
+    for pn_tok in shared_pn_toks:
+        target_refs = list(pn_tok.refdes_list)
+        matched_els: List[DetectedElement] = []
+        remaining_refs: List[str] = []
+
+        # 2a. First bind directly to elements whose already-assigned refdes is in target_refs.
+        # Keep radius tight on multi-board full sheets (where Q1/Q2 repeat per board!),
+        # while allowing stage-wide callout legends (like Q10, Q11 TA7136P1 x2) on single-stage schematics.
+        legend_name_radius = max(search_radius * 8.5, 820.0) if is_single_stage else max(search_radius * 2.4, 240.0)
+        single_pn_all = [
+            t for t in tokens
+            if t.role == "part_number" and len(t.refdes_list) < 2 and t.assigned_element_id is None
+        ]
+        for r_name in target_refs:
+            best_el: Optional[DetectedElement] = None
+            best_d = legend_name_radius
+            for el in elements:
+                if el.id in vec_ghost_ids:
+                    continue
+                if el.refdes and el.refdes.upper() == r_name.upper():
+                    if _compatibility_weight(pn_tok, el) is None:
+                        continue
+                    d_ce, _, _ = _token_element_distance(pn_tok, el)
+                    if d_ce > best_d:
+                        continue
+                    # Do not steal an element that already has a much closer dedicated single part_number
+                    has_closer_local_pn = any(
+                        _compatibility_weight(spn, el) is not None
+                        and _token_element_distance(spn, el)[0] + 15.0 < d_ce
+                        for spn in single_pn_all
+                    )
+                    if has_closer_local_pn:
+                        continue
+                    best_d = d_ce
+                    best_el = el
+            if best_el is not None:
+                matched_els.append(best_el)
+            else:
+                remaining_refs.append(r_name)
+
+        # 2b. For remaining refdes names not yet assigned individually, match nearest compatible elements!
+        if remaining_refs:
+            legend_radius = max(search_radius * 5.8, 560.0) if is_single_stage else max(search_radius * 2.2, 210.0)
+            cands: List[Tuple[float, DetectedElement]] = []
+            already_ids = {m.id for m in matched_els}
+            for el in elements:
+                if el.id in already_ids or el.id in vec_ghost_ids or el.part_number is not None:
+                    continue
+                if el.refdes is not None and el.refdes.upper() not in {r.upper() for r in remaining_refs}:
+                    continue
+                compat = _compatibility_weight(pn_tok, el)
+                if compat is None:
+                    continue
+                d_ce, geom_d, _ = _token_element_distance(pn_tok, el)
+                if d_ce <= legend_radius:
+                    # Prefer elements that don't have a much closer different single part_number
+                    has_closer_other_pn = any(
+                        spn is not pn_tok
+                        and _compatibility_weight(spn, el) is not None
+                        and _token_element_distance(spn, el)[0] + 25.0 < d_ce
+                        for spn in single_pn_all
+                    )
+                    if has_closer_other_pn:
+                        continue
+                    cands.append((geom_d * compat, el))
+            cands.sort(key=lambda x: x[0])
+            chosen = [el for _, el in cands[: len(remaining_refs)]]
+            # Assign remaining refdes names in tidy reading order (left-to-right, top-to-bottom)
+            chosen.sort(key=lambda e: (int(e.cy // 35), e.cx))
+            for el, r_name in zip(chosen, remaining_refs):
+                if el.refdes is None:
+                    el.refdes = r_name
+                    roles = el.annotations.setdefault("token_roles", [])
+                    if "refdes" not in roles:
+                        roles.append("refdes")
+                matched_els.append(el)
+
+        if matched_els:
+            ids_str = ",".join(e.id for e in matched_els)
+            pn_tok.assigned_element_id = ids_str
+            # Mark companion multi_refdes token assigned too
+            for mt in tokens:
+                if mt.role == "multi_refdes" and mt.refdes_list == pn_tok.refdes_list and mt.assigned_element_id is None:
+                    mt.assigned_element_id = ids_str
+            for el in matched_els:
+                _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
+                el.annotations["shared_refdes_group"] = list(target_refs)
+                assigned_scores[el.id].append(pn_tok.score)
+
+    # Also handle multiplicity-tagged part numbers when the companion 'Q10, Q11' line was missed by OCR
+    # (e.g. Pioneer 'TA7136p1x2', '2SA726 x2', '1S2473 x2' -> propagate to up to N nearest compatible devices)
+    all_unassigned_pns = [
+        t for t in tokens
+        if t.role == "part_number" and t.assigned_element_id is None
+    ]
+    mult_pn_toks = (
+        []
+        if _is_large_sheet_cluster
+        else [
+            t for t in all_unassigned_pns
+            if len(t.refdes_list) < 2
+            and re.search(r"(?i)[x×]\s*[2-6]\s*$", (t.raw_text or "").strip())
+        ]
+    )
+    for pn_tok in mult_pn_toks:
+        m_cnt = re.search(r"(?i)[x×]\s*([2-6])\s*$", (pn_tok.raw_text or "").strip())
+        if not m_cnt:
+            continue
+        target_n = int(m_cnt.group(1))
+        mult_radius = max(search_radius * 8.5, 820.0) if is_single_stage else max(search_radius * 2.2, 230.0)
+        cands: List[Tuple[float, DetectedElement]] = []
+        for el in elements:
+            if el.id in vec_ghost_ids or el.part_number is not None:
+                continue
+            compat = _compatibility_weight(pn_tok, el)
+            if compat is None:
+                continue
+            d_ce, geom_d, _ = _token_element_distance(pn_tok, el)
+            if d_ce > mult_radius:
+                continue
+            # Never steal an element that has a noticeably closer different part_number token!
+            has_closer_other_pn = any(
+                other_pn is not pn_tok
+                and other_pn.text.upper() != pn_tok.text.upper()
+                and _compatibility_weight(other_pn, el) is not None
+                and _token_element_distance(other_pn, el)[0] + 25.0 < d_ce
+                for other_pn in all_unassigned_pns
+            )
+            if has_closer_other_pn:
+                continue
+            cands.append((geom_d * compat, el))
+        cands.sort(key=lambda x: x[0])
+        chosen = [el for _, el in cands[:target_n]]
+        if chosen:
+            pn_tok.assigned_element_id = ",".join(e.id for e in chosen)
+            for el in chosen:
+                _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
+                assigned_scores[el.id].append(pn_tok.score)
+
+    # Also handle single-device callout legends ('Q1 2SK55', 'Q2 2SC535', 'Q3 2SC945A', 'Q6 2SC945', 'D2 1S2473')
+    # printed in stage whitespace away from the component symbol!
+    if is_single_stage:
+        callout_pn_toks = [
+            t for t in tokens
+            if t.role == "part_number" and len(t.refdes_list) == 1 and t.assigned_element_id is None
+        ]
+        for pn_tok in callout_pn_toks:
+            r_name = pn_tok.refdes_list[0].upper()
+            # 1. Exact refdes match anywhere in the stage (unique or nearest compatible element)
+            ref_hits = [
+                el for el in elements
+                if el.id not in vec_ghost_ids
+                and el.part_number is None
+                and el.refdes and el.refdes.upper() == r_name
+                and _compatibility_weight(pn_tok, el) is not None
+            ]
+            target_el: Optional[DetectedElement] = None
+            if len(ref_hits) == 1:
+                if _token_element_distance(pn_tok, ref_hits[0])[0] <= 580.0:
+                    target_el = ref_hits[0]
+            elif len(ref_hits) > 1:
+                ref_hits.sort(key=lambda e: _token_element_distance(pn_tok, e)[0])
+                if _token_element_distance(pn_tok, ref_hits[0])[0] <= 260.0:
+                    target_el = ref_hits[0]
+            else:
+                # 2. If only ONE compatible unassigned element exists in the entire stage (e.g. Q1 2SK55 in tile_02),
+                #    bind this callout legend to it!
+                compat_els = [
+                    el for el in elements
+                    if el.id not in vec_ghost_ids
+                    and el.part_number is None
+                    and el.refdes is None
+                    and _compatibility_weight(pn_tok, el) is not None
+                    and _token_element_distance(pn_tok, el)[0] <= 520.0
+                ]
+                if len(compat_els) == 1:
+                    target_el = compat_els[0]
+                    target_el.refdes = pn_tok.refdes_list[0]
+                    roles = target_el.annotations.setdefault("token_roles", [])
+                    if "refdes" not in roles:
+                        roles.append("refdes")
+            if target_el is not None:
+                pn_tok.assigned_element_id = target_el.id
+                _apply_part_number_to_element(target_el, pn_tok, shared_legend=pn_tok.raw_text)
+                assigned_scores[target_el.id].append(pn_tok.score)
+
+    # Also handle standalone multi_refdes tokens without a part_number (e.g. 'Q1, Q2' alone)
+    for mt in tokens:
+        if mt.role != "multi_refdes" or mt.assigned_element_id is not None or len(mt.refdes_list) < 2:
+            continue
+        legend_radius = max(search_radius * 2.0, 190.0)
+        cands_m: List[Tuple[float, DetectedElement]] = []
+        for el in elements:
+            if el.id in vec_ghost_ids or el.refdes is not None:
+                continue
+            compat = _compatibility_weight(mt, el)
+            if compat is None:
+                continue
+            d_ce, geom_d, _ = _token_element_distance(mt, el)
+            if d_ce <= legend_radius:
+                cands_m.append((geom_d * compat, el))
+        cands_m.sort(key=lambda x: x[0])
+        chosen_m = [el for _, el in cands_m[: len(mt.refdes_list)]]
+        chosen_m.sort(key=lambda e: (int(e.cy // 35), e.cx))
+        if chosen_m:
+            mt.assigned_element_id = ",".join(e.id for e in chosen_m)
+            for el, r_name in zip(chosen_m, mt.refdes_list):
+                el.refdes = r_name
+                el.annotations["shared_refdes_group"] = list(mt.refdes_list)
+                roles = el.annotations.setdefault("token_roles", [])
+                if "refdes" not in roles:
+                    roles.append("refdes")
+                assigned_scores[el.id].append(mt.score)
+
+    # --- Pass 3: Single-device Part Number global assignment ---
+    unassigned_refs = [
+        t for t in tokens
+        if t.role == "refdes" and t.assigned_element_id is None and id(t) not in ghost_tok_ids
+    ]
+    single_pn_toks = [
+        t for t in tokens
+        if t.role == "part_number"
+        and t.assigned_element_id is None
+        and (
+            (not _is_large_sheet_cluster)
+            or (
+                len(t.refdes_list) < 2
+                and not re.search(r"(?i)[x×]\s*[2-6]\s*$", (t.raw_text or "").strip())
+            )
+        )
+    ]
+    already_has_pn = {el.id for el in elements if el.part_number is not None} | vec_ghost_ids
+    pn_matches = _solve_global_assignment(
+        elements,
+        single_pn_toks,
+        search_radius=search_radius * 1.15,
+        anchor_tokens=refdes_anchor,
+        blocked_element_ids=already_has_pn,
+        unassigned_refdes=unassigned_refs,
+    )
+    for el_idx, tok_idx, _ in pn_matches:
+        el = elements[el_idx]
+        tok = single_pn_toks[tok_idx]
+        tok.assigned_element_id = el.id
+        _apply_part_number_to_element(el, tok)
+        assigned_scores[el.id].append(tok.score)
+
+    # High-DPI margin-callout BJT part-number fallback (runs STRICTLY AFTER Pass 3 global assignment!):
+    # On 600-DPI service manuals (BJT diameter ~85-95px), draftsmen often place a transistor's
+    # part number along the bottom power rail 3.0-4.4x span directly below the symbol
+    # (e.g. Yamaha TR804 '2SA999(E,F)' 342px below TR804). Bind any STILL-unassigned BJT
+    # part_number (skipping 'or <alt>' lines directly beneath an already-assigned PN!) to
+    # the closest unassigned high-DPI BJT in the same column.
+    assigned_pn_locs = [
+        (t.cx, t.cy)
+        for t in tokens
+        if t.role == "part_number" and t.assigned_element_id is not None
+    ]
+    for pn_tok in tokens:
+        if (
+            pn_tok.role != "part_number"
+            or pn_tok.assigned_element_id is not None
+            or pn_tok.comp_hint not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+            or pn_tok.score < 0.85
+        ):
+            continue
+        if any(abs(pn_tok.cx - ax) <= 75.0 and 0.0 < (pn_tok.cy - ay) <= 70.0 for ax, ay in assigned_pn_locs):
+            continue
+        best_bjt: Optional[DetectedElement] = None
+        best_d = 1e9
+        for el in elements:
+            if (
+                el.id in vec_ghost_ids
+                or el.part_number is not None
+                or el.comp_type not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+            ):
+                continue
+            espan = max(el.bbox[2], el.bbox[3])
+            if espan < 72:
+                continue
+            if _compatibility_weight(pn_tok, el) is None:
+                continue
+            max_r = min(390.0, 4.4 * espan)
+            d_ce, _, _ = _token_element_distance(pn_tok, el)
+            if d_ce > max_r or abs(el.cx - pn_tok.cx) > 1.85 * espan:
+                continue
+            if d_ce < best_d:
+                best_d = d_ce
+                best_bjt = el
+        if best_bjt is not None:
+            pn_tok.assigned_element_id = best_bjt.id
+            _apply_part_number_to_element(best_bjt, pn_tok)
+            assigned_scores[best_bjt.id].append(pn_tok.score)
+            assigned_pn_locs.append((pn_tok.cx, pn_tok.cy))
+
+    # Handle single part_number tokens with explicit multiplicity suffix like '2SA726 x2' (no refdes list)
+    for tok in single_pn_toks:
+        m_mult = re.search(r"(?i)[x×]\s*(\d)\s*$", tok.raw_text.strip())
+        if not m_mult:
+            continue
+        k_mult = int(m_mult.group(1))
+        if k_mult < 2:
+            continue
+        already_assigned_ids = set(tok.assigned_element_id.split(",")) if tok.assigned_element_id else set()
+        need = k_mult - len(already_assigned_ids)
+        if need <= 0:
+            continue
+        extra_cands: List[Tuple[float, DetectedElement]] = []
+        for el in elements:
+            if el.id in already_assigned_ids or el.part_number is not None:
+                continue
+            compat = _compatibility_weight(tok, el)
+            if compat is None:
+                continue
+            d_ce, geom_d, _ = _token_element_distance(tok, el)
+            if d_ce <= max(search_radius * 1.8, 175.0):
+                extra_cands.append((geom_d * compat, el))
+        extra_cands.sort(key=lambda x: x[0])
+        for _, el in extra_cands[:need]:
+            _apply_part_number_to_element(el, tok, shared_legend=tok.raw_text)
+            already_assigned_ids.add(el.id)
+            assigned_scores[el.id].append(tok.score)
+        if already_assigned_ids:
+            tok.assigned_element_id = ",".join(sorted(already_assigned_ids))
+
+    # --- Pass 3b: Shared BJT / FET stage-pair part-number propagation ---
+    # In Yamaha/Toshiba/Pioneer manuals, adjacent identical transistors frequently share a single
+    # centered part-number label (e.g. 'TR104' & 'TR103' above '2SC1815' in CR-620, or
+    # 'TR113'/'TR114' sharing '2SC458C' in CR-600). Propagate STRICTLY across same polarity
+    # (never NPN <-> PNP, protecting complementary push-pull pairs like Q15/Q16!).
+    _bjt_types = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+    _pn_tok_by_el: Dict[str, AnnotatedTextToken] = {}
+    for _t_pn in tokens:
+        if _t_pn.role == "part_number" and _t_pn.assigned_element_id:
+            for _eid_p in _t_pn.assigned_element_id.split(","):
+                _pn_tok_by_el[_eid_p.strip()] = _t_pn
+    _unassigned_bjt_pns = [
+        _t_pn for _t_pn in tokens
+        if _t_pn.role == "part_number"
+        and _t_pn.assigned_element_id is None
+        and _t_pn.comp_hint in _bjt_types
+        # Exclude alternate-part lines ('or 2SC2320') directly below an already-assigned PN!
+        and not any(
+            abs(_t_pn.cx - ax) <= 75.0 and 0.0 < (_t_pn.cy - ay) <= 75.0
+            for ax, ay in assigned_pn_locs
+        )
+    ]
+
+    def _refdes_prefix_and_int(rf: Optional[str]) -> Optional[Tuple[str, int]]:
+        if not rf:
+            return None
+        m_ri = re.fullmatch(r"([A-Z]+)(\d+)", rf.strip().upper())
+        return (m_ri.group(1), int(m_ri.group(2))) if m_ri else None
+
+    for _el_b in elements:
+        if _el_b.id in vec_ghost_ids or _el_b.part_number is not None or _el_b.comp_type not in _bjt_types:
+            continue
+        _rb = _refdes_prefix_and_int(_el_b.refdes)
+        _best_src: Optional[Tuple[float, DetectedElement, Optional[AnnotatedTextToken]]] = None
+        for _el_a in elements:
+            if (
+                _el_a is _el_b
+                or _el_a.id in vec_ghost_ids
+                or not _el_a.part_number
+                or _el_a.comp_type != _el_b.comp_type
+            ):
+                continue
+            _pn_a = _pn_tok_by_el.get(_el_a.id)
+            _el_dist = math.hypot(_el_a.cx - _el_b.cx, _el_a.cy - _el_b.cy)
+            _max_pair_d = max(280.0, 3.0 * max(_el_a.bbox[2], _el_a.bbox[3], _el_b.bbox[2], _el_b.bbox[3]))
+            if _el_dist > _max_pair_d:
+                continue
+            # Reject if a closer unassigned different BJT part_number sits right next to `_el_b`
+            if any(
+                _u_pn.text.upper() != _el_a.part_number.upper()
+                and _compatibility_weight(_u_pn, _el_b) is not None
+                and _token_element_distance(_u_pn, _el_b)[0] <= 120.0
+                for _u_pn in _unassigned_bjt_pns
+            ):
+                continue
+            _is_shared_mid = False
+            if _pn_a is not None:
+                _da_pn = _token_element_distance(_pn_a, _el_a)[0]
+                _db_pn = _token_element_distance(_pn_a, _el_b)[0]
+                _between_x = min(_el_a.cx, _el_b.cx) - 45.0 <= _pn_a.cx <= max(_el_a.cx, _el_b.cx) + 45.0
+                if _between_x and _db_pn <= max(search_radius * 1.45, 155.0) and _db_pn <= _da_pn + 45.0:
+                    _is_shared_mid = True
+            _ra = _refdes_prefix_and_int(_el_a.refdes)
+            _is_consec_pair = (
+                _ra is not None
+                and _rb is not None
+                and _ra[0] == _rb[0]
+                and abs(_ra[1] - _rb[1]) == 1
+                and abs(_el_a.cy - _el_b.cy) <= max(120.0, 1.4 * max(_el_a.bbox[3], _el_b.bbox[3]))
+            )
+            if _is_shared_mid or _is_consec_pair:
+                _rank_d = _token_element_distance(_pn_a, _el_b)[0] if _pn_a is not None else _el_dist
+                if _best_src is None or _rank_d < _best_src[0]:
+                    _best_src = (_rank_d, _el_a, _pn_a)
+        if _best_src is not None:
+            _, _el_a, _pn_a = _best_src
+            if _pn_a is not None:
+                _apply_part_number_to_element(_el_b, _pn_a, shared_legend=_pn_a.raw_text)
+                assigned_scores[_el_b.id].append(_pn_a.score)
+                _pn_a.assigned_element_id = (
+                    f"{_pn_a.assigned_element_id},{_el_b.id}" if _pn_a.assigned_element_id else _el_b.id
+                )
+            else:
+                _el_b.part_number = _el_a.part_number
+                if _el_b.value is None:
+                    _el_b.value = _el_a.part_number
+                if _el_a.annotations.get("spice_model"):
+                    _el_b.annotations["spice_model"] = _el_a.annotations["spice_model"]
+            _el_b.annotations["propagated_part_from"] = _el_a.refdes or _el_a.id
+
+    # --- Pass 4: Component Value global assignment ---
+    _, val_to_ref_pair = _find_res_refdes_value_pairs(
+        tokens,
+        allow_assigned_refdes=True,
+        search_radius=search_radius,
+        include_caps=True,
+        excluded_token_ids=val_excluded_tok_ids,
+    )
+    val_toks = [
+        t for t in tokens
+        if t.role == "value" and t.assigned_element_id is None and id(t) not in val_excluded_tok_ids
+    ]
+    val_matches = _solve_global_assignment(
+        elements,
+        val_toks,
+        search_radius=search_radius,
+        anchor_tokens=refdes_anchor,
+        blocked_element_ids=vec_ghost_ids,
+        unassigned_refdes=unassigned_refs,
+        paired_partner_map=val_to_ref_pair,
+        is_value_pass=True,
+    )
+    for el_idx, tok_idx, _ in val_matches:
+        el = elements[el_idx]
+        tok = val_toks[tok_idx]
+        tok.assigned_element_id = el.id
+        assigned_scores[el.id].append(tok.score)
+
+        val_str = tok.text
+        parsed_v = tok.parsed_value
+
+        # Recover OCR-dropped 'µ' on bare numeric value attached to an electrolytic capacitor (e.g. '47' -> '47u')
+        if el.comp_type == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", val_str):
+            val_num = float(val_str)
+            parsed_v = val_num * 1e-6
+            val_str = format_si_value(parsed_v)
+            el.annotations["recovered_micro_unit"] = True
+        elif el.comp_type == "crystal" and tok.comp_hint != "crystal":
+            # Format shorthand frequency token ('10.7M'/'455K'/'3.58M'/'19K'/'4.5M') cleanly as Hz!
+            from ..vintage_library import format_frequency_hz, parse_crystal_frequency_hz
+
+            f_hz = parse_crystal_frequency_hz(tok.raw_text or val_str)
+            if f_hz is not None and f_hz > 0:
+                parsed_v = f_hz
+                val_str = format_frequency_hz(f_hz)
+                el.annotations["frequency_hz"] = f_hz
+        elif el.comp_type in ("res", "varres") and val_str.endswith("Ω"):
+            # Keep crisp SPICE value on resistors while preserving 300Ω on antennas
+            val_str = format_si_value(parsed_v) if parsed_v is not None else val_str.replace("Ω", "")
+
+        el.value = val_str
+        if parsed_v is not None:
+            el.annotations["parsed_value"] = parsed_v
+
+        roles = el.annotations.setdefault("token_roles", [])
+        if "value" not in roles:
+            roles.append("value")
+
+        _refine_comp_type_from_evidence(el, tok.comp_hint, source="value")
+
+        # Upgrade cap -> polcap if explicit microfarad value >= 1uF was attached
+        if el.comp_type == "cap" and parsed_v is not None and 1e-6 <= parsed_v < 0.1 and "u" in val_str.lower():
+            _refine_comp_type_from_evidence(el, "polcap", source="value")
+
+    # Handle value tokens with multiplicity suffix like '47/25 x2' (applying to adjacent sibling cap!)
+    for tok in val_toks:
+        m_vmult = re.search(r"(?i)[x×]\s*(\d)\s*$", tok.raw_text.strip())
+        if not m_vmult:
+            continue
+        k_mult = int(m_vmult.group(1))
+        if k_mult < 2:
+            continue
+        already_ids = set(tok.assigned_element_id.split(",")) if tok.assigned_element_id else set()
+        need = k_mult - len(already_ids)
+        if need <= 0:
+            continue
+        extra_v: List[Tuple[float, DetectedElement]] = []
+        for el in elements:
+            if el.id in already_ids or el.value is not None:
+                continue
+            compat = _compatibility_weight(tok, el)
+            if compat is None:
+                continue
+            d_ce, geom_d, _ = _token_element_distance(tok, el)
+            if d_ce <= max(search_radius * 1.4, 130.0):
+                extra_v.append((geom_d * compat, el))
+        extra_v.sort(key=lambda x: x[0])
+        for _, el in extra_v[:need]:
+            el.value = tok.text
+            if tok.parsed_value is not None:
+                el.annotations["parsed_value"] = tok.parsed_value
+            _refine_comp_type_from_evidence(el, tok.comp_hint, source="value")
+            already_ids.add(el.id)
+            assigned_scores[el.id].append(tok.score)
+        if already_ids:
+            tok.assigned_element_id = ",".join(sorted(already_ids))
+
+    # --- Pass 4b: High-Confidence Cross-Family Semantic Type Refinement ---
+    # Only runs on elements whose visual type failed to bind ANY same-family RefDes/Value/PartNumber
+    # AND has unambiguous tightly-collocated unassigned OCR evidence right next to it!
+    for el in elements:
+        if el.id in vec_ghost_ids or el.comp_type in ("gnd", "ic", "opamp", "opamp2", "transformer", "crystal"):
+            continue
+        if el.refdes is not None or el.value is not None or el.part_number is not None:
+            continue
+
+        # 1. Misclassified voltage/cap sitting right next to an electrolytic 'uF/V' rating -> polcap!
+        if el.comp_type in ("voltage", "cap"):
+            best_pol: Optional[Tuple[float, AnnotatedTextToken]] = None
+            for tok in tokens:
+                if tok.assigned_element_id is not None or tok.role != "value" or tok.comp_hint != "polcap":
+                    continue
+                if "/" not in tok.raw_text:
+                    continue
+                d_ce, _, _ = _token_element_distance(tok, el)
+                if d_ce <= 46.0 and (best_pol is None or d_ce < best_pol[0]):
+                    best_pol = (d_ce, tok)
+            if best_pol is not None:
+                _, ptok = best_pol
+                _refine_comp_type_from_evidence(el, "polcap", source="cross_family")
+                el.value = ptok.text
+                if ptok.parsed_value is not None:
+                    el.annotations["parsed_value"] = ptok.parsed_value
+                ptok.assigned_element_id = el.id
+                assigned_scores[el.id].append(ptok.score)
+                # Also grab a nearby unassigned C* refdes if present
+                best_cref = None
+                for rt in tokens:
+                    if rt.assigned_element_id is None and rt.role == "refdes" and rt.comp_hint == "cap":
+                        dr, _, _ = _token_element_distance(rt, el)
+                        if dr <= 48.0 and (best_cref is None or dr < best_cref[0]):
+                            best_cref = (dr, rt)
+                if best_cref is not None:
+                    el.refdes = best_cref[1].text
+                    best_cref[1].assigned_element_id = el.id
+                    assigned_scores[el.id].append(best_cref[1].score)
+                continue
+
+        # 2. Misclassified cap/diode/res sitting right next to an unambiguous Zener/Diode part_number or ZD* refdes!
+        if el.comp_type in ("cap", "polcap", "diode", "res", "voltage"):
+            best_zd: Optional[Tuple[float, AnnotatedTextToken]] = None
+            for tok in tokens:
+                if tok.assigned_element_id is not None:
+                    continue
+                if (tok.role == "part_number" and tok.comp_hint in ("zener", "diode")) or (
+                    tok.role == "refdes" and tok.comp_hint == "zener"
+                ):
+                    d_ce, _, _ = _token_element_distance(tok, el)
+                    if d_ce <= 46.0 and (best_zd is None or d_ce < best_zd[0]):
+                        best_zd = (d_ce, tok)
+            if best_zd is not None:
+                _, ztok = best_zd
+                _refine_comp_type_from_evidence(el, ztok.comp_hint, source="cross_family")
+                if ztok.role == "part_number":
+                    _apply_part_number_to_element(el, ztok)
+                else:
+                    el.refdes = ztok.text
+                ztok.assigned_element_id = el.id
+                assigned_scores[el.id].append(ztok.score)
+                # If we bound ZD* refdes, also bind a nearby unassigned zener part_number (e.g. WZ-140)
+                if ztok.role == "refdes":
+                    for p2 in tokens:
+                        if p2.assigned_element_id is None and p2.role == "part_number" and p2.comp_hint == "zener":
+                            if _token_element_distance(p2, el)[0] <= 85.0:
+                                _apply_part_number_to_element(el, p2)
+                                p2.assigned_element_id = el.id
+                                assigned_scores[el.id].append(p2.score)
+                                break
+                continue
+
+        # 3. Misclassified cap/polcap/voltage/ind sitting right beside BOTH an unassigned R*/VR* refdes
+        #    AND an unambiguous resistor value (*K/*M) — or a tight single-box R* + *K/*M pair!
+        if el.comp_type in ("cap", "polcap", "voltage", "ind"):
+            near_r_ref: Optional[Tuple[float, AnnotatedTextToken]] = None
+            near_r_val: Optional[Tuple[float, AnnotatedTextToken]] = None
+            for tok in tokens:
+                if tok.assigned_element_id is not None:
+                    continue
+                d_ce, _, _ = _token_element_distance(tok, el)
+                if d_ce > 38.0:
+                    continue
+                if tok.role == "refdes" and tok.comp_hint in ("res", "varres"):
+                    if near_r_ref is None or d_ce < near_r_ref[0]:
+                        near_r_ref = (d_ce, tok)
+                elif tok.role == "value" and tok.comp_hint in ("res", "varres"):
+                    if near_r_val is None or d_ce < near_r_val[0]:
+                        near_r_val = (d_ce, tok)
+            if near_r_ref is not None and near_r_val is not None:
+                _refine_comp_type_from_evidence(el, near_r_ref[1].comp_hint or "res", source="cross_family")
+                el.refdes = near_r_ref[1].text
+                near_r_ref[1].assigned_element_id = el.id
+                el.value = near_r_val[1].text
+                if near_r_val[1].parsed_value is not None:
+                    el.annotations["parsed_value"] = near_r_val[1].parsed_value
+                near_r_val[1].assigned_element_id = el.id
+                assigned_scores[el.id].extend([near_r_ref[1].score, near_r_val[1].score])
+                continue
+            # Also allow a single very tight unambiguous *K/*M value (<= 22px) on a low-conf cap/voltage,
+            # but never override a pixel-verified `polcap` from a lone value token without a corroborating R*/VR* RefDes.
+            if (
+                near_r_val is not None
+                and near_r_val[0] <= 22.0
+                and el.confidence < 0.88
+                and not (el.comp_type == "polcap" and el.annotations.get("pixel_diode_verdict") == "polcap")
+            ):
+                _refine_comp_type_from_evidence(el, "res", source="cross_family")
+                el.value = near_r_val[1].text
+                if near_r_val[1].parsed_value is not None:
+                    el.annotations["parsed_value"] = near_r_val[1].parsed_value
+                near_r_val[1].assigned_element_id = el.id
+                assigned_scores[el.id].append(near_r_val[1].score)
+                continue
+
+        # 4. Misclassified cap/res sitting right beside an unambiguous L* + *uH/*mH value -> ind!
+        if el.comp_type in ("cap", "res"):
+            near_l_val: Optional[Tuple[float, AnnotatedTextToken]] = None
+            for tok in tokens:
+                if tok.assigned_element_id is None and tok.role == "value" and tok.comp_hint == "ind":
+                    d_ce, _, _ = _token_element_distance(tok, el)
+                    if d_ce <= 36.0 and (near_l_val is None or d_ce < near_l_val[0]):
+                        near_l_val = (d_ce, tok)
+            if near_l_val is not None:
+                _refine_comp_type_from_evidence(el, "ind", source="cross_family")
+                el.value = near_l_val[1].text
+                if near_l_val[1].parsed_value is not None:
+                    el.annotations["parsed_value"] = near_l_val[1].parsed_value
+                near_l_val[1].assigned_element_id = el.id
+                assigned_scores[el.id].append(near_l_val[1].score)
+                # Also grab a tightly adjacent unassigned L* RefDes (e.g. L6 beside 2.2uH!)
+                best_lref: Optional[Tuple[float, AnnotatedTextToken]] = None
+                for rt in tokens:
+                    if rt.assigned_element_id is None and rt.role == "refdes" and rt.comp_hint == "ind":
+                        dr, _, _ = _token_element_distance(rt, el)
+                        if dr <= 48.0 and (best_lref is None or dr < best_lref[0]):
+                            best_lref = (dr, rt)
+                if best_lref is not None:
+                    el.refdes = best_lref[1].text
+                    best_lref[1].assigned_element_id = el.id
+                    assigned_scores[el.id].append(best_lref[1].score)
+                continue
+
+    # --- Pass 4c: Bare microhenry integer recovery for labeled inductors (e.g. 'L05' + '560' -> '560uH') ---
+    for el in elements:
+        if el.id in vec_ghost_ids or el.comp_type != "ind" or el.value is not None:
+            continue
+        if not (el.refdes and el.refdes.upper().startswith("L")):
+            continue
+        best_ind_bare: Optional[Tuple[float, AnnotatedTextToken]] = None
+        for tok in tokens:
+            if (
+                tok.assigned_element_id is not None
+                or id(tok) in val_excluded_tok_ids
+                or tok.role != "value"
+                or tok.comp_hint is not None
+            ):
+                continue
+            t_bare = (tok.text or "").strip()
+            if not re.fullmatch(r"\d{2,3}", t_bare):
+                continue
+            d_ce, _, _ = _token_element_distance(tok, el)
+            if d_ce > 48.0:
+                continue
+            # Ensure strictly closer to this inductor than to any other passive element
+            has_closer_other = any(
+                oe is not el
+                and oe.id not in vec_ghost_ids
+                and oe.comp_type in ("res", "varres", "cap", "polcap", "ind")
+                and _token_element_distance(tok, oe)[0] + 6.0 < d_ce
+                for oe in elements
+            )
+            if has_closer_other:
+                continue
+            if best_ind_bare is None or d_ce < best_ind_bare[0]:
+                best_ind_bare = (d_ce, tok)
+        if best_ind_bare is not None:
+            _, btok = best_ind_bare
+            iv_u = float(btok.text.strip()) * 1e-6
+            el.value = _format_normalized_value(iv_u, "H", "ind")
+            el.annotations["parsed_value"] = iv_u
+            el.annotations["recovered_micro_unit"] = True
+            btok.assigned_element_id = el.id
+            assigned_scores[el.id].append(btok.score)
+
+    # --- Pass 5: Auxiliary keyword hints (e.g. standalone 'zener' word near a diode) & confidence summary ---
+    for tok in tokens:
+        if tok.role == "other" and tok.comp_hint == "zener":
+            best_el = None
+            best_d = 65.0
+            for el in elements:
+                if el.comp_type in ("diode", "zener"):
+                    d_ce, _, _ = _token_element_distance(tok, el)
+                    if d_ce < best_d:
+                        best_d = d_ce
+                        best_el = el
+            if best_el is not None:
+                _refine_comp_type_from_evidence(best_el, "zener", source="value")
+                tok.assigned_element_id = best_el.id
+
+    for el in elements:
+        scs = assigned_scores.get(el.id)
+        if scs:
+            el.annotations["ocr_confidence"] = round(float(sum(scs) / len(scs)), 3)
+
+    # --- Pass 5b: Enforce unique RefDes within a local schematic / single tile ---
+    # Never stamp duplicate RefDes (e.g. two 'R101', two 'R21', two 'R175', two 'C11')
+    # onto two components in the same schematic! Keep the highest-confidence / unrepaired /
+    # closest claim and clear weaker duplicates (or re-bind to an unused nearby RefDes).
+    _ref_groups: Dict[str, List[DetectedElement]] = {}
+    for el in elements:
+        if el.comp_type in ("gnd", "ext_port") or not el.refdes or not el.refdes.strip():
+            continue
+        _ref_groups.setdefault(el.refdes.strip().upper(), []).append(el)
+    _all_taken_refs = set(_ref_groups.keys())
+    for ref_key, group in _ref_groups.items():
+        if len(group) < 2:
+            continue
+        # Cluster duplicates that lie within the same schematic region (all on single tile, <=1200px on large sheets)
+        _dedup_dist = 1e9 if not _is_large_sheet_cluster else 1200.0
+        kept_in_group: List[DetectedElement] = []
+
+        def _claim_rank(e: DetectedElement) -> Tuple[int, float, float]:
+            anch = refdes_anchor.get(e.id)
+            if anch is not None:
+                exact_raw = int((anch.raw_text or "").strip().upper() == ref_key)
+                d_ce = _token_element_distance(anch, e)[0]
+                return (exact_raw, float(anch.score), -d_ce)
+            exact_orig = int(not e.annotations.get("orig_refdes"))
+            return (exact_orig, float(e.annotations.get("ocr_confidence", 0.5)), 0.0)
+
+        for el in sorted(group, key=_claim_rank, reverse=True):
+            if any(math.hypot(el.cx - k.cx, el.cy - k.cy) <= _dedup_dist for k in kept_in_group):
+                # Duplicate RefDes! Release this weaker claim and try an unused compatible neighbor RefDes.
+                anch = refdes_anchor.pop(el.id, None)
+                if anch is not None and anch.assigned_element_id == el.id:
+                    anch.assigned_element_id = None
+                el.refdes = None
+                el.annotations.pop("orig_refdes", None)
+                best_alt: Optional[Tuple[float, AnnotatedTextToken]] = None
+                for cand_t in tokens:
+                    if cand_t.assigned_element_id is not None or cand_t.role != "refdes":
+                        continue
+                    ct_key = (cand_t.text or "").strip().upper()
+                    if not ct_key or ct_key in _all_taken_refs:
+                        continue
+                    cw = _compatibility_weight(cand_t, el)
+                    if cw is None:
+                        continue
+                    d_alt, g_alt, _ = _token_element_distance(cand_t, el)
+                    if d_alt <= search_radius:
+                        sc_alt = g_alt * cw
+                        if best_alt is None or sc_alt < best_alt[0]:
+                            best_alt = (sc_alt, cand_t)
+                if best_alt is not None:
+                    alt_tok = best_alt[1]
+                    el.refdes = alt_tok.text
+                    alt_tok.assigned_element_id = el.id
+                    refdes_anchor[el.id] = alt_tok
+                    _all_taken_refs.add(alt_tok.text.strip().upper())
+            else:
+                kept_in_group.append(el)
+
+    # --- Pass 6: Collect remaining unclaimed net / rail / port labels ---
+    net_flags: List[Dict[str, Any]] = []
+    for tok in tokens:
+        if tok.role == "net" and tok.assigned_element_id is None:
+            net_flags.append(
+                {
+                    "name": tok.text,
+                    "raw_text": tok.raw_text,
+                    "cx": round(tok.cx, 1),
+                    "cy": round(tok.cy, 1),
+                    "bbox": tok.bbox,
+                    "score": round(tok.score, 3),
+                    "is_ground": bool(tok.text == "0" or tok.comp_hint == "gnd"),
+                }
+            )
+
+    return elements, tokens, net_flags
