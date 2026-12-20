@@ -1982,6 +1982,123 @@ def _probe_circled_badge_exit_wire(
     )
 
 
+def _has_solid_circle_rim(ring_bin: np.ndarray, cx_l: float, cy_l: float, fr: float) -> bool:
+    """True when >= 78% of 36 rays hit black ink at radius `fr + 1..5.5px`."""
+    rh, rw = ring_bin.shape[:2]
+    hits = 0
+    for k in range(36):
+        ang = 2.0 * math.pi * k / 36.0
+        ca, sa = math.cos(ang), math.sin(ang)
+        for dr in (1.0, 2.5, 4.0, 5.5):
+            px_r = int(round(cx_l + (fr + dr) * ca))
+            py_r = int(round(cy_l + (fr + dr) * sa))
+            if 0 <= px_r < rw and 0 <= py_r < rh and ring_bin[py_r, px_r] > 0:
+                hits += 1
+                break
+    return not (hits / 36.0 < 0.78)
+
+
+def _find_white_circle_badges(
+    roi_gray: np.ndarray,
+    roi_bin: np.ndarray,
+    ox: int,
+    oy: int,
+    max_digit_dim: int,
+    max_digit_area: int,
+    min_d: int,
+    max_d: int,
+    *,
+    check_rim: bool,
+) -> List[Tuple[float, float, float, np.ndarray]]:
+    """
+    Find white circular interiors (circled pin badges) in an ROI. Small digit glyphs are
+    stripped first so each closed circle becomes one white component; each candidate must be
+    round, `min_d..max_d` px wide, and contain dark digit ink inside its inner 85% disk.
+
+    Returns `(x, y, outer_radius, masked_interior_crop)` in image coordinates.
+    """
+    rh, rw = roi_bin.shape[:2]
+    n_b, b_lbl, b_st, _ = cv2.connectedComponentsWithStats(roi_bin, connectivity=8)
+    struct_ink = roi_bin.copy()
+    for lid in range(1, n_b):
+        cw = int(b_st[lid, cv2.CC_STAT_WIDTH])
+        ch = int(b_st[lid, cv2.CC_STAT_HEIGHT])
+        area = int(b_st[lid, cv2.CC_STAT_AREA])
+        if cw <= max_digit_dim and ch <= max_digit_dim and area <= max_digit_area:
+            struct_ink[b_lbl == lid] = 0
+
+    ring_bin = cv2.morphologyEx(struct_ink, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    white = (ring_bin == 0).astype(np.uint8) * 255
+    n_w, w_lbl, w_st, _ = cv2.connectedComponentsWithStats(white, connectivity=4)
+
+    circles: List[Tuple[float, float, float, np.ndarray]] = []
+    for lid in range(1, n_w):
+        sx = int(w_st[lid, cv2.CC_STAT_LEFT])
+        sy = int(w_st[lid, cv2.CC_STAT_TOP])
+        sw = int(w_st[lid, cv2.CC_STAT_WIDTH])
+        sh = int(w_st[lid, cv2.CC_STAT_HEIGHT])
+        if sx <= 1 or sy <= 1 or sx + sw >= rw - 1 or sy + sh >= rh - 1:
+            continue
+        if sw < min_d or sh < min_d or sw > max_d or sh > max_d:
+            continue
+        if max(sw, sh) / float(max(1, min(sw, sh))) > 1.32:
+            continue
+        sub = (w_lbl[sy : sy + sh, sx : sx + sw] == lid).astype(np.uint8) * 255
+        cnts, _ = cv2.findContours(sub, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not cnts:
+            continue
+        hull = cv2.convexHull(max(cnts, key=cv2.contourArea))
+        hull_a = float(cv2.contourArea(hull))
+        perim = float(cv2.arcLength(hull, True))
+        if perim < 1e-3 or (4.0 * math.pi * hull_a / (perim * perim)) < 0.78:
+            continue
+        (fcx, fcy), fr = cv2.minEnclosingCircle(hull)
+        if hull_a / max(1.0, math.pi * fr * fr) < 0.76:
+            continue
+        cx_l, cy_l = sx + float(fcx), sy + float(fcy)
+        if check_rim and not _has_solid_circle_rim(ring_bin, cx_l, cy_l, fr):
+            continue
+
+        # Inner 85% disk keeps the leading '1' of two-digit badges without touching the rim.
+        r_in = max(6, int(round(fr * 0.85)))
+        x0_c = max(0, int(round(cx_l - r_in)))
+        y0_c = max(0, int(round(cy_l - r_in)))
+        x1_c = min(rw, int(round(cx_l + r_in)) + 1)
+        y1_c = min(rh, int(round(cy_l + r_in)) + 1)
+        patch = roi_gray[y0_c:y1_c, x0_c:x1_c].copy()
+        yy, xx = np.ogrid[y0_c:y1_c, x0_c:x1_c]
+        disk_mask = ((xx - cx_l) ** 2 + (yy - cy_l) ** 2) <= (r_in ** 2)
+        patch[~disk_mask] = 255
+        if int(((patch < 155) & disk_mask).sum()) < 18:
+            continue
+        circles.append((ox + cx_l, oy + cy_l, float(fr + 3.0), patch))
+    return circles
+
+
+def _classify_lr_triangle_badge(
+    gx: float,
+    gy: float,
+    base_x: float,
+    ax: float,
+    ay: float,
+    r_med: float,
+    tri_w: float,
+    base_side: str,
+    apex_side: str,
+) -> Tuple[Tuple[str, ...], str]:
+    """`(preferred exit sides, geometric side)` of a badge on a left/right-pointing triangle."""
+    d_base = abs(gx - base_x)
+    d_apex = math.hypot(gx - ax, gy - ay)
+    if d_base <= max(r_med * 1.15, tri_w * 0.12):
+        return (base_side,), base_side
+    if d_apex <= r_med * 1.35 and abs(gy - ay) <= r_med * 0.65:
+        return (apex_side, "T" if gy <= ay else "B"), apex_side
+    if gy <= ay:
+        # Top sloped edge (near-apex badges may exit through the apex side)
+        return (("T", apex_side) if d_apex <= r_med * 2.4 else ("T",)), "T"
+    return (("B", apex_side) if d_apex <= r_med * 2.4 else ("B",)), "B"
+
+
 def _extract_nn_pin_keypoints(det: Any) -> Tuple[float, float, Optional[float], Optional[float], Tuple[int, int, int, int], float]:
     """Return `(pin_x, pin_y, exit_x, exit_y, bbox, conf)` from a VisionDetection (`ic_pin`)."""
     if isinstance(det, dict):
@@ -2740,6 +2857,176 @@ def _parse_nn_pin_leads(
     return parsed, raw_meta
 
 
+def _match_nn_pins_to_circles(
+    parsed: Sequence[Dict[str, Any]],
+    loc_circles: Sequence[Tuple[float, float, float, np.ndarray]],
+    match_tol_c: float,
+) -> Dict[int, float]:
+    """Map circle index -> best NN confidence among NN pins within `match_tol_c`."""
+    nn_best_c: Dict[int, float] = {}
+    for ld in parsed:
+        lx_c, ly_c = float(ld["x"]), float(ld["y"])
+        bi_c, bd_c = None, match_tol_c
+        for ci, cc in enumerate(loc_circles):
+            dc = math.hypot(lx_c - cc[0], ly_c - cc[1])
+            if dc <= bd_c:
+                bd_c, bi_c = dc, ci
+        if bi_c is not None:
+            nn_best_c[bi_c] = max(nn_best_c.get(bi_c, 0.0), float(ld.get("nn_conf", 0.0)))
+    return nn_best_c
+
+
+def _nn_badge_entry(
+    fsd_r: str,
+    gx: float,
+    gy: float,
+    gr: float,
+    wpx_r: float,
+    wpy_r: float,
+    rel_r: float,
+    c_ok: bool,
+    ci: int,
+    pv: Optional[int],
+    nn_best_c: Dict[int, float],
+) -> Dict[str, Any]:
+    """Lead dict for a refined NN circled badge."""
+    ent_r: Dict[str, Any] = {
+        "side": fsd_r, "x": round(gx, 1), "y": round(gy, 1),
+        "port_x": round(wpx_r, 1), "port_y": round(wpy_r, 1),
+        "badge_radius": round(gr, 1),
+        "rel_pos": round(float(max(0.0, min(1.0, rel_r))), 4),
+        "connected": bool(c_ok),
+        "nn_conf": round(float(nn_best_c.get(ci, 0.5)), 4),
+    }
+    if pv is not None:
+        ent_r["ocr_pin"] = int(pv)
+        ent_r["pin"] = str(int(pv))
+        ent_r["source"] = "nn_ocr" if ci in nn_best_c else "ocr"
+    return ent_r
+
+
+def _nn_tri_badge_leads(
+    ctx: _NNPinCtx,
+    loc_circles: Sequence[Tuple[float, float, float, np.ndarray]],
+    c_ocr: Sequence[Optional[int]],
+    nn_best_c: Dict[int, float],
+    rm_c: float,
+) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], _TriInfo, bool]]:
+    """Rebuild a left/right-pointing triangular circled-badge IC from refined circles (None if not fitted)."""
+    iw, ih = ctx.iw, ctx.ih
+    ex0_t = max(0, int(min(ctx.fx0, min(c[0] - c[2] for c in loc_circles))) - 6)
+    ey0_t = max(0, int(min(ctx.fy0, min(c[1] - c[2] for c in loc_circles))) - 6)
+    ex1_t = min(iw - 1, int(max(ctx.fx1, max(c[0] + c[2] for c in loc_circles))) + 6)
+    ey1_t = min(ih - 1, int(max(ctx.fy1, max(c[1] + c[2] for c in loc_circles))) + 6)
+    va_t, vb_t, vap_t, ap_t, _, _, fok_t = _fit_opamp_triangle_geom(
+        ctx.clean_bin, (ex0_t, ey0_t, ex1_t - ex0_t, ey1_t - ey0_t)
+    )
+    if not fok_t or ap_t not in ("R", "L"):
+        return None
+    tri_ref = (va_t, vb_t, vap_t, ap_t)
+    tx0_r = max(0, int(round(min(va_t[0], vb_t[0], vap_t[0]))))
+    ty0_r = max(0, int(round(min(va_t[1], vb_t[1], vap_t[1]))))
+    tx1_r = min(iw - 1, int(round(max(va_t[0], vb_t[0], vap_t[0]))))
+    ty1_r = min(ih - 1, int(round(max(va_t[1], vb_t[1], vap_t[1]))))
+    ref_frame = (tx0_r, ty0_r, max(32, tx1_r - tx0_r), max(32, ty1_r - ty0_r))
+    rec_leads: List[Dict[str, Any]] = []
+    vt_r, vb_r = (va_t, vb_t) if va_t[1] <= vb_t[1] else (vb_t, va_t)
+    bx_r, ax_r, ay_r = 0.5 * (vt_r[0] + vb_r[0]), vap_t[0], vap_t[1]
+    bsd_r = "L" if ap_t == "R" else "R"
+    asd_r = "R" if ap_t == "R" else "L"
+    tw_r, th_r = max(1.0, abs(ax_r - bx_r)), max(1.0, abs(vb_r[1] - vt_r[1]))
+    for ci, ((gx, gy, gr, _), pv) in enumerate(zip(loc_circles, c_ocr)):
+        pref_r, gsd_r = _classify_lr_triangle_badge(gx, gy, bx_r, ax_r, ay_r, rm_c, tw_r, bsd_r, asd_r)
+        esd_r, c_ok, wpx_r, wpy_r = _probe_circled_badge_exit_wire(ctx.ink_u8, gx, gy, gr, pref_r)
+        fsd_r = esd_r if (gsd_r == asd_r or esd_r == gsd_r) else gsd_r
+        rel_r = (gy - vt_r[1]) / th_r if fsd_r in ("L", "R") else (gx - min(bx_r, ax_r)) / tw_r
+        rec_leads.append(_nn_badge_entry(fsd_r, gx, gy, gr, wpx_r, wpy_r, rel_r, c_ok, ci, pv, nn_best_c))
+    return ref_frame, rec_leads, tri_ref, True
+
+
+def _nn_rect_badge_leads(
+    ctx: _NNPinCtx,
+    loc_circles: Sequence[Tuple[float, float, float, np.ndarray]],
+    c_ocr: Sequence[Optional[int]],
+    nn_best_c: Dict[int, float],
+    rm_c: float,
+) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], None, bool]:
+    """Rebuild a rectangular circled-badge DIP IC (e.g. HA11211, uPC1161) from refined circles."""
+    iw, ih = ctx.iw, ctx.ih
+    xs_c = [c[0] for c in loc_circles]
+    ys_c = [c[1] for c in loc_circles]
+    mn_x, mx_x, mn_y, mx_y = min(xs_c), max(xs_c), min(ys_c), max(ys_c)
+    fx0_r, fy0_r = max(0, int(round(mn_x))), max(0, int(round(mn_y)))
+    fx1_r, fy1_r = min(iw - 1, int(round(mx_x))), min(ih - 1, int(round(mx_y)))
+    fbw_r, fbh_r = max(32, fx1_r - fx0_r), max(32, fy1_r - fy0_r)
+    rec_leads = []
+    for ci, ((gx, gy, gr, _), pv) in enumerate(zip(loc_circles, c_ocr)):
+        ds_r = {"L": abs(gx - mn_x), "R": abs(gx - mx_x), "T": abs(gy - mn_y), "B": abs(gy - mx_y)}
+        ord_r = [k for k, _ in sorted(ds_r.items(), key=lambda kv: kv[1])]
+        pref_r = (ord_r[0], ord_r[1]) if ds_r[ord_r[1]] <= rm_c * 1.4 else (ord_r[0],)
+        esd_r, c_ok, wpx_r, wpy_r = _probe_circled_badge_exit_wire(ctx.ink_u8, gx, gy, gr, pref_r)
+        fsd_r = esd_r if ds_r[esd_r] <= rm_c * 1.4 else ord_r[0]
+        rel_r = (gx - fx0_r) / float(fbw_r) if fsd_r in ("T", "B") else (gy - fy0_r) / float(fbh_r)
+        rec_leads.append(_nn_badge_entry(fsd_r, gx, gy, gr, wpx_r, wpy_r, rel_r, c_ok, ci, pv, nn_best_c))
+    return (fx0_r, fy0_r, fbw_r, fbh_r), rec_leads, None, True
+
+
+def _refine_large_nn_badges(
+    ctx: _NNPinCtx,
+    parsed: Sequence[Dict[str, Any]],
+    med_r: float,
+) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], Optional[_TriInfo], bool]]:
+    """
+    For large circled pin badges (`med_r >= 26px`), re-derive every badge from local white-circle
+    components on the NN-established IC perimeter (exact centers/radii, exit wires, interior OCR).
+    Returns a complete result, or None to continue with the NN badges as detected.
+    """
+    fx0, fy0, fx1, fy1 = ctx.fx0, ctx.fy0, ctx.fx1, ctx.fy1
+    iw, ih = ctx.iw, ctx.ih
+    is_tri_like_init = _is_triangle_like(ctx.element)
+    px_xs = [float(ld["x"]) for ld in parsed]
+    px_ys = [float(ld["y"]) for ld in parsed]
+    pad_b = int(round(max(210.0, med_r * 4.4)))
+    rx0_b = max(0, int(round(min(fx0, min(px_xs)))) - pad_b)
+    ry0_b = max(0, int(round(min(fy0, min(px_ys)))) - pad_b)
+    rx1_b = min(iw, int(round(max(fx1, max(px_xs)))) + pad_b)
+    ry1_b = min(ih, int(round(max(fy1, max(px_ys)))) + pad_b)
+    roi_g_b = ctx.gray[ry0_b:ry1_b, rx0_b:rx1_b]
+    roi_b_b = (ctx.clean_bin[ry0_b:ry1_b, rx0_b:rx1_b] > 0).astype(np.uint8) * 255
+    rh_b, rw_b = roi_b_b.shape[:2]
+    if rh_b < 60 or rw_b < 60:
+        return None
+    md_dim = max(38, min(62, int(round(med_r * 1.25))))
+    md_area = max(650, int(round(md_dim * md_dim * 0.36)))
+    d_lo = max(24, int(round(med_r * 1.25)))
+    d_hi = min(145, int(round(med_r * 2.75)))
+    loc_circles = _find_white_circle_badges(
+        roi_g_b, roi_b_b, rx0_b, ry0_b, md_dim, md_area, d_lo, d_hi, check_rim=False
+    )
+    if len(loc_circles) < 3:
+        return None
+
+    # Keep radius-consistent circles lying on the NN-established IC hull
+    rm_c = float(np.median([c[2] for c in loc_circles]))
+    loc_circles = [c for c in loc_circles if abs(c[2] - rm_c) <= max(8.0, 0.30 * rm_c)]
+    nn_min_x, nn_max_x = min(float(fx0), min(px_xs)), max(float(fx1), max(px_xs))
+    nn_min_y, nn_max_y = min(float(fy0), min(px_ys)), max(float(fy1), max(px_ys))
+    margin_c = max(rm_c * 2.65, 130.0)
+    loc_circles = [
+        c
+        for c in loc_circles
+        if (nn_min_x - margin_c <= c[0] <= nn_max_x + margin_c)
+        and (nn_min_y - margin_c <= c[1] <= nn_max_y + margin_c)
+    ]
+    nn_best_c = _match_nn_pins_to_circles(parsed, loc_circles, max(24.0, 1.35 * rm_c))
+    if len(nn_best_c) < 2:
+        return None
+    c_ocr = _recognize_isolated_pin_crops([c[3] for c in loc_circles], max_pin=ctx.max_p, strip_borders=False)
+    if is_tri_like_init:
+        return _nn_tri_badge_leads(ctx, loc_circles, c_ocr, nn_best_c, rm_c)
+    return _nn_rect_badge_leads(ctx, loc_circles, c_ocr, nn_best_c, rm_c)
+
+
 def _rescan_nn_badges_at_median_radius(
     ctx: _NNPinCtx,
     parsed: List[Dict[str, Any]],
@@ -3138,6 +3425,10 @@ def _extract_leads_from_vision_ic_pins(
 
     if has_badges:
         med_r = float(np.median(badge_radii))
+        if med_r >= 26.0 and min(ctx.fw, ctx.fh) >= 180:
+            refined = _refine_large_nn_badges(ctx, parsed, med_r)
+            if refined is not None:
+                return refined
         parsed = _finalize_nn_badge_leads(ctx, parsed, raw_meta, med_r)
     else:
         parsed = _finalize_nn_plain_leads(ctx, parsed, raw_meta)
