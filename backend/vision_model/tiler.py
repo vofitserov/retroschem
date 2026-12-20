@@ -24,6 +24,7 @@ from backend.vision_model.schema import (
     VisionKeypoint,
     VisionResult,
 )
+from ..common.geometry import iou_xyxy
 
 if TYPE_CHECKING:
     from backend.vision_model.detector import VisionDetector
@@ -878,25 +879,6 @@ def _tile_centeredness(
     return float(np.clip(min(d_left, d_right, d_top, d_bot), 0.0, 1.0))
 
 
-def _box_iou_xyxy(
-    a: Tuple[float, float, float, float],
-    b: Tuple[float, float, float, float],
-) -> float:
-    ix1 = max(a[0], b[0])
-    iy1 = max(a[1], b[1])
-    ix2 = min(a[2], b[2])
-    iy2 = min(a[3], b[3])
-    iw = max(0.0, ix2 - ix1)
-    ih = max(0.0, iy2 - iy1)
-    inter = iw * ih
-    if inter <= 0.0:
-        return 0.0
-    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
-    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
-    union = area_a + area_b - inter
-    return (inter / union) if union > 1e-6 else 0.0
-
-
 def _align_keypoints_to_anchor(
     comp_type: str,
     anchor_kpts: Sequence[VisionKeypoint],
@@ -1223,7 +1205,7 @@ def _stitch_component_candidates(
                 # Single-tile NMS already resolved within-tile boxes; only fuse cross-tile duplicates
                 if other.tile_id in used_tiles:
                     continue
-                iou = _box_iou_xyxy(boxes_xyxy[i], boxes_xyxy[j])
+                iou = iou_xyxy(boxes_xyxy[i], boxes_xyxy[j])
                 if iou >= same_class_iou:
                     consumed[j] = True
                     used_tiles.add(other.tile_id)
@@ -1260,7 +1242,7 @@ def _stitch_component_candidates(
                         # Keep ext_port (class 23) independent of core circuit symbols (0..21)
                         if (final_dets[prev_idx].comp_type == "ext_port") != (det.comp_type == "ext_port"):
                             continue
-                        if _box_iou_xyxy(box, final_boxes[prev_idx]) >= cross_class_iou:
+                        if iou_xyxy(box, final_boxes[prev_idx]) >= cross_class_iou:
                             suppressed = True
                             break
                     if suppressed:
@@ -1301,7 +1283,7 @@ def _stitch_component_candidates(
                         prev_det = final_dets[prev_idx]
                         if (prev_det.comp_type == "ext_port") != (fb.det.comp_type == "ext_port"):
                             continue
-                        if _box_iou_xyxy(fb_box, final_boxes[prev_idx]) >= fallback_cover_iou:
+                        if iou_xyxy(fb_box, final_boxes[prev_idx]) >= fallback_cover_iou:
                             covered = True
                             break
                         prev_span = max(1.0, float(max(prev_det.bbox[2], prev_det.bbox[3])))
@@ -1689,7 +1671,7 @@ def detect_large_schematic_tiled(
             py_r = pin_kp.y if pin_kp is not None else d.cy
             if any((px_r - ax) ** 2 + (py_r - ay) ** 2 < ip_min_d2 for ax, ay in accepted_ip_pts):
                 continue
-            if any(_box_iou_xyxy(d.bbox_xyxy, prev.bbox_xyxy) > ip_iou_thr for prev in stitched_ic_pins):
+            if any(iou_xyxy(d.bbox_xyxy, prev.bbox_xyxy) > ip_iou_thr for prev in stitched_ic_pins):
                 continue
             accepted_ip_pts.append((px_r, py_r))
             stitched_ic_pins.append(d)

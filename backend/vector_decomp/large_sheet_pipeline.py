@@ -78,6 +78,7 @@ from .schema import (
     VecTriangle,
     VectorGraph,
 )
+from ..common.geometry import stroke_width
 
 # ---------------------------------------------------------------------------
 # Public Dataclasses for Tile-Local Tracing & Boundary-Portal Stitching
@@ -665,18 +666,6 @@ def _binarize_tile_fast(tile_gray: np.ndarray, opts: CVOptions) -> np.ndarray:
     return binary
 
 
-def _estimate_tile_stroke_width(binary: np.ndarray) -> float:
-    """Fast distance-transform stroke-width estimate matching Stage 1 VectorGraph."""
-    if not np.any(binary > 0):
-        return 2.0
-    dt = cv2.distanceTransform(binary, cv2.DIST_L2, 3)
-    nz = dt[binary > 0]
-    if nz.size == 0:
-        return 2.0
-    med = float(np.median(nz))
-    return float(max(1.2, min(5.5, 2.0 * med - 0.15)))
-
-
 def _mask_local_ocr_boxes(
     binary: np.ndarray,
     local_ocr_tokens: Sequence[AnnotatedTextToken],
@@ -1010,7 +999,7 @@ def trace_tile_local(
     """
     th, tw = tile_gray.shape[:2]
     binary = precomputed_binary if precomputed_binary is not None else _binarize_tile_fast(tile_gray, opts)
-    stroke_w = _estimate_tile_stroke_width(binary)
+    stroke_w = stroke_width(binary, hi=5.5)
 
     local_els = [
         sel for el in global_elements
@@ -2824,7 +2813,7 @@ def extract_large_schematic(
                 for _tk in ocr_tokens:
                     _tok_grid[(int(_tk.cx // _tcell), int(_tk.cy // _tcell))].append(_tk)
 
-                _el_grid: Dict[Tuple[int, int], List[BBox]] = defaultdict(list)
+                _el_grid: Dict[Tuple[int, int], List[Tuple[int, int, int, int]]] = defaultdict(list)
                 for _e in elements:
                     if _e.comp_type != "gnd":
                         _el_grid[(int(_e.cx // _tcell), int(_e.cy // _tcell))].append(_e.bbox)

@@ -70,6 +70,7 @@ from .upload_harvester import (
     _is_valid_ocr_label,
     _write_json_atomic,
 )
+from ..common.geometry import iou_xywh
 
 logger = logging.getLogger(__name__)
 
@@ -217,24 +218,6 @@ def _norm_cls(cls_name: Optional[str]) -> str:
 
 def _cls_family(cls_name: Optional[str]) -> str:
     return TYPE_FAMILY.get(_norm_cls(cls_name), "")
-
-
-def _bbox_iou_xywh(a: Sequence[float], b: Sequence[float]) -> float:
-    ax0, ay0, aw, ah = float(a[0]), float(a[1]), float(a[2]), float(a[3])
-    bx0, by0, bw, bh = float(b[0]), float(b[1]), float(b[2]), float(b[3])
-    if aw <= 0 or ah <= 0 or bw <= 0 or bh <= 0:
-        return 0.0
-    ax1, ay1 = ax0 + aw, ay0 + ah
-    bx1, by1 = bx0 + bw, by0 + bh
-    ix0, iy0 = max(ax0, bx0), max(ay0, by0)
-    ix1, iy1 = min(ax1, bx1), min(ay1, by1)
-    iw = max(0.0, ix1 - ix0)
-    ih = max(0.0, iy1 - iy0)
-    inter = iw * ih
-    if inter <= 0.0:
-        return 0.0
-    union = aw * ah + bw * bh - inter
-    return inter / max(1e-6, union)
 
 
 def _bbox_edge_dist_xywh(a: Sequence[float], b: Sequence[float]) -> float:
@@ -1565,7 +1548,7 @@ def apply_consensus_gate(
         for tobj in t_objs:
             if tobj["matched"]:
                 continue
-            iou = _bbox_iou_xywh(s_bb, tobj["bbox"])
+            iou = iou_xywh(s_bb, tobj["bbox"])
             matched_box = iou >= iou_threshold
             if not matched_box and _cls_family(tobj["cls"]) == s_fam and s_fam:
                 scx, scy = s_bb[0] + 0.5 * s_bb[2], s_bb[1] + 0.5 * s_bb[3]
@@ -1591,7 +1574,7 @@ def apply_consensus_gate(
         if c_ver is None:
             for cv_item in crop_ver_list:
                 cbb = cv_item.get("bbox")
-                if isinstance(cbb, (list, tuple)) and len(cbb) == 4 and _bbox_iou_xywh(s_bb, cbb) >= iou_threshold:
+                if isinstance(cbb, (list, tuple)) and len(cbb) == 4 and iou_xywh(s_bb, cbb) >= iou_threshold:
                     c_ver = cv_item
                     break
 

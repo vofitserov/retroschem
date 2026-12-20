@@ -35,6 +35,7 @@ import cv2
 import numpy as np
 
 from .anomaly_miner import analyze_extraction_anomalies, extract_hard_crop_images
+from ..common.geometry import iou_xywh
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1565,18 +1566,6 @@ _KNOWN_BRAND_HN_ZONES: Dict[str, List[Tuple[str, Tuple[int, int, int, int], int]
 _CIRCUIT_REFDES_RE = re.compile(r"^(?:R|C|Q|TR|VR|VC|TC|D|ZD|L|T|IC|U)\d{1,4}[A-Za-z]?$", re.I)
 
 
-def _rect_iou(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> float:
-    ax, ay, aw, ah = a
-    bx, by, bw, bh = b
-    ix0, iy0 = max(ax, bx), max(ay, by)
-    ix1, iy1 = min(ax + aw, bx + bw), min(ay + ah, by + bh)
-    iw, ih = max(0, ix1 - ix0), max(0, iy1 - iy0)
-    inter = iw * ih
-    if inter <= 0:
-        return 0.0
-    return float(inter) / float(max(1, aw * ah + bw * bh - inter))
-
-
 def _analyze_hard_negative_geometry(patch_gray: np.ndarray) -> Dict[str, Any]:
     """
     Fast deterministic geometry & wire-connectivity analysis for candidate
@@ -1926,7 +1915,7 @@ def harvest_hard_negative_tiles(
             rtype = cand["region_type"]
             if brand_region_counts[rtype] >= per_region_cap:
                 continue
-            if any(_rect_iou(rect, prev["rect"]) > 0.30 for prev in selected_for_brand):
+            if any(iou_xywh(rect, prev["rect"]) > 0.30 for prev in selected_for_brand):
                 continue
 
             x0, y0, tw, th = rect

@@ -89,7 +89,8 @@ from .ocr_annotator import (
 )
 from .schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
 from .vectorizer import vectorize_schematic
-from .wire_repair import _estimate_stroke_width, detect_dotted_dashed_outlines
+from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
+from ..common.geometry import iou_xywh
 
 try:
     from backend.vision_model.detector import get_detector as _get_vision_detector
@@ -1088,7 +1089,7 @@ def extract_background_layer(
     """
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]
-    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else _estimate_stroke_width(bin_u8)
+    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_wire_stroke_width(bin_u8)
 
     dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw)
     dotted_mask = dd.mask.copy() if dd.mask is not None else np.zeros((h, w), dtype=np.uint8)
@@ -1406,27 +1407,6 @@ def extract_text_layer(
 _BJT_FET_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
 
 
-def _bbox_iou_xywh(
-    a: Tuple[int, int, int, int],
-    b: Tuple[int, int, int, int],
-) -> float:
-    ax1, ay1, aw, ah = a
-    bx1, by1, bw, bh = b
-    ax2, ay2 = ax1 + aw, ay1 + ah
-    bx2, by2 = bx1 + bw, by1 + bh
-    ix1 = max(ax1, bx1)
-    iy1 = max(ay1, by1)
-    ix2 = min(ax2, bx2)
-    iy2 = min(ay2, by2)
-    iw = max(0, ix2 - ix1)
-    ih = max(0, iy2 - iy1)
-    inter = iw * ih
-    if inter <= 0:
-        return 0.0
-    union = aw * ah + bw * bh - inter
-    return float(inter) / float(max(1, union))
-
-
 def _filter_and_rescue_text_removed_vision_dets(
     vision_res: Any,
     *,
@@ -1687,7 +1667,7 @@ def _filter_and_rescue_text_removed_vision_dets(
         ccy = cby + 0.5 * cbh
         overlaps = False
         for k in kept:
-            if _bbox_iou_xywh(cand.bbox, k.bbox) >= 0.20:
+            if iou_xywh(cand.bbox, k.bbox) >= 0.20:
                 overlaps = True
                 break
             kx, ky, kw, kh = k.bbox

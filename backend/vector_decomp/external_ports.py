@@ -33,7 +33,7 @@ import cv2
 import numpy as np
 
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from .wire_repair import _estimate_stroke_width, detect_dotted_dashed_outlines
+from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
 
 
 # ---------------------------------------------------------------------------
@@ -1415,7 +1415,7 @@ def detect_external_edge_ports(
         else 0.0
     )
     if sw <= 0.0:
-        sw = _estimate_stroke_width(bin_u8)
+        sw = estimate_wire_stroke_width(bin_u8)
 
     # Ensure we have dotted/dashed outline mask & border tracks so board-edge terminal
     # posts sitting on dash-dot / dashed module frames are cleanly separated from borders!

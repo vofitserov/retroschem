@@ -45,29 +45,12 @@ import numpy as np
 
 from .diode_verifier import extract_clean_black_ink
 from .schema import DetectedElement
+from ..common.geometry import local_stroke_width
 
 
 # ---------------------------------------------------------------------------
 # Helpers: Stroke Width, Orientation, Axis & Connected-Component Mask
 # ---------------------------------------------------------------------------
-
-def _estimate_local_stroke_width(ink: np.ndarray, bbox: Tuple[int, int, int, int]) -> float:
-    """Estimate ink stroke width near `bbox` from distance transform of ink mask."""
-    h, w = ink.shape[:2]
-    bx, by, bw, bh = bbox
-    pad = max(12, int(0.35 * max(bw, bh)))
-    x0, y0 = max(0, bx - pad), max(0, by - pad)
-    x1, y1 = min(w, bx + bw + pad), min(h, by + bh + pad)
-    patch = ink[y0:y1, x0:x1]
-    if patch.size == 0 or not np.any(patch):
-        return 2.5
-    dist = cv2.distanceTransform(patch, cv2.DIST_L2, 3)
-    nz = dist[patch > 0]
-    if nz.size < 10:
-        return 2.5
-    sw = float(np.percentile(nz, 75)) * 2.0
-    return max(1.5, min(6.5, sw))
-
 
 def _is_vertical_passive(el: DetectedElement) -> bool:
     """Determine if a 2-terminal passive runs vertically (T/B leads) vs horizontally (L/R leads)."""
@@ -1066,7 +1049,7 @@ def detect_variable_passives(
 
     for el in elements:
         if el.comp_type == "res":
-            sw = _estimate_local_stroke_width(ink, el.bbox)
+            sw = local_stroke_width(ink, el.bbox, default=2.5)
             info = _detect_resistor_perpendicular_wiper(ink, el, sw=sw)
             if info is None:
                 info = _detect_resistor_diagonal_arrow(ink, el, sw=sw)
@@ -1105,7 +1088,7 @@ def detect_variable_passives(
                 })
 
         elif el.comp_type in ("cap", "polcap"):
-            sw = _estimate_local_stroke_width(ink, el.bbox)
+            sw = local_stroke_width(ink, el.bbox, default=2.5)
             info = _detect_capacitor_diagonal_tuning(ink, el, sw=sw)
             if info is not None:
                 prev_t = el.comp_type

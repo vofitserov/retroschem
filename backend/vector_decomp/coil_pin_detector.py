@@ -48,6 +48,7 @@ import numpy as np
 
 from .diode_verifier import extract_clean_black_ink
 from .schema import DetectedElement, VectorGraph
+from ..common.geometry import local_stroke_width
 
 # Canonical LTspice rotation for 3-pin tapped inductors matching `varres` 1-for-1:
 #   R0   -> Vertical (1=T, 2=B), TAP on RIGHT
@@ -65,24 +66,6 @@ TAP_SIDE_TO_ROT: Dict[str, str] = {
 # ---------------------------------------------------------------------------
 # Helpers: Stroke Width, Axis Detection & Mask Extraction
 # ---------------------------------------------------------------------------
-
-def _estimate_local_stroke_width(ink: np.ndarray, bbox: Tuple[int, int, int, int]) -> float:
-    """Estimate local wire/coil ink stroke width via distance transform."""
-    h, w = ink.shape[:2]
-    bx, by, bw, bh = bbox
-    pad = max(12, int(round(0.35 * max(bw, bh))))
-    x0, y0 = max(0, bx - pad), max(0, by - pad)
-    x1, y1 = min(w, bx + bw + pad), min(h, by + bh + pad)
-    patch = ink[y0:y1, x0:x1]
-    if patch.size == 0 or not np.any(patch):
-        return 2.4
-    dist = cv2.distanceTransform(patch, cv2.DIST_L2, 3)
-    nz = dist[patch > 0]
-    if nz.size < 10:
-        return 2.4
-    sw = float(np.percentile(nz, 75)) * 2.0
-    return max(1.5, min(6.5, sw))
-
 
 def _sample_mask(mask: np.ndarray, x: float, y: float, half_r: int = 1) -> bool:
     h, w = mask.shape[:2]
@@ -1060,7 +1043,7 @@ def refine_coil_ports_and_taps(
         if bw < 6 or bh < 6:
             continue
 
-        sw = _estimate_local_stroke_width(clean_ink, el.bbox)
+        sw = local_stroke_width(clean_ink, el.bbox, default=2.4, round_pad=True)
         axis = _determine_coil_axis(el, clean_ink)
         is_horiz = (axis == "H")
 

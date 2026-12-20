@@ -31,6 +31,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
+from ..common.geometry import iou_cover_xywh
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AUDIT_ROOT: Path = _REPO_ROOT / "training" / "text_removal_audit"
@@ -306,23 +307,6 @@ def discover_benchmark_tiles(
     if max_tiles is not None and max_tiles > 0:
         found = found[: int(max_tiles)]
     return found
-
-
-def _bbox_iou_xywh(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> Tuple[float, float, float]:
-    """Return (iou, cov_a, cov_b) between two (x, y, w, h) boxes."""
-    ax0, ay0, aw, ah = a
-    bx0, by0, bw, bh = b
-    ax1, ay1 = ax0 + max(0, aw), ay0 + max(0, ah)
-    bx1, by1 = bx0 + max(0, bw), by0 + max(0, bh)
-    iw = max(0, min(ax1, bx1) - max(ax0, bx0))
-    ih = max(0, min(ay1, by1) - max(ay0, by0))
-    if iw <= 0 or ih <= 0:
-        return 0.0, 0.0, 0.0
-    inter = float(iw * ih)
-    area_a = float(max(1, aw * ah))
-    area_b = float(max(1, bw * bh))
-    union = max(1.0, area_a + area_b - inter)
-    return inter / union, inter / area_a, inter / area_b
 
 
 def _classify_likely_symbol_fp(
@@ -615,25 +599,25 @@ def _diagnose_surviving_box(
     ov_toks: List[Tuple[float, Any]] = []
     for tok in pass1_tokens:
         tbox = tuple(int(v) for v in tok.bbox)
-        iou, cov_r, cov_t = _bbox_iou_xywh(rbox, tbox)
+        iou, cov_r, cov_t = iou_cover_xywh(rbox, tbox)
         if iou >= 0.12 or cov_r >= 0.42 or cov_t >= 0.42:
             score_m = iou + 0.35 * max(cov_r, cov_t)
             ov_toks.append((score_m, tok))
     ov_toks.sort(key=lambda x: x[0], reverse=True)
     best_tok = ov_toks[0][1] if ov_toks else None
-    best_tok_iou = _bbox_iou_xywh(rbox, tuple(int(v) for v in best_tok.bbox))[0] if best_tok is not None else 0.0
+    best_tok_iou = iou_cover_xywh(rbox, tuple(int(v) for v in best_tok.bbox))[0] if best_tok is not None else 0.0
 
     # 2. Cross-reference against Pass-1 raw YOLOv11n-Text boxes (includes prose, low-conf, banners)
     ov_yolos: List[Tuple[float, Any, str, float, str]] = []
     for det, ytxt, ysc, ydir in pass1_yolo_recs:
         ybox = tuple(int(v) for v in det.bbox)
-        iou, cov_r, cov_y = _bbox_iou_xywh(rbox, ybox)
+        iou, cov_r, cov_y = iou_cover_xywh(rbox, ybox)
         if iou >= 0.12 or cov_r >= 0.42 or cov_y >= 0.42:
             score_m = iou + 0.35 * max(cov_r, cov_y)
             ov_yolos.append((score_m, det, str(ytxt or ""), float(ysc), str(ydir)))
     ov_yolos.sort(key=lambda x: x[0], reverse=True)
     best_yolo = ov_yolos[0] if ov_yolos else None
-    best_yolo_iou = _bbox_iou_xywh(rbox, tuple(int(v) for v in best_yolo[1].bbox))[0] if best_yolo is not None else 0.0
+    best_yolo_iou = iou_cover_xywh(rbox, tuple(int(v) for v in best_yolo[1].bbox))[0] if best_yolo is not None else 0.0
 
     # 3. Pixel-level measurements inside the surviving box `R`
     roi_orig = orig_binary[ry0:ry1, rx0:rx1] > 0
@@ -1300,7 +1284,7 @@ def evaluate_tile_text_removal(
         best_tok_sc = float(sc)
         for ti, p2t in enumerate(pass2_tokens):
             tbox = tuple(int(v) for v in p2t.bbox)
-            iou, cov_d, cov_t = _bbox_iou_xywh(dbox, tbox)
+            iou, cov_d, cov_t = iou_cover_xywh(dbox, tbox)
             if iou >= 0.25 or max(cov_d, cov_t) >= 0.60:
                 in_tok = True
                 matched_p2_tok_idxs.add(ti)
@@ -1373,7 +1357,7 @@ def evaluate_tile_text_removal(
     p1_extra_toks = 0
     for tok in text_layer.tokens:
         tbox = tuple(int(v) for v in tok.bbox)
-        if not any(_bbox_iou_xywh(tbox, tuple(int(v) for v in d.bbox))[0] >= 0.20 for d, _, _, _ in pass1_yolo_recs):
+        if not any(iou_cover_xywh(tbox, tuple(int(v) for v in d.bbox))[0] >= 0.20 for d, _, _, _ in pass1_yolo_recs):
             p1_extra_toks += 1
     before_boxes = max(before_rec_boxes + p1_extra_toks, before_tokens)
     after_boxes = sum(1 for d in diagnoses if d.readable or d.in_pass2_tokens)

@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 from .schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
+from ..common.geometry import stroke_width
 
 
 # ---------------------------------------------------------------------------
@@ -88,18 +89,9 @@ class WireRepairResult:
 # Internal Helpers: Stroke Width Estimation & 2D Stipple Guard
 # ---------------------------------------------------------------------------
 
-def _estimate_stroke_width(binary: np.ndarray) -> float:
-    """Fast robust stroke-width estimate from distance transform on foreground ink."""
-    if binary is None or binary.size == 0 or not np.any(binary > 0):
-        return 1.8
-    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
-    dt = cv2.distanceTransform(bin_u8, cv2.DIST_L2, 5)
-    nz = dt[dt > 0]
-    if nz.size == 0:
-        return 1.8
-    # Distance-transform values on ink strokes peak near half stroke width; 65th percentile tracks centerline well
-    p65 = float(np.percentile(nz, 65))
-    return max(1.0, min(6.0, 2.0 * p65 - 0.6))
+def estimate_wire_stroke_width(binary: np.ndarray) -> float:
+    """Wire-tuned stroke width (65th percentile of distance transform)."""
+    return stroke_width(binary, percentile=65, offset=-0.6, lo=1.0, hi=6.0, default=1.8, mask_size=5)
 
 
 def _find_2d_stipple_dot_ids(
@@ -399,7 +391,7 @@ def build_dotted_dashed_outline_mask(
             return DottedDashedResult(mask=mask)
         return mask
 
-    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0) else _estimate_stroke_width(bin_u8)
+    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0) else estimate_wire_stroke_width(bin_u8)
     sw = max(1.0, min(6.0, sw))
 
     excl = (exclude_mask > 0) if (exclude_mask is not None and exclude_mask.shape == (h, w)) else None

@@ -35,6 +35,7 @@ import cv2
 import numpy as np
 
 from .ocr_recall_config import OCRRecallConfig
+from ..common.geometry import stroke_width
 
 # ---------------------------------------------------------------------------
 # Public Dataclasses
@@ -161,19 +162,6 @@ def is_symbol_gibberish(raw_txt: str) -> bool:
 # ---------------------------------------------------------------------------
 # Fast Scale-Invariant Structural Protection Masks
 # ---------------------------------------------------------------------------
-
-
-def estimate_stroke_width(binary: np.ndarray) -> float:
-    """Fast distance-transform stroke-width estimate clamped to `[1.2, 6.0]`."""
-    if binary is None or binary.size == 0 or not np.any(binary > 0):
-        return 2.0
-    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
-    dt = cv2.distanceTransform(bin_u8, cv2.DIST_L2, 3)
-    nz = dt[bin_u8 > 0]
-    if nz.size == 0:
-        return 2.0
-    med = float(np.median(nz))
-    return float(max(1.2, min(6.0, 2.0 * med - 0.15)))
 
 
 def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
@@ -1549,7 +1537,7 @@ def remove_text_from_schematic(
         )
 
     eff_cfg = cfg if cfg is not None else OCRRecallConfig()
-    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_stroke_width(bin_u8)
+    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else stroke_width(bin_u8)
 
     char_hs = [
         b.char_h
@@ -1928,7 +1916,7 @@ def render_wire_safe_text_removed_preview(
     paper_g = int(np.clip(round(bg_p), 242, 255))
     thr = max(140, min(225, int(round(bg_p - 28.0))))
     bin_small = (gray_small < thr).astype(np.uint8) * 255
-    sw_s = estimate_stroke_width(bin_small)
+    sw_s = stroke_width(bin_small)
 
     # Protect discrete detected component bodies (scaled to preview space)
     comp_protect = np.zeros((ph, pw), dtype=np.uint8)
@@ -2004,7 +1992,6 @@ __all__ = [
     "TextRemovalResult",
     "build_filled_symbol_protection_mask",
     "build_iec_wall_protection_mask",
-    "estimate_stroke_width",
     "has_ascii_alnum",
     "is_plus_cross_cc",
     "is_symbol_gibberish",
