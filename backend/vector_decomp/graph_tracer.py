@@ -619,6 +619,283 @@ def _infer_2pin_is_horiz(el: DetectedElement, solid_bin: np.ndarray) -> bool:
     return (el.rotation or "R0").upper() in ("R90", "R270")
 
 
+def _paint_ic_pin_badges(m: np.ndarray, el: DetectedElement) -> None:
+    """Mask circled pin badges `(x, y, badge_radius)` so touching badge outlines never short pins."""
+    for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
+        br = float(pin_d.get("badge_radius", 0.0) or 0.0)
+        if br > 0.0 and "x" in pin_d and "y" in pin_d:
+            cv2.circle(
+                m,
+                (int(round(float(pin_d["x"]))), int(round(float(pin_d["y"])))),
+                int(round(br + 2.0)),
+                255,
+                -1,
+            )
+
+
+def _triangle_body_polygon(el: DetectedElement, vg: VectorGraph) -> np.ndarray:
+    """Op-amp triangle: annotated vertices, else best-overlapping vector triangle, else bbox by rotation."""
+    bx, by, bw, bh = el.bbox
+    tri_verts_ann = (el.annotations or {}).get("tri_vertices")
+    if isinstance(tri_verts_ann, (list, tuple)) and len(tri_verts_ann) == 3:
+        return np.round(np.asarray(tri_verts_ann, dtype=np.float32)).astype(np.int32)
+    best_tri = None
+    best_ov = 0.0
+    for tri in getattr(vg, "triangles", []) or []:
+        tx, ty, tw, th = tri.bbox
+        ix0, iy0 = max(bx, tx), max(by, ty)
+        ix1, iy1 = min(bx + bw, tx + tw), min(by + bh, ty + th)
+        if ix1 > ix0 and iy1 > iy0:
+            ov = (ix1 - ix0) * (iy1 - iy0) / float(max(1, bw * bh))
+            if ov > best_ov:
+                best_ov = ov
+                best_tri = tri
+    if best_tri is not None and best_ov >= 0.35:
+        return np.round(np.asarray(best_tri.vertices, dtype=np.float32)).astype(np.int32)
+    rot = (el.rotation or "R0").upper()
+    if rot == "R180":
+        return np.array([[bx + bw, by], [bx + bw, by + bh], [bx, int(round(el.cy))]], dtype=np.int32)
+    if rot == "R90":
+        return np.array([[bx, by], [bx + bw, by], [int(round(el.cx)), by + bh]], dtype=np.int32)
+    if rot == "R270":
+        return np.array([[bx, by + bh], [bx + bw, by + bh], [int(round(el.cx)), by]], dtype=np.int32)
+    return np.array([[bx, by], [bx, by + bh], [bx + bw, int(round(el.cy))]], dtype=np.int32)
+
+
+def _paint_triangle_body(m: np.ndarray, el: DetectedElement, vg: VectorGraph, stroke_w: float) -> np.ndarray:
+    """Filled op-amp triangle, dilated past thick borders, plus circled pin badges."""
+    cv2.fillConvexPoly(m, _triangle_body_polygon(el, vg), 255)
+    # Clear thick triangle borders completely so no sliver can short IN+ to IN-
+    dk = max(7, int(math.ceil(stroke_w * 3.2)) | 1)
+    dk = min(13, dk | 1)
+    m = cv2.dilate(m, np.ones((dk, dk), dtype=np.uint8))
+    _paint_ic_pin_badges(m, el)
+    return m
+
+
+def _paint_round_body(
+    m: np.ndarray, el: DetectedElement, vg: VectorGraph, h: int, w: int, pad_stroke: int
+) -> None:
+    """Transistors and voltage/current sources: matched circle, inscribed ellipse, or bbox."""
+    bx, by, bw, bh = el.bbox
+    ctype = el.comp_type
+    circled = bool((el.vector_evidence or {}).get("circled", False))
+    is_tr = ctype in _TRANSISTOR_TYPES
+    edge_clipped = (
+        is_tr
+        and (bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2))
+    )
+    matched_circle = None
+    min_circ_r = max(9.0, 0.34 * max(bw, bh) if is_tr else 9.0)
+    if (not edge_clipped) and (
+        circled or (min(bw, bh) >= 22 and abs(bw - bh) <= max(16, int(0.38 * max(bw, bh))))
+    ):
+        for c in getattr(vg, "circles", []) or []:
+            if not c.is_filled_dot and c.radius >= min_circ_r:
+                if math.hypot(c.cx - el.cx, c.cy - el.cy) <= max(12.0, 0.35 * max(bw, bh)):
+                    if matched_circle is None or c.radius > matched_circle.radius:
+                        matched_circle = c
+    if edge_clipped:
+        # Tile-edge-clipped transistor: cover the visible bbox so half-circles never
+        # leak fake arc segments, leaving external leads intact.
+        x0, y0 = max(0, bx), max(0, by)
+        x1, y1 = min(w, bx + max(2, bw) + 1), min(h, by + max(2, bh) + 1)
+        m[y0:y1, x0:x1] = 255
+    elif matched_circle is not None:
+        rad_c = max(int(math.ceil(matched_circle.radius)) + pad_stroke + 2, int(round(0.46 * min(bw, bh))))
+        cv2.circle(
+            m,
+            (int(round(matched_circle.cx)), int(round(matched_circle.cy))),
+            rad_c,
+            255,
+            -1,
+        )
+        if is_tr:
+            # Also cover the inscribed bbox ellipse so slightly elliptical / stippled
+            # large circles never leave outer ring arcs unmasked.
+            cv2.ellipse(
+                m,
+                (int(round(el.cx)), int(round(el.cy))),
+                (max(2, int(round(0.5 * bw)) + 1), max(2, int(round(0.5 * bh)) + 1)),
+                0,
+                0,
+                360,
+                255,
+                -1,
+            )
+    elif is_tr and (circled or (min(bw, bh) >= 24 and abs(bw - bh) <= max(16, int(0.35 * max(bw, bh))))):
+        # Tight inscribed ellipse covers the round body without choking exiting leads
+        cv2.ellipse(
+            m,
+            (int(round(el.cx)), int(round(el.cy))),
+            (max(2, int(round(0.5 * bw)) + 2), max(2, int(round(0.5 * bh)) + 2)),
+            0,
+            0,
+            360,
+            255,
+            -1,
+        )
+    elif circled and min(bw, bh) >= 20:
+        rad = int(math.ceil(0.5 * min(bw, bh))) + pad_stroke + 1
+        cv2.circle(m, (int(round(el.cx)), int(round(el.cy))), rad, 255, -1)
+    else:
+        x0, y0 = max(0, bx), max(0, by)
+        x1, y1 = min(w, bx + max(2, bw)), min(h, by + max(2, bh))
+        m[y0:y1, x0:x1] = 255
+
+
+def _vision_pin_points(el: DetectedElement) -> List[Tuple[float, float]]:
+    return [
+        (float(p["x"]), float(p["y"]))
+        for p in el.ports[:2]
+        if p.get("source") == "vision" and "x" in p and "y" in p
+    ]
+
+
+def _paint_capacitor_body(
+    m: np.ndarray, el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+) -> None:
+    """Capacitor plates fully covered (never inset along plate faces), keypoint-limited transversely."""
+    h, w = solid_bin.shape[:2]
+    bx, by, bw, bh = el.bbox
+    x0, x1 = max(0, bx - pad_stroke), min(w, bx + bw + pad_stroke)
+    y0, y1 = max(0, by - pad_stroke), min(h, by + bh + pad_stroke)
+    vis_pts = _vision_pin_points(el)
+    if len(vis_pts) == 2:
+        kp_span = math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1])
+        if kp_span >= max(12.0, 0.42 * min(bw, bh)):
+            mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
+            my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
+            max_half = max(22, int(round(kp_span * 0.72)))
+            if is_horiz and bh > max_half * 2 + 8:
+                y0 = max(y0, int(round(my_k)) - max_half)
+                y1 = min(y1, int(round(my_k)) + max_half)
+            elif (not is_horiz) and bw > max_half * 2 + 8:
+                x0 = max(x0, int(round(mx_k)) - max_half)
+                x1 = min(x1, int(round(mx_k)) + max_half)
+    x0, x1, y0, y1 = _expand_plate_edges(
+        solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(6, int(math.ceil(stroke_w * 2.5)))
+    )
+    m[y0:y1, x0:x1] = 255
+
+
+def _paint_axial_body(
+    m: np.ndarray, el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+) -> None:
+    """Resistors, inductors and diodes: bbox (keypoint-limited transversely); diodes expand to plates."""
+    h, w = solid_bin.shape[:2]
+    bx, by, bw, bh = el.bbox
+    ctype = el.comp_type
+    axial_pad = pad_stroke if ctype in ("diode", "zener") else 0
+    perp_pad = pad_stroke
+    vis_pts = _vision_pin_points(el)
+    has_kp_pair = (
+        len(vis_pts) == 2
+        and math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1]) >= 14.0
+    )
+    if is_horiz:
+        x0, x1 = max(0, bx - axial_pad), min(w, bx + bw + axial_pad)
+        y0, y1 = max(0, by - perp_pad), min(h, by + bh + perp_pad)
+        if has_kp_pair:
+            my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
+            kp_span = abs(vis_pts[1][0] - vis_pts[0][0])
+            max_half = max(16, min(24, int(round(kp_span * 0.34)))) if ctype == "res" else max(18, int(round(kp_span * 0.50)))
+            if bh > max_half * 2 + 8:
+                y0 = max(y0, int(round(my_k)) - max_half)
+                y1 = min(y1, int(round(my_k)) + max_half)
+    else:
+        x0, x1 = max(0, bx - perp_pad), min(w, bx + bw + perp_pad)
+        y0, y1 = max(0, by - axial_pad), min(h, by + bh + axial_pad)
+        if has_kp_pair:
+            mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
+            kp_span = abs(vis_pts[1][1] - vis_pts[0][1])
+            max_half = max(16, min(24, int(round(kp_span * 0.34)))) if ctype == "res" else max(18, int(round(kp_span * 0.50)))
+            if bw > max_half * 2 + 8:
+                x0 = max(x0, int(round(mx_k)) - max_half)
+                x1 = min(x1, int(round(mx_k)) + max_half)
+    if ctype in ("diode", "zener"):
+        x0, x1, y0, y1 = _expand_plate_edges(
+            solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(5, int(math.ceil(stroke_w * 2.0)))
+        )
+    m[y0:y1, x0:x1] = 255
+
+
+def _is_3pin_crystal(el: DetectedElement) -> bool:
+    return (
+        int((el.annotations or {}).get("crystal_terminals", 0) or 0) == 3
+        or any(str(p.get("name", "")).strip().lower() in ("gnd", "3") for p in (el.ports or ()))
+    )
+
+
+def _paint_crystal_body(
+    m: np.ndarray, el: DetectedElement, h: int, w: int, is_horiz: Optional[bool], pad_stroke: int
+) -> None:
+    """Mask the piezo slab + electrode bars, leaving every lead tip exposed (`is_horiz` None = 3-pin)."""
+    bx, by, bw, bh = el.bbox
+    if is_horiz is not None:
+        if is_horiz:
+            x0 = max(0, bx + 2)
+            x1 = min(w, bx + max(3, bw - 2))
+            y0 = max(0, by - pad_stroke)
+            y1 = min(h, by + bh + pad_stroke)
+        else:
+            x0 = max(0, bx - pad_stroke)
+            x1 = min(w, bx + bw + pad_stroke)
+            y0 = max(0, by + 2)
+            y1 = min(h, by + max(3, bh - 2))
+    else:
+        inset = max(2, min(5, int(round(min(bw, bh) * 0.08))))
+        x0 = max(0, bx + inset)
+        x1 = min(w, bx + max(inset + 2, bw - inset))
+        y0 = max(0, by + inset)
+        y1 = min(h, by + max(inset + 2, bh - inset))
+    if x1 > x0 and y1 > y0:
+        m[y0:y1, x0:x1] = 255
+
+
+def _paint_ic_box_body(
+    m: np.ndarray, el: DetectedElement, solid_bin: np.ndarray, stroke_w: float, pad_stroke: int
+) -> None:
+    """IC box grown past thick frame walls (ink coverage >= 0.30) + 1px clearance, plus pin badges."""
+    h, w = solid_bin.shape[:2]
+    bx, by, bw, bh = el.bbox
+    x0 = max(0, bx - pad_stroke)
+    y0 = max(0, by - pad_stroke)
+    x1 = min(w, bx + bw + pad_stroke)
+    y1 = min(h, by + bh + pad_stroke)
+    max_wall_ext = max(6, int(math.ceil(stroke_w * 3.0)) + 2)
+    hx0, hx1 = max(0, bx + max(2, int(bw * 0.08))), min(w, bx + bw - max(2, int(bw * 0.08)))
+    vy0, vy1 = max(0, by + max(2, int(bh * 0.08))), min(h, by + bh - max(2, int(bh * 0.08)))
+    if hx1 > hx0 + 6:
+        for _ in range(max_wall_ext):
+            if y0 > 0 and float(np.mean(solid_bin[y0 - 1, hx0:hx1] > 0)) >= 0.30:
+                y0 -= 1
+            else:
+                break
+        for _ in range(max_wall_ext):
+            if y1 < h and float(np.mean(solid_bin[y1, hx0:hx1] > 0)) >= 0.30:
+                y1 += 1
+            else:
+                break
+    if vy1 > vy0 + 6:
+        for _ in range(max_wall_ext):
+            if x0 > 0 and float(np.mean(solid_bin[vy0:vy1, x0 - 1] > 0)) >= 0.30:
+                x0 -= 1
+            else:
+                break
+        for _ in range(max_wall_ext):
+            if x1 < w and float(np.mean(solid_bin[vy0:vy1, x1] > 0)) >= 0.30:
+                x1 += 1
+            else:
+                break
+    y0 = max(0, y0 - 1)
+    y1 = min(h, y1 + 1)
+    x0 = max(0, x0 - 1)
+    x1 = min(w, x1 + 1)
+    m[y0:y1, x0:x1] = 255
+    _paint_ic_pin_badges(m, el)
+
+
 def _build_component_body_masks(
     h: int,
     w: int,
@@ -632,305 +909,52 @@ def _build_component_body_masks(
     Build the union component-body exclusion mask ``comp_body_mask``, per-component
     masks ``el_masks``, and 2-terminal lead orientation map ``two_pin_is_horiz``.
 
-    Crucially:
-    - Capacitor / electrolytic plates are 100% covered (NEVER inset along plate faces!)
-      so plates can never become fake wire segments that steal pin connections.
-    - Op-amp triangles use a stroke-aware dilation so thick triangle edges never bridge pins.
+    - Capacitor / electrolytic plates are fully covered so plates never become fake wires.
+    - Op-amp triangles use a stroke-aware dilation so thick edges never bridge pins.
     - DIP IC & transformer outlines are fully covered so box frames never short pins.
+    - ext_port bodies stay empty so wires through the terminal post are never severed.
     """
     comp_body_mask = np.zeros((h, w), dtype=np.uint8)
     el_masks: List[np.ndarray] = []
     two_pin_is_horiz: Dict[int, bool] = {}
-
     pad_stroke = max(2, int(round(stroke_w * 0.65)))
 
     for idx, el in enumerate(comp_elements):
         m = np.zeros((h, w), dtype=np.uint8)
         bx, by, bw, bh = el.bbox
         ctype = el.comp_type
-
         if ctype in ("opamp", "opamp2") or (
             ctype == "ic" and str((el.annotations or {}).get("ic_shape") or "").lower() == "triangle"
         ):
-            tri_verts_ann = (el.annotations or {}).get("tri_vertices")
-            best_tri = None
-            best_ov = 0.0
-            if isinstance(tri_verts_ann, (list, tuple)) and len(tri_verts_ann) == 3:
-                poly = np.round(np.asarray(tri_verts_ann, dtype=np.float32)).astype(np.int32)
-            else:
-                for tri in getattr(vg, "triangles", []) or []:
-                    tx, ty, tw, th = tri.bbox
-                    ix0, iy0 = max(bx, tx), max(by, ty)
-                    ix1, iy1 = min(bx + bw, tx + tw), min(by + bh, ty + th)
-                    if ix1 > ix0 and iy1 > iy0:
-                        ov = (ix1 - ix0) * (iy1 - iy0) / float(max(1, bw * bh))
-                        if ov > best_ov:
-                            best_ov = ov
-                            best_tri = tri
-                if best_tri is not None and best_ov >= 0.35:
-                    poly = np.round(np.asarray(best_tri.vertices, dtype=np.float32)).astype(np.int32)
-                else:
-                    rot = (el.rotation or "R0").upper()
-                    if rot == "R180":
-                        poly = np.array(
-                            [[bx + bw, by], [bx + bw, by + bh], [bx, int(round(el.cy))]], dtype=np.int32
-                        )
-                    elif rot == "R90":
-                        poly = np.array(
-                            [[bx, by], [bx + bw, by], [int(round(el.cx)), by + bh]], dtype=np.int32
-                        )
-                    elif rot == "R270":
-                        poly = np.array(
-                            [[bx, by + bh], [bx + bw, by + bh], [int(round(el.cx)), by]], dtype=np.int32
-                        )
-                    else:
-                        poly = np.array(
-                            [[bx, by], [bx, by + bh], [bx + bw, int(round(el.cy))]], dtype=np.int32
-                        )
-            cv2.fillConvexPoly(m, poly, 255)
-            # Clear thick 4-5px vintage op-amp triangle borders completely so sloped/vertical
-            # walls never leave a 1-2px sliver shorting IN+ to IN- or collapsing perimeter pins!
-            dk = max(7, int(math.ceil(stroke_w * 3.2)) | 1)
-            dk = min(13, dk | 1)
-            m = cv2.dilate(m, np.ones((dk, dk), dtype=np.uint8))
-            # Also mask out Toshiba-style circled pin badges `(x, y, badge_radius)` so adjacent
-            # touching badges (e.g. Q401 pins 7 & 1 at the apex) NEVER short through their outlines!
-            for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
-                br = float(pin_d.get("badge_radius", 0.0) or 0.0)
-                if br > 0.0 and "x" in pin_d and "y" in pin_d:
-                    cv2.circle(
-                        m,
-                        (int(round(float(pin_d["x"]))), int(round(float(pin_d["y"])))),
-                        int(round(br + 2.0)),
-                        255,
-                        -1,
-                    )
-
+            m = _paint_triangle_body(m, el, vg, stroke_w)
         elif ctype in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "voltage", "current"):
-            circled = bool((el.vector_evidence or {}).get("circled", False))
-            is_tr = ctype in _TRANSISTOR_TYPES
-            edge_clipped = (
-                is_tr
-                and (bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2))
-            )
-            matched_circle = None
-            min_circ_r = max(9.0, 0.34 * max(bw, bh) if is_tr else 9.0)
-            if (not edge_clipped) and (
-                circled or (min(bw, bh) >= 22 and abs(bw - bh) <= max(16, int(0.38 * max(bw, bh))))
-            ):
-                for c in getattr(vg, "circles", []) or []:
-                    if not c.is_filled_dot and c.radius >= min_circ_r:
-                        if math.hypot(c.cx - el.cx, c.cy - el.cy) <= max(12.0, 0.35 * max(bw, bh)):
-                            if matched_circle is None or c.radius > matched_circle.radius:
-                                matched_circle = c
-            if edge_clipped:
-                # Clipped-at-tile-edge transistor: cover the full visible bbox so half-circles
-                # never leak fake internal arc segments, while leaving external leads intact.
-                x0, y0 = max(0, bx), max(0, by)
-                x1, y1 = min(w, bx + max(2, bw) + 1), min(h, by + max(2, bh) + 1)
-                m[y0:y1, x0:x1] = 255
-            elif matched_circle is not None:
-                rad_c = max(int(math.ceil(matched_circle.radius)) + pad_stroke + 2, int(round(0.46 * min(bw, bh))))
-                cv2.circle(
-                    m,
-                    (int(round(matched_circle.cx)), int(round(matched_circle.cy))),
-                    rad_c,
-                    255,
-                    -1,
-                )
-                if is_tr:
-                    # Also cover the tight inscribed ellipse of el.bbox so slightly elliptical
-                    # or stipple-filled large circles (e.g. Toshiba power transistors) never
-                    # leave outer ring arcs unmasked while keeping corner leads untouched!
-                    cv2.ellipse(
-                        m,
-                        (int(round(el.cx)), int(round(el.cy))),
-                        (max(2, int(round(0.5 * bw)) + 1), max(2, int(round(0.5 * bh)) + 1)),
-                        0,
-                        0,
-                        360,
-                        255,
-                        -1,
-                    )
-            elif is_tr and (circled or (min(bw, bh) >= 24 and abs(bw - bh) <= max(16, int(0.35 * max(bw, bh))))):
-                # Tight inscribed ellipse covers full circular/oval transistor body + stipple
-                # without eating adjacent wires or choking exiting B/C/E leads at the perimeter.
-                cv2.ellipse(
-                    m,
-                    (int(round(el.cx)), int(round(el.cy))),
-                    (max(2, int(round(0.5 * bw)) + 2), max(2, int(round(0.5 * bh)) + 2)),
-                    0,
-                    0,
-                    360,
-                    255,
-                    -1,
-                )
-            elif circled and min(bw, bh) >= 20:
-                rad = int(math.ceil(0.5 * min(bw, bh))) + pad_stroke + 1
-                cv2.circle(m, (int(round(el.cx)), int(round(el.cy))), rad, 255, -1)
-            else:
-                x0, y0 = max(0, bx), max(0, by)
-                x1, y1 = min(w, bx + max(2, bw)), min(h, by + max(2, bh))
-                m[y0:y1, x0:x1] = 255
-
+            _paint_round_body(m, el, vg, h, w, pad_stroke)
         elif ctype in ("cap", "varcap", "polcap"):
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
             two_pin_is_horiz[idx] = is_horiz
-            x0, x1 = max(0, bx - pad_stroke), min(w, bx + bw + pad_stroke)
-            y0, y1 = max(0, by - pad_stroke), min(h, by + bh + pad_stroke)
-            vis_pts = [(float(p["x"]), float(p["y"])) for p in el.ports[:2] if p.get("source") == "vision" and "x" in p and "y" in p]
-            if len(vis_pts) == 2:
-                kp_span = math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1])
-                if kp_span >= max(12.0, 0.42 * min(bw, bh)):
-                    mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
-                    my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
-                    max_half = max(22, int(round(kp_span * 0.72)))
-                    if is_horiz and bh > max_half * 2 + 8:
-                        y0 = max(y0, int(round(my_k)) - max_half)
-                        y1 = min(y1, int(round(my_k)) + max_half)
-                    elif (not is_horiz) and bw > max_half * 2 + 8:
-                        x0 = max(x0, int(round(mx_k)) - max_half)
-                        x1 = min(x1, int(round(mx_k)) + max_half)
-            x0, x1, y0, y1 = _expand_plate_edges(
-                solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(6, int(math.ceil(stroke_w * 2.5)))
-            )
-            m[y0:y1, x0:x1] = 255
-
+            _paint_capacitor_body(m, el, solid_bin, is_horiz, stroke_w, pad_stroke)
         elif ctype in ("res", "ind", "ind_tapped", "diode", "zener"):
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
             if not _is_tapped_coil(el):
                 two_pin_is_horiz[idx] = is_horiz
-            axial_pad = pad_stroke if ctype in ("diode", "zener") else 0
-            perp_pad = pad_stroke
-            vis_pts = [(float(p["x"]), float(p["y"])) for p in el.ports[:2] if p.get("source") == "vision" and "x" in p and "y" in p]
-            if is_horiz:
-                x0, x1 = max(0, bx - axial_pad), min(w, bx + bw + axial_pad)
-                y0, y1 = max(0, by - perp_pad), min(h, by + bh + perp_pad)
-                if len(vis_pts) == 2 and math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1]) >= 14.0:
-                    my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
-                    kp_span = abs(vis_pts[1][0] - vis_pts[0][0])
-                    max_half = max(16, min(24, int(round(kp_span * 0.34)))) if ctype == "res" else max(18, int(round(kp_span * 0.50)))
-                    if bh > max_half * 2 + 8:
-                        y0 = max(y0, int(round(my_k)) - max_half)
-                        y1 = min(y1, int(round(my_k)) + max_half)
-            else:
-                x0, x1 = max(0, bx - perp_pad), min(w, bx + bw + perp_pad)
-                y0, y1 = max(0, by - axial_pad), min(h, by + bh + axial_pad)
-                if len(vis_pts) == 2 and math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1]) >= 14.0:
-                    mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
-                    kp_span = abs(vis_pts[1][1] - vis_pts[0][1])
-                    max_half = max(16, min(24, int(round(kp_span * 0.34)))) if ctype == "res" else max(18, int(round(kp_span * 0.50)))
-                    if bw > max_half * 2 + 8:
-                        x0 = max(x0, int(round(mx_k)) - max_half)
-                        x1 = min(x1, int(round(mx_k)) + max_half)
-            if ctype in ("diode", "zener"):
-                x0, x1, y0, y1 = _expand_plate_edges(
-                    solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(5, int(math.ceil(stroke_w * 2.0)))
-                )
-            m[y0:y1, x0:x1] = 255
-
+            _paint_axial_body(m, el, solid_bin, is_horiz, stroke_w, pad_stroke)
         elif ctype == "crystal":
-            is_3pin_c = (
-                int((el.annotations or {}).get("crystal_terminals", 0) or 0) == 3
-                or any(str(p.get("name", "")).strip().lower() in ("gnd", "3") for p in (el.ports or ()))
-            )
-            if not is_3pin_c:
-                is_horiz = _infer_2pin_is_horiz(el, solid_bin)
-                two_pin_is_horiz[idx] = is_horiz
-                # Mask piezo slab + parallel electrode bars cleanly while leaving axial lead tips exposed
-                if is_horiz:
-                    x0 = max(0, bx + 2)
-                    x1 = min(w, bx + max(3, bw - 2))
-                    y0 = max(0, by - pad_stroke)
-                    y1 = min(h, by + bh + pad_stroke)
-                else:
-                    x0 = max(0, bx - pad_stroke)
-                    x1 = min(w, bx + bw + pad_stroke)
-                    y0 = max(0, by + 2)
-                    y1 = min(h, by + max(3, bh - 2))
-                if x1 > x0 and y1 > y0:
-                    m[y0:y1, x0:x1] = 255
-            else:
-                # 3-pin ceramic crystal filter (`Z101` style): mask internal piezo slab & electrode
-                # bars while leaving all 3 exiting lead tips (`p0`, `p1`, `gnd`) exposed for tracing!
-                inset = max(2, min(5, int(round(min(bw, bh) * 0.08))))
-                x0 = max(0, bx + inset)
-                x1 = min(w, bx + max(inset + 2, bw - inset))
-                y0 = max(0, by + inset)
-                y1 = min(h, by + max(inset + 2, bh - inset))
-                if x1 > x0 and y1 > y0:
-                    m[y0:y1, x0:x1] = 255
-
+            crystal_horiz: Optional[bool] = None
+            if not _is_3pin_crystal(el):
+                crystal_horiz = _infer_2pin_is_horiz(el, solid_bin)
+                two_pin_is_horiz[idx] = crystal_horiz
+            _paint_crystal_body(m, el, h, w, crystal_horiz, pad_stroke)
         elif ctype == "antenna":
-            x0 = max(0, bx - 1)
-            x1 = min(w, bx + bw + 1)
-            y0 = max(0, by - 1)
-            y1 = min(h, by + max(1, bh - 4))
-            m[y0:y1, x0:x1] = 255
-
+            m[max(0, by - 1) : min(h, by + max(1, bh - 4)), max(0, bx - 1) : min(w, bx + bw + 1)] = 255
         elif ctype == "ic":
-            # Dynamically expand past thick 4-8px vintage DIP IC frame walls (where ink
-            # coverage stays >= 0.30) so the IC's own outer border NEVER shorts adjacent pins!
-            x0 = max(0, bx - pad_stroke)
-            y0 = max(0, by - pad_stroke)
-            x1 = min(w, bx + bw + pad_stroke)
-            y1 = min(h, by + bh + pad_stroke)
-            max_wall_ext = max(6, int(math.ceil(stroke_w * 3.0)) + 2)
-            hx0, hx1 = max(0, bx + max(2, int(bw * 0.08))), min(w, bx + bw - max(2, int(bw * 0.08)))
-            vy0, vy1 = max(0, by + max(2, int(bh * 0.08))), min(h, by + bh - max(2, int(bh * 0.08)))
-            if hx1 > hx0 + 6:
-                for _ in range(max_wall_ext):
-                    if y0 > 0 and float(np.mean(solid_bin[y0 - 1, hx0:hx1] > 0)) >= 0.30:
-                        y0 -= 1
-                    else:
-                        break
-                for _ in range(max_wall_ext):
-                    if y1 < h and float(np.mean(solid_bin[y1, hx0:hx1] > 0)) >= 0.30:
-                        y1 += 1
-                    else:
-                        break
-            if vy1 > vy0 + 6:
-                for _ in range(max_wall_ext):
-                    if x0 > 0 and float(np.mean(solid_bin[vy0:vy1, x0 - 1] > 0)) >= 0.30:
-                        x0 -= 1
-                    else:
-                        break
-                for _ in range(max_wall_ext):
-                    if x1 < w and float(np.mean(solid_bin[vy0:vy1, x1] > 0)) >= 0.30:
-                        x1 += 1
-                    else:
-                        break
-            # Add 1 extra safety clearance pixel past the thick wall edge
-            y0 = max(0, y0 - 1)
-            y1 = min(h, y1 + 1)
-            x0 = max(0, x0 - 1)
-            x1 = min(w, x1 + 1)
-            m[y0:y1, x0:x1] = 255
-            # Mask circled pin badges on Toshiba-style shaded DIP ICs (e.g. HA11211 / uPC1161)
-            for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
-                br = float(pin_d.get("badge_radius", 0.0) or 0.0)
-                if br > 0.0 and "x" in pin_d and "y" in pin_d:
-                    cv2.circle(
-                        m,
-                        (int(round(float(pin_d["x"]))), int(round(float(pin_d["y"])))),
-                        int(round(br + 2.0)),
-                        255,
-                        -1,
-                    )
-
+            _paint_ic_box_body(m, el, solid_bin, stroke_w, pad_stroke)
         elif ctype == "ext_port":
-            # 1-pin external terminal post sits directly on its wire(s): keep body mask empty
-            # so wires entering and leaving the pin are never severed or blocked!
             pass
-
-        else:  # transformer
-            # Cover outer box edges completely so transformer shafts never short pins
-            x0 = max(0, bx - pad_stroke)
-            y0 = max(0, by - pad_stroke)
-            x1 = min(w, bx + bw + pad_stroke)
-            y1 = min(h, by + bh + pad_stroke)
-            m[y0:y1, x0:x1] = 255
-
+        else:  # transformer: cover outer box edges so shafts never short pins
+            m[
+                max(0, by - pad_stroke) : min(h, by + bh + pad_stroke),
+                max(0, bx - pad_stroke) : min(w, bx + bw + pad_stroke),
+            ] = 255
         el_masks.append(m)
         comp_body_mask = cv2.bitwise_or(comp_body_mask, m)
 
@@ -1885,147 +1909,149 @@ def _prune_unanchored_pixel_segments(
     return kept, {s.net_name for s in kept} | comp_net_names
 
 
-def trace_pin_connectivity(
-    no_text_bin: np.ndarray,
-    vg: VectorGraph,
-    elements: List[DetectedElement],
-    *,
-    yolo_junctions: Optional[Sequence[Any]] = None,
-    yolo_crossings: Optional[Sequence[Any]] = None,
-    net_flags: Optional[List[Dict[str, Any]]] = None,
-    ocr_tokens: Optional[List[AnnotatedTextToken]] = None,
-    gray: Optional[np.ndarray] = None,
-    bgr: Optional[np.ndarray] = None,
-    external_ports: Optional[Sequence[Any]] = None,
-    promote_boundary_ports: bool = True,
-    prune_unanchored_segments: bool = True,
-) -> GraphTraceResult:
-    """
-    Deterministic crossing-aware planar wire connectivity tracer operating directly
-    in working image coordinates.
+# ---------------------------------------------------------------------------
+# trace_pin_connectivity: stage helpers
+# ---------------------------------------------------------------------------
 
-    Computes exact Union-Find net equivalence classes across all wire segments,
-    short inter-component bridges, grounds, and global rail flags while strictly
-    separating insulated 4-way '+' crossings from true junctions.
-    """
-    h, w = no_text_bin.shape[:2]
-    stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
-    solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
-    dt = cv2.distanceTransform(solid_bin, cv2.DIST_L2, 5)
+# (x, y, node_id, port_name, side, dist, from_keypoint)
+_RawTouch = Tuple[float, float, int, Optional[str], Optional[str], int, bool]
+# (c_idx, x, y, port_name, side, is_vis, other_c_idx, other_x, other_y, steps)
+_DirectBridge = Tuple[int, float, float, Optional[str], Optional[str], bool, int, float, float, int]
 
-    # Build chromatic-highlight-stripped black-ink mask for 4-way dot vs. crossing checks
-    # so red/pink signal-path shading (Yamaha CR-620 / IC701-IC703, Toshiba SA-725) never
-    # fills crossing armpits and triggers false mega-shorts!
-    dot_bin: Optional[np.ndarray] = None
-    dt_dot: Optional[np.ndarray] = None
-    if bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w):
-        red_ch = bgr[:, :, 2].astype(np.int16)
-        grn_ch = bgr[:, :, 1].astype(np.int16)
-        blu_ch = bgr[:, :, 0].astype(np.int16)
-        g_ref = gray if (gray is not None and gray.shape[:2] == (h, w)) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-        # Strictly chromatic RED/PINK highlight shading (R >> G and R >> B; never touches sepia/yellowed paper!)
-        chromatic_red = ((red_ch - blu_ch) > 35) & ((red_ch - grn_ch) > 25) & (g_ref > 62)
-        if np.any(chromatic_red):
-            dot_bin = np.where((solid_bin > 0) & (~chromatic_red), 255, 0).astype(np.uint8)
-            dt_dot = cv2.distanceTransform(dot_bin, cv2.DIST_L2, 5)
 
-    y_juncs = _normalize_xyc_list(yolo_junctions)
-    y_cross = _normalize_xyc_list(yolo_crossings)
-    vg_dot_pts = [
-        (float(j.x), float(j.y), 1.0)
-        for j in (getattr(vg, "junctions", []) or [])
-        if getattr(j, "kind", "dot") == "dot" and getattr(j, "has_dot", True)
-    ]
+def _build_dot_ink_mask(
+    solid_bin: np.ndarray,
+    gray: Optional[np.ndarray],
+    bgr: Optional[np.ndarray],
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """Black-ink mask with chromatic red/pink highlight shading removed (for dot vs. crossing checks)."""
+    h, w = solid_bin.shape[:2]
+    if not (bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w)):
+        return None, None
+    red_ch = bgr[:, :, 2].astype(np.int16)
+    grn_ch = bgr[:, :, 1].astype(np.int16)
+    blu_ch = bgr[:, :, 0].astype(np.int16)
+    g_ref = gray if (gray is not None and gray.shape[:2] == (h, w)) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    # Strictly chromatic red/pink (R >> G and R >> B); sepia/yellowed paper is untouched.
+    chromatic_red = ((red_ch - blu_ch) > 35) & ((red_ch - grn_ch) > 25) & (g_ref > 62)
+    if not np.any(chromatic_red):
+        return None, None
+    dot_bin = np.where((solid_bin > 0) & (~chromatic_red), 255, 0).astype(np.uint8)
+    dt_dot = cv2.distanceTransform(dot_bin, cv2.DIST_L2, 5)
+    return dot_bin, dt_dot
 
-    comp_elements = [el for el in elements if el.comp_type != "gnd"]
-    raw_gnds = [el for el in elements if el.comp_type == "gnd"]
-    valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, solid_bin, comp_elements)]
 
-    # Step 1: Dotted/dashed/dash-dot PCB borders, component body masks, and ground seeds
-    border_tracks = _detect_dash_dot_border_tracks(solid_bin, vg, stroke_w)
-    comp_body_mask, el_masks, two_pin_is_horiz = _build_component_body_masks(
-        h, w, comp_elements, valid_gnds, vg, solid_bin, stroke_w
-    )
-    dd_res = detect_dotted_dashed_outlines(
-        solid_bin,
-        stroke_w=stroke_w,
-        vg=vg,
-        exclude_mask=comp_body_mask,
-    )
-    dotted_mask = dd_res.mask
-    dotted_counts = dict(dd_res.counts_by_kind or {})
-    if dd_res.tracks:
-        border_tracks = list(border_tracks) + list(dd_res.tracks)
+def _gnd_anchor_px(g: DetectedElement) -> Tuple[int, int]:
+    """Pixel anchor of a ground symbol's connection point (its `gnd`/top port, else bbox top)."""
+    port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
+    if port is None and g.ports:
+        port = g.ports[0]
+    tx = int(round(float(port["x"]))) if port else int(round(g.cx))
+    ty = int(round(float(port["y"]))) if port else g.bbox[1]
+    return tx, ty
 
+
+def _build_gnd_seed_mask(h: int, w: int, valid_gnds: Sequence[DetectedElement], stroke_w: float) -> np.ndarray:
     gnd_seed_mask = np.zeros((h, w), dtype=np.uint8)
     for g in valid_gnds:
-        port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
-        if port is None and g.ports:
-            port = g.ports[0]
-        tx = int(round(float(port["x"]))) if port else int(round(g.cx))
-        ty = int(round(float(port["y"]))) if port else g.bbox[1]
+        tx, ty = _gnd_anchor_px(g)
         cv2.circle(gnd_seed_mask, (tx, max(0, ty - 2)), max(4, int(round(stroke_w * 1.8))), 255, -1)
+    return gnd_seed_mask
 
-    wire_only_bin = solid_bin.copy()
-    wire_only_bin[comp_body_mask > 0] = 0
-    if dotted_mask is not None and dotted_mask.shape == wire_only_bin.shape:
-        wire_only_bin[dotted_mask > 0] = 0
-    # Strip heavy mechanical bezel/enclosure frames (`stroke >= 3.55 * wire_stroke`,
-    # e.g. Yamaha CR-620's 17-19px-thick black indicator frame around D104/D105) when both
-    # horizontal and vertical ultra-thick straight bars are present, so non-wire chassis
-    # bezels NEVER short adjacent channels (DX/LO) while normal 12-14px bold MAIN SIGNAL /
-    # power buses on high-DPI full sheets stay 100% untouched!
+
+def _strip_bezel_frames(wire_only_bin: np.ndarray, stroke_w: float) -> None:
+    """
+    In place: erase heavy mechanical bezel/enclosure frames (stroke >= 3.55 * wire stroke)
+    when both horizontal and vertical ultra-thick bars are present. Shorter elongated thick
+    bars near the confirmed frame are erased too; round junction dots are kept (aspect test).
+    """
+    h, w = wire_only_bin.shape[:2]
     thick_k = max(16, int(round(stroke_w * 3.55)))
     min_bar_len = max(44, thick_k * 4)
-    if h > min_bar_len + 8 and w > min_bar_len + 8:
-        h_bezel = cv2.morphologyEx(
-            wire_only_bin, cv2.MORPH_OPEN, np.ones((thick_k, min_bar_len), dtype=np.uint8)
-        )
-        v_bezel = cv2.morphologyEx(
-            wire_only_bin, cv2.MORPH_OPEN, np.ones((min_bar_len, thick_k), dtype=np.uint8)
-        )
-        if np.any(h_bezel) and np.any(v_bezel):
-            # Once a genuine 2D H+V thick mechanical bezel frame is confirmed, also strip
-            # shorter elongated thick bezel bridges (`>= 2*thick_k` long, e.g. the 41px x 16px
-            # bezel span between DX and LO terminal circles on Yamaha CR-620!), strictly
-            # requiring proximity to the confirmed long bezel AND aspect >= 1.55 so round
-            # 1:1 solid black wire junction dots (e.g. Toshiba 30px dots) are NEVER erased!
-            long_bezel = cv2.bitwise_or(h_bezel, v_bezel)
-            near_long = cv2.dilate(long_bezel, np.ones((81, 81), dtype=np.uint8))
-            short_k = max(12, thick_k - 2)
-            short_bar_len = max(24, short_k * 2)
-            h_bezel_s_raw = cv2.morphologyEx(
-                wire_only_bin, cv2.MORPH_OPEN, np.ones((short_k, short_bar_len), dtype=np.uint8)
-            )
-            v_bezel_s_raw = cv2.morphologyEx(
-                wire_only_bin, cv2.MORPH_OPEN, np.ones((short_bar_len, short_k), dtype=np.uint8)
-            )
-            h_bezel_s = np.zeros_like(h_bezel_s_raw)
-            v_bezel_s = np.zeros_like(v_bezel_s_raw)
-            for raw_m, dst_m in ((h_bezel_s_raw, h_bezel_s), (v_bezel_s_raw, v_bezel_s)):
-                if not np.any(raw_m):
-                    continue
-                n_cc, cc_lbl, cc_st, _ = cv2.connectedComponentsWithStats(raw_m, connectivity=8)
-                for cid in range(1, n_cc):
-                    cw = int(cc_st[cid, cv2.CC_STAT_WIDTH])
-                    ch = int(cc_st[cid, cv2.CC_STAT_HEIGHT])
-                    if max(cw, ch) / float(max(1, min(cw, ch))) < 1.55:
-                        continue
-                    cx0 = int(cc_st[cid, cv2.CC_STAT_LEFT])
-                    cy0 = int(cc_st[cid, cv2.CC_STAT_TOP])
-                    sub_m = cc_lbl[cy0 : cy0 + ch, cx0 : cx0 + cw] == cid
-                    if np.any(near_long[cy0 : cy0 + ch, cx0 : cx0 + cw][sub_m]):
-                        dst_m[cy0 : cy0 + ch, cx0 : cx0 + cw][sub_m] = 255
-            h_bez_d = cv2.dilate(cv2.bitwise_or(h_bezel, h_bezel_s), np.ones((5, 3), dtype=np.uint8))
-            v_bez_d = cv2.dilate(cv2.bitwise_or(v_bezel, v_bezel_s), np.ones((3, 5), dtype=np.uint8))
-            bezel_mask = cv2.bitwise_or(h_bez_d, v_bez_d)
-            wire_only_bin[bezel_mask > 0] = 0
+    if not (h > min_bar_len + 8 and w > min_bar_len + 8):
+        return
+    h_bezel = cv2.morphologyEx(
+        wire_only_bin, cv2.MORPH_OPEN, np.ones((thick_k, min_bar_len), dtype=np.uint8)
+    )
+    v_bezel = cv2.morphologyEx(
+        wire_only_bin, cv2.MORPH_OPEN, np.ones((min_bar_len, thick_k), dtype=np.uint8)
+    )
+    if not (np.any(h_bezel) and np.any(v_bezel)):
+        return
+    long_bezel = cv2.bitwise_or(h_bezel, v_bezel)
+    near_long = cv2.dilate(long_bezel, np.ones((81, 81), dtype=np.uint8))
+    short_k = max(12, thick_k - 2)
+    short_bar_len = max(24, short_k * 2)
+    h_bezel_s_raw = cv2.morphologyEx(
+        wire_only_bin, cv2.MORPH_OPEN, np.ones((short_k, short_bar_len), dtype=np.uint8)
+    )
+    v_bezel_s_raw = cv2.morphologyEx(
+        wire_only_bin, cv2.MORPH_OPEN, np.ones((short_bar_len, short_k), dtype=np.uint8)
+    )
+    h_bezel_s = np.zeros_like(h_bezel_s_raw)
+    v_bezel_s = np.zeros_like(v_bezel_s_raw)
+    for raw_m, dst_m in ((h_bezel_s_raw, h_bezel_s), (v_bezel_s_raw, v_bezel_s)):
+        if not np.any(raw_m):
+            continue
+        n_cc, cc_lbl, cc_st, _ = cv2.connectedComponentsWithStats(raw_m, connectivity=8)
+        for cid in range(1, n_cc):
+            cw = int(cc_st[cid, cv2.CC_STAT_WIDTH])
+            ch = int(cc_st[cid, cv2.CC_STAT_HEIGHT])
+            if max(cw, ch) / float(max(1, min(cw, ch))) < 1.55:
+                continue
+            cx0 = int(cc_st[cid, cv2.CC_STAT_LEFT])
+            cy0 = int(cc_st[cid, cv2.CC_STAT_TOP])
+            sub_m = cc_lbl[cy0 : cy0 + ch, cx0 : cx0 + cw] == cid
+            if np.any(near_long[cy0 : cy0 + ch, cx0 : cx0 + cw][sub_m]):
+                dst_m[cy0 : cy0 + ch, cx0 : cx0 + cw][sub_m] = 255
+    h_bez_d = cv2.dilate(cv2.bitwise_or(h_bezel, h_bezel_s), np.ones((5, 3), dtype=np.uint8))
+    v_bez_d = cv2.dilate(cv2.bitwise_or(v_bezel, v_bezel_s), np.ones((3, 5), dtype=np.uint8))
+    bezel_mask = cv2.bitwise_or(h_bez_d, v_bez_d)
+    wire_only_bin[bezel_mask > 0] = 0
 
-    # Strip single-axis ultra-thick PCB module-boundary walls (`>= 2.15 * stroke_w`, e.g. Toshiba
-    # SA-304's 10px vertical PCB edge passing through large hollow terminal circles (7)-(8)-(+B1)-(10)!)
-    # ONLY when `>= 2` LARGE hollow terminal posts (`r >= max(14, 3.2 * stroke_w)`) sit collinearly
-    # AND locally bracket that specific bar segment (preventing false stripping of long bold signal
-    # buses on large multi-stage sheets like Yamaha CR-620!).
+
+def _select_post_bracketed_walls(
+    raw: np.ndarray,
+    hollow_posts: Sequence[Tuple[float, float, float]],
+    vertical: bool,
+) -> np.ndarray:
+    """Keep only thick bars of `raw` that are locally bracketed by >= 2 collinear hollow terminal posts."""
+    n_cc, lbl, st, _ = cv2.connectedComponentsWithStats(raw, connectivity=8)
+    strip = np.zeros_like(raw)
+    for cid in range(1, n_cc):
+        x0 = int(st[cid, cv2.CC_STAT_LEFT])
+        y0 = int(st[cid, cv2.CC_STAT_TOP])
+        bw = int(st[cid, cv2.CC_STAT_WIDTH])
+        bh = int(st[cid, cv2.CC_STAT_HEIGHT])
+        # "across" = axis perpendicular to the bar, "along" = bar direction
+        if vertical:
+            across0, across_len, along0, along_len = x0, bw, y0, bh
+        else:
+            across0, across_len, along0, along_len = y0, bh, x0, bw
+        across_c = across0 + 0.5 * across_len
+        aligned = [
+            (cy_p if vertical else cx_p)
+            for cx_p, cy_p, _ in hollow_posts
+            if abs((cx_p if vertical else cy_p) - across_c) <= max(12.0, 0.5 * across_len + 6.0)
+            and (along0 - 420.0) <= (cy_p if vertical else cx_p) <= (along0 + along_len + 420.0)
+        ]
+        if (
+            len(aligned) >= 2
+            and 60.0 <= (max(aligned) - min(aligned)) <= 900.0
+            and (min(aligned) - 60.0) <= (along0 + 0.5 * along_len) <= (max(aligned) + 60.0)
+            and min(min(abs(a - along0), abs(a - (along0 + along_len))) for a in aligned) <= 180.0
+        ):
+            sub = lbl[y0 : y0 + bh, x0 : x0 + bw] == cid
+            strip[y0 : y0 + bh, x0 : x0 + bw][sub] = 255
+    return strip
+
+
+def _strip_pcb_boundary_walls(wire_only_bin: np.ndarray, vg: VectorGraph, stroke_w: float) -> None:
+    """
+    In place: erase single-axis thick PCB module-boundary walls (>= 2.15 * stroke) only when
+    >= 2 large hollow terminal posts sit collinearly on and locally bracket that bar.
+    """
+    h, w = wire_only_bin.shape[:2]
     pcb_thick_k = max(8, int(round(stroke_w * 2.15)))
     pcb_min_len = max(48, pcb_thick_k * 5)
     min_post_r = max(14.0, stroke_w * 3.2)
@@ -2034,104 +2060,62 @@ def trace_pin_connectivity(
         for c in (getattr(vg, "circles", []) or [])
         if (not getattr(c, "is_filled_dot", False)) and min_post_r <= float(getattr(c, "radius", 0.0)) <= 32.0
     ]
-    if len(hollow_posts) >= 2 and h > pcb_min_len + 8 and w > pcb_min_len + 8:
-        # Vertical PCB boundary walls carrying >= 2 locally bracketing large hollow terminal posts
-        v_pcb_raw = cv2.morphologyEx(
-            wire_only_bin, cv2.MORPH_OPEN, np.ones((pcb_min_len, pcb_thick_k), dtype=np.uint8)
-        )
-        if np.any(v_pcb_raw):
-            n_vp, vp_lbl, vp_st, _ = cv2.connectedComponentsWithStats(v_pcb_raw, connectivity=8)
-            v_pcb_strip = np.zeros_like(v_pcb_raw)
-            for cid in range(1, n_vp):
-                vx0 = int(vp_st[cid, cv2.CC_STAT_LEFT])
-                vy0 = int(vp_st[cid, cv2.CC_STAT_TOP])
-                vw = int(vp_st[cid, cv2.CC_STAT_WIDTH])
-                vh = int(vp_st[cid, cv2.CC_STAT_HEIGHT])
-                vcx = vx0 + 0.5 * vw
-                aligned = [
-                    cy_p for cx_p, cy_p, _ in hollow_posts
-                    if abs(cx_p - vcx) <= max(12.0, 0.5 * vw + 6.0)
-                    and (vy0 - 420.0) <= cy_p <= (vy0 + vh + 420.0)
-                ]
-                if (
-                    len(aligned) >= 2
-                    and 60.0 <= (max(aligned) - min(aligned)) <= 900.0
-                    and (min(aligned) - 60.0) <= (vy0 + 0.5 * vh) <= (max(aligned) + 60.0)
-                    and min(min(abs(cy_p - vy0), abs(cy_p - (vy0 + vh))) for cy_p in aligned) <= 180.0
-                ):
-                    sub_v = vp_lbl[vy0 : vy0 + vh, vx0 : vx0 + vw] == cid
-                    v_pcb_strip[vy0 : vy0 + vh, vx0 : vx0 + vw][sub_v] = 255
-            if np.any(v_pcb_strip):
-                # Dilate only horizontally (±2px) so crossing horizontal wires at terminal posts stay intact!
-                v_pcb_d = cv2.dilate(v_pcb_strip, np.ones((1, 5), dtype=np.uint8))
-                wire_only_bin[v_pcb_d > 0] = 0
-        # Horizontal PCB boundary walls carrying >= 2 locally bracketing large hollow terminal posts
-        h_pcb_raw = cv2.morphologyEx(
-            wire_only_bin, cv2.MORPH_OPEN, np.ones((pcb_thick_k, pcb_min_len), dtype=np.uint8)
-        )
-        if np.any(h_pcb_raw):
-            n_hp, hp_lbl, hp_st, _ = cv2.connectedComponentsWithStats(h_pcb_raw, connectivity=8)
-            h_pcb_strip = np.zeros_like(h_pcb_raw)
-            for cid in range(1, n_hp):
-                hx0 = int(hp_st[cid, cv2.CC_STAT_LEFT])
-                hy0 = int(hp_st[cid, cv2.CC_STAT_TOP])
-                hw_b = int(hp_st[cid, cv2.CC_STAT_WIDTH])
-                hh_b = int(hp_st[cid, cv2.CC_STAT_HEIGHT])
-                hcy = hy0 + 0.5 * hh_b
-                aligned = [
-                    cx_p for cx_p, cy_p, _ in hollow_posts
-                    if abs(cy_p - hcy) <= max(12.0, 0.5 * hh_b + 6.0)
-                    and (hx0 - 420.0) <= cx_p <= (hx0 + hw_b + 420.0)
-                ]
-                if (
-                    len(aligned) >= 2
-                    and 60.0 <= (max(aligned) - min(aligned)) <= 900.0
-                    and (min(aligned) - 60.0) <= (hx0 + 0.5 * hw_b) <= (max(aligned) + 60.0)
-                    and min(min(abs(cx_p - hx0), abs(cx_p - (hx0 + hw_b))) for cx_p in aligned) <= 180.0
-                ):
-                    sub_h = hp_lbl[hy0 : hy0 + hh_b, hx0 : hx0 + hw_b] == cid
-                    h_pcb_strip[hy0 : hy0 + hh_b, hx0 : hx0 + hw_b][sub_h] = 255
-            if np.any(h_pcb_strip):
-                h_pcb_d = cv2.dilate(h_pcb_strip, np.ones((5, 1), dtype=np.uint8))
-                wire_only_bin[h_pcb_d > 0] = 0
-    wire_only_bin = _strip_floating_text_remnants(
+    if not (len(hollow_posts) >= 2 and h > pcb_min_len + 8 and w > pcb_min_len + 8):
+        return
+    v_pcb_raw = cv2.morphologyEx(
+        wire_only_bin, cv2.MORPH_OPEN, np.ones((pcb_min_len, pcb_thick_k), dtype=np.uint8)
+    )
+    if np.any(v_pcb_raw):
+        v_pcb_strip = _select_post_bracketed_walls(v_pcb_raw, hollow_posts, vertical=True)
+        if np.any(v_pcb_strip):
+            # Dilate only across the wall so wires crossing at terminal posts stay intact.
+            v_pcb_d = cv2.dilate(v_pcb_strip, np.ones((1, 5), dtype=np.uint8))
+            wire_only_bin[v_pcb_d > 0] = 0
+    h_pcb_raw = cv2.morphologyEx(
+        wire_only_bin, cv2.MORPH_OPEN, np.ones((pcb_thick_k, pcb_min_len), dtype=np.uint8)
+    )
+    if np.any(h_pcb_raw):
+        h_pcb_strip = _select_post_bracketed_walls(h_pcb_raw, hollow_posts, vertical=False)
+        if np.any(h_pcb_strip):
+            h_pcb_d = cv2.dilate(h_pcb_strip, np.ones((5, 1), dtype=np.uint8))
+            wire_only_bin[h_pcb_d > 0] = 0
+
+
+def _build_wire_only_mask(
+    solid_bin: np.ndarray,
+    comp_body_mask: np.ndarray,
+    dotted_mask: Optional[np.ndarray],
+    gnd_seed_mask: np.ndarray,
+    vg: VectorGraph,
+    ocr_tokens: Optional[List[AnnotatedTextToken]],
+    stroke_w: float,
+) -> np.ndarray:
+    """Ink mask with component bodies, dotted outlines, bezels, PCB walls and text remnants removed."""
+    wire_only_bin = solid_bin.copy()
+    wire_only_bin[comp_body_mask > 0] = 0
+    if dotted_mask is not None and dotted_mask.shape == wire_only_bin.shape:
+        wire_only_bin[dotted_mask > 0] = 0
+    _strip_bezel_frames(wire_only_bin, stroke_w)
+    _strip_pcb_boundary_walls(wire_only_bin, vg, stroke_w)
+    return _strip_floating_text_remnants(
         wire_only_bin, comp_body_mask, gnd_seed_mask, ocr_tokens, stroke_w
     )
 
-    # Step 2: Extract orthogonal wire segments (thin wires + thick buses)
-    trace_segs = _extract_trace_wire_segments(wire_only_bin, border_tracks, stroke_w)
-    h_segs = [s for s in trace_segs if s.orient == "H"]
-    v_segs = [s for s in trace_segs if s.orient == "V"]
 
-    uf = _IntUnionFind()
-    for s in trace_segs:
-        uf.add(s.id)
-
-    # Step 3a-3c: Collinear merging, hollow terminal rings, and orthogonal H x V classification
-    _merge_collinear_wire_segments(h_segs, v_segs, solid_bin, comp_body_mask, border_tracks, stroke_w, uf)
-    _unify_hollow_terminal_circles(trace_segs, vg, comp_body_mask, h, w, uf)
-    raw_junctions, raw_crossings, crossing_zones = _classify_hv_intersections(
-        h_segs,
-        v_segs,
-        solid_bin,
-        dt,
-        comp_body_mask,
-        stroke_w,
-        vg_dot_pts,
-        y_juncs,
-        y_cross,
-        uf,
-        dot_bin=dot_bin,
-        dt_dot=dt_dot,
-    )
-
-    # Step 3c2: Transistor-rim orthogonal T-junction / emitter-dot recovery.
-    # On high-DPI circled transistors (e.g. Toshiba Q101), a T-junction dot right on the
-    # emitter/collector rim (e.g. Q101.E branching down to R105.1 and right to C103.1) can
-    # sit inside the transistor bbox mask, severing the H branch from the V branch.
-    # Re-unify orthogonal H + V endpoints that converge on a verified black ink dot strictly
-    # inside the outer rim band (`0.72*r .. 1.18*r`) of a transistor circle!
-    _rim_ink_bin = dot_bin if dot_bin is not None else solid_bin
+def _recover_transistor_rim_tees(
+    comp_elements: Sequence[DetectedElement],
+    h_segs: Sequence[TraceSegment],
+    v_segs: Sequence[TraceSegment],
+    rim_ink_bin: np.ndarray,
+    uf: _IntUnionFind,
+    raw_junctions: List[Tuple[float, float, int, int, str]],
+) -> None:
+    """
+    Re-unify orthogonal H + V wire endpoints converging on a verified ink dot inside the
+    outer rim band (0.72r..1.18r) of a large circled transistor, where the transistor body
+    mask would otherwise sever the T-junction.
+    """
+    h, w = rim_ink_bin.shape[:2]
     for el_tr in comp_elements:
         if el_tr.comp_type not in _TRANSISTOR_TYPES:
             continue
@@ -2170,20 +2154,27 @@ def trace_pin_connectivity(
                 d_center = math.hypot(float(ix) - el_tr.cx, float(iy) - el_tr.cy)
                 if not (0.72 * tr_r <= d_center <= 1.18 * tr_r):
                     continue
-                # Verify real black ink right at the rim junction AND along both short gaps
-                patch_r = _rim_ink_bin[max(0, iy - 3) : min(h, iy + 4), max(0, ix - 3) : min(w, ix + 4)]
+                # Verify real ink at the rim junction and along both short gaps
+                patch_r = rim_ink_bin[max(0, iy - 3) : min(h, iy + 4), max(0, ix - 3) : min(w, ix + 4)]
                 if patch_r.size == 0 or float(np.mean(patch_r > 0)) < 0.45:
                     continue
                 hx_end = hx_lo if abs(ix - hx_lo) <= abs(ix - hx_hi) else hx_hi
                 vy_end = vy_lo if abs(iy - vy_lo) <= abs(iy - vy_hi) else vy_hi
-                if dh > 2.0 and _line_ink_fraction(_rim_ink_bin, float(ix), float(iy), hx_end, hs.y1, pad=2) < 0.55:
+                if dh > 2.0 and _line_ink_fraction(rim_ink_bin, float(ix), float(iy), hx_end, hs.y1, pad=2) < 0.55:
                     continue
-                if dv > 2.0 and _line_ink_fraction(_rim_ink_bin, float(ix), float(iy), vs.x1, vy_end, pad=2) < 0.55:
+                if dv > 2.0 and _line_ink_fraction(rim_ink_bin, float(ix), float(iy), vs.x1, vy_end, pad=2) < 0.55:
                     continue
                 uf.union(hs.id, vs.id)
                 raw_junctions.append((float(ix), float(iy), 3, hs.id, "tr_rim_tee"))
 
-    # Step 3d: Build segment-owner image (marking insulated '+' crossing patches as -2)
+
+def _build_seg_owner_image(
+    h: int,
+    w: int,
+    trace_segs: Sequence[TraceSegment],
+    crossing_zones: Sequence[Tuple[int, int, int, int]],
+) -> np.ndarray:
+    """Per-pixel owning segment id (-1 none, -2 insulated crossing patch)."""
     seg_owner_img = np.full((h, w), -1, dtype=np.int32)
     for s in trace_segs:
         thick = max(2, int(round(s.hw * 2.0)) + 1)
@@ -2199,11 +2190,24 @@ def trace_pin_connectivity(
             max(0, cy_z - ry_z) : min(h, cy_z + ry_z + 1),
             max(0, cx_z - rx_z) : min(w, cx_z + rx_z + 1),
         ] = -2
+    return seg_owner_img
 
+
+def _build_comp_owner_image(h: int, w: int, el_masks: Sequence[np.ndarray]) -> np.ndarray:
     comp_owner_img = np.full((h, w), -1, dtype=np.int32)
     for c_idx, m in enumerate(el_masks):
         comp_owner_img[m > 0] = c_idx
+    return comp_owner_img
 
+
+def _build_border_px_mask(
+    h: int,
+    w: int,
+    border_tracks: Sequence[Tuple[str, float, float, float]],
+    dotted_mask: Optional[np.ndarray],
+    seg_owner_img: np.ndarray,
+) -> np.ndarray:
+    """Pixels of dashed/dotted borders that are not part of a Tier-1 wire segment."""
     border_px_mask = np.zeros((h, w), dtype=np.uint8)
     for bo, bc, ba, bb in border_tracks:
         if bo == "H":
@@ -2213,17 +2217,32 @@ def trace_pin_connectivity(
     if dotted_mask is not None and dotted_mask.shape == border_px_mask.shape:
         border_px_mask = cv2.bitwise_or(border_px_mask, dotted_mask)
     border_px_mask[seg_owner_img >= 0] = 0
+    return border_px_mask
 
-    next_node_id = len(trace_segs)
-    GND_NODE_ID = next_node_id
-    uf.add(GND_NODE_ID)
-    next_node_id += 1
 
-    walkable_bin = (wire_only_bin > 0) & (border_px_mask == 0)
-    nbrs8 = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
+_NBRS8: Tuple[Tuple[int, int], ...] = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
 
-    def _gap_path_is_clear(vx: int, vy: int, nx: int, ny: int, src_comp_idx: int) -> bool:
-        """Verify straight pixel bridge (vx, vy) -> (nx, ny) crosses no foreign component or crossing (-2)."""
+
+class _PinProber:
+    """Pixel-level probing primitives over the segment/component owner images."""
+
+    def __init__(
+        self,
+        seg_owner_img: np.ndarray,
+        comp_owner_img: np.ndarray,
+        walkable_bin: np.ndarray,
+        gnd_seed_mask: np.ndarray,
+    ) -> None:
+        self.h, self.w = seg_owner_img.shape[:2]
+        self.seg_owner_img = seg_owner_img
+        self.comp_owner_img = comp_owner_img
+        self.walkable_bin = walkable_bin
+        self.gnd_seed_mask = gnd_seed_mask
+
+    def gap_path_is_clear(self, vx: int, vy: int, nx: int, ny: int, src_comp_idx: int) -> bool:
+        """Straight pixel bridge (vx, vy) -> (nx, ny) crosses no foreign component or crossing (-2)."""
+        comp_owner_img = self.comp_owner_img
+        seg_owner_img = self.seg_owner_img
         n_st = max(2, int(round(math.hypot(nx - vx, ny - vy))))
         for k in range(1, n_st):
             t_f = k / float(n_st)
@@ -2236,7 +2255,8 @@ def trace_pin_connectivity(
                 return False
         return True
 
-    def _bounded_stub_walk(
+    def bounded_stub_walk(
+        self,
         seed_pixels: List[Tuple[int, int]],
         src_comp_idx: int,
         max_steps: int = 32,
@@ -2244,12 +2264,17 @@ def trace_pin_connectivity(
         gap_r: int = 3,
     ) -> Tuple[Optional[int], List[Tuple[int, int, int, int]], bool]:
         """
-        BFS from pin/rim seed pixels along ``walkable_bin``, stopping immediately
-        at the first Tier-1 wire segment (never crossing over it or entering a
-        crossing zone -2) or adjacent component body.
+        BFS from seed pixels along walkable ink, stopping at the first Tier-1 wire segment
+        (never crossing it or entering a crossing zone) or an adjacent component body.
+        Returns (segment id, direct component hits, touched ground seed).
         """
         if not seed_pixels:
             return None, [], False
+        h, w = self.h, self.w
+        seg_owner_img = self.seg_owner_img
+        comp_owner_img = self.comp_owner_img
+        walkable_bin = self.walkable_bin
+        gnd_seed_mask = self.gnd_seed_mask
         sx0 = sum(p[0] for p in seed_pixels) / float(len(seed_pixels))
         sy0 = sum(p[1] for p in seed_pixels) / float(len(seed_pixels))
         q: deque = deque()
@@ -2281,7 +2306,7 @@ def trace_pin_connectivity(
             if d >= max_steps:
                 continue
 
-            for dx, dy in nbrs8:
+            for dx, dy in _NBRS8:
                 nx, ny = x + dx, y + dy
                 if nx < 0 or nx >= w or ny < 0 or ny >= h or (nx, ny) in visited:
                     continue
@@ -2299,9 +2324,8 @@ def trace_pin_connectivity(
                 visited.add((nx, ny))
                 q.append((nx, ny, d + 1))
 
-        # Scan-gap fallback: if a lead stub ended right beside a Tier-1 wire without
-        # touching it directly (e.g. scan break at a 45-degree transistor elbow), bridge
-        # cleanly up to `gap_r` px strictly outside foreign bodies & crossing zones (-2).
+        # Scan-gap fallback: bridge up to `gap_r` px from the walked stub to a nearby Tier-1
+        # wire, strictly outside foreign bodies and crossing zones.
         if best_seg is None and visited and gap_r > 0:
             best_gap_d2 = gap_r * gap_r + 1
             for vx, vy in visited:
@@ -2317,39 +2341,14 @@ def trace_pin_connectivity(
                         if d2 == 0 or d2 >= best_gap_d2:
                             continue
                         s_id = int(seg_owner_img[ny, nx])
-                        if s_id >= 0 and _gap_path_is_clear(vx, vy, nx, ny, src_comp_idx):
+                        if s_id >= 0 and self.gap_path_is_clear(vx, vy, nx, ny, src_comp_idx):
                             best_gap_d2 = d2
                             best_seg = s_id
 
         return best_seg, direct_hits, hit_gnd
 
-    # Unify all valid ground symbols onto GND_NODE_ID
-    for g in valid_gnds:
-        port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
-        if port is None and g.ports:
-            port = g.ports[0]
-        tx = int(round(float(port["x"]))) if port else int(round(g.cx))
-        ty = int(round(float(port["y"]))) if port else g.bbox[1]
-        r_g = max(5, int(round(stroke_w * 2.2)))
-        y0_g, y1_g = max(0, ty - r_g), min(h, ty + r_g // 2 + 1)
-        x0_g, x1_g = max(0, tx - r_g), min(w, tx + r_g + 1)
-        ys_g, xs_g = np.nonzero(walkable_bin[y0_g:y1_g, x0_g:x1_g])
-        seeds = [(int(x + x0_g), int(y + y0_g)) for y, x in zip(ys_g, xs_g)]
-        seg_id, _, _ = _bounded_stub_walk(seeds, -1, max_steps=24, max_euclid=24.0)
-        if seg_id is not None:
-            uf.union(GND_NODE_ID, seg_id)
-
-    # Step 3e: Directed Pin-Keypoint Probes + Perimeter Rim Walks
-    # raw_touches[comp_idx] = list of (x, y, node_id, port_name, side, dist, from_kp)
-    raw_touches: Dict[int, List[Tuple[float, float, int, Optional[str], Optional[str], int, bool]]] = defaultdict(list)
-    direct_bridge_records: List[
-        Tuple[int, float, float, Optional[str], Optional[str], bool, int, float, float, int]
-    ] = []
-
-    k5 = np.ones((5, 5), dtype=np.uint8)
-    k9 = np.ones((9, 9), dtype=np.uint8)
-
-    def _probe_corridor_seeds(
+    def probe_corridor_seeds(
+        self,
         px_f: float,
         py_f: float,
         ox: float,
@@ -2359,6 +2358,10 @@ def trace_pin_connectivity(
         c_idx: int,
     ) -> List[Tuple[int, int]]:
         """Step outward along (ox, oy) within +-perp_half, stopping before foreign bodies or crossings (-2)."""
+        h, w = self.h, self.w
+        seg_owner_img = self.seg_owner_img
+        comp_owner_img = self.comp_owner_img
+        walkable_bin = self.walkable_bin
         seeds: List[Tuple[int, int]] = []
         seen_s: Set[Tuple[int, int]] = set()
         for step in range(-2, max_step_out + 1):
@@ -2388,312 +2391,473 @@ def trace_pin_connectivity(
                 break
         return seeds
 
-    for c_idx, el in enumerate(comp_elements):
-        bx, by, bw, bh = el.bbox
-        is_2pin = c_idx in two_pin_is_horiz
-        el_is_horiz = two_pin_is_horiz.get(c_idx, False)
-        is_transistor = el.comp_type in _TRANSISTOR_TYPES
-        is_tapped = _is_tapped_coil(el)
-        stub_gap_r = 6 if is_transistor else 3
 
-        # Dedicated 1-pin external port probe: wires may arrive AND/OR depart from any of the
-        # 4 cardinal sides of a hollow terminal post (`○`), square pad (`□`), or edge stub.
-        # Probe all 4 sides from pin `"1"` `(px_f, py_f)`, unify every wire touching the post
-        # so pass-through connections stay 100% continuous, and record pin `"1"` touches!
-        if el.comp_type == "ext_port":
-            port0 = el.ports[0] if el.ports else {"name": "1", "x": el.cx, "y": el.cy, "side": "C"}
-            px_f = float(port0.get("x", el.cx))
-            py_f = float(port0.get("y", el.cy))
-            is_vis = port0.get("source") in ("vision", "fused")
-            rad_ep = max(6.0, float((el.annotations or {}).get("radius") or 0.5 * max(bw, bh)))
-            step_out = max(16, int(math.ceil(rad_ep)) + max(12, int(round(stroke_w * 4.0))))
-            perp_ep = max(4, min(10, int(round(max(stroke_w * 1.6, rad_ep * 0.45)))))
-            attached_sids: List[int] = []
-            hit_any_gnd = False
-            # Also check direct seg_owner hit right at (px_f, py_f) / (el.cx, el.cy)
-            for cx_chk, cy_chk in ((px_f, py_f), (el.cx, el.cy)):
-                cxi, cyi = int(round(cx_chk)), int(round(cy_chk))
-                if 0 <= cxi < w and 0 <= cyi < h:
-                    sid0 = int(seg_owner_img[cyi, cxi])
-                    if sid0 >= 0 and sid0 not in attached_sids:
-                        attached_sids.append(sid0)
-            for dname, (ox, oy) in _DIR_VECS.items():
-                seeds_ep = _probe_corridor_seeds(el.cx, el.cy, ox, oy, step_out, perp_ep, c_idx)
-                if not seeds_ep and math.hypot(px_f - el.cx, py_f - el.cy) >= 2.0:
-                    seeds_ep = _probe_corridor_seeds(px_f, py_f, ox, oy, step_out, perp_ep, c_idx)
-                if not seeds_ep:
-                    continue
-                seg_id, _, hit_gnd = _bounded_stub_walk(
-                    seeds_ep,
-                    c_idx,
-                    max_steps=32,
-                    max_euclid=max(32.0, rad_ep + 24.0),
-                    gap_r=4,
-                )
-                if hit_gnd:
-                    hit_any_gnd = True
-                if seg_id is not None and seg_id not in attached_sids:
-                    attached_sids.append(seg_id)
-            if not attached_sids:
-                # Nearest Tier-1 wire fallback within terminal radius + tolerance (strictly clear path)
-                best_sid = None
-                best_d = max(20.0, rad_ep + 14.0)
-                for s in trace_segs:
-                    if s.orient == "H":
-                        qx = min(max(px_f, min(s.x1, s.x2)), max(s.x1, s.x2))
-                        d_s = math.hypot(px_f - qx, py_f - s.y1)
-                    else:
-                        qy = min(max(py_f, min(s.y1, s.y2)), max(s.y1, s.y2))
-                        d_s = math.hypot(px_f - s.x1, py_f - qy)
-                    if d_s < best_d:
-                        best_d = d_s
-                        best_sid = s.id
-                if best_sid is not None:
-                    attached_sids.append(best_sid)
-            if attached_sids:
-                for other_sid in attached_sids[1:]:
-                    uf.union(attached_sids[0], other_sid)
-                if hit_any_gnd:
-                    uf.union(GND_NODE_ID, attached_sids[0])
-                raw_touches[c_idx].append((px_f, py_f, attached_sids[0], "1", "C", 0, is_vis))
-            elif hit_any_gnd:
-                raw_touches[c_idx].append((px_f, py_f, GND_NODE_ID, "1", "C", 0, is_vis))
+@dataclass
+class _TraceState:
+    """Mutable connectivity state shared by the probing / repair / naming stages."""
+    uf: _IntUnionFind
+    next_node_id: int
+    gnd_node_id: int
+    raw_touches: Dict[int, List[_RawTouch]] = field(default_factory=lambda: defaultdict(list))
+    direct_bridge_records: List[_DirectBridge] = field(default_factory=list)
+
+    def new_node(self) -> int:
+        nid = self.next_node_id
+        self.next_node_id += 1
+        self.uf.add(nid)
+        return nid
+
+
+def _nearest_segment_id(
+    trace_segs: Sequence[TraceSegment], px: float, py: float, max_d: float
+) -> Optional[int]:
+    """Id of the segment strictly closer than `max_d` to (px, py) (first wins on ties)."""
+    best_sid: Optional[int] = None
+    best_d = max_d
+    for s in trace_segs:
+        if s.orient == "H":
+            qx = min(max(px, min(s.x1, s.x2)), max(s.x1, s.x2))
+            d_s = math.hypot(px - qx, py - s.y1)
+        else:
+            qy = min(max(py, min(s.y1, s.y2)), max(s.y1, s.y2))
+            d_s = math.hypot(px - s.x1, py - qy)
+        if d_s < best_d:
+            best_d = d_s
+            best_sid = s.id
+    return best_sid
+
+
+def _unify_ground_symbols(
+    valid_gnds: Sequence[DetectedElement],
+    prober: _PinProber,
+    stroke_w: float,
+    state: _TraceState,
+) -> None:
+    """Union every wire reached from a valid ground symbol onto the GND node."""
+    h, w = prober.h, prober.w
+    for g in valid_gnds:
+        tx, ty = _gnd_anchor_px(g)
+        r_g = max(5, int(round(stroke_w * 2.2)))
+        y0_g, y1_g = max(0, ty - r_g), min(h, ty + r_g // 2 + 1)
+        x0_g, x1_g = max(0, tx - r_g), min(w, tx + r_g + 1)
+        ys_g, xs_g = np.nonzero(prober.walkable_bin[y0_g:y1_g, x0_g:x1_g])
+        seeds = [(int(x + x0_g), int(y + y0_g)) for y, x in zip(ys_g, xs_g)]
+        seg_id, _, _ = prober.bounded_stub_walk(seeds, -1, max_steps=24, max_euclid=24.0)
+        if seg_id is not None:
+            state.uf.union(state.gnd_node_id, seg_id)
+
+
+def _probe_ext_port(
+    c_idx: int,
+    el: DetectedElement,
+    prober: _PinProber,
+    trace_segs: Sequence[TraceSegment],
+    stroke_w: float,
+    state: _TraceState,
+) -> None:
+    """
+    1-pin external port: wires may arrive/depart on any of the 4 sides of the terminal
+    post. Probe all sides, unify every wire touching the post (pass-through stays
+    continuous) and record a pin "1" touch.
+    """
+    uf = state.uf
+    bx, by, bw, bh = el.bbox
+    port0 = el.ports[0] if el.ports else {"name": "1", "x": el.cx, "y": el.cy, "side": "C"}
+    px_f = float(port0.get("x", el.cx))
+    py_f = float(port0.get("y", el.cy))
+    is_vis = port0.get("source") in ("vision", "fused")
+    rad_ep = max(6.0, float((el.annotations or {}).get("radius") or 0.5 * max(bw, bh)))
+    step_out = max(16, int(math.ceil(rad_ep)) + max(12, int(round(stroke_w * 4.0))))
+    perp_ep = max(4, min(10, int(round(max(stroke_w * 1.6, rad_ep * 0.45)))))
+    attached_sids: List[int] = []
+    hit_any_gnd = False
+    for cx_chk, cy_chk in ((px_f, py_f), (el.cx, el.cy)):
+        cxi, cyi = int(round(cx_chk)), int(round(cy_chk))
+        if 0 <= cxi < prober.w and 0 <= cyi < prober.h:
+            sid0 = int(prober.seg_owner_img[cyi, cxi])
+            if sid0 >= 0 and sid0 not in attached_sids:
+                attached_sids.append(sid0)
+    for dname, (ox, oy) in _DIR_VECS.items():
+        seeds_ep = prober.probe_corridor_seeds(el.cx, el.cy, ox, oy, step_out, perp_ep, c_idx)
+        if not seeds_ep and math.hypot(px_f - el.cx, py_f - el.cy) >= 2.0:
+            seeds_ep = prober.probe_corridor_seeds(px_f, py_f, ox, oy, step_out, perp_ep, c_idx)
+        if not seeds_ep:
             continue
+        seg_id, _, hit_gnd = prober.bounded_stub_walk(
+            seeds_ep,
+            c_idx,
+            max_steps=32,
+            max_euclid=max(32.0, rad_ep + 24.0),
+            gap_r=4,
+        )
+        if hit_gnd:
+            hit_any_gnd = True
+        if seg_id is not None and seg_id not in attached_sids:
+            attached_sids.append(seg_id)
+    if not attached_sids:
+        # Nearest Tier-1 wire fallback within terminal radius + tolerance
+        best_sid = _nearest_segment_id(trace_segs, px_f, py_f, max(20.0, rad_ep + 14.0))
+        if best_sid is not None:
+            attached_sids.append(best_sid)
+    if attached_sids:
+        for other_sid in attached_sids[1:]:
+            uf.union(attached_sids[0], other_sid)
+        if hit_any_gnd:
+            uf.union(state.gnd_node_id, attached_sids[0])
+        state.raw_touches[c_idx].append((px_f, py_f, attached_sids[0], "1", "C", 0, is_vis))
+    elif hit_any_gnd:
+        state.raw_touches[c_idx].append((px_f, py_f, state.gnd_node_id, "1", "C", 0, is_vis))
 
-        # Locate control pin side (B/G) on transistors so C/E/D/S probes also check
-        # the orthogonal exit axis when YOLO keypoints sit slightly inside the circle.
-        tr_ctrl_side: Optional[str] = None
-        if is_transistor:
-            for pt_c in el.ports:
-                if str(pt_c.get("name", "")).upper() in ("B", "G") and pt_c.get("side") in _DIR_VECS:
-                    tr_ctrl_side = str(pt_c["side"])
-                    break
 
-        # Pass 1: Directed keypoint / explicit port probes
-        kp_hit_pts: List[Tuple[float, float, int]] = []
-        for port in el.ports:
-            if "x" not in port or "y" not in port:
-                continue
-            px_f = float(port["x"])
-            py_f = float(port["y"])
-            pname = port.get("name")
-            pside = port.get("side")
-            exit_dir = port.get("lead_exit_dir")
-            is_vis = port.get("source") == "vision"
+def _transistor_control_side(el: DetectedElement) -> Optional[str]:
+    """Side of the B/G control pin of a transistor, if declared."""
+    for pt_c in el.ports:
+        if str(pt_c.get("name", "")).upper() in ("B", "G") and pt_c.get("side") in _DIR_VECS:
+            return str(pt_c["side"])
+    return None
 
-            dx_o = px_f - el.cx
-            dy_o = py_f - el.cy
-            dlen = math.hypot(dx_o, dy_o)
-            rad_vec = (dx_o / dlen, dy_o / dlen) if dlen >= 2.0 else _DIR_VECS.get(str(pside or ""), (0.0, -1.0))
 
-            # Build deduplicated outward probe directions
-            cand_dirs: List[Tuple[float, float]] = []
-            if exit_dir in _DIR_VECS:
-                cand_dirs.append(_DIR_VECS[exit_dir])
-            if is_transistor:
-                # For transistors, try cardinal exit first (wires exit orthogonally from circle),
-                # then radial vector, then opposite/perpendicular-to-control cardinal exit!
-                if pside in _DIR_VECS:
-                    cand_dirs.append(_DIR_VECS[pside])
-                cand_dirs.append(rad_vec)
-                if str(pname or "").upper() in ("C", "E", "D", "S") and tr_ctrl_side in _DIR_VECS:
-                    opp_map = {"L": "R", "R": "L", "T": "B", "B": "T"}
-                    if tr_ctrl_side in ("L", "R"):
-                        cand_dirs.append((0.0, -1.0 if py_f <= el.cy else 1.0))
-                    else:
-                        cand_dirs.append((-1.0 if px_f <= el.cx else 1.0, 0.0))
-                    cand_dirs.append(_DIR_VECS[opp_map[tr_ctrl_side]])
+def _port_probe_directions(
+    el: DetectedElement,
+    port: Dict[str, Any],
+    is_transistor: bool,
+    tr_ctrl_side: Optional[str],
+) -> List[Tuple[float, float]]:
+    """Deduplicated outward probe directions for one keypoint/port."""
+    px_f = float(port["x"])
+    py_f = float(port["y"])
+    pname = port.get("name")
+    pside = port.get("side")
+    exit_dir = port.get("lead_exit_dir")
+    dx_o = px_f - el.cx
+    dy_o = py_f - el.cy
+    dlen = math.hypot(dx_o, dy_o)
+    rad_vec = (dx_o / dlen, dy_o / dlen) if dlen >= 2.0 else _DIR_VECS.get(str(pside or ""), (0.0, -1.0))
+
+    cand_dirs: List[Tuple[float, float]] = []
+    if exit_dir in _DIR_VECS:
+        cand_dirs.append(_DIR_VECS[exit_dir])
+    if is_transistor:
+        # Transistor wires exit the circle orthogonally: cardinal side first, then radial,
+        # then the axis perpendicular to / opposite the control pin.
+        if pside in _DIR_VECS:
+            cand_dirs.append(_DIR_VECS[pside])
+        cand_dirs.append(rad_vec)
+        if str(pname or "").upper() in ("C", "E", "D", "S") and tr_ctrl_side in _DIR_VECS:
+            opp_map = {"L": "R", "R": "L", "T": "B", "B": "T"}
+            if tr_ctrl_side in ("L", "R"):
+                cand_dirs.append((0.0, -1.0 if py_f <= el.cy else 1.0))
             else:
-                cand_dirs.append(rad_vec)
+                cand_dirs.append((-1.0 if px_f <= el.cx else 1.0, 0.0))
+            cand_dirs.append(_DIR_VECS[opp_map[tr_ctrl_side]])
+    else:
+        cand_dirs.append(rad_vec)
 
-            uniq_dirs: List[Tuple[float, float]] = []
-            for d_vec in cand_dirs:
-                if not any(d_vec[0] * u[0] + d_vec[1] * u[1] > 0.92 for u in uniq_dirs):
-                    uniq_dirs.append(d_vec)
+    uniq_dirs: List[Tuple[float, float]] = []
+    for d_vec in cand_dirs:
+        if not any(d_vec[0] * u[0] + d_vec[1] * u[1] > 0.92 for u in uniq_dirs):
+            uniq_dirs.append(d_vec)
+    return uniq_dirs
 
-            base_step_out = max(18 if is_transistor else 10, int(round(stroke_w * (5.2 if is_transistor else 3.5))))
-            perp_half = (
-                max(5, min(11, int(round(max(stroke_w * 1.8, 0.12 * max(bw, bh))))))
-                if is_transistor
-                else max(3, int(round(stroke_w * 1.1)))
-            )
 
-            matched_dir = False
-            for ox, oy in uniq_dirs:
-                if is_transistor:
-                    dist_to_edge = 0.0
-                    if abs(ox) > 1e-4:
-                        tx_edge = ((bx + bw) - px_f) / ox if ox > 0 else (bx - px_f) / ox
-                        if tx_edge > 0:
-                            dist_to_edge = tx_edge if dist_to_edge == 0.0 else min(dist_to_edge, tx_edge)
-                    if abs(oy) > 1e-4:
-                        ty_edge = ((by + bh) - py_f) / oy if oy > 0 else (by - py_f) / oy
-                        if ty_edge > 0:
-                            dist_to_edge = ty_edge if dist_to_edge == 0.0 else min(dist_to_edge, ty_edge)
-                    max_step_out = max(
-                        base_step_out,
-                        min(
-                            int(round(max(bw, bh) * 0.72)),
-                            int(math.ceil(dist_to_edge)) + max(14, int(round(stroke_w * 4.0))),
-                        ),
-                    )
-                else:
-                    max_step_out = base_step_out
+def _transistor_max_step_out(
+    bbox: Tuple[int, int, int, int],
+    px_f: float,
+    py_f: float,
+    ox: float,
+    oy: float,
+    base_step_out: int,
+    stroke_w: float,
+) -> int:
+    """Probe reach for a transistor lead: up to the bbox edge plus a lead allowance."""
+    bx, by, bw, bh = bbox
+    dist_to_edge = 0.0
+    if abs(ox) > 1e-4:
+        tx_edge = ((bx + bw) - px_f) / ox if ox > 0 else (bx - px_f) / ox
+        if tx_edge > 0:
+            dist_to_edge = tx_edge if dist_to_edge == 0.0 else min(dist_to_edge, tx_edge)
+    if abs(oy) > 1e-4:
+        ty_edge = ((by + bh) - py_f) / oy if oy > 0 else (by - py_f) / oy
+        if ty_edge > 0:
+            dist_to_edge = ty_edge if dist_to_edge == 0.0 else min(dist_to_edge, ty_edge)
+    return max(
+        base_step_out,
+        min(
+            int(round(max(bw, bh) * 0.72)),
+            int(math.ceil(dist_to_edge)) + max(14, int(round(stroke_w * 4.0))),
+        ),
+    )
 
-                seeds = _probe_corridor_seeds(px_f, py_f, ox, oy, max_step_out, perp_half, c_idx)
-                if not seeds:
-                    continue
-                seg_id, direct_hits, hit_gnd = _bounded_stub_walk(
-                    seeds,
-                    c_idx,
-                    max_steps=38 if is_transistor else 32,
-                    max_euclid=36.0 if is_transistor else 30.0,
-                    gap_r=stub_gap_r,
-                )
-                if seg_id is not None:
-                    if hit_gnd:
-                        uf.union(GND_NODE_ID, seg_id)
-                    raw_touches[c_idx].append((px_f, py_f, seg_id, pname, pside, 0, is_vis))
-                    kp_hit_pts.append((px_f, py_f, seg_id))
-                    matched_dir = True
-                    break
-                elif hit_gnd:
-                    raw_touches[c_idx].append((px_f, py_f, GND_NODE_ID, pname, pside, 0, is_vis))
-                    kp_hit_pts.append((px_f, py_f, GND_NODE_ID))
-                    matched_dir = True
-                    break
-                elif direct_hits:
-                    direct_hits.sort(key=lambda t: t[3])
-                    oc, ox_h, oy_h, d_st = direct_hits[0]
-                    direct_bridge_records.append(
-                        (c_idx, px_f, py_f, pname, pside, is_vis, oc, float(ox_h), float(oy_h), d_st)
-                    )
-                    kp_hit_pts.append((px_f, py_f, -1))
-                    matched_dir = True
-                    break
-            if not matched_dir and is_transistor:
-                # Direct Tier-1 wire snap within outward lead corridor if walkable ink had a tiny gap
-                ox, oy = uniq_dirs[0]
-                snap_r = max(14, min(28, int(round(0.32 * max(bw, bh)))))
-                best_snap_seg: Optional[int] = None
-                best_snap_d = 1e9
-                for step in range(1, snap_r + 1):
-                    cx_s = px_f + ox * step
-                    cy_s = py_f + oy * step
-                    cxi, cyi = int(round(cx_s)), int(round(cy_s))
-                    if not (0 <= cxi < w and 0 <= cyi < h):
-                        break
-                    oc_c = int(comp_owner_img[cyi, cxi])
-                    if (oc_c >= 0 and oc_c != c_idx) or int(seg_owner_img[cyi, cxi]) == -2:
-                        break
-                    for off in range(-perp_half, perp_half + 1):
-                        sx_i = int(round(cx_s - oy * off))
-                        sy_i = int(round(cy_s + ox * off))
-                        if 0 <= sx_i < w and 0 <= sy_i < h:
-                            sid_s = int(seg_owner_img[sy_i, sx_i])
-                            if sid_s >= 0:
-                                d_s = math.hypot(sx_i - px_f, sy_i - py_f)
-                                if d_s < best_snap_d and _gap_path_is_clear(
-                                    max(0, min(w - 1, int(round(px_f)))),
-                                    max(0, min(h - 1, int(round(py_f)))),
-                                    sx_i,
-                                    sy_i,
-                                    c_idx,
-                                ):
-                                    best_snap_d = d_s
-                                    best_snap_seg = sid_s
-                    if best_snap_seg is not None:
-                        break
-                if best_snap_seg is not None:
-                    raw_touches[c_idx].append(
-                        (px_f, py_f, best_snap_seg, pname, pside, int(round(best_snap_d)), is_vis)
-                    )
-                    kp_hit_pts.append((px_f, py_f, best_snap_seg))
 
-        # Pass 2: Full perimeter rim walk (ALWAYS for opamps/ICs/transformers/transistors/tapped coils,
-        #         and as fallback/supplement whenever a component lacks full distinct-net pin coverage)
-        kp_distinct_roots = {uf.find(t[2]) for t in raw_touches.get(c_idx, [])}
-        expected_min_pins = 2 if is_2pin else 3
-        need_rim = (
-            el.comp_type in ("opamp", "opamp2", "ic", "transformer")
-            or is_transistor
-            or is_tapped
-            or len(kp_hit_pts) < max(expected_min_pins, len(el.ports))
-            or len(kp_distinct_roots) < expected_min_pins
-        )
-        if not need_rim:
+def _snap_transistor_lead_to_wire(
+    c_idx: int,
+    el: DetectedElement,
+    prober: _PinProber,
+    px_f: float,
+    py_f: float,
+    direction: Tuple[float, float],
+    perp_half: int,
+) -> Tuple[Optional[int], float]:
+    """Direct Tier-1 wire snap within the outward lead corridor (bridges tiny ink gaps)."""
+    h, w = prober.h, prober.w
+    bx, by, bw, bh = el.bbox
+    ox, oy = direction
+    snap_r = max(14, min(28, int(round(0.32 * max(bw, bh)))))
+    best_snap_seg: Optional[int] = None
+    best_snap_d = 1e9
+    for step in range(1, snap_r + 1):
+        cx_s = px_f + ox * step
+        cy_s = py_f + oy * step
+        cxi, cyi = int(round(cx_s)), int(round(cy_s))
+        if not (0 <= cxi < w and 0 <= cyi < h):
+            break
+        oc_c = int(prober.comp_owner_img[cyi, cxi])
+        if (oc_c >= 0 and oc_c != c_idx) or int(prober.seg_owner_img[cyi, cxi]) == -2:
+            break
+        for off in range(-perp_half, perp_half + 1):
+            sx_i = int(round(cx_s - oy * off))
+            sy_i = int(round(cy_s + ox * off))
+            if 0 <= sx_i < w and 0 <= sy_i < h:
+                sid_s = int(prober.seg_owner_img[sy_i, sx_i])
+                if sid_s >= 0:
+                    d_s = math.hypot(sx_i - px_f, sy_i - py_f)
+                    if d_s < best_snap_d and prober.gap_path_is_clear(
+                        max(0, min(w - 1, int(round(px_f)))),
+                        max(0, min(h - 1, int(round(py_f)))),
+                        sx_i,
+                        sy_i,
+                        c_idx,
+                    ):
+                        best_snap_d = d_s
+                        best_snap_seg = sid_s
+        if best_snap_seg is not None:
+            break
+    return best_snap_seg, best_snap_d
+
+
+def _probe_keypoint_ports(
+    c_idx: int,
+    el: DetectedElement,
+    prober: _PinProber,
+    stroke_w: float,
+    state: _TraceState,
+) -> List[Tuple[float, float, int]]:
+    """Pass 1: directed probes from each explicit port / keypoint. Returns keypoint hits."""
+    uf = state.uf
+    raw_touches = state.raw_touches
+    bx, by, bw, bh = el.bbox
+    is_transistor = el.comp_type in _TRANSISTOR_TYPES
+    stub_gap_r = 6 if is_transistor else 3
+    tr_ctrl_side = _transistor_control_side(el) if is_transistor else None
+
+    kp_hit_pts: List[Tuple[float, float, int]] = []
+    for port in el.ports:
+        if "x" not in port or "y" not in port:
             continue
+        px_f = float(port["x"])
+        py_f = float(port["y"])
+        pname = port.get("name")
+        pside = port.get("side")
+        is_vis = port.get("source") == "vision"
+        uniq_dirs = _port_probe_directions(el, port, is_transistor, tr_ctrl_side)
 
-        pad_roi = 18 if el.comp_type == "ic" else (12 if is_transistor else 8)
-        rx0, ry0 = max(0, bx - pad_roi), max(0, by - pad_roi)
-        rx1, ry1 = min(w, bx + bw + pad_roi), min(h, by + bh + pad_roi)
-        sub_m = el_masks[c_idx][ry0:ry1, rx0:rx1]
-        rim_mask = (cv2.dilate(sub_m, k5) > 0) & (sub_m == 0)
-        rim_ink = rim_mask & walkable_bin[ry0:ry1, rx0:rx1]
-        if not np.any(rim_ink):
-            rim_mask = (cv2.dilate(sub_m, k9) > 0) & (sub_m == 0)
-            rim_ink = rim_mask & walkable_bin[ry0:ry1, rx0:rx1]
-        if not np.any(rim_ink):
-            continue
-
-        n_b, b_lbls, _, b_cents = cv2.connectedComponentsWithStats(
-            rim_ink.astype(np.uint8), connectivity=8
+        base_step_out = max(18 if is_transistor else 10, int(round(stroke_w * (5.2 if is_transistor else 3.5))))
+        perp_half = (
+            max(5, min(11, int(round(max(stroke_w * 1.8, 0.12 * max(bw, bh))))))
+            if is_transistor
+            else max(3, int(round(stroke_w * 1.1)))
         )
-        for bi in range(1, n_b):
-            ys_b, xs_b = np.nonzero(b_lbls == bi)
-            if ys_b.size == 0:
+
+        matched_dir = False
+        for ox, oy in uniq_dirs:
+            if is_transistor:
+                max_step_out = _transistor_max_step_out(el.bbox, px_f, py_f, ox, oy, base_step_out, stroke_w)
+            else:
+                max_step_out = base_step_out
+
+            seeds = prober.probe_corridor_seeds(px_f, py_f, ox, oy, max_step_out, perp_half, c_idx)
+            if not seeds:
                 continue
-            rim_x = float(b_cents[bi][0]) + rx0
-            rim_y = float(b_cents[bi][1]) + ry0
-
-            # For 2-pin components, ignore non-lead side grazing unless it is clearly near an axial end
-            if is_2pin:
-                if el_is_horiz:
-                    in_middle_x = (bx + bw * 0.22) < rim_x < (bx + bw * 0.78)
-                    far_y = abs(rim_y - el.cy) > max(4.0, bh * 0.42)
-                    if in_middle_x and far_y:
-                        continue
-                else:
-                    in_middle_y = (by + bh * 0.22) < rim_y < (by + bh * 0.78)
-                    far_x = abs(rim_x - el.cx) > max(4.0, bw * 0.42)
-                    if in_middle_y and far_x:
-                        continue
-
-            seeds = [(int(x + rx0), int(y + ry0)) for y, x in zip(ys_b, xs_b)]
-            seg_id, direct_hits, hit_gnd = _bounded_stub_walk(seeds, c_idx, gap_r=stub_gap_r)
+            seg_id, direct_hits, hit_gnd = prober.bounded_stub_walk(
+                seeds,
+                c_idx,
+                max_steps=38 if is_transistor else 32,
+                max_euclid=36.0 if is_transistor else 30.0,
+                gap_r=stub_gap_r,
+            )
             if seg_id is not None:
                 if hit_gnd:
-                    uf.union(GND_NODE_ID, seg_id)
-                # Skip duplicate rim cluster ONLY if a keypoint already traced the same net nearby
-                if any(
-                    (knid >= 0 and uf.find(knid) == uf.find(seg_id))
-                    and math.hypot(rim_x - kx, rim_y - ky) <= max(7.0, stroke_w * 2.5)
-                    for kx, ky, knid in kp_hit_pts
-                ):
-                    continue
-                raw_touches[c_idx].append((rim_x, rim_y, seg_id, None, None, 1, False))
+                    uf.union(state.gnd_node_id, seg_id)
+                raw_touches[c_idx].append((px_f, py_f, seg_id, pname, pside, 0, is_vis))
+                kp_hit_pts.append((px_f, py_f, seg_id))
+                matched_dir = True
+                break
             elif hit_gnd:
-                if any(
-                    knid == GND_NODE_ID
-                    and math.hypot(rim_x - kx, rim_y - ky) <= max(7.0, stroke_w * 2.5)
-                    for kx, ky, knid in kp_hit_pts
-                ):
-                    continue
-                raw_touches[c_idx].append((rim_x, rim_y, GND_NODE_ID, None, None, 1, False))
+                raw_touches[c_idx].append((px_f, py_f, state.gnd_node_id, pname, pside, 0, is_vis))
+                kp_hit_pts.append((px_f, py_f, state.gnd_node_id))
+                matched_dir = True
+                break
             elif direct_hits:
-                if any(
-                    math.hypot(rim_x - kx, rim_y - ky) <= max(7.0, stroke_w * 2.5)
-                    for kx, ky, _ in kp_hit_pts
-                ):
-                    continue
                 direct_hits.sort(key=lambda t: t[3])
                 oc, ox_h, oy_h, d_st = direct_hits[0]
-                direct_bridge_records.append(
-                    (c_idx, rim_x, rim_y, None, None, False, oc, float(ox_h), float(oy_h), d_st)
+                state.direct_bridge_records.append(
+                    (c_idx, px_f, py_f, pname, pside, is_vis, oc, float(ox_h), float(oy_h), d_st)
                 )
+                kp_hit_pts.append((px_f, py_f, -1))
+                matched_dir = True
+                break
+        if not matched_dir and is_transistor:
+            best_snap_seg, best_snap_d = _snap_transistor_lead_to_wire(
+                c_idx, el, prober, px_f, py_f, uniq_dirs[0], perp_half
+            )
+            if best_snap_seg is not None:
+                raw_touches[c_idx].append(
+                    (px_f, py_f, best_snap_seg, pname, pside, int(round(best_snap_d)), is_vis)
+                )
+                kp_hit_pts.append((px_f, py_f, best_snap_seg))
+    return kp_hit_pts
 
-    # Materialize direct component-to-component short bridges as shared Union-Find nodes
-    for c_a, ax, ay, pname_a, pside_a, is_vis_a, c_b, bx_p, by_p, d_st in direct_bridge_records:
+
+def _needs_rim_walk(
+    c_idx: int,
+    el: DetectedElement,
+    is_2pin: bool,
+    kp_hit_pts: Sequence[Tuple[float, float, int]],
+    state: _TraceState,
+) -> bool:
+    """Rim walk always for multi-pin parts, else whenever keypoints left pins uncovered."""
+    kp_distinct_roots = {state.uf.find(t[2]) for t in state.raw_touches.get(c_idx, [])}
+    expected_min_pins = 2 if is_2pin else 3
+    return (
+        el.comp_type in ("opamp", "opamp2", "ic", "transformer")
+        or el.comp_type in _TRANSISTOR_TYPES
+        or _is_tapped_coil(el)
+        or len(kp_hit_pts) < max(expected_min_pins, len(el.ports))
+        or len(kp_distinct_roots) < expected_min_pins
+    )
+
+
+_K5 = np.ones((5, 5), dtype=np.uint8)
+_K9 = np.ones((9, 9), dtype=np.uint8)
+
+
+def _walk_component_rim(
+    c_idx: int,
+    el: DetectedElement,
+    el_mask: np.ndarray,
+    two_pin_is_horiz: Dict[int, bool],
+    kp_hit_pts: Sequence[Tuple[float, float, int]],
+    prober: _PinProber,
+    stroke_w: float,
+    state: _TraceState,
+) -> None:
+    """Pass 2: walk outward from every ink cluster on the body perimeter rim."""
+    uf = state.uf
+    raw_touches = state.raw_touches
+    h, w = prober.h, prober.w
+    walkable_bin = prober.walkable_bin
+    bx, by, bw, bh = el.bbox
+    is_2pin = c_idx in two_pin_is_horiz
+    el_is_horiz = two_pin_is_horiz.get(c_idx, False)
+    is_transistor = el.comp_type in _TRANSISTOR_TYPES
+    stub_gap_r = 6 if is_transistor else 3
+
+    pad_roi = 18 if el.comp_type == "ic" else (12 if is_transistor else 8)
+    rx0, ry0 = max(0, bx - pad_roi), max(0, by - pad_roi)
+    rx1, ry1 = min(w, bx + bw + pad_roi), min(h, by + bh + pad_roi)
+    sub_m = el_mask[ry0:ry1, rx0:rx1]
+    rim_mask = (cv2.dilate(sub_m, _K5) > 0) & (sub_m == 0)
+    rim_ink = rim_mask & walkable_bin[ry0:ry1, rx0:rx1]
+    if not np.any(rim_ink):
+        rim_mask = (cv2.dilate(sub_m, _K9) > 0) & (sub_m == 0)
+        rim_ink = rim_mask & walkable_bin[ry0:ry1, rx0:rx1]
+    if not np.any(rim_ink):
+        return
+
+    dup_r = max(7.0, stroke_w * 2.5)
+    n_b, b_lbls, _, b_cents = cv2.connectedComponentsWithStats(
+        rim_ink.astype(np.uint8), connectivity=8
+    )
+    for bi in range(1, n_b):
+        ys_b, xs_b = np.nonzero(b_lbls == bi)
+        if ys_b.size == 0:
+            continue
+        rim_x = float(b_cents[bi][0]) + rx0
+        rim_y = float(b_cents[bi][1]) + ry0
+
+        # 2-pin parts: ignore side grazing in the middle of the body (away from axial ends)
+        if is_2pin:
+            if el_is_horiz:
+                in_middle_x = (bx + bw * 0.22) < rim_x < (bx + bw * 0.78)
+                far_y = abs(rim_y - el.cy) > max(4.0, bh * 0.42)
+                if in_middle_x and far_y:
+                    continue
+            else:
+                in_middle_y = (by + bh * 0.22) < rim_y < (by + bh * 0.78)
+                far_x = abs(rim_x - el.cx) > max(4.0, bw * 0.42)
+                if in_middle_y and far_x:
+                    continue
+
+        seeds = [(int(x + rx0), int(y + ry0)) for y, x in zip(ys_b, xs_b)]
+        seg_id, direct_hits, hit_gnd = prober.bounded_stub_walk(seeds, c_idx, gap_r=stub_gap_r)
+        if seg_id is not None:
+            if hit_gnd:
+                uf.union(state.gnd_node_id, seg_id)
+            # Skip a duplicate rim cluster only if a keypoint already traced the same net nearby
+            if any(
+                (knid >= 0 and uf.find(knid) == uf.find(seg_id))
+                and math.hypot(rim_x - kx, rim_y - ky) <= dup_r
+                for kx, ky, knid in kp_hit_pts
+            ):
+                continue
+            raw_touches[c_idx].append((rim_x, rim_y, seg_id, None, None, 1, False))
+        elif hit_gnd:
+            if any(
+                knid == state.gnd_node_id
+                and math.hypot(rim_x - kx, rim_y - ky) <= dup_r
+                for kx, ky, knid in kp_hit_pts
+            ):
+                continue
+            raw_touches[c_idx].append((rim_x, rim_y, state.gnd_node_id, None, None, 1, False))
+        elif direct_hits:
+            if any(
+                math.hypot(rim_x - kx, rim_y - ky) <= dup_r
+                for kx, ky, _ in kp_hit_pts
+            ):
+                continue
+            direct_hits.sort(key=lambda t: t[3])
+            oc, ox_h, oy_h, d_st = direct_hits[0]
+            state.direct_bridge_records.append(
+                (c_idx, rim_x, rim_y, None, None, False, oc, float(ox_h), float(oy_h), d_st)
+            )
+
+
+def _probe_all_component_pins(
+    comp_elements: Sequence[DetectedElement],
+    el_masks: Sequence[np.ndarray],
+    two_pin_is_horiz: Dict[int, bool],
+    trace_segs: Sequence[TraceSegment],
+    prober: _PinProber,
+    stroke_w: float,
+    state: _TraceState,
+) -> None:
+    """Directed keypoint probes + perimeter rim walks for every component."""
+    for c_idx, el in enumerate(comp_elements):
+        if el.comp_type == "ext_port":
+            _probe_ext_port(c_idx, el, prober, trace_segs, stroke_w, state)
+            continue
+        kp_hit_pts = _probe_keypoint_ports(c_idx, el, prober, stroke_w, state)
+        if not _needs_rim_walk(c_idx, el, c_idx in two_pin_is_horiz, kp_hit_pts, state):
+            continue
+        _walk_component_rim(
+            c_idx, el, el_masks[c_idx], two_pin_is_horiz, kp_hit_pts, prober, stroke_w, state
+        )
+
+
+def _materialize_direct_bridges(state: _TraceState) -> None:
+    """Turn direct component-to-component short bridges into shared Union-Find nodes."""
+    raw_touches = state.raw_touches
+    for c_a, ax, ay, pname_a, pside_a, is_vis_a, c_b, bx_p, by_p, d_st in state.direct_bridge_records:
         existing_node: Optional[int] = None
         for tx, ty, nid, _, _, _, _ in raw_touches[c_a]:
             if math.hypot(tx - ax, ty - ay) <= 12.0:
@@ -2705,95 +2869,105 @@ def trace_pin_connectivity(
                     existing_node = nid
                     break
         if existing_node is None:
-            existing_node = next_node_id
-            uf.add(existing_node)
-            next_node_id += 1
+            existing_node = state.new_node()
         raw_touches[c_a].append((ax, ay, existing_node, pname_a, pside_a, d_st, is_vis_a))
         raw_touches[c_b].append((bx_p, by_p, existing_node, None, None, d_st, False))
 
-    # Step 3e-2: Pass-2 targeted disconnected-wire & unconnected-pin repair
+
+def _apply_wire_repair(
+    trace_segs: List[TraceSegment],
+    comp_elements: Sequence[DetectedElement],
+    *,
+    gray: Optional[np.ndarray],
+    solid_bin: np.ndarray,
+    dotted_mask: Optional[np.ndarray],
+    comp_body_mask: np.ndarray,
+    el_masks: Sequence[np.ndarray],
+    ocr_tokens: Optional[List[AnnotatedTextToken]],
+    external_ports: Optional[Sequence[Any]],
+    stroke_w: float,
+    state: _TraceState,
+) -> Tuple[Dict[str, int], List[Tuple[int, int]]]:
+    """Targeted disconnected-wire & unconnected-pin repair. Returns (stats, repaired unions)."""
+    uf = state.uf
+    raw_touches = state.raw_touches
     repair_stats: Dict[str, int] = {}
     repaired_seg_unions: List[Tuple[int, int]] = []
-    if trace_segs or comp_elements:
-        repair_res = repair_disconnected_wires_and_pins(
-            trace_segs,
-            comp_elements,
-            raw_touches,
-            gray=gray,
-            binary=solid_bin,
-            dotted_mask=dotted_mask,
-            comp_body_mask=comp_body_mask,
-            el_masks=el_masks,
-            ocr_tokens=ocr_tokens,
-            external_ports=external_ports,
-            seg_net_map={s.id: uf.find(s.id) for s in trace_segs},
-            stroke_w=stroke_w,
+    if not (trace_segs or comp_elements):
+        return repair_stats, repaired_seg_unions
+    repair_res = repair_disconnected_wires_and_pins(
+        trace_segs,
+        comp_elements,
+        raw_touches,
+        gray=gray,
+        binary=solid_bin,
+        dotted_mask=dotted_mask,
+        comp_body_mask=comp_body_mask,
+        el_masks=el_masks,
+        ocr_tokens=ocr_tokens,
+        external_ports=external_ports,
+        seg_net_map={s.id: uf.find(s.id) for s in trace_segs},
+        stroke_w=stroke_w,
+    )
+    repair_stats = dict(repair_res.stats or {})
+    repaired_idx_to_sid: Dict[int, int] = {}
+    for r_idx, rseg in enumerate(repair_res.added_segments):
+        new_sid = state.new_node()
+        trace_segs.append(
+            TraceSegment(
+                id=new_sid,
+                orient=rseg.orient,
+                x1=float(rseg.x1),
+                y1=float(rseg.y1),
+                x2=float(rseg.x2),
+                y2=float(rseg.y2),
+                hw=max(0.5, float(rseg.hw)),
+            )
         )
-        repair_stats = dict(repair_res.stats or {})
-        repaired_idx_to_sid: Dict[int, int] = {}
-        for r_idx, rseg in enumerate(repair_res.added_segments):
-            new_sid = next_node_id
-            next_node_id += 1
-            uf.add(new_sid)
-            trace_segs.append(
-                TraceSegment(
-                    id=new_sid,
-                    orient=rseg.orient,
-                    x1=float(rseg.x1),
-                    y1=float(rseg.y1),
-                    x2=float(rseg.x2),
-                    y2=float(rseg.y2),
-                    hw=max(0.5, float(rseg.hw)),
+        repaired_idx_to_sid[r_idx] = new_sid
+        for conn_sid in rseg.connects_seg_ids:
+            if conn_sid in uf.parent:
+                uf.union(new_sid, conn_sid)
+                repaired_seg_unions.append((new_sid, conn_sid))
+    for sid_a, sid_b in repair_res.segment_unions:
+        if sid_a in uf.parent and sid_b in uf.parent:
+            uf.union(sid_a, sid_b)
+            repaired_seg_unions.append((sid_a, sid_b))
+    for link in repair_res.reconnected_pin_links:
+        target_nid: Optional[int] = None
+        if link.seg_id is not None and link.seg_id in uf.parent:
+            target_nid = int(link.seg_id)
+        elif link.repaired_seg_idx is not None and link.repaired_seg_idx in repaired_idx_to_sid:
+            target_nid = repaired_idx_to_sid[link.repaired_seg_idx]
+        if target_nid is not None:
+            raw_touches[link.comp_idx].append(
+                (
+                    float(link.x),
+                    float(link.y),
+                    target_nid,
+                    link.port_name,
+                    link.side,
+                    int(link.dist),
+                    bool(link.from_keypoint),
                 )
             )
-            repaired_idx_to_sid[r_idx] = new_sid
-            for conn_sid in rseg.connects_seg_ids:
-                if conn_sid in uf.parent:
-                    uf.union(new_sid, conn_sid)
-                    repaired_seg_unions.append((new_sid, conn_sid))
-        for sid_a, sid_b in repair_res.segment_unions:
-            if sid_a in uf.parent and sid_b in uf.parent:
-                uf.union(sid_a, sid_b)
-                repaired_seg_unions.append((sid_a, sid_b))
-        for link in repair_res.reconnected_pin_links:
-            target_nid: Optional[int] = None
-            if link.seg_id is not None and link.seg_id in uf.parent:
-                target_nid = int(link.seg_id)
-            elif link.repaired_seg_idx is not None and link.repaired_seg_idx in repaired_idx_to_sid:
-                target_nid = repaired_idx_to_sid[link.repaired_seg_idx]
-            if target_nid is not None:
-                raw_touches[link.comp_idx].append(
-                    (
-                        float(link.x),
-                        float(link.y),
-                        target_nid,
-                        link.port_name,
-                        link.side,
-                        int(link.dist),
-                        bool(link.from_keypoint),
-                    )
-                )
+    return repair_stats, repaired_seg_unions
 
-    # Step 3f: Attach OCR net flags (unifying ONLY global power/ground rail names!)
+
+def _attach_net_flags(
+    flags_list: Sequence[Dict[str, Any]],
+    trace_segs: Sequence[TraceSegment],
+    state: _TraceState,
+) -> Dict[int, int]:
+    """Bind OCR net flags to their nearest segment; union only global power/ground rail names."""
+    uf = state.uf
     flag_to_root: Dict[int, int] = {}
-    global_name_to_node: Dict[str, int] = {"0": GND_NODE_ID}
-    flags_list = net_flags or []
+    global_name_to_node: Dict[str, int] = {"0": state.gnd_node_id}
     for nf_idx, nf in enumerate(flags_list):
         fx, fy = float(nf["cx"]), float(nf["cy"])
         fname = "0" if nf.get("is_ground") else str(nf["name"]).strip()
         is_global = _is_global_rail_flag_name(fname, bool(nf.get("is_ground")))
-        best_sid: Optional[int] = None
-        best_d = 42.0
-        for s in trace_segs:
-            if s.orient == "H":
-                px_c = min(max(fx, min(s.x1, s.x2)), max(s.x1, s.x2))
-                d = math.hypot(fx - px_c, fy - s.y1)
-            else:
-                py_c = min(max(fy, min(s.y1, s.y2)), max(s.y1, s.y2))
-                d = math.hypot(fx - s.x1, fy - py_c)
-            if d < best_d:
-                best_d = d
-                best_sid = s.id
+        best_sid = _nearest_segment_id(trace_segs, fx, fy, 42.0)
         if best_sid is not None:
             if is_global:
                 gkey = "0" if fname == "0" else fname.upper()
@@ -2802,149 +2976,197 @@ def trace_pin_connectivity(
                 else:
                     global_name_to_node[gkey] = best_sid
             flag_to_root[nf_idx] = best_sid
+    return flag_to_root
 
-    # Step 3g: Promote unlabeled component-connected wires exiting the border into `EXT_*` ports.
-    # Require at least one non-ext_port circuit component on a net (when circuit components exist)
-    # so isolated boundary posts without any circuit component never keep dead orphan stubs alive!
+
+def _component_net_roots(comp_elements: Sequence[DetectedElement], state: _TraceState) -> Set[int]:
+    """Roots of nets touched by a real circuit component (ext_ports only count if nothing else exists)."""
     has_non_port_comps = any(el.comp_type != "ext_port" for el in comp_elements)
-    comp_roots: Set[int] = {
-        uf.find(nid)
-        for c_idx, tlist in raw_touches.items()
+    return {
+        state.uf.find(nid)
+        for c_idx, tlist in state.raw_touches.items()
         if (not has_non_port_comps) or (c_idx < len(comp_elements) and comp_elements[c_idx].comp_type != "ext_port")
         for _, _, nid, *_ in tlist
     }
-    promoted_boundary_flags = (
-        _promote_boundary_edge_ports(
-            trace_segs, raw_touches, flags_list, valid_gnds, comp_roots, uf, flag_to_root, w, h
-        )
-        if (promote_boundary_ports and comp_elements and trace_segs and comp_roots)
-        else []
-    )
-    # Step 3g-2: Border-exiting component lead promotion (e.g. Toshiba SA-725 R104 pin 2 whose
-    # short bottom lead exits the tile border at y=1328..1343 without reaching min_wire_length!).
-    # For any still-unconnected component port near a tile border with verified continuous black
-    # wire ink running straight out to the border (without hitting another component or dashed line),
-    # synthesize its short border TraceSegment & promote a clean `EXT_{L,R,T,B}*` port!
-    if promote_boundary_ports and comp_elements:
-        border_reach = max(28.0, min(52.0, 0.045 * float(min(w, h))))
-        used_ext_names: Set[str] = {
-            str(nf.get("name", "")).strip().upper()
-            for nf in (list(flags_list) + list(promoted_boundary_flags))
-        }
-        ext_pts_existing: List[Tuple[float, float]] = [
-            (float(nf["cx"]), float(nf["cy"])) for nf in (list(flags_list) + list(promoted_boundary_flags))
-        ]
-        ext_pts_existing.extend((float(g.cx), float(g.cy)) for g in valid_gnds)
-        side_cnt_extra: Dict[str, int] = defaultdict(int)
-        for nf in promoted_boundary_flags:
-            es_p = str(nf.get("edge_side") or "")
-            if es_p in ("L", "R", "T", "B"):
-                side_cnt_extra[es_p] += 1
-        solid_u8 = (solid_bin > 0).astype(np.uint8)
-        for c_idx, el in enumerate(comp_elements):
-            if el.comp_type in ("ext_port", "gnd") or not el.ports:
+
+
+def _border_edge_for_port(
+    el: DetectedElement,
+    pside: str,
+    px_p: float,
+    py_p: float,
+    w: int,
+    h: int,
+    border_reach: float,
+) -> Optional[Tuple[str, float, float]]:
+    """Tile border (side, x, y) a port lead would exit through, if the port is near that border."""
+    cand_edge: Optional[Tuple[str, float, float]] = None
+    if pside == "B" and (h - 1 - py_p) <= border_reach:
+        cand_edge = ("B", px_p, float(h - 1))
+    elif pside == "T" and py_p <= border_reach:
+        cand_edge = ("T", px_p, 0.0)
+    elif pside == "L" and px_p <= border_reach:
+        cand_edge = ("L", 0.0, py_p)
+    elif pside == "R" and (w - 1 - px_p) <= border_reach:
+        cand_edge = ("R", float(w - 1), py_p)
+    elif pside not in ("L", "R", "T", "B"):
+        # Infer outward border direction from component center
+        dx_o, dy_o = px_p - float(el.cx), py_p - float(el.cy)
+        if abs(dy_o) >= abs(dx_o):
+            if dy_o > 0 and (h - 1 - py_p) <= border_reach:
+                cand_edge = ("B", px_p, float(h - 1))
+            elif dy_o < 0 and py_p <= border_reach:
+                cand_edge = ("T", px_p, 0.0)
+        else:
+            if dx_o > 0 and (w - 1 - px_p) <= border_reach:
+                cand_edge = ("R", float(w - 1), py_p)
+            elif dx_o < 0 and px_p <= border_reach:
+                cand_edge = ("L", 0.0, py_p)
+    return cand_edge
+
+
+def _border_ray_ink_coverage(
+    eside: str,
+    px_p: float,
+    py_p: float,
+    ex_b: float,
+    ey_b: float,
+    solid_u8: np.ndarray,
+    other_body_mask: np.ndarray,
+    dotted_mask: Optional[np.ndarray],
+) -> Optional[float]:
+    """Ink coverage of the straight ray port -> border; None if blocked by a body or dashed line."""
+    h, w = solid_u8.shape[:2]
+    if eside in ("T", "B"):
+        ix_c = max(0, min(w - 1, int(round(px_p))))
+        ya_r = max(0, int(round(min(py_p, ey_b))))
+        yb_r = min(h, int(round(max(py_p, ey_b))) + 1)
+        xa_r, xb_r = max(0, ix_c - 3), min(w, ix_c + 4)
+        if yb_r - ya_r < 2 or np.any(other_body_mask[ya_r:yb_r, max(0, ix_c - 1) : min(w, ix_c + 2)]):
+            return None
+        if dotted_mask is not None and float(np.mean(dotted_mask[ya_r:yb_r, xa_r:xb_r] > 0)) > 0.35:
+            return None
+        return float(np.any(solid_u8[ya_r:yb_r, xa_r:xb_r] > 0, axis=1).mean())
+    iy_c = max(0, min(h - 1, int(round(py_p))))
+    xa_r = max(0, int(round(min(px_p, ex_b))))
+    xb_r = min(w, int(round(max(px_p, ex_b))) + 1)
+    ya_r, yb_r = max(0, iy_c - 3), min(h, iy_c + 4)
+    if xb_r - xa_r < 2 or np.any(other_body_mask[max(0, iy_c - 1) : min(h, iy_c + 2), xa_r:xb_r]):
+        return None
+    if dotted_mask is not None and float(np.mean(dotted_mask[ya_r:yb_r, xa_r:xb_r] > 0)) > 0.35:
+        return None
+    return float(np.any(solid_u8[ya_r:yb_r, xa_r:xb_r] > 0, axis=0).mean())
+
+
+def _promote_border_exiting_leads(
+    comp_elements: Sequence[DetectedElement],
+    trace_segs: List[TraceSegment],
+    flags_list: Sequence[Dict[str, Any]],
+    promoted_boundary_flags: List[Dict[str, Any]],
+    valid_gnds: Sequence[DetectedElement],
+    flag_to_root: Dict[int, int],
+    solid_bin: np.ndarray,
+    comp_body_mask: np.ndarray,
+    el_masks: Sequence[np.ndarray],
+    dotted_mask: Optional[np.ndarray],
+    stroke_w: float,
+    state: _TraceState,
+) -> None:
+    """
+    For still-unconnected ports near a tile border whose lead ink runs straight out to the
+    border, synthesize a short border TraceSegment and promote an `EXT_{L,R,T,B}n` port.
+    Appends to `trace_segs`, `promoted_boundary_flags` and `flag_to_root` in place.
+    """
+    h, w = solid_bin.shape[:2]
+    raw_touches = state.raw_touches
+    border_reach = max(28.0, min(52.0, 0.045 * float(min(w, h))))
+    used_ext_names: Set[str] = {
+        str(nf.get("name", "")).strip().upper()
+        for nf in (list(flags_list) + list(promoted_boundary_flags))
+    }
+    ext_pts_existing: List[Tuple[float, float]] = [
+        (float(nf["cx"]), float(nf["cy"])) for nf in (list(flags_list) + list(promoted_boundary_flags))
+    ]
+    ext_pts_existing.extend((float(g.cx), float(g.cy)) for g in valid_gnds)
+    side_cnt_extra: Dict[str, int] = defaultdict(int)
+    for nf in promoted_boundary_flags:
+        es_p = str(nf.get("edge_side") or "")
+        if es_p in ("L", "R", "T", "B"):
+            side_cnt_extra[es_p] += 1
+    solid_u8 = (solid_bin > 0).astype(np.uint8)
+    for c_idx, el in enumerate(comp_elements):
+        if el.comp_type in ("ext_port", "gnd") or not el.ports:
+            continue
+        cur_touches = raw_touches.get(c_idx, [])
+        other_body_mask = (comp_body_mask > 0) & (el_masks[c_idx] == 0)
+        for p in el.ports:
+            pname = p.get("name")
+            px_p, py_p = float(p["x"]), float(p["y"])
+            if any(
+                (pname is not None and tp == pname) or math.hypot(tx - px_p, ty - py_p) <= 14.0
+                for tx, ty, _, tp, *_ in cur_touches
+            ):
                 continue
-            cur_touches = raw_touches.get(c_idx, [])
-            other_body_mask = (comp_body_mask > 0) & (el_masks[c_idx] == 0)
-            for p in el.ports:
-                pname = p.get("name")
-                px_p, py_p = float(p["x"]), float(p["y"])
-                if any(
-                    (pname is not None and tp == pname) or math.hypot(tx - px_p, ty - py_p) <= 14.0
-                    for tx, ty, _, tp, *_ in cur_touches
-                ):
-                    continue
-                pside = str(p.get("side") or "").upper()
-                cand_edge: Optional[Tuple[str, float, float]] = None
-                if pside == "B" and (h - 1 - py_p) <= border_reach:
-                    cand_edge = ("B", px_p, float(h - 1))
-                elif pside == "T" and py_p <= border_reach:
-                    cand_edge = ("T", px_p, 0.0)
-                elif pside == "L" and px_p <= border_reach:
-                    cand_edge = ("L", 0.0, py_p)
-                elif pside == "R" and (w - 1 - px_p) <= border_reach:
-                    cand_edge = ("R", float(w - 1), py_p)
-                elif pside not in ("L", "R", "T", "B"):
-                    # Infer outward border direction from component center
-                    dx_o, dy_o = px_p - float(el.cx), py_p - float(el.cy)
-                    if abs(dy_o) >= abs(dx_o):
-                        if dy_o > 0 and (h - 1 - py_p) <= border_reach:
-                            cand_edge = ("B", px_p, float(h - 1))
-                        elif dy_o < 0 and py_p <= border_reach:
-                            cand_edge = ("T", px_p, 0.0)
-                    else:
-                        if dx_o > 0 and (w - 1 - px_p) <= border_reach:
-                            cand_edge = ("R", float(w - 1), py_p)
-                        elif dx_o < 0 and px_p <= border_reach:
-                            cand_edge = ("L", 0.0, py_p)
-                if cand_edge is None:
-                    continue
-                eside, ex_b, ey_b = cand_edge
-                if any(math.hypot(ex_b - fx, ey_b - fy) <= 24.0 for fx, fy in ext_pts_existing):
-                    continue
-                # Verify continuous black wire ink along the straight ray from (px_p, py_p) to (ex_b, ey_b)
-                if eside in ("T", "B"):
-                    ix_c = max(0, min(w - 1, int(round(px_p))))
-                    ya_r = max(0, int(round(min(py_p, ey_b))))
-                    yb_r = min(h, int(round(max(py_p, ey_b))) + 1)
-                    xa_r, xb_r = max(0, ix_c - 3), min(w, ix_c + 4)
-                    if yb_r - ya_r < 2 or np.any(other_body_mask[ya_r:yb_r, max(0, ix_c - 1) : min(w, ix_c + 2)]):
-                        continue
-                    if dotted_mask is not None and float(np.mean(dotted_mask[ya_r:yb_r, xa_r:xb_r] > 0)) > 0.35:
-                        continue
-                    ray_cov = float(np.any(solid_u8[ya_r:yb_r, xa_r:xb_r] > 0, axis=1).mean())
-                else:
-                    iy_c = max(0, min(h - 1, int(round(py_p))))
-                    xa_r = max(0, int(round(min(px_p, ex_b))))
-                    xb_r = min(w, int(round(max(px_p, ex_b))) + 1)
-                    ya_r, yb_r = max(0, iy_c - 3), min(h, iy_c + 4)
-                    if xb_r - xa_r < 2 or np.any(other_body_mask[max(0, iy_c - 1) : min(h, iy_c + 2), xa_r:xb_r]):
-                        continue
-                    if dotted_mask is not None and float(np.mean(dotted_mask[ya_r:yb_r, xa_r:xb_r] > 0)) > 0.35:
-                        continue
-                    ray_cov = float(np.any(solid_u8[ya_r:yb_r, xa_r:xb_r] > 0, axis=0).mean())
-                if ray_cov < 0.55:
-                    continue
-                new_sid = next_node_id
-                next_node_id += 1
-                uf.add(new_sid)
-                orient_s = "V" if eside in ("T", "B") else "H"
-                trace_segs.append(
-                    TraceSegment(
-                        new_sid,
-                        orient_s,
-                        round(px_p, 1),
-                        round(py_p, 1),
-                        round(ex_b, 1),
-                        round(ey_b, 1),
-                        max(1.0, 0.5 * stroke_w),
-                    )
+            pside = str(p.get("side") or "").upper()
+            cand_edge = _border_edge_for_port(el, pside, px_p, py_p, w, h, border_reach)
+            if cand_edge is None:
+                continue
+            eside, ex_b, ey_b = cand_edge
+            if any(math.hypot(ex_b - fx, ey_b - fy) <= 24.0 for fx, fy in ext_pts_existing):
+                continue
+            ray_cov = _border_ray_ink_coverage(
+                eside, px_p, py_p, ex_b, ey_b, solid_u8, other_body_mask, dotted_mask
+            )
+            if ray_cov is None or ray_cov < 0.55:
+                continue
+            new_sid = state.new_node()
+            orient_s = "V" if eside in ("T", "B") else "H"
+            trace_segs.append(
+                TraceSegment(
+                    new_sid,
+                    orient_s,
+                    round(px_p, 1),
+                    round(py_p, 1),
+                    round(ex_b, 1),
+                    round(ey_b, 1),
+                    max(1.0, 0.5 * stroke_w),
                 )
-                raw_touches[c_idx].append((px_p, py_p, new_sid, pname, eside, 0, True))
+            )
+            raw_touches[c_idx].append((px_p, py_p, new_sid, pname, eside, 0, True))
+            side_cnt_extra[eside] += 1
+            ename = f"EXT_{eside}{side_cnt_extra[eside]}"
+            while ename.upper() in used_ext_names:
                 side_cnt_extra[eside] += 1
                 ename = f"EXT_{eside}{side_cnt_extra[eside]}"
-                while ename.upper() in used_ext_names:
-                    side_cnt_extra[eside] += 1
-                    ename = f"EXT_{eside}{side_cnt_extra[eside]}"
-                used_ext_names.add(ename.upper())
-                flag_to_root[len(flags_list) + len(promoted_boundary_flags)] = new_sid
-                promoted_boundary_flags.append(
-                    {
-                        "name": ename,
-                        "cx": round(float(ex_b), 1),
-                        "cy": round(float(ey_b), 1),
-                        "is_ground": False,
-                        "is_external_port": True,
-                        "edge_side": eside,
-                        "kind": "boundary_wire",
-                        "auto_boundary": True,
-                    }
-                )
-                ext_pts_existing.append((ex_b, ey_b))
-    all_flags_list = list(flags_list) + promoted_boundary_flags
+            used_ext_names.add(ename.upper())
+            flag_to_root[len(flags_list) + len(promoted_boundary_flags)] = new_sid
+            promoted_boundary_flags.append(
+                {
+                    "name": ename,
+                    "cx": round(float(ex_b), 1),
+                    "cy": round(float(ey_b), 1),
+                    "is_ground": False,
+                    "is_external_port": True,
+                    "edge_side": eside,
+                    "kind": "boundary_wire",
+                    "auto_boundary": True,
+                }
+            )
+            ext_pts_existing.append((ex_b, ey_b))
 
-    # Step 4: Resolve canonical traced net IDs & assign clean deterministic net names
-    gnd_root = uf.find(GND_NODE_ID)
+
+def _assign_net_names(
+    all_flags_list: Sequence[Dict[str, Any]],
+    flag_to_root: Dict[int, int],
+    trace_segs: Sequence[TraceSegment],
+    state: _TraceState,
+) -> Dict[int, str]:
+    """
+    Deterministic net names per Union-Find root: "0" for ground, global rail flag names,
+    unique non-global flag names, then N001.. ordered by top-left-most member position.
+    """
+    uf = state.uf
+    gnd_root = uf.find(state.gnd_node_id)
     root_to_name: Dict[int, str] = {gnd_root: "0"}
     used_net_names: Set[str] = {"0"}
 
@@ -2984,7 +3206,7 @@ def trace_pin_connectivity(
         pt = (min(s.y1, s.y2), min(s.x1, s.x2))
         if r not in all_roots_pos or pt < all_roots_pos[r]:
             all_roots_pos[r] = pt
-    for c_idx, tlist in raw_touches.items():
+    for c_idx, tlist in state.raw_touches.items():
         for rx, ry, nid, _, _, _, _ in tlist:
             r = uf.find(nid)
             pt = (ry, rx)
@@ -2999,19 +3221,17 @@ def trace_pin_connectivity(
             name = f"N{auto_n:03d}"
             root_to_name[r] = name
             used_net_names.add(name)
+    return root_to_name
 
-    for s in trace_segs:
-        s.net_name = root_to_name[uf.find(s.id)]
 
-    # Step 4b: Pixel-space component-anchored segment pruning
-    if prune_unanchored_segments and comp_elements and trace_segs:
-        trace_segs, surviving_px_nets = _prune_unanchored_pixel_segments(
-            trace_segs, raw_touches, flag_to_root, valid_gnds, repaired_seg_unions, comp_roots, root_to_name, stroke_w
-        )
-    else:
-        surviving_px_nets = set(root_to_name.values())
-
-    # Deduplicate & annotate junctions and crossings (only on surviving electrical nets)
+def _annotate_junctions_and_crossings(
+    raw_junctions: Sequence[Tuple[float, float, int, int, str]],
+    raw_crossings: Sequence[Tuple[float, float, int, int, str]],
+    root_to_name: Dict[int, str],
+    surviving_px_nets: Set[str],
+    uf: _IntUnionFind,
+) -> Tuple[List[TracedJunction], List[TracedCrossing]]:
+    """Deduplicate (8px) and name junctions/crossings on surviving electrical nets."""
     traced_junctions: List[TracedJunction] = []
     for jx, jy, deg, sid, src in raw_junctions:
         jnet = root_to_name[uf.find(sid)]
@@ -3040,15 +3260,23 @@ def trace_pin_connectivity(
                 source=src,
             )
         )
+    return traced_junctions, traced_crossings
 
+
+def _collect_pin_touches(
+    comp_elements: Sequence[DetectedElement],
+    root_to_name: Dict[int, str],
+    state: _TraceState,
+) -> Tuple[Dict[int, List[PinTouch]], Dict[str, Set[int]], Dict[str, Dict[str, str]]]:
+    """Resolve raw touches into named PinTouch lists, net->components and per-element pin nets."""
+    uf = state.uf
     comp_touches: Dict[int, List[PinTouch]] = {}
     net_to_comp_indices: Dict[str, Set[int]] = defaultdict(set)
     element_pin_nets: Dict[str, Dict[str, str]] = {}
-
     for c_idx, el in enumerate(comp_elements):
         tlist: List[PinTouch] = []
         pdict: Dict[str, str] = {}
-        for rx, ry, nid, pname, pside, dist, from_kp in raw_touches.get(c_idx, []):
+        for rx, ry, nid, pname, pside, dist, from_kp in state.raw_touches.get(c_idx, []):
             tnet = root_to_name[uf.find(nid)]
             tlist.append(
                 PinTouch(
@@ -3066,7 +3294,207 @@ def trace_pin_connectivity(
                 pdict[pname] = tnet
         comp_touches[c_idx] = tlist
         element_pin_nets[el.id] = pdict
+    return comp_touches, net_to_comp_indices, element_pin_nets
 
+
+@dataclass
+class _TraceMasks:
+    """Image masks and element partitions prepared for wire tracing."""
+    solid_bin: np.ndarray
+    dt: np.ndarray
+    dot_bin: Optional[np.ndarray]
+    dt_dot: Optional[np.ndarray]
+    comp_elements: List[DetectedElement]
+    valid_gnds: List[DetectedElement]
+    border_tracks: List[Any]
+    comp_body_mask: np.ndarray
+    el_masks: List[np.ndarray]
+    two_pin_is_horiz: Dict[int, bool]
+    dotted_mask: Optional[np.ndarray]
+    dotted_counts: Dict[str, int]
+    gnd_seed_mask: np.ndarray
+    wire_only_bin: np.ndarray
+
+
+def _build_trace_masks(
+    no_text_bin: np.ndarray,
+    vg: VectorGraph,
+    elements: List[DetectedElement],
+    gray: Optional[np.ndarray],
+    bgr: Optional[np.ndarray],
+    ocr_tokens: Optional[List[AnnotatedTextToken]],
+    stroke_w: float,
+) -> _TraceMasks:
+    """Solid ink, dot-ink, borders, component bodies, dotted outlines, ground seeds and wire-only ink."""
+    h, w = no_text_bin.shape[:2]
+    solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
+    dt = cv2.distanceTransform(solid_bin, cv2.DIST_L2, 5)
+    dot_bin, dt_dot = _build_dot_ink_mask(solid_bin, gray, bgr)
+
+    comp_elements = [el for el in elements if el.comp_type != "gnd"]
+    raw_gnds = [el for el in elements if el.comp_type == "gnd"]
+    valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, solid_bin, comp_elements)]
+
+    border_tracks = _detect_dash_dot_border_tracks(solid_bin, vg, stroke_w)
+    comp_body_mask, el_masks, two_pin_is_horiz = _build_component_body_masks(
+        h, w, comp_elements, valid_gnds, vg, solid_bin, stroke_w
+    )
+    dd_res = detect_dotted_dashed_outlines(
+        solid_bin,
+        stroke_w=stroke_w,
+        vg=vg,
+        exclude_mask=comp_body_mask,
+    )
+    dotted_mask = dd_res.mask
+    dotted_counts = dict(dd_res.counts_by_kind or {})
+    if dd_res.tracks:
+        border_tracks = list(border_tracks) + list(dd_res.tracks)
+    gnd_seed_mask = _build_gnd_seed_mask(h, w, valid_gnds, stroke_w)
+    wire_only_bin = _build_wire_only_mask(
+        solid_bin, comp_body_mask, dotted_mask, gnd_seed_mask, vg, ocr_tokens, stroke_w
+    )
+    return _TraceMasks(
+        solid_bin=solid_bin,
+        dt=dt,
+        dot_bin=dot_bin,
+        dt_dot=dt_dot,
+        comp_elements=comp_elements,
+        valid_gnds=valid_gnds,
+        border_tracks=border_tracks,
+        comp_body_mask=comp_body_mask,
+        el_masks=el_masks,
+        two_pin_is_horiz=two_pin_is_horiz,
+        dotted_mask=dotted_mask,
+        dotted_counts=dotted_counts,
+        gnd_seed_mask=gnd_seed_mask,
+        wire_only_bin=wire_only_bin,
+    )
+
+
+def _vector_dot_points(vg: VectorGraph) -> List[Tuple[float, float, float]]:
+    """Solid-dot junctions from the vector graph as (x, y, conf=1.0)."""
+    return [
+        (float(j.x), float(j.y), 1.0)
+        for j in (getattr(vg, "junctions", []) or [])
+        if getattr(j, "kind", "dot") == "dot" and getattr(j, "has_dot", True)
+    ]
+
+
+def trace_pin_connectivity(
+    no_text_bin: np.ndarray,
+    vg: VectorGraph,
+    elements: List[DetectedElement],
+    *,
+    yolo_junctions: Optional[Sequence[Any]] = None,
+    yolo_crossings: Optional[Sequence[Any]] = None,
+    net_flags: Optional[List[Dict[str, Any]]] = None,
+    ocr_tokens: Optional[List[AnnotatedTextToken]] = None,
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+    external_ports: Optional[Sequence[Any]] = None,
+    promote_boundary_ports: bool = True,
+    prune_unanchored_segments: bool = True,
+) -> GraphTraceResult:
+    """
+    Deterministic crossing-aware planar wire connectivity tracer operating directly
+    in working image coordinates.
+
+    Computes exact Union-Find net equivalence classes across all wire segments,
+    short inter-component bridges, grounds, and global rail flags while strictly
+    separating insulated 4-way '+' crossings from true junctions.
+    """
+    h, w = no_text_bin.shape[:2]
+    stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
+    # 1. Ink masks, component bodies, dotted outlines, ground seeds, wire-only ink
+    m = _build_trace_masks(no_text_bin, vg, elements, gray, bgr, ocr_tokens, stroke_w)
+    solid_bin, comp_elements, valid_gnds = m.solid_bin, m.comp_elements, m.valid_gnds
+    comp_body_mask, el_masks, dotted_mask = m.comp_body_mask, m.el_masks, m.dotted_mask
+    border_tracks = m.border_tracks
+
+    # 2. Orthogonal wire segments
+    trace_segs = _extract_trace_wire_segments(m.wire_only_bin, border_tracks, stroke_w)
+    h_segs = [s for s in trace_segs if s.orient == "H"]
+    v_segs = [s for s in trace_segs if s.orient == "V"]
+    uf = _IntUnionFind()
+    for s in trace_segs:
+        uf.add(s.id)
+
+    # 3. Collinear merging, hollow terminal rings, H x V classification, transistor rim tees
+    _merge_collinear_wire_segments(h_segs, v_segs, solid_bin, comp_body_mask, border_tracks, stroke_w, uf)
+    _unify_hollow_terminal_circles(trace_segs, vg, comp_body_mask, h, w, uf)
+    raw_junctions, raw_crossings, crossing_zones = _classify_hv_intersections(
+        h_segs, v_segs, solid_bin, m.dt, comp_body_mask, stroke_w,
+        _vector_dot_points(vg), _normalize_xyc_list(yolo_junctions), _normalize_xyc_list(yolo_crossings),
+        uf, dot_bin=m.dot_bin, dt_dot=m.dt_dot,
+    )
+    _recover_transistor_rim_tees(
+        comp_elements, h_segs, v_segs, m.dot_bin if m.dot_bin is not None else solid_bin, uf, raw_junctions
+    )
+
+    # 4. Owner images and pin probing
+    seg_owner_img = _build_seg_owner_image(h, w, trace_segs, crossing_zones)
+    comp_owner_img = _build_comp_owner_image(h, w, el_masks)
+    border_px_mask = _build_border_px_mask(h, w, border_tracks, dotted_mask, seg_owner_img)
+    gnd_node_id = len(trace_segs)
+    uf.add(gnd_node_id)
+    state = _TraceState(uf=uf, next_node_id=gnd_node_id + 1, gnd_node_id=gnd_node_id)
+    walkable_bin = (m.wire_only_bin > 0) & (border_px_mask == 0)
+    prober = _PinProber(seg_owner_img, comp_owner_img, walkable_bin, m.gnd_seed_mask)
+
+    _unify_ground_symbols(valid_gnds, prober, stroke_w, state)
+    _probe_all_component_pins(comp_elements, el_masks, m.two_pin_is_horiz, trace_segs, prober, stroke_w, state)
+    _materialize_direct_bridges(state)
+
+    # 5. Wire/pin repair, net flags, boundary port promotion
+    repair_stats, repaired_seg_unions = _apply_wire_repair(
+        trace_segs,
+        comp_elements,
+        gray=gray,
+        solid_bin=solid_bin,
+        dotted_mask=dotted_mask,
+        comp_body_mask=comp_body_mask,
+        el_masks=el_masks,
+        ocr_tokens=ocr_tokens,
+        external_ports=external_ports,
+        stroke_w=stroke_w,
+        state=state,
+    )
+    flags_list = net_flags or []
+    flag_to_root = _attach_net_flags(flags_list, trace_segs, state)
+    comp_roots = _component_net_roots(comp_elements, state)
+    promoted_boundary_flags = (
+        _promote_boundary_edge_ports(
+            trace_segs, state.raw_touches, flags_list, valid_gnds, comp_roots, uf, flag_to_root, w, h
+        )
+        if (promote_boundary_ports and comp_elements and trace_segs and comp_roots)
+        else []
+    )
+    if promote_boundary_ports and comp_elements:
+        _promote_border_exiting_leads(
+            comp_elements, trace_segs, flags_list, promoted_boundary_flags, valid_gnds, flag_to_root,
+            solid_bin, comp_body_mask, el_masks, dotted_mask, stroke_w, state,
+        )
+    all_flags_list = list(flags_list) + promoted_boundary_flags
+
+    # 6. Net naming, pruning and result assembly
+    root_to_name = _assign_net_names(all_flags_list, flag_to_root, trace_segs, state)
+    for s in trace_segs:
+        s.net_name = root_to_name[uf.find(s.id)]
+
+    if prune_unanchored_segments and comp_elements and trace_segs:
+        trace_segs, surviving_px_nets = _prune_unanchored_pixel_segments(
+            trace_segs, state.raw_touches, flag_to_root, valid_gnds, repaired_seg_unions, comp_roots,
+            root_to_name, stroke_w,
+        )
+    else:
+        surviving_px_nets = set(root_to_name.values())
+
+    traced_junctions, traced_crossings = _annotate_junctions_and_crossings(
+        raw_junctions, raw_crossings, root_to_name, surviving_px_nets, uf
+    )
+    comp_touches, net_to_comp_indices, element_pin_nets = _collect_pin_touches(
+        comp_elements, root_to_name, state
+    )
     flag_to_net: Dict[int, str] = {
         nf_idx: root_to_name[uf.find(sid)] for nf_idx, sid in flag_to_root.items()
     }
@@ -3082,9 +3510,9 @@ def trace_pin_connectivity(
         flag_to_net=flag_to_net,
         crossing_zones=crossing_zones,
         net_to_comp_indices=dict(net_to_comp_indices),
-        two_pin_is_horiz=two_pin_is_horiz,
+        two_pin_is_horiz=m.two_pin_is_horiz,
         repair_stats=repair_stats,
-        dotted_counts=dotted_counts,
+        dotted_counts=m.dotted_counts,
         promoted_boundary_flags=promoted_boundary_flags,
     )
 
@@ -3156,42 +3584,14 @@ def _spread_edge_coords_on_grid(
     return pos, lo, hi
 
 
-def _build_grid_aligned_ic_geometry(
+def _ic_pins_by_side(
     el: DetectedElement,
-    comp: ComponentModel,
+    ic_pins: Sequence[Dict[str, Any]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
-    *,
-    pin_track_targets: Optional[Dict[Tuple[str, str], int]] = None,
-) -> bool:
-    """
-    Build exact 16-unit schematic-grid `custom_bbox` and `custom_pins` on `comp`
-    for every multi-pin `ic` (and multi-pin hybrid `opamp`/`opamp2` with `>= 4`
-    extracted `ic_pins`, e.g. 7-pin TA7136P, 8-pin RC4558P-L, 15-pin IG02950,
-    9-pin IG02980, 14/16/18/20-pin DIP/SIP ICs).
-
-    Projects `el.bbox` and every extracted `ic_pin` through `px_to_sch`,
-    enforces collision-free minimum edge spacing (`>= 16` or `32` units) while
-    keeping pins aligned with their real incoming wires, centers `(comp.x, comp.y)`
-    on the 16-unit grid with `comp.rotation = "R0"`, and returns True if populated.
-    """
-    ic_pins = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
-    if comp.type == "ic":
-        if not ic_pins:
-            return False
-    elif comp.type in ("opamp", "opamp2"):
-        if len(ic_pins) < 4:
-            return False
-    else:
-        return False
-
+    pin_track_targets: Optional[Dict[Tuple[str, str], int]],
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Project IC pins to the grid and group them by package side (snapping onto known wire tracks)."""
     bx, by, bw, bh = el.bbox
-    wx0, wy0 = px_to_sch(float(bx), float(by))
-    wx1, wy1 = px_to_sch(float(bx + bw), float(by + bh))
-    if wx1 < wx0:
-        wx0, wx1 = wx1, wx0
-    if wy1 < wy0:
-        wy0, wy1 = wy1, wy0
-
     by_side: Dict[str, List[Dict[str, Any]]] = {"T": [], "B": [], "L": [], "R": []}
     for idx, ip in enumerate(ic_pins, start=1):
         px_img = float(ip.get("x", el.cx))
@@ -3229,57 +3629,102 @@ def _build_grid_aligned_ic_geometry(
             "connected": bool(ip.get("connected", True)),
             "has_wire_target": has_wire_target,
         })
+    return by_side
 
-    # Resolve triangle apex direction early so sloped-edge pins sit ON the triangle's
-    # diagonal walls instead of being projected out to the rectangular bounding corners!
-    is_tri_opamp = (
-        comp.type in ("opamp", "opamp2")
-        or str((el.annotations or {}).get("ic_shape") or "").lower() == "triangle"
-        or str((comp.annotations or {}).get("ic_shape") or "").lower() == "triangle"
-    )
-    tri_apex_dir = ""
-    if is_tri_opamp:
-        ann_el_pre = el.annotations or {}
-        ann_c_pre = comp.annotations if isinstance(comp.annotations, dict) else {}
-        tri_apex_dir = str(ann_el_pre.get("apex_dir") or ann_c_pre.get("apex_dir") or "").upper()
-        if tri_apex_dir not in ("R", "L", "U", "D"):
-            n_l, n_r = len(by_side["L"]), len(by_side["R"])
-            n_t, n_b = len(by_side["T"]), len(by_side["B"])
-            if n_r == 1 and n_l >= 1:
-                tri_apex_dir = "R"
-            elif n_l == 1 and n_r >= 1:
-                tri_apex_dir = "L"
-            elif n_b == 1 and n_t >= 1:
-                tri_apex_dir = "D"
-            elif n_t == 1 and n_b >= 1:
-                tri_apex_dir = "U"
-            else:
-                rot_u = (el.rotation or "R0").upper()
-                tri_apex_dir = {"M0": "L", "R180": "L", "R90": "D", "R270": "U"}.get(rot_u, "R")
 
-        # Use exact fitted triangle vertices when available so triangle proportions match the original!
-        tri_verts_img = ann_el_pre.get("tri_vertices")
-        if isinstance(tri_verts_img, (list, tuple)) and len(tri_verts_img) == 3:
-            sch_vs = [px_to_sch(float(v[0]), float(v[1])) for v in tri_verts_img]
-            wx0 = min(v[0] for v in sch_vs)
-            wx1 = max(v[0] for v in sch_vs)
-            wy0 = min(v[1] for v in sch_vs)
-            wy1 = max(v[1] for v in sch_vs)
-        else:
-            if by_side["T"]:
-                wy0 = max(wy0, min(p["raw_y"] for p in by_side["T"]))
-            if by_side["B"]:
-                wy1 = min(wy1, max(p["raw_y"] for p in by_side["B"]))
-            if by_side["L"]:
-                wx0 = max(wx0, min(p["raw_x"] for p in by_side["L"]))
-            if by_side["R"]:
-                wx1 = min(wx1, max(p["raw_x"] for p in by_side["R"]))
-            if wx1 < wx0:
-                wx0, wx1 = wx1, wx0
-            if wy1 < wy0:
-                wy0, wy1 = wy1, wy0
+def _triangle_apex_dir(
+    el: DetectedElement, comp: ComponentModel, by_side: Dict[str, List[Dict[str, Any]]]
+) -> str:
+    """Apex direction (R/L/U/D) from annotations, else the single-pin side, else rotation."""
+    ann_el_pre = el.annotations or {}
+    ann_c_pre = comp.annotations if isinstance(comp.annotations, dict) else {}
+    tri_apex_dir = str(ann_el_pre.get("apex_dir") or ann_c_pre.get("apex_dir") or "").upper()
+    if tri_apex_dir in ("R", "L", "U", "D"):
+        return tri_apex_dir
+    n_l, n_r = len(by_side["L"]), len(by_side["R"])
+    n_t, n_b = len(by_side["T"]), len(by_side["B"])
+    if n_r == 1 and n_l >= 1:
+        return "R"
+    if n_l == 1 and n_r >= 1:
+        return "L"
+    if n_b == 1 and n_t >= 1:
+        return "D"
+    if n_t == 1 and n_b >= 1:
+        return "U"
+    rot_u = (el.rotation or "R0").upper()
+    return {"M0": "L", "R180": "L", "R90": "D", "R270": "U"}.get(rot_u, "R")
 
-    # Ensure minimum clean package size (64x64 = 4x4 grid cells)
+
+_Box = Tuple[int, int, int, int]  # (wx0, wy0, wx1, wy1)
+
+
+def _fit_triangle_box(
+    el: DetectedElement,
+    by_side: Dict[str, List[Dict[str, Any]]],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    box: _Box,
+) -> _Box:
+    """Triangle box from fitted vertices when known, else shrunk to the outermost pins."""
+    wx0, wy0, wx1, wy1 = box
+    tri_verts_img = (el.annotations or {}).get("tri_vertices")
+    if isinstance(tri_verts_img, (list, tuple)) and len(tri_verts_img) == 3:
+        sch_vs = [px_to_sch(float(v[0]), float(v[1])) for v in tri_verts_img]
+        return (
+            min(v[0] for v in sch_vs),
+            min(v[1] for v in sch_vs),
+            max(v[0] for v in sch_vs),
+            max(v[1] for v in sch_vs),
+        )
+    if by_side["T"]:
+        wy0 = max(wy0, min(p["raw_y"] for p in by_side["T"]))
+    if by_side["B"]:
+        wy1 = min(wy1, max(p["raw_y"] for p in by_side["B"]))
+    if by_side["L"]:
+        wx0 = max(wx0, min(p["raw_x"] for p in by_side["L"]))
+    if by_side["R"]:
+        wx1 = min(wx1, max(p["raw_x"] for p in by_side["R"]))
+    if wx1 < wx0:
+        wx0, wx1 = wx1, wx0
+    if wy1 < wy0:
+        wy0, wy1 = wy1, wy0
+    return wx0, wy0, wx1, wy1
+
+
+def _choose_edge_step(side_a: List[Dict[str, Any]], side_b: List[Dict[str, Any]], axis_key: str, span: int) -> int:
+    """Pin pitch (16 or 32) for a pair of opposite package edges."""
+    max_n = max(len(side_a), len(side_b))
+    if max_n < 2:
+        return 16
+    if span < (max_n - 1) * 32 + 32:
+        return 16
+    raw_gaps: List[int] = []
+    has_anchored = False
+    for grp in (side_a, side_b):
+        if any(p.get("has_wire_target") for p in grp):
+            has_anchored = True
+        if len(grp) >= 2:
+            vals = sorted(p[axis_key] for p in grp)
+            raw_gaps.extend(vals[i + 1] - vals[i] for i in range(len(vals) - 1))
+    if has_anchored and raw_gaps:
+        # With known wire tracks, keep 16u if any two real pins sit < 32u apart
+        nz_gaps = [g for g in raw_gaps if g > 0]
+        if nz_gaps and min(nz_gaps) < 32:
+            return 16
+    if raw_gaps and float(np.median(raw_gaps)) >= 28.0:
+        return 32
+    return 16
+
+
+def _grow_ic_box(
+    by_side: Dict[str, List[Dict[str, Any]]],
+    box: _Box,
+    anchored: bool,
+) -> Tuple[_Box, int, int]:
+    """
+    Enforce a 64u minimum, widen up to 32u for anchored tracks at the margin, choose edge
+    pitches, and pre-widen so opposite sides share bounds. Returns (box, step_h, step_v).
+    """
+    wx0, wy0, wx1, wy1 = box
     if (wx1 - wx0) < 64:
         pad = snap_to_grid((64 - (wx1 - wx0)) * 0.5)
         wx0 -= pad
@@ -3289,33 +3734,7 @@ def _build_grid_aligned_ic_geometry(
         wy0 -= pad
         wy1 = wy0 + max(64, (wy1 - wy0) + pad)
 
-    def _choose_edge_step(side_a: List[Dict[str, Any]], side_b: List[Dict[str, Any]], axis_key: str, span: int) -> int:
-        max_n = max(len(side_a), len(side_b))
-        if max_n < 2:
-            return 16
-        if span < (max_n - 1) * 32 + 32:
-            return 16
-        raw_gaps: List[int] = []
-        has_anchored = False
-        for grp in (side_a, side_b):
-            if any(p.get("has_wire_target") for p in grp):
-                has_anchored = True
-            if len(grp) >= 2:
-                vals = sorted(p[axis_key] for p in grp)
-                raw_gaps.extend(vals[i + 1] - vals[i] for i in range(len(vals) - 1))
-        if has_anchored and raw_gaps:
-            # When real incoming wire tracks are known, NEVER force 32u spacing if any
-            # two real pins sit 16u apart on their wires — keep 16u so pins stay dead-on!
-            nz_gaps = [g for g in raw_gaps if g > 0]
-            if nz_gaps and min(nz_gaps) < 32:
-                return 16
-        if raw_gaps and float(np.median(raw_gaps)) >= 28.0:
-            return 32
-        return 16
-
-    # Gently widen [wx0, wx1] / [wy0, wy1] up to 32u if an anchored wire track sits right
-    # at/outside the box margin so PAV slot clamping does not push the pin off its wire.
-    if pin_track_targets:
+    if anchored:
         tb_targets = [p["raw_x"] for s in ("T", "B") for p in by_side[s] if p.get("has_wire_target")]
         if tb_targets:
             min_tx, max_tx = min(tb_targets), max(tb_targets)
@@ -3334,7 +3753,6 @@ def _build_grid_aligned_ic_geometry(
     step_h = _choose_edge_step(by_side["T"], by_side["B"], "raw_x", wx1 - wx0)
     step_v = _choose_edge_step(by_side["L"], by_side["R"], "raw_y", wy1 - wy0)
 
-    # Pre-widen [wx0, wx1] / [wy0, wy1] once so opposite sides share identical edge bounds
     max_n_h = max(len(by_side["T"]), len(by_side["B"]), 0)
     if max_n_h >= 1:
         req_w = max(64, (max_n_h - 1) * step_h + 32)
@@ -3354,7 +3772,17 @@ def _build_grid_aligned_ic_geometry(
             bot_add = int(math.ceil(max(0, deficit - top_add) / 16.0)) * 16
             wy0 -= top_add
             wy1 += bot_add
+    return (wx0, wy0, wx1, wy1), step_h, step_v
 
+
+def _place_ic_pins_on_edges(
+    by_side: Dict[str, List[Dict[str, Any]]],
+    box: _Box,
+    step_h: int,
+    step_v: int,
+) -> Tuple[List[Dict[str, Any]], _Box]:
+    """Spread each side's pins on the grid along its edge (may grow the box)."""
+    wx0, wy0, wx1, wy1 = box
     placed_world: List[Dict[str, Any]] = []
     for side in ("T", "B"):
         grp = sorted(by_side[side], key=lambda p: (p["raw_x"], p["order"], p["name"]))
@@ -3377,16 +3805,16 @@ def _build_grid_aligned_ic_geometry(
         ex = wx0 if side == "L" else wx1
         for p, gy in zip(grp, ys_placed):
             placed_world.append({**p, "wx": ex, "wy": gy})
+    return placed_world, (wx0, wy0, wx1, wy1)
 
-    if not placed_world:
-        return False
 
-    # Re-align edge coords cleanly:
-    # - Rectangular ICs place all pins on their outer box edges (wx0, wx1, wy0, wy1).
-    # - Triangular op-amps place base & apex pins on their straight/apex edge AND place
-    #   sloped-edge pins directly ON/OUTSIDE the diagonal triangle hypotenuse (snapped to 16u)
-    #   so sloped pins NEVER project spider-legs into neighboring resistors (e.g. R431/R432)!
-    if is_tri_opamp and tri_apex_dir in ("R", "L"):
+def _snap_pins_to_triangle_walls(placed_world: List[Dict[str, Any]], box: _Box, tri_apex_dir: str) -> None:
+    """
+    Triangular op-amps: base & apex pins on their straight/apex edges, sloped-edge pins
+    on/outside the diagonal wall (16u-snapped) so they never project into neighbours.
+    """
+    wx0, wy0, wx1, wy1 = box
+    if tri_apex_dir in ("R", "L"):
         apex_side = "R" if tri_apex_dir == "R" else "L"
         apex_pins = [p for p in placed_world if p["side"] == apex_side]
         apex_y = int(apex_pins[0]["wy"]) if len(apex_pins) == 1 else snap_to_grid(0.5 * (wy0 + wy1))
@@ -3412,7 +3840,7 @@ def _build_grid_aligned_ic_geometry(
                 t = max(0.05, min(0.92, (float(p["wx"]) - base_x_tri) / denom_x))
                 y_wall = wy1 + t * (apex_y - wy1)
                 p["wy"] = min(wy1, max(apex_y + 16, int(math.ceil(y_wall / 16.0)) * 16))
-    elif is_tri_opamp and tri_apex_dir in ("U", "D"):
+    else:
         apex_side = "D" if tri_apex_dir == "D" else "U"
         apex_pins = [p for p in placed_world if p["side"] == ("B" if apex_side == "D" else "T")]
         apex_x = int(apex_pins[0]["wx"]) if len(apex_pins) == 1 else snap_to_grid(0.5 * (wx0 + wx1))
@@ -3438,21 +3866,25 @@ def _build_grid_aligned_ic_geometry(
                 t = max(0.05, min(0.92, (float(p["wy"]) - base_y_tri) / denom_y))
                 x_wall = wx1 + t * (apex_x - wx1)
                 p["wx"] = min(wx1, max(apex_x + 16, int(math.ceil(x_wall / 16.0)) * 16))
-    else:
-        for p in placed_world:
-            if p["side"] == "T":
-                p["wy"] = wy0
-            elif p["side"] == "B":
-                p["wy"] = wy1
-            elif p["side"] == "L":
-                p["wx"] = wx0
-            elif p["side"] == "R":
-                p["wx"] = wx1
 
-    cx_sch = snap_to_grid(0.5 * (wx0 + wx1))
-    cy_sch = snap_to_grid(0.5 * (wy0 + wy1))
 
-    # Deduplicate names cleanly and emit sorted by pin order
+def _snap_pins_to_box_edges(placed_world: List[Dict[str, Any]], box: _Box) -> None:
+    wx0, wy0, wx1, wy1 = box
+    for p in placed_world:
+        if p["side"] == "T":
+            p["wy"] = wy0
+        elif p["side"] == "B":
+            p["wy"] = wy1
+        elif p["side"] == "L":
+            p["wx"] = wx0
+        elif p["side"] == "R":
+            p["wx"] = wx1
+
+
+def _custom_pins_from_placed(
+    placed_world: List[Dict[str, Any]], cx_sch: int, cy_sch: int
+) -> List[Dict[str, Any]]:
+    """`custom_pins` relative to the package center, sorted by pin order with unique names."""
     placed_world.sort(key=lambda p: (int(p["order"]), str(p["name"])))
     seen_names: Set[str] = set()
     custom_pins: List[Dict[str, Any]] = []
@@ -3473,12 +3905,74 @@ def _build_grid_aligned_ic_geometry(
             "side": str(p["side"]),
             "connected": bool(p["connected"]),
         })
+    return custom_pins
 
+
+def _build_grid_aligned_ic_geometry(
+    el: DetectedElement,
+    comp: ComponentModel,
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    *,
+    pin_track_targets: Optional[Dict[Tuple[str, str], int]] = None,
+) -> bool:
+    """
+    Build exact 16-unit schematic-grid `custom_bbox` and `custom_pins` on `comp`
+    for every multi-pin `ic` (and multi-pin `opamp`/`opamp2` with `>= 4` extracted
+    `ic_pins`).
+
+    Projects `el.bbox` and every extracted `ic_pin` through `px_to_sch`,
+    enforces collision-free minimum edge spacing (`>= 16` or `32` units) while
+    keeping pins aligned with their real incoming wires, centers `(comp.x, comp.y)`
+    on the 16-unit grid with `comp.rotation = "R0"`, and returns True if populated.
+    """
+    ic_pins = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
+    if comp.type == "ic":
+        if not ic_pins:
+            return False
+    elif comp.type in ("opamp", "opamp2"):
+        if len(ic_pins) < 4:
+            return False
+    else:
+        return False
+
+    bx, by, bw, bh = el.bbox
+    wx0, wy0 = px_to_sch(float(bx), float(by))
+    wx1, wy1 = px_to_sch(float(bx + bw), float(by + bh))
+    if wx1 < wx0:
+        wx0, wx1 = wx1, wx0
+    if wy1 < wy0:
+        wy0, wy1 = wy1, wy0
+    box: _Box = (wx0, wy0, wx1, wy1)
+    by_side = _ic_pins_by_side(el, ic_pins, px_to_sch, pin_track_targets)
+
+    is_tri_opamp = (
+        comp.type in ("opamp", "opamp2")
+        or str((el.annotations or {}).get("ic_shape") or "").lower() == "triangle"
+        or str((comp.annotations or {}).get("ic_shape") or "").lower() == "triangle"
+    )
+    tri_apex_dir = ""
+    if is_tri_opamp:
+        # Resolve apex early so sloped-edge pins sit on the diagonal walls, not the bbox corners
+        tri_apex_dir = _triangle_apex_dir(el, comp, by_side)
+        box = _fit_triangle_box(el, by_side, px_to_sch, box)
+
+    box, step_h, step_v = _grow_ic_box(by_side, box, bool(pin_track_targets))
+    placed_world, box = _place_ic_pins_on_edges(by_side, box, step_h, step_v)
+    if not placed_world:
+        return False
+    if is_tri_opamp and tri_apex_dir in ("R", "L", "U", "D"):
+        _snap_pins_to_triangle_walls(placed_world, box, tri_apex_dir)
+    else:
+        _snap_pins_to_box_edges(placed_world, box)
+
+    wx0, wy0, wx1, wy1 = box
+    cx_sch = snap_to_grid(0.5 * (wx0 + wx1))
+    cy_sch = snap_to_grid(0.5 * (wy0 + wy1))
     comp.x = int(cx_sch)
     comp.y = int(cy_sch)
     comp.rotation = "R0"
     comp.custom_bbox = [int(wx0 - cx_sch), int(wy0 - cy_sch), int(wx1 - cx_sch), int(wy1 - cy_sch)]
-    comp.custom_pins = custom_pins
+    comp.custom_pins = _custom_pins_from_placed(placed_world, cx_sch, cy_sch)
     if is_tri_opamp:
         ann_el = el.annotations or {}
         ann_c = comp.annotations if isinstance(comp.annotations, dict) else {}
@@ -3758,6 +4252,259 @@ def _norm_pin_map(pts: Dict[str, Tuple[float, float]]) -> Dict[str, Tuple[float,
     return {k: ((p[0] - mx) / rad, (p[1] - my) / rad) for k, p in pts.items()}
 
 
+_FLIP_180: Dict[str, str] = {
+    "R0": "R180",
+    "R180": "R0",
+    "R90": "R270",
+    "R270": "R90",
+    "M0": "M180",
+    "M180": "M0",
+    "M90": "M270",
+    "M270": "M90",
+}
+_MIRROR_PREF: Dict[str, str] = {
+    "R0": "M0", "M0": "R0", "R90": "M270", "M270": "R90",
+    "R180": "M180", "M180": "R180", "R270": "M90", "M90": "R270",
+}
+
+
+def _align_two_pin_orientation(
+    c_idx: int,
+    el: DetectedElement,
+    comp: ComponentModel,
+    touches: Sequence[PinTouch],
+    wpins: List[Dict[str, Any]],
+    trace: GraphTraceResult,
+) -> None:
+    """
+    Snap a 2-pin part's axis to decisive physical wire entry, and flip an unverified
+    polcap 180 degrees when its traced `+`/`-` keypoints oppose the placed polarity.
+    """
+    phys_h = trace.two_pin_is_horiz.get(c_idx)
+    ann = comp.annotations or {}
+    el_ann = el.annotations or {}
+    has_verified_pol = bool(
+        ann.get("plus_mark")
+        or el_ann.get("plus_mark")
+        or ann.get("diode_verified")
+        or el_ann.get("diode_verified")
+        or comp.type in ("diode", "zener")
+    )
+    p0, p1 = wpins[0], wpins[1]
+    wdx = float(p1["x"] - p0["x"])
+    wdy = float(p1["y"] - p0["y"])
+    rot_is_horiz = abs(wdx) > abs(wdy)
+
+    if phys_h is not None and rot_is_horiz != phys_h and not has_verified_pol:
+        xs = [t.x for t in touches]
+        ys = [t.y for t in touches]
+        spread_x = max(xs) - min(xs)
+        spread_y = max(ys) - min(ys)
+        if (phys_h and spread_x > max(8.0, spread_y * 1.25)) or (
+            (not phys_h) and spread_y > max(8.0, spread_x * 1.25)
+        ):
+            pos_t = next(
+                (t for t in touches if str(t.port_name or "").lower() in ("pos", "+")),
+                None,
+            )
+            if phys_h:
+                new_rot = "R90" if (pos_t is not None and pos_t.x > el.cx) else "R270"
+            else:
+                new_rot = "R180" if (pos_t is not None and pos_t.y > el.cy) else "R0"
+            _set_rotation_preserving_pin_midpoint(comp, el, new_rot)
+            wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+            p0, p1 = wpins[0], wpins[1]
+            wdx = float(p1["x"] - p0["x"])
+            wdy = float(p1["y"] - p0["y"])
+
+    if comp.type == "polcap" and not (ann.get("plus_mark") or el_ann.get("plus_mark")):
+        wlen = math.hypot(wdx, wdy) or 1.0
+        wux, wuy = wdx / wlen, wdy / wlen
+        pos_t = next(
+            (t for t in touches if t.from_keypoint and str(t.port_name or "").lower() in ("pos", "+")),
+            None,
+        )
+        neg_t = next(
+            (t for t in touches if t.from_keypoint and str(t.port_name or "").lower() in ("neg", "-")),
+            None,
+        )
+        if pos_t is not None and neg_t is not None and pos_t.net_name != neg_t.net_name:
+            dot = (neg_t.x - pos_t.x) * wux + (neg_t.y - pos_t.y) * wuy
+            if dot < -4.0:
+                _set_rotation_preserving_pin_midpoint(
+                    comp, el, _FLIP_180.get((comp.rotation or "R0").upper(), "R180")
+                )
+
+
+def _transistor_pin_image_points(
+    c_idx: int,
+    el: DetectedElement,
+    comp: ComponentModel,
+    touches: Sequence[PinTouch],
+    pin_names_set: Set[str],
+    trace: GraphTraceResult,
+) -> Tuple[Dict[str, Tuple[float, float]], Set[str], Dict[str, str]]:
+    """
+    Image position per LTspice pin name from traced touches (net centroid, so inward
+    keypoints still reflect the wire exit side), then vision ports.
+    Returns (img_pts, names traced on anchored nets, keypoint net per name).
+    """
+    name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
+    touches_by_net: Dict[str, List[Tuple[float, float]]] = defaultdict(list)
+    for t in touches:
+        touches_by_net[t.net_name].append((t.x, t.y))
+
+    def _net_centroid(net_nm: str, fallback: Tuple[float, float]) -> Tuple[float, float]:
+        pts_n = touches_by_net.get(net_nm)
+        if not pts_n:
+            return fallback
+        return (
+            sum(p[0] for p in pts_n) / float(len(pts_n)),
+            sum(p[1] for p in pts_n) / float(len(pts_n)),
+        )
+
+    img_pts: Dict[str, Tuple[float, float]] = {}
+    traced_named: Set[str] = set()
+    traced_kp_nets: Dict[str, str] = {}
+    for t in touches:
+        if t.port_name:
+            lt = name_map.get(t.port_name, t.port_name)
+            if lt in pin_names_set:
+                if t.from_keypoint and lt not in traced_kp_nets:
+                    traced_kp_nets[lt] = t.net_name
+                if lt not in img_pts and _is_anchored_net(t.net_name, c_idx, trace.net_to_comp_indices):
+                    img_pts[lt] = _net_centroid(t.net_name, (t.x, t.y))
+                    traced_named.add(lt)
+    # Also accept traced keypoint hits when all 3 keypoints hit 3 distinct real wires
+    if len(set(traced_kp_nets.values())) == 3:
+        for t in touches:
+            if t.from_keypoint and t.port_name:
+                lt = name_map.get(t.port_name, t.port_name)
+                if lt in pin_names_set and lt not in img_pts:
+                    img_pts[lt] = _net_centroid(t.net_name, (t.x, t.y))
+    for p in el.ports:
+        if "x" not in p or "y" not in p or float(p.get("conf", 1.0)) < 0.25:
+            continue
+        lt = name_map.get(str(p.get("name") or ""), str(p.get("name") or ""))
+        if lt in pin_names_set and lt not in img_pts:
+            img_pts[lt] = (float(p["x"]), float(p["y"]))
+    return img_pts, traced_named, traced_kp_nets
+
+
+def _best_named_pin_rotation(
+    comp: ComponentModel, img_pts: Dict[str, Tuple[float, float]], cur_rot: str
+) -> Optional[str]:
+    """Orientation (of all 8) best matching the named pin positions, if clearly better than current."""
+    img_norm = _norm_pin_map(img_pts)
+    best_rot = cur_rot
+    best_err = 1e9
+    cur_err = 1e9
+    for cand_rot in _ALL_8_ROTS:
+        c_pins = get_world_pins(comp.type, 0, 0, cand_rot)
+        lt_norm = _norm_pin_map({wp["name"]: (float(wp["x"]), float(wp["y"])) for wp in c_pins})
+        err = sum(
+            math.hypot(img_norm[k][0] - lt_norm[k][0], img_norm[k][1] - lt_norm[k][1])
+            for k in img_norm
+        )
+        if cand_rot == cur_rot:
+            cur_err = err
+        if err < best_err - 1e-6:
+            best_err = err
+            best_rot = cand_rot
+    if best_rot != cur_rot and best_err + 0.35 < cur_err:
+        return best_rot
+    return None
+
+
+def _best_rim_net_rotation(
+    comp: ComponentModel, net_cents: List[Tuple[float, float]], cur_rot: str
+) -> Optional[str]:
+    """Orientation best matching 3 unnamed rim-net centroids (optimal assignment), mirror flip first."""
+    cx_n = sum(p[0] for p in net_cents) / 3.0
+    cy_n = sum(p[1] for p in net_cents) / 3.0
+    rad_n = max(1e-6, max(math.hypot(p[0] - cx_n, p[1] - cy_n) for p in net_cents))
+    norm_cents = [((p[0] - cx_n) / rad_n, (p[1] - cy_n) / rad_n) for p in net_cents]
+
+    def _rot_perm_err(cand_rot: str) -> float:
+        c_pins = get_world_pins(comp.type, 0, 0, cand_rot)
+        lt_n = _norm_pin_map({wp["name"]: (float(wp["x"]), float(wp["y"])) for wp in c_pins})
+        lt_list = list(lt_n.values())
+        cmat = np.array(
+            [[math.hypot(a[0] - b[0], a[1] - b[1]) for b in lt_list] for a in norm_cents],
+            dtype=np.float64,
+        )
+        ri, ci = linear_sum_assignment(cmat)
+        return float(cmat[ri, ci].sum())
+
+    cur_perm_err = _rot_perm_err(cur_rot)
+    best_rot = cur_rot
+    best_err = cur_perm_err
+    # Prefer the mirror flip of cur_rot (keeps C/E polarity) before full rotations
+    ordered_cands = [_MIRROR_PREF.get(cur_rot, cur_rot)] + [r for r in _ALL_8_ROTS if r != cur_rot]
+    for cand_rot in dict.fromkeys(ordered_cands):
+        e_r = _rot_perm_err(cand_rot)
+        if e_r < best_err - 0.05:
+            best_err = e_r
+            best_rot = cand_rot
+    if best_rot != cur_rot and best_err + 0.45 < cur_perm_err:
+        return best_rot
+    return None
+
+
+def _min_pair_separation(pts: Sequence[Tuple[float, float]]) -> float:
+    return min(
+        math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])
+        for i in range(3)
+        for j in range(i + 1, 3)
+    )
+
+
+def _align_transistor_chirality(
+    c_idx: int,
+    el: DetectedElement,
+    comp: ComponentModel,
+    touches: Sequence[PinTouch],
+    wpins: List[Dict[str, Any]],
+    trace: GraphTraceResult,
+) -> None:
+    """Pick the chirality-matched orientation (R0..R270, M0..M270) from named pins, else rim nets."""
+    ctrl_pin = "B" if comp.type in ("npn", "pnp") else "G"
+    pin_names_set = {wp["name"] for wp in wpins}
+    img_pts, traced_named, traced_kp_nets = _transistor_pin_image_points(
+        c_idx, el, comp, touches, pin_names_set, trace
+    )
+    min_dim = float(max(1, min(el.bbox[2], el.bbox[3])))
+    cur_rot = (comp.rotation or "R0").upper()
+
+    if len(img_pts) == 3 and (
+        ctrl_pin in traced_named
+        or len(traced_named) >= 2
+        or len(set(traced_kp_nets.values())) == 3
+    ):
+        if _min_pair_separation(list(img_pts.values())) >= max(8.0, 0.20 * min_dim):
+            new_rot = _best_named_pin_rotation(comp, img_pts, cur_rot)
+            if new_rot is not None:
+                _set_rotation_preserving_pin_midpoint(comp, el, new_rot)
+                return
+
+    # Fallback for missing/corrupted keypoints: match the 3 distinct anchored rim-wire centroids
+    by_real_net: Dict[str, List[Tuple[float, float]]] = defaultdict(list)
+    for t in touches:
+        if _is_anchored_net(t.net_name, c_idx, trace.net_to_comp_indices):
+            by_real_net[t.net_name].append((t.x, t.y))
+    if len(by_real_net) != 3:
+        return
+    net_cents = [
+        (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+        for pts in by_real_net.values()
+    ]
+    if _min_pair_separation(net_cents) < max(8.0, 0.20 * min_dim):
+        return
+    new_rot = _best_rim_net_rotation(comp, net_cents, cur_rot)
+    if new_rot is not None:
+        _set_rotation_preserving_pin_midpoint(comp, el, new_rot)
+
+
 def _align_component_orientations_to_trace(
     trace: GraphTraceResult,
     comp_elements: List[DetectedElement],
@@ -3767,25 +4514,12 @@ def _align_component_orientations_to_trace(
     Reconcile placed schematic orientations against traced image-space wire entries BEFORE
     pin assignment so:
       1. 2-pin components whose rotation axis contradicts decisive physical wire entry
-         (`phys_is_horiz`) snap to the physical axis (never 90° off their wires).
+         (`phys_is_horiz`) snap to the physical axis (never 90 degrees off their wires).
       2. Unverified `polcap` components whose traced `+` side opposes placed `rotation`
-         flip 180° so symbol polarity and wire sides agree without crossing.
-      3. 3-pin transistors (`npn`, `pnp`, `njf`, `pjf`, `nmos`, `pmos`) select the exact
-         chirality-matched LTspice orientation across all 8 transforms (`R0..R270`,
-         `M0..M270`) so mirrored schematics (e.g. `M0` / `M90` / `M270`) put `B`/`C`/`E`
-         (`G`/`D`/`S`) squarely on the exact side of each traced wire!
+         flip 180 degrees so symbol polarity and wire sides agree without crossing.
+      3. 3-pin transistors select the chirality-matched LTspice orientation across all
+         8 transforms so `B`/`C`/`E` (`G`/`D`/`S`) sit on the side of each traced wire.
     """
-    flip_180 = {
-        "R0": "R180",
-        "R180": "R0",
-        "R90": "R270",
-        "R270": "R90",
-        "M0": "M180",
-        "M180": "M0",
-        "M90": "M270",
-        "M270": "M90",
-    }
-
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if getattr(comp, "custom_pins", None):
             continue
@@ -3793,197 +4527,10 @@ def _align_component_orientations_to_trace(
         if not touches:
             continue
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
-
-        # --- Case 1: 2-pin component axis & unverified-polcap polarity alignment ---
         if len(wpins) == 2 and comp.type in (_SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES):
-            phys_h = trace.two_pin_is_horiz.get(c_idx)
-            ann = comp.annotations or {}
-            el_ann = el.annotations or {}
-            has_verified_pol = bool(
-                ann.get("plus_mark")
-                or el_ann.get("plus_mark")
-                or ann.get("diode_verified")
-                or el_ann.get("diode_verified")
-                or comp.type in ("diode", "zener")
-            )
-            p0, p1 = wpins[0], wpins[1]
-            wdx = float(p1["x"] - p0["x"])
-            wdy = float(p1["y"] - p0["y"])
-            rot_is_horiz = abs(wdx) > abs(wdy)
-
-            if phys_h is not None and rot_is_horiz != phys_h and not has_verified_pol:
-                xs = [t.x for t in touches]
-                ys = [t.y for t in touches]
-                spread_x = max(xs) - min(xs)
-                spread_y = max(ys) - min(ys)
-                if (phys_h and spread_x > max(8.0, spread_y * 1.25)) or (
-                    (not phys_h) and spread_y > max(8.0, spread_x * 1.25)
-                ):
-                    pos_t = next(
-                        (t for t in touches if str(t.port_name or "").lower() in ("pos", "+")),
-                        None,
-                    )
-                    if phys_h:
-                        new_rot = "R90" if (pos_t is not None and pos_t.x > el.cx) else "R270"
-                    else:
-                        new_rot = "R180" if (pos_t is not None and pos_t.y > el.cy) else "R0"
-                    _set_rotation_preserving_pin_midpoint(comp, el, new_rot)
-                    wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
-                    p0, p1 = wpins[0], wpins[1]
-                    wdx = float(p1["x"] - p0["x"])
-                    wdy = float(p1["y"] - p0["y"])
-
-            # For unverified polcap (no detected `+` mark), flip 180° if traced `pos` touch
-            # clearly sits on the opposite side of world `+` pin so polarity & wire side agree.
-            if comp.type == "polcap" and not (ann.get("plus_mark") or el_ann.get("plus_mark")):
-                wlen = math.hypot(wdx, wdy) or 1.0
-                wux, wuy = wdx / wlen, wdy / wlen
-                pos_t = next(
-                    (t for t in touches if t.from_keypoint and str(t.port_name or "").lower() in ("pos", "+")),
-                    None,
-                )
-                neg_t = next(
-                    (t for t in touches if t.from_keypoint and str(t.port_name or "").lower() in ("neg", "-")),
-                    None,
-                )
-                if pos_t is not None and neg_t is not None and pos_t.net_name != neg_t.net_name:
-                    dot = (neg_t.x - pos_t.x) * wux + (neg_t.y - pos_t.y) * wuy
-                    if dot < -4.0:
-                        _set_rotation_preserving_pin_midpoint(
-                            comp, el, flip_180.get((comp.rotation or "R0").upper(), "R180")
-                        )
-            continue
-
-        # --- Case 2: 3-pin transistor 8-way chirality alignment (R0..R270, M0..M270) ---
-        if comp.type in _TRANSISTOR_TYPES and len(wpins) == 3:
-            name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
-            ctrl_pin = "B" if comp.type in ("npn", "pnp") else "G"
-            pin_names_set = {wp["name"] for wp in wpins}
-
-            # Gather image coordinates for each named pin from traced touches & vision ports.
-            # When a named pin's net also has rim touches, average all touches of that net so
-            # slightly inward YOLO keypoints still reflect the exact physical wire exit side!
-            touches_by_net: Dict[str, List[Tuple[float, float]]] = defaultdict(list)
-            for t in touches:
-                touches_by_net[t.net_name].append((t.x, t.y))
-
-            def _net_centroid(net_nm: str, fallback: Tuple[float, float]) -> Tuple[float, float]:
-                pts_n = touches_by_net.get(net_nm)
-                if not pts_n:
-                    return fallback
-                return (
-                    sum(p[0] for p in pts_n) / float(len(pts_n)),
-                    sum(p[1] for p in pts_n) / float(len(pts_n)),
-                )
-
-            img_pts: Dict[str, Tuple[float, float]] = {}
-            traced_named: Set[str] = set()
-            traced_kp_nets: Dict[str, str] = {}
-            for t in touches:
-                if t.port_name:
-                    lt = name_map.get(t.port_name, t.port_name)
-                    if lt in pin_names_set:
-                        if t.from_keypoint and lt not in traced_kp_nets:
-                            traced_kp_nets[lt] = t.net_name
-                        if lt not in img_pts and _is_anchored_net(t.net_name, c_idx, trace.net_to_comp_indices):
-                            img_pts[lt] = _net_centroid(t.net_name, (t.x, t.y))
-                            traced_named.add(lt)
-            # Also accept traced keypoint hits when all 3 keypoints hit 3 distinct real wires
-            if len(set(traced_kp_nets.values())) == 3:
-                for t in touches:
-                    if t.from_keypoint and t.port_name:
-                        lt = name_map.get(t.port_name, t.port_name)
-                        if lt in pin_names_set and lt not in img_pts:
-                            img_pts[lt] = _net_centroid(t.net_name, (t.x, t.y))
-            for p in el.ports:
-                if "x" not in p or "y" not in p or float(p.get("conf", 1.0)) < 0.25:
-                    continue
-                lt = name_map.get(str(p.get("name") or ""), str(p.get("name") or ""))
-                if lt in pin_names_set and lt not in img_pts:
-                    img_pts[lt] = (float(p["x"]), float(p["y"]))
-
-            min_dim = float(max(1, min(el.bbox[2], el.bbox[3])))
-            cur_rot = (comp.rotation or "R0").upper()
-
-            if len(img_pts) == 3 and (
-                ctrl_pin in traced_named
-                or len(traced_named) >= 2
-                or len(set(traced_kp_nets.values())) == 3
-            ):
-                pts_vals = list(img_pts.values())
-                min_pair_sep = min(
-                    math.hypot(pts_vals[i][0] - pts_vals[j][0], pts_vals[i][1] - pts_vals[j][1])
-                    for i in range(3)
-                    for j in range(i + 1, 3)
-                )
-                if min_pair_sep >= max(8.0, 0.20 * min_dim):
-                    img_norm = _norm_pin_map(img_pts)
-                    best_rot = cur_rot
-                    best_err = 1e9
-                    cur_err = 1e9
-                    for cand_rot in _ALL_8_ROTS:
-                        c_pins = get_world_pins(comp.type, 0, 0, cand_rot)
-                        lt_norm = _norm_pin_map({wp["name"]: (float(wp["x"]), float(wp["y"])) for wp in c_pins})
-                        err = sum(
-                            math.hypot(img_norm[k][0] - lt_norm[k][0], img_norm[k][1] - lt_norm[k][1])
-                            for k in img_norm
-                        )
-                        if cand_rot == cur_rot:
-                            cur_err = err
-                        if err < best_err - 1e-6:
-                            best_err = err
-                            best_rot = cand_rot
-                    if best_rot != cur_rot and best_err + 0.35 < cur_err:
-                        _set_rotation_preserving_pin_midpoint(comp, el, best_rot)
-                        continue
-
-            # Fallback when YOLO keypoints were missing/corrupted (e.g. stippled power BJT):
-            # match the 3 distinct connected rim-wire centroids against all 8 orientations.
-            by_real_net: Dict[str, List[Tuple[float, float]]] = defaultdict(list)
-            for t in touches:
-                if _is_anchored_net(t.net_name, c_idx, trace.net_to_comp_indices):
-                    by_real_net[t.net_name].append((t.x, t.y))
-            if len(by_real_net) == 3:
-                net_cents = [
-                    (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
-                    for pts in by_real_net.values()
-                ]
-                rim_min_sep = min(
-                    math.hypot(net_cents[i][0] - net_cents[j][0], net_cents[i][1] - net_cents[j][1])
-                    for i in range(3)
-                    for j in range(i + 1, 3)
-                )
-                if rim_min_sep < max(8.0, 0.20 * min_dim):
-                    continue
-                cx_n = sum(p[0] for p in net_cents) / 3.0
-                cy_n = sum(p[1] for p in net_cents) / 3.0
-                rad_n = max(1e-6, max(math.hypot(p[0] - cx_n, p[1] - cy_n) for p in net_cents))
-                norm_cents = [((p[0] - cx_n) / rad_n, (p[1] - cy_n) / rad_n) for p in net_cents]
-
-                def _rot_perm_err(cand_rot: str) -> float:
-                    c_pins = get_world_pins(comp.type, 0, 0, cand_rot)
-                    lt_n = _norm_pin_map({wp["name"]: (float(wp["x"]), float(wp["y"])) for wp in c_pins})
-                    lt_list = list(lt_n.values())
-                    cmat = np.array(
-                        [[math.hypot(a[0] - b[0], a[1] - b[1]) for b in lt_list] for a in norm_cents],
-                        dtype=np.float64,
-                    )
-                    ri, ci = linear_sum_assignment(cmat)
-                    return float(cmat[ri, ci].sum())
-
-                cur_perm_err = _rot_perm_err(cur_rot)
-                best_rot = cur_rot
-                best_err = cur_perm_err
-                # Prefer mirror flip of cur_rot (keeps C/E polarity intact) before full rotation
-                mirror_pref = {"R0": "M0", "M0": "R0", "R90": "M270", "M270": "R90", "R180": "M180", "M180": "R180", "R270": "M90", "M90": "R270"}
-                ordered_cands = [mirror_pref.get(cur_rot, cur_rot)] + [r for r in _ALL_8_ROTS if r != cur_rot]
-                for cand_rot in dict.fromkeys(ordered_cands):
-                    e_r = _rot_perm_err(cand_rot)
-                    if e_r < best_err - 0.05:
-                        best_err = e_r
-                        best_rot = cand_rot
-                if best_rot != cur_rot and best_err + 0.45 < cur_perm_err:
-                    _set_rotation_preserving_pin_midpoint(comp, el, best_rot)
+            _align_two_pin_orientation(c_idx, el, comp, touches, wpins, trace)
+        elif comp.type in _TRANSISTOR_TYPES and len(wpins) == 3:
+            _align_transistor_chirality(c_idx, el, comp, touches, wpins, trace)
 
 
 def _assign_2pin_along_world_axis(
@@ -4258,143 +4805,92 @@ def _assign_3pin_crystal_pins(
     return pin_assign
 
 
-def _assign_touches_to_world_pins(
+def _pt_to_segment_dist(px_f: float, py_f: float, seg: TraceSegment) -> float:
+    dx = seg.x2 - seg.x1
+    dy = seg.y2 - seg.y1
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-6:
+        return math.hypot(px_f - seg.x1, py_f - seg.y1)
+    t_param = max(0.0, min(1.0, ((px_f - seg.x1) * dx + (py_f - seg.y1) * dy) / l2))
+    return math.hypot(px_f - (seg.x1 + t_param * dx), py_f - (seg.y1 + t_param * dy))
+
+
+def _assign_custom_ic_pins(
+    el: DetectedElement,
+    wpins: List[Dict[str, Any]],
+    touches: List[PinTouch],
+    ic_pins_meta: Sequence[Dict[str, Any]],
+    traced_segments: Optional[Sequence[TraceSegment]],
+) -> Dict[str, str]:
+    """Multi-pin IC / hybrid op-amp: named touches, else nearest touch / wire to the ic_pin port."""
+    pin_assign_ic: Dict[str, str] = {}
+    ic_pin_by_name: Dict[str, Dict[str, Any]] = {
+        str(ip.get("pin", "")).strip(): ip for ip in ic_pins_meta if str(ip.get("pin", "")).strip()
+    }
+    by_port_name: Dict[str, List[PinTouch]] = defaultdict(list)
+    for t in touches:
+        if t.port_name:
+            raw_pn = str(t.port_name).strip()
+            norm_pn = raw_pn[3:] if raw_pn.lower().startswith("pin") else raw_pn
+            by_port_name[norm_pn].append(t)
+            by_port_name[raw_pn].append(t)
+
+    for wp in wpins:
+        if wp.get("connected") is False:
+            continue
+        pname = str(wp["name"])
+        named_hits = by_port_name.get(pname)
+        if named_hits:
+            best_t = min(named_hits, key=lambda t: (t.dist, 0 if t.from_keypoint else 1))
+            pin_assign_ic[pname] = best_t.net_name
+            continue
+        ip = ic_pin_by_name.get(pname)
+        if ip is not None:
+            ix = float(ip.get("port_x", ip.get("x", el.cx)))
+            iy = float(ip.get("port_y", ip.get("y", el.cy)))
+            if touches:
+                best_t = min(touches, key=lambda t: math.hypot(t.x - ix, t.y - iy))
+                if math.hypot(best_t.x - ix, best_t.y - iy) <= 28.0:
+                    pin_assign_ic[pname] = best_t.net_name
+                    continue
+            if traced_segments:
+                best_s = None
+                best_d = 22.0
+                for seg in traced_segments:
+                    if not seg.net_name:
+                        continue
+                    d = _pt_to_segment_dist(ix, iy, seg)
+                    if d < best_d:
+                        best_d = d
+                        best_s = seg
+                if best_s is not None:
+                    pin_assign_ic[pname] = best_s.net_name
+                    continue
+        elif touches:
+            wx_p, wy_p = float(wp["x"]), float(wp["y"])
+            best_t = min(touches, key=lambda t: math.hypot(t.x - wx_p, t.y - wy_p))
+            if math.hypot(best_t.x - wx_p, best_t.y - wy_p) <= 32.0:
+                pin_assign_ic[pname] = best_t.net_name
+    return pin_assign_ic
+
+
+def _assign_named_keypoint_touches(
     c_idx: int,
     el: DetectedElement,
     comp: ComponentModel,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
     net_to_comp_set: Dict[str, Set[int]],
-    phys_is_horiz: Optional[bool] = None,
-    traced_segments: Optional[Sequence[TraceSegment]] = None,
+    name_map: Dict[str, str],
+    wpin_dir: Dict[str, Tuple[float, float]],
+    connected_touch_nets: Set[str],
 ) -> Dict[str, str]:
-    """
-    Map traced image touches for component ``el`` onto exact LTspice world pins:
-      - Multi-pin IC / hybrid op-amp (`custom_pins` on `ic`/`opamp*` or `ic_pins` metadata)
-      - Axial + side-pin components (`varres` with `W`; tapped `ind`/`ind_tapped` with `TAP*`)
-      - 2-pin components (`cap`, `varcap`, `res`, `ind`, `polcap`, `diode`, `zener`, `voltage`):
-        ALWAYS uses the exact SIGNED world-pin vector `(p1 - p0)` so left-side wires ALWAYS bind
-        to the left world pin, right to right, top to top, bottom to bottom across ALL rotations!
-      - 3+ pin components (transistors, 3-pin op-amps, transformers): named vision keypoints
-        (filtering dead-end noise specks) + unit-normalized Hungarian geometric assignment.
-    """
-    if not wpins:
-        return {}
-
-    name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
-    ic_pins_meta = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
-
-    # 0. Multi-pin IC / hybrid op-amp path (`comp.custom_pins` on IC/opamp or explicit `ic_pins`):
-    #    Bypassed cleanly for tapped coils (`ind`/`ind_tapped`) so tapped coils use the axial+side matcher!
-    if getattr(comp, "custom_pins", None) and (
-        comp.type in ("ic", "opamp", "opamp2") or bool(ic_pins_meta)
-    ):
-        pin_assign_ic: Dict[str, str] = {}
-        ic_pin_by_name: Dict[str, Dict[str, Any]] = {
-            str(ip.get("pin", "")).strip(): ip for ip in ic_pins_meta if str(ip.get("pin", "")).strip()
-        }
-        by_port_name: Dict[str, List[PinTouch]] = defaultdict(list)
-        for t in touches:
-            if t.port_name:
-                raw_pn = str(t.port_name).strip()
-                norm_pn = raw_pn[3:] if raw_pn.lower().startswith("pin") else raw_pn
-                by_port_name[norm_pn].append(t)
-                by_port_name[raw_pn].append(t)
-
-        def _pt_seg_dist(px_f: float, py_f: float, seg: TraceSegment) -> float:
-            dx = seg.x2 - seg.x1
-            dy = seg.y2 - seg.y1
-            l2 = dx * dx + dy * dy
-            if l2 < 1e-6:
-                return math.hypot(px_f - seg.x1, py_f - seg.y1)
-            t_param = max(0.0, min(1.0, ((px_f - seg.x1) * dx + (py_f - seg.y1) * dy) / l2))
-            return math.hypot(px_f - (seg.x1 + t_param * dx), py_f - (seg.y1 + t_param * dy))
-
-        for wp in wpins:
-            if wp.get("connected") is False:
-                continue
-            pname = str(wp["name"])
-            named_hits = by_port_name.get(pname)
-            if named_hits:
-                best_t = min(named_hits, key=lambda t: (t.dist, 0 if t.from_keypoint else 1))
-                pin_assign_ic[pname] = best_t.net_name
-                continue
-            ip = ic_pin_by_name.get(pname)
-            if ip is not None:
-                ix = float(ip.get("port_x", ip.get("x", el.cx)))
-                iy = float(ip.get("port_y", ip.get("y", el.cy)))
-                if touches:
-                    best_t = min(touches, key=lambda t: math.hypot(t.x - ix, t.y - iy))
-                    if math.hypot(best_t.x - ix, best_t.y - iy) <= 28.0:
-                        pin_assign_ic[pname] = best_t.net_name
-                        continue
-                if traced_segments:
-                    best_s = None
-                    best_d = 22.0
-                    for seg in traced_segments:
-                        if not seg.net_name:
-                            continue
-                        d = _pt_seg_dist(ix, iy, seg)
-                        if d < best_d:
-                            best_d = d
-                            best_s = seg
-                    if best_s is not None:
-                        pin_assign_ic[pname] = best_s.net_name
-                        continue
-            elif touches:
-                wx_p, wy_p = float(wp["x"]), float(wp["y"])
-                best_t = min(touches, key=lambda t: math.hypot(t.x - wx_p, t.y - wy_p))
-                if math.hypot(best_t.x - wx_p, best_t.y - wy_p) <= 32.0:
-                    pin_assign_ic[pname] = best_t.net_name
-        return pin_assign_ic
-
-    if not touches:
-        return {}
-
-    # 0b. Variable resistor (`varres`), middle-tapped coil (`ind_tapped` / tapped `ind`), and 3-pin crystal (`Z101`)
-    if comp.type == "crystal" and len(wpins) >= 3:
-        return _assign_3pin_crystal_pins(el, wpins, touches, name_map)
-    if comp.type == "varres":
-        return _assign_axial_plus_side_pins(el, wpins, touches, ("W",), name_map)
-    if comp.type == "ind_tapped" or (comp.type == "ind" and len(wpins) >= 3):
-        side_names = tuple(
-            str(wp["name"]) for wp in wpins if str(wp["name"]) not in ("1", "2")
-        ) or ("TAP",)
-        return _assign_axial_plus_side_pins(el, wpins, touches, side_names, name_map)
-
-    # 1. 1-pin components (antenna, etc.)
-    if len(wpins) == 1:
-        ordered = sorted(touches, key=lambda t: (-len(net_to_comp_set.get(t.net_name, set())), t.dist))
-        return {wpins[0]["name"]: ordered[0].net_name}
-
-    # 2. 2-pin components (`cap`, `varcap`, `res`, `ind`, `polcap`, `diode`, `zener`, `voltage`)
-    if len(wpins) == 2:
-        return _assign_2pin_along_world_axis(
-            el,
-            wpins[0],
-            wpins[1],
-            touches,
-            name_map,
-            is_polarized=(comp.type in _POLARIZED_2PIN_TYPES),
-        )
-
-    # 3. 3+ pin components (transistors, 3-pin opamps, transformers)
+    """Bind named vision keypoint touches, rejecting dead-end specks and inverted transistor keypoints."""
     pin_assign: Dict[str, str] = {}
     valid_pin_names = {wp["name"] for wp in wpins}
-    connected_touch_nets: Set[str] = {
-        t.net_name for t in touches if _is_anchored_net(t.net_name, c_idx, net_to_comp_set)
-    }
-
-    px_mean = sum(p["x"] for p in wpins) / float(len(wpins))
-    py_mean = sum(p["y"] for p in wpins) / float(len(wpins))
-    p_rad = max(1.0, max(math.hypot(p["x"] - px_mean, p["y"] - py_mean) for p in wpins))
-    wpin_dir: Dict[str, Tuple[float, float]] = {
-        wp["name"]: ((wp["x"] - px_mean) / p_rad, (wp["y"] - py_mean) / p_rad) for wp in wpins
-    }
     el_rx = max(1.0, 0.5 * el.bbox[2])
     el_ry = max(1.0, 0.5 * el.bbox[3])
     near_real_rad = max(32.0, 0.42 * float(max(el.bbox[2], el.bbox[3])))
-
     used_kp_nets: Set[str] = set()
     for t in touches:
         if t.from_keypoint and t.port_name:
@@ -4403,7 +4899,7 @@ def _assign_touches_to_world_pins(
                 if comp.type in ("opamp", "opamp2", "ic") and t.net_name in used_kp_nets:
                     continue
                 if t.net_name not in connected_touch_nets:
-                    # Reject 0-neighbor dead-end fragments whenever real connected nets are available
+                    # Reject dead-end fragments whenever real connected nets are available
                     if len(connected_touch_nets) >= len(wpins):
                         continue
                     has_nearby_real = any(
@@ -4414,7 +4910,7 @@ def _assign_touches_to_world_pins(
                     )
                     if has_nearby_real:
                         continue
-                # For transistors, guard against a totally inverted/hallucinated YOLO keypoint
+                # Transistors: guard against an inverted/hallucinated keypoint
                 if comp.type in _TRANSISTOR_TYPES and len(connected_touch_nets) >= len(wpins):
                     vx, vy = (t.x - el.cx) / el_rx, (t.y - el.cy) / el_ry
                     vlen = math.hypot(vx, vy)
@@ -4426,10 +4922,21 @@ def _assign_touches_to_world_pins(
                             continue
                 pin_assign[lt_name] = t.net_name
                 used_kp_nets.add(t.net_name)
+    return pin_assign
 
-    if len(pin_assign) == len(wpins):
-        return pin_assign
 
+def _assign_remaining_pins_by_geometry(
+    c_idx: int,
+    el: DetectedElement,
+    wpins: List[Dict[str, Any]],
+    touches: List[PinTouch],
+    net_to_comp_set: Dict[str, Set[int]],
+    wpin_dir: Dict[str, Tuple[float, float]],
+    pin_assign: Dict[str, str],
+) -> None:
+    """Hungarian assignment of unassigned pins to unused touch-net centroids (in place)."""
+    el_rx = max(1.0, 0.5 * el.bbox[2])
+    el_ry = max(1.0, 0.5 * el.bbox[3])
     remaining_wpins = [wp for wp in wpins if wp["name"] not in pin_assign]
     already_used_nets = set(pin_assign.values())
 
@@ -4442,11 +4949,11 @@ def _assign_touches_to_world_pins(
         (tnet, sum(p[0] for p in pts_n) / float(len(pts_n)), sum(p[1] for p in pts_n) / float(len(pts_n)))
         for tnet, pts_n in by_net.items()
     ]
-
     if not net_items or not remaining_wpins:
-        return pin_assign
+        return
 
     if len(net_items) > len(remaining_wpins):
+        # Keep the most informative nets: anchored, new neighbours, most neighbours, ground
         chosen: List[Tuple[str, float, float]] = []
         covered_neighbors: Set[int] = set()
         for un in already_used_nets:
@@ -4483,6 +4990,81 @@ def _assign_touches_to_world_pins(
     for ri, ci in zip(r_ind, c_ind):
         pin_assign[remaining_wpins[ci]["name"]] = net_items[ri][0]
 
+
+def _assign_touches_to_world_pins(
+    c_idx: int,
+    el: DetectedElement,
+    comp: ComponentModel,
+    wpins: List[Dict[str, Any]],
+    touches: List[PinTouch],
+    net_to_comp_set: Dict[str, Set[int]],
+    phys_is_horiz: Optional[bool] = None,
+    traced_segments: Optional[Sequence[TraceSegment]] = None,
+) -> Dict[str, str]:
+    """
+    Map traced image touches for component ``el`` onto exact LTspice world pins:
+      - Multi-pin IC / hybrid op-amp (`custom_pins` on `ic`/`opamp*` or `ic_pins` metadata)
+      - Axial + side-pin components (`varres` with `W`; tapped `ind`/`ind_tapped` with `TAP*`)
+      - 2-pin components: the SIGNED world-pin vector `(p1 - p0)` binds left wires to the
+        left pin, right to right, top to top, bottom to bottom across all rotations.
+      - 3+ pin components (transistors, 3-pin op-amps, transformers): named vision keypoints
+        (filtering dead-end noise specks) + unit-normalized Hungarian geometric assignment.
+    """
+    if not wpins:
+        return {}
+
+    name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
+    ic_pins_meta = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
+
+    # Tapped coils with custom pins skip this and use the axial+side matcher below
+    if getattr(comp, "custom_pins", None) and (
+        comp.type in ("ic", "opamp", "opamp2") or bool(ic_pins_meta)
+    ):
+        return _assign_custom_ic_pins(el, wpins, touches, ic_pins_meta, traced_segments)
+
+    if not touches:
+        return {}
+
+    if comp.type == "crystal" and len(wpins) >= 3:
+        return _assign_3pin_crystal_pins(el, wpins, touches, name_map)
+    if comp.type == "varres":
+        return _assign_axial_plus_side_pins(el, wpins, touches, ("W",), name_map)
+    if comp.type == "ind_tapped" or (comp.type == "ind" and len(wpins) >= 3):
+        side_names = tuple(
+            str(wp["name"]) for wp in wpins if str(wp["name"]) not in ("1", "2")
+        ) or ("TAP",)
+        return _assign_axial_plus_side_pins(el, wpins, touches, side_names, name_map)
+
+    if len(wpins) == 1:
+        ordered = sorted(touches, key=lambda t: (-len(net_to_comp_set.get(t.net_name, set())), t.dist))
+        return {wpins[0]["name"]: ordered[0].net_name}
+
+    if len(wpins) == 2:
+        return _assign_2pin_along_world_axis(
+            el,
+            wpins[0],
+            wpins[1],
+            touches,
+            name_map,
+            is_polarized=(comp.type in _POLARIZED_2PIN_TYPES),
+        )
+
+    # 3+ pin components
+    connected_touch_nets: Set[str] = {
+        t.net_name for t in touches if _is_anchored_net(t.net_name, c_idx, net_to_comp_set)
+    }
+    px_mean = sum(p["x"] for p in wpins) / float(len(wpins))
+    py_mean = sum(p["y"] for p in wpins) / float(len(wpins))
+    p_rad = max(1.0, max(math.hypot(p["x"] - px_mean, p["y"] - py_mean) for p in wpins))
+    wpin_dir: Dict[str, Tuple[float, float]] = {
+        wp["name"]: ((wp["x"] - px_mean) / p_rad, (wp["y"] - py_mean) / p_rad) for wp in wpins
+    }
+    pin_assign = _assign_named_keypoint_touches(
+        c_idx, el, comp, wpins, touches, net_to_comp_set, name_map, wpin_dir, connected_touch_nets
+    )
+    if len(pin_assign) == len(wpins):
+        return pin_assign
+    _assign_remaining_pins_by_geometry(c_idx, el, wpins, touches, net_to_comp_set, wpin_dir, pin_assign)
     return pin_assign
 
 
@@ -4796,6 +5378,189 @@ class _GridWireIndex:
 # Junction Overshoot Stub Trimmer & Clean Same-Net Junction Emitter
 # ---------------------------------------------------------------------------
 
+class _NetStubTrimmer:
+    """Priority-ordered dead-end pruning on one net's planar wire graph."""
+
+    def __init__(
+        self,
+        net_name: str,
+        adj: Dict[Tuple[int, int], Set[Tuple[int, int]]],
+        net_protected: Set[Tuple[int, int]],
+        touches_foreign: Callable[[Tuple[int, int], str], bool],
+        is_body_intrusion: Callable[[Tuple[int, int], Tuple[int, int]], bool],
+        pin_set: Set[Tuple[int, int]],
+        max_overshoot_len: int,
+        max_whisker_len: int,
+        max_crossbar_arm_len: int,
+        max_pin_overshoot_len: int,
+    ) -> None:
+        self.net_name = net_name
+        self.adj = adj
+        self.net_protected = net_protected
+        self.touches_foreign = touches_foreign
+        self.is_body_intrusion = is_body_intrusion
+        self.pin_set = pin_set
+        self.max_overshoot_len = max_overshoot_len
+        self.max_whisker_len = max_whisker_len
+        self.max_crossbar_arm_len = max_crossbar_arm_len
+        self.max_pin_overshoot_len = max_pin_overshoot_len
+        # Axes ("H"/"V") that had a collinear overshoot trimmed at each vertex
+        self.trimmed_axes: Dict[Tuple[int, int], Set[str]] = defaultdict(set)
+
+    def maybe_contract(self, node: Tuple[int, int]) -> None:
+        """Merge an unprotected collinear degree-2 vertex into a single edge."""
+        adj = self.adj
+        if node in self.net_protected or len(adj.get(node, ())) != 2:
+            return
+        a, b = tuple(adj[node])
+        if (a[0] == node[0] == b[0]) or (a[1] == node[1] == b[1]):
+            adj[a].discard(node)
+            adj[b].discard(node)
+            if a != b:
+                adj[a].add(b)
+                adj[b].add(a)
+            del adj[node]
+            self.trimmed_axes.pop(node, None)
+
+    def walk_unprotected_chain(
+        self, prev_pt: Tuple[int, int], cur_pt: Tuple[int, int], init_len: int
+    ) -> Tuple[Tuple[int, int], Tuple[int, int], int]:
+        """Walk through unprotected degree-2 vertices while total length <= max_overshoot_len."""
+        adj = self.adj
+        total = init_len
+        while cur_pt not in self.net_protected and len(adj.get(cur_pt, ())) == 2 and total <= self.max_overshoot_len:
+            n_a, n_b = tuple(adj[cur_pt])
+            nxt_pt = n_b if n_a == prev_pt else n_a
+            total += abs(nxt_pt[0] - cur_pt[0]) + abs(nxt_pt[1] - cur_pt[1])
+            prev_pt, cur_pt = cur_pt, nxt_pt
+        return prev_pt, cur_pt, total
+
+    def classify_leaf(
+        self,
+        u: Tuple[int, int],
+    ) -> Optional[Tuple[int, int, Tuple[int, int], Tuple[int, int], int]]:
+        """
+        Heap item (length, category, leaf, anchor, category) if leaf `u` is a trimmable stub:
+        0 body intrusion, 1 collinear overshoot past a junction, 2 crossbar hat arm,
+        3 short whisker on a straight run, 4 overshoot past a pin, 5 dead-end L-hook chain.
+        """
+        adj = self.adj
+        net_protected = self.net_protected
+        max_overshoot_len = self.max_overshoot_len
+        nbrs = adj.get(u)
+        if not nbrs or len(nbrs) != 1 or u in net_protected:
+            return None
+        v = next(iter(nbrs))
+        vnbrs = adj.get(v)
+        if not vnbrs or len(vnbrs) < 2:
+            return None
+        seg_len = abs(u[0] - v[0]) + abs(u[1] - v[1])
+        if seg_len <= 0:
+            return None
+
+        axis = "H" if u[1] == v[1] else "V"
+        dx, dy = u[0] - v[0], u[1] - v[1]
+        has_opposite = any((o[0] - v[0]) * dx + (o[1] - v[1]) * dy < 0 for o in vnbrs if o != u)
+
+        if not self.touches_foreign(v, self.net_name):
+            if seg_len <= max_overshoot_len and self.is_body_intrusion(v, u):
+                return (seg_len, 0, u, v, 0)
+            if len(vnbrs) >= 3 and has_opposite and seg_len <= max_overshoot_len:
+                return (seg_len, 1, u, v, 1)
+            if axis in self.trimmed_axes.get(v, ()) and (not has_opposite) and seg_len <= self.max_crossbar_arm_len:
+                return (seg_len, 2, u, v, 2)
+            if len(vnbrs) >= 3 and (not has_opposite) and seg_len <= self.max_whisker_len:
+                others = [o for o in vnbrs if o != u]
+                if any(
+                    (a[0] == v[0] == b[0] and (a[1] - v[1]) * (b[1] - v[1]) < 0)
+                    or (a[1] == v[1] == b[1] and (a[0] - v[0]) * (b[0] - v[0]) < 0)
+                    for i_o, a in enumerate(others)
+                    for b in others[i_o + 1 :]
+                ):
+                    return (seg_len, 3, u, v, 3)
+            if v in self.pin_set and len(vnbrs) == 2 and has_opposite and seg_len <= self.max_pin_overshoot_len:
+                return (seg_len, 4, u, v, 4)
+
+        if len(vnbrs) == 2 and v not in net_protected and seg_len < max_overshoot_len:
+            prev_pt, cur_pt, total_len = self.walk_unprotected_chain(u, v, seg_len)
+            if total_len <= max_overshoot_len:
+                bnbrs = adj.get(cur_pt, ())
+                if len(bnbrs) >= 3 and not self.touches_foreign(cur_pt, self.net_name):
+                    bdx, bdy = prev_pt[0] - cur_pt[0], prev_pt[1] - cur_pt[1]
+                    if any((o[0] - cur_pt[0]) * bdx + (o[1] - cur_pt[1]) * bdy < 0 for o in bnbrs if o != prev_pt):
+                        return (total_len, 5, u, cur_pt, 5)
+        return None
+
+    def collect_reachable_leaves(self, start: Tuple[int, int]) -> List[Tuple[int, int]]:
+        adj = self.adj
+        if start not in adj:
+            return []
+        out: List[Tuple[int, int]] = [start]
+        for nb in list(adj.get(start, ())):
+            out.append(nb)
+            if nb not in self.net_protected and len(adj.get(nb, ())) == 2:
+                _, end_pt, _ = self.walk_unprotected_chain(start, nb, abs(nb[0] - start[0]) + abs(nb[1] - start[1]))
+                if end_pt in adj and len(adj[end_pt]) == 1:
+                    out.append(end_pt)
+        return out
+
+    def _remove_stub(self, u: Tuple[int, int], v: Tuple[int, int], cat: int) -> None:
+        adj = self.adj
+        trimmed_axes = self.trimmed_axes
+        if cat == 5:
+            # Prune the entire unprotected dead-end L-hook chain from u back to branch v
+            prev_pt = u
+            cur_pt = next(iter(adj[u]))
+            del adj[u]
+            trimmed_axes.pop(u, None)
+            while cur_pt != v:
+                n_a, n_b = tuple(adj[cur_pt])
+                nxt_pt = n_b if n_a == prev_pt else n_a
+                del adj[cur_pt]
+                trimmed_axes.pop(cur_pt, None)
+                prev_pt, cur_pt = cur_pt, nxt_pt
+            axis = "H" if prev_pt[1] == v[1] else "V"
+            adj[v].discard(prev_pt)
+            trimmed_axes[v].add(axis)
+        else:
+            axis = "H" if u[1] == v[1] else "V"
+            adj[v].discard(u)
+            del adj[u]
+            trimmed_axes.pop(u, None)
+            if cat == 1:
+                trimmed_axes[v].add(axis)
+
+    def prune(self) -> None:
+        """Iteratively trim stubs, shortest first (deterministic), re-classifying neighbours."""
+        adj = self.adj
+        heap: List[Tuple[int, int, Tuple[int, int], Tuple[int, int], int]] = []
+        for node in list(adj.keys()):
+            item = self.classify_leaf(node)
+            if item is not None:
+                heapq.heappush(heap, item)
+
+        while heap:
+            item = heapq.heappop(heap)
+            _, _, u, v, cat = item
+            cur = self.classify_leaf(u)
+            if cur != item:
+                continue
+            self._remove_stub(u, v, cat)
+
+            recheck_seeds = list(adj.get(v, ()))
+            recheck_seeds.append(v)
+            self.maybe_contract(v)
+
+            seen_cands: Set[Tuple[int, int]] = set()
+            for seed in recheck_seeds:
+                for cand in self.collect_reachable_leaves(seed):
+                    if cand not in seen_cands and cand in adj:
+                        seen_cands.add(cand)
+                        nxt = self.classify_leaf(cand)
+                        if nxt is not None:
+                            heapq.heappush(heap, nxt)
+
+
 def _trim_junction_overshoot_stubs(
     accepted_wires: Sequence[Tuple[int, int, int, int, str]],
     protected_points: Set[Tuple[int, int]],
@@ -4815,20 +5580,17 @@ def _trim_junction_overshoot_stubs(
     Guarantees:
     - Every point in `protected_points` (component pins + net/ground labels)
       stays strictly covered by its net's wires (never orphaned).
-    - Every true 4-wire connected junction (all 4 arms leading to pins, labels,
-      or connected branches) keeps all 4 arms intact.
+    - Every true 4-wire connected junction keeps all 4 arms intact.
     - Dead-end collinear overshoots (<= `max_overshoot_len`) past intersections,
       dead-end crossbar hats, short perpendicular whiskers (<= `max_whisker_len`),
-      and dead-end 2-pin body intrusions are trimmed smoothly back to the junction
-      or pin, and collinear same-net edges are merged cleanly into maximal segments.
-    - Runs in O(W log W) via per-net bisect spatial indexing + priority heap so
-      9,000-wire large schematics complete in milliseconds.
+      and dead-end 2-pin body intrusions are trimmed back to the junction or pin,
+      and collinear same-net edges are merged into maximal segments.
+    - O(W log W) via per-net bisect spatial indexing + priority heap.
     """
     if not accepted_wires:
         return []
 
-    # 1. Global foreign-wire spatial index (ensures trimming never exposes a new
-    #    endpoint sitting on a foreign-net wire).
+    # Global foreign-wire index (trimming never exposes an endpoint on a foreign-net wire)
     all_h_by_y: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
     all_v_by_x: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
     wires_by_net: Dict[str, List[Tuple[int, int, int, int]]] = {}
@@ -4860,7 +5622,6 @@ def _trim_junction_overshoot_stubs(
                     return True
         return False
 
-    # 2. Pre-bucket protected points and 2-pin component bodies for O(1) lookup
     prot_by_y: Dict[int, List[int]] = defaultdict(list)
     prot_by_x: Dict[int, List[int]] = defaultdict(list)
     for px, py in protected_points:
@@ -4888,149 +5649,12 @@ def _trim_junction_overshoot_stubs(
         return False
 
     trimmed_output: List[Tuple[int, int, int, int, str]] = []
-
-    # 3. Per-net planarization, priority-ordered dead-end pruning, & maximal merging
     for net_name, segs in wires_by_net.items():
         adj, net_protected = _planarize_net_segments(segs, prot_by_y, prot_by_x, anchor_tol=2)
-
-        # Track which axes ("H"/"V") had a collinear overshoot trimmed at each vertex
-        trimmed_axes: Dict[Tuple[int, int], Set[str]] = defaultdict(set)
-
-        def _maybe_contract(node: Tuple[int, int]) -> None:
-            if node in net_protected or len(adj.get(node, ())) != 2:
-                return
-            a, b = tuple(adj[node])
-            if (a[0] == node[0] == b[0]) or (a[1] == node[1] == b[1]):
-                adj[a].discard(node)
-                adj[b].discard(node)
-                if a != b:
-                    adj[a].add(b)
-                    adj[b].add(a)
-                del adj[node]
-                trimmed_axes.pop(node, None)
-
-        def _walk_unprotected_chain(
-            prev_pt: Tuple[int, int], cur_pt: Tuple[int, int], init_len: int
-        ) -> Tuple[Tuple[int, int], Tuple[int, int], int]:
-            """Walk through unprotected degree-2 vertices while total length <= max_overshoot_len."""
-            total = init_len
-            while cur_pt not in net_protected and len(adj.get(cur_pt, ())) == 2 and total <= max_overshoot_len:
-                n_a, n_b = tuple(adj[cur_pt])
-                nxt_pt = n_b if n_a == prev_pt else n_a
-                total += abs(nxt_pt[0] - cur_pt[0]) + abs(nxt_pt[1] - cur_pt[1])
-                prev_pt, cur_pt = cur_pt, nxt_pt
-            return prev_pt, cur_pt, total
-
-        def _classify_leaf(
-            u: Tuple[int, int],
-        ) -> Optional[Tuple[int, int, Tuple[int, int], Tuple[int, int], int]]:
-            nbrs = adj.get(u)
-            if not nbrs or len(nbrs) != 1 or u in net_protected:
-                return None
-            v = next(iter(nbrs))
-            vnbrs = adj.get(v)
-            if not vnbrs or len(vnbrs) < 2:
-                return None
-            seg_len = abs(u[0] - v[0]) + abs(u[1] - v[1])
-            if seg_len <= 0:
-                return None
-
-            axis = "H" if u[1] == v[1] else "V"
-            dx, dy = u[0] - v[0], u[1] - v[1]
-            has_opposite = any((o[0] - v[0]) * dx + (o[1] - v[1]) * dy < 0 for o in vnbrs if o != u)
-
-            if not _touches_foreign(v, net_name):
-                if seg_len <= max_overshoot_len and _is_body_intrusion(v, u):
-                    return (seg_len, 0, u, v, 0)
-                if len(vnbrs) >= 3 and has_opposite and seg_len <= max_overshoot_len:
-                    return (seg_len, 1, u, v, 1)
-                if axis in trimmed_axes.get(v, ()) and (not has_opposite) and seg_len <= max_crossbar_arm_len:
-                    return (seg_len, 2, u, v, 2)
-                if len(vnbrs) >= 3 and (not has_opposite) and seg_len <= max_whisker_len:
-                    others = [o for o in vnbrs if o != u]
-                    if any(
-                        (a[0] == v[0] == b[0] and (a[1] - v[1]) * (b[1] - v[1]) < 0)
-                        or (a[1] == v[1] == b[1] and (a[0] - v[0]) * (b[0] - v[0]) < 0)
-                        for i_o, a in enumerate(others)
-                        for b in others[i_o + 1 :]
-                    ):
-                        return (seg_len, 3, u, v, 3)
-                if v in pin_set and len(vnbrs) == 2 and has_opposite and seg_len <= max_pin_overshoot_len:
-                    return (seg_len, 4, u, v, 4)
-
-            if len(vnbrs) == 2 and v not in net_protected and seg_len < max_overshoot_len:
-                prev_pt, cur_pt, total_len = _walk_unprotected_chain(u, v, seg_len)
-                if total_len <= max_overshoot_len:
-                    bnbrs = adj.get(cur_pt, ())
-                    if len(bnbrs) >= 3 and not _touches_foreign(cur_pt, net_name):
-                        bdx, bdy = prev_pt[0] - cur_pt[0], prev_pt[1] - cur_pt[1]
-                        if any((o[0] - cur_pt[0]) * bdx + (o[1] - cur_pt[1]) * bdy < 0 for o in bnbrs if o != prev_pt):
-                            return (total_len, 5, u, cur_pt, 5)
-            return None
-
-        def _collect_reachable_leaves(start: Tuple[int, int]) -> List[Tuple[int, int]]:
-            if start not in adj:
-                return []
-            out: List[Tuple[int, int]] = [start]
-            for nb in list(adj.get(start, ())):
-                out.append(nb)
-                if nb not in net_protected and len(adj.get(nb, ())) == 2:
-                    _, end_pt, _ = _walk_unprotected_chain(start, nb, abs(nb[0] - start[0]) + abs(nb[1] - start[1]))
-                    if end_pt in adj and len(adj[end_pt]) == 1:
-                        out.append(end_pt)
-            return out
-
-        # 3d. Priority-ordered iterative pruning (shortest overshoot first -> deterministic)
-        heap: List[Tuple[int, int, Tuple[int, int], Tuple[int, int], int]] = []
-        for node in list(adj.keys()):
-            item = _classify_leaf(node)
-            if item is not None:
-                heapq.heappush(heap, item)
-
-        while heap:
-            item = heapq.heappop(heap)
-            _, _, u, v, cat = item
-            cur = _classify_leaf(u)
-            if cur != item:
-                continue
-
-            if cat == 5:
-                # Prune entire unprotected dead-end L-hook chain from u back to branch v
-                prev_pt = u
-                cur_pt = next(iter(adj[u]))
-                del adj[u]
-                trimmed_axes.pop(u, None)
-                while cur_pt != v:
-                    n_a, n_b = tuple(adj[cur_pt])
-                    nxt_pt = n_b if n_a == prev_pt else n_a
-                    del adj[cur_pt]
-                    trimmed_axes.pop(cur_pt, None)
-                    prev_pt, cur_pt = cur_pt, nxt_pt
-                axis = "H" if prev_pt[1] == v[1] else "V"
-                adj[v].discard(prev_pt)
-                trimmed_axes[v].add(axis)
-            else:
-                axis = "H" if u[1] == v[1] else "V"
-                adj[v].discard(u)
-                del adj[u]
-                trimmed_axes.pop(u, None)
-                if cat == 1:
-                    trimmed_axes[v].add(axis)
-
-            recheck_seeds = list(adj.get(v, ()))
-            recheck_seeds.append(v)
-            _maybe_contract(v)
-
-            seen_cands: Set[Tuple[int, int]] = set()
-            for seed in recheck_seeds:
-                for cand in _collect_reachable_leaves(seed):
-                    if cand not in seen_cands and cand in adj:
-                        seen_cands.add(cand)
-                        nxt = _classify_leaf(cand)
-                        if nxt is not None:
-                            heapq.heappush(heap, nxt)
-
-        # 3e. Reconstruct maximal clean orthogonal wires from the pruned planar graph
+        _NetStubTrimmer(
+            net_name, adj, net_protected, _touches_foreign, _is_body_intrusion, pin_set,
+            max_overshoot_len, max_whisker_len, max_crossbar_arm_len, max_pin_overshoot_len,
+        ).prune()
         trimmed_output.extend(_reconstruct_maximal_wires(adj, net_name))
 
     trimmed_output.extend(passthrough_diag)
@@ -5044,42 +5668,37 @@ def _project_pt_to_orth_seg(px: int, py: int, x1: int, y1: int, x2: int, y2: int
     return (x1, snap_to_grid(min(max(py, min(y1, y2)), max(y1, y2))))
 
 
-def _reconnect_projected_net_wires(
-    *,
-    wires_by_net: Dict[str, List[Tuple[int, int, int, int]]],
-    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
-    pin_coord_to_side: Dict[Tuple[int, int], str],
-    custom_connected_pin_coords: Dict[Tuple[int, int], str],
-    conflicts_fn: Callable[[int, int, int, int, str], bool],
-    try_add_fn: Callable[[int, int, int, int, str], bool],
-    outward_pin_coords: Optional[Set[Tuple[int, int]]] = None,
-) -> None:
-    """
-    Layout-following grid-space reconnection pass (runs BEFORE dead-end pruning):
-      1. Multi-candidate pin-to-wire routing (straight, 2-seg L-bend, 3-seg outward/detour
-         dogleg across the top-6 nearest same-net wire targets) for shifted grid pins.
-      2. Same-net grid cluster gap closing (heals 16..128u quantization breaks via conflict-free
-         straight bridges, L-bends, or +-16u/+-32u detours).
-      3. Direct short same-net pin-to-pin bridge (<=96u) when a traced net has no projected wires.
-    """
-    def _pt_on_same_wires(pt: Tuple[int, int], segs: Sequence[Tuple[int, int, int, int]]) -> bool:
-        px, py = pt
-        return any(
-            (y1 == y2 == py and min(x1, x2) - 2 <= px <= max(x1, x2) + 2)
-            or (x1 == x2 == px and min(y1, y2) - 2 <= py <= max(y1, y2) + 2)
-            for x1, y1, x2, y2 in segs
-        )
+def _pt_on_same_wires(pt: Tuple[int, int], segs: Sequence[Tuple[int, int, int, int]]) -> bool:
+    px, py = pt
+    return any(
+        (y1 == y2 == py and min(x1, x2) - 2 <= px <= max(x1, x2) + 2)
+        or (x1 == x2 == px and min(y1, y2) - 2 <= py <= max(y1, y2) + 2)
+        for x1, y1, x2, y2 in segs
+    )
 
-    def _try_add_legs(legs: Sequence[Tuple[int, int, int, int]], tnet: str, min_legs: int = 1) -> bool:
+
+class _GridPairRouter:
+    """Conflict-checked same-net routing between two grid points (straight, L, dogleg, detour)."""
+
+    def __init__(
+        self,
+        conflicts_fn: Callable[[int, int, int, int, str], bool],
+        try_add_fn: Callable[[int, int, int, int, str], bool],
+    ) -> None:
+        self.conflicts_fn = conflicts_fn
+        self.try_add_fn = try_add_fn
+
+    def try_add_legs(self, legs: Sequence[Tuple[int, int, int, int]], tnet: str, min_legs: int = 1) -> bool:
         nz = [lg for lg in legs if (lg[0], lg[1]) != (lg[2], lg[3])]
-        if len(nz) < min_legs or any(conflicts_fn(*lg, tnet) for lg in nz):
+        if len(nz) < min_legs or any(self.conflicts_fn(*lg, tnet) for lg in nz):
             return False
         added = False
         for lg in nz:
-            added = try_add_fn(*lg, tnet) or added
+            added = self.try_add_fn(*lg, tnet) or added
         return added or len(nz) >= 2
 
-    def _try_route_pair(
+    def route(
+        self,
         ax: int,
         ay: int,
         bx: int,
@@ -5090,9 +5709,11 @@ def _reconnect_projected_net_wires(
         is_ic_pin: bool = False,
         allow_detour: bool = True,
     ) -> bool:
+        conflicts_fn = self.conflicts_fn
+        try_add_fn = self.try_add_fn
         if (ax, ay) == (bx, by):
             return True
-        # 1. Direct straight orthogonal segment (+ +-16u/+-32u U-detour around a blocking pin/body)
+        # 1. Straight segment (+ +-16u/+-32u U-detour around a blocking pin/body)
         if ax == bx or ay == by:
             if try_add_fn(ax, ay, bx, by, tnet):
                 return True
@@ -5103,11 +5724,11 @@ def _reconnect_projected_net_wires(
                         if ay == by
                         else [(ax, ay, ax + off, ay), (ax + off, ay, ax + off, by), (ax + off, by, bx, by)]
                     )
-                    if _try_add_legs(legs, tnet):
+                    if self.try_add_legs(legs, tnet):
                         return True
             return False
 
-        # 2. Both 2-segment L-bends (outward-first for IC and transistor pins)
+        # 2. Both 2-segment L-bends (outward-first for side pins)
         elbows = ((ax, by), (bx, ay)) if pside in ("T", "B") else ((bx, ay), (ax, by))
         for ex, ey in elbows:
             if (not conflicts_fn(ax, ay, ex, ey, tnet)) and (not conflicts_fn(ex, ey, bx, by, tnet)):
@@ -5115,7 +5736,7 @@ def _reconnect_projected_net_wires(
                 try_add_fn(ex, ey, bx, by, tnet)
                 return True
 
-        # 3. 3-segment outward step-out dogleg (for IC/transistor pins or short blocked L-bends)
+        # 3. 3-segment outward step-out dogleg, then mid-point Z detours
         if pside in ("T", "B", "L", "R") and (is_ic_pin or allow_detour):
             for step in (16, 32):
                 p1, p2 = {
@@ -5124,7 +5745,7 @@ def _reconnect_projected_net_wires(
                     "L": ((ax - step, ay), (ax - step, by)),
                     "R": ((ax + step, ay), (ax + step, by)),
                 }[pside]
-                if _try_add_legs([(ax, ay, p1[0], p1[1]), (p1[0], p1[1], p2[0], p2[1]), (p2[0], p2[1], bx, by)], tnet):
+                if self.try_add_legs([(ax, ay, p1[0], p1[1]), (p1[0], p1[1], p2[0], p2[1]), (p2[0], p2[1], bx, by)], tnet):
                     return True
         if allow_detour and abs(ax - bx) + abs(ay - by) <= 80:
             mid_x, mid_y = snap_to_grid(0.5 * (ax + bx)), snap_to_grid(0.5 * (ay + by))
@@ -5132,12 +5753,20 @@ def _reconnect_projected_net_wires(
                 [(ax, ay, mid_x, ay), (mid_x, ay, mid_x, by), (mid_x, by, bx, by)],
                 [(ax, ay, ax, mid_y), (ax, mid_y, bx, mid_y), (bx, mid_y, bx, by)],
             ):
-                if _try_add_legs(legs, tnet, min_legs=2):
+                if self.try_add_legs(legs, tnet, min_legs=2):
                     return True
         return False
 
-    # Pass 1: Multi-candidate pin-to-wire routing
-    outward_set = outward_pin_coords or set()
+
+def _route_pins_to_net_wires(
+    router: _GridPairRouter,
+    wires_by_net: Dict[str, List[Tuple[int, int, int, int]]],
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+    pin_coord_to_side: Dict[Tuple[int, int], str],
+    custom_connected_pin_coords: Dict[Tuple[int, int], str],
+    outward_set: Set[Tuple[int, int]],
+) -> None:
+    """Pass 1: route each off-wire pin to one of its 6 best same-net wire targets."""
     for tnet, pcoords in tnet_to_pin_coords.items():
         same_wires = wires_by_net.get(tnet)
         if not same_wires:
@@ -5174,12 +5803,124 @@ def _reconnect_projected_net_wires(
                 if (tx, ty) in tried_targets:
                     continue
                 tried_targets.add((tx, ty))
-                if _try_route_pair(px, py, tx, ty, tnet, pside=pside, is_ic_pin=is_ic_pin, allow_detour=True):
+                if router.route(px, py, tx, ty, tnet, pside=pside, is_ic_pin=is_ic_pin, allow_detour=True):
                     break
                 if len(tried_targets) >= 6:
                     break
 
-    # Pass 2: Same-net grid cluster gap closing (heals 16..128u grid quantization splits!)
+
+def _net_wire_clusters(
+    same_wires: Sequence[Tuple[int, int, int, int]],
+    pin_list: Sequence[Tuple[int, int]],
+) -> Tuple[_IntUnionFind, Dict[int, List[Tuple[int, int]]], Dict[int, List[Tuple[int, int, int, int]]], Dict[int, bool]]:
+    """
+    Connected clusters of one net's wires and pins (wire i -> node i, pin j -> node n_w + j).
+    Returns (union-find, cluster points, cluster segments, cluster has-pin).
+    """
+    n_w, n_p = len(same_wires), len(pin_list)
+    uf = _IntUnionFind()
+    for k in range(n_w + n_p):
+        uf.add(k)
+
+    h_list: List[Tuple[int, int, int, int]] = []
+    v_by_x_c: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
+    h_by_y_c: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
+    for idx, (x1, y1, x2, y2) in enumerate(same_wires):
+        if y1 == y2:
+            lo, hi = (x1, x2) if x1 <= x2 else (x2, x1)
+            h_list.append((lo, hi, y1, idx))
+            h_by_y_c[y1].append((lo, hi, idx))
+        elif x1 == x2:
+            lo, hi = (y1, y2) if y1 <= y2 else (y2, y1)
+            v_by_x_c[x1].append((lo, hi, idx))
+
+    for axis_map in (h_by_y_c, v_by_x_c):
+        for ivals in axis_map.values():
+            if len(ivals) < 2:
+                continue
+            ivals.sort()
+            prev_hi, prev_idx = ivals[0][1], ivals[0][2]
+            for lo, hi, idx in ivals[1:]:
+                if lo <= prev_hi + 2:
+                    uf.union(prev_idx, idx)
+                if hi > prev_hi:
+                    prev_hi, prev_idx = hi, idx
+
+    sorted_vx_c = sorted(v_by_x_c.keys())
+    for hx0, hx1, hy, hidx in h_list:
+        for vx in sorted_vx_c[bisect_left(sorted_vx_c, hx0 - 2) : bisect_right(sorted_vx_c, hx1 + 2)]:
+            for vy0, vy1, vidx in v_by_x_c[vx]:
+                if vy0 - 2 <= hy <= vy1 + 2:
+                    uf.union(hidx, vidx)
+
+    for p_i, (px, py) in enumerate(pin_list):
+        p_node = n_w + p_i
+        for lo, hi, hidx in h_by_y_c.get(py, ()):
+            if lo - 2 <= px <= hi + 2:
+                uf.union(p_node, hidx)
+        for lo, hi, vidx in v_by_x_c.get(px, ()):
+            if lo - 2 <= py <= hi + 2:
+                uf.union(p_node, vidx)
+
+    cluster_pts: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    cluster_segs: Dict[int, List[Tuple[int, int, int, int]]] = defaultdict(list)
+    cluster_has_pin: Dict[int, bool] = defaultdict(bool)
+    for idx, seg in enumerate(same_wires):
+        r = uf.find(idx)
+        cluster_segs[r].append(seg)
+        cluster_pts[r].extend(((seg[0], seg[1]), (seg[2], seg[3])))
+    for p_i, pt in enumerate(pin_list):
+        r = uf.find(n_w + p_i)
+        cluster_pts[r].append(pt)
+        cluster_has_pin[r] = True
+    return uf, cluster_pts, cluster_segs, cluster_has_pin
+
+
+def _cluster_bridge_candidates(
+    roots: Sequence[int],
+    cluster_pts: Dict[int, List[Tuple[int, int]]],
+    cluster_segs: Dict[int, List[Tuple[int, int, int, int]]],
+    cluster_has_pin: Dict[int, bool],
+) -> List[Tuple[int, int, int, Tuple[int, int], Tuple[int, int]]]:
+    """Shortest Manhattan bridge (point-point or point-segment) per cluster pair, sorted by length."""
+    bridge_cands: List[Tuple[int, int, int, Tuple[int, int], Tuple[int, int]]] = []
+    for i, ra in enumerate(roots):
+        pts_a, segs_a = cluster_pts[ra], cluster_segs.get(ra, ())
+        for rb in roots[i + 1 :]:
+            pts_b, segs_b = cluster_pts[rb], cluster_segs.get(rb, ())
+            max_d = 128 if (cluster_has_pin[ra] and cluster_has_pin[rb]) else 96
+            best_pair: Optional[Tuple[int, Tuple[int, int], Tuple[int, int]]] = None
+            for pa in pts_a:
+                for pb in pts_b:
+                    md = abs(pa[0] - pb[0]) + abs(pa[1] - pb[1])
+                    if md <= max_d and (best_pair is None or md < best_pair[0]):
+                        best_pair = (md, pa, pb)
+                for seg in segs_b[:24]:
+                    tp = _project_pt_to_orth_seg(pa[0], pa[1], *seg)
+                    md = abs(pa[0] - tp[0]) + abs(pa[1] - tp[1])
+                    if md <= max_d and (best_pair is None or md < best_pair[0]):
+                        best_pair = (md, pa, tp)
+            for pb in pts_b:
+                for seg in segs_a[:24]:
+                    tp = _project_pt_to_orth_seg(pb[0], pb[1], *seg)
+                    md = abs(pb[0] - tp[0]) + abs(pb[1] - tp[1])
+                    if md <= max_d and (best_pair is None or md < best_pair[0]):
+                        best_pair = (md, tp, pb)
+            if best_pair is not None:
+                bridge_cands.append((best_pair[0], ra, rb, best_pair[1], best_pair[2]))
+    bridge_cands.sort(key=lambda it: it[0])
+    return bridge_cands
+
+
+def _close_net_cluster_gaps(
+    router: _GridPairRouter,
+    wires_by_net: Dict[str, List[Tuple[int, int, int, int]]],
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+) -> None:
+    """
+    Pass 2: heal 16..128u grid quantization splits between same-net clusters; nets with
+    no wires get direct short (<= 96u) pin-to-pin bridges.
+    """
     for tnet, pcoords in tnet_to_pin_coords.items():
         same_wires = wires_by_net.get(tnet, [])
         pin_list = list(dict.fromkeys(pcoords))
@@ -5192,68 +5933,14 @@ def _reconnect_projected_net_wires(
                     ax, ay = pin_list[i]
                     bx, by = pin_list[j]
                     if abs(ax - bx) + abs(ay - by) <= 96:
-                        _try_route_pair(ax, ay, bx, by, tnet, allow_detour=True)
+                        router.route(ax, ay, bx, by, tnet, allow_detour=True)
             continue
 
-        uf = _IntUnionFind()
-        for k in range(n_w + n_p):
-            uf.add(k)
-
-        h_list: List[Tuple[int, int, int, int]] = []
-        v_by_x_c: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
-        h_by_y_c: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
-        for idx, (x1, y1, x2, y2) in enumerate(same_wires):
-            if y1 == y2:
-                lo, hi = (x1, x2) if x1 <= x2 else (x2, x1)
-                h_list.append((lo, hi, y1, idx))
-                h_by_y_c[y1].append((lo, hi, idx))
-            elif x1 == x2:
-                lo, hi = (y1, y2) if y1 <= y2 else (y2, y1)
-                v_by_x_c[x1].append((lo, hi, idx))
-
-        for axis_map in (h_by_y_c, v_by_x_c):
-            for ivals in axis_map.values():
-                if len(ivals) < 2:
-                    continue
-                ivals.sort()
-                prev_hi, prev_idx = ivals[0][1], ivals[0][2]
-                for lo, hi, idx in ivals[1:]:
-                    if lo <= prev_hi + 2:
-                        uf.union(prev_idx, idx)
-                    if hi > prev_hi:
-                        prev_hi, prev_idx = hi, idx
-
-        sorted_vx_c = sorted(v_by_x_c.keys())
-        for hx0, hx1, hy, hidx in h_list:
-            for vx in sorted_vx_c[bisect_left(sorted_vx_c, hx0 - 2) : bisect_right(sorted_vx_c, hx1 + 2)]:
-                for vy0, vy1, vidx in v_by_x_c[vx]:
-                    if vy0 - 2 <= hy <= vy1 + 2:
-                        uf.union(hidx, vidx)
-
-        for p_i, (px, py) in enumerate(pin_list):
-            p_node = n_w + p_i
-            for lo, hi, hidx in h_by_y_c.get(py, ()):
-                if lo - 2 <= px <= hi + 2:
-                    uf.union(p_node, hidx)
-            for lo, hi, vidx in v_by_x_c.get(px, ()):
-                if lo - 2 <= py <= hi + 2:
-                    uf.union(p_node, vidx)
-
-        cluster_pts: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-        cluster_segs: Dict[int, List[Tuple[int, int, int, int]]] = defaultdict(list)
-        cluster_has_pin: Dict[int, bool] = defaultdict(bool)
-        for idx, seg in enumerate(same_wires):
-            r = uf.find(idx)
-            cluster_segs[r].append(seg)
-            cluster_pts[r].extend(((seg[0], seg[1]), (seg[2], seg[3])))
-        for p_i, pt in enumerate(pin_list):
-            r = uf.find(n_w + p_i)
-            cluster_pts[r].append(pt)
-            cluster_has_pin[r] = True
-
+        uf, cluster_pts, cluster_segs, cluster_has_pin = _net_wire_clusters(same_wires, pin_list)
         roots = list(cluster_pts.keys())
         if len(roots) < 2:
             continue
+        # Cap per-cluster candidate points (pins first, then a stride sample)
         for r in roots:
             pts_u = list(dict.fromkeys(cluster_pts[r]))
             if len(pts_u) > 28:
@@ -5261,33 +5948,7 @@ def _reconnect_projected_net_wires(
                 pts_u = list(dict.fromkeys(p_in + pts_u[:: max(1, len(pts_u) // 24)]))[:32]
             cluster_pts[r] = pts_u
 
-        bridge_cands: List[Tuple[int, int, int, Tuple[int, int], Tuple[int, int]]] = []
-        for i, ra in enumerate(roots):
-            pts_a, segs_a = cluster_pts[ra], cluster_segs.get(ra, ())
-            for rb in roots[i + 1 :]:
-                pts_b, segs_b = cluster_pts[rb], cluster_segs.get(rb, ())
-                max_d = 128 if (cluster_has_pin[ra] and cluster_has_pin[rb]) else 96
-                best_pair: Optional[Tuple[int, Tuple[int, int], Tuple[int, int]]] = None
-                for pa in pts_a:
-                    for pb in pts_b:
-                        md = abs(pa[0] - pb[0]) + abs(pa[1] - pb[1])
-                        if md <= max_d and (best_pair is None or md < best_pair[0]):
-                            best_pair = (md, pa, pb)
-                    for seg in segs_b[:24]:
-                        tp = _project_pt_to_orth_seg(pa[0], pa[1], *seg)
-                        md = abs(pa[0] - tp[0]) + abs(pa[1] - tp[1])
-                        if md <= max_d and (best_pair is None or md < best_pair[0]):
-                            best_pair = (md, pa, tp)
-                for pb in pts_b:
-                    for seg in segs_a[:24]:
-                        tp = _project_pt_to_orth_seg(pb[0], pb[1], *seg)
-                        md = abs(pb[0] - tp[0]) + abs(pb[1] - tp[1])
-                        if md <= max_d and (best_pair is None or md < best_pair[0]):
-                            best_pair = (md, tp, pb)
-                if best_pair is not None:
-                    bridge_cands.append((best_pair[0], ra, rb, best_pair[1], best_pair[2]))
-
-        bridge_cands.sort(key=lambda it: it[0])
+        bridge_cands = _cluster_bridge_candidates(roots, cluster_pts, cluster_segs, cluster_has_pin)
         c_uf = _IntUnionFind()
         for r in roots:
             c_uf.add(r)
@@ -5298,9 +5959,35 @@ def _reconnect_projected_net_wires(
                 break
             if c_uf.find(ra) == c_uf.find(rb):
                 continue
-            if _try_route_pair(pa[0], pa[1], pb[0], pb[1], tnet, allow_detour=(md <= 80)):
+            if router.route(pa[0], pa[1], pb[0], pb[1], tnet, allow_detour=(md <= 80)):
                 c_uf.union(ra, rb)
                 merges_done += 1
+
+
+def _reconnect_projected_net_wires(
+    *,
+    wires_by_net: Dict[str, List[Tuple[int, int, int, int]]],
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+    pin_coord_to_side: Dict[Tuple[int, int], str],
+    custom_connected_pin_coords: Dict[Tuple[int, int], str],
+    conflicts_fn: Callable[[int, int, int, int, str], bool],
+    try_add_fn: Callable[[int, int, int, int, str], bool],
+    outward_pin_coords: Optional[Set[Tuple[int, int]]] = None,
+) -> None:
+    """
+    Layout-following grid-space reconnection pass (runs BEFORE dead-end pruning):
+      1. Multi-candidate pin-to-wire routing (straight, 2-seg L-bend, 3-seg outward/detour
+         dogleg across the top-6 nearest same-net wire targets) for shifted grid pins.
+      2. Same-net grid cluster gap closing (heals 16..128u quantization breaks via conflict-free
+         straight bridges, L-bends, or +-16u/+-32u detours).
+      3. Direct short same-net pin-to-pin bridge (<=96u) when a traced net has no projected wires.
+    """
+    router = _GridPairRouter(conflicts_fn, try_add_fn)
+    _route_pins_to_net_wires(
+        router, wires_by_net, tnet_to_pin_coords, pin_coord_to_side, custom_connected_pin_coords,
+        outward_pin_coords or set(),
+    )
+    _close_net_cluster_gaps(router, wires_by_net, tnet_to_pin_coords)
 
 
 def enforce_strictly_connected_wires(
@@ -5823,49 +6510,36 @@ def _build_snapped_wire_tracks(
     return seg_grid
 
 
-def _align_components_to_wire_tracks(
-    trace: GraphTraceResult,
-    comp_elements: Sequence[DetectedElement],
-    components: Sequence[ComponentModel],
-    comp_pin_tnet: Dict[str, Dict[str, str]],
-    seg_grid_map: Dict[int, Tuple[int, int, int, int]],
-    px_to_sch: Callable[[float, float], Tuple[int, int]],
-) -> None:
-    """
-    Wire-Track-First Component Placement (Phase 1):
-      Aligns multi-pin ICs, 3-pin transistors, 2-pin passives / varres, and unified
-      1-pin `ext_port` terminals directly onto the unified 16-unit schematic tracks
-      of their attached traced wires BEFORE wire projection & collision nudging.
+class _WireTrackAligner:
+    """Shared state for wire-track-first component placement (track index + pin locks)."""
 
-      - Multi-pin ICs / op-amps: anchors each connected pin's `custom_pins` coordinate
-        directly onto its incoming perpendicular wire's grid track (`gx` for T/B pins,
-        `gy` for L/R pins), eliminating wall-skimming elbows.
-      - Transistors (`npn/pnp/njf/pjf/nmos/pmos`): decouples the two orthogonal axes —
-        snapping `C`/`E` (`D`/`S`) directly onto their vertical/horizontal wire track and
-        snapping `B` (`G`) directly onto its orthogonal wire track.
-      - 2-pin passives & `varres`: locks transverse axis onto traced axial wires (plus
-        wiper `W` orthogonal wire for `varres` and gentle ±16u bus-rail alignment).
-      - External ports (`ext_port`): snaps pin `"1"` directly onto the line/corner of its
-        incoming/pass-through wire(s), eliminating 16u/32u stubs and U-dips.
-    """
-    if not components or not trace.traced_segments:
-        return
+    def __init__(
+        self,
+        trace: GraphTraceResult,
+        comp_pin_tnet: Dict[str, Dict[str, str]],
+        seg_grid_map: Dict[int, Tuple[int, int, int, int]],
+    ) -> None:
+        self.trace = trace
+        self.comp_pin_tnet = comp_pin_tnet
+        # Traced segments by net, with both image-space and unified grid coordinates
+        self.net_h_segs: Dict[str, List[Tuple[TraceSegment, Tuple[int, int, int, int]]]] = defaultdict(list)
+        self.net_v_segs: Dict[str, List[Tuple[TraceSegment, Tuple[int, int, int, int]]]] = defaultdict(list)
+        for s in trace.traced_segments:
+            if not s.net_name:
+                continue
+            g = seg_grid_map.get(s.id)
+            if g is None:
+                continue
+            gx1, gy1, gx2, gy2 = g
+            if gy1 == gy2 and gx1 != gx2:
+                self.net_h_segs[s.net_name].append((s, (min(gx1, gx2), gy1, max(gx1, gx2), gy1)))
+            elif gx1 == gx2 and gy1 != gy2:
+                self.net_v_segs[s.net_name].append((s, (gx1, min(gy1, gy2), gx1, max(gy1, gy2))))
+        self.ic_world_boxes: List[IcObstacle] = []
+        self.locked_pin_net: Dict[Tuple[int, int], str] = {}
+        self.locked_ext_port_pts: Set[Tuple[int, int]] = set()
 
-    # Index traced segments by net name with both image-space and unified grid coordinates
-    net_h_segs: Dict[str, List[Tuple[TraceSegment, Tuple[int, int, int, int]]]] = defaultdict(list)
-    net_v_segs: Dict[str, List[Tuple[TraceSegment, Tuple[int, int, int, int]]]] = defaultdict(list)
-    for s in trace.traced_segments:
-        if not s.net_name:
-            continue
-        g = seg_grid_map.get(s.id)
-        if g is None:
-            continue
-        gx1, gy1, gx2, gy2 = g
-        if gy1 == gy2 and gx1 != gx2:
-            net_h_segs[s.net_name].append((s, (min(gx1, gx2), gy1, max(gx1, gx2), gy1)))
-        elif gx1 == gx2 and gy1 != gy2:
-            net_v_segs[s.net_name].append((s, (gx1, min(gy1, gy2), gx1, max(gy1, gy2))))
-
+    @staticmethod
     def _pt_to_img_seg_dist(px: float, py: float, s: TraceSegment) -> float:
         if s.orient == "H":
             qx = min(max(px, min(s.x1, s.x2)), max(s.x1, s.x2))
@@ -5873,7 +6547,8 @@ def _align_components_to_wire_tracks(
         qy = min(max(py, min(s.y1, s.y2)), max(s.y1, s.y2))
         return math.hypot(px - 0.5 * (s.x1 + s.x2), py - qy)
 
-    def _best_track_for_pin(
+    def best_track_for_pin(
+        self,
         net_nm: str,
         img_x: float,
         img_y: float,
@@ -5883,8 +6558,8 @@ def _align_components_to_wire_tracks(
         max_img_d: float = 48.0,
         max_grid_shift: int = 48,
     ) -> Optional[Tuple[int, float]]:
-        """Find best unified grid track (`gx` if want_v else `gy`) for a pin touch."""
-        pool = net_v_segs.get(net_nm, ()) if want_v else net_h_segs.get(net_nm, ())
+        """Best unified grid track (`gx` if want_v else `gy`) for a pin touch, with its score."""
+        pool = self.net_v_segs.get(net_nm, ()) if want_v else self.net_h_segs.get(net_nm, ())
         if not pool:
             return None
         best_g: Optional[int] = None
@@ -5894,10 +6569,10 @@ def _align_components_to_wire_tracks(
             g_shift = abs(track - cur_g_coord)
             if g_shift > max_grid_shift:
                 continue
-            d_img = _pt_to_img_seg_dist(img_x, img_y, s)
+            d_img = self._pt_to_img_seg_dist(img_x, img_y, s)
             if d_img > max_img_d:
                 continue
-            # Prefer segments closest in image space + smallest grid shift + longer wire length
+            # Prefer close in image space, small grid shift, and longer wires
             seg_len = float((g3 - g1) if want_v else (g2 - g0))
             score = d_img + 0.35 * g_shift - min(10.0, 0.04 * seg_len)
             if score < best_score:
@@ -5907,15 +6582,132 @@ def _align_components_to_wire_tracks(
             return None
         return best_g, best_score
 
-    # --- 1. Anchor Multi-Pin IC & Op-Amp custom_pins directly onto incoming wire tracks ---
+    def start_locking(self, components: Sequence[ComponentModel]) -> None:
+        """Snapshot IC obstacles and lock pins of all fixed multi-pin components."""
+        self.ic_world_boxes = _get_ic_world_boxes(components)
+        for comp in components:
+            if comp.custom_pins or comp.type in ("ic", "opamp", "opamp2", "transformer", "ind_tapped"):
+                self.lock_comp_pins(comp)
+
+    def lock_comp_pins(self, comp: ComponentModel) -> None:
+        pa = self.comp_pin_tnet.get(comp.id, {})
+        for wp in get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins):
+            pt = (int(wp["x"]), int(wp["y"]))
+            self.locked_pin_net[pt] = pa.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
+            if comp.type == "ext_port":
+                self.locked_ext_port_pts.add(pt)
+
+    def is_safe_shift(self, comp: ComponentModel, dx: int, dy: int, pa: Dict[str, str]) -> bool:
+        if dx == 0 and dy == 0:
+            return True
+        locked_pin_net = self.locked_pin_net
+        wpins = get_world_pins(comp.type, comp.x + dx, comp.y + dy, comp.rotation, custom_pins=comp.custom_pins)
+        if not wpins:
+            return False
+        for wp in wpins:
+            pt = (int(wp["x"]), int(wp["y"]))
+            if _pt_in_ic_interior(pt[0], pt[1], self.ic_world_boxes):
+                return False
+            if comp.type == "ext_port" and pt in self.locked_ext_port_pts:
+                return False
+            my_net = pa.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
+            if pt in locked_pin_net and locked_pin_net[pt] != my_net:
+                return False
+        # 2-pin components: the shifted body span must not swallow an already-locked foreign pin
+        if len(wpins) == 2:
+            p0 = (int(wpins[0]["x"]), int(wpins[0]["y"]))
+            p1 = (int(wpins[1]["x"]), int(wpins[1]["y"]))
+            if p0[1] == p1[1]:
+                lo_x, hi_x = min(p0[0], p1[0]), max(p0[0], p1[0])
+                for (lx, ly) in locked_pin_net:
+                    if ly == p0[1] and lo_x < lx < hi_x:
+                        return False
+            elif p0[0] == p1[0]:
+                lo_y, hi_y = min(p0[1], p1[1]), max(p0[1], p1[1])
+                for (lx, ly) in locked_pin_net:
+                    if lx == p0[0] and lo_y < ly < hi_y:
+                        return False
+        return True
+
+    def pin_img_pos(
+        self,
+        c_idx: int,
+        el: DetectedElement,
+        comp: ComponentModel,
+        pname: str,
+        tnet: Optional[str],
+    ) -> Tuple[float, float]:
+        """Image-space position of a pin: mean of its traced touches, else its port, else center."""
+        name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
+        touches = self.trace.comp_touches.get(c_idx, [])
+        if tnet:
+            matched = [t for t in touches if t.net_name == tnet]
+            named = [t for t in matched if name_map.get(str(t.port_name or ""), str(t.port_name or "")) == pname]
+            use = named or matched
+            if use:
+                return (
+                    sum(t.x for t in use) / float(len(use)),
+                    sum(t.y for t in use) / float(len(use)),
+                )
+        for p in (el.ports or ()):
+            if "x" in p and "y" in p and name_map.get(str(p.get("name") or ""), str(p.get("name") or "")) == pname:
+                return float(p["x"]), float(p["y"])
+        return el.cx, el.cy
+
+    def apply_best_shift(self, comp: ComponentModel, dx: int, dy: int, pa: Dict[str, str]) -> None:
+        """Apply the grid-snapped (dx, dy) shift, else its single-axis parts, if conflict-free."""
+        dx, dy = snap_to_grid(dx), snap_to_grid(dy)
+        for cdx, cdy in ((dx, dy), (dx, 0), (0, dy)):
+            if (cdx != 0 or cdy != 0) and self.is_safe_shift(comp, cdx, cdy, pa):
+                comp.x = int(comp.x + cdx)
+                comp.y = int(comp.y + cdy)
+                return
+
+    def best_vote(
+        self,
+        c_idx: int,
+        el: DetectedElement,
+        comp: ComponentModel,
+        pa: Dict[str, str],
+        pin_names: Sequence[str],
+        cur_coord: int,
+        *,
+        want_v: bool,
+        max_img_d: float,
+        max_grid_shift: int,
+    ) -> Optional[int]:
+        """Lowest-score track among the named pins' tracks (all compared against `cur_coord`)."""
+        votes: List[Tuple[float, int]] = []
+        for pnm in pin_names:
+            tn = pa.get(pnm)
+            if tn:
+                ix, iy = self.pin_img_pos(c_idx, el, comp, pnm, tn)
+                hit = self.best_track_for_pin(
+                    tn, ix, iy, cur_coord, want_v=want_v, max_img_d=max_img_d, max_grid_shift=max_grid_shift
+                )
+                if hit is not None:
+                    votes.append((hit[1], hit[0]))
+        if not votes:
+            return None
+        votes.sort(key=lambda it: it[0])
+        return votes[0][1]
+
+
+def _anchor_ic_pins_to_tracks(
+    al: _WireTrackAligner,
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+) -> None:
+    """Anchor each connected IC / op-amp pin's `custom_pins` coordinate onto its wire's track."""
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if not comp.custom_pins or comp.type not in ("ic", "opamp", "opamp2"):
             continue
         ic_pins_meta = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
         if not ic_pins_meta:
             continue
-        pin_assign = comp_pin_tnet.get(comp.id, {})
-        touches = trace.comp_touches.get(c_idx, [])
+        pin_assign = al.comp_pin_tnet.get(comp.id, {})
+        touches = al.trace.comp_touches.get(c_idx, [])
         bx, by, bw, bh = el.bbox
         pin_targets: Dict[Tuple[str, str], int] = {}
 
@@ -5938,7 +6730,7 @@ def _align_components_to_wire_tracks(
                 continue
             raw_gx, raw_gy = px_to_sch(float(ip.get("x", ix)), float(ip.get("y", iy)))
             want_v = side in ("T", "B")
-            hit = _best_track_for_pin(
+            hit = al.best_track_for_pin(
                 tnet,
                 ix,
                 iy,
@@ -5953,297 +6745,203 @@ def _align_components_to_wire_tracks(
         if pin_targets:
             _build_grid_aligned_ic_geometry(el, comp, px_to_sch, pin_track_targets=pin_targets)
 
-    # --- 2. Build anchored occupancy (IC boxes + fixed multi-pin pins) for safe discrete shifts ---
-    ic_world_boxes = _get_ic_world_boxes(components)
-    locked_pin_net: Dict[Tuple[int, int], str] = {}
-    locked_ext_port_pts: Set[Tuple[int, int]] = set()
 
-    def _in_ic_interior(px: int, py: int) -> bool:
-        return _pt_in_ic_interior(px, py, ic_world_boxes)
+def _transistor_track_shift(
+    al: _WireTrackAligner,
+    c_idx: int,
+    el: DetectedElement,
+    comp: ComponentModel,
+    pa: Dict[str, str],
+    ctrl_nm: str,
+    pair_nms: Tuple[str, str],
+    p_ctrl: Tuple[int, int],
+    p_a: Tuple[int, int],
+    p_b: Tuple[int, int],
+    lock_ax: int,
+) -> Tuple[int, int]:
+    """
+    Decoupled transistor shift. `lock_ax` is the coordinate C/E (D/S) share (0 = x for a
+    vertical pair). Returns (shift along lock_ax from the C/E wires, shift along the other
+    axis from the B/G wire, falling back to a C/E rail within +-32u).
+    """
+    ctrl_ax = 1 - lock_ax
+    d_lock = 0
+    d_ctrl = 0
+    g_lock = al.best_vote(
+        c_idx, el, comp, pa, pair_nms, p_a[lock_ax], want_v=(lock_ax == 0), max_img_d=52.0, max_grid_shift=48
+    )
+    if g_lock is not None:
+        d_lock = g_lock - p_a[lock_ax]
 
-    def _lock_comp_pins(comp: ComponentModel) -> None:
-        pa = comp_pin_tnet.get(comp.id, {})
-        for wp in get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins):
-            pt = (int(wp["x"]), int(wp["y"]))
-            locked_pin_net[pt] = pa.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
-            if comp.type == "ext_port":
-                locked_ext_port_pts.add(pt)
-
-    for comp in components:
-        if comp.custom_pins or comp.type in ("ic", "opamp", "opamp2", "transformer", "ind_tapped"):
-            _lock_comp_pins(comp)
-
-    def _is_safe_shift(comp: ComponentModel, dx: int, dy: int, pa: Dict[str, str]) -> bool:
-        if dx == 0 and dy == 0:
-            return True
-        wpins = get_world_pins(comp.type, comp.x + dx, comp.y + dy, comp.rotation, custom_pins=comp.custom_pins)
-        if not wpins:
-            return False
-        for wp in wpins:
-            pt = (int(wp["x"]), int(wp["y"]))
-            if _in_ic_interior(pt[0], pt[1]):
-                return False
-            if comp.type == "ext_port" and pt in locked_ext_port_pts:
-                return False
-            my_net = pa.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
-            if pt in locked_pin_net and locked_pin_net[pt] != my_net:
-                return False
-        # For 2-pin components, prevent shifted body span from swallowing an already-locked foreign pin
-        if len(wpins) == 2:
-            p0 = (int(wpins[0]["x"]), int(wpins[0]["y"]))
-            p1 = (int(wpins[1]["x"]), int(wpins[1]["y"]))
-            if p0[1] == p1[1]:
-                lo_x, hi_x = min(p0[0], p1[0]), max(p0[0], p1[0])
-                for (lx, ly) in locked_pin_net:
-                    if ly == p0[1] and lo_x < lx < hi_x:
-                        return False
-            elif p0[0] == p1[0]:
-                lo_y, hi_y = min(p0[1], p1[1]), max(p0[1], p1[1])
-                for (lx, ly) in locked_pin_net:
-                    if lx == p0[0] and lo_y < ly < hi_y:
-                        return False
-        return True
-
-    def _pin_img_pos(
-        c_idx: int,
-        el: DetectedElement,
-        comp: ComponentModel,
-        pname: str,
-        tnet: Optional[str],
-    ) -> Tuple[float, float]:
-        name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
-        touches = trace.comp_touches.get(c_idx, [])
-        if tnet:
-            matched = [t for t in touches if t.net_name == tnet]
-            named = [t for t in matched if name_map.get(str(t.port_name or ""), str(t.port_name or "")) == pname]
-            use = named or matched
-            if use:
-                return (
-                    sum(t.x for t in use) / float(len(use)),
-                    sum(t.y for t in use) / float(len(use)),
+    b_tn = pa.get(ctrl_nm)
+    b_hit = None
+    if b_tn:
+        ix, iy = al.pin_img_pos(c_idx, el, comp, ctrl_nm, b_tn)
+        b_hit = al.best_track_for_pin(
+            b_tn, ix, iy, p_ctrl[ctrl_ax], want_v=(ctrl_ax == 0), max_img_d=52.0, max_grid_shift=48
+        )
+    if b_hit is not None:
+        d_ctrl = b_hit[0] - p_ctrl[ctrl_ax]
+    else:
+        rail_votes: List[Tuple[float, int]] = []
+        for pnm, ppt in ((pair_nms[0], p_a), (pair_nms[1], p_b)):
+            tn = pa.get(pnm)
+            if tn:
+                ix, iy = al.pin_img_pos(c_idx, el, comp, pnm, tn)
+                rh = al.best_track_for_pin(
+                    tn, ix, iy, ppt[ctrl_ax], want_v=(ctrl_ax == 0), max_img_d=40.0, max_grid_shift=32
                 )
-        for p in (el.ports or ()):
-            if "x" in p and "y" in p and name_map.get(str(p.get("name") or ""), str(p.get("name") or "")) == pname:
-                return float(p["x"]), float(p["y"])
-        return el.cx, el.cy
+                if rh is not None:
+                    rail_votes.append((rh[1], rh[0] - ppt[ctrl_ax]))
+        if rail_votes:
+            rail_votes.sort(key=lambda it: it[0])
+            d_ctrl = rail_votes[0][1]
+    return d_lock, d_ctrl
 
-    def _apply_best_shift(comp: ComponentModel, dx: int, dy: int, pa: Dict[str, str]) -> None:
-        dx, dy = snap_to_grid(dx), snap_to_grid(dy)
-        for cdx, cdy in ((dx, dy), (dx, 0), (0, dy)):
-            if (cdx != 0 or cdy != 0) and _is_safe_shift(comp, cdx, cdy, pa):
-                comp.x = int(comp.x + cdx)
-                comp.y = int(comp.y + cdy)
-                return
 
-    # --- 3. Align 3-Pin Transistors (decoupled C/E vs B/G orthogonal wire-track lock) ---
+def _align_transistors_to_tracks(
+    al: _WireTrackAligner,
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+) -> None:
+    """3-pin transistors: lock C/E (D/S) onto their wire track and B (G) onto its orthogonal track."""
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if comp.custom_pins or comp.type not in _TRANSISTOR_TYPES:
             continue
-        pa = comp_pin_tnet.get(comp.id, {})
+        pa = al.comp_pin_tnet.get(comp.id, {})
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
         if len(wpins) != 3 or not pa:
-            _lock_comp_pins(comp)
+            al.lock_comp_pins(comp)
             continue
         wmap = {str(wp["name"]): (int(wp["x"]), int(wp["y"])) for wp in wpins}
         ctrl_nm = "B" if comp.type in ("npn", "pnp") else "G"
         pair_nms = ("C", "E") if comp.type in ("npn", "pnp") else ("D", "S")
         if ctrl_nm not in wmap or pair_nms[0] not in wmap or pair_nms[1] not in wmap:
-            _lock_comp_pins(comp)
+            al.lock_comp_pins(comp)
             continue
 
         p_ctrl = wmap[ctrl_nm]
         p_a = wmap[pair_nms[0]]
         p_b = wmap[pair_nms[1]]
         dx, dy = 0, 0
-
         if p_a[0] == p_b[0]:
-            # Vertical C-E (R0/R180/M0/M180): lock X from vertical C/E wires, lock Y from horizontal B wire
-            ce_votes: List[Tuple[float, int]] = []
-            for pnm in pair_nms:
-                tn = pa.get(pnm)
-                if tn:
-                    ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                    hit = _best_track_for_pin(tn, ix, iy, p_a[0], want_v=True, max_img_d=52.0, max_grid_shift=48)
-                    if hit is not None:
-                        ce_votes.append((hit[1], hit[0]))
-            if ce_votes:
-                ce_votes.sort(key=lambda it: it[0])
-                dx = ce_votes[0][1] - p_a[0]
-
-            b_tn = pa.get(ctrl_nm)
-            b_hit = None
-            if b_tn:
-                ix, iy = _pin_img_pos(c_idx, el, comp, ctrl_nm, b_tn)
-                b_hit = _best_track_for_pin(b_tn, ix, iy, p_ctrl[1], want_v=False, max_img_d=52.0, max_grid_shift=48)
-            if b_hit is not None:
-                dy = b_hit[0] - p_ctrl[1]
-            else:
-                # Fallback: if B wire is vertical (no H-track), snap Y onto a C/E horizontal rail within +/-32u
-                rail_votes: List[Tuple[float, int]] = []
-                for pnm, ppt in ((pair_nms[0], p_a), (pair_nms[1], p_b)):
-                    tn = pa.get(pnm)
-                    if tn:
-                        ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                        rh = _best_track_for_pin(tn, ix, iy, ppt[1], want_v=False, max_img_d=40.0, max_grid_shift=32)
-                        if rh is not None:
-                            rail_votes.append((rh[1], rh[0] - ppt[1]))
-                if rail_votes:
-                    rail_votes.sort(key=lambda it: it[0])
-                    dy = rail_votes[0][1]
-
+            # Vertical C-E: X from vertical C/E wires, Y from horizontal B wire
+            dx, dy = _transistor_track_shift(al, c_idx, el, comp, pa, ctrl_nm, pair_nms, p_ctrl, p_a, p_b, 0)
         elif p_a[1] == p_b[1]:
-            # Horizontal C-E (R90/R270/M90/M270): lock Y from horizontal C/E wires, lock X from vertical B wire
-            ce_votes_y: List[Tuple[float, int]] = []
-            for pnm in pair_nms:
-                tn = pa.get(pnm)
-                if tn:
-                    ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                    hit = _best_track_for_pin(tn, ix, iy, p_a[1], want_v=False, max_img_d=52.0, max_grid_shift=48)
-                    if hit is not None:
-                        ce_votes_y.append((hit[1], hit[0]))
-            if ce_votes_y:
-                ce_votes_y.sort(key=lambda it: it[0])
-                dy = ce_votes_y[0][1] - p_a[1]
+            # Horizontal C-E: Y from horizontal C/E wires, X from vertical B wire
+            dy, dx = _transistor_track_shift(al, c_idx, el, comp, pa, ctrl_nm, pair_nms, p_ctrl, p_a, p_b, 1)
+        al.apply_best_shift(comp, dx, dy, pa)
+        al.lock_comp_pins(comp)
 
-            b_tn = pa.get(ctrl_nm)
-            b_hit_x = None
-            if b_tn:
-                ix, iy = _pin_img_pos(c_idx, el, comp, ctrl_nm, b_tn)
-                b_hit_x = _best_track_for_pin(b_tn, ix, iy, p_ctrl[0], want_v=True, max_img_d=52.0, max_grid_shift=48)
-            if b_hit_x is not None:
-                dx = b_hit_x[0] - p_ctrl[0]
+
+def _two_pin_track_shift(
+    al: _WireTrackAligner,
+    c_idx: int,
+    el: DetectedElement,
+    comp: ComponentModel,
+    pa: Dict[str, str],
+    wpins: Sequence[Dict[str, Any]],
+    lock_ax: int,
+) -> Tuple[int, int]:
+    """
+    2-pin / varres shift. `lock_ax` is the coordinate both pins share (0 = x for a vertical
+    part). Returns (transverse lock from axial wires, gentle along-axis shift from the
+    wiper wire or a +-16u perpendicular rail).
+    """
+    cross_ax = 1 - lock_ax
+    p0, p1 = wpins[0], wpins[1]
+    p0_pt = (int(p0["x"]), int(p0["y"]))
+    p1_pt = (int(p1["x"]), int(p1["y"]))
+    p0_nm, p1_nm = str(p0["name"]), str(p1["name"])
+    d_lock = 0
+    d_cross = 0
+    g_lock = al.best_vote(
+        c_idx, el, comp, pa, (p0_nm, p1_nm), p0_pt[lock_ax], want_v=(lock_ax == 0), max_img_d=44.0, max_grid_shift=32
+    )
+    if g_lock is not None:
+        d_lock = g_lock - p0_pt[lock_ax]
+
+    if comp.type == "varres" and len(wpins) >= 3 and "W" in pa:
+        w_pt = (int(wpins[2]["x"]), int(wpins[2]["y"]))
+        ix, iy = al.pin_img_pos(c_idx, el, comp, "W", pa["W"])
+        wh = al.best_track_for_pin(
+            pa["W"], ix, iy, w_pt[cross_ax], want_v=(cross_ax == 0), max_img_d=44.0, max_grid_shift=32
+        )
+        if wh is not None:
+            d_cross = wh[0] - w_pt[cross_ax]
+    else:
+        # Shift +-16u along the body if that puts a pin onto a perpendicular rail without
+        # pulling the other pin off an already-aligned rail.
+        shifts: List[Optional[int]] = []
+        for pnm, ppt in ((p0_nm, p0_pt), (p1_nm, p1_pt)):
+            tn = pa.get(pnm)
+            if tn:
+                ix, iy = al.pin_img_pos(c_idx, el, comp, pnm, tn)
+                rh = al.best_track_for_pin(
+                    tn, ix, iy, ppt[cross_ax], want_v=(cross_ax == 0), max_img_d=34.0, max_grid_shift=16
+                )
+                shifts.append((rh[0] - ppt[cross_ax]) if rh is not None else None)
             else:
-                rail_votes_x: List[Tuple[float, int]] = []
-                for pnm, ppt in ((pair_nms[0], p_a), (pair_nms[1], p_b)):
-                    tn = pa.get(pnm)
-                    if tn:
-                        ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                        rh = _best_track_for_pin(tn, ix, iy, ppt[0], want_v=True, max_img_d=40.0, max_grid_shift=32)
-                        if rh is not None:
-                            rail_votes_x.append((rh[1], rh[0] - ppt[0]))
-                if rail_votes_x:
-                    rail_votes_x.sort(key=lambda it: it[0])
-                    dx = rail_votes_x[0][1]
+                shifts.append(None)
+        if shifts[0] is not None and shifts[1] is not None:
+            if shifts[0] == shifts[1]:
+                d_cross = shifts[0]
+        elif shifts[0] is not None and shifts[0] != 0:
+            d_cross = shifts[0]
+        elif shifts[1] is not None and shifts[1] != 0:
+            d_cross = shifts[1]
+    return d_lock, d_cross
 
-        _apply_best_shift(comp, dx, dy, pa)
-        _lock_comp_pins(comp)
 
-    # --- 4. Align 2-Pin Passives & Variable Resistors (`varres`) onto Traced Wire Tracks ---
-    _two_pin_or_var = _SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES | {"varres"}
+def _align_two_pins_to_tracks(
+    al: _WireTrackAligner,
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+) -> None:
+    """2-pin passives & varres: lock the transverse axis onto their traced axial wires."""
+    two_pin_or_var = _SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES | {"varres"}
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
-        if comp.custom_pins or comp.type not in _two_pin_or_var:
+        if comp.custom_pins or comp.type not in two_pin_or_var:
             continue
-        pa = comp_pin_tnet.get(comp.id, {})
+        pa = al.comp_pin_tnet.get(comp.id, {})
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
         if len(wpins) < 2 or not pa:
-            _lock_comp_pins(comp)
+            al.lock_comp_pins(comp)
             continue
-        p0, p1 = wpins[0], wpins[1]
-        p0_pt = (int(p0["x"]), int(p0["y"]))
-        p1_pt = (int(p1["x"]), int(p1["y"]))
-        p0_nm, p1_nm = str(p0["name"]), str(p1["name"])
+        p0_pt = (int(wpins[0]["x"]), int(wpins[0]["y"]))
+        p1_pt = (int(wpins[1]["x"]), int(wpins[1]["y"]))
         dx, dy = 0, 0
-
         if p0_pt[0] == p1_pt[0]:
-            # Vertical component: lock X onto traced vertical wires; gentle Y alignment onto wiper/horizontal rail
-            x_votes: List[Tuple[float, int]] = []
-            for pnm in (p0_nm, p1_nm):
-                tn = pa.get(pnm)
-                if tn:
-                    ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                    hit = _best_track_for_pin(tn, ix, iy, p0_pt[0], want_v=True, max_img_d=44.0, max_grid_shift=32)
-                    if hit is not None:
-                        x_votes.append((hit[1], hit[0]))
-            if x_votes:
-                x_votes.sort(key=lambda it: it[0])
-                dx = x_votes[0][1] - p0_pt[0]
-
-            if comp.type == "varres" and len(wpins) >= 3 and "W" in pa:
-                w_pt = (int(wpins[2]["x"]), int(wpins[2]["y"]))
-                ix, iy = _pin_img_pos(c_idx, el, comp, "W", pa["W"])
-                wh = _best_track_for_pin(pa["W"], ix, iy, w_pt[1], want_v=False, max_img_d=44.0, max_grid_shift=32)
-                if wh is not None:
-                    dy = wh[0] - w_pt[1]
-            else:
-                # Check if shifting Y by +/-16u puts a pin directly onto a perpendicular H-rail
-                # without pulling the other pin off an already-aligned H-rail!
-                y_shifts: List[Optional[int]] = []
-                for pnm, ppt in ((p0_nm, p0_pt), (p1_nm, p1_pt)):
-                    tn = pa.get(pnm)
-                    if tn:
-                        ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                        rh = _best_track_for_pin(tn, ix, iy, ppt[1], want_v=False, max_img_d=34.0, max_grid_shift=16)
-                        y_shifts.append((rh[0] - ppt[1]) if rh is not None else None)
-                    else:
-                        y_shifts.append(None)
-                if y_shifts[0] is not None and y_shifts[1] is not None:
-                    if y_shifts[0] == y_shifts[1]:
-                        dy = y_shifts[0]
-                elif y_shifts[0] is not None and y_shifts[0] != 0:
-                    dy = y_shifts[0]
-                elif y_shifts[1] is not None and y_shifts[1] != 0:
-                    dy = y_shifts[1]
-
+            dx, dy = _two_pin_track_shift(al, c_idx, el, comp, pa, wpins, 0)
         elif p0_pt[1] == p1_pt[1]:
-            # Horizontal component: lock Y onto traced horizontal wires; gentle X alignment onto wiper/vertical rail
-            y_votes: List[Tuple[float, int]] = []
-            for pnm in (p0_nm, p1_nm):
-                tn = pa.get(pnm)
-                if tn:
-                    ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                    hit = _best_track_for_pin(tn, ix, iy, p0_pt[1], want_v=False, max_img_d=44.0, max_grid_shift=32)
-                    if hit is not None:
-                        y_votes.append((hit[1], hit[0]))
-            if y_votes:
-                y_votes.sort(key=lambda it: it[0])
-                dy = y_votes[0][1] - p0_pt[1]
+            dy, dx = _two_pin_track_shift(al, c_idx, el, comp, pa, wpins, 1)
+        al.apply_best_shift(comp, dx, dy, pa)
+        al.lock_comp_pins(comp)
 
-            if comp.type == "varres" and len(wpins) >= 3 and "W" in pa:
-                w_pt = (int(wpins[2]["x"]), int(wpins[2]["y"]))
-                ix, iy = _pin_img_pos(c_idx, el, comp, "W", pa["W"])
-                wh = _best_track_for_pin(pa["W"], ix, iy, w_pt[0], want_v=True, max_img_d=44.0, max_grid_shift=32)
-                if wh is not None:
-                    dx = wh[0] - w_pt[0]
-            else:
-                x_shifts: List[Optional[int]] = []
-                for pnm, ppt in ((p0_nm, p0_pt), (p1_nm, p1_pt)):
-                    tn = pa.get(pnm)
-                    if tn:
-                        ix, iy = _pin_img_pos(c_idx, el, comp, pnm, tn)
-                        rh = _best_track_for_pin(tn, ix, iy, ppt[0], want_v=True, max_img_d=34.0, max_grid_shift=16)
-                        x_shifts.append((rh[0] - ppt[0]) if rh is not None else None)
-                    else:
-                        x_shifts.append(None)
-                if x_shifts[0] is not None and x_shifts[1] is not None:
-                    if x_shifts[0] == x_shifts[1]:
-                        dx = x_shifts[0]
-                elif x_shifts[0] is not None and x_shifts[0] != 0:
-                    dx = x_shifts[0]
-                elif x_shifts[1] is not None and x_shifts[1] != 0:
-                    dx = x_shifts[1]
 
-        _apply_best_shift(comp, dx, dy, pa)
-        _lock_comp_pins(comp)
-
-    # --- 5. Align Unified 1-Pin External Ports (`ext_port`) Directly onto Wire Tracks ---
+def _align_ext_ports_to_tracks(
+    al: _WireTrackAligner,
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+) -> None:
+    """1-pin ext_ports: snap pin "1" onto the line or corner of its incoming wire(s)."""
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if comp.type != "ext_port":
             continue
-        pa = comp_pin_tnet.get(comp.id, {})
+        pa = al.comp_pin_tnet.get(comp.id, {})
         tn = pa.get("1")
         if not tn:
-            _lock_comp_pins(comp)
+            al.lock_comp_pins(comp)
             continue
         cx_g, cy_g = int(comp.x), int(comp.y)
-        h_hit = _best_track_for_pin(tn, el.cx, el.cy, cy_g, want_v=False, max_img_d=54.0, max_grid_shift=48)
-        v_hit = _best_track_for_pin(tn, el.cx, el.cy, cx_g, want_v=True, max_img_d=54.0, max_grid_shift=48)
+        h_hit = al.best_track_for_pin(tn, el.cx, el.cy, cy_g, want_v=False, max_img_d=54.0, max_grid_shift=48)
+        v_hit = al.best_track_for_pin(tn, el.cx, el.cy, cx_g, want_v=True, max_img_d=54.0, max_grid_shift=48)
         dx, dy = 0, 0
         if h_hit is not None and v_hit is not None:
-            # Check if both tracks actually meet near the port (L-corner / T-junction)
+            # Both tracks: use the corner unless it is far, then the closer single track
             dx = v_hit[0] - cx_g
             dy = h_hit[0] - cy_g
             if abs(dx) + abs(dy) > 64:
-                # Pick whichever single track is closer in image space
                 if h_hit[1] <= v_hit[1]:
                     dx, dy = 0, h_hit[0] - cy_g
                 else:
@@ -6252,34 +6950,42 @@ def _align_components_to_wire_tracks(
             dy = h_hit[0] - cy_g
         elif v_hit is not None:
             dx = v_hit[0] - cx_g
-        _apply_best_shift(comp, dx, dy, pa)
-        _lock_comp_pins(comp)
+        al.apply_best_shift(comp, dx, dy, pa)
+        al.lock_comp_pins(comp)
 
 
-def _straighten_pin_micro_elbows(
-    accepted_wires: List[Tuple[int, int, int, int, str]],
+def _align_components_to_wire_tracks(
+    trace: GraphTraceResult,
+    comp_elements: Sequence[DetectedElement],
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
-    labels: List[NetLabelModel],
-    ic_world_boxes: Sequence[Tuple[int, int, int, int]],
-    two_pin_bodies: Sequence[Tuple[Tuple[int, int], Tuple[int, int]]],
-    pin_coord_to_tnet: Dict[Tuple[int, int], str],
-    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
-) -> List[Tuple[int, int, int, int, str]]:
+    seg_grid_map: Dict[int, Tuple[int, int, int, int]],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+) -> None:
     """
-    Post-projection topology-preserving micro-elbow straightener (Phase 1):
-      1. `ext_port` corner-snap: when an `ext_port` sits on a 16u/32u stub ending at a
-         main wire corner `K`, slides the `ext_port` directly onto `K` (and moves its
-         matching net label to `K`) so it lies squarely inline with zero stub elbow.
-      2. L-elbow & Z-dogleg straightening: whenever a pin exits into a <= 32u micro-elbow
-         `P -> K -> Q` (or 3-segment `P -> K1 -> K2 -> Q` dogleg) meeting a perpendicular
-         same-net wire at `Q`, collapses the jog into a single straight wire `P -> Q'`
-         whenever strictly conflict-free (zero foreign-net, IC-interior, or body collisions).
+    Wire-track-first component placement: snap ICs/op-amps, transistors, 2-pin
+    passives/varres and 1-pin ext_ports onto the unified 16u tracks of their attached
+    traced wires before wire projection, using only conflict-free discrete shifts.
     """
-    if not accepted_wires or not components:
-        return accepted_wires
+    if not components or not trace.traced_segments:
+        return
+    al = _WireTrackAligner(trace, comp_pin_tnet, seg_grid_map)
+    _anchor_ic_pins_to_tracks(al, comp_elements, components, px_to_sch)
+    al.start_locking(components)
+    _align_transistors_to_tracks(al, comp_elements, components)
+    _align_two_pins_to_tracks(al, comp_elements, components)
+    _align_ext_ports_to_tracks(al, comp_elements, components)
 
-    # Build quick lookup of component pins, expected outward pin axes, & obstacles
+
+def _index_pin_outward_axes(
+    components: Sequence[ComponentModel],
+) -> Tuple[
+    Dict[Tuple[int, int], List[ComponentModel]],
+    Dict[Tuple[int, int], str],
+    Set[Tuple[int, int]],
+    List[ComponentModel],
+]:
+    """Return (components by pin point, expected outward pin axis, all pin points, ext_port comps)."""
     comp_by_pin: Dict[Tuple[int, int], List[ComponentModel]] = defaultdict(list)
     pin_out_axis: Dict[Tuple[int, int], str] = {}
     all_pin_pts: Set[Tuple[int, int]] = set()
@@ -6317,67 +7023,100 @@ def _straighten_pin_micro_elbows(
             pt = (int(wp["x"]), int(wp["y"]))
             all_pin_pts.add(pt)
             comp_by_pin[pt].append(comp)
+    return comp_by_pin, pin_out_axis, all_pin_pts, ext_port_comps
 
-    h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    for (x1, y1), (x2, y2) in two_pin_bodies:
-        if y1 == y2:
-            h_bodies_by_y[y1].append((min(x1, x2), max(x1, x2)))
-        elif x1 == x2:
-            v_bodies_by_x[x1].append((min(y1, y2), max(y1, y2)))
 
-    def _in_ic(px: int, py: int) -> bool:
-        return _pt_in_ic_interior(px, py, ic_world_boxes)
+def _pt_on_same_net_adj(pt: Tuple[int, int], adj: Dict[Tuple[int, int], Set[Tuple[int, int]]]) -> bool:
+    """True if `pt` is a node of, or lies on an edge of, the planar net graph `adj`."""
+    if pt in adj:
+        return True
+    px, py = pt
+    for u, nbrs in adj.items():
+        for v in nbrs:
+            if u < v:
+                if u[1] == v[1] == py and min(u[0], v[0]) <= px <= max(u[0], v[0]):
+                    return True
+                if u[0] == v[0] == px and min(u[1], v[1]) <= py <= max(u[1], v[1]):
+                    return True
+    return False
 
-    # Group wires by net & build per-net planar graphs
-    segs_by_net: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
-    for x1, y1, x2, y2, wn in accepted_wires:
-        if (x1, y1) != (x2, y2):
-            segs_by_net[wn].append((x1, y1, x2, y2))
 
-    label_pts: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in labels}
-    special_by_y: Dict[int, List[int]] = defaultdict(list)
-    special_by_x: Dict[int, List[int]] = defaultdict(list)
-    for pt in (all_pin_pts | label_pts):
-        special_by_y[pt[1]].append(pt[0])
-        special_by_x[pt[0]].append(pt[1])
+def _axis_of(a: Tuple[int, int], b: Tuple[int, int]) -> str:
+    return "H" if a[1] == b[1] else "V"
 
-    net_adjs: Dict[str, Dict[Tuple[int, int], Set[Tuple[int, int]]]] = {}
-    for net_nm, nsegs in segs_by_net.items():
-        adj, _ = _planarize_net_segments(nsegs, special_by_y, special_by_x, anchor_tol=0)
-        net_adjs[net_nm] = adj
 
-    def _build_foreign_index() -> Tuple[
-        Dict[int, List[Tuple[int, int, str]]],
-        Dict[int, List[Tuple[int, int, str]]],
-        Dict[int, List[Tuple[int, str]]],
-        Dict[int, List[Tuple[int, str]]],
-    ]:
-        fh_y: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
-        fv_x: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
-        fp_y: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
-        fp_x: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
-        for pt, tn in pin_coord_to_tnet.items():
-            fp_y[pt[1]].append((pt[0], tn))
-            fp_x[pt[0]].append((pt[1], tn))
-        for nm, adj in net_adjs.items():
+class _ElbowStraightener:
+    """Per-net planar wire graphs plus a foreign-wire/pin index for conflict-free edits."""
+
+    def __init__(
+        self,
+        accepted_wires: List[Tuple[int, int, int, int, str]],
+        components: Sequence[ComponentModel],
+        labels: List[NetLabelModel],
+        ic_world_boxes: Sequence[Tuple[int, int, int, int]],
+        two_pin_bodies: Sequence[Tuple[Tuple[int, int], Tuple[int, int]]],
+        pin_coord_to_tnet: Dict[Tuple[int, int], str],
+    ) -> None:
+        self.ic_world_boxes = ic_world_boxes
+        self.pin_coord_to_tnet = pin_coord_to_tnet
+        (
+            self.comp_by_pin,
+            self.pin_out_axis,
+            self.all_pin_pts,
+            self.ext_port_comps,
+        ) = _index_pin_outward_axes(components)
+
+        self.h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        self.v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        for (x1, y1), (x2, y2) in two_pin_bodies:
+            if y1 == y2:
+                self.h_bodies_by_y[y1].append((min(x1, x2), max(x1, x2)))
+            elif x1 == x2:
+                self.v_bodies_by_x[x1].append((min(y1, y2), max(y1, y2)))
+
+        segs_by_net: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
+        for x1, y1, x2, y2, wn in accepted_wires:
+            if (x1, y1) != (x2, y2):
+                segs_by_net[wn].append((x1, y1, x2, y2))
+
+        self.label_pts: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in labels}
+        self.special_by_y: Dict[int, List[int]] = defaultdict(list)
+        self.special_by_x: Dict[int, List[int]] = defaultdict(list)
+        for pt in (self.all_pin_pts | self.label_pts):
+            self.special_by_y[pt[1]].append(pt[0])
+            self.special_by_x[pt[0]].append(pt[1])
+
+        self.net_adjs: Dict[str, Dict[Tuple[int, int], Set[Tuple[int, int]]]] = {}
+        for net_nm, nsegs in segs_by_net.items():
+            adj, _ = _planarize_net_segments(nsegs, self.special_by_y, self.special_by_x, anchor_tol=0)
+            self.net_adjs[net_nm] = adj
+        self._build_foreign_index()
+
+    def _build_foreign_index(self) -> None:
+        self.fh_y: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+        self.fv_x: Dict[int, List[Tuple[int, int, str]]] = defaultdict(list)
+        self.fp_y: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+        self.fp_x: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+        for pt, tn in self.pin_coord_to_tnet.items():
+            self.fp_y[pt[1]].append((pt[0], tn))
+            self.fp_x[pt[0]].append((pt[1], tn))
+        for nm, adj in self.net_adjs.items():
             for u, nbrs in adj.items():
                 for v in nbrs:
                     if u < v:
                         if u[1] == v[1]:
-                            fh_y[u[1]].append((u[0], v[0], nm))
+                            self.fh_y[u[1]].append((u[0], v[0], nm))
                         elif u[0] == v[0]:
-                            fv_x[u[0]].append((u[1], v[1], nm))
-        return fh_y, fv_x, fp_y, fp_x
+                            self.fv_x[u[0]].append((u[1], v[1], nm))
 
-    fh_y, fv_x, fp_y, fp_x = _build_foreign_index()
-
-    def _seg_conflicts_strict(a: Tuple[int, int], b: Tuple[int, int], net_nm: str) -> bool:
+    def seg_conflicts_strict(self, a: Tuple[int, int], b: Tuple[int, int], net_nm: str) -> bool:
+        """True if a new wire a->b would touch a foreign pin/wire, an IC interior or a 2-pin body."""
+        fh_y, fv_x, fp_y, fp_x = self.fh_y, self.fv_x, self.fp_y, self.fp_x
         x1, y1 = a
         x2, y2 = b
         if a == b or (x1 != x2 and y1 != y2):
             return True
-        if _seg_hits_ic_interior(x1, y1, x2, y2, ic_world_boxes):
+        if _seg_hits_ic_interior(x1, y1, x2, y2, self.ic_world_boxes):
             return True
         if y1 == y2:
             lo, hi = (x1, x2) if x1 <= x2 else (x2, x1)
@@ -6388,7 +7127,7 @@ def _straighten_pin_micro_elbows(
                 for flo, fhi, fnet in fh_y.get(yy, ()):
                     if fnet != net_nm and min(hi, fhi) + 2 >= max(lo, flo):
                         return True
-            for blo, bhi in h_bodies_by_y.get(y1, ()):
+            for blo, bhi in self.h_bodies_by_y.get(y1, ()):
                 if lo < bhi and hi > blo:
                     return True
             # Reject new segment endpoints landing on a foreign perpendicular wire
@@ -6406,7 +7145,7 @@ def _straighten_pin_micro_elbows(
             for flo, fhi, fnet in fv_x.get(xx, ()):
                 if fnet != net_nm and min(hi, fhi) + 2 >= max(lo, flo):
                     return True
-        for blo, bhi in v_bodies_by_x.get(x1, ()):
+        for blo, bhi in self.v_bodies_by_x.get(x1, ()):
             if lo < bhi and hi > blo:
                 return True
         for end_y in (lo, hi):
@@ -6416,29 +7155,32 @@ def _straighten_pin_micro_elbows(
                         return True
         return False
 
-    def _point_has_foreign_wire(pt: Tuple[int, int], net_nm: str) -> bool:
+    def point_has_foreign_wire(self, pt: Tuple[int, int], net_nm: str) -> bool:
         px, py = pt
         for yy in (py - 2, py - 1, py, py + 1, py + 2):
-            for flo, fhi, fnet in fh_y.get(yy, ()):
+            for flo, fhi, fnet in self.fh_y.get(yy, ()):
                 if fnet != net_nm and flo - 2 <= px <= fhi + 2:
                     return True
         for xx in (px - 2, px - 1, px, px + 1, px + 2):
-            for flo, fhi, fnet in fv_x.get(xx, ()):
+            for flo, fhi, fnet in self.fv_x.get(xx, ()):
                 if fnet != net_nm and flo - 2 <= py <= fhi + 2:
                     return True
         return False
 
-    def _add_edge(adj: Dict[Tuple[int, int], Set[Tuple[int, int]]], u: Tuple[int, int], v: Tuple[int, int], net_nm: str) -> None:
+    def add_edge(
+        self, adj: Dict[Tuple[int, int], Set[Tuple[int, int]]], u: Tuple[int, int], v: Tuple[int, int], net_nm: str
+    ) -> None:
         if u == v:
             return
         adj[u].add(v)
         adj[v].add(u)
         if u[1] == v[1]:
-            fh_y[u[1]].append((min(u[0], v[0]), max(u[0], v[0]), net_nm))
+            self.fh_y[u[1]].append((min(u[0], v[0]), max(u[0], v[0]), net_nm))
         elif u[0] == v[0]:
-            fv_x[u[0]].append((min(u[1], v[1]), max(u[1], v[1]), net_nm))
+            self.fv_x[u[0]].append((min(u[1], v[1]), max(u[1], v[1]), net_nm))
 
-    def _remove_edge(adj: Dict[Tuple[int, int], Set[Tuple[int, int]]], u: Tuple[int, int], v: Tuple[int, int]) -> None:
+    @staticmethod
+    def remove_edge(adj: Dict[Tuple[int, int], Set[Tuple[int, int]]], u: Tuple[int, int], v: Tuple[int, int]) -> None:
         if u in adj:
             adj[u].discard(v)
             if not adj[u]:
@@ -6448,184 +7190,291 @@ def _straighten_pin_micro_elbows(
             if not adj[v]:
                 del adj[v]
 
-    # --- Pass 1: Snap `ext_port` sitting on a 16u/32u stub directly onto its wire corner `K` ---
-    changed = False
-    for ep in ext_port_comps:
-        old_pt = (int(ep.x), int(ep.y))
-        if len(comp_by_pin.get(old_pt, ())) > 1:
-            continue
-        tnet = comp_pin_tnet.get(ep.id, {}).get("1")
-        if not tnet or tnet not in net_adjs:
-            continue
-        adj = net_adjs[tnet]
-        nbrs = adj.get(old_pt)
-        if not nbrs or len(nbrs) != 1:
-            continue
-        k_pt = next(iter(nbrs))
-        stub_len = abs(k_pt[0] - old_pt[0]) + abs(k_pt[1] - old_pt[1])
-        if stub_len > 32:
-            continue
-        if k_pt in all_pin_pts or _in_ic(k_pt[0], k_pt[1]) or _point_has_foreign_wire(k_pt, tnet):
-            continue
-        k_nbrs = adj.get(k_pt, set())
-        if len(k_nbrs) < 2:
-            continue
-        # Only snap if k_pt actually turns perpendicular (a real stub elbow!)
-        stub_ax = "H" if k_pt[1] == old_pt[1] else "V"
-        has_perp = any(("H" if nb[1] == k_pt[1] else "V") != stub_ax for nb in k_nbrs if nb != old_pt)
-        if not has_perp:
-            continue
+    def snap_ext_ports_to_corners(
+        self,
+        comp_pin_tnet: Dict[str, Dict[str, str]],
+        tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+        labels: List[NetLabelModel],
+    ) -> bool:
+        """Pass 1: move an ext_port sitting on a <=32u stub onto the stub's wire corner K."""
+        changed = False
+        comp_by_pin = self.comp_by_pin
+        pin_coord_to_tnet = self.pin_coord_to_tnet
+        for ep in self.ext_port_comps:
+            old_pt = (int(ep.x), int(ep.y))
+            if len(comp_by_pin.get(old_pt, ())) > 1:
+                continue
+            tnet = comp_pin_tnet.get(ep.id, {}).get("1")
+            if not tnet or tnet not in self.net_adjs:
+                continue
+            adj = self.net_adjs[tnet]
+            nbrs = adj.get(old_pt)
+            if not nbrs or len(nbrs) != 1:
+                continue
+            k_pt = next(iter(nbrs))
+            stub_len = abs(k_pt[0] - old_pt[0]) + abs(k_pt[1] - old_pt[1])
+            if stub_len > 32:
+                continue
+            if (
+                k_pt in self.all_pin_pts
+                or _pt_in_ic_interior(k_pt[0], k_pt[1], self.ic_world_boxes)
+                or self.point_has_foreign_wire(k_pt, tnet)
+            ):
+                continue
+            k_nbrs = adj.get(k_pt, set())
+            if len(k_nbrs) < 2:
+                continue
+            # Only snap if K actually turns perpendicular (a real stub elbow)
+            stub_ax = _axis_of(k_pt, old_pt)
+            has_perp = any(_axis_of(nb, k_pt) != stub_ax for nb in k_nbrs if nb != old_pt)
+            if not has_perp:
+                continue
 
-        # Move ext_port directly onto k_pt and delete the short stub!
-        ep.x, ep.y = int(k_pt[0]), int(k_pt[1])
-        _remove_edge(adj, old_pt, k_pt)
-        all_pin_pts.discard(old_pt)
-        all_pin_pts.add(k_pt)
-        comp_by_pin[old_pt] = [c for c in comp_by_pin[old_pt] if c is not ep]
-        comp_by_pin[k_pt].append(ep)
-        if pin_coord_to_tnet.get(old_pt) == tnet and not comp_by_pin[old_pt]:
-            del pin_coord_to_tnet[old_pt]
-        pin_coord_to_tnet[k_pt] = tnet
-        if tnet in tnet_to_pin_coords:
-            tnet_to_pin_coords[tnet] = [k_pt if p == old_pt else p for p in tnet_to_pin_coords[tnet]]
-        for lbl in labels:
-            if (int(lbl.x), int(lbl.y)) == old_pt:
-                lbl.x, lbl.y = int(k_pt[0]), int(k_pt[1])
-                label_pts.discard(old_pt)
-                label_pts.add(k_pt)
-        changed = True
+            ep.x, ep.y = int(k_pt[0]), int(k_pt[1])
+            self.remove_edge(adj, old_pt, k_pt)
+            self.all_pin_pts.discard(old_pt)
+            self.all_pin_pts.add(k_pt)
+            comp_by_pin[old_pt] = [c for c in comp_by_pin[old_pt] if c is not ep]
+            comp_by_pin[k_pt].append(ep)
+            if pin_coord_to_tnet.get(old_pt) == tnet and not comp_by_pin[old_pt]:
+                del pin_coord_to_tnet[old_pt]
+            pin_coord_to_tnet[k_pt] = tnet
+            if tnet in tnet_to_pin_coords:
+                tnet_to_pin_coords[tnet] = [k_pt if p == old_pt else p for p in tnet_to_pin_coords[tnet]]
+            for lbl in labels:
+                if (int(lbl.x), int(lbl.y)) == old_pt:
+                    lbl.x, lbl.y = int(k_pt[0]), int(k_pt[1])
+                    self.label_pts.discard(old_pt)
+                    self.label_pts.add(k_pt)
+            changed = True
+        return changed
 
-    # --- Pass 2: Collapse pin-attached <= 32u L-elbows & Z-doglegs onto perpendicular same-net wires ---
-    def _pt_on_same_net_adj(pt: Tuple[int, int], adj: Dict[Tuple[int, int], Set[Tuple[int, int]]]) -> bool:
-        if pt in adj:
-            return True
-        px, py = pt
-        for u, nbrs in adj.items():
-            for v in nbrs:
-                if u < v:
-                    if u[1] == v[1] == py and min(u[0], v[0]) <= px <= max(u[0], v[0]):
-                        return True
-                    if u[0] == v[0] == px and min(u[1], v[1]) <= py <= max(u[1], v[1]):
-                        return True
-        return False
+    def _try_collapse_l_elbow(
+        self,
+        adj: Dict[Tuple[int, int], Set[Tuple[int, int]]],
+        net_nm: str,
+        p_pt: Tuple[int, int],
+        k_pt: Tuple[int, int],
+        q_pt: Tuple[int, int],
+        ax_pk: str,
+        ax_kq: str,
+        len_pk: int,
+        len_kq: int,
+    ) -> bool:
+        """
+        Pattern A: short off-axis L-elbow P -> K (<=32u) -> Q, where P->K leaves P
+        perpendicular to its natural outward axis and Q meets a perpendicular wire.
+        Rewires as P -> Q' (+ Q -> Q'). Valid on-axis leads are never collapsed.
+        """
+        out_ax = self.pin_out_axis.get(p_pt)
+        is_ext_pin = any(c.type == "ext_port" for c in self.comp_by_pin.get(p_pt, ()))
+        is_off_axis = is_ext_pin or ((out_ax is not None) and (ax_pk != out_ax))
+        if not (is_off_axis and len_pk <= 32 and len_kq >= 16):
+            return False
+        q_nbrs = adj.get(q_pt, set())
+        q_has_perp = any(_axis_of(nb, q_pt) == ax_pk for nb in q_nbrs if nb != k_pt)
+        if not q_has_perp:
+            return False
+        q_prime = (q_pt[0], p_pt[1]) if ax_kq == "H" else (p_pt[0], q_pt[1])
+        if q_prime == p_pt or q_prime == q_pt or self.seg_conflicts_strict(p_pt, q_prime, net_nm):
+            return False
+        q_to_qp_on_net = _pt_on_same_net_adj(q_prime, adj)
+        q_to_qp_ok = q_to_qp_on_net or (not self.seg_conflicts_strict(q_pt, q_prime, net_nm))
+        if not q_to_qp_ok:
+            return False
+        self.remove_edge(adj, p_pt, k_pt)
+        self.remove_edge(adj, k_pt, q_pt)
+        self.add_edge(adj, p_pt, q_prime, net_nm)
+        if not q_to_qp_on_net:
+            self.add_edge(adj, q_pt, q_prime, net_nm)
+        return True
 
-    for net_nm, adj in net_adjs.items():
-        # Rebuild clean orthogonal adjacency on each pass when modified
-        for _iter in range(2):
-            iter_changed = False
-            net_pins = [p for p in all_pin_pts if p in adj and pin_coord_to_tnet.get(p) == net_nm]
-            for p_pt in net_pins:
-                if p_pt not in adj:
-                    continue
-                for k_pt in list(adj.get(p_pt, ())):
-                    if k_pt not in adj or k_pt in all_pin_pts or k_pt in label_pts:
+    def _try_collapse_z_dogleg(
+        self,
+        adj: Dict[Tuple[int, int], Set[Tuple[int, int]]],
+        net_nm: str,
+        p_pt: Tuple[int, int],
+        k_pt: Tuple[int, int],
+        q_pt: Tuple[int, int],
+        ax_pk: str,
+        ax_kq: str,
+        len_pk: int,
+        len_kq: int,
+    ) -> bool:
+        """Pattern B: Z-dogleg P -> K1 (<=48u) -> K2 (<=32u sideways) -> F (parallel to P->K1)."""
+        if not (len_pk <= 48 and len_kq <= 32 and q_pt not in self.all_pin_pts and q_pt not in self.label_pts):
+            return False
+        q_nbrs = adj.get(q_pt, set())
+        if len(q_nbrs) != 2:
+            return False
+        far_pt = next(o for o in q_nbrs if o != k_pt)
+        if _axis_of(far_pt, q_pt) != ax_pk:
+            return False
+        far_nbrs = adj.get(far_pt, set())
+        far_has_perp = any(_axis_of(nb, far_pt) == ax_kq for nb in far_nbrs if nb != q_pt)
+        if not far_has_perp:
+            return False
+        f_prime = (far_pt[0], p_pt[1]) if ax_pk == "H" else (p_pt[0], far_pt[1])
+        if f_prime == p_pt or f_prime == far_pt or self.seg_conflicts_strict(p_pt, f_prime, net_nm):
+            return False
+        f_on_net = _pt_on_same_net_adj(f_prime, adj)
+        if not (f_on_net or not self.seg_conflicts_strict(far_pt, f_prime, net_nm)):
+            return False
+        self.remove_edge(adj, p_pt, k_pt)
+        self.remove_edge(adj, k_pt, q_pt)
+        self.remove_edge(adj, q_pt, far_pt)
+        self.add_edge(adj, p_pt, f_prime, net_nm)
+        if not f_on_net:
+            self.add_edge(adj, far_pt, f_prime, net_nm)
+        return True
+
+    def collapse_pin_elbows(self) -> bool:
+        """Pass 2: collapse pin-attached micro L-elbows & Z-doglegs (up to 2 sweeps per net)."""
+        changed = False
+        for net_nm, adj in self.net_adjs.items():
+            for _iter in range(2):
+                iter_changed = False
+                net_pins = [p for p in self.all_pin_pts if p in adj and self.pin_coord_to_tnet.get(p) == net_nm]
+                for p_pt in net_pins:
+                    if p_pt not in adj:
                         continue
-                    k_nbrs = adj.get(k_pt, set())
-                    if len(k_nbrs) != 2:
-                        continue
-                    len_pk = abs(k_pt[0] - p_pt[0]) + abs(k_pt[1] - p_pt[1])
-                    ax_pk = "H" if k_pt[1] == p_pt[1] else "V"
-                    q_pt = next(o for o in k_nbrs if o != p_pt)
-                    ax_kq = "H" if q_pt[1] == k_pt[1] else "V"
-                    if ax_kq == ax_pk:
-                        continue
-                    len_kq = abs(q_pt[0] - k_pt[0]) + abs(q_pt[1] - k_pt[1])
+                    for k_pt in list(adj.get(p_pt, ())):
+                        if k_pt not in adj or k_pt in self.all_pin_pts or k_pt in self.label_pts:
+                            continue
+                        k_nbrs = adj.get(k_pt, set())
+                        if len(k_nbrs) != 2:
+                            continue
+                        len_pk = abs(k_pt[0] - p_pt[0]) + abs(k_pt[1] - p_pt[1])
+                        ax_pk = _axis_of(k_pt, p_pt)
+                        q_pt = next(o for o in k_nbrs if o != p_pt)
+                        ax_kq = _axis_of(q_pt, k_pt)
+                        if ax_kq == ax_pk:
+                            continue
+                        len_kq = abs(q_pt[0] - k_pt[0]) + abs(q_pt[1] - k_pt[1])
+                        args = (adj, net_nm, p_pt, k_pt, q_pt, ax_pk, ax_kq, len_pk, len_kq)
+                        if self._try_collapse_l_elbow(*args) or self._try_collapse_z_dogleg(*args):
+                            iter_changed = True
+                            changed = True
+                            break
+                if not iter_changed:
+                    break
+        return changed
 
-                    # Pattern 2a: Short OFF-AXIS L-elbow P -> K (<=32u) -> Q where P->K exits
-                    # perpendicular to P's natural outward axis (e.g. horizontal stub off a
-                    # vertical resistor / IC top-bottom pin / vertical transistor C-E pin) and
-                    # Q connects to a perpendicular wire! Never collapses a valid ON-AXIS lead
-                    # running straight out from a pin to a parallel power/GND bus rail!
-                    out_ax = pin_out_axis.get(p_pt)
-                    is_ext_pin = any(c.type == "ext_port" for c in comp_by_pin.get(p_pt, ()))
-                    is_off_axis = is_ext_pin or ((out_ax is not None) and (ax_pk != out_ax))
-                    if is_off_axis and len_pk <= 32 and len_kq >= 16:
-                        q_nbrs = adj.get(q_pt, set())
-                        q_has_perp = any(
-                            ("H" if nb[1] == q_pt[1] else "V") == ax_pk for nb in q_nbrs if nb != k_pt
-                        )
-                        if q_has_perp:
-                            q_prime = (q_pt[0], p_pt[1]) if ax_kq == "H" else (p_pt[0], q_pt[1])
-                            if q_prime != p_pt and q_prime != q_pt and not _seg_conflicts_strict(p_pt, q_prime, net_nm):
-                                q_to_qp_on_net = _pt_on_same_net_adj(q_prime, adj)
-                                q_to_qp_ok = q_to_qp_on_net or (not _seg_conflicts_strict(q_pt, q_prime, net_nm))
-                                if q_to_qp_ok:
-                                    _remove_edge(adj, p_pt, k_pt)
-                                    _remove_edge(adj, k_pt, q_pt)
-                                    _add_edge(adj, p_pt, q_prime, net_nm)
-                                    if not q_to_qp_on_net:
-                                        _add_edge(adj, q_pt, q_prime, net_nm)
-                                    iter_changed = True
-                                    changed = True
-                                    break
+    def rebuild_wires(self) -> List[Tuple[int, int, int, int, str]]:
+        """Maximal collinear wires per net, re-planarized at any newly created T-intersections."""
+        rebuilt: List[Tuple[int, int, int, int, str]] = []
+        for net_nm, adj in self.net_adjs.items():
+            raw_segs = _reconstruct_maximal_wires(adj, net_nm)
+            clean_adj, _ = _planarize_net_segments(
+                [(x1, y1, x2, y2) for x1, y1, x2, y2, _ in raw_segs],
+                self.special_by_y,
+                self.special_by_x,
+                anchor_tol=0,
+            )
+            rebuilt.extend(_reconstruct_maximal_wires(clean_adj, net_nm))
+        return rebuilt
 
-                    # Pattern 2b: Z-dogleg P -> K1 (<=48u) -> K2 (<=32u sideways) -> Q (parallel to P->K1)
-                    if len_pk <= 48 and len_kq <= 32 and q_pt not in all_pin_pts and q_pt not in label_pts:
-                        q_nbrs = adj.get(q_pt, set())
-                        if len(q_nbrs) == 2:
-                            far_pt = next(o for o in q_nbrs if o != k_pt)
-                            ax_qf = "H" if far_pt[1] == q_pt[1] else "V"
-                            if ax_qf == ax_pk:
-                                far_nbrs = adj.get(far_pt, set())
-                                far_has_perp = any(
-                                    ("H" if nb[1] == far_pt[1] else "V") == ax_kq for nb in far_nbrs if nb != q_pt
-                                )
-                                if far_has_perp:
-                                    f_prime = (far_pt[0], p_pt[1]) if ax_pk == "H" else (p_pt[0], far_pt[1])
-                                    if f_prime != p_pt and f_prime != far_pt and not _seg_conflicts_strict(p_pt, f_prime, net_nm):
-                                        f_on_net = _pt_on_same_net_adj(f_prime, adj)
-                                        if f_on_net or not _seg_conflicts_strict(far_pt, f_prime, net_nm):
-                                            _remove_edge(adj, p_pt, k_pt)
-                                            _remove_edge(adj, k_pt, q_pt)
-                                            _remove_edge(adj, q_pt, far_pt)
-                                            _add_edge(adj, p_pt, f_prime, net_nm)
-                                            if not f_on_net:
-                                                _add_edge(adj, far_pt, f_prime, net_nm)
-                                            iter_changed = True
-                                            changed = True
-                                            break
-            if not iter_changed:
-                break
 
+def _straighten_pin_micro_elbows(
+    accepted_wires: List[Tuple[int, int, int, int, str]],
+    components: Sequence[ComponentModel],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+    labels: List[NetLabelModel],
+    ic_world_boxes: Sequence[Tuple[int, int, int, int]],
+    two_pin_bodies: Sequence[Tuple[Tuple[int, int], Tuple[int, int]]],
+    pin_coord_to_tnet: Dict[Tuple[int, int], str],
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+) -> List[Tuple[int, int, int, int, str]]:
+    """
+    Post-projection topology-preserving micro-elbow straightener:
+      1. ext_port corner-snap: an ext_port on a 16u/32u stub ending at a wire corner K
+         moves onto K (with its net label), removing the stub.
+      2. Pin-attached <=32u L-elbows and Z-doglegs meeting a perpendicular same-net wire
+         collapse into a single straight wire when strictly conflict-free.
+    Mutates `components`, `labels`, `pin_coord_to_tnet` and `tnet_to_pin_coords` in place.
+    """
+    if not accepted_wires or not components:
+        return accepted_wires
+    st = _ElbowStraightener(
+        accepted_wires, components, labels, ic_world_boxes, two_pin_bodies, pin_coord_to_tnet
+    )
+    changed = st.snap_ext_ports_to_corners(comp_pin_tnet, tnet_to_pin_coords, labels)
+    changed = st.collapse_pin_elbows() or changed
     if not changed:
         return accepted_wires
-
-    # Reconstruct clean maximal collinear segments per net + re-trim any residual dead stub
-    rebuilt: List[Tuple[int, int, int, int, str]] = []
-    for net_nm, adj in net_adjs.items():
-        # Re-planarize to split cleanly at any newly created T-intersections (e.g. q_prime on existing wire)
-        raw_segs = _reconstruct_maximal_wires(adj, net_nm)
-        clean_adj, _ = _planarize_net_segments(
-            [(x1, y1, x2, y2) for x1, y1, x2, y2, _ in raw_segs],
-            special_by_y,
-            special_by_x,
-            anchor_tol=0,
-        )
-        rebuilt.extend(_reconstruct_maximal_wires(clean_adj, net_nm))
-    return rebuilt
+    return st.rebuild_wires()
 
 
-def project_trace_to_schematic_grid(
+@dataclass
+class _ProjectedPinIndex:
+    """Grid-space pin lookups built once components are placed."""
+    pin_coord_to_tnet: Dict[Tuple[int, int], str] = field(default_factory=dict)
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]] = field(default_factory=lambda: defaultdict(list))
+    pins_by_y: Dict[int, List[Tuple[int, str]]] = field(default_factory=lambda: defaultdict(list))
+    pins_by_x: Dict[int, List[Tuple[int, str]]] = field(default_factory=lambda: defaultdict(list))
+    pin_coord_to_side: Dict[Tuple[int, int], str] = field(default_factory=dict)
+    custom_connected_pin_coords: Dict[Tuple[int, int], str] = field(default_factory=dict)
+    outward_pin_coords: Set[Tuple[int, int]] = field(default_factory=set)
+    pin_coord_counts: Dict[Tuple[int, int], int] = field(default_factory=lambda: defaultdict(int))
+    two_pin_bodies: List[Tuple[Tuple[int, int], Tuple[int, int]]] = field(default_factory=list)
+    h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = field(default_factory=lambda: defaultdict(list))
+    v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = field(default_factory=lambda: defaultdict(list))
+
+
+def _index_projected_pins(
+    components: Sequence[ComponentModel],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+) -> _ProjectedPinIndex:
+    """Index world pins by coordinate / traced net / side and collect 2-pin body spans."""
+    ix = _ProjectedPinIndex()
+    for comp in components:
+        pin_assign = comp_pin_tnet.get(comp.id, {})
+        has_custom = bool(comp.custom_pins)
+        is_tr = comp.type in _TRANSISTOR_TYPES
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+        if len(wpins) == 2:
+            px1, py1 = int(wpins[0]["x"]), int(wpins[0]["y"])
+            px2, py2 = int(wpins[1]["x"]), int(wpins[1]["y"])
+            ix.two_pin_bodies.append(((px1, py1), (px2, py2)))
+            if py1 == py2:
+                ix.h_bodies_by_y[py1].append((min(px1, px2), max(px1, px2)))
+            elif px1 == px2:
+                ix.v_bodies_by_x[px1].append((min(py1, py2), max(py1, py2)))
+
+        tr_mx = sum(int(p["x"]) for p in wpins) / float(len(wpins)) if (is_tr and wpins) else 0.0
+        tr_my = sum(int(p["y"]) for p in wpins) / float(len(wpins)) if (is_tr and wpins) else 0.0
+
+        for wp in wpins:
+            pt = (int(wp["x"]), int(wp["y"]))
+            pname = wp["name"]
+            if wp.get("connected", True) is not False:
+                ix.pin_coord_counts[pt] += 1
+            if wp.get("side") in ("T", "B", "L", "R"):
+                ix.pin_coord_to_side[pt] = str(wp["side"])
+            elif is_tr:
+                dx_p, dy_p = pt[0] - tr_mx, pt[1] - tr_my
+                tr_side = ("R" if dx_p >= 0 else "L") if abs(dx_p) >= abs(dy_p) else ("B" if dy_p >= 0 else "T")
+                ix.pin_coord_to_side.setdefault(pt, tr_side)
+                ix.outward_pin_coords.add(pt)
+            if pname in pin_assign:
+                tn = pin_assign[pname]
+                ix.pin_coord_to_tnet[pt] = tn
+                ix.tnet_to_pin_coords[tn].append(pt)
+                if has_custom and wp.get("connected", True) is not False:
+                    ix.custom_connected_pin_coords[pt] = tn
+            else:
+                tn = ix.pin_coord_to_tnet.setdefault(pt, f"__NC_{comp.id}_{pname}")
+            ix.pins_by_y[pt[1]].append((pt[0], tn))
+            ix.pins_by_x[pt[0]].append((pt[1], tn))
+    return ix
+
+
+def _assign_component_pin_nets(
     trace: GraphTraceResult,
-    comp_elements: List[DetectedElement],
-    components: List[ComponentModel],
-    net_flags: List[Dict[str, Any]],
-    ocr_tokens: List[AnnotatedTextToken],
-    px_to_sch: Callable[[float, float], Tuple[int, int]],
-) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """
-    Unified spatially-indexed O(N) projection of a traced (or stitched multi-tile)
-    `GraphTraceResult` onto the LTspice 16-unit schematic grid with strict zero-false-short,
-    zero-2pin-crossover, chirality-matched transistor placement, and zero-grid-split guarantees.
-    """
-    # 0. Populate grid-aligned IC geometry (`custom_bbox` & `custom_pins`) and align
-    #    2-pin physical axes & 8-way transistor chirality (R0..R270, M0..M270) before pin binding.
-    for el, comp in zip(comp_elements, components):
-        if not comp.custom_pins:
-            _build_grid_aligned_ic_geometry(el, comp, px_to_sch)
-    _align_component_orientations_to_trace(trace, comp_elements, components)
-
-    # 1. Assign traced nets to each component's exact LTspice / custom pins
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+) -> Dict[str, Dict[str, str]]:
+    """Traced net per LTspice / custom pin name for every component."""
     comp_pin_tnet: Dict[str, Dict[str, str]] = {}
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
@@ -6639,86 +7488,26 @@ def project_trace_to_schematic_grid(
             phys_is_horiz=trace.two_pin_is_horiz.get(c_idx),
             traced_segments=trace.traced_segments,
         )
+    return comp_pin_tnet
 
-    # 1b. Wire-Track-First Placement (Phase 1): cluster collinear same-net wire buses
-    #     onto unified 16u tracks and snap ICs, transistors, 2-pin passives/varres, and
-    #     external ports directly onto their attached wire tracks BEFORE wire projection!
-    seg_grid_map = _build_snapped_wire_tracks(trace.traced_segments, px_to_sch)
-    _align_components_to_wire_tracks(
-        trace,
-        comp_elements,
-        components,
-        comp_pin_tnet,
-        seg_grid_map,
-        px_to_sch,
-    )
 
-    # 2. Prevent accidental cross-net pin coordinate collisions on the 16-unit grid
-    _resolve_grid_pin_collisions(components, comp_pin_tnet)
-
-    pin_coord_to_tnet: Dict[Tuple[int, int], str] = {}
-    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
-    pins_by_y: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
-    pins_by_x: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
-    pin_coord_to_side: Dict[Tuple[int, int], str] = {}
-    custom_connected_pin_coords: Dict[Tuple[int, int], str] = {}
-    outward_pin_coords: Set[Tuple[int, int]] = set()
-    pin_coord_counts: Dict[Tuple[int, int], int] = defaultdict(int)
-    two_pin_bodies: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
-    h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-
-    for comp in components:
-        pin_assign = comp_pin_tnet.get(comp.id, {})
-        has_custom = bool(comp.custom_pins)
-        is_tr = comp.type in _TRANSISTOR_TYPES
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
-        if len(wpins) == 2:
-            px1, py1 = int(wpins[0]["x"]), int(wpins[0]["y"])
-            px2, py2 = int(wpins[1]["x"]), int(wpins[1]["y"])
-            two_pin_bodies.append(((px1, py1), (px2, py2)))
-            if py1 == py2:
-                h_bodies_by_y[py1].append((min(px1, px2), max(px1, px2)))
-            elif px1 == px2:
-                v_bodies_by_x[px1].append((min(py1, py2), max(py1, py2)))
-
-        tr_mx = sum(int(p["x"]) for p in wpins) / float(len(wpins)) if (is_tr and wpins) else 0.0
-        tr_my = sum(int(p["y"]) for p in wpins) / float(len(wpins)) if (is_tr and wpins) else 0.0
-
-        for wp in wpins:
-            pt = (int(wp["x"]), int(wp["y"]))
-            pname = wp["name"]
-            if wp.get("connected", True) is not False:
-                pin_coord_counts[pt] += 1
-            if wp.get("side") in ("T", "B", "L", "R"):
-                pin_coord_to_side[pt] = str(wp["side"])
-            elif is_tr:
-                dx_p, dy_p = pt[0] - tr_mx, pt[1] - tr_my
-                tr_side = ("R" if dx_p >= 0 else "L") if abs(dx_p) >= abs(dy_p) else ("B" if dy_p >= 0 else "T")
-                pin_coord_to_side.setdefault(pt, tr_side)
-                outward_pin_coords.add(pt)
-            if pname in pin_assign:
-                tn = pin_assign[pname]
-                pin_coord_to_tnet[pt] = tn
-                tnet_to_pin_coords[tn].append(pt)
-                if has_custom and wp.get("connected", True) is not False:
-                    custom_connected_pin_coords[pt] = tn
-            else:
-                tn = pin_coord_to_tnet.setdefault(pt, f"__NC_{comp.id}_{pname}")
-            pins_by_y[pt[1]].append((pt[0], tn))
-            pins_by_x[pt[0]].append((pt[1], tn))
-
-    # 3. Project traced wire segments onto the 16-unit grid via O(1) spatial wire index
-    ic_world_boxes = _get_ic_world_boxes(components)
+def _project_segments_onto_grid(
+    trace: GraphTraceResult,
+    components: Sequence[ComponentModel],
+    seg_grid_map: Dict[int, Tuple[int, int, int, int]],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    pins: _ProjectedPinIndex,
+    ic_world_boxes: List[IcObstacle],
+    valid_proj_nets: Set[str],
+) -> _GridWireIndex:
+    """Project traced segments (longest first) onto the grid, clipped around IC boxes and 2-pin bodies."""
     wire_idx = _GridWireIndex(
-        pins_by_y=pins_by_y,
-        pins_by_x=pins_by_x,
+        pins_by_y=pins.pins_by_y,
+        pins_by_x=pins.pins_by_x,
         ic_world_boxes=ic_world_boxes,
-        h_bodies_by_y=h_bodies_by_y,
-        v_bodies_by_x=v_bodies_by_x,
+        h_bodies_by_y=pins.h_bodies_by_y,
+        v_bodies_by_x=pins.v_bodies_by_x,
     )
-
-    valid_proj_nets: Set[str] = set(tnet_to_pin_coords.keys())
     for s in sorted(trace.traced_segments, key=lambda seg: -math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1)):
         net_name = s.net_name
         if components and net_name not in valid_proj_nets:
@@ -6728,10 +7517,11 @@ def project_trace_to_schematic_grid(
             continue
         for icx1, icy1, icx2, icy2 in _clip_seg_outside_ic_boxes(gx1, gy1, gx2, gy2, ic_world_boxes):
             for cx1, cy1, cx2, cy2 in _clip_seg_outside_2pin_bodies(
-                icx1, icy1, icx2, icy2, h_bodies_by_y, v_bodies_by_x
+                icx1, icy1, icx2, icy2, pins.h_bodies_by_y, pins.v_bodies_by_x
             ):
                 if wire_idx.try_add(cx1, cy1, cx2, cy2, net_name):
                     continue
+                # Retry with one or both ends pulled in by one grid step
                 is_h = cy1 == cy2
                 if is_h or cx1 == cx2:
                     lo, hi = (min(cx1, cx2), max(cx1, cx2)) if is_h else (min(cy1, cy2), max(cy1, cy2))
@@ -6740,72 +7530,133 @@ def project_trace_to_schematic_grid(
                             seg = (lo + d_lo, cy1, hi - d_hi, cy1) if is_h else (cx1, lo + d_lo, cx1, hi - d_hi)
                             if wire_idx.try_add(*seg, net_name):
                                 break
+    return wire_idx
 
-    # Connect component pins (ICs, transistors, 2-pins, tapped coils) to same-net wires
-    # and heal same-net grid quantization splits along the schematic layout.
-    _reconnect_projected_net_wires(
-        wires_by_net=wire_idx.wires_by_net,
-        tnet_to_pin_coords=tnet_to_pin_coords,
-        pin_coord_to_side=pin_coord_to_side,
-        custom_connected_pin_coords=custom_connected_pin_coords,
-        conflicts_fn=wire_idx.conflicts,
-        try_add_fn=wire_idx.try_add,
-        outward_pin_coords=outward_pin_coords,
-    )
 
-    # 4. Build NetLabelModels (grounds, external edge ports & OCR rail flags) BEFORE pruning
-    all_net_flags = list(net_flags) + list(getattr(trace, "promoted_boundary_flags", ()) or ())
-    labels: List[NetLabelModel] = []
-    placed_label_keys: Set[Tuple[str, int, int]] = set()
-    lbl_id_num = 1
+class _LabelEmitter:
+    """Deduplicating NetLabelModel factory (one label per (name, grid point))."""
 
-    def _add_label(name: str, x: int, y: int) -> Optional[str]:
-        nonlocal lbl_id_num
+    def __init__(self) -> None:
+        self.labels: List[NetLabelModel] = []
+        self.placed_keys: Set[Tuple[str, int, int]] = set()
+        self.next_id = 1
+
+    def add(self, name: str, x: int, y: int) -> Optional[str]:
         gx, gy = snap_to_grid(x), snap_to_grid(y)
         key = (name, gx, gy)
-        if key in placed_label_keys:
+        if key in self.placed_keys:
             return None
-        lid = f"lbl{lbl_id_num}"
-        lbl_id_num += 1
-        labels.append(NetLabelModel(id=lid, name=name, x=gx, y=gy))
-        placed_label_keys.add(key)
+        lid = f"lbl{self.next_id}"
+        self.next_id += 1
+        self.labels.append(NetLabelModel(id=lid, name=name, x=gx, y=gy))
+        self.placed_keys.add(key)
         return lid
 
-    # 4a. Emit GND "0" labels for valid ground symbols (ONLY when GND touches a component net!)
-    if (not components) or ("0" in valid_proj_nets):
-        gnd_wires = wire_idx.wires_by_net.get("0", [])
-        for g in trace.valid_gnd_elements:
-            port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
-            if port is None and g.ports:
-                port = g.ports[0]
-            gx, gy = (
-                px_to_sch(float(port["x"]), float(port["y"]))
-                if port and "x" in port and "y" in port
-                else px_to_sch(g.cx, float(g.bbox[1]))
-            )
-            best_pt = (gx, gy)
-            if not wire_idx.point_on_wire(best_pt, "0"):
-                best_d = 64.0
-                for x1, y1, x2, y2 in gnd_wires:
-                    for pt in ((x1, y1), (x2, y2)):
-                        d = math.hypot(pt[0] - gx, pt[1] - gy)
-                        if d < best_d:
-                            best_d = d
-                            best_pt = pt
-                if not wire_idx.point_on_wire(best_pt, "0"):
-                    for pt in tnet_to_pin_coords.get("0", []):
-                        d = math.hypot(pt[0] - gx, pt[1] - gy)
-                        if d < best_d:
-                            best_d = d
-                            best_pt = pt
-            if pin_coord_to_tnet.get(best_pt, "0") == "0" and not wire_idx.point_has_foreign(best_pt, "0"):
-                _add_label("0", best_pt[0], best_pt[1])
-            elif wire_idx.point_on_wire((gx, gy + 16), "0"):
-                _add_label("0", gx, gy + 16)
+    def reset(self, labels: List[NetLabelModel]) -> None:
+        """Adopt a new label list (ids keep counting up)."""
+        self.labels = labels
+        self.placed_keys = {(l.name, int(l.x), int(l.y)) for l in labels}
 
-    # 4b. Emit OCR net flags & external edge ports safely on component-anchored traced nets
-    #     Anchor external-port labels directly onto matching wired `ext_port` pins so they never
-    #     float onto an adjacent elbow/corner and duplicate the port anchor.
+
+def _emit_ground_labels(
+    trace: GraphTraceResult,
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    wire_idx: _GridWireIndex,
+    pins: _ProjectedPinIndex,
+    emitter: _LabelEmitter,
+) -> None:
+    """GND "0" label per valid ground symbol, snapped onto a nearby ground wire end or pin."""
+    gnd_wires = wire_idx.wires_by_net.get("0", [])
+    for g in trace.valid_gnd_elements:
+        port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
+        if port is None and g.ports:
+            port = g.ports[0]
+        gx, gy = (
+            px_to_sch(float(port["x"]), float(port["y"]))
+            if port and "x" in port and "y" in port
+            else px_to_sch(g.cx, float(g.bbox[1]))
+        )
+        best_pt = (gx, gy)
+        if not wire_idx.point_on_wire(best_pt, "0"):
+            best_d = 64.0
+            for x1, y1, x2, y2 in gnd_wires:
+                for pt in ((x1, y1), (x2, y2)):
+                    d = math.hypot(pt[0] - gx, pt[1] - gy)
+                    if d < best_d:
+                        best_d = d
+                        best_pt = pt
+            if not wire_idx.point_on_wire(best_pt, "0"):
+                for pt in pins.tnet_to_pin_coords.get("0", []):
+                    d = math.hypot(pt[0] - gx, pt[1] - gy)
+                    if d < best_d:
+                        best_d = d
+                        best_pt = pt
+        if pins.pin_coord_to_tnet.get(best_pt, "0") == "0" and not wire_idx.point_has_foreign(best_pt, "0"):
+            emitter.add("0", best_pt[0], best_pt[1])
+        elif wire_idx.point_on_wire((gx, gy + 16), "0"):
+            emitter.add("0", gx, gy + 16)
+
+
+def _snap_flag_label_point(
+    lx: int,
+    ly: int,
+    target_tnet: Optional[str],
+    is_ext: bool,
+    valid_proj_nets: Set[str],
+    wire_idx: _GridWireIndex,
+    pins: _ProjectedPinIndex,
+) -> Tuple[int, int]:
+    """Snap a flag label onto its net's nearest wire end (dangling ends preferred for ext ports) or pin."""
+    cand_wires = wire_idx.wires_by_net.get(target_tnet, []) if target_tnet is not None else []
+    best_pt = (lx, ly)
+    if wire_idx.point_on_wire(best_pt, target_tnet):
+        return best_pt
+    ep_counts: Dict[Tuple[int, int], int] = defaultdict(int)
+    for x1, y1, x2, y2 in cand_wires:
+        ep_counts[(x1, y1)] += 1
+        ep_counts[(x2, y2)] += 1
+    max_snap = 96.0 if (is_ext or target_tnet in valid_proj_nets) else 64.0
+    best_score = max_snap
+    for x1, y1, x2, y2 in cand_wires:
+        for pt in ((x1, y1), (x2, y2)):
+            d = math.hypot(pt[0] - lx, pt[1] - ly)
+            if d >= max_snap:
+                continue
+            sc = d - (14.0 if (is_ext and ep_counts[pt] == 1) else 0.0)
+            if sc < best_score:
+                best_score = sc
+                best_pt = pt
+    if best_pt == (lx, ly) and target_tnet is not None:
+        for pt in pins.tnet_to_pin_coords.get(target_tnet, ()):
+            d = math.hypot(pt[0] - lx, pt[1] - ly)
+            if d < best_score:
+                best_score = d
+                best_pt = pt
+    # External ports: extend the wire straight out to the flag position when possible
+    if is_ext and best_pt != (lx, ly) and target_tnet is not None and not wire_idx.point_on_wire((lx, ly), target_tnet):
+        if (lx == best_pt[0] or ly == best_pt[1]) and abs(lx - best_pt[0]) + abs(ly - best_pt[1]) <= 48:
+            if wire_idx.try_add(best_pt[0], best_pt[1], lx, ly, target_tnet):
+                best_pt = (lx, ly)
+    return best_pt
+
+
+def _emit_net_flag_labels(
+    trace: GraphTraceResult,
+    components: Sequence[ComponentModel],
+    all_net_flags: Sequence[Dict[str, Any]],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+    ocr_tokens: List[AnnotatedTextToken],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    valid_proj_nets: Set[str],
+    wire_idx: _GridWireIndex,
+    pins: _ProjectedPinIndex,
+    emitter: _LabelEmitter,
+) -> None:
+    """
+    Labels for OCR net flags and external edge ports on component-anchored nets.
+    External-port labels anchor onto matching wired `ext_port` pins.
+    """
+    pin_coord_to_tnet = pins.pin_coord_to_tnet
     ext_port_pin_locs: List[Tuple[int, int, str]] = [
         (int(c.x), int(c.y), comp_pin_tnet.get(c.id, {}).get("1", ""))
         for c in components
@@ -6841,34 +7692,7 @@ def project_trace_to_schematic_grid(
                 continue
             used_non_global_flag_names.add(lname.upper())
 
-        cand_wires = wire_idx.wires_by_net.get(target_tnet, []) if target_tnet is not None else []
-        best_pt = (lx, ly)
-        if not wire_idx.point_on_wire(best_pt, target_tnet):
-            ep_counts: Dict[Tuple[int, int], int] = defaultdict(int)
-            for x1, y1, x2, y2 in cand_wires:
-                ep_counts[(x1, y1)] += 1
-                ep_counts[(x2, y2)] += 1
-            max_snap = 96.0 if (is_ext or target_tnet in valid_proj_nets) else 64.0
-            best_score = max_snap
-            for x1, y1, x2, y2 in cand_wires:
-                for pt in ((x1, y1), (x2, y2)):
-                    d = math.hypot(pt[0] - lx, pt[1] - ly)
-                    if d >= max_snap:
-                        continue
-                    sc = d - (14.0 if (is_ext and ep_counts[pt] == 1) else 0.0)
-                    if sc < best_score:
-                        best_score = sc
-                        best_pt = pt
-            if best_pt == (lx, ly) and target_tnet is not None:
-                for pt in tnet_to_pin_coords.get(target_tnet, ()):
-                    d = math.hypot(pt[0] - lx, pt[1] - ly)
-                    if d < best_score:
-                        best_score = d
-                        best_pt = pt
-            if is_ext and best_pt != (lx, ly) and target_tnet is not None and not wire_idx.point_on_wire((lx, ly), target_tnet):
-                if (lx == best_pt[0] or ly == best_pt[1]) and abs(lx - best_pt[0]) + abs(ly - best_pt[1]) <= 48:
-                    if wire_idx.try_add(best_pt[0], best_pt[1], lx, ly, target_tnet):
-                        best_pt = (lx, ly)
+        best_pt = _snap_flag_label_point(lx, ly, target_tnet, is_ext, valid_proj_nets, wire_idx, pins)
 
         collides_foreign = (
             target_tnet is not None
@@ -6882,7 +7706,7 @@ def project_trace_to_schematic_grid(
             if wire_idx.point_on_wire(best_pt, None) or best_pt in pin_coord_to_tnet:
                 continue
 
-        lid = _add_label(lname, best_pt[0], best_pt[1])
+        lid = emitter.add(lname, best_pt[0], best_pt[1])
         if lid is not None:
             for tok in ocr_tokens:
                 if (
@@ -6894,69 +7718,50 @@ def project_trace_to_schematic_grid(
                     tok.assigned_element_id = lid
                     break
 
-    # Trim dead-end overshoot stubs past T-junctions & L-corners, then enforce strict
-    # zero-dangling / component-anchored wire graph invariant!
+
+def _trim_and_enforce_connected(
+    accepted_wires: List[Tuple[int, int, int, int, str]],
+    labels: List[NetLabelModel],
+    components: Sequence[ComponentModel],
+    pins: _ProjectedPinIndex,
+) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]:
+    """Trim overshoot stubs past junctions/corners, then enforce the component-anchored wire invariant."""
+    pin_coord_to_tnet = pins.pin_coord_to_tnet
     real_comp_pins: Set[Tuple[int, int]] = {
         pt for pt, tn in pin_coord_to_tnet.items() if not tn.startswith("__NC_")
     }
     protected_points: Set[Tuple[int, int]] = set(pin_coord_to_tnet.keys()) | {
         (int(lbl.x), int(lbl.y)) for lbl in labels
     }
-
     accepted_wires = _trim_junction_overshoot_stubs(
-        wire_idx.accepted_wires,
+        accepted_wires,
         protected_points,
-        two_pin_bodies=two_pin_bodies,
+        two_pin_bodies=pins.two_pin_bodies,
         pin_points=set(pin_coord_to_tnet.keys()),
     )
-    accepted_wires, labels = enforce_strictly_connected_wires(
+    return enforce_strictly_connected_wires(
         accepted_wires,
         comp_pin_points=real_comp_pins if components else set(),
         labels=labels,
         require_component_anchor=bool(components),
     )
-    accepted_wires = _straighten_pin_micro_elbows(
-        accepted_wires,
-        components=components,
-        comp_pin_tnet=comp_pin_tnet,
-        labels=labels,
-        ic_world_boxes=ic_world_boxes,
-        two_pin_bodies=two_pin_bodies,
-        pin_coord_to_tnet=pin_coord_to_tnet,
-        tnet_to_pin_coords=tnet_to_pin_coords,
-    )
-    # Re-run overshoot trimmer & strict connectivity invariant after elbow straightening
-    # so any exposed dead stub or shifted `ext_port` pin stays 100% clean!
-    real_comp_pins = {
-        pt for pt, tn in pin_coord_to_tnet.items() if not tn.startswith("__NC_")
-    }
-    protected_points = set(pin_coord_to_tnet.keys()) | {
-        (int(lbl.x), int(lbl.y)) for lbl in labels
-    }
-    accepted_wires = _trim_junction_overshoot_stubs(
-        accepted_wires,
-        protected_points,
-        two_pin_bodies=two_pin_bodies,
-        pin_points=set(pin_coord_to_tnet.keys()),
-    )
-    accepted_wires, labels = enforce_strictly_connected_wires(
-        accepted_wires,
-        comp_pin_points=real_comp_pins if components else set(),
-        labels=labels,
-        require_component_anchor=bool(components),
-    )
-    placed_label_keys = {(l.name, int(l.x), int(l.y)) for l in labels}
-    sch_wires = [
-        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
-        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
-    ]
-    sch_junctions = _emit_clean_same_net_junctions(accepted_wires, pin_coord_to_tnet)
 
-    # 5. Fast Indexed Topology Verification Pass (exact match to extract_topology)
+
+def _drop_net_merging_labels(
+    components: Sequence[ComponentModel],
+    sch_wires: List[WireModel],
+    sch_junctions: List[JunctionModel],
+    pins: _ProjectedPinIndex,
+    emitter: _LabelEmitter,
+) -> Dict[Tuple[int, int], str]:
+    """
+    Remove labels that short distinct traced nets together in the schematic topology.
+    Returns the (possibly recomputed) point -> topology net map.
+    """
+    labels = emitter.labels
     point_to_net = _fast_indexed_point_to_net(components, sch_wires, sch_junctions, labels)
-
     topo_net_to_tnets: Dict[str, Set[str]] = defaultdict(set)
-    for pt, tn in pin_coord_to_tnet.items():
+    for pt, tn in pins.pin_coord_to_tnet.items():
         if not tn.startswith("__NC_"):
             t_net = point_to_net.get(pt)
             if t_net is not None:
@@ -6968,13 +7773,23 @@ def project_trace_to_schematic_grid(
             l.id
             for l in labels
             if point_to_net.get((int(l.x), int(l.y))) in merged_topo_nets
-            and pin_coord_to_tnet.get((int(l.x), int(l.y))) not in (None, l.name)
+            and pins.pin_coord_to_tnet.get((int(l.x), int(l.y))) not in (None, l.name)
         }
         if bad_lbl_ids:
-            labels = [l for l in labels if l.id not in bad_lbl_ids]
-            placed_label_keys = {(l.name, int(l.x), int(l.y)) for l in labels}
-            point_to_net = _fast_indexed_point_to_net(components, sch_wires, sch_junctions, labels)
+            emitter.reset([l for l in labels if l.id not in bad_lbl_ids])
+            point_to_net = _fast_indexed_point_to_net(components, sch_wires, sch_junctions, emitter.labels)
+    return point_to_net
 
+
+def _choose_emit_net_names(
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+    labels: Sequence[NetLabelModel],
+    point_to_net: Dict[Tuple[int, int], str],
+) -> Tuple[Dict[str, str], int]:
+    """
+    Label name per traced net that needs one; auto/conflicting names become NETnnn.
+    Returns (traced net -> emitted name, next NETnnn index).
+    """
     existing_label_names = {l.name for l in labels}
     tnet_to_emit_name: Dict[str, str] = {}
     safe_idx = 1
@@ -7000,7 +7815,16 @@ def project_trace_to_schematic_grid(
                 safe_idx += 1
             cand_name = f"NET{safe_idx:03d}"
         tnet_to_emit_name[tnet] = cand_name
+    return tnet_to_emit_name, safe_idx
 
+
+def _label_split_net_clusters(
+    tnet_to_emit_name: Dict[str, str],
+    tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+    point_to_net: Dict[Tuple[int, int], str],
+    emitter: _LabelEmitter,
+) -> None:
+    """Rejoin traced nets split across several topology clusters (and ground) with labels."""
     for tnet, emit_name in tnet_to_emit_name.items():
         pcoords = sorted(set(tnet_to_pin_coords[tnet]))
         if not pcoords:
@@ -7014,51 +7838,139 @@ def project_trace_to_schematic_grid(
                     continue
                 if cluster_net == emit_name and len(by_topo_cluster) == 1:
                     continue
-                _add_label(emit_name, pts_in_c[0][0], pts_in_c[0][1])
+                emitter.add(emit_name, pts_in_c[0][0], pts_in_c[0][1])
 
-    # 5c. Guarantee NO connected custom IC / tapped-coil pin is left floating (O(1) spatial check)
-    if custom_connected_pin_coords:
-        final_h_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-        final_v_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-        final_wires_by_net: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
-        for x1, y1, x2, y2, wn in accepted_wires:
-            if y1 == y2:
-                final_h_by_y[y1].append((min(x1, x2), max(x1, x2)))
-            elif x1 == x2:
-                final_v_by_x[x1].append((min(y1, y2), max(y1, y2)))
-            final_wires_by_net[wn].append((x1, y1))
-            final_wires_by_net[wn].append((x2, y2))
 
-        def _pt_on_final_wire(pt_c: Tuple[int, int]) -> bool:
-            px_c, py_c = pt_c
-            return any(lo - 2 <= px_c <= hi + 2 for lo, hi in final_h_by_y.get(py_c, ())) or any(
-                lo - 2 <= py_c <= hi + 2 for lo, hi in final_v_by_x.get(px_c, ())
-            )
+def _label_floating_custom_pins(
+    accepted_wires: Sequence[Tuple[int, int, int, int, str]],
+    tnet_to_emit_name: Dict[str, str],
+    safe_idx: int,
+    pins: _ProjectedPinIndex,
+    emitter: _LabelEmitter,
+) -> None:
+    """Guarantee no connected custom IC / tapped-coil pin is left floating (labels pin + nearest wire end)."""
+    final_h_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    final_v_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    final_wires_by_net: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
+    for x1, y1, x2, y2, wn in accepted_wires:
+        if y1 == y2:
+            final_h_by_y[y1].append((min(x1, x2), max(x1, x2)))
+        elif x1 == x2:
+            final_v_by_x[x1].append((min(y1, y2), max(y1, y2)))
+        final_wires_by_net[wn].append((x1, y1))
+        final_wires_by_net[wn].append((x2, y2))
 
-        lbl_pts_now: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in labels}
-        used_lbl_names_now: Set[str] = {l.name for l in labels} | set(tnet_to_emit_name.values())
-        for pt, tnet in sorted(custom_connected_pin_coords.items()):
-            if _pt_on_final_wire(pt) or (pt in lbl_pts_now) or (pin_coord_counts.get(pt, 0) > 1):
-                continue
-            emit_name = tnet_to_emit_name.get(tnet)
-            if not emit_name:
-                if tnet == "0":
-                    emit_name = "0"
-                elif (not re.fullmatch(r"N\d{3,}", tnet)) and (tnet not in used_lbl_names_now):
-                    emit_name = tnet
-                else:
-                    while f"NET{safe_idx:03d}" in used_lbl_names_now:
-                        safe_idx += 1
-                    emit_name = f"NET{safe_idx:03d}"
-                tnet_to_emit_name[tnet] = emit_name
-                used_lbl_names_now.add(emit_name)
-            if _add_label(emit_name, pt[0], pt[1]) is not None:
-                lbl_pts_now.add(pt)
-            net_wire_pts = final_wires_by_net.get(tnet)
-            if net_wire_pts:
-                near_wpt = min(net_wire_pts, key=lambda q: math.hypot(q[0] - pt[0], q[1] - pt[1]))
-                if pin_coord_to_tnet.get(near_wpt, tnet) == tnet:
-                    if _add_label(emit_name, near_wpt[0], near_wpt[1]) is not None:
-                        lbl_pts_now.add(near_wpt)
+    def _pt_on_final_wire(pt_c: Tuple[int, int]) -> bool:
+        px_c, py_c = pt_c
+        return any(lo - 2 <= px_c <= hi + 2 for lo, hi in final_h_by_y.get(py_c, ())) or any(
+            lo - 2 <= py_c <= hi + 2 for lo, hi in final_v_by_x.get(px_c, ())
+        )
 
-    return sch_wires, sch_junctions, labels
+    labels = emitter.labels
+    lbl_pts_now: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in labels}
+    used_lbl_names_now: Set[str] = {l.name for l in labels} | set(tnet_to_emit_name.values())
+    for pt, tnet in sorted(pins.custom_connected_pin_coords.items()):
+        if _pt_on_final_wire(pt) or (pt in lbl_pts_now) or (pins.pin_coord_counts.get(pt, 0) > 1):
+            continue
+        emit_name = tnet_to_emit_name.get(tnet)
+        if not emit_name:
+            if tnet == "0":
+                emit_name = "0"
+            elif (not re.fullmatch(r"N\d{3,}", tnet)) and (tnet not in used_lbl_names_now):
+                emit_name = tnet
+            else:
+                while f"NET{safe_idx:03d}" in used_lbl_names_now:
+                    safe_idx += 1
+                emit_name = f"NET{safe_idx:03d}"
+            tnet_to_emit_name[tnet] = emit_name
+            used_lbl_names_now.add(emit_name)
+        if emitter.add(emit_name, pt[0], pt[1]) is not None:
+            lbl_pts_now.add(pt)
+        net_wire_pts = final_wires_by_net.get(tnet)
+        if net_wire_pts:
+            near_wpt = min(net_wire_pts, key=lambda q: math.hypot(q[0] - pt[0], q[1] - pt[1]))
+            if pins.pin_coord_to_tnet.get(near_wpt, tnet) == tnet:
+                if emitter.add(emit_name, near_wpt[0], near_wpt[1]) is not None:
+                    lbl_pts_now.add(near_wpt)
+
+
+def project_trace_to_schematic_grid(
+    trace: GraphTraceResult,
+    comp_elements: List[DetectedElement],
+    components: List[ComponentModel],
+    net_flags: List[Dict[str, Any]],
+    ocr_tokens: List[AnnotatedTextToken],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
+    """
+    Unified spatially-indexed O(N) projection of a traced (or stitched multi-tile)
+    `GraphTraceResult` onto the LTspice 16-unit schematic grid with strict zero-false-short,
+    zero-2pin-crossover, chirality-matched transistor placement, and zero-grid-split guarantees.
+    """
+    # 0. Grid-aligned IC geometry, 2-pin axes and transistor chirality before pin binding
+    for el, comp in zip(comp_elements, components):
+        if not comp.custom_pins:
+            _build_grid_aligned_ic_geometry(el, comp, px_to_sch)
+    _align_component_orientations_to_trace(trace, comp_elements, components)
+
+    # 1. Traced nets per pin, wire-track-first placement, pin collision resolution
+    comp_pin_tnet = _assign_component_pin_nets(trace, comp_elements, components)
+    seg_grid_map = _build_snapped_wire_tracks(trace.traced_segments, px_to_sch)
+    _align_components_to_wire_tracks(trace, comp_elements, components, comp_pin_tnet, seg_grid_map, px_to_sch)
+    _resolve_grid_pin_collisions(components, comp_pin_tnet)
+    pins = _index_projected_pins(components, comp_pin_tnet)
+    valid_proj_nets: Set[str] = set(pins.tnet_to_pin_coords.keys())
+
+    # 2. Project wires, then connect pins and heal grid-quantization splits
+    ic_world_boxes = _get_ic_world_boxes(components)
+    wire_idx = _project_segments_onto_grid(
+        trace, components, seg_grid_map, px_to_sch, pins, ic_world_boxes, valid_proj_nets
+    )
+    _reconnect_projected_net_wires(
+        wires_by_net=wire_idx.wires_by_net,
+        tnet_to_pin_coords=pins.tnet_to_pin_coords,
+        pin_coord_to_side=pins.pin_coord_to_side,
+        custom_connected_pin_coords=pins.custom_connected_pin_coords,
+        conflicts_fn=wire_idx.conflicts,
+        try_add_fn=wire_idx.try_add,
+        outward_pin_coords=pins.outward_pin_coords,
+    )
+
+    # 3. Ground / net-flag / external-port labels (before pruning)
+    all_net_flags = list(net_flags) + list(getattr(trace, "promoted_boundary_flags", ()) or ())
+    emitter = _LabelEmitter()
+    if (not components) or ("0" in valid_proj_nets):
+        _emit_ground_labels(trace, px_to_sch, wire_idx, pins, emitter)
+    _emit_net_flag_labels(
+        trace, components, all_net_flags, comp_pin_tnet, ocr_tokens, px_to_sch,
+        valid_proj_nets, wire_idx, pins, emitter,
+    )
+
+    # 4. Trim / enforce connectivity, straighten micro-elbows, then trim / enforce again
+    accepted_wires, labels = _trim_and_enforce_connected(wire_idx.accepted_wires, emitter.labels, components, pins)
+    accepted_wires = _straighten_pin_micro_elbows(
+        accepted_wires,
+        components=components,
+        comp_pin_tnet=comp_pin_tnet,
+        labels=labels,
+        ic_world_boxes=ic_world_boxes,
+        two_pin_bodies=pins.two_pin_bodies,
+        pin_coord_to_tnet=pins.pin_coord_to_tnet,
+        tnet_to_pin_coords=pins.tnet_to_pin_coords,
+    )
+    accepted_wires, labels = _trim_and_enforce_connected(accepted_wires, labels, components, pins)
+    emitter.reset(labels)
+    sch_wires = [
+        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
+        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
+    ]
+    sch_junctions = _emit_clean_same_net_junctions(accepted_wires, pins.pin_coord_to_tnet)
+
+    # 5. Topology verification: drop shorting labels, rejoin split nets, label floating custom pins
+    point_to_net = _drop_net_merging_labels(components, sch_wires, sch_junctions, pins, emitter)
+    tnet_to_emit_name, safe_idx = _choose_emit_net_names(pins.tnet_to_pin_coords, emitter.labels, point_to_net)
+    _label_split_net_clusters(tnet_to_emit_name, pins.tnet_to_pin_coords, point_to_net, emitter)
+    if pins.custom_connected_pin_coords:
+        _label_floating_custom_pins(accepted_wires, tnet_to_emit_name, safe_idx, pins, emitter)
+
+    return sch_wires, sch_junctions, emitter.labels
