@@ -46,7 +46,7 @@ LOWER_IS_BETTER = {"hard_negative_fps", "auto_number_violations", "false_junctio
 
 # Untracked (gitignored) data the gate needs; symlinked from RETROSCHEM_DATA_ROOT when the
 # gate runs inside a separate git worktree / workspace copy.
-_UNTRACKED_DATA = ["training/tiles_1000", "training/multi_brand_tiles/images"]
+_UNTRACKED_DATA = ["training/tiles_1000/images", "training/multi_brand_tiles/images"]
 
 
 def _ensure_data() -> None:
@@ -66,6 +66,8 @@ def _inputs(full: bool) -> List[Path]:
     man = json.loads(TILES_MANIFEST.read_text())
     tiles = [REPO / t["repo_image_path"] for t in man["tiles"] if t.get("in_gemini_eval_subset")]
     paths = sorted(p for p in tiles if p.is_file())
+    if len(paths) < len(tiles):
+        raise SystemExit(f"missing {len(tiles) - len(paths)} gate tiles; set RETROSCHEM_DATA_ROOT")
     if full:
         paths += [REPO / p for p in FULL_SHEETS if (REPO / p).is_file()]
     return paths
