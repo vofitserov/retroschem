@@ -35,7 +35,9 @@ import cv2
 import numpy as np
 
 from .ocr_recall_config import OCRRecallConfig
+from ..common.color import chromatic_mask
 from ..common.geometry import stroke_width
+from ..common.scale import area as _sarea, param as _sp, px as _spx
 import logging
 
 _log = logging.getLogger(__name__)
@@ -280,9 +282,10 @@ def build_iec_wall_protection_mask(
     )
 
     max_box_area = max(350_000, int(round(0.45 * float(h * w))))
+    min_box_area = _sarea("text_rm_min_box_area")
     for cnt in contours:
         area = cv2.contourArea(cnt)
-        if area < 80 or area > max_box_area:
+        if area < min_box_area or area > max_box_area:
             continue
         perim = cv2.arcLength(cnt, True)
         if perim < 32:
@@ -1035,10 +1038,8 @@ def _compute_local_red_ink_mask(
         return None
     if np.array_equal(sub_bgr[:, :, 0], sub_bgr[:, :, 2]):
         return None
-    b_c = sub_bgr[:, :, 0].astype(np.int16)
-    g_c = sub_bgr[:, :, 1].astype(np.int16)
-    r_c = sub_bgr[:, :, 2].astype(np.int16)
-    return (r_c - np.maximum(g_c, b_c) >= 30) & (r_c >= 100)
+    # R - max(G, B) >= 30 & R >= 100
+    return chromatic_mask(sub_bgr, "red_ink_text")
 
 
 def _erase_single_box(
@@ -1267,7 +1268,7 @@ def _erase_single_box(
             # resistors from dense OCR boxes without affecting clean vintage GIFs!).
             if is_tiny_overview:
                 if (touches_h or touches_v) and (
-                    char_h < 11.0 or is_single_char or (not box.has_domain_token) or frac_pad < 0.90
+                    char_h < _spx("text_rm_small_char_h") or is_single_char or (not box.has_domain_token) or frac_pad < 0.90
                 ):
                     continue
                 if char_h < 12.0 and frac_pad < 0.92:
@@ -1379,7 +1380,7 @@ def _erase_single_box(
                     continue
                 c_out_dil = cv2.dilate(c_out_patch.astype(np.uint8), k3, iterations=1) > 0
                 contact_px = int(np.count_nonzero(c_in_patch & c_out_dil))
-                max_neck_px = max(7, int(round(stroke_w * 3.0)))
+                max_neck_px = max(int(_spx("text_rm_neck_floor")), int(round(stroke_w * _sp("text_rm_neck_k"))))
 
                 in_ys, in_xs = np.nonzero(c_in_patch)
                 in_w = int(in_xs.max() - in_xs.min() + 1)
@@ -1553,7 +1554,8 @@ def remove_text_from_schematic(
     # receiver fits in 1024x644: med_char_h ~ 11px, 800+ boxes, resistors ~ 12x5px, BJTs ~ 18x18px).
     # Restrict erasure strictly to high-confidence native multi-char domain tokens so tiny
     # 12px resistors and 18px transistor circles are never clipped by dense upscale/other boxes!
-    is_tiny_overview = (med_char_h < 15.0) and (len(boxes) >= 120)
+    is_tiny_overview = (med_char_h < _spx("text_rm_tiny_overview_char_h")) and (len(boxes) >= 120)
+    small_char_h = _spx("text_rm_small_char_h")
 
     eligible_pairs: List[Tuple[TextRemovalBox, bool]] = []
     for box in boxes:
@@ -1563,7 +1565,7 @@ def remove_text_from_schematic(
         if is_tiny_overview:
             if (
                 is_single
-                or box.char_h < 11.0
+                or box.char_h < small_char_h
                 or box.source == "upscale"
                 or (not box.has_domain_token and not box.is_prose)
                 or box.det_conf < 0.32

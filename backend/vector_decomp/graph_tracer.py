@@ -29,6 +29,8 @@ from ..models import (
     NetLabelModel,
     WireModel,
 )
+from ..common.color import chromatic_mask
+from ..common.scale import param as _sp, px as _spx
 from ..netlist import point_on_segment
 from ..vintage_library import get_world_pins, snap_to_grid, transform_point
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
@@ -996,7 +998,7 @@ def _strip_floating_text_remnants(
             ocr_boxes.append(tok.bbox)
 
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(cleaned, connectivity=8)
-    max_text_dim = max(28, int(round(stroke_w * 9.5)))
+    max_text_dim = max(int(_spx("trace_text_dim_floor")), int(round(stroke_w * _sp("trace_text_dim_k"))))
     remove_ids: List[int] = []
 
     for i in range(1, n_lbl):
@@ -1034,7 +1036,7 @@ def _strip_floating_text_remnants(
     # toshiba_sa500_val_001_opamp and bridging it into the adjacent R20/R21 dot!): protect ALL
     # long straight wires (>= 42px) and component/GND guard zones strictly!
     if ocr_tokens:
-        long_k = max(40, int(round(stroke_w * 11.0)))
+        long_k = max(int(_spx("trace_long_k_floor")), int(round(stroke_w * 11.0)))
         for tok in ocr_tokens:
             if tok.role not in ("refdes", "value", "part_number"):
                 continue
@@ -1142,7 +1144,7 @@ def _extract_runs_from_axis_mask(
                     continue
                 if stroke_w >= 2.2 and (yc <= min(3.0, 0.85 * stroke_w) or yc >= float(work_h - 1) - min(3.0, 0.85 * stroke_w)):
                     continue
-                if stroke_w >= 2.6 and med_h <= 1.05 and bw <= 80:
+                if stroke_w >= 2.6 and med_h <= 1.05 and bw <= _spx("trace_hairline_max_len"):
                     continue
                 a, b = float(x), float(x + bw - 1)
                 if not _is_on_border_track(orient, yc, a, b, border_tracks):
@@ -1234,8 +1236,11 @@ def _extract_trace_wire_segments(
     stroke_w: float,
 ) -> List[TraceSegment]:
     """Extract all H and V wire segments (thin wires + thick buses) from wire_only_bin."""
-    min_run = max(10, min(16, int(round(stroke_w * 3.6))))
-    max_bus_t = max(16, int(round(stroke_w * 5.2)))
+    min_run = max(
+        int(_spx("trace_min_run_floor")),
+        min(int(_spx("trace_min_run_cap")), int(round(stroke_w * _sp("trace_min_run_k")))),
+    )
+    max_bus_t = max(int(_spx("trace_max_bus_floor")), int(round(stroke_w * _sp("trace_max_bus_k"))))
 
     h_open = cv2.morphologyEx(
         wire_only_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (min_run, 1))
@@ -1406,7 +1411,7 @@ def _classify_4way_intersection(
         or (max_armpit >= 0.99 and armpit_hits >= 3 and dt_excess >= max(2.2, 0.70 * stroke_w))
     )
 
-    match_r = max(12.0, stroke_w * 4.5)
+    match_r = max(_spx("trace_match_r_floor"), stroke_w * _sp("trace_match_r_k"))
     j_conf = _best_nearby_conf(yolo_juncs, float(px), float(py), match_r)
     c_conf = _best_nearby_conf(yolo_crossings, float(px), float(py), match_r)
     vg_dot_conf = _best_nearby_conf(vg_dot_pts, float(px), float(py), max(8.0, stroke_w * 3.0))
@@ -1417,12 +1422,22 @@ def _classify_4way_intersection(
     strong_dt_thr = max(1.25, 0.42 * stroke_w)
     if dt_excess >= strong_dt_thr and armpit_hits >= 3 and has_solid_armpit_support:
         # Only let an overwhelmingly confident YOLO crossing override a marginal 3-armpit dot
-        if c_conf >= 0.88 and j_conf < 0.25 and armpit_hits < 4 and dt_excess < max(2.2, 0.70 * stroke_w):
+        if (
+            c_conf >= _sp("xing_c_conf_hi")
+            and j_conf < _sp("xing_j_conf_lo")
+            and armpit_hits < 4
+            and dt_excess < max(2.2, 0.70 * stroke_w)
+        ):
             return False, "yolo_crossing"
         return True, "dot_yolo" if j_conf >= 0.35 else "dot_img"
 
     # 2. Very thick circular dot even if a label/arrow clipped 1-2 outer armpit probes
-    if dt_excess >= max(2.2, 0.75 * stroke_w) and armpit_hits >= 2 and has_solid_armpit_support and c_conf < 0.75:
+    if (
+        dt_excess >= max(2.2, 0.75 * stroke_w)
+        and armpit_hits >= 2
+        and has_solid_armpit_support
+        and c_conf < _sp("xing_c_conf_thick")
+    ):
         return True, "dot_yolo" if j_conf >= 0.35 else "dot_img"
 
     # 3. Moderate image dot corroborated by YOLO junction or VectorGraph solid dot
@@ -1437,7 +1452,13 @@ def _classify_4way_intersection(
 
     # 5. High-confidence YOLO junction corroborated by >=2 filled armpits & clear bulge
     #    (never short a flat bare thick-bus crossing where only 0-1 armpit has noise!)
-    if j_conf >= 0.55 and j_conf > c_conf + 0.15 and dt_excess >= max(0.85, 0.28 * stroke_w) and armpit_hits >= 2 and has_solid_armpit_support:
+    if (
+        j_conf >= _sp("xing_j_conf_min")
+        and j_conf > c_conf + _sp("xing_j_margin")
+        and dt_excess >= max(0.85, 0.28 * stroke_w)
+        and armpit_hits >= 2
+        and has_solid_armpit_support
+    ):
         return True, "dot_yolo"
 
     return False, "yolo_crossing" if c_conf >= 0.30 else "bare_img"
@@ -1473,7 +1494,7 @@ def _merge_collinear_wire_segments(
     uf: _IntUnionFind,
 ) -> None:
     """Step 3a: Collinear continuation merging (never bridging across component bodies or borders)."""
-    gap_tol = max(8.0, stroke_w * 3.0)
+    gap_tol = max(_spx("trace_gap_tol_floor"), stroke_w * _sp("trace_gap_tol_k"))
     for group, is_h in ((h_segs, True), (v_segs, False)):
         orient = "H" if is_h else "V"
         n_g = len(group)
@@ -1620,7 +1641,7 @@ def _classify_hv_intersections(
 ]:
     """Step 3c: Classify orthogonal H x V intersections into L-corners, T-junctions, and 4-way dot/bare crossings."""
     h, w = solid_bin.shape[:2]
-    int_tol = max(4.5, stroke_w * 1.8)
+    int_tol = max(_spx("trace_int_tol_floor"), stroke_w * _sp("trace_int_tol_k"))
     raw_junctions: List[Tuple[float, float, int, int, str]] = []
     raw_crossings: List[Tuple[float, float, int, int, str]] = []
     crossing_zones: List[Tuple[int, int, int, int]] = []
@@ -1928,12 +1949,9 @@ def _build_dot_ink_mask(
     h, w = solid_bin.shape[:2]
     if not (bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w)):
         return None, None
-    red_ch = bgr[:, :, 2].astype(np.int16)
-    grn_ch = bgr[:, :, 1].astype(np.int16)
-    blu_ch = bgr[:, :, 0].astype(np.int16)
     g_ref = gray if (gray is not None and gray.shape[:2] == (h, w)) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     # Strictly chromatic red/pink (R >> G and R >> B); sepia/yellowed paper is untouched.
-    chromatic_red = ((red_ch - blu_ch) > 35) & ((red_ch - grn_ch) > 25) & (g_ref > 62)
+    chromatic_red = chromatic_mask(bgr, "dot_chromatic", gray=g_ref)
     if not np.any(chromatic_red):
         return None, None
     dot_bin = np.where((solid_bin > 0) & (~chromatic_red), 255, 0).astype(np.uint8)
@@ -2661,7 +2679,10 @@ def _probe_keypoint_ports(
         is_vis = port.get("source") == "vision"
         uniq_dirs = _port_probe_directions(el, port, is_transistor, tr_ctrl_side)
 
-        base_step_out = max(18 if is_transistor else 10, int(round(stroke_w * (5.2 if is_transistor else 3.5))))
+        base_step_out = max(
+            int(_spx("trace_step_out_bjt_floor" if is_transistor else "trace_step_out_floor")),
+            int(round(stroke_w * _sp("trace_step_out_bjt_k" if is_transistor else "trace_step_out_k"))),
+        )
         perp_half = (
             max(5, min(11, int(round(max(stroke_w * 1.8, 0.12 * max(bw, bh))))))
             if is_transistor

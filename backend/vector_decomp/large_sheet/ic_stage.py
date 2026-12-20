@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import cv2
 import numpy as np
 
+from ...common.color import chromatic_mask
+from ...common.scale import param as _sp
 from ..schema import AnnotatedTextToken, DetectedElement
 from .context import LargeSheetContext
 from .tile_trace import _binarize_tile_fast
@@ -37,11 +39,8 @@ def _inner_pink_fraction(ctx: LargeSheetContext, x: int, y: int, w: int, h: int,
     ]
     if in_bgr.size == 0:
         return None
-    return float(
-        np.mean(
-            (in_bgr[:, :, 2].astype(np.int16) - in_bgr[:, :, 1].astype(np.int16)) >= 12
-        )
-    )
+    # R - G >= 12
+    return float(np.mean(chromatic_mask(in_bgr, "ic_pink_halftone")))
 
 
 def _refine_ic_frame(ctx: LargeSheetContext, idx: int, el: DetectedElement) -> bool:
@@ -78,12 +77,12 @@ def _refine_ic_frame(ctx: LargeSheetContext, idx: int, el: DetectedElement) -> b
             and enclosed_after == 0
             and min(sw, sh) >= 60
             and (max(sw, sh) / max(1.0, float(min(sw, sh)))) <= 6.5
-            and (inner_pink_frac >= 0.15 or (el.confidence >= 0.85 and min(sw, sh) >= 120))
+            and (inner_pink_frac >= _sp("color_ic_pink_frac_min") or (el.confidence >= 0.85 and min(sw, sh) >= 120))
         )
         if not is_shaded_badged_ic:
             # A non-rectangular 'ic' box may actually be a triangular op-amp
             tri_check_bin = roi_bin
-            if bgr_work is not None and inner_pink_frac >= 0.15:
+            if bgr_work is not None and inner_pink_frac >= _sp("color_ic_pink_frac_min"):
                 tri_check_bin = _binarize_tile_fast(bgr_work[ry0:ry1, rx0:rx1, 2], opts)
             is_tri, tri_dir, tri_local = has_valid_opamp_triangle(tri_check_bin, (bx - rx0, by - ry0, bw, bh))
             if is_tri and enclosed_after < 2:
@@ -329,7 +328,7 @@ def _extract_pins_for_ic(ctx: LargeSheetContext, el: DetectedElement) -> None:
     # while keeping black pin leads & text crisp.
     if ctx.bgr_work is not None and bw >= 48 and bh >= 48:
         pink_ic_frac = _inner_pink_fraction(ctx, bx, by, bw, bh, 10)
-        if pink_ic_frac is not None and pink_ic_frac >= 0.15:
+        if pink_ic_frac is not None and pink_ic_frac >= _sp("color_ic_pink_frac_min"):
             roi_gray = ctx.bgr_work[ry0:ry1, rx0:rx1, 2]
 
     if ctx.opts.enable_ocr and el.comp_type == "ic" and not el.part_number and max(bw, bh) >= 520 and min(bw, bh) >= 100:

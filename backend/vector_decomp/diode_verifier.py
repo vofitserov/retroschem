@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from ..common.color import chromatic_mask, dark_ink_mask
 from .schema import AnnotatedTextToken, DetectedElement
 
 BBox = Tuple[int, int, int, int]
@@ -154,19 +155,16 @@ def extract_clean_black_ink(
     mask = (binary > 0).astype(np.uint8)
     if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != binary.shape[:2]:
         return mask
-    b = bgr[:, :, 0].astype(np.int16)
-    g = bgr[:, :, 1].astype(np.int16)
-    r = bgr[:, :, 2].astype(np.int16)
-    # Red/pink highlighter has noticeably higher R than G/B AND is not pure black
-    is_red_highlight = ((r - g) >= 18) & (r >= 95)
-    is_pink_tint = ((r - b) >= 22) & (r >= 135) & (g >= 85)
+    # Red/pink highlighter has noticeably higher R than G/B AND is not pure black:
+    # (R-G >= 18 & R >= 95) | (R-B >= 22 & R >= 135 & G >= 85)
+    is_red_or_pink = chromatic_mask(bgr, "highlight_loose")
     # Check if region actually contains red/pink markup before mutating mask
-    if np.any(is_red_highlight) or np.any(is_pink_tint):
+    if np.any(is_red_or_pink):
         mask = mask.copy()
-        mask[is_red_highlight | is_pink_tint] = 0
+        mask[is_red_or_pink] = 0
         # Also re-admit genuinely dark black strokes (`r < 120` & `g < 120` & `b < 120`)
         # inside red bands where adaptive thresholding may have dipped slightly
-        dark_black = (r < 115) & (g < 115) & (b < 115)
+        dark_black = dark_ink_mask(bgr)
         mask[dark_black] = 1
     return mask
 

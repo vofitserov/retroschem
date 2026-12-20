@@ -42,6 +42,7 @@ from scipy.spatial import cKDTree
 if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
     Image.MAX_IMAGE_PIXELS = 300_000_000
 
+from .common.scale import use_scale
 from .models import (
     CVOptions,
     ComponentModel,
@@ -929,7 +930,19 @@ def extract_schematic_from_gif(
     Main entrypoint: convert raw GIF (or PNG/JPG) bytes into a structured SchematicModel
     via the hybrid YOLOv11n-pose + deterministic 4-stage vector circuit decomposition &
     crossing-aware wire graph tracing engine.
+
+    Opens a fresh per-image `ScaleContext` scope (filled by the layered / large-sheet
+    pipelines as stroke, symbol and text sizes get measured).
     """
+    with use_scale():
+        return _extract_schematic_from_gif(image_bytes, filename, options)
+
+
+def _extract_schematic_from_gif(
+    image_bytes: bytes,
+    filename: str,
+    options: Optional[CVOptions],
+) -> Dict[str, Any]:
     opts = options or CVOptions()
     bgr, img_meta = decode_gif_bytes(image_bytes)
 

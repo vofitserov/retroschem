@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from ..common.scale import px as _spx
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
 import logging
@@ -1680,6 +1681,8 @@ def detect_external_edge_ports(
 
     # Process candidates in reading order so unique token claiming is deterministic
     ordered_cands = sorted(enumerate(cands), key=lambda it: (int(it[1]["cy"] // 32), int(it[1]["cx"])))
+    min_r_interior = _spx("ports_min_r_interior")
+    min_r_edge = _spx("ports_min_r_edge")
     for idx, c in ordered_cands:
         cx, cy, r = float(c["cx"]), float(c["cy"]), float(c["r"])
         wires = c["wires"]
@@ -1699,11 +1702,11 @@ def detect_external_edge_ports(
 
         # Strict geometric gate for non-border candidates:
         # Reject tiny r<9.0 interior holes (undetected IC pin badges, coil loops, letter loops, wire crossings!)
-        if is_interior and r < 9.0:
+        if is_interior and r < min_r_interior:
             continue
         # Even near tile edges (not on border, not in a collinear strip/board-col), reject tiny
         # r<8.5 noise loops (e.g. toshiba_sa500 'PIN_4' r=7.7, 'PIN_14' r=5.0, 'I_F_1' r=5.8)
-        if (not on_border) and (not is_strip) and (not in_board_col) and r < 8.5:
+        if (not on_border) and (not is_strip) and (not in_board_col) and r < min_r_edge:
             continue
 
         # Pick primary electrical wire direction (preferring perpendicular to module border!)
