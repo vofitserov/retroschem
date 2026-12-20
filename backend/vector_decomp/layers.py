@@ -1855,91 +1855,6 @@ def extract_components_layer(
                         _el.vector_evidence.pop("ic_shape", None)
                         _el.vector_evidence.pop("apex_dir", None)
 
-    # 4b. Variable passives (res -> varres, cap -> varcap) and capacitor (+) polarity
-    #     recognition + false-junction / crossing suppression on capacitor '+' marks.
-    non_gnd_pre = [el for el in geom.elements if el.comp_type != "gnd"]
-    var_stats: Dict[str, Any] = {}
-    try:
-        from .variable_passive_detector import detect_variable_passives
-
-        var_stats = (
-            detect_variable_passives(
-                sym_bin,
-                non_gnd_pre,
-                gray=text_layer.no_text_gray,
-                bgr=text_layer.no_text_bgr,
-            )
-            or {}
-        )
-    except ImportError:
-        var_stats = {}
-
-    plus_marks: List[Dict[str, Any]] = []
-    plus_mask: Optional[np.ndarray] = None
-    plus_junc_suppressed = 0
-    try:
-        from .cap_polarity_detector import (
-            detect_capacitor_plus_marks,
-            suppress_plus_mark_junctions,
-        )
-
-        cap_res = (
-            detect_capacitor_plus_marks(
-                sym_bin,
-                non_gnd_pre,
-                gray=text_layer.no_text_gray,
-                bgr=text_layer.no_text_bgr,
-                junctions=list(geom.dot_junctions) + list(geom.t_junctions),
-                crossings=list(geom.crossings),
-            )
-            or {}
-        )
-        plus_marks = list(cap_res.get("plus_marks") or [])
-        plus_mask = cap_res.get("plus_mask")
-        if plus_marks:
-            filt_dots, filt_cross, sup_dc = suppress_plus_mark_junctions(
-                plus_marks,
-                junctions=geom.dot_junctions,
-                crossings=geom.crossings,
-            )
-            filt_tees, _, sup_t = suppress_plus_mark_junctions(
-                plus_marks,
-                junctions=geom.t_junctions,
-                crossings=[],
-            )
-            geom.dot_junctions = filt_dots
-            geom.t_junctions = filt_tees
-            geom.crossings = filt_cross
-            plus_junc_suppressed = int(sup_dc) + int(sup_t)
-
-            if getattr(vg, "junctions", None):
-                vg_j_filt, _, _ = suppress_plus_mark_junctions(
-                    plus_marks,
-                    junctions=vg.junctions,
-                    crossings=[],
-                )
-                vg.junctions = vg_j_filt
-
-            if (
-                plus_mask is not None
-                and isinstance(plus_mask, np.ndarray)
-                and plus_mask.shape[:2] == text_layer.no_text_binary.shape[:2]
-                and np.any(plus_mask > 0)
-            ):
-                before_l4 = text_layer.no_text_binary.copy()
-                erased_l4 = before_l4.copy()
-                erased_l4[plus_mask > 0] = 0
-                healed_l4, _ = heal_wire_intersections_across_mask(
-                    before_l4,
-                    plus_mask,
-                    erased_l4,
-                    stroke_w=bg_layer.stroke_width,
-                    max_bridge_gap=max(16, int(round(bg_layer.stroke_width * 7.0))),
-                )
-                text_layer.no_text_binary = healed_l4
-    except ImportError:
-        pass
-
     # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
     #    Fuses native YOLOv11n-Pose class-23 `ext_port` detections (with pin keypoint) with
     #    deterministic hollow-circle / square-pad / boundary-wire detection + pin-number OCR.
@@ -1990,10 +1905,6 @@ def extract_components_layer(
         t_junctions=tee_juncs,
         plain_crossings=plain_cross,
         external_ports=external_ports,
-        plus_marks=plus_marks,
-        plus_junctions_suppressed=plus_junc_suppressed,
-        plus_mask=plus_mask,
-        variable_passive_stats=var_stats,
         vision_res=vision_res,
         fusion_stats=dict(geom.stats),
     )

@@ -14,7 +14,6 @@ from .annotate_stage import annotate_with_ocr
 from .context import LargeSheetContext, renumber_elements
 from .detect_stage import (
     detect_missed_bridge_diodes,
-    detect_variable_passives_and_plus_marks,
     run_tiled_vision,
     verify_diode_polarity,
 )
@@ -87,7 +86,6 @@ def _extract_large_schematic(
     )
     detect_missed_bridge_diodes(ctx)
     verify_diode_polarity(ctx)
-    detect_variable_passives_and_plus_marks(ctx)
 
     # Step B: OCR annotation, then IC frame cleanup and pin extraction
     annotate_with_ocr(ctx)

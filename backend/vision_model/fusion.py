@@ -23,7 +23,6 @@ from backend.vector_decomp.cap_polarity_detector import (
     PLUS_SIDE_TO_POLCAP_ROT,
     _order_and_set_polcap_ports,
 )
-from backend.vector_decomp.coil_pin_detector import refine_coil_ports_and_taps
 from backend.vector_decomp.variable_passive_detector import detect_variable_passives
 from backend.vector_decomp.diode_verifier import (
     detect_diagonal_bridge_diodes,
@@ -296,92 +295,10 @@ def _filter_and_dedup_vision_detections(
     return list(zip(kept, alt_class))
 
 
-def _crystal_has_physical_gnd_lead(
-    binary: Optional[np.ndarray],
-    bbox: Tuple[int, int, int, int],
-    ports: Sequence[Dict[str, Any]],
-) -> bool:
-    """
-    Verify actual continuous black wire/electrode ink exits the 3rd (`gnd`) side of a
-    crystal/ceramic-filter body before promoting it to 3-pin (`crystal_terminals = 3`).
-    Prevents 2-pin quartz crystals (e.g. Toshiba T103) with a weak hallucinated `gnd`
-    keypoint from acquiring a spurious GND terminal, while preserving all true 3-pin
-    ceramic filters (Z101, CF02, F1..F3, CF101..104).
-    """
-    gnd_p = next((p for p in ports if str(p.get("name", "")).strip().lower() == "gnd"), None)
-    if gnd_p is None:
-        return False
-    if binary is None or not isinstance(binary, np.ndarray) or binary.size == 0:
-        return True
-
-    h, w = binary.shape[:2]
-    bx, by, bw, bh = [int(v) for v in bbox]
-    if bw < 8 or bh < 8:
-        return True
-
-    p0 = next((p for p in ports if str(p.get("name", "")).strip().lower() in ("p0", "1")), None)
-    p1 = next((p for p in ports if str(p.get("name", "")).strip().lower() in ("p1", "2")), None)
-    if p0 is not None and p1 is not None:
-        horiz = abs(float(p1["x"]) - float(p0["x"])) >= abs(float(p1["y"]) - float(p0["y"]))
-    else:
-        horiz = bw >= bh
-
-    ink = (binary > 0).astype(np.uint8)
-    gx, gy = float(gnd_p["x"]), float(gnd_p["y"])
-    probe_len = max(12, min(22, int(round(0.20 * max(bw, bh)))))
-
-    def _max_line_cov(strip: np.ndarray, axis: int) -> float:
-        if strip.size == 0 or strip.shape[axis] < 5:
-            return 0.0
-        # 3px perpendicular tolerance so slight scan skew never drops a real lead
-        if axis == 0:
-            s_l = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
-            s_r = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
-            s_tol = np.maximum(strip, np.maximum(s_l, s_r))
-            return float(s_tol.mean(axis=0).max())
-        s_u = np.pad(strip[1:, :], ((0, 1), (0, 0)))
-        s_d = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-        s_tol = np.maximum(strip, np.maximum(s_u, s_d))
-        return float(s_tol.mean(axis=1).max())
-
-    if horiz:
-        is_bot = gy >= (by + 0.5 * bh)
-        y_edge = (by + bh) if is_bot else by
-        ya = min(h, y_edge + 2) if is_bot else max(0, y_edge - probe_len)
-        yb = min(h, y_edge + probe_len) if is_bot else max(0, y_edge - 2)
-        xa = max(0, int(round(bx + 0.18 * bw)))
-        xb = min(w, int(round(bx + 0.82 * bw)))
-        edge_cov = _max_line_cov(ink[ya:yb, xa:xb], axis=0)
-
-        ya2 = min(h, int(round(gy)) + 2) if is_bot else max(0, int(round(gy)) - probe_len)
-        yb2 = min(h, int(round(gy)) + probe_len) if is_bot else max(0, int(round(gy)) - 2)
-        gxa = max(0, int(round(gx - max(12.0, 0.20 * bw))))
-        gxb = min(w, int(round(gx + max(12.0, 0.20 * bw))))
-        from_g_cov = _max_line_cov(ink[ya2:yb2, gxa:gxb], axis=0)
-    else:
-        is_right = gx >= (bx + 0.5 * bw)
-        x_edge = (bx + bw) if is_right else bx
-        xa = min(w, x_edge + 2) if is_right else max(0, x_edge - probe_len)
-        xb = min(w, x_edge + probe_len) if is_right else max(0, x_edge - 2)
-        ya = max(0, int(round(by + 0.18 * bh)))
-        yb = min(h, int(round(by + 0.82 * bh)))
-        edge_cov = _max_line_cov(ink[ya:yb, xa:xb], axis=1)
-
-        xa2 = min(w, int(round(gx)) + 2) if is_right else max(0, int(round(gx)) - probe_len)
-        xb2 = min(w, int(round(gx)) + probe_len) if is_right else max(0, int(round(gx)) - 2)
-        gya = max(0, int(round(gy - max(12.0, 0.20 * bh))))
-        gyb = min(h, int(round(gy + max(12.0, 0.20 * bh))))
-        from_g_cov = _max_line_cov(ink[gya:gyb, xa2:xb2], axis=1)
-
-    return max(edge_cov, from_g_cov) >= 0.55
-
-
 def _vision_det_to_element(
     det: VisionDetection,
     alt: Optional[Tuple[str, float]],
     vg: VectorGraph,
-    *,
-    binary: Optional[np.ndarray] = None,
 ) -> DetectedElement:
     """Convert a VisionDetection (with exact YOLO pose pin keypoints) into a DetectedElement."""
     ports = det.to_ports(min_conf=0.20)
@@ -430,11 +347,7 @@ def _vision_det_to_element(
             and float(p.get("conf", 1.0)) >= 0.25
             for p in ports
         )
-        has_gnd = has_gnd_kp and _crystal_has_physical_gnd_lead(binary, det.bbox, ports)
-        if has_gnd_kp and not has_gnd:
-            ports = [p for p in ports if str(p.get("name", "")).strip().lower() != "gnd"]
-            ev["vision_port_count"] = sum(1 for p in ports if p.get("source") == "vision")
-        n_terms = 3 if has_gnd else 2
+        n_terms = 3 if has_gnd_kp else 2
         ann["crystal_terminals"] = n_terms
         ev["crystal_terminals"] = n_terms
 
@@ -1214,11 +1127,6 @@ def fuse_vision_and_vector_geometry(
             reconcile_diodes_and_polcaps_pixel(
                 binary, raw_elements, gray=gray, bgr=bgr, ocr_tokens=None
             )
-            coil_stats_novis = refine_coil_ports_and_taps(
-                binary, raw_elements, vg=vg, gray=gray, bgr=bgr
-            )
-        else:
-            coil_stats_novis = {}
         all_j, dot_j, tee_j, all_c = _fuse_junctions_and_crossings_typed(
             None,
             vg,
@@ -1241,8 +1149,6 @@ def fuse_vision_and_vector_geometry(
                 "dot_junctions_fused": len(dot_j),
                 "t_junctions_fused": len(tee_j),
                 "crossings_fused": len(all_c),
-                "coils_refined": int(coil_stats_novis.get("coils_refined", 0)),
-                "tapped_coils": int(coil_stats_novis.get("tapped_coils", 0)),
             },
         )
 
@@ -1251,7 +1157,7 @@ def fuse_vision_and_vector_geometry(
     # 1. Convert filtered & cross-class-NMS'd VisionDetections -> DetectedElements
     kept_vis = _filter_and_dedup_vision_detections(vision_res.detections, vg, vision_conf_thresh)
     vis_elements: List[DetectedElement] = [
-        _vision_det_to_element(det, alt, vg, binary=binary) for det, alt in kept_vis
+        _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
     ]
 
     # 2. Suppress any residual vision-only `antenna`/`ind` text-ghost FP overlapping Layer 2 text regions
@@ -1349,8 +1255,7 @@ def fuse_vision_and_vector_geometry(
                 bd.id = f"diag_{idx_d}"
                 fused_elements.append(bd)
 
-    # 4c. Pure pixel-level diode/zener/polcap, variable-passive, and coil pin/tap verification
-    coil_stats: Dict[str, Any] = {}
+    # 4c. Pure pixel-level diode/zener/polcap and variable-passive verification
     if binary is not None:
         reconcile_diodes_and_polcaps_pixel(
             binary,
@@ -1362,13 +1267,6 @@ def fuse_vision_and_vector_geometry(
         _reconcile_vision_variable_passives_pixel(
             fused_elements,
             binary=binary,
-            gray=gray,
-            bgr=bgr,
-        )
-        coil_stats = refine_coil_ports_and_taps(
-            binary,
-            fused_elements,
-            vg=vg,
             gray=gray,
             bgr=bgr,
         )
@@ -1411,10 +1309,6 @@ def fuse_vision_and_vector_geometry(
             "cap_plus_detected": len(getattr(vision_res, "cap_plus_marks", None) or ()),
             "cap_plus_attached": cap_plus_stats["attached"],
             "cap_plus_promoted_polcaps": cap_plus_stats["promoted"],
-            "coils_refined": int(coil_stats.get("coils_refined", 0)),
-            "coil_rotations_corrected": int(coil_stats.get("rotations_corrected", 0)),
-            "tapped_coils": int(coil_stats.get("tapped_coils", 0)),
-            "coil_taps_detected": int(coil_stats.get("taps_detected", 0)),
         },
     )
 

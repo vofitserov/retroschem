@@ -30,7 +30,6 @@ from backend.vector_decomp.schema import DetectedElement, VecCircle
 from backend.vector_decomp.vectorizer import VectorGraph
 from backend.vector_decomp.wire_repair import build_dotted_dashed_outline_mask
 from backend.vintage_library import normalize_vintage_value
-from backend.vision_model.fusion import _crystal_has_physical_gnd_lead, _vision_det_to_element
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint
 
 
@@ -175,47 +174,6 @@ def test_phantom_ic_pin_pruning_and_opamp_apex_verification():
     sq_el = DetectedElement(id="q6", comp_type="ic", bbox=(130, 130, 140, 140), cx=200.0, cy=200.0, rotation="R0")
     _, sq_pins = extract_ic_pins_and_numbers(255 - sq_bin, sq_bin, sq_el, [], vision_ic_pins=sq_nn)
     assert len(sq_pins) == 5, f"Phantom interior/un-wired pins not pruned on square IC: got {len(sq_pins)} ({sq_pins})"
-
-
-def test_2pin_vs_3pin_crystal_physical_lead_guard():
-    """Target 1: 2-pin crystal (T103) with spurious weak gnd keypoint stays 2-pin; 3-pin filter (Z101) with real bottom ink stays 3-pin."""
-    # Case A: 2-pin horizontal quartz crystal with NO bottom GND lead ink
-    bin_2p = np.zeros((300, 340), dtype=np.uint8)
-    # Left & right wires entering crystal body (120..220, 110..190)
-    cv2.line(bin_2p, (40, 150), (135, 150), 255, 3)
-    cv2.line(bin_2p, (205, 150), (300, 150), 255, 3)
-    cv2.rectangle(bin_2p, (145, 125), (195, 175), 255, 3)
-    ports_2p = [
-        {"name": "p0", "x": 120.0, "y": 150.0, "conf": 0.92},
-        {"name": "p1", "x": 220.0, "y": 150.0, "conf": 0.90},
-        {"name": "gnd", "x": 170.0, "y": 190.0, "conf": 0.48},
-    ]
-    assert _crystal_has_physical_gnd_lead(bin_2p, (120, 110, 100, 80), ports_2p) is False
-    det_2p = VisionDetection(
-        class_id=CLASS_TO_ID["crystal"],
-        comp_type="crystal",
-        bbox=(120, 110, 100, 80),
-        cx=170.0,
-        cy=150.0,
-        confidence=0.88,
-        keypoints=[
-            VisionKeypoint(name="p0", x=120.0, y=150.0, conf=0.92),
-            VisionKeypoint(name="p1", x=220.0, y=150.0, conf=0.90),
-            VisionKeypoint(name="gnd", x=170.0, y=190.0, conf=0.48),
-        ],
-    )
-    vg_x = VectorGraph(width=340, height=300)
-    el_2p = _vision_det_to_element(det_2p, None, vg_x, binary=bin_2p)
-    assert el_2p.annotations.get("crystal_terminals") == 2
-    assert all(p.get("name") != "gnd" for p in (el_2p.ports or []))
-
-    # Case B: 3-pin ceramic filter (Z101 style) WITH real vertical bottom GND lead exiting y=190..265
-    bin_3p = bin_2p.copy()
-    cv2.line(bin_3p, (170, 175), (170, 265), 255, 3)
-    assert _crystal_has_physical_gnd_lead(bin_3p, (120, 110, 100, 80), ports_2p) is True
-    el_3p = _vision_det_to_element(det_2p, None, vg_x, binary=bin_3p)
-    assert el_3p.annotations.get("crystal_terminals") == 3
-    assert any(p.get("name") == "gnd" for p in (el_3p.ports or []))
 
 
 def test_blurry_binarizer_pin_separation_and_shield_can_dashed_box():
