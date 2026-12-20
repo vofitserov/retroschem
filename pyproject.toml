@@ -1,3 +1,5 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["slow: full-sheet end-to-end tests (run with -m \"slow or not slow\")"]
+addopts = "-m \"not slow\""
