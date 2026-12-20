@@ -6,16 +6,11 @@ new IC & Antenna symbols, unified multi-coil transformer grouping, joint OCR ann
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 
-import cv2
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
 
-from backend.cv_pipeline import extract_schematic_from_gif
 from backend.erc_validator import run_erc
 from backend.ltspice_asc import export_ltspice_asc, import_ltspice_asc
 from backend.main import app
@@ -35,12 +30,6 @@ REAL_DIR = Path(__file__).resolve().parent.parent / "schematics"
 PIONEER_PATH = REAL_DIR / "pioneer_sx550_overview.jpg"
 
 client = TestClient(app)
-
-
-def _canvas_to_gif_bytes(canvas: np.ndarray) -> bytes:
-    buf = io.BytesIO()
-    Image.fromarray(canvas).convert("P").save(buf, format="GIF")
-    return buf.getvalue()
 
 
 def _extract_real_via_api(filename: str) -> dict:
@@ -173,7 +162,7 @@ def test_vector_decomp_esp_p37_uncircled_bjts_and_triangle_grounds():
 
 
 def test_vector_decomp_blocking_oscillator_unified_transformer():
-    """te_BlockingOscillator.gif: unified multi-coil transformer (winding_count>=2, core_type='iron'), NOT split."""
+    """te_BlockingOscillator.gif: unified multi-coil transformer (winding_count>=2), NOT split."""
     body = _extract_real_via_api("te_BlockingOscillator.gif")
     comps = body["schematic"]["components"]
 
@@ -181,7 +170,6 @@ def test_vector_decomp_blocking_oscillator_unified_transformer():
     assert len(txs) == 1, f"Expected 1 unified transformer, got {txs}"
     tx = txs[0]
     assert tx["annotations"].get("winding_count", 0) >= 2
-    assert tx["annotations"].get("core_type") == "iron"
 
     # Confirm no separate inductor overlaps the unified transformer bbox in schematic area
     tx_box = tx["source_bbox"]
@@ -202,7 +190,6 @@ def test_vector_decomp_blocking_oscillator_unified_transformer():
     tx_inst = (tx.get("refdes") or "").strip() or f"T_{tx['id']}"
     assert f"K_{tx_inst} " in asc
     assert f";Transformer {tx_inst} (" in asc
-    assert "iron core" in asc
     assert ".model BC338 NPN(" in asc
 
 
@@ -217,7 +204,6 @@ def test_vector_decomp_buck_regulator_coil_semiconductors_zener():
     # (if OCR reads "(use 10mH core)" it should parse to 10mH; otherwise empty "" with SPICE fallback at sim time).
     if inds[0]["value"]:
         assert parse_spice_value(inds[0]["value"]) == pytest.approx(10e-3, rel=0.05)
-    assert inds[0]["annotations"].get("core_type") == "iron"
     netlist_txt = body.get("netlist") or generate_spice_netlist(SchematicModel(**body["schematic"]))
     assert any(line.startswith("L") and "10m" in line for line in netlist_txt.splitlines())
 
@@ -260,82 +246,6 @@ def test_vector_decomp_pioneer_sx550_dip_ics_and_jis_parts():
     assert ";IC " in body["asc"]
     assert body["vector_summary"]["rects"] >= 3
     assert body["vector_svg"].startswith("<svg ")
-
-
-def test_synthetic_whip_dipole_antennas_and_3_winding_transformer_e2e():
-    """End-to-end synthetic GIF extraction for whip antenna, balanced dipole antenna, and 3-winding transformer."""
-    # 1. Synthetic Y-fork Whip Antenna + Load Resistor + GND
-    c_whip = np.full((360, 560), 255, dtype=np.uint8)
-    cv2.line(c_whip, (140, 50), (140, 180), 0, 2)
-    cv2.line(c_whip, (115, 50), (140, 82), 0, 2)
-    cv2.line(c_whip, (165, 50), (140, 82), 0, 2)
-    cv2.line(c_whip, (140, 180), (240, 180), 0, 2)
-    cv2.rectangle(c_whip, (240, 168), (300, 192), 0, 2)
-    cv2.line(c_whip, (300, 180), (390, 180), 0, 2)
-    cv2.line(c_whip, (390, 180), (390, 260), 0, 2)
-    cv2.line(c_whip, (372, 260), (408, 260), 0, 2)
-    cv2.line(c_whip, (378, 268), (402, 268), 0, 2)
-    cv2.line(c_whip, (384, 276), (396, 276), 0, 2)
-    cv2.putText(c_whip, "ANT1", (170, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 0, 1, cv2.LINE_AA)
-    cv2.putText(c_whip, "R1", (258, 156), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 0, 1, cv2.LINE_AA)
-    cv2.putText(c_whip, "10k", (254, 216), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 0, 1, cv2.LINE_AA)
-
-    res_whip = extract_schematic_from_gif(_canvas_to_gif_bytes(c_whip), "synth_whip.gif")
-    whip_ants = [c for c in res_whip["schematic"].components if c.type == "antenna"]
-    assert len(whip_ants) == 1
-    assert whip_ants[0].refdes == "ANT1"
-    assert res_whip["vector_svg"].startswith("<svg ")
-
-    # 2. Synthetic Balanced Dipole Antenna (55px split arms + twin vertical feedlines into 300Ω load resistor)
-    c_dip = np.full((360, 560), 255, dtype=np.uint8)
-    cv2.line(c_dip, (180, 90), (235, 90), 0, 2)
-    cv2.line(c_dip, (255, 90), (310, 90), 0, 2)
-    cv2.line(c_dip, (235, 90), (235, 220), 0, 2)
-    cv2.line(c_dip, (255, 90), (255, 220), 0, 2)
-    # Terminate twin feedline into a realistic RF load resistor R1 (300Ω)
-    cv2.line(c_dip, (235, 220), (180, 220), 0, 2)
-    cv2.line(c_dip, (180, 220), (180, 260), 0, 2)
-    cv2.line(c_dip, (180, 260), (215, 260), 0, 2)
-    cv2.rectangle(c_dip, (215, 248), (275, 272), 0, 2)
-    cv2.line(c_dip, (275, 260), (310, 260), 0, 2)
-    cv2.line(c_dip, (310, 260), (310, 220), 0, 2)
-    cv2.line(c_dip, (310, 220), (255, 220), 0, 2)
-    cv2.putText(c_dip, "ANT1", (222, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 0, 1, cv2.LINE_AA)
-    cv2.putText(c_dip, "R1", (234, 240), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 0, 1, cv2.LINE_AA)
-
-    res_dip = extract_schematic_from_gif(_canvas_to_gif_bytes(c_dip), "synth_dipole.gif")
-    dip_ants = [c for c in res_dip["schematic"].components if c.type == "antenna"]
-    assert len(dip_ants) == 1
-    assert dip_ants[0].refdes == "ANT1"
-    assert dip_ants[0].annotations.get("antenna_type") == "dipole"
-
-    # 3. Synthetic 3-Winding Iron-Core Transformer (1 primary + 2 stacked secondaries + 2 iron bars)
-    c_tx = np.full((420, 540), 255, dtype=np.uint8)
-    for cy in (120, 152, 184, 216):
-        cv2.ellipse(c_tx, (190, cy), (14, 16), 0, -90, 90, 0, 2)
-    cv2.line(c_tx, (110, 104), (190, 104), 0, 2)
-    cv2.line(c_tx, (110, 232), (190, 232), 0, 2)
-    cv2.line(c_tx, (220, 96), (220, 320), 0, 2)
-    cv2.line(c_tx, (230, 96), (230, 320), 0, 2)
-    for cy in (120, 150, 180):
-        cv2.ellipse(c_tx, (260, cy), (14, 15), 0, 90, 270, 0, 2)
-    cv2.line(c_tx, (260, 105), (350, 105), 0, 2)
-    cv2.line(c_tx, (260, 195), (350, 195), 0, 2)
-    for cy in (240, 270, 300):
-        cv2.ellipse(c_tx, (260, cy), (14, 15), 0, 90, 270, 0, 2)
-    cv2.line(c_tx, (260, 225), (350, 225), 0, 2)
-    cv2.line(c_tx, (260, 315), (350, 315), 0, 2)
-    cv2.putText(c_tx, "T1", (215, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.65, 0, 1, cv2.LINE_AA)
-
-    res_tx = extract_schematic_from_gif(_canvas_to_gif_bytes(c_tx), "synth_tx3.gif")
-    tx_comps = res_tx["schematic"].components
-    txs = [c for c in tx_comps if c.type == "transformer"]
-    inds = [c for c in tx_comps if c.type == "ind"]
-    assert len(txs) == 1
-    assert len(inds) == 0, "3-winding transformer must NOT split into separate inductors"
-    assert txs[0].annotations.get("winding_count") == 3
-    assert txs[0].annotations.get("core_type") == "iron"
-    assert txs[0].refdes == "T1"
 
 
 def test_ic_and_antenna_erc_netlist_asc_and_mna_simulation():

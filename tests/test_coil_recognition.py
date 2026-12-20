@@ -35,9 +35,7 @@ from backend.vector_decomp.layers import (
     extract_components_layer,
     extract_text_layer,
 )
-from backend.vector_decomp.magnetic_detector import detect_magnetic_and_antenna_elements
 from backend.vector_decomp.schema import DetectedElement
-from backend.vector_decomp.vectorizer import vectorize_schematic
 from backend.vintage_library import (
     GRID_SIZE,
     SYMBOL_LIBRARY,
@@ -532,27 +530,6 @@ def test_tapped_inductor_symbol_grid_and_spice_ltspice_mna_simulation():
     sym_js = (ROOT / "frontend" / "js" / "symbols.js").read_text(encoding="utf-8")
     assert "ind_tapped" in sym_js
     assert "is_tapped_coil" in sym_js
-
-
-# ---------------------------------------------------------------------------
-# 5. magnetic_detector Integration Test
-# ---------------------------------------------------------------------------
-
-def test_magnetic_detector_with_binary_refines_tapped_coil():
-    """Verify `detect_magnetic_and_antenna_elements(vg, binary=...)` runs coil pin/tap refinement."""
-    binary = np.zeros((300, 300), dtype=np.uint8)
-    _draw_vertical_coil(binary, x_base=140, y0=70, n_loops=4, radius=12, bulge="R", axial_leads=45)
-    # Center cusp of a 4-loop radius-12 coil (y=70..166) sits cleanly at (140, 118)
-    cv2.line(binary, (140, 118), (75, 118), 255, 2)  # Center tap exiting LEFT
-    gray = 255 - binary
-    vg, _ = vectorize_schematic(gray, binary, min_wire_length=18, gap_bridge=4)
-    mag_els = detect_magnetic_and_antenna_elements(vg, binary=binary, gray=gray)
-    inds = [e for e in mag_els if e.comp_type == "ind"]
-    assert len(inds) == 1, f"Expected 1 inductor from magnetic_detector, got {inds}"
-    ind = inds[0]
-    assert ind.annotations.get("coil_pins_refined") is True
-    assert ind.annotations.get("is_tapped_coil") is True
-    assert any(p.get("is_middle_tap") and p.get("side") == "L" for p in ind.ports)
 
 
 # ---------------------------------------------------------------------------

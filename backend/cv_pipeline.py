@@ -13,9 +13,8 @@ Stages:
                segments, traced polylines, circular arcs, circles, rects,
                triangles, border segments, and electrical junctions).
   Stage 2+3  : Optional local ONNX YOLOv11n-pose symbol + pin-keypoint + junction +
-               crossing detection (`VisionDetector`) fused cleanly with deterministic
-               magnetic/RF (`detect_magnetic_and_antenna_elements`) and pure vector
-               (`classify_vector_elements`) detectors via `fuse_vision_and_vector`.
+               crossing detection (`VisionDetector`) fused with VectorGraph geometry
+               and pixel-level verifiers via `fuse_vision_and_vector_geometry`.
   Stage 4b   : Joint weighted global OCR annotation (`annotate_elements_with_ocr`)
                assigning schematic RefDes, SPICE values, and semiconductor/IC
                part numbers (including shared multi-device legends).
@@ -52,7 +51,6 @@ from .models import (
     TextNoteModel,
     WireModel,
 )
-from .vector_decomp.element_classifier import classify_vector_elements
 from .vector_decomp.external_ports import detect_external_edge_ports
 from .vector_decomp.graph_tracer import (
     GraphTraceResult,
@@ -64,8 +62,7 @@ from .vector_decomp.ic_pin_extractor import (
     enrich_ic_elements_with_pins,
 )
 from .vector_decomp.layers import render_layer_previews, run_layered_decomposition
-from .vector_decomp.magnetic_detector import detect_magnetic_and_antenna_elements
-from .vector_decomp.ocr_annotator import annotate_elements_with_ocr, extract_ocr_tokens
+from .vector_decomp.ocr_annotator import extract_ocr_tokens
 from .vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from .vector_decomp.vectorizer import render_vector_preview, vectorize_schematic
 from .vintage_library import (
@@ -739,109 +736,6 @@ def _merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
     if ev:
         ann["vector_evidence"] = ev
     return ann
-
-
-def _run_optional_vision_and_fusion(
-    gray: np.ndarray,
-    vg: VectorGraph,
-    mag_elements: List[DetectedElement],
-    vec_elements: List[DetectedElement],
-    ocr_tokens: List[AnnotatedTextToken],
-    use_vision_model: bool,
-    *,
-    binary: Optional[np.ndarray] = None,
-    bgr: Optional[np.ndarray] = None,
-) -> Tuple[
-    List[DetectedElement],
-    List[AnnotatedTextToken],
-    List[Dict[str, Any]],
-    List[Tuple[float, float, float]],
-    List[Tuple[float, float, float]],
-    Optional[Any],
-]:
-    """
-    Run local ONNX YOLOv11n-pose detection + hybrid fusion with deterministic vector
-    elements when enabled and ONNX weights exist, cleanly falling back to pure vector
-    decomposition + OCR annotation otherwise.
-    """
-    vision_res: Optional[Any] = None
-    if use_vision_model and _get_vision_detector is not None:
-        try:
-            detector = _get_vision_detector()
-            if detector is not None and detector.is_available:
-                vision_res = detector.detect(gray)
-        except Exception:
-            vision_res = None
-
-    yolo_junctions: List[Tuple[float, float, float]] = []
-    yolo_crossings: List[Tuple[float, float, float]] = []
-
-    if vision_res is not None:
-        yolo_junctions = [
-            (float(j.x), float(j.y), float(j.confidence))
-            for j in getattr(vision_res, "junctions", []) or []
-        ]
-        yolo_crossings = [
-            (float(c.x), float(c.y), float(c.confidence))
-            for c in getattr(vision_res, "crossings", []) or []
-        ]
-
-        # Attempt hybrid fusion via backend.vision_model.fusion if available
-        try:
-            from .vision_model.fusion import fuse_vision_and_vector
-
-            fused = fuse_vision_and_vector(
-                vision_res=vision_res,
-                vg=vg,
-                mag_elements=mag_elements,
-                vec_elements=vec_elements,
-                ocr_tokens=ocr_tokens,
-                binary=binary,
-                gray=gray,
-                bgr=bgr,
-            )
-            # Support either a structured FusionResult object or a tuple return
-            if hasattr(fused, "elements"):
-                ann_els = list(fused.elements)
-                toks = list(getattr(fused, "ocr_tokens", ocr_tokens))
-                nflags = list(getattr(fused, "net_flags", []))
-                if hasattr(fused, "junctions") and fused.junctions is not None:
-                    yolo_junctions = [
-                        (float(j[0]), float(j[1]), float(j[2]))
-                        if isinstance(j, (tuple, list))
-                        else (float(j.x), float(j.y), float(getattr(j, "confidence", 1.0)))
-                        for j in fused.junctions
-                    ]
-                if hasattr(fused, "crossings") and fused.crossings is not None:
-                    yolo_crossings = [
-                        (float(c[0]), float(c[1]), float(c[2]))
-                        if isinstance(c, (tuple, list))
-                        else (float(c.x), float(c.y), float(getattr(c, "confidence", 1.0)))
-                        for c in fused.crossings
-                    ]
-                return ann_els, toks, nflags, yolo_junctions, yolo_crossings, vision_res
-            elif isinstance(fused, tuple):
-                if len(fused) == 5:
-                    ann_els, toks, nflags, fj, fc = fused
-                    return ann_els, toks, nflags, fj, fc, vision_res
-                elif len(fused) == 3:
-                    ann_els, toks, nflags = fused
-                    return ann_els, toks, nflags, yolo_junctions, yolo_crossings, vision_res
-        except ImportError:
-            pass
-
-    raw_els = list(mag_elements) + list(vec_elements)
-    if binary is not None:
-        from .vector_decomp.diode_verifier import reconcile_diodes_and_polcaps_pixel
-
-        reconcile_diodes_and_polcaps_pixel(
-            binary, raw_els, gray=gray, bgr=bgr, ocr_tokens=ocr_tokens
-        )
-    annotated_elements, ocr_tokens, net_flags = annotate_elements_with_ocr(
-        raw_els,
-        ocr_tokens,
-    )
-    return annotated_elements, ocr_tokens, net_flags, yolo_junctions, yolo_crossings, vision_res
 
 
 def _build_diagnostic_previews(

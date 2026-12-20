@@ -1,6 +1,6 @@
 """
 End-to-end verification suite for the hybrid YOLOv11n-pose ONNX vision model,
-vision+vector+OCR fusion, deterministic crossing-aware wire graph tracer, and
+vision+vector geometry fusion, deterministic crossing-aware wire graph tracer, and
 the 12-tile Pioneer SX-550 hi-res Gemini ground-truth benchmark.
 """
 
@@ -35,7 +35,7 @@ from backend.vision_model import (
     VisionJunction,
     VisionKeypoint,
     VisionResult,
-    fuse_vision_and_vector,
+    fuse_vision_and_vector_geometry,
     get_detector,
 )
 from tests.tile_benchmark.gemini_oracle import extract_ground_truth_with_gemini
@@ -84,8 +84,9 @@ def test_onnx_model_exists_is_lightweight_and_runs_offline():
                 assert p["side"] in ("L", "R", "T", "B")
 
 
-def test_vision_fusion_enrichment_reconciliation_and_fallback():
-    """Verify hybrid fusion preserves YOLO keypoints, vector metadata, OCR ratings, and clean fallback."""
+def test_vision_geometry_fusion_keypoints_ghost_guard_and_junctions():
+    """Verify geometry fusion preserves YOLO keypoints, infers structural metadata, suppresses
+    OCR text-ghost inductors, and fuses junctions/crossings (with and without vision)."""
     vg = VectorGraph(
         width=640,
         height=640,
@@ -94,51 +95,10 @@ def test_vision_fusion_enrichment_reconciliation_and_fallback():
             VecJunction(x=250.0, y=250.0, degree=3, has_dot=False, kind="tee"),
         ],
     )
-    mag = [
-        DetectedElement(
-            id="mag_1",
-            comp_type="transformer",
-            bbox=(180, 180, 90, 100),
-            cx=225.0,
-            cy=230.0,
-            confidence=0.92,
-            vector_evidence={"winding_count": 2, "core_type": "iron", "core_bar_count": 2},
-            annotations={"winding_count": 2, "core_type": "iron"},
-        )
-    ]
-    vec = [
-        DetectedElement(
-            id="vec_1",
-            comp_type="npn",
-            bbox=(340, 340, 56, 56),
-            cx=368.0,
-            cy=368.0,
-            confidence=0.93,
-            vector_evidence={"circled": True, "circle_radius": 28.0, "diagonal_leg_count": 2, "port_count": 3},
-        ),
-        DetectedElement(
-            id="vec_ic",
-            comp_type="ic",
-            bbox=(460, 80, 110, 60),
-            cx=515.0,
-            cy=110.0,
-            confidence=0.91,
-            vector_evidence={"pin_count": 14},
-            annotations={"pin_count": 14},
-        ),
-    ]
     ocr_tokens = [
         AnnotatedTextToken(
             text="2SA726", raw_text="2SA726", cx=415.0, cy=368.0, bbox=(400, 360, 48, 16),
             score=0.94, role="part_number", comp_hint="pnp",
-        ),
-        AnnotatedTextToken(
-            text="10u", raw_text="10/25", cx=150.0, cy=125.0, bbox=(138, 118, 36, 16),
-            score=0.91, role="value", comp_hint="polcap", parsed_value=1e-5,
-        ),
-        AnnotatedTextToken(
-            text="HA1137", raw_text="HA1137", cx=515.0, cy=110.0, bbox=(490, 102, 50, 16),
-            score=0.90, role="part_number", comp_hint="ic",
         ),
         AnnotatedTextToken(
             text="2SC945A", raw_text="2SC945A", cx=100.0, cy=480.0, bbox=(60, 465, 80, 30),
@@ -146,10 +106,10 @@ def test_vision_fusion_enrichment_reconciliation_and_fallback():
         ),
     ]
 
-    # 1. Pure-vector fallback when vision_res is None
-    fb = fuse_vision_and_vector(None, vg, mag, vec, ocr_tokens)
+    # 1. No vision result -> vector-graph junctions only, no components
+    fb = fuse_vision_and_vector_geometry(None, vg, ocr_tokens_for_ghost_guard=ocr_tokens)
     assert fb.vision_active is False
-    assert len(fb.elements) == 3
+    assert fb.elements == []
     assert len(fb.junctions) == 2
     assert fb.crossings == []
 
@@ -197,36 +157,25 @@ def test_vision_fusion_enrichment_reconciliation_and_fallback():
         inference_ms=15.0,
     )
 
-    fused = fuse_vision_and_vector(vres, vg, mag, vec, ocr_tokens)
+    fused = fuse_vision_and_vector_geometry(vres, vg, ocr_tokens_for_ghost_guard=ocr_tokens)
     assert fused.vision_active is True
     assert fused.stats["text_ghosts_suppressed"] == 1
 
     by_type = {e.comp_type: e for e in fused.elements}
-    # No ghost inductor kept, no duplicate vector transformer/transistor emitted
+    # Vision-only ghost inductor on the bold '2SC945A' label is suppressed
     assert "ind" not in by_type
-    assert len(fused.elements) == 4  # transformer, pnp, polcap, fallback DIP ic
+    assert sorted(by_type) == ["diode", "npn", "transformer"]
 
-    # Transformer enriched with iron core & 2 windings + carries exact 4 YOLO pose pins
+    # Transformer carries exact 4 YOLO pose pins + inferred winding_count / default core
     tx = by_type["transformer"]
-    assert tx.annotations.get("core_type") == "iron"
     assert tx.annotations.get("winding_count") == 2
+    assert tx.annotations.get("core_type") == "air"
     assert len(tx.ports) == 4
     assert all(p["source"] == "vision" for p in tx.ports)
 
-    # Transistor reconciled npn -> pnp via 2SA726 + keeps circled=True + 3 exact YOLO B/C/E pins
-    q = by_type["pnp"]
-    assert q.part_number == "2SA726"
-    assert q.annotations.get("circled") is True
+    # Transistor keeps 3 exact YOLO B/C/E pins
+    q = by_type["npn"]
     assert {p["name"] for p in q.ports} == {"B", "C", "E"}
-
-    # Pioneer '10/25' reconciled diode -> polcap with SPICE value 10u
-    pc = by_type["polcap"]
-    assert pc.value == "10u"
-
-    # Unmatched multi-pin DIP IC preserved via vector fallback and annotated HA1137
-    ic = by_type["ic"]
-    assert ic.part_number == "HA1137"
-    assert ic.annotations.get("pin_count") == 14
 
     # Unified junctions & crossings stay conflict-free
     assert len(fused.junctions) == 2
@@ -325,10 +274,13 @@ def test_cv_pipeline_vision_metadata_and_toggle():
     assert len(res_on["schematic"].components) >= 12
     assert extract_topology(res_on["schematic"]).nets
 
+    # Toggling the vision model off is honoured: no YOLO detections and fewer components
+    # (the layered path only keeps non-YOLO pixel detections such as diagonal bridge diodes).
     res_off = extract_schematic_from_gif(raw, tile_path.name, CVOptions(use_vision_model=False))
     assert res_off["meta"]["vision_model_active"] is False
     assert res_off["meta"]["vision_detections"] == 0
-    assert len(res_off["schematic"].components) >= 10
+    assert "vision_model_name" in res_off["meta"]
+    assert len(res_off["schematic"].components) < len(res_on["schematic"].components)
 
 
 @pytest.mark.skipif(not HIRES_MANIFEST.is_file(), reason="SX-550 hi-res benchmark manifest not present")

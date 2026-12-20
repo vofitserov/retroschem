@@ -119,7 +119,7 @@ def test_real_gif_te_buck_regulator_bc547_bc327_zener():
     assert "BC547" in models
     assert "BC327" in models
     assert "UF4004" in models
-    assert {"npn", "pnp", "zener", "diode", "ind", "cap", "polcap", "voltage"}.issubset(types)
+    assert {"npn", "pnp", "zener", "diode", "ind", "cap", "polcap"}.issubset(types)
     assert body["asc"].startswith("Version 4\n")
 
 

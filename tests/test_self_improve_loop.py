@@ -1397,30 +1397,22 @@ def test_empty_vision_fusion_guard_hard_negatives_and_orchestrator_wiring(
     Focused regression coverage for:
       1. `fusion.fuse_vision_and_vector_geometry`:
          - Active YOLO returning 0 component detections on a >=500px non-dense tile
-           (even with stray wire junctions) stays `vision_active=True` and suppresses
-           bare vector-fallback passives instead of falling back to unfiltered vector mode.
-         - Vector-fallback passives >=55% inside multi-char Layer-2 OCR tokens are suppressed.
-         - `vision_res=None` (YOLO disabled) still preserves vector fallbacks cleanly.
+           (even with stray wire junctions) stays `vision_active=True` with no components.
+         - Active YOLO with a real component keeps exactly that component.
+         - `vision_res=None` (YOLO disabled) reports `vision_active=False` cleanly.
       2. Staged hard-negative dataset invariants (`training/self_improve_staging/hard_negatives/`):
          - Strictly empty 0-byte `.txt` labels and 0px overlap with Frozen Golden exclusions.
       3. `training/run_self_improve.py` Step 1c (`harvest_hard_negative_tiles`) wiring across
          `eval_only`, `dry_run`, disabled, and offline `--skip-teacher` autonomous cycles.
     """
-    from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+    from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
     from backend.vision_model.fusion import fuse_vision_and_vector_geometry
     from backend.vision_model.schema import VisionDetection, VisionJunction, VisionResult
 
-    # --- 1. Empty-vision & OCR-covered vector-fallback protection ---
+    # --- 1. Empty-vision / vision-disabled geometry fusion ---
     vg_hn = VectorGraph(width=800, height=800, is_dense_sheet=False)
-    bare_vec = [
-        DetectedElement(id="v_cap", comp_type="cap", bbox=(200, 200, 28, 24), cx=214.0, cy=212.0, confidence=0.92),
-        DetectedElement(id="v_pol", comp_type="polcap", bbox=(320, 200, 30, 32), cx=335.0, cy=216.0, confidence=0.91),
-        DetectedElement(id="v_res", comp_type="res", bbox=(440, 200, 48, 18), cx=464.0, cy=209.0, confidence=0.90),
-        DetectedElement(id="v_ind", comp_type="ind", bbox=(200, 360, 44, 22), cx=222.0, cy=371.0, confidence=0.90),
-        DetectedElement(id="v_gnd", comp_type="gnd", bbox=(320, 360, 24, 24), cx=332.0, cy=372.0, confidence=0.90),
-    ]
 
-    # (a) Active YOLO ran with 0 detections (even with a stray junction) -> suppress bare fallbacks
+    # (a) Active YOLO ran with 0 detections (even with a stray junction) -> no components
     empty_vis = VisionResult(
         detections=[],
         junctions=[VisionJunction(x=120.0, y=120.0, confidence=0.82)],
@@ -1428,17 +1420,11 @@ def test_empty_vision_fusion_guard_hard_negatives_and_orchestrator_wiring(
         image_width=800,
         image_height=800,
     )
-    res_empty = fuse_vision_and_vector_geometry(
-        vision_res=empty_vis,
-        vg=vg_hn,
-        mag_elements=[],
-        vec_elements=bare_vec,
-    )
+    res_empty = fuse_vision_and_vector_geometry(vision_res=empty_vis, vg=vg_hn)
     assert res_empty.vision_active is True
-    assert res_empty.elements == [], f"Expected empty-vision tile to suppress bare fallbacks, got {res_empty.elements}"
-    assert res_empty.stats["vector_suppressed"] >= len(bare_vec)
+    assert res_empty.elements == [], f"Expected empty-vision tile to yield no components, got {res_empty.elements}"
 
-    # (b) Active YOLO with a real component + OCR-covered vector-fallback passive -> keep real, suppress OCR ghost
+    # (b) Active YOLO with a real component next to an OCR text token -> keep the real component
     vis_with_real = VisionResult(
         detections=[
             VisionDetection(
@@ -1463,37 +1449,19 @@ def test_empty_vision_fusion_guard_hard_negatives_and_orchestrator_wiring(
         score=0.93,
         role="other",
     )
-    ocr_ghost_vec = [
-        DetectedElement(
-            id="v_ocr_cap",
-            comp_type="cap",
-            bbox=(300, 202, 26, 20),
-            cx=313.0,
-            cy=212.0,
-            confidence=0.95,
-        )
-    ]
     res_ocr_guard = fuse_vision_and_vector_geometry(
         vision_res=vis_with_real,
         vg=vg_hn,
-        mag_elements=[],
-        vec_elements=ocr_ghost_vec,
         ocr_tokens_for_ghost_guard=[ocr_tok],
     )
     assert res_ocr_guard.vision_active is True
     assert len(res_ocr_guard.elements) == 1
     assert res_ocr_guard.elements[0].comp_type == "res"
-    assert res_ocr_guard.stats["vector_suppressed"] >= 1
 
-    # (c) YOLO disabled (`vision_res=None`) -> vector fallbacks remain active
-    res_no_vis = fuse_vision_and_vector_geometry(
-        vision_res=None,
-        vg=vg_hn,
-        mag_elements=[],
-        vec_elements=bare_vec[:2],
-    )
+    # (c) YOLO disabled (`vision_res=None`) -> inactive vision, no components
+    res_no_vis = fuse_vision_and_vector_geometry(vision_res=None, vg=vg_hn)
     assert res_no_vis.vision_active is False
-    assert len(res_no_vis.elements) == 2
+    assert res_no_vis.elements == []
 
     # --- 2. Staged hard-negatives zero-leakage & empty-label verification ---
     hn_manifest = REPO_ROOT / "training" / "self_improve_staging" / "hard_negatives" / "manifest.json"

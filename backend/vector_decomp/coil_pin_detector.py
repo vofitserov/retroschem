@@ -3,7 +3,7 @@ Pixel-Verified Coil / Inductor Edge-Pin Alignment & Middle-Tap Detector.
 
 Operates on the clean black-ink binary mask (with Yamaha/Toshiba red/pink highlight
 stripping) for every single-winding inductor (`comp_type == "ind"` / `"ind_tapped"`)
-produced by YOLOv11n-pose or `magnetic_detector`:
+produced by YOLOv11n-pose:
 
 1. **Exact Winding Axis & Body Isolation**:
    - Determines true winding orientation (`"V"` vs `"H"`) from aspect ratio,

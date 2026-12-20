@@ -47,8 +47,8 @@ _LAZY_EXPORTS = {
     "get_detector": ("backend.vision_model.detector", "get_detector"),
     "infer_rotation_from_keypoints": ("backend.vision_model.detector", "infer_rotation_from_keypoints"),
     # Fusion
-    "FusionResult": ("backend.vision_model.fusion", "FusionResult"),
-    "fuse_vision_and_vector": ("backend.vision_model.fusion", "fuse_vision_and_vector"),
+    "GeometryFusionResult": ("backend.vision_model.fusion", "GeometryFusionResult"),
+    "fuse_vision_and_vector_geometry": ("backend.vision_model.fusion", "fuse_vision_and_vector_geometry"),
 }
 
 
@@ -100,6 +100,6 @@ __all__ = [
     "get_detector",
     "infer_rotation_from_keypoints",
     # Fusion
-    "FusionResult",
-    "fuse_vision_and_vector",
+    "GeometryFusionResult",
+    "fuse_vision_and_vector_geometry",
 ]

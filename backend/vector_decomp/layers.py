@@ -19,7 +19,7 @@ outlines never confuse component recognition or wire tracing:
       canvases while keeping every intersecting wire solidly connected.
 
   Layer 3 — ComponentsLayer (`extract_components_layer`):
-      Runs YOLOv11n-pose + vector/magnetic/triangular-opamp/diode detectors on the
+      Runs YOLOv11n-pose + pixel diode/bridge detectors on the
       dotted-line-free, text-free canvas (`no_text_gray`, `no_text_binary`) to detect
       resistors, capacitors, transistors, diodes, coils, transformers, ICs, op-amps,
       grounds, AND all wire connection junctions (`dot_junctions`, `t_junctions`,
@@ -68,7 +68,6 @@ from backend.vintage_library import (
 )
 
 from .diode_verifier import classify_diode_or_polcap, reconcile_diodes_and_polcaps_pixel
-from .element_classifier import classify_vector_elements
 from .external_ports import ExternalPort, detect_external_edge_ports
 from .graph_tracer import (
     GraphTraceResult,
@@ -80,7 +79,6 @@ from .ic_pin_extractor import (
     detect_triangular_opamps,
     enrich_ic_elements_with_pins,
 )
-from .magnetic_detector import detect_magnetic_and_antenna_elements
 from .ocr_annotator import (
     annotate_elements_with_ocr,
     classify_text_token,
@@ -1865,8 +1863,7 @@ def extract_components_layer(
 ) -> ComponentsLayer:
     """
     Layer 3 — Components Layer:
-      Runs vectorization, magnetic/RF detection, deterministic symbol classification,
-      wire-immune triangular op-amp detection, and YOLOv11n-pose detection on the
+      Runs vectorization, wire-immune triangular op-amp detection, and YOLOv11n-pose detection on the
       dotted-line-free & text-free canvas (`text_layer.no_text_gray` / `no_text_binary`).
 
       Stores component locations with exact connection points (`ports` / `ic_pins`),
@@ -1891,21 +1888,14 @@ def extract_components_layer(
         if not existing_b:
             vg.border_segments = list(bg_layer.border_segments)
 
-    # 2. Deterministic magnetic/RF, vector component, and triangular op-amp detectors
-    mag_elements = detect_magnetic_and_antenna_elements(vg)
-    vec_elements = classify_vector_elements(
-        vg,
-        exclude_bboxes=[el.bbox for el in mag_elements],
-    )
+    # 2. Wire-immune triangular op-amp detector (recovers op-amps YOLO misses on low-res tiles)
     tri_opamps = detect_triangular_opamps(
         sym_bin,
-        existing_elements=list(mag_elements) + list(vec_elements),
+        existing_elements=[],
         bgr=text_layer.no_text_bgr,
     )
-    if tri_opamps:
-        for idx_t, op_el in enumerate(tri_opamps, start=1):
-            op_el.id = f"tri_opamp_{idx_t}"
-        vec_elements.extend(tri_opamps)
+    for idx_t, op_el in enumerate(tri_opamps, start=1):
+        op_el.id = f"tri_opamp_{idx_t}"
 
     # 3. YOLOv11n-pose detection strictly on text-free, block-outline-free grayscale!
     vision_res: Optional[Any] = None
@@ -1946,15 +1936,14 @@ def extract_components_layer(
     geom = fuse_vision_and_vector_geometry(
         vision_res=vision_res,
         vg=vg,
-        mag_elements=mag_elements,
-        vec_elements=vec_elements,
+        tri_opamps=tri_opamps,
         ocr_tokens_for_ghost_guard=text_layer.tokens if text_layer.tokens else None,
         binary=sym_bin,
         gray=text_layer.no_text_gray,
         bgr=text_layer.no_text_bgr,
     )
 
-    # 5. Enrich rectangular DIP ICs & multi-pin op-amps with exact numbered pin coordinates.
+    # 4. Enrich rectangular DIP ICs & multi-pin op-amps with exact numbered pin coordinates.
     #    Reads pin numbers from `bg_layer.orig_gray` / `orig_binary` (which preserves
     #    interior printed pin digits `1..16` before text masking!) and passes `orig_bgr`
     #    so pink halftone IC fills and red voltage callouts/arrows are cleanly stripped.
@@ -2024,7 +2013,7 @@ def extract_components_layer(
                         _el.vector_evidence.pop("ic_shape", None)
                         _el.vector_evidence.pop("apex_dir", None)
 
-    # 5b. Variable passives (res -> varres, cap -> varcap) and capacitor (+) polarity
+    # 4b. Variable passives (res -> varres, cap -> varcap) and capacitor (+) polarity
     #     recognition + false-junction / crossing suppression on capacitor '+' marks.
     non_gnd_pre = [el for el in geom.elements if el.comp_type != "gnd"]
     var_stats: Dict[str, Any] = {}
@@ -2799,19 +2788,12 @@ def label_circuit_from_layers(
       1. Optional component-anchored vertical flanking-strip OCR rescue around placed
          components (using `bg_layer.clean_gray`), enriching `text_layer.tokens` with
          explicit reading direction & category.
-      2. Pre-assignment pixel + OCR polcap/diode tie-breaking.
-      3. Direction-aware horizontal & vertical proximity assignment (`annotate_elements_with_ocr`)
-         associating RefDes, part numbers, and nominal values to components.
-      4. Post-OCR borderline class refinement (e.g. `2SA* -> pnp`, `HZ6C -> zener`, `10/25 -> polcap`),
-         strictly preserving exact Layer 4 pin world coordinates (`0px` pin drift!).
-      5. Syncs finalized labels onto `line_layer.components`, re-binds IC pin nets, and
+      2. Direction-aware horizontal & vertical proximity assignment (`annotate_elements_with_ocr`)
+         associating RefDes, part numbers, and nominal values to components, strictly
+         preserving exact Layer 4 pin world coordinates (`0px` pin drift!).
+      3. Syncs finalized labels onto `line_layer.components`, re-binds IC pin nets, and
          emits unclaimed domain tokens as non-SPICE schematic notes.
     """
-    from backend.vision_model.fusion import (
-        _reconcile_borderline_classes_with_ocr,
-        _reconcile_polcap_diode_with_ocr_before_assign,
-    )
-
     comp_elements = line_layer.comp_elements
     circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
     components = line_layer.components
@@ -2938,23 +2920,12 @@ def label_circuit_from_layers(
             except Exception:
                 _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
 
-        # 5c. Pre-OCR polcap/diode disambiguation (using Layer 2 tokens)
-        if vision_active and tokens_work:
-            _reconcile_polcap_diode_with_ocr_before_assign(
-                circuit_elements,
-                tokens_work,
-                binary=text_layer.no_text_binary,
-                bgr=text_layer.no_text_bgr,
-            )
-
         # 5d. Joint weighted horizontal + vertical proximity OCR assignment
         annotated_elements, tokens_out, _ = annotate_elements_with_ocr(
             circuit_elements,
             tokens_work,
             search_radius=search_radius,
         )
-        if vision_active:
-            _reconcile_borderline_classes_with_ocr(annotated_elements)
 
         # Update text_layer.tokens in place with assignment metadata & rescued vertical tokens
         text_layer.tokens = tokens_out

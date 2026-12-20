@@ -391,7 +391,7 @@ def test_crystal_vision_fusion_graph_tracing_and_exporters():
     )
     vres = VisionResult(detections=[d2, d3], image_width=440, image_height=260)
     vg = VectorGraph(width=440, height=260, avg_stroke_width=2.0)
-    geom = fuse_vision_and_vector_geometry(vision_res=vres, vg=vg, mag_elements=[], vec_elements=[])
+    geom = fuse_vision_and_vector_geometry(vision_res=vres, vg=vg)
     assert len(geom.elements) == 2
     by_terms = {int(el.annotations["crystal_terminals"]): el for el in geom.elements}
     assert set(by_terms.keys()) == {2, 3}

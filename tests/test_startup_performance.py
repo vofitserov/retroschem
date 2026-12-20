@@ -135,7 +135,7 @@ loaded_after_schema = [
     if m in sys.modules
 ]
 import backend.vision_model as vm
-has_lazy_exports = all(name in vm.__all__ for name in ("VisionDetector", "get_detector", "fuse_vision_and_vector"))
+has_lazy_exports = all(name in vm.__all__ for name in ("VisionDetector", "get_detector", "fuse_vision_and_vector_geometry"))
 print(json.dumps({
     "num_classes": len(CLASS_TO_ID),
     "num_keypoints": NUM_KEYPOINTS,
