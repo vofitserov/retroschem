@@ -10,7 +10,6 @@ from backend.netlist import generate_spice_netlist
 from backend.vector_decomp.external_ports import _is_gnd_hatch_77, detect_external_edge_ports
 from backend.vector_decomp.graph_tracer import GraphTraceResult, PinTouch, _assign_2pin_along_world_axis
 from backend.vector_decomp.ic_pin_extractor import (
-    _clean_wide_dip_tb_symmetry,
     _fit_opamp_triangle_geom,
     extract_ic_pins_and_numbers,
 )
@@ -229,36 +228,6 @@ def test_single_touch_2pin_does_not_self_short():
     assigned_neg = _assign_2pin_along_world_axis(el, p0, p1, touches_neg, {})
     assert assigned_neg.get("1") == "N007"
     assert assigned_neg.get("2") != "N007", f"Single-touch 2-pin passive self-shorted: {assigned_neg}"
-
-
-def test_wide_dip_tb_symmetry_suppresses_endwall_and_repairs_corner_pin():
-    """Target 4: wide T/B DIPs drop phantom L/R end-wall leaks & repair missing corner pin 16 on T."""
-    frame = (100, 200, 400, 100)  # aspect 4.0 > 2.2
-    clean_bin = np.zeros((500, 600), dtype=np.uint8)
-
-    # Case A: 8 OCR-verified B pins (1..8) + 1 un-OCR'd corner outlier on B + 7 T pins (9..15) + 1 phantom R leak
-    leads_a = [
-        {"side": "B", "x": 118.0, "y": 300.0, "ocr_pin": None, "pin": "", "connected": True},  # outlier
-        {"side": "R", "x": 500.0, "y": 240.0, "ocr_pin": None, "pin": "", "connected": True},  # phantom R wall
-    ]
-    for idx, x in enumerate([160.0, 200.0, 240.0, 280.0, 320.0, 360.0, 400.0, 440.0], start=1):
-        leads_a.append({"side": "B", "x": x, "y": 300.0, "ocr_pin": idx, "pin": str(idx), "connected": True})
-    for pin_num, x in zip(range(15, 8, -1), [200.0, 240.0, 280.0, 320.0, 360.0, 400.0, 440.0]):
-        leads_a.append({"side": "T", "x": x, "y": 200.0, "ocr_pin": pin_num, "pin": str(pin_num), "connected": True})
-
-    cleaned_a = _clean_wide_dip_tb_symmetry(leads_a, frame, clean_bin)
-    assert all(ld["side"] in ("T", "B") for ld in cleaned_a), "Phantom R end-wall lead survived!"
-    assert sum(1 for ld in cleaned_a if ld["side"] == "B") == 8
-    assert sum(1 for ld in cleaned_a if ld["side"] == "T") == 8
-    t_pins = {ld.get("pin") for ld in cleaned_a if ld["side"] == "T"}
-    assert "16" in t_pins, f"Missing corner pin 16 on T: {cleaned_a}"
-
-    # Case B: exact 8 B pins (1..8) vs 7 T pins (9..15) — single missing left-corner NC pin 16
-    leads_b = [ld for ld in leads_a if ld["side"] in ("T", "B") and ld["x"] >= 150.0]
-    cleaned_b = _clean_wide_dip_tb_symmetry(leads_b, frame, clean_bin)
-    assert sum(1 for ld in cleaned_b if ld["side"] == "B") == 8
-    assert sum(1 for ld in cleaned_b if ld["side"] == "T") == 8
-    assert any(ld["side"] == "T" and ld.get("pin") == "16" for ld in cleaned_b)
 
 
 def test_opamp_apex_orientation_right_pointing():

@@ -280,7 +280,6 @@ def test_nn_ic_pins_drive_primary_extraction_without_legacy_perimeter_scan(monke
         raise AssertionError("Legacy ad-hoc perimeter scanner must NOT be called when >=2 NN ic_pins exist!")
 
     monkeypatch.setattr(icpe, "_detect_rect_perimeter_leads", _forbid)
-    monkeypatch.setattr(icpe, "_detect_circled_ic_pin_badges", _forbid)
 
     enriched = enrich_ic_elements_with_pins(gray, binary, [el], ocr_tokens=[], vision_ic_pins=nn_pins)
     assert enriched == 1

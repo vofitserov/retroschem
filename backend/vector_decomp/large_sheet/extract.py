@@ -18,7 +18,7 @@ from .detect_stage import (
     run_tiled_vision,
     verify_diode_polarity,
 )
-from .ic_stage import extract_ic_pins, merge_colinear_ic_fragments, refine_ic_frames
+from .ic_stage import extract_ic_pins, refine_ic_frames
 from .modules import cluster_detected_modules
 from .previews import _build_compact_vector_svg, _build_large_sheet_previews
 from .project_stage import project_to_schematic
@@ -94,7 +94,6 @@ def _extract_large_schematic(
     update_scale(text_h=median_text_height(ctx.ocr_tokens))
     renumber_elements(ctx)
     refine_ic_frames(ctx)
-    merge_colinear_ic_fragments(ctx.elements)
     renumber_elements(ctx)
     extract_ic_pins(ctx)
 

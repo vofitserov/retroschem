@@ -78,7 +78,7 @@ def test_area_power_two():
 def test_symbol_and_text_bases():
     with use_scale(ScaleContext(symbol_px=2.0 * param("ref_symbol_px"), text_h=3.0 * param("ref_text_h"))):
         with override_params({"alpha_ic": 1.0, "alpha_ic_text": 1.0, "alpha_ports": 1.0}):
-            assert px("ic_frame_rail_tol") == pytest.approx(28.0)
+            assert px("ic_min_box_w") == pytest.approx(56.0)
             assert px("ports_min_r_edge") == pytest.approx(17.0)
             assert px("ic_glyph_max_h") == pytest.approx(102.0)
             assert px("ic_glyph_min_area") == pytest.approx(14 * 9.0)

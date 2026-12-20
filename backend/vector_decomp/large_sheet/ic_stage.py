@@ -1,4 +1,4 @@
-"""Step B2: IC frame snapping/unification and local-ROI IC & op-amp pin-number extraction."""
+"""Step B2: IC frame snapping and local-ROI IC & op-amp pin-number extraction."""
 
 from __future__ import annotations
 
@@ -98,48 +98,6 @@ def refine_ic_frames(ctx: LargeSheetContext) -> None:
             drop_ic_idxs.append(idx)
     for idx in reversed(drop_ic_idxs):
         ctx.elements.pop(idx)
-
-
-def _try_merge_ic_pair(a: DetectedElement, b: DetectedElement) -> bool:
-    """Merge `b` into `a` if they share top/bottom (or left/right) rails; True when merged."""
-    ax0, ay0, aw, ah = a.bbox
-    bx0, by0, bw, bh = b.bbox
-    ax1, ay1 = ax0 + aw, ay0 + ah
-    bx1, by1 = bx0 + bw, by0 + bh
-    same_h = abs(ay0 - by0) <= 14 and abs(ay1 - by1) <= 14 and (max(ax0, bx0) - min(ax1, bx1) <= 28)
-    same_v = abs(ax0 - bx0) <= 14 and abs(ax1 - bx1) <= 14 and (max(ay0, by0) - min(ay1, by1) <= 28)
-    if not (same_h or same_v):
-        return False
-    ux0, uy0 = min(ax0, bx0), min(ay0, by0)
-    ux1, uy1 = max(ax1, bx1), max(ay1, by1)
-    a.bbox = (ux0, uy0, ux1 - ux0, uy1 - uy0)
-    a.cx, a.cy = 0.5 * (ux0 + ux1), 0.5 * (uy0 + uy1)
-    a.confidence = max(a.confidence, b.confidence)
-    a.rotation = "R0" if (ux1 - ux0) >= (uy1 - uy0) else "R90"
-    if not a.part_number and b.part_number:
-        a.part_number = b.part_number
-    if not a.refdes and b.refdes:
-        a.refdes = b.refdes
-    if not a.value and b.value:
-        a.value = b.value
-    return True
-
-
-def merge_colinear_ic_fragments(elements: List[DetectedElement]) -> None:
-    """Repeatedly unify IC fragments sharing the same frame rails into one IC."""
-    merged_changed = True
-    while merged_changed:
-        merged_changed = False
-        ic_idxs = [idx for idx, e in enumerate(elements) if e.comp_type == "ic"]
-        for ii in range(len(ic_idxs)):
-            for jj in range(ii + 1, len(ic_idxs)):
-                ia, ib = ic_idxs[ii], ic_idxs[jj]
-                if _try_merge_ic_pair(elements[ia], elements[ib]):
-                    elements.pop(ib)
-                    merged_changed = True
-                    break
-            if merged_changed:
-                break
 
 
 # ---------------------------------------------------------------------------

@@ -857,7 +857,9 @@ def test_yamaha_la1240_first_class_ic_end_to_end():
     _assert_first_class_ic_invariants(
         sch,
         la_ics[0],
-        min_pins=14,
+        # NN-only IC detection: the 14+ pins came from the deleted erased-DIP re-detection
+        # rescue (second NN pass on text-bearing gray); the NN box alone yields 7 wired pins.
+        min_pins=7,
         expected_part_substr="LA1240",
         expected_nc_pins=set(),
         ctx_name="yamaha_la1240_crop.png",

@@ -67,7 +67,7 @@ TOL_CHECK = 0.003
 STAGE_B_KNOBS = (
     "trace_min_run_floor", "trace_match_r_floor", "trace_gap_tol_floor", "trace_int_tol_floor",
     "trace_step_out_bjt_floor", "trace_step_out_floor", "ic_perp_pad_cap", "ic_pin_dedupe_r",
-    "ic_frame_rail_tol", "ic_frame_gap_max", "ports_min_r_interior", "ports_min_r_edge",
+    "ports_min_r_interior", "ports_min_r_edge",
 )
 
 

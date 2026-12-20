@@ -33,7 +33,7 @@ import cv2
 import numpy as np
 
 from ..common.color import chromatic_mask
-from ..common.scale import area as _sarea, px as _spx
+from ..common.scale import px as _spx
 from .electronics_ocr import is_electronics_ocr_available, recognize_general_ocr_crops
 from .ocr_annotator import _get_ocr_engine
 from .schema import AnnotatedTextToken, DetectedElement
@@ -1849,174 +1849,6 @@ def _fit_dip_pin_sequence(
                 ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
 
 
-def _clean_wide_dip_tb_symmetry(
-    leads: List[Dict[str, Any]],
-    frame: Tuple[int, int, int, int],
-    clean_bin: np.ndarray,
-) -> List[Dict[str, Any]]:
-    """
-    Enforce clean DIP package geometry on wide horizontal T/B-only DIPs (`bw > 2.2 * bh`,
-    e.g. HA1137, LA3311, HA1156W, IC201) — compatible with BOTH `nn` and `legacy` paths:
-      1. Drop phantom end-wall `L`/`R` stray wires when `T`/`B` already form the DIP rows
-         (never touching 4-sided circled-badge ICs like HA11211/uPC1161!).
-      2. Drop un-OCR'd extreme corner-grazing `T`/`B` leads sitting within `<= 8px` of the
-         vertical `L`/`R` end wall (e.g. stray R26 wire grazing HA1137's right corner!).
-      3. Repair asymmetric corner-pin swaps (`(k+1)` on one row with an un-OCR'd corner outlier
-         outside an OCR-verified `1..k` block, while the opposite row has `k-1` complementary
-         pins missing the exact matching corner pin `2k`, e.g. LA3311 pin 16!).
-    """
-    fx0, fy0, fbw, fbh = frame
-    fx1, fy1 = fx0 + fbw, fy0 + fbh
-    if fbw <= 2.2 * max(1, fbh):
-        return leads
-
-    t_lds = [ld for ld in leads if ld["side"] == "T"]
-    b_lds = [ld for ld in leads if ld["side"] == "B"]
-    l_lds = [ld for ld in leads if ld["side"] == "L"]
-    r_lds = [ld for ld in leads if ld["side"] == "R"]
-
-    # 1. Suppress phantom end-wall L/R leaks on wide T/B-only DIPs
-    if len(t_lds) >= 4 and len(b_lds) >= 4 and (
-        len(l_lds) == 0 or len(r_lds) == 0 or (len(l_lds) + len(r_lds) <= 2 and len(t_lds) + len(b_lds) >= 12)
-    ):
-        leads = [ld for ld in leads if ld["side"] in ("T", "B")]
-
-    # 2. Drop extreme corner-grazing un-OCR'd leads within <= 8px of vertical L/R wall
-    filtered: List[Dict[str, Any]] = []
-    for ld in leads:
-        if ld["side"] in ("T", "B") and ld.get("ocr_pin") is None:
-            lx = float(ld["x"])
-            if (lx - fx0) <= 8.0 or (fx1 - lx) <= 8.0:
-                continue
-        filtered.append(ld)
-    leads = filtered
-
-    # 3. Repair asymmetric (k+1) vs (k-1) corner-pin placement on verified T/B DIPs (e.g. LA3311 pin 16!)
-    t_lds = sorted([ld for ld in leads if ld["side"] == "T"], key=lambda d: d["x"])
-    b_lds = sorted([ld for ld in leads if ld["side"] == "B"], key=lambda d: d["x"])
-    if abs(len(t_lds) - len(b_lds)) == 2 and min(len(t_lds), len(b_lds)) >= 5:
-        long_side, short_side, short_name, short_y = (
-            (b_lds, t_lds, "T", float(fy0)) if len(b_lds) > len(t_lds) else (t_lds, b_lds, "B", float(fy1))
-        )
-        k = len(short_side) + 1  # expected per-row DIP count (e.g. 8 for 16-pin DIP)
-        # Check if `long_side` has an OCR-verified contiguous k-pin block `1..k` (or `k..1`)
-        # with ONE un-OCR'd outlier sitting at the left or right end!
-        for end_drop_idx, core in ((0, long_side[1:]), (len(long_side) - 1, long_side[:-1])):
-            outlier = long_side[end_drop_idx]
-            if outlier.get("ocr_pin") is not None:
-                continue
-            fwd_hits = sum(1 for ld, p in zip(core, range(1, k + 1)) if ld.get("ocr_pin") == p)
-            rev_hits = sum(1 for ld, p in zip(core, range(k, 0, -1)) if ld.get("ocr_pin") == p)
-            if max(fwd_hits, rev_hits) < max(4, k - 2):
-                continue
-            # Verify `short_side` matches the complementary `(k+1)..(2k)` sequence missing the SAME end!
-            comp_seq_left_missing = list(range(2 * k - 1, k, -1)) if fwd_hits >= rev_hits else list(range(k + 2, 2 * k + 1))
-            comp_seq_right_missing = list(range(2 * k, k + 1, -1)) if fwd_hits >= rev_hits else list(range(k + 1, 2 * k))
-            if end_drop_idx == 0:
-                short_hits = sum(1 for ld, p in zip(short_side, comp_seq_left_missing) if ld.get("ocr_pin") == p)
-            else:
-                short_hits = sum(1 for ld, p in zip(short_side, comp_seq_right_missing) if ld.get("ocr_pin") == p)
-            if short_hits < max(3, k - 4):
-                continue
-
-            # Drop the stray corner outlier on `long_side` and place the missing corner pin on `short_side`!
-            leads = [ld for ld in leads if ld is not outlier]
-            xs_s = [float(ld["x"]) for ld in short_side]
-            diffs_s = [xs_s[i + 1] - xs_s[i] for i in range(len(xs_s) - 1) if xs_s[i + 1] - xs_s[i] > 8.0]
-            pitch_s = float(np.median(diffs_s)) if diffs_s else max(24.0, float(fbw) / float(k + 1))
-            if end_drop_idx == 0:
-                new_x = max(float(fx0) + 10.0, xs_s[0] - pitch_s)
-            else:
-                new_x = min(float(fx1) - 10.0, xs_s[-1] + pitch_s)
-            # Snap to any real vertical wire stub right outside `short_y` within ±14px
-            ih_b, iw_b = clean_bin.shape[:2]
-            ink_b = (clean_bin > 0).astype(np.uint8)
-            ya_s = max(0, int(round(short_y)) - 16) if short_name == "T" else min(ih_b, int(round(short_y)) + 3)
-            yb_s = max(0, int(round(short_y)) - 3) if short_name == "T" else min(ih_b, int(round(short_y)) + 16)
-            xa_s = max(fx0 + 6, int(round(new_x)) - 14)
-            xb_s = min(fx1 - 6, int(round(new_x)) + 15)
-            is_conn = False
-            if yb_s - ya_s >= 6 and xb_s > xa_s:
-                col_m = ink_b[ya_s:yb_s, xa_s:xb_s].mean(axis=0)
-                if col_m.size and float(col_m.max()) >= 0.55:
-                    new_x = float(xa_s + int(np.argmax(col_m)))
-                    is_conn = True
-            missing_pin_num = (2 * k if fwd_hits >= rev_hits else k + 1) if end_drop_idx == 0 else (k + 1 if fwd_hits >= rev_hits else 2 * k)
-            leads.append(
-                {
-                    "side": short_name,
-                    "x": round(new_x, 1),
-                    "y": round(short_y, 1),
-                    "pin": str(missing_pin_num),
-                    "ocr_pin": None,
-                    "source": "dip_seq",
-                    "connected": is_conn,
-                }
-            )
-            break
-
-    # 3b. Complete missing single corner NC pin when one row has an OCR-verified full `k`-pin
-    #     block (`1..k` or `k..1`, k >= 6) and the opposite row has `k-1` complementary pins
-    #     missing strictly ONE end pin (`2k` or `k+1`, e.g. LA3311 pin 16 on T above pin 1!).
-    t_lds = sorted([ld for ld in leads if ld["side"] == "T"], key=lambda d: d["x"])
-    b_lds = sorted([ld for ld in leads if ld["side"] == "B"], key=lambda d: d["x"])
-    if abs(len(t_lds) - len(b_lds)) == 1 and min(len(t_lds), len(b_lds)) >= 5:
-        long_side, short_side, short_name, short_y = (
-            (b_lds, t_lds, "T", float(fy0)) if len(b_lds) > len(t_lds) else (t_lds, b_lds, "B", float(fy1))
-        )
-        k = len(long_side)
-        fwd_hits = sum(1 for ld, p in zip(long_side, range(1, k + 1)) if ld.get("ocr_pin") == p)
-        rev_hits = sum(1 for ld, p in zip(long_side, range(k, 0, -1)) if ld.get("ocr_pin") == p)
-        if max(fwd_hits, rev_hits) >= max(4, k - 2):
-            xs_s = [float(ld["x"]) for ld in short_side]
-            diffs_s = [xs_s[i + 1] - xs_s[i] for i in range(len(xs_s) - 1) if xs_s[i + 1] - xs_s[i] > 8.0]
-            pitch_s = float(np.median(diffs_s)) if diffs_s else max(24.0, float(fbw) / float(k + 1))
-            comp_left_missing = list(range(2 * k - 1, k, -1)) if fwd_hits >= rev_hits else list(range(k + 2, 2 * k + 1))
-            comp_right_missing = list(range(2 * k, k + 1, -1)) if fwd_hits >= rev_hits else list(range(k + 1, 2 * k))
-            left_hits = sum(1 for ld, p in zip(short_side, comp_left_missing) if ld.get("ocr_pin") == p)
-            right_hits = sum(1 for ld, p in zip(short_side, comp_right_missing) if ld.get("ocr_pin") == p)
-            min_s_hits = max(3, k - 4)
-            add_end: Optional[str] = None
-            if left_hits >= min_s_hits and left_hits > right_hits and (xs_s[0] - float(long_side[0]["x"])) >= -0.35 * pitch_s:
-                if (xs_s[0] - float(fx0)) >= 0.70 * pitch_s:
-                    add_end = "L"
-            elif right_hits >= min_s_hits and right_hits > left_hits and (float(long_side[-1]["x"]) - xs_s[-1]) >= -0.35 * pitch_s:
-                if (float(fx1) - xs_s[-1]) >= 0.70 * pitch_s:
-                    add_end = "R"
-            if add_end is not None:
-                if add_end == "L":
-                    new_x = max(float(fx0) + 10.0, xs_s[0] - pitch_s)
-                    missing_pin_num = 2 * k if fwd_hits >= rev_hits else k + 1
-                else:
-                    new_x = min(float(fx1) - 10.0, xs_s[-1] + pitch_s)
-                    missing_pin_num = k + 1 if fwd_hits >= rev_hits else 2 * k
-                ih_b, iw_b = clean_bin.shape[:2]
-                ink_b = (clean_bin > 0).astype(np.uint8)
-                ya_s = max(0, int(round(short_y)) - 16) if short_name == "T" else min(ih_b, int(round(short_y)) + 3)
-                yb_s = max(0, int(round(short_y)) - 3) if short_name == "T" else min(ih_b, int(round(short_y)) + 16)
-                xa_s = max(fx0 + 6, int(round(new_x)) - 14)
-                xb_s = min(fx1 - 6, int(round(new_x)) + 15)
-                is_conn = False
-                if yb_s - ya_s >= 6 and xb_s > xa_s:
-                    col_m = ink_b[ya_s:yb_s, xa_s:xb_s].mean(axis=0)
-                    if col_m.size and float(col_m.max()) >= 0.55:
-                        new_x = float(xa_s + int(np.argmax(col_m)))
-                        is_conn = True
-                leads.append(
-                    {
-                        "side": short_name,
-                        "x": round(new_x, 1),
-                        "y": round(short_y, 1),
-                        "pin": str(missing_pin_num),
-                        "ocr_pin": None,
-                        "source": "dip_seq",
-                        "connected": is_conn,
-                    }
-                )
-
-    return leads
-
-
 def _strip_chromatic_red_pink(
     binary: np.ndarray,
     bgr: Optional[np.ndarray],
@@ -2148,457 +1980,6 @@ def _probe_circled_badge_exit_wire(
         float(max(0.0, min(float(iw - 1), px_nc))),
         float(max(0.0, min(float(ih - 1), py_nc))),
     )
-
-
-def _has_solid_circle_rim(ring_bin: np.ndarray, cx_l: float, cy_l: float, fr: float) -> bool:
-    """True when >= 78% of 36 rays hit black ink at radius `fr + 1..5.5px`."""
-    rh, rw = ring_bin.shape[:2]
-    hits = 0
-    for k in range(36):
-        ang = 2.0 * math.pi * k / 36.0
-        ca, sa = math.cos(ang), math.sin(ang)
-        for dr in (1.0, 2.5, 4.0, 5.5):
-            px_r = int(round(cx_l + (fr + dr) * ca))
-            py_r = int(round(cy_l + (fr + dr) * sa))
-            if 0 <= px_r < rw and 0 <= py_r < rh and ring_bin[py_r, px_r] > 0:
-                hits += 1
-                break
-    return not (hits / 36.0 < 0.78)
-
-
-def _find_white_circle_badges(
-    roi_gray: np.ndarray,
-    roi_bin: np.ndarray,
-    ox: int,
-    oy: int,
-    max_digit_dim: int,
-    max_digit_area: int,
-    min_d: int,
-    max_d: int,
-    *,
-    check_rim: bool,
-) -> List[Tuple[float, float, float, np.ndarray]]:
-    """
-    Find white circular interiors (circled pin badges) in an ROI. Small digit glyphs are
-    stripped first so each closed circle becomes one white component; each candidate must be
-    round, `min_d..max_d` px wide, and contain dark digit ink inside its inner 85% disk.
-
-    Returns `(x, y, outer_radius, masked_interior_crop)` in image coordinates.
-    """
-    rh, rw = roi_bin.shape[:2]
-    n_b, b_lbl, b_st, _ = cv2.connectedComponentsWithStats(roi_bin, connectivity=8)
-    struct_ink = roi_bin.copy()
-    for lid in range(1, n_b):
-        cw = int(b_st[lid, cv2.CC_STAT_WIDTH])
-        ch = int(b_st[lid, cv2.CC_STAT_HEIGHT])
-        area = int(b_st[lid, cv2.CC_STAT_AREA])
-        if cw <= max_digit_dim and ch <= max_digit_dim and area <= max_digit_area:
-            struct_ink[b_lbl == lid] = 0
-
-    ring_bin = cv2.morphologyEx(struct_ink, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    white = (ring_bin == 0).astype(np.uint8) * 255
-    n_w, w_lbl, w_st, _ = cv2.connectedComponentsWithStats(white, connectivity=4)
-
-    circles: List[Tuple[float, float, float, np.ndarray]] = []
-    for lid in range(1, n_w):
-        sx = int(w_st[lid, cv2.CC_STAT_LEFT])
-        sy = int(w_st[lid, cv2.CC_STAT_TOP])
-        sw = int(w_st[lid, cv2.CC_STAT_WIDTH])
-        sh = int(w_st[lid, cv2.CC_STAT_HEIGHT])
-        if sx <= 1 or sy <= 1 or sx + sw >= rw - 1 or sy + sh >= rh - 1:
-            continue
-        if sw < min_d or sh < min_d or sw > max_d or sh > max_d:
-            continue
-        if max(sw, sh) / float(max(1, min(sw, sh))) > 1.32:
-            continue
-        sub = (w_lbl[sy : sy + sh, sx : sx + sw] == lid).astype(np.uint8) * 255
-        cnts, _ = cv2.findContours(sub, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        if not cnts:
-            continue
-        hull = cv2.convexHull(max(cnts, key=cv2.contourArea))
-        hull_a = float(cv2.contourArea(hull))
-        perim = float(cv2.arcLength(hull, True))
-        if perim < 1e-3 or (4.0 * math.pi * hull_a / (perim * perim)) < 0.78:
-            continue
-        (fcx, fcy), fr = cv2.minEnclosingCircle(hull)
-        if hull_a / max(1.0, math.pi * fr * fr) < 0.76:
-            continue
-        cx_l, cy_l = sx + float(fcx), sy + float(fcy)
-        if check_rim and not _has_solid_circle_rim(ring_bin, cx_l, cy_l, fr):
-            continue
-
-        # Inner 85% disk keeps the leading '1' of two-digit badges without touching the rim.
-        r_in = max(6, int(round(fr * 0.85)))
-        x0_c = max(0, int(round(cx_l - r_in)))
-        y0_c = max(0, int(round(cy_l - r_in)))
-        x1_c = min(rw, int(round(cx_l + r_in)) + 1)
-        y1_c = min(rh, int(round(cy_l + r_in)) + 1)
-        patch = roi_gray[y0_c:y1_c, x0_c:x1_c].copy()
-        yy, xx = np.ogrid[y0_c:y1_c, x0_c:x1_c]
-        disk_mask = ((xx - cx_l) ** 2 + (yy - cy_l) ** 2) <= (r_in ** 2)
-        patch[~disk_mask] = 255
-        if int(((patch < 155) & disk_mask).sum()) < 18:
-            continue
-        circles.append((ox + cx_l, oy + cy_l, float(fr + 3.0), patch))
-    return circles
-
-
-def _filter_badges_to_ic_perimeter(
-    badges: List[Tuple[float, float, float, np.ndarray]],
-    bbox: Tuple[int, int, int, int],
-    r_med: float,
-    is_triangle: bool,
-) -> List[Tuple[float, float, float, np.ndarray]]:
-    """
-    Keep badges near the IC bbox; on rectangular ICs also absorb collinear outer wall
-    columns/rows (>= 2 aligned badges) that the YOLO bbox stopped short of.
-    """
-    bx, by, bw, bh = bbox
-    ic_cx_est = bx + 0.5 * bw
-    ic_cy_est = by + 0.5 * bh
-    reach_floor = _spx("ic_badge_reach_floor")
-    tight_reach_x = 0.5 * bw + max(r_med * 2.2, reach_floor)
-    tight_reach_y = 0.5 * bh + max(r_med * 2.2, reach_floor)
-    kept_indices: List[int] = [
-        idx
-        for idx, b in enumerate(badges)
-        if abs(b[0] - ic_cx_est) <= tight_reach_x and abs(b[1] - ic_cy_est) <= tight_reach_y
-    ]
-    if (not is_triangle) and kept_indices:
-        kxs = [badges[i][0] for i in kept_indices]
-        kys = [badges[i][1] for i in kept_indices]
-        k_min_x, k_max_x = min(kxs), max(kxs)
-        k_min_y, k_max_y = min(kys), max(kys)
-        step_reach = max(r_med * 2.65, _spx("ic_badge_step_reach_floor"))
-        kept_set = set(kept_indices)
-        for idx, b in enumerate(badges):
-            if idx in kept_set:
-                continue
-            bx_c, by_c = b[0], b[1]
-            # Outer L/R vertical badge column aligned with the IC's Y span
-            if (
-                (k_min_x - step_reach <= bx_c <= k_max_x + step_reach)
-                and (k_min_y - r_med * 0.8 <= by_c <= k_max_y + r_med * 0.8)
-            ):
-                col_peers = sum(
-                    1
-                    for o in badges
-                    if abs(o[0] - bx_c) <= r_med * 0.85
-                    and (k_min_y - r_med * 0.8 <= o[1] <= k_max_y + r_med * 0.8)
-                )
-                if col_peers >= 2:
-                    kept_indices.append(idx)
-                    kept_set.add(idx)
-                    continue
-            # Outer T/B horizontal badge row aligned with the IC's X span
-            if (
-                (k_min_y - step_reach <= by_c <= k_max_y + step_reach)
-                and (k_min_x - r_med * 0.8 <= bx_c <= k_max_x + r_med * 0.8)
-            ):
-                row_peers = sum(
-                    1
-                    for o in badges
-                    if abs(o[1] - by_c) <= r_med * 0.85
-                    and (k_min_x - r_med * 0.8 <= o[0] <= k_max_x + r_med * 0.8)
-                )
-                if row_peers >= 2:
-                    kept_indices.append(idx)
-                    kept_set.add(idx)
-    return [badges[i] for i in kept_indices]
-
-
-def _badge_entry(
-    final_side: str,
-    gx: float,
-    gy: float,
-    gr: float,
-    port_x: float,
-    port_y: float,
-    rel: float,
-    connected: bool,
-    pval: Optional[int],
-) -> Dict[str, Any]:
-    """Lead dict for a legacy circled pin badge."""
-    entry: Dict[str, Any] = {
-        "side": final_side,
-        "x": round(float(gx), 1),
-        "y": round(float(gy), 1),
-        "port_x": round(float(port_x), 1),
-        "port_y": round(float(port_y), 1),
-        "badge_radius": round(float(gr), 1),
-        "rel_pos": round(float(max(0.0, min(1.0, rel))), 4),
-        "connected": bool(connected),
-    }
-    if pval is not None:
-        entry["ocr_pin"] = int(pval)
-        entry["pin"] = str(pval)
-        entry["source"] = "ocr"
-    return entry
-
-
-def _classify_lr_triangle_badge(
-    gx: float,
-    gy: float,
-    base_x: float,
-    ax: float,
-    ay: float,
-    r_med: float,
-    tri_w: float,
-    base_side: str,
-    apex_side: str,
-) -> Tuple[Tuple[str, ...], str]:
-    """`(preferred exit sides, geometric side)` of a badge on a left/right-pointing triangle."""
-    d_base = abs(gx - base_x)
-    d_apex = math.hypot(gx - ax, gy - ay)
-    if d_base <= max(r_med * 1.15, tri_w * 0.12):
-        return (base_side,), base_side
-    if d_apex <= r_med * 1.35 and abs(gy - ay) <= r_med * 0.65:
-        return (apex_side, "T" if gy <= ay else "B"), apex_side
-    if gy <= ay:
-        # Top sloped edge (near-apex badges may exit through the apex side)
-        return (("T", apex_side) if d_apex <= r_med * 2.4 else ("T",)), "T"
-    return (("B", apex_side) if d_apex <= r_med * 2.4 else ("B",)), "B"
-
-
-def _classify_ud_triangle_badge(
-    gx: float,
-    gy: float,
-    base_y: float,
-    ax: float,
-    ay: float,
-    r_med: float,
-    tri_h: float,
-    base_side: str,
-    apex_side: str,
-) -> Tuple[Tuple[str, ...], str]:
-    """`(preferred exit sides, geometric side)` of a badge on an up/down-pointing triangle."""
-    d_base = abs(gy - base_y)
-    d_apex = math.hypot(gx - ax, gy - ay)
-    if d_base <= max(r_med * 1.15, tri_h * 0.12):
-        return (base_side,), base_side
-    if d_apex <= r_med * 1.35 and abs(gx - ax) <= r_med * 0.65:
-        return (apex_side, "L" if gx <= ax else "R"), apex_side
-    if gx <= ax:
-        return (("L", apex_side) if d_apex <= r_med * 2.4 else ("L",)), "L"
-    return (("R", apex_side) if d_apex <= r_med * 2.4 else ("R",)), "R"
-
-
-def _fit_badge_triangle(
-    clean_bin: np.ndarray,
-    badges: Sequence[Tuple[float, float, float, np.ndarray]],
-    bbox: Tuple[int, int, int, int],
-    r_med: float,
-    iw: int,
-    ih: int,
-) -> _TriInfo:
-    """Fit the op-amp triangle around badges; fall back to a base-column estimate if the fit fails."""
-    bx, by, bw, bh = bbox
-    exp_x0 = max(0, int(min(bx, min(b[0] - b[2] for b in badges))) - 6)
-    exp_y0 = max(0, int(min(by, min(b[1] - b[2] for b in badges))) - 6)
-    exp_x1 = min(iw - 1, int(max(bx + bw, max(b[0] + b[2] for b in badges))) + 6)
-    exp_y1 = min(ih - 1, int(max(by + bh, max(b[1] + b[2] for b in badges))) + 6)
-    va, vb, vapex, apex_dir, _, _, fitted_ok = _fit_opamp_triangle_geom(
-        clean_bin, (exp_x0, exp_y0, exp_x1 - exp_x0, exp_y1 - exp_y0)
-    )
-    if not fitted_ok:
-        # Large perimeter badges broke the hollow interior: base side = denser badge column.
-        xs_b = [b[0] for b in badges]
-        ys_b = [b[1] for b in badges]
-        min_bx, max_bx = min(xs_b), max(xs_b)
-        n_left = sum(1 for x in xs_b if (x - min_bx) <= r_med * 1.4)
-        n_right = sum(1 for x in xs_b if (max_bx - x) <= r_med * 1.4)
-        if n_left >= n_right:
-            apex_dir = "R"
-            base_x = float(np.median([x for x in xs_b if (x - min_bx) <= r_med * 1.4]))
-            va = (base_x, float(min(ys_b) - r_med * 0.45))
-            vb = (base_x, float(max(ys_b) + r_med * 0.45))
-            vapex = (float(max_bx + r_med * 1.6), 0.5 * (va[1] + vb[1]))
-        else:
-            apex_dir = "L"
-            base_x = float(np.median([x for x in xs_b if (max_bx - x) <= r_med * 1.4]))
-            va = (base_x, float(min(ys_b) - r_med * 0.45))
-            vb = (base_x, float(max(ys_b) + r_med * 0.45))
-            vapex = (float(min_bx - r_med * 1.6), 0.5 * (va[1] + vb[1]))
-    return (va, vb, vapex, apex_dir)
-
-
-def _triangle_badge_leads(
-    badges: Sequence[Tuple[float, float, float, np.ndarray]],
-    ocr_pins: Sequence[Optional[int]],
-    ink_full: np.ndarray,
-    tri_info: _TriInfo,
-    r_med: float,
-) -> List[Dict[str, Any]]:
-    """Classify every badge onto base, sloped edge or apex and probe its exit wire."""
-    va, vb, vapex, apex_dir = tri_info
-    leads: List[Dict[str, Any]] = []
-    if apex_dir in ("R", "L"):
-        v_top, v_bot = (va, vb) if va[1] <= vb[1] else (vb, va)
-        base_x = 0.5 * (v_top[0] + v_bot[0])
-        ax, ay = vapex
-        base_side = "L" if apex_dir == "R" else "R"
-        apex_side = "R" if apex_dir == "R" else "L"
-        tri_w = max(1.0, abs(ax - base_x))
-        tri_h = max(1.0, abs(v_bot[1] - v_top[1]))
-        for (gx, gy, gr, _), pval in zip(badges, ocr_pins):
-            pref, geom_side = _classify_lr_triangle_badge(gx, gy, base_x, ax, ay, r_med, tri_w, base_side, apex_side)
-            exit_side, connected, port_x, port_y = _probe_circled_badge_exit_wire(
-                ink_full, gx, gy, gr, pref
-            )
-            # Keep geometric side for sloped-edge pins (only flip to apex_side if clearly apex)
-            final_side = exit_side if (geom_side == apex_side or exit_side == geom_side) else geom_side
-            rel = (
-                (gy - v_top[1]) / tri_h
-                if final_side in ("L", "R")
-                else (gx - min(base_x, ax)) / tri_w
-            )
-            leads.append(_badge_entry(final_side, gx, gy, gr, port_x, port_y, rel, connected, pval))
-    else:
-        # Up / Down pointing triangle
-        v_left, v_right = (va, vb) if va[0] <= vb[0] else (vb, va)
-        base_y = 0.5 * (v_left[1] + v_right[1])
-        ax, ay = vapex
-        base_side = "T" if apex_dir == "D" else "B"
-        apex_side = "B" if apex_dir == "D" else "T"
-        tri_w = max(1.0, abs(v_right[0] - v_left[0]))
-        tri_h = max(1.0, abs(ay - base_y))
-        for (gx, gy, gr, _), pval in zip(badges, ocr_pins):
-            pref, geom_side = _classify_ud_triangle_badge(gx, gy, base_y, ax, ay, r_med, tri_h, base_side, apex_side)
-            exit_side, connected, port_x, port_y = _probe_circled_badge_exit_wire(
-                ink_full, gx, gy, gr, pref
-            )
-            final_side = exit_side if (geom_side == apex_side or exit_side == geom_side) else geom_side
-            rel = (
-                (gx - v_left[0]) / tri_w
-                if final_side in ("T", "B")
-                else (gy - min(base_y, ay)) / tri_h
-            )
-            leads.append(_badge_entry(final_side, gx, gy, gr, port_x, port_y, rel, connected, pval))
-    return leads
-
-
-def _rect_badge_leads(
-    badges: Sequence[Tuple[float, float, float, np.ndarray]],
-    ocr_pins: Sequence[Optional[int]],
-    ink_full: np.ndarray,
-    r_med: float,
-    iw: int,
-    ih: int,
-) -> Tuple[List[Dict[str, Any]], Tuple[int, int, int, int]]:
-    """Rectangular circled-badge IC: badge extremal rows/cols define the frame; side = nearest wall."""
-    xs_b = [b[0] for b in badges]
-    ys_b = [b[1] for b in badges]
-    min_x, max_x = min(xs_b), max(xs_b)
-    min_y, max_y = min(ys_b), max(ys_b)
-    fx0 = max(0, int(round(min_x)))
-    fy0 = max(0, int(round(min_y)))
-    fx1 = min(iw - 1, int(round(max_x)))
-    fy1 = min(ih - 1, int(round(max_y)))
-    fbw = max(32, fx1 - fx0)
-    fbh = max(32, fy1 - fy0)
-    new_frame = (fx0, fy0, fbw, fbh)
-
-    leads: List[Dict[str, Any]] = []
-    for (gx, gy, gr, _), pval in zip(badges, ocr_pins):
-        dists = {
-            "L": abs(gx - min_x),
-            "R": abs(gx - max_x),
-            "T": abs(gy - min_y),
-            "B": abs(gy - max_y),
-        }
-        side = min(dists, key=dists.get)  # type: ignore[arg-type]
-        # Nearest wall first, then 2nd nearest if the badge sits near a corner
-        ordered_s = [k for k, _ in sorted(dists.items(), key=lambda kv: kv[1])]
-        pref = (ordered_s[0], ordered_s[1]) if dists[ordered_s[1]] <= r_med * 1.4 else (ordered_s[0],)
-        exit_side, connected, port_x, port_y = _probe_circled_badge_exit_wire(
-            ink_full, gx, gy, gr, pref
-        )
-        final_side = exit_side if (dists[exit_side] <= r_med * 1.4) else side
-        rel = (
-            (gx - fx0) / float(fbw)
-            if final_side in ("T", "B")
-            else (gy - fy0) / float(fbh)
-        )
-        leads.append(_badge_entry(final_side, gx, gy, gr, port_x, port_y, rel, connected, pval))
-    return leads, new_frame
-
-
-def _detect_circled_ic_pin_badges(
-    gray: np.ndarray,
-    clean_bin: np.ndarray,
-    frame: Tuple[int, int, int, int],
-    *,
-    is_triangle: bool = False,
-) -> Tuple[
-    List[Dict[str, Any]],
-    Tuple[int, int, int, int],
-    Optional[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], str]],
-]:
-    """
-    Detect crisp white-filled circled IC pin badges (`①..⑱`) sitting along the
-    perimeter walls of Toshiba / vintage Japanese shaded DIP ICs (`Q103 HA11211`,
-    `Q201 uPC1161`) and triangular op-amp / hybrid ICs (`Q301/Q401 RC4558P-L`,
-    `Q501 STK-463`).
-
-    When `>= 3` consistent circled badges are found, returns one pin entry per badge
-    with its OCR'd interior number and `(port_x, port_y)` placed on the verified
-    exiting wire just outside the badge rim. Returns `(leads, frame, tri_info)`.
-    """
-    ih, iw = gray.shape[:2]
-    bx, by, bw, bh = [int(v) for v in frame]
-    if min(bw, bh) < 90:
-        return [], frame, None
-
-    pad_x = max(160, int(round(max(bw * 0.25, bh * 0.38))))
-    pad_y = max(145, int(round(max(bh * 0.25, bw * 0.22))))
-    rx0, ry0 = max(0, bx - pad_x), max(0, by - pad_y)
-    rx1, ry1 = min(iw, bx + bw + pad_x), min(ih, by + bh + pad_y)
-    roi_gray = gray[ry0:ry1, rx0:rx1]
-    roi_bin = (clean_bin[ry0:ry1, rx0:rx1] > 0).astype(np.uint8) * 255
-    rh, rw = roi_bin.shape[:2]
-    if rh < 40 or rw < 40:
-        return [], frame, None
-
-    max_digit_dim = max(
-        int(_spx("ic_digit_dim_floor")), min(int(_spx("ic_digit_dim_cap")), int(round(min(bw, bh) * 0.14)))
-    )
-    max_digit_area = max(int(_sarea("ic_digit_area_floor")), int(round(max_digit_dim * max_digit_dim * 0.36)))
-    min_d = max(24, int(round(min(bw, bh) * 0.06)))
-    max_d = min(140, int(round(min(bw, bh) * 0.30)))
-    raw_badges = _find_white_circle_badges(
-        roi_gray, roi_bin, rx0, ry0, max_digit_dim, max_digit_area, min_d, max_d, check_rim=True
-    )
-    if len(raw_badges) < 3:
-        return [], frame, None
-
-    # Keep only radius-consistent badges (within +-32% of median radius)
-    r_med = float(np.median([b[2] for b in raw_badges]))
-    badges = [b for b in raw_badges if abs(b[2] - r_med) <= max(8.0, 0.32 * r_med)]
-    if len(badges) < 3:
-        return [], frame, None
-
-    badges = _filter_badges_to_ic_perimeter(badges, (bx, by, bw, bh), r_med, is_triangle)
-    if len(badges) < 3:
-        return [], frame, None
-
-    # Batch-OCR masked circle interiors; `strip_borders=False` because the rim is already
-    # masked out (stripping would drop the leading '1' of badges like 13, 15, 16).
-    ocr_pins = _recognize_isolated_pin_crops([b[3] for b in badges], max_pin=40, strip_borders=False)
-    ink_full = (clean_bin > 0).astype(np.uint8)
-
-    if is_triangle:
-        tri_info = _fit_badge_triangle(clean_bin, badges, (bx, by, bw, bh), r_med, iw, ih)
-        va, vb, vapex, _ = tri_info
-        tx0 = max(0, int(round(min(va[0], vb[0], vapex[0]))))
-        ty0 = max(0, int(round(min(va[1], vb[1], vapex[1]))))
-        tx1 = min(iw - 1, int(round(max(va[0], vb[0], vapex[0]))))
-        ty1 = min(ih - 1, int(round(max(va[1], vb[1], vapex[1]))))
-        new_frame = (tx0, ty0, max(32, tx1 - tx0), max(32, ty1 - ty0))
-        leads = _triangle_badge_leads(badges, ocr_pins, ink_full, tri_info, r_med)
-        return leads, new_frame, tri_info
-
-    leads, new_frame = _rect_badge_leads(badges, ocr_pins, ink_full, r_med, iw, ih)
-    return leads, new_frame, None
 
 
 def _extract_nn_pin_keypoints(det: Any) -> Tuple[float, float, Optional[float], Optional[float], Tuple[int, int, int, int], float]:
@@ -3359,176 +2740,6 @@ def _parse_nn_pin_leads(
     return parsed, raw_meta
 
 
-def _match_nn_pins_to_circles(
-    parsed: Sequence[Dict[str, Any]],
-    loc_circles: Sequence[Tuple[float, float, float, np.ndarray]],
-    match_tol_c: float,
-) -> Dict[int, float]:
-    """Map circle index -> best NN confidence among NN pins within `match_tol_c`."""
-    nn_best_c: Dict[int, float] = {}
-    for ld in parsed:
-        lx_c, ly_c = float(ld["x"]), float(ld["y"])
-        bi_c, bd_c = None, match_tol_c
-        for ci, cc in enumerate(loc_circles):
-            dc = math.hypot(lx_c - cc[0], ly_c - cc[1])
-            if dc <= bd_c:
-                bd_c, bi_c = dc, ci
-        if bi_c is not None:
-            nn_best_c[bi_c] = max(nn_best_c.get(bi_c, 0.0), float(ld.get("nn_conf", 0.0)))
-    return nn_best_c
-
-
-def _nn_badge_entry(
-    fsd_r: str,
-    gx: float,
-    gy: float,
-    gr: float,
-    wpx_r: float,
-    wpy_r: float,
-    rel_r: float,
-    c_ok: bool,
-    ci: int,
-    pv: Optional[int],
-    nn_best_c: Dict[int, float],
-) -> Dict[str, Any]:
-    """Lead dict for a refined NN circled badge."""
-    ent_r: Dict[str, Any] = {
-        "side": fsd_r, "x": round(gx, 1), "y": round(gy, 1),
-        "port_x": round(wpx_r, 1), "port_y": round(wpy_r, 1),
-        "badge_radius": round(gr, 1),
-        "rel_pos": round(float(max(0.0, min(1.0, rel_r))), 4),
-        "connected": bool(c_ok),
-        "nn_conf": round(float(nn_best_c.get(ci, 0.5)), 4),
-    }
-    if pv is not None:
-        ent_r["ocr_pin"] = int(pv)
-        ent_r["pin"] = str(int(pv))
-        ent_r["source"] = "nn_ocr" if ci in nn_best_c else "ocr"
-    return ent_r
-
-
-def _nn_tri_badge_leads(
-    ctx: _NNPinCtx,
-    loc_circles: Sequence[Tuple[float, float, float, np.ndarray]],
-    c_ocr: Sequence[Optional[int]],
-    nn_best_c: Dict[int, float],
-    rm_c: float,
-) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], _TriInfo, bool]]:
-    """Rebuild a left/right-pointing triangular circled-badge IC from refined circles (None if not fitted)."""
-    iw, ih = ctx.iw, ctx.ih
-    ex0_t = max(0, int(min(ctx.fx0, min(c[0] - c[2] for c in loc_circles))) - 6)
-    ey0_t = max(0, int(min(ctx.fy0, min(c[1] - c[2] for c in loc_circles))) - 6)
-    ex1_t = min(iw - 1, int(max(ctx.fx1, max(c[0] + c[2] for c in loc_circles))) + 6)
-    ey1_t = min(ih - 1, int(max(ctx.fy1, max(c[1] + c[2] for c in loc_circles))) + 6)
-    va_t, vb_t, vap_t, ap_t, _, _, fok_t = _fit_opamp_triangle_geom(
-        ctx.clean_bin, (ex0_t, ey0_t, ex1_t - ex0_t, ey1_t - ey0_t)
-    )
-    if not fok_t or ap_t not in ("R", "L"):
-        return None
-    tri_ref = (va_t, vb_t, vap_t, ap_t)
-    tx0_r = max(0, int(round(min(va_t[0], vb_t[0], vap_t[0]))))
-    ty0_r = max(0, int(round(min(va_t[1], vb_t[1], vap_t[1]))))
-    tx1_r = min(iw - 1, int(round(max(va_t[0], vb_t[0], vap_t[0]))))
-    ty1_r = min(ih - 1, int(round(max(va_t[1], vb_t[1], vap_t[1]))))
-    ref_frame = (tx0_r, ty0_r, max(32, tx1_r - tx0_r), max(32, ty1_r - ty0_r))
-    rec_leads: List[Dict[str, Any]] = []
-    vt_r, vb_r = (va_t, vb_t) if va_t[1] <= vb_t[1] else (vb_t, va_t)
-    bx_r, ax_r, ay_r = 0.5 * (vt_r[0] + vb_r[0]), vap_t[0], vap_t[1]
-    bsd_r = "L" if ap_t == "R" else "R"
-    asd_r = "R" if ap_t == "R" else "L"
-    tw_r, th_r = max(1.0, abs(ax_r - bx_r)), max(1.0, abs(vb_r[1] - vt_r[1]))
-    for ci, ((gx, gy, gr, _), pv) in enumerate(zip(loc_circles, c_ocr)):
-        pref_r, gsd_r = _classify_lr_triangle_badge(gx, gy, bx_r, ax_r, ay_r, rm_c, tw_r, bsd_r, asd_r)
-        esd_r, c_ok, wpx_r, wpy_r = _probe_circled_badge_exit_wire(ctx.ink_u8, gx, gy, gr, pref_r)
-        fsd_r = esd_r if (gsd_r == asd_r or esd_r == gsd_r) else gsd_r
-        rel_r = (gy - vt_r[1]) / th_r if fsd_r in ("L", "R") else (gx - min(bx_r, ax_r)) / tw_r
-        rec_leads.append(_nn_badge_entry(fsd_r, gx, gy, gr, wpx_r, wpy_r, rel_r, c_ok, ci, pv, nn_best_c))
-    return ref_frame, rec_leads, tri_ref, True
-
-
-def _nn_rect_badge_leads(
-    ctx: _NNPinCtx,
-    loc_circles: Sequence[Tuple[float, float, float, np.ndarray]],
-    c_ocr: Sequence[Optional[int]],
-    nn_best_c: Dict[int, float],
-    rm_c: float,
-) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], None, bool]:
-    """Rebuild a rectangular circled-badge DIP IC (e.g. HA11211, uPC1161) from refined circles."""
-    iw, ih = ctx.iw, ctx.ih
-    xs_c = [c[0] for c in loc_circles]
-    ys_c = [c[1] for c in loc_circles]
-    mn_x, mx_x, mn_y, mx_y = min(xs_c), max(xs_c), min(ys_c), max(ys_c)
-    fx0_r, fy0_r = max(0, int(round(mn_x))), max(0, int(round(mn_y)))
-    fx1_r, fy1_r = min(iw - 1, int(round(mx_x))), min(ih - 1, int(round(mx_y)))
-    fbw_r, fbh_r = max(32, fx1_r - fx0_r), max(32, fy1_r - fy0_r)
-    rec_leads = []
-    for ci, ((gx, gy, gr, _), pv) in enumerate(zip(loc_circles, c_ocr)):
-        ds_r = {"L": abs(gx - mn_x), "R": abs(gx - mx_x), "T": abs(gy - mn_y), "B": abs(gy - mx_y)}
-        ord_r = [k for k, _ in sorted(ds_r.items(), key=lambda kv: kv[1])]
-        pref_r = (ord_r[0], ord_r[1]) if ds_r[ord_r[1]] <= rm_c * 1.4 else (ord_r[0],)
-        esd_r, c_ok, wpx_r, wpy_r = _probe_circled_badge_exit_wire(ctx.ink_u8, gx, gy, gr, pref_r)
-        fsd_r = esd_r if ds_r[esd_r] <= rm_c * 1.4 else ord_r[0]
-        rel_r = (gx - fx0_r) / float(fbw_r) if fsd_r in ("T", "B") else (gy - fy0_r) / float(fbh_r)
-        rec_leads.append(_nn_badge_entry(fsd_r, gx, gy, gr, wpx_r, wpy_r, rel_r, c_ok, ci, pv, nn_best_c))
-    return (fx0_r, fy0_r, fbw_r, fbh_r), rec_leads, None, True
-
-
-def _refine_large_nn_badges(
-    ctx: _NNPinCtx,
-    parsed: Sequence[Dict[str, Any]],
-    med_r: float,
-) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], Optional[_TriInfo], bool]]:
-    """
-    For large circled pin badges (`med_r >= 26px`), re-derive every badge from local white-circle
-    components on the NN-established IC perimeter (exact centers/radii, exit wires, interior OCR).
-    Returns a complete result, or None to continue with the NN badges as detected.
-    """
-    fx0, fy0, fx1, fy1 = ctx.fx0, ctx.fy0, ctx.fx1, ctx.fy1
-    iw, ih = ctx.iw, ctx.ih
-    is_tri_like_init = _is_triangle_like(ctx.element)
-    px_xs = [float(ld["x"]) for ld in parsed]
-    px_ys = [float(ld["y"]) for ld in parsed]
-    pad_b = int(round(max(210.0, med_r * 4.4)))
-    rx0_b = max(0, int(round(min(fx0, min(px_xs)))) - pad_b)
-    ry0_b = max(0, int(round(min(fy0, min(px_ys)))) - pad_b)
-    rx1_b = min(iw, int(round(max(fx1, max(px_xs)))) + pad_b)
-    ry1_b = min(ih, int(round(max(fy1, max(px_ys)))) + pad_b)
-    roi_g_b = ctx.gray[ry0_b:ry1_b, rx0_b:rx1_b]
-    roi_b_b = (ctx.clean_bin[ry0_b:ry1_b, rx0_b:rx1_b] > 0).astype(np.uint8) * 255
-    rh_b, rw_b = roi_b_b.shape[:2]
-    if rh_b < 60 or rw_b < 60:
-        return None
-    md_dim = max(38, min(62, int(round(med_r * 1.25))))
-    md_area = max(650, int(round(md_dim * md_dim * 0.36)))
-    d_lo = max(24, int(round(med_r * 1.25)))
-    d_hi = min(145, int(round(med_r * 2.75)))
-    loc_circles = _find_white_circle_badges(
-        roi_g_b, roi_b_b, rx0_b, ry0_b, md_dim, md_area, d_lo, d_hi, check_rim=False
-    )
-    if len(loc_circles) < 3:
-        return None
-
-    # Keep radius-consistent circles lying on the NN-established IC hull
-    rm_c = float(np.median([c[2] for c in loc_circles]))
-    loc_circles = [c for c in loc_circles if abs(c[2] - rm_c) <= max(8.0, 0.30 * rm_c)]
-    nn_min_x, nn_max_x = min(float(fx0), min(px_xs)), max(float(fx1), max(px_xs))
-    nn_min_y, nn_max_y = min(float(fy0), min(px_ys)), max(float(fy1), max(px_ys))
-    margin_c = max(rm_c * 2.65, 130.0)
-    loc_circles = [
-        c
-        for c in loc_circles
-        if (nn_min_x - margin_c <= c[0] <= nn_max_x + margin_c)
-        and (nn_min_y - margin_c <= c[1] <= nn_max_y + margin_c)
-    ]
-    nn_best_c = _match_nn_pins_to_circles(parsed, loc_circles, max(24.0, 1.35 * rm_c))
-    if len(nn_best_c) < 2:
-        return None
-    c_ocr = _recognize_isolated_pin_crops([c[3] for c in loc_circles], max_pin=ctx.max_p, strip_borders=False)
-    if is_tri_like_init:
-        return _nn_tri_badge_leads(ctx, loc_circles, c_ocr, nn_best_c, rm_c)
-    return _nn_rect_badge_leads(ctx, loc_circles, c_ocr, nn_best_c, rm_c)
-
-
 def _rescan_nn_badges_at_median_radius(
     ctx: _NNPinCtx,
     parsed: List[Dict[str, Any]],
@@ -3927,10 +3138,6 @@ def _extract_leads_from_vision_ic_pins(
 
     if has_badges:
         med_r = float(np.median(badge_radii))
-        if med_r >= 26.0 and min(ctx.fw, ctx.fh) >= 180:
-            refined = _refine_large_nn_badges(ctx, parsed, med_r)
-            if refined is not None:
-                return refined
         parsed = _finalize_nn_badge_leads(ctx, parsed, raw_meta, med_r)
     else:
         parsed = _finalize_nn_plain_leads(ctx, parsed, raw_meta)
@@ -4224,34 +3431,6 @@ def _complete_nn_opamp_leads(
     return leads
 
 
-def _merge_hybrid_badge_leads(
-    gray: np.ndarray,
-    clean_bin: np.ndarray,
-    frame: Tuple[int, int, int, int],
-    leads: List[Dict[str, Any]],
-    *,
-    is_triangle: bool,
-) -> Tuple[int, int, int, int]:
-    """Append connected legacy circled badges the NN missed; return the (possibly grown) frame."""
-    ih, iw = gray.shape[:2]
-    b_radii_cur = [float(ld.get("badge_radius", 0.0) or 0.0) for ld in leads if float(ld.get("badge_radius", 0.0) or 0.0) > 0.0]
-    med_br = float(np.median(b_radii_cur)) if b_radii_cur else 24.0
-    leg_b_leads, _, _ = _detect_circled_ic_pin_badges(
-        gray, clean_bin, frame, is_triangle=is_triangle
-    )
-    min_b_sep = max(16.0, 1.35 * med_br)
-    for bld in leg_b_leads:
-        if not bld.get("connected"):
-            continue
-        bx_l, by_l = float(bld["x"]), float(bld["y"])
-        if any(math.hypot(float(nld["x"]) - bx_l, float(nld["y"]) - by_l) <= min_b_sep for nld in leads):
-            continue
-        leads.append(dict(bld))
-    if leg_b_leads:
-        frame = _expand_frame_to_leads(leads, frame, iw, ih)
-    return frame
-
-
 def _complete_nn_pins(
     gray: np.ndarray,
     clean_bin: np.ndarray,
@@ -4275,15 +3454,6 @@ def _complete_nn_pins(
         _complete_nn_rect_ic_leads(gray, clean_bin, frame, leads, tokens)
     elif ctype in ("opamp", "opamp2") and not used_circled_badges:
         leads = _complete_nn_opamp_leads(clean_bin, frame, leads, tri_info)
-    elif (ctype in ("opamp", "opamp2") or is_triangle_shape) and used_circled_badges:
-        frame = _merge_hybrid_badge_leads(gray, clean_bin, frame, leads, is_triangle=True)
-    elif ctype == "ic" and used_circled_badges and len(leads) >= 5:
-        # Only asymmetric large rectangular circled-badge ICs (e.g. HA11211 with 17/18 badges).
-        s_c = {"T": 0, "B": 0, "L": 0, "R": 0}
-        for ld in leads:
-            s_c[ld["side"]] += 1
-        if (len(leads) % 2 == 1) or (s_c["T"] != s_c["B"]) or (s_c["L"] != s_c["R"]):
-            frame = _merge_hybrid_badge_leads(gray, clean_bin, frame, leads, is_triangle=False)
     return frame, leads
 
 
@@ -4294,47 +3464,28 @@ def _extract_legacy_rect_ic_leads(
     bbox: Tuple[int, int, int, int],
     tokens: Sequence[AnnotatedTextToken],
     snap_bbox: bool,
-) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], bool]:
-    """Deterministic rectangular IC pins: circled badges if present, else perimeter + interior digits."""
+) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]]]:
+    """Deterministic rectangular IC pins (fallback when < 2 NN pins): perimeter leads + interior digits."""
     element.annotations["ic_pin_source"] = "legacy"
     frame = snap_ic_bbox_to_frame(clean_bin, bbox) if snap_bbox else bbox
-    badge_leads, badge_frame, _ = _detect_circled_ic_pin_badges(
-        gray, clean_bin, frame, is_triangle=False
-    )
-    if len(badge_leads) >= 3:
-        element.annotations["has_circled_badges"] = True
-        return badge_frame, badge_leads, True
     lead_bin = _mask_exterior_alpha_text_for_ic(clean_bin, frame, tokens)
     ext_leads = _detect_rect_perimeter_leads(lead_bin, frame)
     int_digits = _discover_dip_interior_digit_pins(gray, clean_bin, frame)
     leads = _fuse_rect_leads_and_interior_digits(ext_leads, int_digits, frame)
     _reverify_dip_unconnected_leads(clean_bin, leads)
-    return frame, leads, False
+    return frame, leads
 
 
 def _extract_legacy_opamp_leads(
-    gray: np.ndarray,
     clean_bin: np.ndarray,
     element: DetectedElement,
     bbox: Tuple[int, int, int, int],
-) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], _TriInfo, bool]:
-    """Deterministic op-amp pins: circled badges if present, else triangle-perimeter leads."""
+) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], _TriInfo]:
+    """Deterministic op-amp pins (fallback when < 2 NN pins): triangle-perimeter leads."""
     element.annotations["ic_pin_source"] = "legacy"
-    frame = bbox
-    used_circled_badges = False
-    badge_leads, badge_frame, badge_tri = _detect_circled_ic_pin_badges(
-        gray, clean_bin, frame, is_triangle=True
-    )
-    if len(badge_leads) >= 3 and badge_tri is not None:
-        leads = badge_leads
-        frame = badge_frame
-        tri_info = badge_tri
-        used_circled_badges = True
-        element.annotations["has_circled_badges"] = True
-    else:
-        leads, tri_info = _detect_opamp_perimeter_leads(clean_bin, frame)
+    leads, tri_info = _detect_opamp_perimeter_leads(clean_bin, bbox)
     _annotate_opamp_triangle(element, clean_bin, tri_info, leads)
-    return frame, leads, tri_info, used_circled_badges
+    return bbox, leads, tri_info
 
 
 def _collect_pin_and_voltage_cands(
@@ -4704,11 +3855,9 @@ def _number_ic_leads(
         if len(real_ic_pins) >= 3 and len(real_ic_pins) < len(leads):
             leads = real_ic_pins
 
-    # Wide DIP T/B symmetry cleanup + sequence fitting (skipped on circled-badge ICs,
-    # whose numbering is functional rather than monotone).
+    # DIP sequence fitting (skipped on circled-badge ICs, whose numbering is functional
+    # rather than monotone).
     if ctype == "ic" and not used_circled_badges:
-        if (element.annotations or {}).get("ic_shape") != "triangle":
-            leads = _clean_wide_dip_tb_symmetry(leads, frame, clean_bin)
         _fit_dip_pin_sequence(leads, frame)
     elif ctype in ("opamp", "opamp2"):
         _infer_single_missing_opamp_pin(leads)
@@ -4761,11 +3910,9 @@ def extract_ic_pins_and_numbers(
             gray, clean_bin, element, frame, leads, tri_info, used_circled_badges, tokens
         )
     elif ctype == "ic":
-        frame, leads, used_circled_badges = _extract_legacy_rect_ic_leads(
-            gray, clean_bin, element, bbox, tokens, snap_bbox
-        )
+        frame, leads = _extract_legacy_rect_ic_leads(gray, clean_bin, element, bbox, tokens, snap_bbox)
     elif ctype in ("opamp", "opamp2"):
-        frame, leads, tri_info, used_circled_badges = _extract_legacy_opamp_leads(gray, clean_bin, element, bbox)
+        frame, leads, tri_info = _extract_legacy_opamp_leads(clean_bin, element, bbox)
     else:
         return bbox, []
 
@@ -4776,99 +3923,6 @@ def extract_ic_pins_and_numbers(
         gray, clean_bin, element, frame, leads, tokens, tri_info, used_nn_pins, used_circled_badges
     )
     return frame, leads
-
-
-def _unify_snapped_ic_frames(
-    binary: np.ndarray,
-    elements: List[DetectedElement],
-    *,
-    already_snapped: bool = False,
-) -> None:
-    """
-    After snapping every rectangular `ic` bbox to its exact drawn black ink frame,
-    unify any two `ic` elements sharing the same horizontal top/bottom rails (or
-    vertical left/right rails) that overlap or sit within <= 28px into ONE IC element
-    in-place, preserving any OCR `refdes`/`part_number`/`value` from either half.
-    """
-    ic_indices = [i for i, e in enumerate(elements) if e.comp_type == "ic"]
-    if len(ic_indices) <= 1:
-        return
-
-    # Pre-snap all `ic` boxes onto their exact ink frame rails (skip if caller already snapped)
-    if not already_snapped:
-        for i in ic_indices:
-            el = elements[i]
-            fx, fy, fw, fh = snap_ic_bbox_to_frame(binary, el.bbox)
-            el.bbox = (fx, fy, fw, fh)
-            el.cx = fx + 0.5 * fw
-            el.cy = fy + 0.5 * fh
-
-    non_ic_centers = [(e.cx, e.cy) for e in elements if e.comp_type not in ("ic", "gnd")]
-
-    def _has_comp_between(gx0: float, gy0: float, gx1: float, gy1: float) -> bool:
-        if gx1 <= gx0 or gy1 <= gy0:
-            return False
-        return any(gx0 <= cx <= gx1 and gy0 <= cy <= gy1 for cx, cy in non_ic_centers)
-
-    rail_tol = _spx("ic_frame_rail_tol")
-    frame_gap_max = _spx("ic_frame_gap_max")
-
-    def _same_frame(a: DetectedElement, b: DetectedElement) -> bool:
-        ax0, ay0, aw, ah = a.bbox
-        bx0, by0, bw, bh = b.bbox
-        ax1, ay1 = ax0 + aw, ay0 + ah
-        bx1, by1 = bx0 + bw, by0 + bh
-        # Same horizontal top & bottom frame rails (within 14px) and touching/overlapping horizontally
-        if abs(ay0 - by0) <= rail_tol and abs(ay1 - by1) <= rail_tol:
-            h_gap = max(ax0, bx0) - min(ax1, bx1)
-            if h_gap <= frame_gap_max:
-                if h_gap > 4 and _has_comp_between(min(ax1, bx1), min(ay0, by0), max(ax0, bx0), max(ay1, by1)):
-                    return False
-                return True
-        # Same vertical left & right frame rails (within 14px) and touching/overlapping vertically
-        if abs(ax0 - bx0) <= rail_tol and abs(ax1 - bx1) <= rail_tol:
-            v_gap = max(ay0, by0) - min(ay1, by1)
-            if v_gap <= frame_gap_max:
-                if v_gap > 4 and _has_comp_between(min(ax0, bx0), min(ay1, by1), max(ax1, bx1), max(ay0, by0)):
-                    return False
-                return True
-        return False
-
-    changed = True
-    while changed:
-        changed = False
-        cur_ics = [i for i, e in enumerate(elements) if e.comp_type == "ic"]
-        for ii in range(len(cur_ics)):
-            for jj in range(ii + 1, len(cur_ics)):
-                ia, ib = cur_ics[ii], cur_ics[jj]
-                a, b = elements[ia], elements[ib]
-                if _same_frame(a, b):
-                    ax0, ay0, aw, ah = a.bbox
-                    bx0, by0, bw, bh = b.bbox
-                    ux0 = min(ax0, bx0)
-                    uy0 = min(ay0, by0)
-                    ux1 = max(ax0 + aw, bx0 + bw)
-                    uy1 = max(ay0 + ah, by0 + bh)
-                    sx, sy, sw, sh = snap_ic_bbox_to_frame(binary, (ux0, uy0, ux1 - ux0, uy1 - uy0))
-                    a.bbox = (sx, sy, sw, sh)
-                    a.cx = sx + 0.5 * sw
-                    a.cy = sy + 0.5 * sh
-                    a.confidence = max(a.confidence, b.confidence)
-                    a.rotation = "R0" if sw >= sh else "R90"
-                    if not a.part_number and b.part_number:
-                        a.part_number = b.part_number
-                    if not a.refdes and b.refdes:
-                        a.refdes = b.refdes
-                    if not a.value and b.value:
-                        a.value = b.value
-                    for k, v in (b.annotations or {}).items():
-                        if k not in a.annotations or a.annotations[k] is None:
-                            a.annotations[k] = v
-                    elements.pop(ib)
-                    changed = True
-                    break
-            if changed:
-                break
 
 
 def _maybe_reclassify_boxed_opamp_as_ic(
@@ -4895,15 +3949,13 @@ def _maybe_reclassify_boxed_opamp_as_ic(
     )
     if not is_boxed_rect_ic:
         return
-    badge_sq, _, _ = _detect_circled_ic_pin_badges(gray, clean_bin, el.bbox, is_triangle=True)
-    if len(badge_sq) < 3:
-        el.comp_type = "ic"
-        el.bbox = snapped_sq
-        el.cx = snapped_sq[0] + 0.5 * snapped_sq[2]
-        el.cy = snapped_sq[1] + 0.5 * snapped_sq[3]
-        el.rotation = "R0" if snapped_sq[2] >= snapped_sq[3] else "R90"
-        el.annotations.pop("ic_shape", None)
-        el.annotations.pop("apex_dir", None)
+    el.comp_type = "ic"
+    el.bbox = snapped_sq
+    el.cx = snapped_sq[0] + 0.5 * snapped_sq[2]
+    el.cy = snapped_sq[1] + 0.5 * snapped_sq[3]
+    el.rotation = "R0" if snapped_sq[2] >= snapped_sq[3] else "R90"
+    el.annotations.pop("ic_shape", None)
+    el.annotations.pop("apex_dir", None)
 
 
 def _count_enclosed_components(
@@ -4999,13 +4051,6 @@ def _resolve_ic_without_valid_frame(
         return "keep"
     if has_nn_ic_pins:
         return "keep"
-    # Circled-badge shaded DIP ICs whose wall ink is broken by perimeter badges.
-    badge_chk, badge_fr, _ = _detect_circled_ic_pin_badges(gray, clean_bin, el.bbox, is_triangle=False)
-    if len(badge_chk) >= 4:
-        el.bbox = badge_fr
-        el.cx = badge_fr[0] + 0.5 * badge_fr[2]
-        el.cy = badge_fr[1] + 0.5 * badge_fr[3]
-        return "keep"
     # Keep only if confirmed by a part number (attached or interior OCR) or a vector DIP.
     is_vec_dip = (
         el.annotations.get("source") != "vision"
@@ -5081,7 +4126,7 @@ def _prefilter_and_snap_ic_elements(
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
     vision_ic_pins: Optional[Sequence[Any]],
 ) -> None:
-    """Reclassify boxed op-amps, drop false-positive ICs, snap IC frames, then unify split frames."""
+    """Reclassify boxed op-amps, drop false-positive ICs and snap IC frames."""
     drop_indices: List[int] = []
     ic_pool_all = [e for e in elements if e.comp_type in ("ic", "opamp", "opamp2")]
     for idx, el in enumerate(elements):
@@ -5094,8 +4139,6 @@ def _prefilter_and_snap_ic_elements(
             drop_indices.append(idx)
     for idx in reversed(drop_indices):
         elements.pop(idx)
-
-    _unify_snapped_ic_frames(clean_bin, elements, already_snapped=True)
 
 
 def _build_ic_pin_ports(
