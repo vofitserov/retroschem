@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
@@ -36,25 +37,34 @@ from .classify import (
 )
 
 
-def _extract_tokens_from_raw_box(
-    raw_txt: str,
-    x0: int,
-    y0: int,
-    x1: int,
-    y1: int,
-    score: float,
-) -> List[AnnotatedTextToken]:
-    """Convert a single raw OCR box into 0, 1, or more structured AnnotatedTextTokens."""
-    bw = max(1, x1 - x0)
-    bh = max(1, y1 - y0)
-    cx = x0 + bw / 2.0
-    cy = y0 + bh / 2.0
-    bbox = (x0, y0, bw, bh)
+@dataclass(frozen=True)
+class _RawBoxGeom:
+    """Pixel geometry of one raw OCR box (bbox is `(x, y, w, h)`)."""
 
-    s = raw_txt.strip()
-    if not s or not _has_ascii_alnum(s) or _is_coil_loop_gibberish(s):
-        return []
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+    bw: int
+    bh: int
+    cx: float
+    cy: float
+    bbox: Tuple[int, int, int, int]
 
+    @classmethod
+    def from_xyxy(cls, x0: int, y0: int, x1: int, y1: int) -> "_RawBoxGeom":
+        bw = max(1, x1 - x0)
+        bh = max(1, y1 - y0)
+        return cls(x0, y0, x1, y1, bw, bh, x0 + bw / 2.0, y0 + bh / 2.0, (x0, y0, bw, bh))
+
+
+def _whole_box_token(s: str, g: _RawBoxGeom, score: float, **fields: Any) -> AnnotatedTextToken:
+    """Token spanning the whole raw box (text/role/comp_hint/... passed through as keywords)."""
+    return AnnotatedTextToken(raw_text=s, cx=g.cx, cy=g.cy, bbox=g.bbox, score=score, **fields)
+
+
+def _normalize_raw_box_text(s: str) -> str:
+    """Normalize vintage-scan OCR artifacts and split glued RefDes+value before token splitting."""
     # Normalize fullwidth parentheses/commas and strip Japanese hFE rank tags like '(Y,GR)', '(E,F)', '(O.Y)', '(GR.BL)'
     # (Protect Toshiba fusible resistor wattage '(I)' / '(1)' like 'SI00(I)' / 'S100(I)'!)
     s_clean = s.replace("（", "(").replace("）", ")").replace("，", ",")
@@ -70,7 +80,7 @@ def _extract_tokens_from_raw_box(
     # - '2 2K' -> '2.2K', '3 3K' -> '3.3K', '4 7/25' -> '4.7/25'
     # - '0 068' -> '0.068', '0 01' -> '0.01'
     # - '100K A2' / '100K↑ A2' -> '100K'
-    # Repair vertical 'IR4 M' -> 'R4 1M' BEFORE space-unit collapsing turns '4 M' into '4M'!
+    # Repair vertical 'IR4 M' -> 'R4 1M' BEFORE space-unit collapsing turns '4 M' into '4M'.
     s_clean = re.sub(r"^[1IlL]([RCLD]\d{1,2})\s+M$", r"\1 1M", s_clean)
     s_clean = re.sub(r"(\d)\s+([KkMmPp]|[uµμm]H|[uµμnp]F)\b", r"\1\2", s_clean)
     s_clean = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", s_clean)
@@ -95,150 +105,142 @@ def _extract_tokens_from_raw_box(
     # Collapse spaced Japanese Zener part numbers: 'WZ 061' -> 'WZ-061', 'HZ 6C' -> 'HZ6C', 'BZ 320' -> 'BZ-320'
     s_clean = re.sub(r"(?i)\b([WB]Z)\s+(\d{2,3}[A-Z]?)\b", r"\1-\2", s_clean)
     s_clean = re.sub(r"(?i)\b(HZ)\s+(\d{1,2}[A-Z](?:-\d)?)\b", r"\1\2", s_clean)
-    # Split glued resistor RefDes + decimal E24 value BEFORE dot-separator rule!
-    # e.g. 'R554.3K' -> 'R55 4.3K', 'R603.6K' -> 'R60 3.6K', 'R24.7M' -> 'R2 4.7M'
-    m_glued_dec = re.fullmatch(r"([Rr][1-9]\d{0,2})([1-9])\.(\d)([KkMm])", s_clean)
-    if m_glued_dec and int(m_glued_dec.group(2) + m_glued_dec.group(3)) in _E24_BASE_MANTISSAS:
-        s_clean = f"{m_glued_dec.group(1)} {m_glued_dec.group(2)}.{m_glued_dec.group(3)}{m_glued_dec.group(4)}"
-    else:
-        # Split glued resistor RefDes + integer E24 SI value when whole integer is NOT E24:
-        # e.g. 'R6430K' -> 'R6 430K', 'R6411K' -> 'R64 11K', 'R8110K' -> 'R8 110K', 'R922K' -> 'R9 22K'
-        # (Preserves 'R220K' intact as value '220K' since 220 is itself E24!)
-        m_glued_int = re.fullmatch(r"([Rr])([1-9]\d{2,5})([KkMm])", s_clean)
-        if m_glued_int:
-            d_all = m_glued_int.group(2)
-            u_all = m_glued_int.group(3)
-            if not (len(d_all) <= 3 and int(d_all) in _E24_BARE_RES_VALS):
-                # Prefer longest valid E24 suffix (3 digits before 2 digits before 1 digit)
-                for v_len in (3, 2, 1):
-                    r_len = len(d_all) - v_len
-                    if not (1 <= r_len <= 3):
-                        continue
-                    r_part, v_part = d_all[:r_len], d_all[r_len:]
-                    if v_part.startswith("0"):
-                        continue
-                    v_int = int(v_part)
-                    valid_v = (v_int in _E24_BARE_RES_VALS) or (v_len == 1 and v_int >= 1)
-                    if valid_v:
-                        s_clean = f"{m_glued_int.group(1)}{r_part} {v_part}{u_all}"
-                        break
+    s_clean = _split_glued_resistor_e24(s_clean)
     # Handle 'R22.10K' or 'C14. 0.01' where dot replaced space between refdes and value
     s_clean = re.sub(r"^([RCL]\d{1,3})[.,]\s*(\d+(?:\.\d+)?(?:[KkMmPp]|/\d{1,3})?)$", r"\1 \2", s_clean)
-    s = s_clean
+    return s_clean
 
-    # Reject pure parenthetical alternate values like '(82n)', '(820 or', '910)' so they don't hijack primary values
-    if re.fullmatch(r"\([^)]+\)?", s) or (s.endswith(")") and "(" not in s):
-        # Exception: short inductor note like '(use 10mHcore)' or '(10mH core)' -> extract explicit inductance!
-        m_ind = re.search(r"(?i)(\d+(?:\.\d+)?)\s*(mH|uH|µH|μH)", s)
-        if m_ind:
-            ind_str = f"{m_ind.group(1)}{m_ind.group(2)}"
-            info = classify_text_token(ind_str)
-            if info["role"] == "value":
-                return [
-                    AnnotatedTextToken(
-                        text=info["text"],
-                        raw_text=s,
-                        cx=cx,
-                        cy=cy,
-                        bbox=bbox,
-                        score=score,
-                        role="value",
-                        comp_hint=info["comp_hint"],
-                        parsed_value=info["parsed_value"],
-                    )
-                ]
-        return []
 
-    # 1. Shared Multi-Device Legends ('Q1, Q2 2SK30AW', 'Q5, Q6 2SA726 x2', 'D1, D2 1S2473', 'Q1, Q2')
-    legend = parse_shared_legend(s)
-    if legend is not None:
-        out: List[AnnotatedTextToken] = []
-        ref_list = legend["refdes_list"]
-        pn = legend["part_number"]
-        hint = legend["comp_hint"]
-        if pn is not None:
-            # Emit linked multi_refdes + part_number pair with proportionate horizontal sub-bboxes
-            mid_x = x0 + int(round(bw * 0.48))
-            b1 = (x0, y0, max(1, mid_x - x0), bh)
-            b2 = (mid_x, y0, max(1, x1 - mid_x), bh)
-            out.append(
-                AnnotatedTextToken(
-                    text=", ".join(ref_list),
-                    raw_text=s,
-                    cx=b1[0] + b1[2] / 2.0,
-                    cy=cy,
-                    bbox=b1,
-                    score=score,
-                    role="multi_refdes",
-                    comp_hint=hint,
-                    parsed_value=None,
-                    refdes_list=list(ref_list),
-                )
+def _split_glued_resistor_e24(s_clean: str) -> str:
+    """Split glued resistor RefDes + E24 value (must run BEFORE the dot-separator rule).
+
+    'R554.3K' -> 'R55 4.3K', 'R24.7M' -> 'R2 4.7M'; integer values only when the whole integer is
+    NOT E24: 'R6430K' -> 'R6 430K', 'R6411K' -> 'R64 11K' (keeps 'R220K' intact as value '220K').
+    """
+    m_glued_dec = re.fullmatch(r"([Rr][1-9]\d{0,2})([1-9])\.(\d)([KkMm])", s_clean)
+    if m_glued_dec and int(m_glued_dec.group(2) + m_glued_dec.group(3)) in _E24_BASE_MANTISSAS:
+        return f"{m_glued_dec.group(1)} {m_glued_dec.group(2)}.{m_glued_dec.group(3)}{m_glued_dec.group(4)}"
+    m_glued_int = re.fullmatch(r"([Rr])([1-9]\d{2,5})([KkMm])", s_clean)
+    if m_glued_int:
+        d_all = m_glued_int.group(2)
+        u_all = m_glued_int.group(3)
+        if not (len(d_all) <= 3 and int(d_all) in _E24_BARE_RES_VALS):
+            # Prefer longest valid E24 suffix (3 digits before 2 digits before 1 digit)
+            for v_len in (3, 2, 1):
+                r_len = len(d_all) - v_len
+                if not (1 <= r_len <= 3):
+                    continue
+                r_part, v_part = d_all[:r_len], d_all[r_len:]
+                if v_part.startswith("0"):
+                    continue
+                v_int = int(v_part)
+                valid_v = (v_int in _E24_BARE_RES_VALS) or (v_len == 1 and v_int >= 1)
+                if valid_v:
+                    return f"{m_glued_int.group(1)}{r_part} {v_part}{u_all}"
+    return s_clean
+
+
+def _inductance_note_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
+    """Extract an explicit inductance ('10mH', '18uH') from a note; None if there is none."""
+    m_ind = re.search(r"(?i)(\d+(?:\.\d+)?)\s*(mH|uH|µH|μH)", s)
+    if not m_ind:
+        return None
+    info = classify_text_token(f"{m_ind.group(1)}{m_ind.group(2)}")
+    if info["role"] != "value":
+        return None
+    return [
+        _whole_box_token(
+            s, g, score,
+            text=info["text"],
+            role="value",
+            comp_hint=info["comp_hint"],
+            parsed_value=info["parsed_value"],
+        )
+    ]
+
+
+def _parenthetical_alt_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
+    """Reject pure parenthetical alternate values like '(82n)', '(820 or', '910)'; None if not one.
+
+    Exception: short inductor notes like '(use 10mHcore)' keep their explicit inductance.
+    """
+    if not (re.fullmatch(r"\([^)]+\)?", s) or (s.endswith(")") and "(" not in s)):
+        return None
+    return _inductance_note_tokens(s, g, score) or []
+
+
+def _prose_banner_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
+    """Skip descriptive prose banners (except short inductor notes); None if `s` is not prose."""
+    if not _is_prose_banner(s):
+        return None
+    if len(s.split()) <= 3:
+        return _inductance_note_tokens(s, g, score) or []
+    return []
+
+
+def _shared_legend_tokens(
+    legend: Dict[str, Any], s: str, g: _RawBoxGeom, score: float
+) -> List[AnnotatedTextToken]:
+    """Tokens for shared multi-device legends ('Q1, Q2 2SK30AW', 'D1, D2 1S2473', 'Q1, Q2')."""
+    ref_list = legend["refdes_list"]
+    pn = legend["part_number"]
+    hint = legend["comp_hint"]
+    if pn is None:
+        return [
+            _whole_box_token(
+                s, g, score,
+                text=", ".join(ref_list),
+                role="multi_refdes",
+                comp_hint=hint,
+                parsed_value=None,
+                refdes_list=list(ref_list),
             )
-            out.append(
-                AnnotatedTextToken(
-                    text=pn,
-                    raw_text=s,
-                    cx=b2[0] + b2[2] / 2.0,
-                    cy=cy,
-                    bbox=b2,
-                    score=score,
-                    role="part_number",
-                    comp_hint=hint,
-                    parsed_value=None,
-                    refdes_list=list(ref_list),
-                )
-            )
-        else:
-            out.append(
-                AnnotatedTextToken(
-                    text=", ".join(ref_list),
-                    raw_text=s,
-                    cx=cx,
-                    cy=cy,
-                    bbox=bbox,
-                    score=score,
-                    role="multi_refdes",
-                    comp_hint=hint,
-                    parsed_value=None,
-                    refdes_list=list(ref_list),
-                )
-            )
-        return out
+        ]
+    # Emit linked multi_refdes + part_number pair with proportionate horizontal sub-bboxes
+    mid_x = g.x0 + int(round(g.bw * 0.48))
+    b1 = (g.x0, g.y0, max(1, mid_x - g.x0), g.bh)
+    b2 = (mid_x, g.y0, max(1, g.x1 - mid_x), g.bh)
+    return [
+        AnnotatedTextToken(
+            text=", ".join(ref_list),
+            raw_text=s,
+            cx=b1[0] + b1[2] / 2.0,
+            cy=g.cy,
+            bbox=b1,
+            score=score,
+            role="multi_refdes",
+            comp_hint=hint,
+            parsed_value=None,
+            refdes_list=list(ref_list),
+        ),
+        AnnotatedTextToken(
+            text=pn,
+            raw_text=s,
+            cx=b2[0] + b2[2] / 2.0,
+            cy=g.cy,
+            bbox=b2,
+            score=score,
+            role="part_number",
+            comp_hint=hint,
+            parsed_value=None,
+            refdes_list=list(ref_list),
+        ),
+    ]
 
-    # 2. Skip descriptive prose banners (except short inductor notes with explicit mH/uH)
-    if _is_prose_banner(s):
-        m_ind = re.search(r"(?i)(\d+(?:\.\d+)?)\s*(mH|uH|µH|μH)", s)
-        if m_ind and len(s.split()) <= 3:
-            info = classify_text_token(f"{m_ind.group(1)}{m_ind.group(2)}")
-            if info["role"] == "value":
-                return [
-                    AnnotatedTextToken(
-                        text=info["text"],
-                        raw_text=s,
-                        cx=cx,
-                        cy=cy,
-                        bbox=bbox,
-                        score=score,
-                        role="value",
-                        comp_hint=info["comp_hint"],
-                        parsed_value=info["parsed_value"],
-                    )
-                ]
-        return []
 
-    # 3. Special whole-box combinations: '5v6 Z', 'BC 338', '2N 2222', 'FM ANT', '2SA726 x2'
+def _part_number_token(s: str, g: _RawBoxGeom, score: float, pn: Tuple[str, Any]) -> List[AnnotatedTextToken]:
+    return [_whole_box_token(s, g, score, text=pn[0], role="part_number", comp_hint=pn[1])]
+
+
+def _special_whole_box_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
+    """Whole-box combinations: '5v6 Z', 'FM ANT', 'BC 338', '2SA726 x2', 'G,2SC461'; None if none match."""
     m_z_pair = re.fullmatch(r"(\d{1,2}[vV]\d)\s*[Zz]", s)
     if m_z_pair:
         info = classify_text_token(m_z_pair.group(1))
         return [
-            AnnotatedTextToken(
+            _whole_box_token(
+                s, g, score,
                 text=info["text"],
-                raw_text=s,
-                cx=cx,
-                cy=cy,
-                bbox=bbox,
-                score=score,
                 role="value",
                 comp_hint="zener",
                 parsed_value=info["parsed_value"],
@@ -246,22 +248,11 @@ def _extract_tokens_from_raw_box(
         ]
 
     if _RE_ANT_BARE.fullmatch(s):
-        return [
-            AnnotatedTextToken(
-                text="ANT",
-                raw_text=s,
-                cx=cx,
-                cy=cy,
-                bbox=bbox,
-                score=score,
-                role="refdes",
-                comp_hint="antenna",
-            )
-        ]
+        return [_whole_box_token(s, g, score, text="ANT", role="refdes", comp_hint="antenna")]
 
     # Spaced part number or part number with 'x2' multiplier: 'BC 338', '2SA726 x2', 'NE 5532'
     # Do NOT swallow a leading valid RefDes like 'Q2 2SC535', 'Q3 2SC461', 'Q13 2SD313', 'IC1 HA1137' —
-    # let step 4 split and link refdes_list=[refdes]!
+    # let the sub-part split link refdes_list=[refdes].
     s_no_mult = re.sub(r"(?i)\s*[x×]\s*\d\s*$", "", s).strip()
     if s_no_mult == s:
         # Handle vintage multiplicity 'x2'..'x6' misread as 'V2'..'V6' on exact known parts (e.g. '1S1886V4' -> '1S1886')
@@ -275,216 +266,197 @@ def _extract_tokens_from_raw_box(
         if not first_is_ref:
             pn_joined = _match_part_number(joined_no_space)
             if pn_joined is not None:
-                return [
-                    AnnotatedTextToken(
-                        text=pn_joined[0],
-                        raw_text=s,
-                        cx=cx,
-                        cy=cy,
-                        bbox=bbox,
-                        score=score,
-                        role="part_number",
-                        comp_hint=pn_joined[1],
-                    )
-                ]
+                return _part_number_token(s, g, score, pn_joined)
     elif s_no_mult != s:
         # e.g. '2SA726 x2'
         pn_m = _match_part_number(_strip_edge_noise(s_no_mult))
         if pn_m is not None:
-            return [
-                AnnotatedTextToken(
-                    text=pn_m[0],
-                    raw_text=s,
-                    cx=cx,
-                    cy=cy,
-                    bbox=bbox,
-                    score=score,
-                    role="part_number",
-                    comp_hint=pn_m[1],
-                )
-            ]
+            return _part_number_token(s, g, score, pn_m)
 
     # Low-DPI Pioneer SX-550 comma-prefixed part number like 'G,2SC461', '0.4,25A725', '4,2SA735'
     if "," in s and " " not in s:
         tail = s.split(",")[-1]
         pn_tail = _match_part_number(_strip_edge_noise(tail))
         if pn_tail is not None:
-            return [
-                AnnotatedTextToken(
-                    text=pn_tail[0],
-                    raw_text=s,
-                    cx=cx,
-                    cy=cy,
-                    bbox=bbox,
-                    score=score,
-                    role="part_number",
-                    comp_hint=pn_tail[1],
-                )
-            ]
+            return _part_number_token(s, g, score, pn_tail)
+    return None
 
-    # 4. Split combined single-box tokens like 'R1 10k', 'C2=10uF', 'Q1 2N2222', 'IC1 HA1137', '75K R63910K'
-    sub_parts = [p for p in re.split(r"[\s=:]+", s) if p]
-    long_legend_pn_only = False
-    if len(sub_parts) > 4:
-        # Check if full string is SPICE waveform
-        if re.search(r"(?i)\b(sin|sine|pulse)\b", s):
-            return [
-                AnnotatedTextToken(
-                    text=s,
-                    raw_text=s,
-                    cx=cx,
-                    cy=cy,
-                    bbox=bbox,
-                    score=score,
-                    role="value",
-                    comp_hint="voltage",
-                )
-            ]
-        # Never drop multi-device diode/transistor callout legends split into 5..10 chunks
-        # (e.g. 'Ds, D4 STV3Hx2 Ds, De WO6Ax2.' -> extract both STV3H and W06A!)
-        if len(sub_parts) <= 10 and any(
-            classify_text_token(
-                re.sub(r"(?i)[x×]\d+$", "", _strip_edge_noise(sp.split(",")[-1]).rstrip(".,;:"))
-            ).get("role")
-            == "part_number"
-            for sp in sub_parts
-        ):
-            long_legend_pn_only = True
+
+def _strip_pn_tail(sp: str) -> str:
+    """Last comma chunk of `sp`, edge-noise/punctuation stripped, without an 'x2' multiplier."""
+    tail = _strip_edge_noise(sp.split(",")[-1]).rstrip(".,;:")
+    return re.sub(r"(?i)[x×]\d+$", "", tail)
+
+
+def _gate_long_sub_parts(
+    s: str, sub_parts: List[str], g: _RawBoxGeom, score: float
+) -> Tuple[Optional[List[AnnotatedTextToken]], bool]:
+    """Gate boxes with > 4 chunks: returns `(early_tokens, long_legend_pn_only)`.
+
+    `early_tokens` is not None when the caller must return it directly (SPICE waveform or noise).
+    """
+    if len(sub_parts) <= 4:
+        return None, False
+    # Check if full string is SPICE waveform
+    if re.search(r"(?i)\b(sin|sine|pulse)\b", s):
+        return [_whole_box_token(s, g, score, text=s, role="value", comp_hint="voltage")], False
+    # Never drop multi-device diode/transistor callout legends split into 5..10 chunks
+    # (e.g. 'Ds, D4 STV3Hx2 Ds, De WO6Ax2.' -> extract both STV3H and W06A!)
+    if len(sub_parts) <= 10 and any(
+        classify_text_token(_strip_pn_tail(sp)).get("role") == "part_number" for sp in sub_parts
+    ):
+        return None, True
+    return [], False
+
+
+def _classify_sub_part(sp: str) -> Dict[str, Any]:
+    """Classify one chunk, falling back to its part-number tail ('4,2SA735' -> '2SA735')."""
+    info = classify_text_token(sp)
+    if info["role"] == "other":
+        sp_pn_tail = _strip_pn_tail(sp)
+        if sp_pn_tail and sp_pn_tail != sp:
+            tail_info = classify_text_token(sp_pn_tail)
+            if tail_info.get("role") == "part_number":
+                info = tail_info
+    return info
+
+
+def _sub_part_bbox(
+    g: _RawBoxGeom, idx: int, n_sub: int, is_vert_box: bool
+) -> Tuple[Tuple[int, int, int, int], float, float]:
+    """Proportional slice `(bbox, cx, cy)` of chunk `idx` among `n_sub` along the reading axis."""
+    if is_vert_box:
+        # Vertical text reads bottom-to-top: earlier sub_parts sit lower in Y
+        sub_y1 = g.y1 - int(round((g.bh * idx) / max(1, n_sub)))
+        sub_y0 = g.y1 - int(round((g.bh * (idx + 1)) / max(1, n_sub)))
+        sub_h = max(1, sub_y1 - sub_y0)
+        return (g.x0, sub_y0, g.bw, sub_h), g.cx, sub_y0 + sub_h / 2.0
+    sub_x0 = g.x0 + int(round((g.bw * idx) / max(1, n_sub)))
+    sub_x1 = g.x0 + int(round((g.bw * (idx + 1)) / max(1, n_sub)))
+    sub_w = max(1, sub_x1 - sub_x0)
+    return (sub_x0, g.y0, sub_w, g.bh), sub_x0 + sub_w / 2.0, g.cy
+
+
+def _info_token(
+    info: Dict[str, Any],
+    raw_text: str,
+    cx: float,
+    cy: float,
+    bbox: Tuple[int, int, int, int],
+    score: float,
+    role: str,
+    parsed_value: Optional[float],
+) -> AnnotatedTextToken:
+    """Token built from a `classify_text_token` result, carrying its `extra` metadata."""
+    return _set_token_extra(
+        AnnotatedTextToken(
+            text=info["text"],
+            raw_text=raw_text,
+            cx=cx,
+            cy=cy,
+            bbox=bbox,
+            score=score,
+            role=role,
+            comp_hint=info["comp_hint"],
+            parsed_value=parsed_value,
+        ),
+        info.get("extra"),
+    )
+
+
+def _split_two_glued_refdes(
+    sp: str, sub_bbox: Tuple[int, int, int, int], sub_cy: float, score: float
+) -> Optional[List[AnnotatedTextToken]]:
+    """Split two glued RefDeses like 'C711R713' -> 'C711' + 'R713'; None if not applicable."""
+    m_two_refs = re.fullmatch(
+        r"((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})",
+        _strip_edge_noise(sp),
+    )
+    if not m_two_refs:
+        return None
+    ra_info = classify_text_token(m_two_refs.group(1))
+    rb_info = classify_text_token(m_two_refs.group(2))
+    if not (ra_info["role"] == "refdes" and rb_info["role"] == "refdes"):
+        return None
+    sx0, sy0, sw0, sh0 = sub_bbox
+    half_w = max(1, sw0 // 2)
+    b_a = (sx0, sy0, half_w, sh0)
+    b_b = (sx0 + half_w, sy0, max(1, sw0 - half_w), sh0)
+    return [
+        _info_token(ra_info, m_two_refs.group(1), b_a[0] + b_a[2] / 2.0, sub_cy, b_a, score, "refdes", None),
+        _info_token(rb_info, m_two_refs.group(2), b_b[0] + b_b[2] / 2.0, sub_cy, b_b, score, "refdes", None),
+    ]
+
+
+def _split_glued_sub_part(
+    sp: str, sub_bbox: Tuple[int, int, int, int], is_vert_box: bool, score: float
+) -> Optional[List[AnnotatedTextToken]]:
+    """Split fused '<RefDes><Value>' like 'R603.6K', 'Rn560K', 'Cios10/25', 'L918uH'; None if not glued."""
+    glued = _split_glued_refdes_value(sp)
+    if glued is None:
+        return None
+    g_ref, g_val = glued
+    sx0, sy0, sw0, sh0 = sub_bbox
+    if g_ref:
+        r_frac = max(0.25, min(0.70, float(len(g_ref)) / float(max(2, len(g_ref) + len(g_val)))))
+        if is_vert_box:
+            # Bottom-to-top vertical text: prefix sits in lower part, value in upper part
+            split_h = max(1, int(round(sh0 * r_frac)))
+            b_ref = (sx0, sy0 + sh0 - split_h, sw0, split_h)
+            b_val = (sx0, sy0, sw0, max(1, sh0 - split_h))
         else:
-            return []
+            split_w = max(1, int(round(sw0 * r_frac)))
+            b_ref = (sx0, sy0, split_w, sh0)
+            b_val = (sx0 + split_w, sy0, max(1, sw0 - split_w), sh0)
+    else:
+        b_ref = sub_bbox
+        b_val = sub_bbox
 
-    is_vert_box = bh > 1.35 * bw
+    out: List[AnnotatedTextToken] = []
+    if g_ref:
+        r_info = classify_text_token(g_ref)
+        if r_info["role"] == "refdes":
+            out.append(
+                _info_token(
+                    r_info, g_ref, b_ref[0] + b_ref[2] / 2.0, b_ref[1] + b_ref[3] / 2.0, b_ref, score, "refdes", None
+                )
+            )
+    v_info = classify_text_token(g_val)
+    if v_info["role"] == "value":
+        out.append(
+            _info_token(
+                v_info,
+                g_val,
+                b_val[0] + b_val[2] / 2.0,
+                b_val[1] + b_val[3] / 2.0,
+                b_val,
+                score,
+                "value",
+                v_info["parsed_value"],
+            )
+        )
+    return out
+
+
+def _sub_part_tokens(
+    s: str, sub_parts: List[str], g: _RawBoxGeom, score: float, long_legend_pn_only: bool
+) -> List[AnnotatedTextToken]:
+    """Split combined single-box tokens like 'R1 10k', 'C2=10uF', 'Q1 2N2222', '75K R63910K'."""
+    is_vert_box = g.bh > 1.35 * g.bw
     tokens: List[AnnotatedTextToken] = []
     n_sub = len(sub_parts)
     for idx, sp in enumerate(sub_parts):
         if _is_coil_loop_gibberish(sp):
             continue
-        info = classify_text_token(sp)
-        if info["role"] == "other":
-            sp_pn_tail = _strip_edge_noise(sp.split(",")[-1]).rstrip(".,;:")
-            sp_pn_tail = re.sub(r"(?i)[x×]\d+$", "", sp_pn_tail)
-            if sp_pn_tail and sp_pn_tail != sp:
-                tail_info = classify_text_token(sp_pn_tail)
-                if tail_info.get("role") == "part_number":
-                    info = tail_info
-        if is_vert_box:
-            # Vertical text reads bottom-to-top: earlier sub_parts sit lower in Y
-            sub_y1 = y1 - int(round((bh * idx) / max(1, n_sub)))
-            sub_y0 = y1 - int(round((bh * (idx + 1)) / max(1, n_sub)))
-            sub_h = max(1, sub_y1 - sub_y0)
-            sub_bbox = (x0, sub_y0, bw, sub_h)
-            sub_cx, sub_cy = cx, sub_y0 + sub_h / 2.0
-        else:
-            sub_x0 = x0 + int(round((bw * idx) / max(1, n_sub)))
-            sub_x1 = x0 + int(round((bw * (idx + 1)) / max(1, n_sub)))
-            sub_w = max(1, sub_x1 - sub_x0)
-            sub_bbox = (sub_x0, y0, sub_w, bh)
-            sub_cx, sub_cy = sub_x0 + sub_w / 2.0, cy
+        info = _classify_sub_part(sp)
+        sub_bbox, sub_cx, sub_cy = _sub_part_bbox(g, idx, n_sub, is_vert_box)
 
-        # If classified as 'other', try splitting fused '<RefDes><Value>' like 'R603.6K', 'Rn560K', 'Cios10/25', 'L918uH'
-        # OR two glued RefDeses like 'C711R713' -> 'C711' + 'R713'
         if info["role"] == "other":
-            m_two_refs = re.fullmatch(
-                r"((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})",
-                _strip_edge_noise(sp),
-            )
-            if m_two_refs:
-                ra_info = classify_text_token(m_two_refs.group(1))
-                rb_info = classify_text_token(m_two_refs.group(2))
-                if ra_info["role"] == "refdes" and rb_info["role"] == "refdes":
-                    sx0, sy0, sw0, sh0 = sub_bbox
-                    half_w = max(1, sw0 // 2)
-                    b_a = (sx0, sy0, half_w, sh0)
-                    b_b = (sx0 + half_w, sy0, max(1, sw0 - half_w), sh0)
-                    tokens.append(
-                        _set_token_extra(
-                            AnnotatedTextToken(
-                                text=ra_info["text"],
-                                raw_text=m_two_refs.group(1),
-                                cx=b_a[0] + b_a[2] / 2.0,
-                                cy=sub_cy,
-                                bbox=b_a,
-                                score=score,
-                                role="refdes",
-                                comp_hint=ra_info["comp_hint"],
-                                parsed_value=None,
-                            ),
-                            ra_info.get("extra"),
-                        )
-                    )
-                    tokens.append(
-                        _set_token_extra(
-                            AnnotatedTextToken(
-                                text=rb_info["text"],
-                                raw_text=m_two_refs.group(2),
-                                cx=b_b[0] + b_b[2] / 2.0,
-                                cy=sub_cy,
-                                bbox=b_b,
-                                score=score,
-                                role="refdes",
-                                comp_hint=rb_info["comp_hint"],
-                                parsed_value=None,
-                            ),
-                            rb_info.get("extra"),
-                        )
-                    )
-                    continue
-            glued = _split_glued_refdes_value(sp)
-            if glued is not None:
-                g_ref, g_val = glued
-                sx0, sy0, sw0, sh0 = sub_bbox
-                if g_ref:
-                    r_frac = max(0.25, min(0.70, float(len(g_ref)) / float(max(2, len(g_ref) + len(g_val)))))
-                    if is_vert_box:
-                        # Bottom-to-top vertical text: prefix sits in lower part, value in upper part
-                        split_h = max(1, int(round(sh0 * r_frac)))
-                        b_ref = (sx0, sy0 + sh0 - split_h, sw0, split_h)
-                        b_val = (sx0, sy0, sw0, max(1, sh0 - split_h))
-                    else:
-                        split_w = max(1, int(round(sw0 * r_frac)))
-                        b_ref = (sx0, sy0, split_w, sh0)
-                        b_val = (sx0 + split_w, sy0, max(1, sw0 - split_w), sh0)
-                else:
-                    b_ref = sub_bbox
-                    b_val = sub_bbox
-
-                if g_ref:
-                    r_info = classify_text_token(g_ref)
-                    if r_info["role"] == "refdes":
-                        tokens.append(
-                            _set_token_extra(
-                                AnnotatedTextToken(
-                                    text=r_info["text"],
-                                    raw_text=g_ref,
-                                    cx=b_ref[0] + b_ref[2] / 2.0,
-                                    cy=b_ref[1] + b_ref[3] / 2.0,
-                                    bbox=b_ref,
-                                    score=score,
-                                    role="refdes",
-                                    comp_hint=r_info["comp_hint"],
-                                    parsed_value=None,
-                                ),
-                                r_info.get("extra"),
-                            )
-                        )
-                v_info = classify_text_token(g_val)
-                if v_info["role"] == "value":
-                    tokens.append(
-                        _set_token_extra(
-                            AnnotatedTextToken(
-                                text=v_info["text"],
-                                raw_text=g_val,
-                                cx=b_val[0] + b_val[2] / 2.0,
-                                cy=b_val[1] + b_val[3] / 2.0,
-                                bbox=b_val,
-                                score=score,
-                                role="value",
-                                comp_hint=v_info["comp_hint"],
-                                parsed_value=v_info["parsed_value"],
-                            ),
-                            v_info.get("extra"),
-                        )
-                    )
+            fused = _split_two_glued_refdes(sp, sub_bbox, sub_cy, score)
+            if fused is None:
+                fused = _split_glued_sub_part(sp, sub_bbox, is_vert_box, score)
+            if fused is not None:
+                tokens.extend(fused)
                 continue
 
         if not info["text"]:
@@ -492,32 +464,62 @@ def _extract_tokens_from_raw_box(
         if long_legend_pn_only and info["role"] not in ("part_number", "refdes", "multi_refdes"):
             continue
         tokens.append(
-            _set_token_extra(
-                AnnotatedTextToken(
-                    text=info["text"],
-                    raw_text=sp if n_sub > 1 else s,
-                    cx=sub_cx,
-                    cy=sub_cy,
-                    bbox=sub_bbox,
-                    score=score,
-                    role=info["role"],
-                    comp_hint=info["comp_hint"],
-                    parsed_value=info["parsed_value"],
-                ),
-                info.get("extra"),
+            _info_token(
+                info, sp if n_sub > 1 else s, sub_cx, sub_cy, sub_bbox, score, info["role"], info["parsed_value"]
             )
         )
+    return tokens
 
-    # Link single-box '<RefDes> <PartNumber>' legends (e.g. 'Q2 2SC535', 'Q1 2SK55', 'D2 1S2473')
-    if len(tokens) == 2:
-        t0, t1 = tokens[0], tokens[1]
-        if t0.role == "refdes" and t1.role == "part_number" and not t1.refdes_list:
-            if _hints_same_family(t0.comp_hint, t1.comp_hint):
-                t1.refdes_list = [t0.text]
-        elif t1.role == "refdes" and t0.role == "part_number" and not t0.refdes_list:
-            if _hints_same_family(t1.comp_hint, t0.comp_hint):
-                t0.refdes_list = [t1.text]
 
+def _link_refdes_part_pair(tokens: List[AnnotatedTextToken]) -> None:
+    """Link single-box '<RefDes> <PartNumber>' legends (e.g. 'Q2 2SC535', 'D2 1S2473') in place."""
+    if len(tokens) != 2:
+        return
+    t0, t1 = tokens[0], tokens[1]
+    if t0.role == "refdes" and t1.role == "part_number" and not t1.refdes_list:
+        if _hints_same_family(t0.comp_hint, t1.comp_hint):
+            t1.refdes_list = [t0.text]
+    elif t1.role == "refdes" and t0.role == "part_number" and not t0.refdes_list:
+        if _hints_same_family(t1.comp_hint, t0.comp_hint):
+            t0.refdes_list = [t1.text]
+
+
+def _extract_tokens_from_raw_box(
+    raw_txt: str,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    score: float,
+) -> List[AnnotatedTextToken]:
+    """Convert a single raw OCR box into 0, 1, or more structured AnnotatedTextTokens."""
+    g = _RawBoxGeom.from_xyxy(x0, y0, x1, y1)
+
+    s = raw_txt.strip()
+    if not s or not _has_ascii_alnum(s) or _is_coil_loop_gibberish(s):
+        return []
+    s = _normalize_raw_box_text(s)
+
+    early = _parenthetical_alt_tokens(s, g, score)
+    if early is not None:
+        return early
+
+    legend = parse_shared_legend(s)
+    if legend is not None:
+        return _shared_legend_tokens(legend, s, g, score)
+
+    for stage in (_prose_banner_tokens, _special_whole_box_tokens):
+        early = stage(s, g, score)
+        if early is not None:
+            return early
+
+    sub_parts = [p for p in re.split(r"[\s=:]+", s) if p]
+    early, long_legend_pn_only = _gate_long_sub_parts(s, sub_parts, g, score)
+    if early is not None:
+        return early
+
+    tokens = _sub_part_tokens(s, sub_parts, g, score, long_legend_pn_only)
+    _link_refdes_part_pair(tokens)
     return tokens
 
 
@@ -741,7 +743,6 @@ def _find_ink_valley_split(
             h_line = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (long_k, 1)))
             bw = cv2.bitwise_and(bw, cv2.bitwise_not(h_line))
         proj = bw.sum(axis=0)
-        span_len = cw
         short_len = ch
     else:
         long_k = max(16, int(round(0.82 * ch)))
@@ -749,7 +750,6 @@ def _find_ink_valley_split(
             v_line = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, long_k)))
             bw = cv2.bitwise_and(bw, cv2.bitwise_not(v_line))
         proj = bw.sum(axis=1)
-        span_len = ch
         short_len = cw
 
     nz = np.nonzero(proj > 0)[0]
@@ -809,11 +809,229 @@ def _find_ink_valley_split(
     return (box_a, box_b)
 
 
+_RawItem5 = Tuple[List[List[float]], str, float, str, Dict[str, Any]]
+_XYXY = Tuple[int, int, int, int]
+# Split job: (item_idx, trigger_kind, gbox_a, gbox_b, crop_a, crop_b)
+_SplitJob = Tuple[int, str, _XYXY, _XYXY, np.ndarray, np.ndarray]
+
+
+def _is_unsplittable_merged_text(txt: str, meta: Dict[str, Any]) -> bool:
+    """Texts that must never be split: prose, CC residuals, shared legends, spaced values/part numbers."""
+    if not txt or meta.get("is_prose") or meta.get("class_name") == "text_prose":
+        return True
+    if meta.get("source") == "cc_residual":
+        return True
+    # Never split shared multi-device legends or spaced part numbers ('WZ 061', 'BC 338')
+    if parse_shared_legend(txt) is not None:
+        return True
+    words = [w_i for w_i in re.split(r"\s+", txt) if w_i]
+    if len(words) >= 4:
+        return True
+    if len(words) == 2:
+        # Protect spaced unit values ('560 K', '8 2K') and spaced part numbers ('WZ 061', 'BC 338')
+        if re.fullmatch(r"\d+(?:\.\d+)?\s+(?:[KkMmPpVv]|[uµμm]H|[uµμnp]F)", txt):
+            return True
+        if re.fullmatch(r"[1-9]\s+[0-9][KkMmUuPpNn]", txt):
+            return True
+        if not _RE_REFDES.fullmatch(_strip_edge_noise(words[0])):
+            if _match_part_number(_strip_edge_noise(txt.replace(" ", ""))) is not None:
+                return True
+    return False
+
+
+def _merged_split_trigger(txt: str, sc: float, long_side: int, short_side: int) -> Optional[str]:
+    """Trigger kind for a merged-box split candidate, or None.
+
+    "known_pair": text already splits into 2 valid electronics tokens (e.g. 'R65 910K', 'R603.6K').
+    "weak_wide":  full-box decode is weak/other and may have merged two separate labels.
+    """
+    words = [w_i for w_i in re.split(r"\s+", txt) if w_i]
+    if len(words) == 2:
+        r0 = classify_text_token(words[0]).get("role", "other")
+        r1 = classify_text_token(words[1]).get("role", "other")
+        if r0 in ("refdes", "value", "part_number") and r1 in ("refdes", "value", "part_number"):
+            return "known_pair"
+    elif len(words) == 1:
+        glued = _split_glued_refdes_value(txt)
+        if glued is not None and glued[0] is not None:
+            return "known_pair"
+
+    q_bonus = _quick_domain_bonus(txt)
+    if (q_bonus < 0.20 or float(sc) < 0.72) and long_side >= max(42, int(round(2.45 * short_side))):
+        return "weak_wide"
+    return None
+
+
+def _plan_merged_split_job(
+    img_bgr: np.ndarray, idx: int, item: _RawItem5
+) -> Optional[Tuple[bool, _SplitJob]]:
+    """Locate a clean ink valley inside one merged box; returns `(is_vert, job)` or None."""
+    h_img, w_img = img_bgr.shape[:2]
+    box, raw_txt, sc, tdir, meta = item
+    txt = (raw_txt or "").strip()
+    if _is_unsplittable_merged_text(txt, meta):
+        return None
+
+    xs = [int(round(float(pt[0]))) for pt in box]
+    ys = [int(round(float(pt[1]))) for pt in box]
+    bx0, bx1 = max(0, min(xs)), min(w_img, max(xs))
+    by0, by1 = max(0, min(ys)), min(h_img, max(ys))
+    bw, bh = bx1 - bx0, by1 - by0
+    if bw < 10 or bh < 10:
+        return None
+
+    is_vert = (tdir in ("V", "V_DOWN")) or (bh > 1.35 * bw)
+    long_side = bh if is_vert else bw
+    short_side = bw if is_vert else bh
+    if short_side < 8 or short_side > 92 or long_side > 420:
+        return None
+    if long_side < max(34, int(round(2.05 * short_side))):
+        return None
+
+    trigger = _merged_split_trigger(txt, sc, long_side, short_side)
+    if trigger is None:
+        return None
+
+    crop = img_bgr[by0:by1, bx0:bx1]
+    min_v_px = (
+        max(3, int(round(0.22 * short_side)))
+        if trigger == "known_pair"
+        else max(5, int(round(0.42 * short_side)))
+    )
+    split_res = _find_ink_valley_split(crop, axis="y" if is_vert else "x", min_valley_px=min_v_px)
+    if split_res is None:
+        return None
+
+    (ax0, ay0, ax1, ay1), (cx0, cy0, cx1, cy1) = split_res
+    ga = (bx0 + ax0, by0 + ay0, bx0 + ax1, by0 + ay1)
+    gb = (bx0 + cx0, by0 + cy0, bx0 + cx1, by0 + cy1)
+    crop_a = img_bgr[ga[1] : ga[3], ga[0] : ga[2]]
+    crop_b = img_bgr[gb[1] : gb[3], gb[0] : gb[2]]
+    if crop_a.size == 0 or crop_b.size == 0:
+        return None
+    return is_vert, (idx, trigger, ga, gb, crop_a, crop_b)
+
+
+def _pts_from_xyxy(b: _XYXY) -> List[List[float]]:
+    return [
+        [float(b[0]), float(b[1])],
+        [float(b[2]), float(b[1])],
+        [float(b[2]), float(b[3])],
+        [float(b[0]), float(b[3])],
+    ]
+
+
+def _eval_merged_split_pair(
+    orig_item: _RawItem5,
+    trigger: str,
+    ga: _XYXY,
+    gb: _XYXY,
+    ta: str,
+    sa: float,
+    da: str,
+    tb: str,
+    sb: float,
+    db: str,
+) -> Optional[List[_RawItem5]]:
+    """Accept the two re-read halves as replacement items, or None to keep the original box."""
+    ta_s = (ta or "").strip()
+    tb_s = (tb or "").strip()
+    if not ta_s or not tb_s or not _has_ascii_alnum(ta_s) or not _has_ascii_alnum(tb_s):
+        return None
+    if _is_coil_loop_gibberish(ta_s) or _is_coil_loop_gibberish(tb_s):
+        return None
+    ia = classify_text_token(ta_s)
+    ib = classify_text_token(tb_s)
+    ra = ia.get("role", "other")
+    rb = ib.get("role", "other")
+    ba = _quick_domain_bonus(ta_s)
+    bb = _quick_domain_bonus(tb_s)
+    _, orig_txt, orig_sc, _, orig_meta = orig_item
+    orig_bonus = _quick_domain_bonus(orig_txt)
+
+    valid_roles = ("refdes", "value", "part_number", "net")
+    if trigger == "known_pair":
+        if not (ra in valid_roles and rb in valid_roles and min(sa, sb) >= 0.50):
+            return None
+    else:
+        # Strict gate on weak/garbled merged boxes: both halves must be genuine high-conf domain/numeric tokens
+        a_ok = (ra in ("refdes", "value", "part_number")) or (sa >= 0.85 and _is_numeric_or_voltage_like(ta_s))
+        b_ok = (rb in ("refdes", "value", "part_number")) or (sb >= 0.85 and _is_numeric_or_voltage_like(tb_s))
+        if not (a_ok and b_ok and (ra in ("refdes", "value", "part_number") or rb in ("refdes", "value", "part_number"))):
+            return None
+        if min(sa, sb) < 0.65:
+            return None
+        mean_new = 0.5 * ((sa + ba) + (sb + bb))
+        if mean_new < (float(orig_sc) + orig_bonus + 0.12):
+            return None
+
+    ma = dict(orig_meta)
+    ma["eocr_verified"] = True
+    ma["eocr_score"] = float(sa)
+    ma["split_from_merged"] = True
+    mb = dict(orig_meta)
+    mb["eocr_verified"] = True
+    mb["eocr_score"] = float(sb)
+    mb["split_from_merged"] = True
+    return [
+        (_pts_from_xyxy(ga), ta_s, float(sa), da, ma),
+        (_pts_from_xyxy(gb), tb_s, float(sb), db, mb),
+    ]
+
+
+def _read_h_split_jobs(
+    raw_items: Sequence[_RawItem5],
+    h_jobs: List[_SplitJob],
+    replacements: Dict[int, List[_RawItem5]],
+    recognize_general_ocr_crops: Any,
+    recover_missing_decimal_dot: Any,
+) -> None:
+    """Re-read horizontal split halves in one batch; record accepted pairs in `replacements`."""
+    crops_flat: List[np.ndarray] = []
+    for _, _, _, _, ca, cb in h_jobs:
+        crops_flat.append(ca)
+        crops_flat.append(cb)
+    preds_h = recognize_general_ocr_crops(crops_flat, strip_borders=True)
+    for k, (idx, trigger, ga, gb, ca, cb) in enumerate(h_jobs):
+        ta_raw, sa = preds_h[2 * k]
+        tb_raw, sb = preds_h[2 * k + 1]
+        ta = recover_missing_decimal_dot(str(ta_raw or ""), ca)
+        tb = recover_missing_decimal_dot(str(tb_raw or ""), cb)
+        rep = _eval_merged_split_pair(raw_items[idx], trigger, ga, gb, ta, float(sa), "H", tb, float(sb), "H")
+        if rep is not None:
+            replacements[idx] = rep
+
+
+def _read_v_split_jobs(
+    raw_items: Sequence[_RawItem5],
+    v_jobs: List[_SplitJob],
+    replacements: Dict[int, List[_RawItem5]],
+    recognize_general_dual_orientation: Any,
+    recover_missing_decimal_dot: Any,
+) -> None:
+    """Re-read vertical split halves (rotated upright, dual orientation); record accepted pairs."""
+    crops_v_flat: List[np.ndarray] = []
+    for _, _, _, _, ca, cb in v_jobs:
+        crops_v_flat.append(cv2.rotate(ca, cv2.ROTATE_90_CLOCKWISE))
+        crops_v_flat.append(cv2.rotate(cb, cv2.ROTATE_90_CLOCKWISE))
+    preds_v = recognize_general_dual_orientation(crops_v_flat, strip_borders=True)
+    for k, (idx, trigger, ga, gb, ca, cb) in enumerate(v_jobs):
+        ta_raw, sa, da = preds_v[2 * k]
+        tb_raw, sb, db = preds_v[2 * k + 1]
+        ca_up = cv2.rotate(crops_v_flat[2 * k], cv2.ROTATE_180) if da == "V_DOWN" else crops_v_flat[2 * k]
+        cb_up = cv2.rotate(crops_v_flat[2 * k + 1], cv2.ROTATE_180) if db == "V_DOWN" else crops_v_flat[2 * k + 1]
+        ta = recover_missing_decimal_dot(str(ta_raw or ""), ca_up)
+        tb = recover_missing_decimal_dot(str(tb_raw or ""), cb_up)
+        rep = _eval_merged_split_pair(raw_items[idx], trigger, ga, gb, ta, float(sa), da, tb, float(sb), db)
+        if rep is not None:
+            replacements[idx] = rep
+
+
 def _split_merged_raw_boxes_with_eocr(
     img_bgr: np.ndarray,
-    raw_items: Sequence[Tuple[List[List[float]], str, float, str, Dict[str, Any]]],
+    raw_items: Sequence[_RawItem5],
     cfg: OCRRecallConfig,
-) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
+) -> List[_RawItem5]:
     """
     Split wide/tall merged boxes (e.g. `R65 910K`, `C109 10/25`, or garbled merged
     RefDes+Value boxes) along clean interior whitespace valleys into two tight,
@@ -836,201 +1054,29 @@ def _split_merged_raw_boxes_with_eocr(
     except Exception:
         return list(raw_items)
 
-    h_img, w_img = img_bgr.shape[:2]
-    # Candidate jobs: (item_idx, trigger_kind, is_vert, gbox_a, gbox_b, crop_a, crop_b)
-    h_jobs: List[Tuple[int, str, Tuple[int, int, int, int], Tuple[int, int, int, int], np.ndarray, np.ndarray]] = []
-    v_jobs: List[Tuple[int, str, Tuple[int, int, int, int], Tuple[int, int, int, int], np.ndarray, np.ndarray]] = []
-
-    for idx, (box, raw_txt, sc, tdir, meta) in enumerate(raw_items):
-        txt = (raw_txt or "").strip()
-        if not txt or meta.get("is_prose") or meta.get("class_name") == "text_prose":
-            continue
-        if meta.get("source") == "cc_residual":
-            continue
-        # Never split shared multi-device legends or spaced part numbers ('WZ 061', 'BC 338')
-        if parse_shared_legend(txt) is not None:
-            continue
-        words = [w_i for w_i in re.split(r"\s+", txt) if w_i]
-        if len(words) >= 4:
-            continue
-        if len(words) == 2:
-            # Protect spaced unit values ('560 K', '8 2K') and spaced part numbers ('WZ 061', 'BC 338')
-            if re.fullmatch(r"\d+(?:\.\d+)?\s+(?:[KkMmPpVv]|[uµμm]H|[uµμnp]F)", txt):
-                continue
-            if re.fullmatch(r"[1-9]\s+[0-9][KkMmUuPpNn]", txt):
-                continue
-            if not _RE_REFDES.fullmatch(_strip_edge_noise(words[0])):
-                if _match_part_number(_strip_edge_noise(txt.replace(" ", ""))) is not None:
-                    continue
-
-        xs = [int(round(float(pt[0]))) for pt in box]
-        ys = [int(round(float(pt[1]))) for pt in box]
-        bx0, bx1 = max(0, min(xs)), min(w_img, max(xs))
-        by0, by1 = max(0, min(ys)), min(h_img, max(ys))
-        bw, bh = bx1 - bx0, by1 - by0
-        if bw < 10 or bh < 10:
-            continue
-
-        is_vert = (tdir in ("V", "V_DOWN")) or (bh > 1.35 * bw)
-        long_side = bh if is_vert else bw
-        short_side = bw if is_vert else bh
-        if short_side < 8 or short_side > 92 or long_side > 420:
-            continue
-        if long_side < max(34, int(round(2.05 * short_side))):
-            continue
-
-        # Determine trigger kind:
-        #   "known_pair": text already splits into 2 valid electronics tokens (e.g. 'R65 910K', 'R603.6K')
-        #   "weak_wide":  full-box decode is weak/other and may have merged two separate labels
-        trigger: Optional[str] = None
-        if len(words) == 2:
-            r0 = classify_text_token(words[0]).get("role", "other")
-            r1 = classify_text_token(words[1]).get("role", "other")
-            if r0 in ("refdes", "value", "part_number") and r1 in ("refdes", "value", "part_number"):
-                trigger = "known_pair"
-        elif len(words) == 1:
-            glued = _split_glued_refdes_value(txt)
-            if glued is not None and glued[0] is not None:
-                trigger = "known_pair"
-
-        if trigger is None:
-            q_bonus = _quick_domain_bonus(txt)
-            if (q_bonus < 0.20 or float(sc) < 0.72) and long_side >= max(42, int(round(2.45 * short_side))):
-                trigger = "weak_wide"
-
-        if trigger is None:
-            continue
-
-        crop = img_bgr[by0:by1, bx0:bx1]
-        min_v_px = (
-            max(3, int(round(0.22 * short_side)))
-            if trigger == "known_pair"
-            else max(5, int(round(0.42 * short_side)))
-        )
-        split_res = _find_ink_valley_split(crop, axis="y" if is_vert else "x", min_valley_px=min_v_px)
-        if split_res is None:
-            continue
-
-        (ax0, ay0, ax1, ay1), (cx0, cy0, cx1, cy1) = split_res
-        ga = (bx0 + ax0, by0 + ay0, bx0 + ax1, by0 + ay1)
-        gb = (bx0 + cx0, by0 + cy0, bx0 + cx1, by0 + cy1)
-        crop_a = img_bgr[ga[1] : ga[3], ga[0] : ga[2]]
-        crop_b = img_bgr[gb[1] : gb[3], gb[0] : gb[2]]
-        if crop_a.size == 0 or crop_b.size == 0:
-            continue
-
-        if is_vert:
-            v_jobs.append((idx, trigger, ga, gb, crop_a, crop_b))
-        else:
-            h_jobs.append((idx, trigger, ga, gb, crop_a, crop_b))
+    h_jobs: List[_SplitJob] = []
+    v_jobs: List[_SplitJob] = []
+    for idx, item in enumerate(raw_items):
+        planned = _plan_merged_split_job(img_bgr, idx, item)
+        if planned is not None:
+            is_vert, job = planned
+            (v_jobs if is_vert else h_jobs).append(job)
 
     if not h_jobs and not v_jobs:
         return list(raw_items)
 
-    replacements: Dict[int, List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]] = {}
-
-    def _pts_from_xyxy(b: Tuple[int, int, int, int]) -> List[List[float]]:
-        return [
-            [float(b[0]), float(b[1])],
-            [float(b[2]), float(b[1])],
-            [float(b[2]), float(b[3])],
-            [float(b[0]), float(b[3])],
-        ]
-
-    def _eval_pair(
-        orig_item: Tuple[List[List[float]], str, float, str, Dict[str, Any]],
-        trigger: str,
-        ga: Tuple[int, int, int, int],
-        gb: Tuple[int, int, int, int],
-        ta: str,
-        sa: float,
-        da: str,
-        tb: str,
-        sb: float,
-        db: str,
-    ) -> Optional[List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]]:
-        ta_s = (ta or "").strip()
-        tb_s = (tb or "").strip()
-        if not ta_s or not tb_s or not _has_ascii_alnum(ta_s) or not _has_ascii_alnum(tb_s):
-            return None
-        if _is_coil_loop_gibberish(ta_s) or _is_coil_loop_gibberish(tb_s):
-            return None
-        ia = classify_text_token(ta_s)
-        ib = classify_text_token(tb_s)
-        ra = ia.get("role", "other")
-        rb = ib.get("role", "other")
-        ba = _quick_domain_bonus(ta_s)
-        bb = _quick_domain_bonus(tb_s)
-        _, orig_txt, orig_sc, _, orig_meta = orig_item
-        orig_bonus = _quick_domain_bonus(orig_txt)
-
-        valid_roles = ("refdes", "value", "part_number", "net")
-        if trigger == "known_pair":
-            if ra in valid_roles and rb in valid_roles and min(sa, sb) >= 0.50:
-                pass
-            else:
-                return None
-        else:
-            # Strict gate on weak/garbled merged boxes: both halves must be genuine high-conf domain/numeric tokens!
-            a_ok = (ra in ("refdes", "value", "part_number")) or (sa >= 0.85 and _is_numeric_or_voltage_like(ta_s))
-            b_ok = (rb in ("refdes", "value", "part_number")) or (sb >= 0.85 and _is_numeric_or_voltage_like(tb_s))
-            if not (a_ok and b_ok and (ra in ("refdes", "value", "part_number") or rb in ("refdes", "value", "part_number"))):
-                return None
-            if min(sa, sb) < 0.65:
-                return None
-            mean_new = 0.5 * ((sa + ba) + (sb + bb))
-            if mean_new < (float(orig_sc) + orig_bonus + 0.12):
-                return None
-
-        ma = dict(orig_meta)
-        ma["eocr_verified"] = True
-        ma["eocr_score"] = float(sa)
-        ma["split_from_merged"] = True
-        mb = dict(orig_meta)
-        mb["eocr_verified"] = True
-        mb["eocr_score"] = float(sb)
-        mb["split_from_merged"] = True
-        return [
-            (_pts_from_xyxy(ga), ta_s, float(sa), da, ma),
-            (_pts_from_xyxy(gb), tb_s, float(sb), db, mb),
-        ]
-
+    replacements: Dict[int, List[_RawItem5]] = {}
     if h_jobs:
-        crops_flat: List[np.ndarray] = []
-        for _, _, _, _, ca, cb in h_jobs:
-            crops_flat.append(ca)
-            crops_flat.append(cb)
-        preds_h = recognize_general_ocr_crops(crops_flat, strip_borders=True)
-        for k, (idx, trigger, ga, gb, ca, cb) in enumerate(h_jobs):
-            ta_raw, sa = preds_h[2 * k]
-            tb_raw, sb = preds_h[2 * k + 1]
-            ta = recover_missing_decimal_dot(str(ta_raw or ""), ca)
-            tb = recover_missing_decimal_dot(str(tb_raw or ""), cb)
-            rep = _eval_pair(raw_items[idx], trigger, ga, gb, ta, float(sa), "H", tb, float(sb), "H")
-            if rep is not None:
-                replacements[idx] = rep
-
+        _read_h_split_jobs(raw_items, h_jobs, replacements, recognize_general_ocr_crops, recover_missing_decimal_dot)
     if v_jobs:
-        crops_v_flat: List[np.ndarray] = []
-        for _, _, _, _, ca, cb in v_jobs:
-            crops_v_flat.append(cv2.rotate(ca, cv2.ROTATE_90_CLOCKWISE))
-            crops_v_flat.append(cv2.rotate(cb, cv2.ROTATE_90_CLOCKWISE))
-        preds_v = recognize_general_dual_orientation(crops_v_flat, strip_borders=True)
-        for k, (idx, trigger, ga, gb, ca, cb) in enumerate(v_jobs):
-            ta_raw, sa, da = preds_v[2 * k]
-            tb_raw, sb, db = preds_v[2 * k + 1]
-            ca_up = cv2.rotate(crops_v_flat[2 * k], cv2.ROTATE_180) if da == "V_DOWN" else crops_v_flat[2 * k]
-            cb_up = cv2.rotate(crops_v_flat[2 * k + 1], cv2.ROTATE_180) if db == "V_DOWN" else crops_v_flat[2 * k + 1]
-            ta = recover_missing_decimal_dot(str(ta_raw or ""), ca_up)
-            tb = recover_missing_decimal_dot(str(tb_raw or ""), cb_up)
-            rep = _eval_pair(raw_items[idx], trigger, ga, gb, ta, float(sa), da, tb, float(sb), db)
-            if rep is not None:
-                replacements[idx] = rep
+        _read_v_split_jobs(
+            raw_items, v_jobs, replacements, recognize_general_dual_orientation, recover_missing_decimal_dot
+        )
 
     if not replacements:
         return list(raw_items)
 
-    out_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
+    out_items: List[_RawItem5] = []
     for idx, item in enumerate(raw_items):
         if idx in replacements:
             out_items.extend(replacements[idx])

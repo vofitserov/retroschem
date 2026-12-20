@@ -17,18 +17,8 @@ from .common import (
 )
 
 
-def _repair_part_number_ocr(cand: str) -> str:
-    """
-    Repair high-confidence low-DPI OCR confusions in semiconductor/IC part numbers:
-    - Japanese JIS 5<->S: 25A726 -> 2SA726, 25C1312 -> 2SC1312, 25K30AW -> 2SK30AW, 152473 -> 1S2473
-    - Diode I/L<->1 & Fuji ERC O<->0: IS2473 -> 1S2473, ERCO1-02 -> ERC01-02, WO6A -> W06A
-    - Glued RefDes prefix: Q2SK55 -> 2SK55, DeW06A -> W06A
-    - Clipped leading '2' on known JIS parts: SA725 -> 2SA725, SC1312 -> 2SC1312, C1312 -> 2SC1312
-    - Op-Amp O<->Q: QPA2134 / QPA,2134 -> OPA2134
-    - Vintage Pioneer/Hitachi IC low-DPI merges: HAJI3T / HAJ13T -> HA1137, AHA56W / HAJ156W -> HA1156W
-    - Missing hyphen in WZ140 -> WZ-140, BZ320 -> BZ-320
-    """
-    up = cand.upper().strip()
+def _pn_strip_suffixes(up: str) -> str:
+    """Strip multiplicity / half-package / hFE-rank-list / stray trailing suffixes."""
     # Strip trailing Japanese service manual multiplicity suffix like 'x2', '×2', 'x4', or '-1'
     # (never strip '-140' on WZ-140, '-320' on BZ-320, '-02' on ERC01-02, '-41' on M4C-41, or '-P'!)
     if up.startswith(("WZ", "BZ", "ERC", "EQA", "M4", "S1B", "S2B", "STV")):
@@ -56,11 +46,19 @@ def _repair_part_number_ocr(cand: str) -> str:
     m_mult_ocr = re.fullmatch(r"(.{5,})[VKY]([2-6])", up)
     if m_mult_ocr and m_mult_ocr.group(1) in _KNOWN_PART_HINTS:
         up = m_mult_ocr.group(1)
-    # Remove stray internal comma/dot in OPA part numbers like QPA,2134
+    return up
+
+
+def _pn_repair_opa_prefix(up: str) -> str:
+    """Remove stray internal comma/dot in OPA part numbers like QPA,2134; QPA -> OPA."""
     up = re.sub(r"^([OQ]PA)[.,](\d{3,4})", r"OPA\2", up)
     if up.startswith("QPA") and len(up) >= 6 and up[3:6].isdigit():
         up = "OPA" + up[3:]
+    return up
 
+
+def _pn_strip_leading_noise(up: str) -> str:
+    """Recover JIS / diode part numbers glued to leading scan or RefDes noise."""
     # Recover JIS part number with leading scan/refdes prefix noise (e.g. 'LO.025C1312' -> '25C1312', 'Q2SK55' -> '2SK55')
     m_emb_jis = re.search(r"(2[S5][ABCDKJ][0-9A-Z]{2,5})$", up)
     if m_emb_jis and len(up) > len(m_emb_jis.group(1)):
@@ -77,8 +75,11 @@ def _repair_part_number_ocr(cand: str) -> str:
         )
         if m_emb_dio:
             up = m_emb_dio.group(1)
+    return up
 
-    # Fuji Electric ERC rectifier diode repair: ERCO1-02 / ERC01-O2 / ERC0I-02 / ERC0102 -> ERC01-02
+
+def _pn_repair_erc(up: str) -> str:
+    """Fuji Electric ERC rectifier diode repair: ERCO1-02 / ERC01-O2 / ERC0I-02 / ERC0102 -> ERC01-02."""
     m_erc = re.match(r"^ERC([0-9OQIL]{2})-?([0-9OQIL]{2})([A-Z]?)$", up)
     if m_erc:
         erc_tr = str.maketrans({"O": "0", "Q": "0", "I": "1", "L": "1"})
@@ -86,62 +87,88 @@ def _repair_part_number_ocr(cand: str) -> str:
         b_e = m_erc.group(2).translate(erc_tr)
         if a_e.isdigit() and b_e.isdigit():
             up = f"ERC{a_e}-{b_e}{m_erc.group(3)}"
+    return up
 
-    # Normalize WO6A / WO3B -> W06A / W03B canonical diode part number, and strip glued 'OR'/'0R'
+
+def _pn_repair_w0x(up: str) -> str:
+    """Strip glued 'OR'/'0R' on known parts and normalize WO6A / WO3B -> W06A / W03B."""
     if len(up) >= 6 and up.endswith(("OR", "0R")) and up[:-2] in _KNOWN_PART_HINTS:
         up = up[:-2]
     if re.fullmatch(r"WO[36][A-C]", up):
         up = "W0" + up[2:]
+    return up
 
-    # NEC stylized italic μPC prefix OCR repair ('从PC577H'->'UPC577H', 'μPC1161'->'UPC1161', 'APC577H'->'UPC577H')
-    # ONLY accepted when exact hit in _KNOWN_PART_HINTS!
+
+def _pn_repair_upc(up: str) -> str:
+    """NEC stylized italic μPC prefix repair ('从PC577H'/'μPC1161'/'APC577H'/'C577H' -> 'UPC...').
+
+    Only accepted when the candidate is an exact hit in _KNOWN_PART_HINTS.
+    """
     m_upc = re.fullmatch(r"[AUI1L\u039c\u03bc\u00b5]?PC(\d{3,4}[A-Z]{0,2})", up)
     if m_upc:
         cand_upc = "UPC" + m_upc.group(1)
         if cand_upc in _KNOWN_PART_HINTS:
             up = cand_upc
     else:
-        # Clipped stylized 'μP' prefix leaving NEC SIP package tail ('C577H' -> 'UPC577H')
-        # Strictly requires non-capacitor package suffix AND exact hit in _KNOWN_PART_HINTS!
+        # Clipped stylized 'μP' prefix leaving NEC SIP package tail ('C577H' -> 'UPC577H');
+        # requires a non-capacitor package suffix.
         m_upc_c = re.fullmatch(r"C(\d{3,4}[HFGKMNPQSTW])", up)
         if m_upc_c:
             cand_upc_c = "UPC" + m_upc_c.group(1)
             if cand_upc_c in _KNOWN_PART_HINTS:
                 up = cand_upc_c
+    return up
 
-    # Package suffix '-I'/'-1' -> '-L' OCR repair on exact known hyphenated parts (e.g. 'RC4558P-I' -> 'RC4558P-L')
+
+def _pn_repair_package_suffix_l(up: str) -> str:
+    """Package suffix '-I'/'-1' -> '-L' on exact known hyphenated parts (e.g. 'RC4558P-I' -> 'RC4558P-L')."""
     if up.endswith(("-I", "-1")) and (up[:-1] + "L") in _KNOWN_PART_HINTS:
         up = up[:-1] + "L"
+    return up
 
-    # Yamaha custom IG0xxxx IC OCR repair ('1G02920'->'IG02920', '1602950'/'602950'->'IG02950', '602980'->'IG02980')
-    # ONLY accepted when exact hit in _KNOWN_PART_HINTS!
+
+def _pn_repair_yamaha_ig(up: str) -> str:
+    """Yamaha custom IG0xxxx IC repair ('1G02920'->'IG02920', '602950'->'IG02950'); exact known hits only."""
     m_ig = re.fullmatch(r"(?:[1IL]?[G6])(0\d{4}[A-Z]?)", up)
     if m_ig:
         cand_ig = "IG" + m_ig.group(1)
         if cand_ig in _KNOWN_PART_HINTS:
             up = cand_ig
+    return up
 
-    # Normalize STV-3H -> STV3H
+
+def _pn_normalize_stv(up: str) -> str:
+    """Normalize STV-3H -> STV3H."""
     m_stv = re.fullmatch(r"STV-(\d[A-Z]?)", up)
     if m_stv:
         up = "STV" + m_stv.group(1)
+    return up
 
-    # Toshiba M4C-41 bridge rectifier OCR repair (e.g. 'M4C-4D', 'M4C-4I', 'M4C41' -> 'M4C-41')
+
+def _pn_repair_m4(up: str) -> str:
+    """Toshiba M4C-41 bridge rectifier repair (e.g. 'M4C-4D', 'M4C-4I', 'M4C41' -> 'M4C-41')."""
     m_m4 = re.fullmatch(r"M4([A-Z])-?([0-9ILOD]{2})", up)
     if m_m4:
         m4_tr = str.maketrans({"I": "1", "L": "1", "D": "1", "O": "0"})
         d_m4 = m_m4.group(2).translate(m4_tr)
         if d_m4.isdigit():
             up = f"M4{m_m4.group(1)}-{d_m4}"
+    return up
 
-    # Toshiba 02Z / 05Z Zener diode OCR repair (e.g. '02ZI5A', 'O2Z15A', '02Z1SA' -> '02Z15A')
+
+def _pn_repair_toshiba_0xz(up: str) -> str:
+    """Toshiba 02Z / 05Z Zener diode repair (e.g. '02ZI5A', 'O2Z15A', '02Z1SA' -> '02Z15A')."""
     m_02z = re.fullmatch(r"[0O]([25])Z([0-9IOLS]{1,2}(?:\.[0-9IOLS])?)([A-Z]{0,2})", up)
     if m_02z:
         z_tr = str.maketrans({"I": "1", "L": "1", "O": "0", "S": "5"})
         v_str = m_02z.group(2).translate(z_tr)
         if re.fullmatch(r"\d{1,2}(?:\.\d)?", v_str):
             up = f"0{m_02z.group(1)}Z{v_str}{m_02z.group(3)}"
+    return up
 
+
+def _pn_repair_jis_and_vintage(up: str) -> str:
+    """JIS 5<->S / 1S diode repairs and high-specificity vintage clipped/merged part shapes (first match wins)."""
     # JIS 5<->S repair: 25A/B/C/D/K/J -> 2SA/B/C/D/K/J (including digit-glitched body or hFE suffix like '25C1923-O')
     if re.match(r"^25[ABCDKJ][0-9A-Z]{2,5}(?:-[A-Z]{1,2})?$", up):
         up = "2S" + up[2:]
@@ -191,25 +218,34 @@ def _repair_part_number_ocr(cand: str) -> str:
         pref_2s = "2S" + up
         if pref_2s in _KNOWN_PART_HINTS or pref_2s[:-1] in _KNOWN_PART_HINTS:
             up = pref_2s
+    return up
 
-    # Strip stray trailing '1'/'I' artifact before multiplicity on known parts (e.g. 'TA7136P1x2' -> 'TA7136P')
+
+def _pn_strip_trailing_one(up: str) -> str:
+    """Strip stray trailing '1'/'I' artifact on known parts (e.g. 'TA7136P1x2' -> 'TA7136P')."""
     if len(up) >= 6 and up[-1] in ("1", "I") and up[:-1] in _KNOWN_PART_HINTS:
         up = up[:-1]
+    return up
 
-    # High-specificity vintage IC clipped leading-letter repair (ONLY exact hit in _KNOWN_PART_HINTS!):
-    # e.g. 'A1201' -> 'HA1201', 'A7060' -> 'TA7060', 'A7061AP' -> 'TA7061AP', 'A7054P' -> 'TA7054P'
+
+def _pn_repair_clipped_ic_lead(up: str) -> str:
+    """Clipped leading-letter vintage IC repair ('A1201'->'HA1201', 'A7060'->'TA7060'); exact known hits only.
+
+    Also repairs trailing '0' misread for 'C' on 2SC458C.
+    """
     if re.fullmatch(r"A-?\d{4}[A-Z]{0,2}", up) and up not in _KNOWN_PART_HINTS:
         for lead_ch in ("H", "T", "L"):
             cand_ic = lead_ch + up
             if cand_ic in _KNOWN_PART_HINTS:
                 up = cand_ic
                 break
-    # Repair trailing '0' misread for 'C' on iconic 2SC458C (Yamaha CR-600/CR-800)
     if up == "2SC4580":
         up = "2SC458C"
+    return up
 
-    # High-specificity JIS digit-slot OCR repair (ONLY accepted if exact hit in _KNOWN_PART_HINTS!):
-    # e.g. '2SAT33' -> '2SA733', '2SAB16' -> '2SA816', '2SC94RA' -> '2SC945A', '2SK3OAW' -> '2SK30AW'
+
+def _pn_repair_jis_digit_slots(up: str) -> str:
+    """JIS digit-slot letter->digit repair ('2SAT33'->'2SA733', '2SK3OAW'->'2SK30AW'); exact known hits only."""
     _m_jis_rank_split = re.fullmatch(r"(2S[ABCDKJ][0-9A-Z]{2,5})(-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B))?", up)
     if _m_jis_rank_split and _m_jis_rank_split.group(1) not in _KNOWN_PART_HINTS:
         _jis_base_raw = _m_jis_rank_split.group(1)
@@ -230,9 +266,11 @@ def _repair_part_number_ocr(cand: str) -> str:
                     if repaired_jis in _KNOWN_PART_HINTS:
                         up = repaired_jis + _jis_rank_sfx
                         break
+    return up
 
-    # Toshiba WZ / BZ zener hyphen normalization (WZ140 -> WZ-140, BZ320 -> BZ-320)
-    # and clipped leading 'W' repair ('1Z-140'/'VZ-140' -> 'WZ-140' ONLY when exact hit in _KNOWN_PART_HINTS!)
+
+def _pn_repair_wz_bz(up: str) -> str:
+    """WZ/BZ zener hyphen normalization (WZ140 -> WZ-140) and clipped 'W' repair ('1Z-140' -> 'WZ-140', known only)."""
     if re.fullmatch(r"[WB]Z\d{2,3}[A-Z]?", up):
         up = up[:2] + "-" + up[2:]
     else:
@@ -241,8 +279,11 @@ def _repair_part_number_ocr(cand: str) -> str:
             cand_wz = "WZ-" + m_wz_clip.group(1)
             if cand_wz in _KNOWN_PART_HINTS:
                 up = cand_wz
+    return up
 
-    # Hitachi HZ-series Zener OCR repair (dash/grade/wire artifact as '1'/'I', e.g. 'HZ61B'/'HZ6IB'/'HZ6B1' -> 'HZ6B')
+
+def _pn_repair_hitachi_hz(up: str) -> str:
+    """Hitachi HZ-series Zener repair (dash/grade artifact as '1'/'I', e.g. 'HZ61B'/'HZ6IB'/'HZ6B1' -> 'HZ6B')."""
     if up.startswith("HZ") and up not in _KNOWN_PART_HINTS:
         m_hz_ins = re.fullmatch(r"HZ(\d{1,2})[1I]([A-C])", up)
         if m_hz_ins:
@@ -255,7 +296,45 @@ def _repair_part_number_ocr(cand: str) -> str:
                 cand_hz = f"HZ{m_hz_tr.group(1)}"
                 if cand_hz in _KNOWN_PART_HINTS:
                     up = cand_hz
+    return up
 
+
+# Ordered repair pipeline: each step maps the current upper-cased candidate to its repaired form.
+_PART_NUMBER_REPAIR_STEPS = (
+    _pn_strip_suffixes,
+    _pn_repair_opa_prefix,
+    _pn_strip_leading_noise,
+    _pn_repair_erc,
+    _pn_repair_w0x,
+    _pn_repair_upc,
+    _pn_repair_package_suffix_l,
+    _pn_repair_yamaha_ig,
+    _pn_normalize_stv,
+    _pn_repair_m4,
+    _pn_repair_toshiba_0xz,
+    _pn_repair_jis_and_vintage,
+    _pn_strip_trailing_one,
+    _pn_repair_clipped_ic_lead,
+    _pn_repair_jis_digit_slots,
+    _pn_repair_wz_bz,
+    _pn_repair_hitachi_hz,
+)
+
+
+def _repair_part_number_ocr(cand: str) -> str:
+    """
+    Repair high-confidence low-DPI OCR confusions in semiconductor/IC part numbers:
+    - Japanese JIS 5<->S: 25A726 -> 2SA726, 25C1312 -> 2SC1312, 25K30AW -> 2SK30AW, 152473 -> 1S2473
+    - Diode I/L<->1 & Fuji ERC O<->0: IS2473 -> 1S2473, ERCO1-02 -> ERC01-02, WO6A -> W06A
+    - Glued RefDes prefix: Q2SK55 -> 2SK55, DeW06A -> W06A
+    - Clipped leading '2' on known JIS parts: SA725 -> 2SA725, SC1312 -> 2SC1312, C1312 -> 2SC1312
+    - Op-Amp O<->Q: QPA2134 / QPA,2134 -> OPA2134
+    - Vintage Pioneer/Hitachi IC low-DPI merges: HAJI3T / HAJ13T -> HA1137, AHA56W / HAJ156W -> HA1156W
+    - Missing hyphen in WZ140 -> WZ-140, BZ320 -> BZ-320
+    """
+    up = cand.upper().strip()
+    for step in _PART_NUMBER_REPAIR_STEPS:
+        up = step(up)
     return up
 
 

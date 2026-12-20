@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 
 from ..vintage_library import VINTAGE_MODELS, format_si_value, parse_spice_value
@@ -119,39 +120,41 @@ def _format_normalized_value(val: float, raw_unit: str, comp_hint: Optional[str]
     return format_si_value(val)
 
 
-def classify_text_token(raw_text: str) -> Dict[str, Any]:
-    """
-    Classify a single cleaned OCR token into structured electronics semantics:
-    Returns a dict with keys:
-      text, role, comp_hint, parsed_value, orig_refdes, spice_model, multiplicity, extra
-    """
-    t_raw = raw_text.strip()
-    if not t_raw or not _has_ascii_alnum(t_raw):
-        return {
-            "text": "",
-            "role": "other",
-            "comp_hint": None,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
+def _token_result(
+    text: str,
+    role: str = "other",
+    comp_hint: Optional[str] = None,
+    parsed_value: Optional[float] = None,
+    orig_refdes: Optional[str] = None,
+    spice_model: Optional[str] = None,
+    multiplicity: int = 1,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build the classify_text_token result dict (fixed key order; fresh empty `extra` by default)."""
+    return {
+        "text": text,
+        "role": role,
+        "comp_hint": comp_hint,
+        "parsed_value": parsed_value,
+        "orig_refdes": orig_refdes,
+        "spice_model": spice_model,
+        "multiplicity": multiplicity,
+        "extra": {} if extra is None else extra,
+    }
 
-    # Check bare antenna words before stripping spaces
-    m_ant_bare = _RE_ANT_BARE.fullmatch(t_raw)
-    if m_ant_bare:
-        return {
-            "text": "ANT",
-            "role": "refdes",
-            "comp_hint": "antenna",
-            "parsed_value": None,
-            "orig_refdes": t_raw if t_raw.upper() != "ANT" else None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
 
+@dataclass
+class _TokenCtx:
+    """Normalized views of one raw OCR token shared by the classification rules."""
+
+    t_raw: str
+    t_nospace: str
+    t_paren_cand: str
+    t_norm: str
+    mult: int
+
+
+def _build_token_ctx(t_raw: str) -> _TokenCtx:
     # Detect explicit multiplicity suffix (e.g. '2SA726x2')
     mult = 1
     m_mult = re.search(r"(?i)[x×](\d)$", t_raw.replace(" ", ""))
@@ -164,26 +167,8 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
         .replace("）", ")")
         .replace("μ", "u")
         .replace("µ", "u")
-        .replace("Ω", "Ω")
+        .replace("Ω", "Ω")
     )
-    # Guard split electrolytic voltage-rating denominators like '/25', '/16', '/35', '/50', '/63'
-    # BEFORE _strip_edge_noise strips the leading '/'!
-    m_slash_v = re.fullmatch(r"/(\d+(?:\.\d+)?)[Vv]?", t_nospace)
-    if m_slash_v and m_slash_v.group(1) in _CAP_VOLT_RATINGS:
-        return {
-            "text": t_nospace,
-            "role": "other",
-            "comp_hint": None,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {
-                "cap_voltage_rating_fragment": True,
-                "voltage_rating": f"{m_slash_v.group(1)}V",
-            },
-        }
-
     # Preserve balanced trailing ')' for parenthetical resistor formats like 'S100(1)' or '150(5W)'
     t_paren_cand = re.sub(
         r"^[^A-Za-z0-9+\-.]+|[^A-Za-z0-9+\-.Ω/)]+$",
@@ -194,118 +179,103 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
         t_paren_cand = t_paren_cand.rstrip(")")
 
     t_norm = _strip_edge_noise(t_raw.replace(" ", ""))
-    if not t_norm:
-        return {
-            "text": "",
-            "role": "other",
-            "comp_hint": None,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
+    return _TokenCtx(t_raw=t_raw, t_nospace=t_nospace, t_paren_cand=t_paren_cand, t_norm=t_norm, mult=mult)
 
-    # Special keyword 'zener' -> domain hint (do not overwrite real part number)
-    if t_norm.lower() == "zener":
-        return {
-            "text": "zener",
-            "role": "other",
-            "comp_hint": "zener",
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {"keyword": "zener"},
-        }
 
-    # 1. Semiconductor / IC / Op-Amp / Diode Part Number (checked BEFORE refdes so J201/BC109/LM358/TA7136P/UF4004 win!)
+def _rule_cap_voltage_fragment(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Split electrolytic voltage-rating denominators like '/25', '/16' (checked before edge-noise stripping)."""
+    m_slash_v = re.fullmatch(r"/(\d+(?:\.\d+)?)[Vv]?", ctx.t_nospace)
+    if m_slash_v and m_slash_v.group(1) in _CAP_VOLT_RATINGS:
+        return _token_result(
+            ctx.t_nospace,
+            extra={
+                "cap_voltage_rating_fragment": True,
+                "voltage_rating": f"{m_slash_v.group(1)}V",
+            },
+        )
+    return None
+
+
+def _rule_empty_norm(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    if not ctx.t_norm:
+        return _token_result("")
+    return None
+
+
+def _rule_zener_keyword(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Special keyword 'zener' -> domain hint (do not overwrite real part number)."""
+    if ctx.t_norm.lower() == "zener":
+        return _token_result("zener", comp_hint="zener", extra={"keyword": "zener"})
+    return None
+
+
+def _rule_part_number(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Semiconductor / IC / op-amp / diode part number (before refdes so J201/BC109/LM358/UF4004 win)."""
+    t_norm = ctx.t_norm
     pn_match = _match_part_number(t_norm)
     if pn_match is None and len(t_norm) >= 6 and t_norm.endswith("or"):
         # Vintage schematic alternative-part suffix glued onto part number (e.g. 'WZ130or' -> 'WZ-130')
         pn_match = _match_part_number(t_norm[:-2])
     if pn_match is not None:
         pn_text, pn_hint, spice_model = pn_match
-        return {
-            "text": pn_text,
-            "role": "part_number",
-            "comp_hint": pn_hint,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": spice_model,
-            "multiplicity": mult,
-            "extra": {},
-        }
+        return _token_result(
+            pn_text, role="part_number", comp_hint=pn_hint, spice_model=spice_model, multiplicity=ctx.mult
+        )
+    return None
 
-    # 2. Net / Power Rail / Signal Port label
-    if _RE_NET_LABEL.fullmatch(t_norm):
-        up = t_norm.upper()
-        if up in ("GND", "GNO", "GMD", "GMO", "0V", "OV", "AGND", "DGND", "PGND", "EARTH", "COM"):
-            return {
-                "text": "0",
-                "role": "net",
-                "comp_hint": "gnd",
-                "parsed_value": 0.0,
-                "orig_refdes": up if up != "0" else None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {},
-            }
-        if up in ("+VE", "+V"):
-            return {
-                "text": "VCC",
-                "role": "net",
-                "comp_hint": None,
-                "parsed_value": None,
-                "orig_refdes": up,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {},
-            }
-        if up in ("-VE", "-V"):
-            return {
-                "text": "VEE",
-                "role": "net",
-                "comp_hint": None,
-                "parsed_value": None,
-                "orig_refdes": up,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {},
-            }
-        # Signed voltage rail like +12V, +15V, -15V
-        m_rail_v = re.fullmatch(r"([+-]\d{1,3}(?:\.\d+)?)V", up)
-        parsed_v = float(m_rail_v.group(1)) if m_rail_v else None
-        return {
-            "text": up,
-            "role": "net",
-            "comp_hint": None,
-            "parsed_value": parsed_v,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
 
-    # 3. Reference Designator (R1, R2L, VR1, VC1, TC1, C4, C1L, Q1, TR1->Q1, ZD1, IC1, U1A, ANT1, V1, B1, L1, T1, J1, D1)
-    # Guard against 'I2V' (OCR for '12V' voltage) being misread as current-source RefDes!
-    m_i_volt = re.fullmatch(r"[Il](\d{1,2}(?:\.\d+)?)[Vv]", t_norm)
+_GND_LABELS = ("GND", "GNO", "GMD", "GMO", "0V", "OV", "AGND", "DGND", "PGND", "EARTH", "COM")
+
+
+def _rule_net_label(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Net / power rail / signal port label."""
+    if not _RE_NET_LABEL.fullmatch(ctx.t_norm):
+        return None
+    up = ctx.t_norm.upper()
+    if up in _GND_LABELS:
+        return _token_result("0", role="net", comp_hint="gnd", parsed_value=0.0, orig_refdes=up if up != "0" else None)
+    if up in ("+VE", "+V"):
+        return _token_result("VCC", role="net", orig_refdes=up)
+    if up in ("-VE", "-V"):
+        return _token_result("VEE", role="net", orig_refdes=up)
+    # Signed voltage rail like +12V, +15V, -15V
+    m_rail_v = re.fullmatch(r"([+-]\d{1,3}(?:\.\d+)?)V", up)
+    parsed_v = float(m_rail_v.group(1)) if m_rail_v else None
+    return _token_result(up, role="net", parsed_value=parsed_v)
+
+
+def _rule_i_volt(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Guard against 'I2V' (OCR for '12V' voltage) being misread as a current-source RefDes."""
+    m_i_volt = re.fullmatch(r"[Il](\d{1,2}(?:\.\d+)?)[Vv]", ctx.t_norm)
     if m_i_volt:
         v_num = float(f"1{m_i_volt.group(1)}")
-        return {
-            "text": _format_normalized_value(v_num, "V", "voltage"),
-            "role": "value",
-            "comp_hint": "voltage",
-            "parsed_value": v_num,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {"raw_unit": "V"},
-        }
+        return _token_result(
+            _format_normalized_value(v_num, "V", "voltage"),
+            role="value",
+            comp_hint="voltage",
+            parsed_value=v_num,
+            extra={"raw_unit": "V"},
+        )
+    return None
 
-    # Repair targeted OCR glitches on refdes seen on real vintage GIFs (RSL->R5L, CSL->C5L, EC4L->C4L, 2C5->C5),
-    # 1<->I/l confusion immediately after single-letter prefix (CI06->C106, LI02->L102, RI15->R115, QI03->Q103),
-    # and trailing digit-alias letters on vintage subscript RefDes (R6S/R6s->R65, C1o/C5O->C10/C50, R5T->R57, R6g->R69)
+
+_REFDES_TAIL_DIGIT_MAP = {
+    "S": "5", "s": "5",
+    "O": "0", "o": "0",
+    "T": "7", "t": "7",
+    "I": "1", "i": "1",
+    "Z": "2", "z": "2",
+    "g": "9", "q": "9",
+}
+
+
+def _repair_refdes_candidate(t_norm: str) -> Tuple[str, Optional[str]]:
+    """Repair targeted RefDes OCR glitches. Returns (ref_cand, repaired_from).
+
+    RSL->R5L, CSL->C5L, EC4L->C4L, 2C5->C5; 1<->I/l after a single-letter prefix (CI06->C106);
+    trailing digit-alias letters (R6S->R65, C1o->C10, R5T->R57, R6g->R69); and Toshiba zero-padded
+    'O'->'0' (TRO9->TR09, ICO1->IC01).
+    """
     ref_cand = t_norm
     repaired_from: Optional[str] = None
     m_s5 = re.fullmatch(r"([RCLDQTU])S([LR])", ref_cand)
@@ -329,99 +299,85 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
                     ref_cand,
                 )
                 if m_tail_alias:
-                    _tail_digit_map = {
-                        "S": "5", "s": "5",
-                        "O": "0", "o": "0",
-                        "T": "7", "t": "7",
-                        "I": "1", "i": "1",
-                        "Z": "2", "z": "2",
-                        "g": "9", "q": "9",
-                    }
                     repaired_from = ref_cand
-                    ref_cand = f"{m_tail_alias.group(1)}{m_tail_alias.group(2)}{_tail_digit_map[m_tail_alias.group(3)]}"
+                    ref_cand = f"{m_tail_alias.group(1)}{m_tail_alias.group(2)}{_REFDES_TAIL_DIGIT_MAP[m_tail_alias.group(3)]}"
 
-    # Repair OCR 'O' -> '0' in Toshiba 2-digit zero-padded multi-letter RefDes ('TRO9'->'TR09', 'ICO1'->'IC01', 'CFO2'->'CF02')
     m_zpad_o = re.fullmatch(r"(TR|IC|CF|VR|RV|ZD)O([1-9][A-DLR]?)", ref_cand, re.IGNORECASE)
     if m_zpad_o:
         repaired_from = repaired_from or ref_cand
         ref_cand = f"{m_zpad_o.group(1).upper()}0{m_zpad_o.group(2).upper()}"
+    return ref_cand, repaired_from
 
+
+_ZPAD_VALID_REFDES_PREFS = (
+    "R", "C", "L", "D", "Q", "TR", "VR", "RV", "VC", "TC",
+    "CF", "IC", "T", "F", "ZD", "CR", "X", "Z",
+)
+
+
+def _is_rejected_refdes_match(m_ref: "re.Match[str]") -> bool:
+    """Reject voltage annotations ('I2V', 'V5V', 'Q6V'), glued values ('R220K', 'C10P'), invalid leading-zero
+    garbage ('J0Q', 'C010') and lowercase multiplicity ('x2'), while allowing zero-padded RefDes ('TR03', 'IC01')."""
+    pref_u = m_ref.group(1).upper()
+    num_u = m_ref.group(2).upper()
+    is_glued_val_suffix = (
+        (pref_u == "R" and num_u[-1] in ("K", "M"))
+        or (pref_u == "C" and num_u[-1] in ("P", "N", "U"))
+        or (pref_u == "F" and num_u[-1] in ("A", "V", "K", "M", "P", "U"))
+    )
+    is_lowercase_mult = (m_ref.group(1) == "x" and len(num_u) == 1 and num_u.isdigit())
+    is_bad_leading_zero = num_u.startswith("0") and not (
+        pref_u in _ZPAD_VALID_REFDES_PREFS
+        and bool(re.fullmatch(r"0[1-9][A-DLR]?", num_u))
+    )
+    return (
+        (pref_u in ("I", "V", "Q", "D") and num_u.endswith("V"))
+        or is_bad_leading_zero
+        or is_glued_val_suffix
+        or is_lowercase_mult
+    )
+
+
+def _rule_refdes(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Reference designator (R1, VR1, C1L, Q1, TR1->Q1, ZD1, IC1, U1A, ANT1, ...)."""
+    ref_cand, repaired_from = _repair_refdes_candidate(ctx.t_norm)
     m_ref = _RE_REFDES.fullmatch(ref_cand)
-    if m_ref:
-        pref_u = m_ref.group(1).upper()
-        num_u = m_ref.group(2).upper()
-        # Reject voltage annotations ('I2V', 'V5V', 'Q6V' for '0.6V'), glued resistor/cap
-        # values ('R220K', 'R470K', 'R1M', 'C10P'), and invalid leading-zero OCR garbage
-        # ('J0Q', 'D001L', 'C0', 'C010') as RefDes — while ALLOWING valid 2-digit zero-padded
-        # Japanese service-manual RefDes ('TR03', 'TR04', 'L05', 'L07', 'CF02', 'C08', 'C09', 'D05', 'F01', 'IC01')!
-        is_glued_val_suffix = (
-            (pref_u == "R" and num_u[-1] in ("K", "M"))
-            or (pref_u == "C" and num_u[-1] in ("P", "N", "U"))
-            or (pref_u == "F" and num_u[-1] in ("A", "V", "K", "M", "P", "U"))
-        )
-        is_lowercase_mult = (m_ref.group(1) == "x" and len(num_u) == 1 and num_u.isdigit())
-        _zpad_valid_prefs = (
-            "R", "C", "L", "D", "Q", "TR", "VR", "RV", "VC", "TC",
-            "CF", "IC", "T", "F", "ZD", "CR", "X", "Z",
-        )
-        is_bad_leading_zero = num_u.startswith("0") and not (
-            pref_u in _zpad_valid_prefs
-            and bool(re.fullmatch(r"0[1-9][A-DLR]?", num_u))
-        )
-        if not (
-            (pref_u in ("I", "V", "Q", "D") and num_u.endswith("V"))
-            or is_bad_leading_zero
-            or is_glued_val_suffix
-            or is_lowercase_mult
-        ):
-            canon, orig, hint = _canonicalize_refdes(pref_u, m_ref.group(2))
-            return {
-                "text": canon,
-                "role": "refdes",
-                "comp_hint": hint,
-                "parsed_value": None,
-                "orig_refdes": orig or repaired_from,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {},
-            }
+    if m_ref and not _is_rejected_refdes_match(m_ref):
+        canon, orig, hint = _canonicalize_refdes(m_ref.group(1).upper(), m_ref.group(2))
+        return _token_result(canon, role="refdes", comp_hint=hint, orig_refdes=orig or repaired_from)
+    return None
 
-    # 4. European Zener / Battery RKM voltage notation: 5v6 -> 5.6V (zener), 3v3 -> 3.3V, 1v5 -> 1.5V (voltage)
-    m_vz = re.fullmatch(r"(\d{1,2})[vV](\d)", t_norm)
+
+def _rule_rkm_voltage(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """European Zener / battery RKM voltage: 5v6 -> 5.6V (zener), 1v5 -> 1.5V (voltage)."""
+    m_vz = re.fullmatch(r"(\d{1,2})[vV](\d)", ctx.t_norm)
     if m_vz:
         v_num = float(f"{m_vz.group(1)}.{m_vz.group(2)}")
         v_hint = "voltage" if v_num < 2.2 else "zener"
-        return {
-            "text": f"{m_vz.group(1)}.{m_vz.group(2)}V",
-            "role": "value",
-            "comp_hint": v_hint,
-            "parsed_value": v_num,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
+        return _token_result(f"{m_vz.group(1)}.{m_vz.group(2)}V", role="value", comp_hint=v_hint, parsed_value=v_num)
+    return None
 
-    # 5. OCR-dropped 'µ' electrolytic cap recovery: '100J', '100w', '22J', '+22W', '100/'
-    m_micro_typo = re.fullmatch(r"\+?(\d{1,4}(?:\.\d+)?)[JwW/]", t_norm)
+
+def _rule_dropped_micro(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """OCR-dropped 'µ' electrolytic cap recovery: '100J', '100w', '22J', '+22W', '100/'."""
+    m_micro_typo = re.fullmatch(r"\+?(\d{1,4}(?:\.\d+)?)[JwW/]", ctx.t_norm)
     if m_micro_typo:
         num_s = m_micro_typo.group(1)
         num_f = float(num_s)
         if num_f > 0:
             val_f = num_f * 1e-6
-            return {
-                "text": f"{format_si_value(val_f)}",
-                "role": "value",
-                "comp_hint": "polcap",
-                "parsed_value": val_f,
-                "orig_refdes": None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {"recovered_micro_unit": True},
-            }
+            return _token_result(
+                f"{format_si_value(val_f)}",
+                role="value",
+                comp_hint="polcap",
+                parsed_value=val_f,
+                extra={"recovered_micro_unit": True},
+            )
+    return None
 
-    # 6. Electrolytic capacitance/voltage rating pairs:
-    #    '47uF/25V', '100u/16V', '47/16', '47/6', '10/25', '4.7/35', '4.7/35L', '4.7/35/L', '10/25NP', '0.1/35', '0.47/50', '47/25x2'
+
+def _normalize_cap_voltage_candidate(t_norm: str) -> str:
+    """Strip multiplicity / low-leakage suffixes and repair O/Q/0 glitches in 'C/V' electrolytic ratings."""
     cap_v_cand = re.sub(r"(?i)[x×]\d+$", "", t_norm)
     # Strip vintage low-leakage / non-polarized electrolytic suffix ('4.7/35L', '4.7/35/L', '10/25NP', '47/16BP')
     m_cap_grade = re.fullmatch(r"(.+?/(\d+(?:\.\d+)?)[Vv]?)/?(?:L|NP|BP)", cap_v_cand)
@@ -441,7 +397,12 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             m_0xx = re.fullmatch(r"0(\d{2})/(\d+(?:\.\d+)?)[Vv]?", cap_v_cand)
             if m_0xx and m_0xx.group(2) in _CAP_VOLT_RATINGS:
                 cap_v_cand = f"0.{m_0xx.group(1)}/{m_0xx.group(2)}"
+    return cap_v_cand
 
+
+def _rule_cap_voltage_pair(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Electrolytic capacitance/voltage pairs: '47uF/25V', '100u/16V', '47/16', '4.7/35L', '0.1/35', '47/25x2'."""
+    cap_v_cand = _normalize_cap_voltage_candidate(ctx.t_norm)
     m_cap_v = re.fullmatch(
         r"\+?(\d+(?:\.\d+)?)(u[Ff]?|n[Ff]?|p[Ff]?|[Vv])?/(\d+(?:\.\d+)?)([Vv])?",
         cap_v_cand,
@@ -456,35 +417,32 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
             eff_str = f"{c_num_s}{c_unit or 'u'}"
             c_val = parse_spice_value(eff_str)
             if c_val is not None and c_val > 0:
-                # Bare vintage 'uF/V' rating (e.g. '0.1/35', '0.47/50', '10/25', '47/6', '1/5V') is always electrolytic (polcap)
+                # Bare vintage 'uF/V' rating (e.g. '0.1/35', '10/25', '1/5V') is always electrolytic (polcap)
                 c_hint = "polcap" if (c_unit is None or c_val >= 1e-6) else "cap"
-                return {
-                    "text": format_si_value(c_val),
-                    "role": "value",
-                    "comp_hint": c_hint,
-                    "parsed_value": c_val,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": mult,
-                    "extra": {"voltage_rating": f"{v_rat}V"},
-                }
+                return _token_result(
+                    format_si_value(c_val),
+                    role="value",
+                    comp_hint=c_hint,
+                    parsed_value=c_val,
+                    multiplicity=ctx.mult,
+                    extra={"voltage_rating": f"{v_rat}V"},
+                )
+    return None
 
-    # 7. SPICE source waveforms (SINE(...), PULSE(...), AC 1)
-    if re.search(r"(?i)\b(sin|sine|pulse)\b", t_raw):
-        return {
-            "text": t_raw,
-            "role": "value",
-            "comp_hint": "voltage",
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
 
-    # 7b. Crystal / Ceramic Filter frequency values:
-    #     '10.7MHz', '10.7MM', '10.7MC', '455kHz', '455KC', '3.58MHz', '19kHz', '4.5MHz', '32.768kHz'
-    #     Preserve standard C-taper potentiometer values ('10KC', '50KC', '100KC', '250KC', '500KC', '1MC')!
+def _rule_source_waveform(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """SPICE source waveforms (SINE(...), PULSE(...))."""
+    if re.search(r"(?i)\b(sin|sine|pulse)\b", ctx.t_raw):
+        return _token_result(ctx.t_raw, role="value", comp_hint="voltage")
+    return None
+
+
+_C_TAPER_POT_VALUES = {1, 2, 5, 10, 20, 22, 25, 47, 50, 100, 200, 220, 250, 470, 500}
+
+
+def _rule_crystal_frequency(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Crystal / ceramic filter frequencies ('10.7MHz', '10.7MC', '455KC'), keeping C-taper pots ('10KC', '1MC')."""
+    t_norm = ctx.t_norm
     m_freq = re.fullmatch(r"(\d+(?:\.\d+)?)(GHz|MHz|kHz|Hz|MM|MC|KC)", t_norm, re.IGNORECASE)
     if m_freq:
         f_num = float(m_freq.group(1))
@@ -492,7 +450,7 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
         is_c_taper_pot = (
             f_u in ("kc", "mc")
             and "." not in m_freq.group(1)
-            and int(f_num) in {1, 2, 5, 10, 20, 22, 25, 47, 50, 100, 200, 220, 250, 470, 500}
+            and int(f_num) in _C_TAPER_POT_VALUES
         )
         if f_num > 0 and not is_c_taper_pot:
             f_mult = (
@@ -500,482 +458,422 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
                 else (1e6 if f_u in ("mhz", "mm", "mc") else (1e3 if f_u in ("khz", "kc") else 1.0))
             )
             freq_hz = f_num * f_mult
-            return {
-                "text": _format_normalized_value(freq_hz, "Hz", "crystal"),
-                "role": "value",
-                "comp_hint": "crystal",
-                "parsed_value": freq_hz,
-                "orig_refdes": None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {"raw_unit": "Hz", "frequency_hz": freq_hz, "orig_freq_text": t_norm},
-            }
+            return _token_result(
+                _format_normalized_value(freq_hz, "Hz", "crystal"),
+                role="value",
+                comp_hint="crystal",
+                parsed_value=freq_hz,
+                extra={"raw_unit": "Hz", "frequency_hz": freq_hz, "orig_freq_text": t_norm},
+            )
+    return None
 
-    # 8. Standard & RKM Component Values (100k, 4K7, 3k3, 2u2, 47uF, 10n, 22p, 1Meg, 1M, 10mH, 100uH, 12V, 300Ω, 100R, 47)
-    # Reject tolerance percentages like '5%', '48.25%' and coil turn counts like '40t', '60t'
-    if t_raw.endswith("%"):
-        return {
-            "text": t_raw,
-            "role": "other",
-            "comp_hint": None,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {"percentage": True},
-        }
 
+def _rule_percentage(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Reject tolerance percentages like '5%', '48.25%'."""
+    if ctx.t_raw.endswith("%"):
+        return _token_result(ctx.t_raw, extra={"percentage": True})
+    return None
+
+
+@dataclass
+class _ValueState:
+    """Mutable state of the component-value parsing stages."""
+
+    val_cand: str
+    had_plus: bool
+    extra: Dict[str, Any] = field(default_factory=dict)
+    is_pot_taper: bool = False
+    is_power_res: bool = False
+
+    @property
+    def is_plain(self) -> bool:
+        """No '+' polarity, pot taper or power-resistor decoration."""
+        return not self.had_plus and not self.is_pot_taper and not self.is_power_res
+
+
+def _init_value_state(t_norm: str) -> _ValueState:
     # Strip optional leading '+' on electrolytic value like '+22'
     val_cand = t_norm[1:] if (t_norm.startswith("+") and len(t_norm) >= 2 and t_norm[1].isdigit()) else t_norm
     had_plus = t_norm.startswith("+") and val_cand != t_norm
-    val_extra: Dict[str, Any] = {}
+    return _ValueState(val_cand=val_cand, had_plus=had_plus)
 
-    # Vertical/vintage OCR value repairs:
-    # - 'IM' / 'Im' / 'lM' / '1IM' -> '1M' (1 Megohm resistor)
-    # - Glued blurred resistor prefix + explicit E24 value: 'R220K' -> '220K', 'Rs22K' -> '22K', 'Re430K' -> '430K'
-    #   (strictly 1-3 digit mantissa <= 999 so 4-digit glued RefDes+Value like 'R6430K' never becomes '6.43Meg'!)
-    if re.fullmatch(r"(?:1?[IlL]|[1IlL]{2})[Mm]", val_cand):
-        val_cand = "1M"
+
+def _repair_value_ocr(st: _ValueState) -> None:
+    """'IM'/'lM'/'1IM' -> '1M'; glued blurred resistor prefix + E24 value ('R220K'/'Rs22K' -> '220K').
+
+    The 1-3 digit mantissa limit keeps 4-digit glued RefDes+Value like 'R6430K' from becoming '6.43Meg'.
+    """
+    if re.fullmatch(r"(?:1?[IlL]|[1IlL]{2})[Mm]", st.val_cand):
+        st.val_cand = "1M"
     else:
-        m_glued_rval = re.fullmatch(r"[Rr][a-z]?(\d{1,3}(?:\.\d+)?[KkMm])", val_cand)
+        m_glued_rval = re.fullmatch(r"[Rr][a-z]?(\d{1,3}(?:\.\d+)?[KkMm])", st.val_cand)
         if m_glued_rval:
-            val_cand = m_glued_rval.group(1)
+            st.val_cand = m_glued_rval.group(1)
 
-    # Strip potentiometer taper suffix:
-    # - Hyphenated: '100-B', '10K-B', '100K-A', '50K-B1'
-    # - Unhyphenated vintage taper: '10KB', '50KA', '100KB', '250KA', '100KA2', '50KB1', '10KC', '500KB', '1MB', '50KW'
-    #   (Strict `(?:[Kk]|M)[ABCW]\d?` so lowercase '10mA' stays current and 'kb' never matches!)
-    is_pot_taper = False
-    m_pot = re.fullmatch(r"(\d+(?:\.\d+)?(?:[KkMmRr])?)-([ABCW]\d?)", val_cand)
+
+def _strip_pot_taper_or_tolerance(st: _ValueState) -> None:
+    """Strip pot taper suffix ('100K-A', '50K-B1', '10KB', '100KA2', '50KW') or k-ohm tolerance code ('15KM', '10KJ')."""
+    m_pot = re.fullmatch(r"(\d+(?:\.\d+)?(?:[KkMmRr])?)-([ABCW]\d?)", st.val_cand)
     if m_pot:
-        val_cand = m_pot.group(1)
-        is_pot_taper = True
-        val_extra["pot_taper"] = m_pot.group(2).upper()
-        val_extra["explicit_unit"] = True
-    else:
-        m_pot_uh = re.fullmatch(r"(\d+(?:\.\d+)?(?:[Kk]|M))([ABCW]\d?)", val_cand)
-        if m_pot_uh:
-            val_cand = m_pot_uh.group(1)
-            is_pot_taper = True
-            val_extra["pot_taper"] = m_pot_uh.group(2)
-            val_extra["explicit_unit"] = True
-        else:
-            # Explicit k-ohm resistor with trailing tolerance code ('15KM', '10KJ', '47KM')
-            m_res_tol = re.fullmatch(r"(\d+(?:\.\d+)?[Kk])([JM])", val_cand)
-            if m_res_tol:
-                val_cand = m_res_tol.group(1)
-                val_extra["tolerance"] = m_res_tol.group(2)
-                val_extra["explicit_unit"] = True
+        st.val_cand = m_pot.group(1)
+        st.is_pot_taper = True
+        st.extra["pot_taper"] = m_pot.group(2).upper()
+        st.extra["explicit_unit"] = True
+        return
+    # Strict `(?:[Kk]|M)[ABCW]\d?` so lowercase '10mA' stays current and 'kb' never matches
+    m_pot_uh = re.fullmatch(r"(\d+(?:\.\d+)?(?:[Kk]|M))([ABCW]\d?)", st.val_cand)
+    if m_pot_uh:
+        st.val_cand = m_pot_uh.group(1)
+        st.is_pot_taper = True
+        st.extra["pot_taper"] = m_pot_uh.group(2)
+        st.extra["explicit_unit"] = True
+        return
+    m_res_tol = re.fullmatch(r"(\d+(?:\.\d+)?[Kk])([JM])", st.val_cand)
+    if m_res_tol:
+        st.val_cand = m_res_tol.group(1)
+        st.extra["tolerance"] = m_res_tol.group(2)
+        st.extra["explicit_unit"] = True
 
-    # Strip power/fusible resistor wattage notations:
-    # 1. Parenthetical wattage: '150(5W)', '12(1/2W)', '1.5M(1/2)'
-    # 2. Toshiba fusible/solid resistors: 'S100(1)', 'SI00(I)', 'S1K(1)', 'S330(1)', 'S220(1)'
-    # 3. Japanese wattage-prefixed power resistors: '5P0.47', '2P390', '2P10', '2P22', '1P4.7', '1P47', '3P100', '1/2P2.2M'
-    is_power_res = False
-    if not is_pot_taper:
-        m_watt = re.fullmatch(
-            r"(\d+(?:\.\d+)?(?:[KkMmRrΩ])?)\((\d+/\d+[Ww]?|\d+[Ww])\)",
-            t_paren_cand,
+
+def _strip_paren_wattage(st: _ValueState, t_paren_cand: str) -> None:
+    """Parenthetical wattage ('150(5W)', '12(1/2W)', '1.5M(1/2)') and Toshiba fusible 'S100(1)' / 'SI00(I)'."""
+    m_watt = re.fullmatch(
+        r"(\d+(?:\.\d+)?(?:[KkMmRrΩ])?)\((\d+/\d+[Ww]?|\d+[Ww])\)",
+        t_paren_cand,
+    )
+    if m_watt:
+        st.val_cand = m_watt.group(1)
+        st.is_power_res = True
+        w_raw = m_watt.group(2).rstrip("Ww")
+        st.extra["wattage"] = f"{w_raw}W"
+        st.extra["explicit_unit"] = True
+        return
+    m_tosh_s = re.fullmatch(
+        r"S([0-9Il]+(?:\.[0-9Il]+)?(?:[KkMmRrΩ])?)\(([0-9Il]+(?:/[0-9Il]+)?)[Ww]?\)",
+        t_paren_cand,
+    )
+    if m_tosh_s:
+        stem_s = m_tosh_s.group(1).replace("I", "1").replace("l", "1")
+        w_s = m_tosh_s.group(2).replace("I", "1").replace("l", "1")
+        if re.fullmatch(r"\d+(?:\.\d+)?(?:[KkMmRrΩ])?", stem_s):
+            st.val_cand = stem_s
+            st.is_power_res = True
+            st.extra["wattage"] = f"{w_s}W"
+            st.extra["resistor_type"] = "fusible"
+            st.extra["explicit_unit"] = True
+
+
+def _strip_toshiba_fusible_bare(st: _ValueState, t_norm: str) -> None:
+    """Toshiba fusible shorthand with OCR-clipped '(1)' (strict: 'S1K'/'SIK' or 3-digit E24 like 'S330')."""
+    m_tosh_bare = re.fullmatch(r"S([0-9Il]+(?:\.[0-9Il]+)?[KkMm]|\d{3})", t_norm)
+    if m_tosh_bare:
+        stem_b = m_tosh_bare.group(1).replace("I", "1").replace("l", "1")
+        if stem_b.isdigit():
+            if int(stem_b) in _E24_BARE_RES_VALS:
+                st.val_cand = stem_b
+                st.is_power_res = True
+                st.extra["resistor_type"] = "fusible"
+                st.extra["explicit_unit"] = True
+        elif re.fullmatch(r"\d+(?:\.\d+)?[KkMm]", stem_b):
+            st.val_cand = stem_b
+            st.is_power_res = True
+            st.extra["resistor_type"] = "fusible"
+            st.extra["explicit_unit"] = True
+
+
+_SUBOHM_E24_DROPPED_DECIMAL = {15, 22, 27, 33, 39, 47, 56, 68, 82}
+
+
+def _strip_jp_wattage_prefix(st: _ValueState) -> Optional[Dict[str, Any]]:
+    """Japanese power-resistor wattage prefix: '5P0.47', '2P390', '1P4.7', '3P100', '1/2P2.2M', '5PO.47', '5p047'.
+
+    Keeps 1-digit RKM picofarads ('4p7', '2P2') as capacitors; returns a reject result for
+    invalid tails (nonexistent wattages like '9P010', test points 'TP104' -> '1P104').
+    """
+    m_jp_pwr = re.fullmatch(
+        r"([12357]|10|1/[248])(?:P([0-9O]+\.\d+[KkMmRrΩ]?|[0O]\d{2}|\d+[KkMmRrΩ]|\d{2,4})|p([0O]\.\d+|[0O]\d{2}))",
+        st.val_cand,
+    )
+    if not m_jp_pwr:
+        return None
+    jp_tail = (m_jp_pwr.group(2) or m_jp_pwr.group(3) or "").replace("O", "0")
+    jp_valid_tail = True
+    if re.fullmatch(r"0\d{2}", jp_tail):
+        # Only standard E24 sub-ohm dropped-decimal values (e.g. '047'->'0.47', '022'->'0.22')
+        if int(jp_tail[1:]) not in _SUBOHM_E24_DROPPED_DECIMAL:
+            jp_valid_tail = False
+        else:
+            jp_tail = f"0.{jp_tail[1:]}"
+    # Bare integer tails must be standard E24
+    if jp_valid_tail and ((not jp_tail.isdigit()) or (int(jp_tail) in _E24_BARE_RES_VALS)):
+        st.val_cand = jp_tail
+        st.is_power_res = True
+        st.extra["wattage"] = f"{m_jp_pwr.group(1)}W"
+        st.extra["explicit_unit"] = True
+        return None
+    return _token_result(st.val_cand)
+
+
+def _strip_power_resistor_notation(st: _ValueState, ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Strip power/fusible resistor wattage notations; may return a reject result."""
+    if st.is_pot_taper:
+        return None
+    _strip_paren_wattage(st, ctx.t_paren_cand)
+    if st.is_power_res:
+        return None
+    _strip_toshiba_fusible_bare(st, ctx.t_norm)
+    if st.is_power_res:
+        return None
+    return _strip_jp_wattage_prefix(st)
+
+
+_DC_BIAS_ONE_DECIMAL = ("0.2", "0.3", "0.4", "0.6", "0.7", "0.8", "0.9")
+
+
+def _match_decimal_uf_cap(val_cand: str, t_strip: str) -> Optional[str]:
+    """Extract a bare decimal-uF capacitor string ('0.047', 'Q.047', '0,022', '0.022D', 'T0.0039l')."""
+    if re.fullmatch(r"0\.\d{1,5}", val_cand):
+        return val_cand
+    if re.fullmatch(r"0\.\d{2,5}[DJKMNZ]", val_cand):
+        return val_cand[:-1]
+    if re.fullmatch(r"[OQ]\.(?:0\d{1,4}|[1-6]\d)[DJKMNZ]?", val_cand):
+        return "0." + re.sub(r"[DJKMNZ]$", "", val_cand[2:])
+    if re.fullmatch(r"[0OQ],\d{1,5}[DJKMNZ]?\.?", t_strip):
+        return "0." + re.sub(r"[DJKMNZ]$", "", t_strip.rstrip(".")[2:])
+    m_grazed_cap = re.fullmatch(r"[1IlT](0\.0\d{2,3})[1Il|]?", t_strip)
+    if m_grazed_cap:
+        return m_grazed_cap.group(1)
+    return None
+
+
+def _classify_decimal_uf_cap(st: _ValueState, ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Vintage unitless decimal-uF ceramic/film caps; 1-decimal BJT bias values ('0.6', '0.7') are dc notes."""
+    if not st.is_plain:
+        return None
+    dec_cap_cand = _match_decimal_uf_cap(st.val_cand, ctx.t_raw.strip())
+    if dec_cap_cand is None:
+        return None
+    if dec_cap_cand in _DC_BIAS_ONE_DECIMAL:
+        return _token_result(dec_cap_cand, extra={"dc_voltage_note": True})
+    dec_f = float(dec_cap_cand)
+    if 0.0001 <= dec_f <= 0.68:
+        c_val = dec_f * 1e-6
+        return _token_result(
+            format_si_value(c_val), role="value", comp_hint="cap", parsed_value=c_val, extra={"implied_uf": True}
         )
-        if m_watt:
-            val_cand = m_watt.group(1)
-            is_power_res = True
-            w_raw = m_watt.group(2).rstrip("Ww")
-            val_extra["wattage"] = f"{w_raw}W"
-            val_extra["explicit_unit"] = True
-        else:
-            m_tosh_s = re.fullmatch(
-                r"S([0-9Il]+(?:\.[0-9Il]+)?(?:[KkMmRrΩ])?)\(([0-9Il]+(?:/[0-9Il]+)?)[Ww]?\)",
-                t_paren_cand,
-            )
-            if m_tosh_s:
-                stem_s = m_tosh_s.group(1).replace("I", "1").replace("l", "1")
-                w_s = m_tosh_s.group(2).replace("I", "1").replace("l", "1")
-                if re.fullmatch(r"\d+(?:\.\d+)?(?:[KkMmRrΩ])?", stem_s):
-                    val_cand = stem_s
-                    is_power_res = True
-                    val_extra["wattage"] = f"{w_s}W"
-                    val_extra["resistor_type"] = "fusible"
-                    val_extra["explicit_unit"] = True
-            if not is_power_res:
-                # Toshiba fusible shorthand if OCR clipped '(1)' (strict: 'S1K'/'SIK' or 3-digit E24 like 'S330')
-                m_tosh_bare = re.fullmatch(r"S([0-9Il]+(?:\.[0-9Il]+)?[KkMm]|\d{3})", t_norm)
-                if m_tosh_bare:
-                    stem_b = m_tosh_bare.group(1).replace("I", "1").replace("l", "1")
-                    if stem_b.isdigit():
-                        if int(stem_b) in _E24_BARE_RES_VALS:
-                            val_cand = stem_b
-                            is_power_res = True
-                            val_extra["resistor_type"] = "fusible"
-                            val_extra["explicit_unit"] = True
-                    elif re.fullmatch(r"\d+(?:\.\d+)?[KkMm]", stem_b):
-                        val_cand = stem_b
-                        is_power_res = True
-                        val_extra["resistor_type"] = "fusible"
-                        val_extra["explicit_unit"] = True
-            if not is_power_res:
-                # Japanese power-resistor wattage prefix: '5P0.47', '2P390', '2P10', '2P22', '1P4.7', '1P47', '3P100', '1/2P2.2M'
-                # Also handles OCR 'O'->'0' ('5PO.47') and dropped decimal in '5p047'/'5P047' -> '0.47'
-                # while keeping 1-digit RKM picofarads ('4p7', '2P2', '3P3') as capacitors and rejecting
-                # nonexistent wattages like '9P010' (9W)!
-                m_jp_pwr = re.fullmatch(
-                    r"([12357]|10|1/[248])(?:P([0-9O]+\.\d+[KkMmRrΩ]?|[0O]\d{2}|\d+[KkMmRrΩ]|\d{2,4})|p([0O]\.\d+|[0O]\d{2}))",
-                    val_cand,
-                )
-                if m_jp_pwr:
-                    jp_tail = (m_jp_pwr.group(2) or m_jp_pwr.group(3) or "").replace("O", "0")
-                    jp_valid_tail = True
-                    if re.fullmatch(r"0\d{2}", jp_tail):
-                        # Only standard E24 sub-ohm dropped-decimal values (e.g. '047'->'0.47', '022'->'0.22')
-                        if int(jp_tail[1:]) not in {15, 22, 27, 33, 39, 47, 56, 68, 82}:
-                            jp_valid_tail = False
-                        else:
-                            jp_tail = f"0.{jp_tail[1:]}"
-                    # Guard against test-point OCR 'TP104' -> '1P104': bare integer tails must be standard E24!
-                    if jp_valid_tail and ((not jp_tail.isdigit()) or (int(jp_tail) in _E24_BARE_RES_VALS)):
-                        val_cand = jp_tail
-                        is_power_res = True
-                        val_extra["wattage"] = f"{m_jp_pwr.group(1)}W"
-                        val_extra["explicit_unit"] = True
-                    else:
-                        return {
-                            "text": val_cand,
-                            "role": "other",
-                            "comp_hint": None,
-                            "parsed_value": None,
-                            "orig_refdes": None,
-                            "spice_model": None,
-                            "multiplicity": 1,
-                            "extra": {},
-                        }
+    return None
 
-    # Vintage decimal-uF ceramic/film capacitor notation without unit: '0.01', '0.018', '0.047', '0.001', '0.0039', '0.47'
-    # Also recover comma-decimal ('0,001.', '0,022', '0,01'), O/Q-for-0 ('Q.047', 'O.022'),
-    # trailing tolerance/tempco letter ('0.022D', '0.047K', '0.001J'), and wire-grazed film caps ('10.022', 'T0.0039l').
-    # Reject 1-decimal BJT Vbe / DC bias callouts ('0.2', '0.3', '0.4', '0.6', '0.7', '0.8', '0.9') as dc_voltage_note!
-    if not had_plus and not is_pot_taper and not is_power_res:
-        dec_cap_cand: Optional[str] = None
-        t_strip = t_raw.strip()
-        if re.fullmatch(r"0\.\d{1,5}", val_cand):
-            dec_cap_cand = val_cand
-        elif re.fullmatch(r"0\.\d{2,5}[DJKMNZ]", val_cand):
-            dec_cap_cand = val_cand[:-1]
-        elif re.fullmatch(r"[OQ]\.(?:0\d{1,4}|[1-6]\d)[DJKMNZ]?", val_cand):
-            dec_cap_cand = "0." + re.sub(r"[DJKMNZ]$", "", val_cand[2:])
-        elif re.fullmatch(r"[0OQ],\d{1,5}[DJKMNZ]?\.?", t_strip):
-            dec_cap_cand = "0." + re.sub(r"[DJKMNZ]$", "", t_strip.rstrip(".")[2:])
-        else:
-            m_grazed_cap = re.fullmatch(r"[1IlT](0\.0\d{2,3})[1Il|]?", t_strip)
-            if m_grazed_cap:
-                dec_cap_cand = m_grazed_cap.group(1)
-        if dec_cap_cand is not None:
-            # 1-decimal 0.2/0.3/0.4/0.6/0.7/0.8/0.9 are BJT/IC DC bias voltages, NOT capacitors!
-            if dec_cap_cand in ("0.2", "0.3", "0.4", "0.6", "0.7", "0.8", "0.9"):
-                return {
-                    "text": dec_cap_cand,
-                    "role": "other",
-                    "comp_hint": None,
-                    "parsed_value": None,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": 1,
-                    "extra": {"dc_voltage_note": True},
-                }
-            dec_f = float(dec_cap_cand)
-            if 0.0001 <= dec_f <= 0.68:
-                c_val = dec_f * 1e-6
-                return {
-                    "text": format_si_value(c_val),
-                    "role": "value",
-                    "comp_hint": "cap",
-                    "parsed_value": c_val,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": 1,
-                    "extra": {"implied_uf": True},
-                }
 
+def _classify_turns_meg_inductor(st: _ValueState) -> Optional[Dict[str, Any]]:
+    """Coil turn counts ('40t'), bare 'M' megohm ('2.2M'), and RKM / micro inductors ('4u7H', '560uL')."""
+    val_cand = st.val_cand
     # Reject coil turn-count abbreviations like '40t', '60T' (so 't' is never parsed as Tera!)
     m_turns = re.fullmatch(r"(\d{1,4})[tT]", val_cand)
     if m_turns:
-        return {
-            "text": val_cand,
-            "role": "other",
-            "comp_hint": None,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {"turns": int(m_turns.group(1))},
-        }
+        return _token_result(val_cand, extra={"turns": int(m_turns.group(1))})
 
-    # Handle bare uppercase 'M' Megohm notation (e.g. '1M', '2.2M', '4.7M', '1MB' without H/V/A)
     m_meg = re.fullmatch(r"(\d+(?:\.\d+)?)M(?:Ω|ohm)?", val_cand)
     if m_meg:
         v_ohm = float(m_meg.group(1)) * 1e6
-        meg_extra = dict(val_extra)
+        meg_extra = dict(st.extra)
         meg_extra["explicit_unit"] = True
-        return {
-            "text": format_si_value(v_ohm),
-            "role": "value",
-            "comp_hint": "res",
-            "parsed_value": v_ohm,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": meg_extra,
-        }
+        return _token_result(format_si_value(v_ohm), role="value", comp_hint="res", parsed_value=v_ohm, extra=meg_extra)
 
-    # Handle explicit '300Ω' / '75Ω' / '100Ω' / '470ohm'
-    has_ohm_sym = ("Ω" in val_cand) or ("ohm" in val_cand.lower())
-    low_v = val_cand.lower()
-
-    # Handle RKM inductor values like '4u7H', '10mH', '100uH' and OCR-confused microhenry '560μL' / '18uI' -> '560uH' / '18uH'
     m_ind_rkm = re.fullmatch(r"(\d+)([mMuU])(\d+)[Hh]", val_cand)
     if m_ind_rkm:
         whole, u_ch, frac = m_ind_rkm.groups()
         mult_i = 1e-3 if u_ch.lower() == "m" else 1e-6
         v_ind = float(f"{whole}.{frac}") * mult_i
-        return {
-            "text": _format_normalized_value(v_ind, "H", "ind"),
-            "role": "value",
-            "comp_hint": "ind",
-            "parsed_value": v_ind,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
+        return _token_result(_format_normalized_value(v_ind, "H", "ind"), role="value", comp_hint="ind", parsed_value=v_ind)
     m_ind_micro_ocr = re.fullmatch(r"(\d+(?:\.\d+)?)[uU][HhLlIi]", val_cand)
     if m_ind_micro_ocr:
         v_ind = float(m_ind_micro_ocr.group(1)) * 1e-6
         if v_ind > 0:
-            return {
-                "text": _format_normalized_value(v_ind, "H", "ind"),
-                "role": "value",
-                "comp_hint": "ind",
-                "parsed_value": v_ind,
-                "orig_refdes": None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {"explicit_unit": True},
-            }
+            return _token_result(
+                _format_normalized_value(v_ind, "H", "ind"),
+                role="value",
+                comp_hint="ind",
+                parsed_value=v_ind,
+                extra={"explicit_unit": True},
+            )
+    return None
 
-    # Repair non-E24 '55k'/'5.5k' OCR digit confusion ('6' misread as '5' on vintage 56K/5.6K resistors)
-    m_55k = re.fullmatch(r"(5\.?5)([Kk])", val_cand)
-    if m_55k:
-        val_cand = ("5.6" if "." in m_55k.group(1) else "56") + m_55k.group(2)
-        low_v = val_cand.lower()
 
-    # Reject fused '<num>R<3-digit-refdes>' collisions (e.g. '104R404' -> NEVER 104.404Ω RKM!)
-    # AND bogus concatenated multi-component tokens like '1390P01' ('390' + '0.01' -> NEVER 1.39n!)
-    # where >=3 digits precede 'p'/'n'/'u' or a leading-zero fraction ('P01') follows 'p'/'n'/'u'!
+def _reject_fused_rkm(val_cand: str) -> Optional[Dict[str, Any]]:
+    """Reject fused '<num>R<3-digit-refdes>' ('104R404') and concatenated cap tokens ('1390P01')."""
     m_bad_rkm = re.fullmatch(r"(\d+)[RrKkM](\d+)", val_cand)
     if m_bad_rkm and (len(m_bad_rkm.group(2)) >= 3 or (len(m_bad_rkm.group(1)) >= 3 and "r" in val_cand.lower())):
-        return {
-            "text": val_cand,
-            "role": "other",
-            "comp_hint": None,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
+        return _token_result(val_cand)
     m_bad_cap_rkm = re.fullmatch(r"(\d+)[PpNnUu](\d+)", val_cand)
     if m_bad_cap_rkm and (
         len(m_bad_cap_rkm.group(1)) >= 3
         or len(m_bad_cap_rkm.group(2)) >= 3
         or m_bad_cap_rkm.group(2).startswith("0")
     ):
-        return {
-            "text": val_cand,
-            "role": "other",
-            "comp_hint": None,
-            "parsed_value": None,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": {},
-        }
+        return _token_result(val_cand)
+    return None
 
-    val = parse_spice_value(val_cand)
-    if val is not None and val > 0:
-        # Reject leading-dot clipped fragments (e.g. '.6K' from clipped '5.6K', '.9K' from '3.9K',
-        # or '.64'/'.25' from clipped DC bias voltages)
-        if not had_plus and not is_pot_taper and not is_power_res and re.fullmatch(r"\.\d+[KkMmRrΩ]?", val_cand):
-            return {
-                "text": val_cand,
-                "role": "other",
-                "comp_hint": None,
-                "parsed_value": None,
-                "orig_refdes": None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {"dc_voltage_note": True} if val_cand[-1].isdigit() else {"clipped_value_fragment": True},
-            }
 
-        # Reject single-digit bare integers 1..9 (almost always IC/op-amp pin numbers!),
-        # bare numbers > 1000 without unit (garbled part numbers / years / doc numbers),
-        # bare decimals without unit (DC bias voltages like '41.2', '38.7', '133.0' or sections '2.1'),
-        # and non-E24 bare integers (clipped RefDeses like '707', cap voltage ratings like '25'/'35',
-        # or stray numbers like '23', '34', '38', '42', '58', '94', '600').
-        # Reject clipped trailing-dot 1-2 digit DC bias voltages like '15.', '12.' (from '15.8V', '12.4V')!
-        # Preserve 3-digit bare resistors with stray trailing period like '470.' / '220.'.
-        if not had_plus and not is_pot_taper and not is_power_res and re.fullmatch(r"\d{1,2}\.", val_cand):
-            return {
-                "text": val_cand,
-                "role": "other",
-                "comp_hint": None,
-                "parsed_value": None,
-                "orig_refdes": None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {"dc_voltage_note": True},
-            }
-        if re.fullmatch(r"\d+\.", val_cand):
-            val_cand = val_cand[:-1]
-        is_bare_num = (
-            bool(re.fullmatch(r"\d+(?:\.\d+)?", val_cand))
-            and not had_plus
-            and not is_pot_taper
-            and not is_power_res
+def _reject_parsed_fragment(st: _ValueState, val: float) -> Optional[Dict[str, Any]]:
+    """Reject clipped / bare-number fragments that parse as values; tags bare E24 ints in `st.extra`.
+
+    Leading-dot fragments ('.6K', '.64'), trailing-dot 1-2 digit bias voltages ('15.'), leading-zero ints,
+    single-digit pins 1..9, bare decimals (DC bias), bare numbers > 1000 and non-E24 bare integers.
+    Strips a stray trailing period ('470.' -> '470').
+    """
+    if st.is_plain and re.fullmatch(r"\.\d+[KkMmRrΩ]?", st.val_cand):
+        return _token_result(
+            st.val_cand,
+            extra={"dc_voltage_note": True} if st.val_cand[-1].isdigit() else {"clipped_value_fragment": True},
         )
-        if is_bare_num:
-            if val_cand.startswith("0") and "." not in val_cand:
-                return {
-                    "text": val_cand,
-                    "role": "other",
-                    "comp_hint": None,
-                    "parsed_value": None,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": 1,
-                    "extra": {},
-                }
-            if val < 10.0 and val >= 1.0:
-                return {
-                    "text": val_cand,
-                    "role": "other",
-                    "comp_hint": None,
-                    "parsed_value": None,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": 1,
-                    "extra": {"pin_or_section_candidate": True},
-                }
-            if "." in val_cand:
-                return {
-                    "text": val_cand,
-                    "role": "other",
-                    "comp_hint": None,
-                    "parsed_value": None,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": 1,
-                    "extra": {"dc_voltage_note": True},
-                }
-            if val > 1000.0:
-                return {
-                    "text": val_cand,
-                    "role": "other",
-                    "comp_hint": None,
-                    "parsed_value": None,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": 1,
-                    "extra": {},
-                }
-            iv = int(val_cand)
-            if iv not in _E24_BARE_RES_VALS:
-                return {
-                    "text": val_cand,
-                    "role": "other",
-                    "comp_hint": None,
-                    "parsed_value": None,
-                    "orig_refdes": None,
-                    "spice_model": None,
-                    "multiplicity": 1,
-                    "extra": {"bare_int": iv, "clipped_refdes_candidate": True},
-                }
-            val_extra["bare_int"] = iv
-            val_extra["is_bare_e24"] = True
+    if st.is_plain and re.fullmatch(r"\d{1,2}\.", st.val_cand):
+        return _token_result(st.val_cand, extra={"dc_voltage_note": True})
+    if re.fullmatch(r"\d+\.", st.val_cand):
+        st.val_cand = st.val_cand[:-1]
+    val_cand = st.val_cand
+    is_bare_num = bool(re.fullmatch(r"\d+(?:\.\d+)?", val_cand)) and st.is_plain
+    if not is_bare_num:
+        return None
+    if val_cand.startswith("0") and "." not in val_cand:
+        return _token_result(val_cand)
+    if val < 10.0 and val >= 1.0:
+        return _token_result(val_cand, extra={"pin_or_section_candidate": True})
+    if "." in val_cand:
+        return _token_result(val_cand, extra={"dc_voltage_note": True})
+    if val > 1000.0:
+        return _token_result(val_cand)
+    iv = int(val_cand)
+    if iv not in _E24_BARE_RES_VALS:
+        return _token_result(val_cand, extra={"bare_int": iv, "clipped_refdes_candidate": True})
+    st.extra["bare_int"] = iv
+    st.extra["is_bare_e24"] = True
+    return None
 
-        raw_unit = ""
-        hint: Optional[str] = None
-        if low_v.endswith("h") and not low_v.endswith("ohm"):
-            raw_unit = "H"
-            hint = "ind"
-        elif low_v.endswith("f"):
-            raw_unit = "F"
-            hint = "polcap" if ("u" in low_v and val >= 1e-6) else "cap"
-        elif low_v.endswith("v"):
-            raw_unit = "V"
-            hint = "voltage"
-            # Tag decimal voltage callouts ('3.1V', '2.4V', '1.9V', '5.4V', '1.5V', '5.6V', '10.5V')
-            # so they are filtered out as DC bias annotations unless sitting right on a real voltage/zener symbol!
-            if "." in val_cand:
-                val_extra["dc_voltage_callout"] = True
-        elif low_v.endswith("a"):
-            raw_unit = "A"
-            hint = "current"
-        elif has_ohm_sym:
-            raw_unit = "Ω"
-            hint = "antenna" if abs(val - 300.0) < 1e-6 else "res"
-            val_extra["explicit_unit"] = True
-        elif (
-            low_v.endswith(("k", "r"))
-            or "meg" in low_v
-            or re.fullmatch(r"\d+[RrKkM]\d+", val_cand)
-        ):
-            hint = "res"
-            val_extra["explicit_unit"] = True
-        elif low_v.endswith(("u", "n", "p")) or re.fullmatch(r"\d+[UuNnPp]\d+", val_cand):
-            hint = "polcap" if (("u" in low_v) and val >= 1e-6) else "cap"
-        elif had_plus and re.fullmatch(r"\d+(?:\.\d+)?", val_cand):
-            # '+22' on an electrolytic capacitor -> 22u
-            val = val * 1e-6
-            hint = "polcap"
-        elif re.fullmatch(r"\d+(?:\.\d+)?", val_cand):
-            # Bare E24 integer (e.g. '47', '100', '220', '390', '470', '500') or pot/power resistor
-            hint = "res" if (is_pot_taper or is_power_res) else None
 
-        if not math.isfinite(val) or abs(val) >= 1e18:
-            return {
-                "text": t_raw,
-                "role": "other",
-                "comp_hint": None,
-                "parsed_value": None,
-                "orig_refdes": None,
-                "spice_model": None,
-                "multiplicity": 1,
-                "extra": {},
-            }
+def _infer_value_unit(st: _ValueState, val: float, low_v: str, has_ohm_sym: bool) -> Tuple[str, Optional[str], float]:
+    """Infer (raw_unit, comp_hint, value) from the unit suffix of the parsed value text."""
+    val_cand = st.val_cand
+    raw_unit = ""
+    hint: Optional[str] = None
+    if low_v.endswith("h") and not low_v.endswith("ohm"):
+        raw_unit = "H"
+        hint = "ind"
+    elif low_v.endswith("f"):
+        raw_unit = "F"
+        hint = "polcap" if ("u" in low_v and val >= 1e-6) else "cap"
+    elif low_v.endswith("v"):
+        raw_unit = "V"
+        hint = "voltage"
+        # Tag decimal voltage callouts ('3.1V', '5.6V') so they are filtered as DC bias annotations
+        # unless sitting right on a real voltage/zener symbol
+        if "." in val_cand:
+            st.extra["dc_voltage_callout"] = True
+    elif low_v.endswith("a"):
+        raw_unit = "A"
+        hint = "current"
+    elif has_ohm_sym:
+        raw_unit = "Ω"
+        hint = "antenna" if abs(val - 300.0) < 1e-6 else "res"
+        st.extra["explicit_unit"] = True
+    elif (
+        low_v.endswith(("k", "r"))
+        or "meg" in low_v
+        or re.fullmatch(r"\d+[RrKkM]\d+", val_cand)
+    ):
+        hint = "res"
+        st.extra["explicit_unit"] = True
+    elif low_v.endswith(("u", "n", "p")) or re.fullmatch(r"\d+[UuNnPp]\d+", val_cand):
+        hint = "polcap" if (("u" in low_v) and val >= 1e-6) else "cap"
+    elif st.had_plus and re.fullmatch(r"\d+(?:\.\d+)?", val_cand):
+        # '+22' on an electrolytic capacitor -> 22u
+        val = val * 1e-6
+        hint = "polcap"
+    elif re.fullmatch(r"\d+(?:\.\d+)?", val_cand):
+        # Bare E24 integer (e.g. '47', '100', '220') or pot/power resistor
+        hint = "res" if (st.is_pot_taper or st.is_power_res) else None
+    return raw_unit, hint, val
 
-        norm_text = _format_normalized_value(val, raw_unit, hint)
-        if raw_unit:
-            val_extra["raw_unit"] = raw_unit
-        return {
-            "text": norm_text,
-            "role": "value",
-            "comp_hint": hint,
-            "parsed_value": val,
-            "orig_refdes": None,
-            "spice_model": None,
-            "multiplicity": 1,
-            "extra": val_extra,
-        }
 
-    return {
-        "text": t_raw,
-        "role": "other",
-        "comp_hint": None,
-        "parsed_value": None,
-        "orig_refdes": None,
-        "spice_model": None,
-        "multiplicity": 1,
-        "extra": {},
-    }
+def _rule_component_value(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Standard & RKM component values (100k, 4K7, 2u2, 47uF, 10n, 1Meg, 10mH, 12V, 300Ω, 100R, 47)."""
+    st = _init_value_state(ctx.t_norm)
+    _repair_value_ocr(st)
+    _strip_pot_taper_or_tolerance(st)
+    for stage_result in (
+        lambda: _strip_power_resistor_notation(st, ctx),
+        lambda: _classify_decimal_uf_cap(st, ctx),
+        lambda: _classify_turns_meg_inductor(st),
+    ):
+        res = stage_result()
+        if res is not None:
+            return res
+
+    has_ohm_sym = ("Ω" in st.val_cand) or ("ohm" in st.val_cand.lower())
+    # Repair non-E24 '55k'/'5.5k' OCR digit confusion ('6' misread as '5' on vintage 56K/5.6K resistors)
+    m_55k = re.fullmatch(r"(5\.?5)([Kk])", st.val_cand)
+    if m_55k:
+        st.val_cand = ("5.6" if "." in m_55k.group(1) else "56") + m_55k.group(2)
+    low_v = st.val_cand.lower()
+
+    rejected = _reject_fused_rkm(st.val_cand)
+    if rejected is not None:
+        return rejected
+
+    val = parse_spice_value(st.val_cand)
+    if val is None or not val > 0:
+        return None
+    rejected = _reject_parsed_fragment(st, val)
+    if rejected is not None:
+        return rejected
+    raw_unit, hint, val = _infer_value_unit(st, val, low_v, has_ohm_sym)
+    if not math.isfinite(val) or abs(val) >= 1e18:
+        return _token_result(ctx.t_raw)
+
+    norm_text = _format_normalized_value(val, raw_unit, hint)
+    if raw_unit:
+        st.extra["raw_unit"] = raw_unit
+    return _token_result(norm_text, role="value", comp_hint=hint, parsed_value=val, extra=st.extra)
+
+
+# Ordered classification rules: first rule returning a result wins.
+_CLASSIFY_RULES = (
+    ("cap_voltage_fragment", _rule_cap_voltage_fragment),
+    ("empty_norm", _rule_empty_norm),
+    ("zener_keyword", _rule_zener_keyword),
+    ("part_number", _rule_part_number),
+    ("net_label", _rule_net_label),
+    ("i_volt", _rule_i_volt),
+    ("refdes", _rule_refdes),
+    ("rkm_voltage", _rule_rkm_voltage),
+    ("dropped_micro", _rule_dropped_micro),
+    ("cap_voltage_pair", _rule_cap_voltage_pair),
+    ("source_waveform", _rule_source_waveform),
+    ("crystal_frequency", _rule_crystal_frequency),
+    ("percentage", _rule_percentage),
+    ("component_value", _rule_component_value),
+)
+
+
+def classify_text_token(raw_text: str) -> Dict[str, Any]:
+    """
+    Classify a single cleaned OCR token into structured electronics semantics:
+    Returns a dict with keys:
+      text, role, comp_hint, parsed_value, orig_refdes, spice_model, multiplicity, extra
+    """
+    t_raw = raw_text.strip()
+    if not t_raw or not _has_ascii_alnum(t_raw):
+        return _token_result("")
+
+    # Check bare antenna words before stripping spaces
+    if _RE_ANT_BARE.fullmatch(t_raw):
+        return _token_result("ANT", role="refdes", comp_hint="antenna", orig_refdes=t_raw if t_raw.upper() != "ANT" else None)
+
+    ctx = _build_token_ctx(t_raw)
+    for _name, rule in _CLASSIFY_RULES:
+        res = rule(ctx)
+        if res is not None:
+            return res
+    return _token_result(t_raw)
 
 
 def parse_shared_legend(raw_text: str) -> Optional[Dict[str, Any]]:
