@@ -34,6 +34,9 @@ import numpy as np
 
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
+import logging
+
+_log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -991,7 +994,7 @@ def _run_local_port_ocr(
                                 _, _, gx_c, gy_c = glyph_crops[gi]
                                 results.append((txt_s, float(sc_r), gx_c, gy_c))
         except Exception:
-            pass
+            _log.warning("external_ports._run_local_port_ocr: optional step failed", exc_info=True)
 
     return results
 

@@ -72,6 +72,8 @@ from .upload_harvester import (
 )
 from ..common.geometry import iou_xywh
 
+_log = logging.getLogger(__name__)
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_GEMINI_MODEL: str = "gemini-4-neon"
@@ -303,7 +305,7 @@ def _is_known_part_number_for_class(part_number: str, comp_cls: str) -> bool:
         if pn in VINTAGE_MODELS or pn.upper() in VINTAGE_MODELS:
             return True
     except Exception:
-        pass
+        _log.warning("teacher_distiller._is_known_part_number_for_class: optional step failed", exc_info=True)
     for pat, classes in _PART_NUM_CLASS_PATTERNS:
         if pat.match(pn):
             if norm_c in classes or any(_cls_family(c) == fam for c in classes):

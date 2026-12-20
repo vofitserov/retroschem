@@ -79,6 +79,9 @@ from .schema import (
     VectorGraph,
 )
 from ..common.geometry import stroke_width
+import logging
+
+_log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Public Dataclasses for Tile-Local Tracing & Boundary-Portal Stitching
@@ -2916,7 +2919,7 @@ def extract_large_schematic(
                                 _st.category = _classify_cat(_st)
                                 ocr_tokens.append(_st)
         except Exception:
-            pass
+            _log.warning("large_sheet_pipeline.extract_large_schematic: optional step failed", exc_info=True)
 
         # Component-anchored subscript & constrained-CTC RefDes rescue for ALL components
         # still missing a nearby compatible RefDes across the sheet (single batched pass!)
@@ -2938,7 +2941,7 @@ def extract_large_schematic(
                 if _rescued_refs:
                     ocr_tokens.extend(_rescued_refs)
         except Exception:
-            pass
+            _log.warning("large_sheet_pipeline.extract_large_schematic: optional step failed", exc_info=True)
 
         _reconcile_polcap_diode_spatial(elements, ocr_tokens)
         annotated_elements, ocr_tokens, net_flags = annotate_large_sheet_elements(elements, ocr_tokens)
@@ -3174,7 +3177,7 @@ def extract_large_schematic(
                                 elif sub_t.role == "refdes" and not el.refdes:
                                     el.refdes = sub_t.text
             except Exception:
-                pass
+                _log.warning("large_sheet_pipeline.extract_large_schematic: optional step failed", exc_info=True)
 
         roi_bin = _binarize_tile_fast(roi_gray, opts)
 

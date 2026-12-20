@@ -36,6 +36,9 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+import logging
+
+_log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     import numpy as np
@@ -346,7 +349,7 @@ def _inspect_raw_passthrough(
             if fmt == "GIF" and getattr(im, "n_frames", 1) == 1 and "transparency" not in im.info:
                 return raw_bytes, "image/gif", int(w), int(h)
     except Exception:
-        pass
+        _log.warning("fullres_previews._inspect_raw_passthrough: optional step failed", exc_info=True)
 
     ext = Path(filename or "").suffix.lower()
     if ext in (".png", ".jpg", ".jpeg", ".webp") and content_type:

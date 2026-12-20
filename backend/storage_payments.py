@@ -36,6 +36,9 @@ from .fullres_previews import (
     get_job_fullres_layer,
     render_fullres_layer,
 )
+import logging
+
+_log = logging.getLogger(__name__)
 
 PRICE_CENTS = 100  # $1.00 USD
 PRICE_CURRENCY = "usd"
@@ -794,7 +797,7 @@ class SchematicStore:
                         for fname, content in sorted(export_ltspice_asy_files(sch_obj).items()):
                             asy_entries.append((Path(fname).name, content.encode("utf-8")))
                     except Exception:
-                        pass
+                        _log.warning("storage_payments.get_paid_download: optional step failed", exc_info=True)
 
             with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr(f"{stem}.asc", (job_dir / "schematic.asc").read_bytes())

@@ -36,6 +36,9 @@ import numpy as np
 
 from .ocr_recall_config import OCRRecallConfig
 from ..common.geometry import stroke_width
+import logging
+
+_log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Public Dataclasses
@@ -187,7 +190,7 @@ def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
         if scored is not None and float(scored[0]) >= 0.65:
             return True
     except Exception:
-        pass
+        _log.warning("text_remover.is_plus_cross_cc: optional step failed", exc_info=True)
 
     # Explicit 4-white-corner-quadrant + 4-protruding-arm cross check (catches bold-bar '+'
     # marks like Pioneer SX-780 '+C29' where one bar is ~40% of box height!)

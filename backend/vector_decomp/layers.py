@@ -91,6 +91,9 @@ from .schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
 from .vectorizer import vectorize_schematic
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
 from ..common.geometry import iou_xywh
+import logging
+
+_log = logging.getLogger(__name__)
 
 try:
     from backend.vision_model.detector import get_detector as _get_vision_detector
@@ -1379,7 +1382,7 @@ def extract_text_layer(
                     extra_erase_mask=combined_gray_mask,
                 )
         except Exception:
-            pass
+            _log.warning("layers.extract_text_layer: optional step failed", exc_info=True)
 
     final_text_mask = ((bg_layer.clean_binary > 0) & (no_text_binary == 0)).astype(np.uint8) * 255
 
@@ -2884,7 +2887,7 @@ def label_circuit_from_layers(
                             tokens_work = filtered_toks
                             rescued_vertical_count += 1
             except Exception:
-                pass
+                _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
 
             # 5b2. Component-anchored subscript & constrained-CTC RefDes rescue for ALL components
             #      still missing a nearby compatible RefDes (horizontal, vertical, transistors, ICs)
@@ -2933,7 +2936,7 @@ def label_circuit_from_layers(
                         tokens_work = filtered_toks_r
                         rescued_vertical_count += 1
             except Exception:
-                pass
+                _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
 
         # 5c. Pre-OCR polcap/diode disambiguation (using Layer 2 tokens)
         if vision_active and tokens_work:

@@ -25,6 +25,9 @@ import cv2
 import numpy as np
 
 from .schema import AnnotatedTextToken, DetectedElement
+import logging
+
+_log = logging.getLogger(__name__)
 
 BBox = Tuple[int, int, int, int]
 
@@ -849,7 +852,7 @@ def recognize_vertical_crops_dual_orientation(
                                 else tight_0_imgs[idx_i]
                             )
         except Exception:
-            pass
+            _log.warning("vertical_ocr.recognize_vertical_crops_dual_orientation: optional step failed", exc_info=True)
 
     # Optional lowered-subscript retry for short RefDes glyphs like 'R.', 'R', 'C.', 'Rs'
     if enable_subscript_retry:

@@ -47,6 +47,9 @@ from backend.vision_model.schema import (
     VisionJunction,
     VisionResult,
 )
+import logging
+
+_log = logging.getLogger(__name__)
 
 BBox = Tuple[int, int, int, int]
 
@@ -2156,7 +2159,7 @@ def fuse_vision_and_vector(
                         filtered_toks.append(rtok)
                         tokens_copy = filtered_toks
         except Exception:
-            pass
+            _log.warning("fusion.fuse_vision_and_vector: optional step failed", exc_info=True)
 
     if geom.vision_active:
         _reconcile_polcap_diode_with_ocr_before_assign(

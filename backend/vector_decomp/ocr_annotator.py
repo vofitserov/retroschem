@@ -36,6 +36,9 @@ from ..vintage_library import (
 )
 from .ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from .schema import AnnotatedTextToken, DetectedElement
+import logging
+
+_log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Lazy singleton & thread-safe worker pool for 100% pure-ONNX SchematicOCREngine
@@ -3485,7 +3488,7 @@ def _run_native_schematic_ocr_pass(
                     ):
                         recognized[idx_i] = (sdet, s_clean, float(s_sc), s_dir)
         except Exception:
-            pass
+            _log.warning("ocr_annotator._run_native_schematic_ocr_pass: optional step failed", exc_info=True)
 
     # Dangling hyphenated part-number ink extension:
     # When YOLO clips a hyphenated part number to a bare '-140' / '-463' / 'WZ-' stub
@@ -3609,7 +3612,7 @@ def _run_native_schematic_ocr_pass(
                     ):
                         recognized[idx_h] = (hdet, h_clean, float(h_sc), h_dir)
         except Exception:
-            pass
+            _log.warning("ocr_annotator._run_native_schematic_ocr_pass: optional step failed", exc_info=True)
 
     # Overlapping & multi-fragment same-orientation chain union recovery:
     # When a dash-dot outline, stipple, giant font, or tile seam splits a single label
@@ -3779,7 +3782,7 @@ def _run_native_schematic_ocr_pass(
                         if k not in drop_idxs
                     ]
         except Exception:
-            pass
+            _log.warning("ocr_annotator._run_native_schematic_ocr_pass: optional step failed", exc_info=True)
 
     # Pixel-verified decimal-dot recovery on eligible H & V detections ('47M'->'4.7M', '82K'->'8.2K')
     from .vertical_ocr import recover_missing_decimal_dot
@@ -4252,7 +4255,7 @@ def _extract_cc_residual_raw_items(
                 for idx_r, rr in zip(cc_check_idxs, r_res):
                     rapid_agree[idx_r] = (str(rr[0] or "").strip(), float(rr[1] or 0.0))
             except Exception:
-                pass
+                _log.warning("ocr_annotator._extract_cc_residual_raw_items: optional step failed", exc_info=True)
 
     # 7. Strict precision gate on CC residual detections
     out_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
@@ -4764,7 +4767,7 @@ def _rescue_single_letter_subscript_probes(
                             t.score = best_sc
                             t.category = classify_token_category(t)
         except Exception:
-            pass
+            _log.warning("ocr_annotator._rescue_single_letter_subscript_probes: optional step failed", exc_info=True)
 
     kept: List[AnnotatedTextToken] = []
     for t in tokens:
@@ -5129,7 +5132,7 @@ def extract_ocr_tokens(
             classify_cat_fn=classify_token_category,
         )
     except Exception:
-        pass
+        _log.warning("ocr_annotator.extract_ocr_tokens: optional step failed", exc_info=True)
 
     # Rescue single-letter RefDes subscript stubs ('C' -> 'C111') and prune un-upgraded probes
     src_g_prb = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
@@ -9078,7 +9081,7 @@ def extract_local_ocr_for_elements(
             classify_cat_fn=classify_token_category,
         )
     except Exception:
-        pass
+        _log.warning("ocr_annotator.extract_local_ocr_for_elements: optional step failed", exc_info=True)
 
     src_gray_prb = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if is_color else gray
     deduped_tokens = _rescue_single_letter_subscript_probes(src_gray_prb, deduped_tokens)
@@ -9631,7 +9634,7 @@ def _rescue_unlabeled_component_side_refdes(
                     txt_c = recover_missing_decimal_dot(str(txt_r or ""), crop_p)
                     active_preds.append((el, nr, nv, npn, gbox, txt_c, float(sc_r), "H"))
             except Exception:
-                pass
+                _log.warning("ocr_annotator._rescue_unlabeled_component_side_refdes: optional step failed", exc_info=True)
         if active_v_jobs:
             try:
                 v_rot = [cv2.rotate(j[5], cv2.ROTATE_90_CLOCKWISE) for j in active_v_jobs]
@@ -9641,7 +9644,7 @@ def _rescue_unlabeled_component_side_refdes(
                     txt_c = recover_missing_decimal_dot(str(txt_r or ""), crop_up)
                     active_preds.append((el, nr, nv, npn, gbox, txt_c, float(sc_r), vdir))
             except Exception:
-                pass
+                _log.warning("ocr_annotator._rescue_unlabeled_component_side_refdes: optional step failed", exc_info=True)
 
         best_active_ref: Dict[str, Tuple[float, Tuple[int, int, int, int], str, Dict[str, Any], str]] = {}
         best_active_val: Dict[str, Tuple[float, Tuple[int, int, int, int], str, Dict[str, Any], str]] = {}

@@ -36,6 +36,9 @@ import numpy as np
 
 from .anomaly_miner import analyze_extraction_anomalies, extract_hard_crop_images
 from ..common.geometry import iou_xywh
+import logging
+
+_log = logging.getLogger(__name__)
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -275,7 +278,7 @@ def load_golden_exclusions(
                     excluded_ocr_tile_ids.add(tid.lower())
                     excluded_ocr_tile_ids.add(_norm_key(tid))
         except Exception:
-            pass
+            _log.warning("upload_harvester.load_golden_exclusions: optional step failed", exc_info=True)
 
     # Merge explicit caller-provided exclude_golden_rects (applied directly in image coords)
     if extra_rects:
@@ -589,7 +592,7 @@ def _get_class_to_id() -> Dict[str, int]:
         for name, cid in SCHEMA_CLASS_TO_ID.items():
             mapping[str(name)] = int(cid)
     except Exception:
-        pass
+        _log.warning("upload_harvester._get_class_to_id: optional step failed", exc_info=True)
     return mapping
 
 
@@ -893,7 +896,7 @@ def _locate_job_image(job_dir: Path, metadata: Dict[str, Any]) -> Tuple[Optional
                 if ti_max < int(round(orig_max * 0.90)):
                     return orig_path, False
             except Exception:
-                pass
+                _log.warning("upload_harvester._locate_job_image: optional step failed", exc_info=True)
 
     if ti_path is not None:
         return ti_path, True
@@ -971,7 +974,7 @@ def harvest_archive_uploads(
             if isinstance(loaded, dict):
                 state.update(loaded)
         except Exception:
-            pass
+            _log.warning("upload_harvester.harvest_archive_uploads: optional step failed", exc_info=True)
     harvested_jobs: Dict[str, Any] = dict(state.get("harvested_jobs") or {})
     harvested_shas: Dict[str, str] = dict(state.get("harvested_sha256s") or {})
     skipped_golden: Dict[str, Any] = dict(state.get("skipped_golden_jobs") or {})
@@ -2265,7 +2268,7 @@ def harvest_self_labeled_ocr_crops(
                     if parent_pbb is None:
                         parent_pbb = m_tm.get("pixel_bbox")
                 except Exception:
-                    pass
+                    _log.warning("upload_harvester.harvest_self_labeled_ocr_crops: optional step failed", exc_info=True)
 
         # Index clean high-confidence components
         clean_comps = [

@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -34,6 +34,9 @@ import numpy as np
 from .electronics_ocr import is_electronics_ocr_available, recognize_general_ocr_crops
 from .ocr_annotator import _get_ocr_engine
 from .schema import AnnotatedTextToken, DetectedElement
+import logging
+
+_log = logging.getLogger(__name__)
 
 _DIGIT_REPAIR_TABLE = str.maketrans({
     "I": "1",
@@ -187,7 +190,7 @@ def _recognize_isolated_pin_crops(
                             best_confs[idx] = float(conf)
             return results
         except Exception:
-            pass
+            _log.warning("ic_pin_extractor._recognize_isolated_pin_crops: optional step failed", exc_info=True)
 
     # Fallback when electronics_ocr weights are absent (e.g. mocked engine in tests)
     for idx, g in zip(valid_indices, raw_valid):

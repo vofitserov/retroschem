@@ -21,6 +21,9 @@ import os
 from pathlib import Path
 import threading
 from typing import Any, Dict, Iterator, Optional, Union
+import logging
+
+_log = logging.getLogger(__name__)
 
 TUNED_CONFIG_PATH: Path = Path(__file__).resolve().parent / "ocr_recall_tuned.json"
 
@@ -198,7 +201,7 @@ def load_ocr_recall_config(path: Optional[Union[str, Path]] = None) -> OCRRecall
             cfg_dict = raw.get("config") if isinstance(raw.get("config"), dict) else raw
             return OCRRecallConfig.from_dict(cfg_dict)
     except Exception:
-        pass
+        _log.warning("ocr_recall_config.load_ocr_recall_config: optional step failed", exc_info=True)
     return OCRRecallConfig()
 
 

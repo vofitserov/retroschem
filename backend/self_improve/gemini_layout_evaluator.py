@@ -39,6 +39,8 @@ from backend.vintage_library import (
     transform_point,
 )
 
+_log = logging.getLogger(__name__)
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_GEMINI_MODEL: str = "gemini-4-neon"
@@ -1968,7 +1970,7 @@ def _ensure_ssl_certs() -> None:
 
             os.environ["SSL_CERT_FILE"] = certifi.where()
         except Exception:
-            pass
+            _log.warning("gemini_layout_evaluator._ensure_ssl_certs: optional step failed", exc_info=True)
 
 
 def build_gemini_client(
@@ -1986,7 +1988,7 @@ def build_gemini_client(
 
         return _build_client(project=project, location=location, timeout_ms=timeout_ms)
     except Exception:
-        pass
+        _log.warning("gemini_layout_evaluator.build_gemini_client: optional step failed", exc_info=True)
 
     from google import genai
     from google.genai import types

@@ -44,6 +44,24 @@ GOLDEN_KEYS = (
 LOWER_IS_BETTER = {"hard_negative_fps", "auto_number_violations", "false_junction_on_plus_rate"}
 
 
+# Untracked (gitignored) data the gate needs; symlinked from RETROSCHEM_DATA_ROOT when the
+# gate runs inside a separate git worktree / workspace copy.
+_UNTRACKED_DATA = ["training/tiles_1000", "training/multi_brand_tiles/images"]
+
+
+def _ensure_data() -> None:
+    import os
+
+    root = os.environ.get("RETROSCHEM_DATA_ROOT")
+    if not root:
+        return
+    for rel in _UNTRACKED_DATA:
+        dst, src = REPO / rel, Path(root) / rel
+        if not dst.exists() and src.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.symlink_to(src, target_is_directory=True)
+
+
 def _inputs(full: bool) -> List[Path]:
     man = json.loads(TILES_MANIFEST.read_text())
     tiles = [REPO / t["repo_image_path"] for t in man["tiles"] if t.get("in_gemini_eval_subset")]
@@ -162,6 +180,7 @@ def main() -> int:
     ap.add_argument("--baseline", type=Path)
     ap.add_argument("--full", action="store_true", help="also fingerprint 134 MP full sheets")
     args = ap.parse_args()
+    _ensure_data()
 
     if args.mode == "snapshot":
         snap = snapshot(args.full)

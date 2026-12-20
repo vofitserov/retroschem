@@ -26,6 +26,9 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import cv2
 import numpy as np
+import logging
+
+_log = logging.getLogger(__name__)
 
 try:
     import onnxruntime as ort
@@ -161,7 +164,7 @@ def _load_sidecar_meta(onnx_path: Path) -> Dict[str, Any]:
                 if raw.get("model_version"):
                     meta["model_version"] = str(raw["model_version"])
         except Exception:
-            pass
+            _log.warning("electronics_ocr._load_sidecar_meta: optional step failed", exc_info=True)
     return meta
 
 
