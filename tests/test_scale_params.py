@@ -170,3 +170,31 @@ def test_color_params_are_overridable():
 def test_scale_module_exports():
     for n in scale.__all__:
         assert hasattr(scale, n), n
+
+
+def test_tuned_overlay_disabled_by_default(tmp_path, monkeypatch):
+    from backend.common.scale import TUNED_ENV, ScaleParams, load_tuned_overlay
+
+    monkeypatch.delenv(TUNED_ENV, raising=False)
+    p = tmp_path / "tuned.json"
+    p.write_text(json.dumps({"enabled": False, "params": {"alpha_trace": 0.5}}))
+    assert load_tuned_overlay(p) == {}
+    assert ScaleParams.load(tuned_path=p).base_values()["alpha_trace"] == 0.0
+    monkeypatch.setenv(TUNED_ENV, "1")
+    assert load_tuned_overlay(p) == {"alpha_trace": 0.5}
+    assert ScaleParams.load(tuned_path=p).base_values()["alpha_trace"] == 0.5
+    monkeypatch.delenv(TUNED_ENV)
+    p.write_text(json.dumps({"enabled": True, "params": {"alpha_trace": 0.25}}))
+    assert ScaleParams.load(tuned_path=p).base_values()["alpha_trace"] == 0.25
+    assert load_tuned_overlay(p, force=False) == {}
+    p.write_text(json.dumps({"enabled": True, "params": {"bogus": 1}}))
+    with pytest.raises(ValueError):
+        ScaleParams.load(tuned_path=p)
+    assert load_tuned_overlay(tmp_path / "missing.json") == {}
+
+
+def test_shipped_overlay_inactive():
+    # The process registry must equal the JSON defaults unless the overlay is explicitly enabled
+    reg = registry()
+    if not reg.tuned:
+        assert reg.base_values() == reg.defaults()

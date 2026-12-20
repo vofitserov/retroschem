@@ -15,7 +15,8 @@ Two pieces:
   this module). Each entry has a default (== the legacy literal), a group, a kind
   and a description. Values can be overridden in-process with
   `override_params({...})` (for tuners / tests). Resolution order:
-  active overrides (innermost wins) > JSON default.
+  active overrides (innermost wins) > tuned overlay `scale_params_tuned.json` (only when it
+  says `"enabled": true` or env `RETROSCHEM_SCALE_TUNED=1`) > JSON default.
 
 Scaling rule (per group `g` with basis `b` in {stroke, symbol, text}):
 
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import os
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -39,6 +41,8 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, TypeV
 import numpy as np
 
 PARAMS_PATH: Path = Path(__file__).resolve().parent / "scale_params.json"
+TUNED_PATH: Path = Path(__file__).resolve().parent / "scale_params_tuned.json"
+TUNED_ENV = "RETROSCHEM_SCALE_TUNED"
 
 _BASES = ("stroke", "symbol", "text")
 Number = Union[int, float]
@@ -69,12 +73,16 @@ class ParamSpec:
 class ScaleParams:
     """Registry of named parameters + group definitions loaded from JSON."""
 
-    def __init__(self, specs: Dict[str, ParamSpec], groups: Dict[str, Dict[str, Any]]):
+    def __init__(self, specs: Dict[str, ParamSpec], groups: Dict[str, Dict[str, Any]], tuned: Optional[Dict[str, Any]] = None):
         self.specs = specs
         self.groups = groups
+        self.tuned: Dict[str, Any] = dict(tuned or {})
+        unknown = [k for k in self.tuned if k not in specs]
+        if unknown:
+            raise ValueError(f"tuned overlay has unknown scale params: {unknown}")
 
     @classmethod
-    def load(cls, path: Path = PARAMS_PATH) -> "ScaleParams":
+    def load(cls, path: Path = PARAMS_PATH, tuned_path: Optional[Path] = TUNED_PATH) -> "ScaleParams":
         data = json.loads(Path(path).read_text())
         groups: Dict[str, Dict[str, Any]] = {k: dict(v) for k, v in (data.get("groups") or {}).items()}
         specs: Dict[str, ParamSpec] = {}
@@ -98,13 +106,37 @@ class ScaleParams:
                 raise ValueError(f"group {g!r}: unknown basis {basis!r}")
             if basis is not None and f"alpha_{g}" not in specs:
                 raise ValueError(f"group {g!r} has basis {basis!r} but no alpha_{g} param")
-        return cls(specs, groups)
+        return cls(specs, groups, load_tuned_overlay(tuned_path) if tuned_path is not None else None)
 
     def defaults(self) -> Dict[str, Any]:
         return {n: s.default for n, s in self.specs.items()}
 
+    def base_values(self) -> Dict[str, Any]:
+        """JSON defaults with the tuned overlay applied (when enabled)."""
+        vals = self.defaults()
+        vals.update(self.tuned)
+        return vals
+
     def basis(self, group: str) -> Optional[str]:
         return self.groups[group].get("basis")
+
+
+def load_tuned_overlay(path: Path = TUNED_PATH, *, force: Optional[bool] = None) -> Dict[str, Any]:
+    """Tuned parameter overlay from `scale_params_tuned.json`.
+
+    Applied only when the file says `"enabled": true` or env `RETROSCHEM_SCALE_TUNED=1`
+    (`force` overrides both). Disabled by default so shipped behaviour == JSON defaults.
+    """
+    p = Path(path)
+    if not p.is_file():
+        return {}
+    data = json.loads(p.read_text())
+    if force is None:
+        env = os.environ.get(TUNED_ENV, "").strip().lower()
+        enabled = bool(data.get("enabled", False)) or env in ("1", "true", "yes", "on")
+    else:
+        enabled = force
+    return dict(data.get("params") or {}) if enabled else {}
 
 
 _LOCK = threading.RLock()
@@ -121,14 +153,14 @@ def registry() -> ScaleParams:
             if _REGISTRY is None:
                 reg = ScaleParams.load()
                 _EFFECTIVE.clear()
-                _EFFECTIVE.update(reg.defaults())
+                _EFFECTIVE.update(reg.base_values())
                 _REGISTRY = reg
     return _REGISTRY
 
 
 def _recompute_effective() -> None:
     reg = registry()
-    eff = reg.defaults()
+    eff = reg.base_values()
     for layer in _OVERRIDES:
         eff.update(layer)
     _EFFECTIVE.clear()
@@ -371,6 +403,8 @@ def sheet_stroke_width(gray: np.ndarray, *, win: int = 1024, n: int = 3) -> Opti
 
 __all__ = [
     "PARAMS_PATH",
+    "TUNED_PATH",
+    "load_tuned_overlay",
     "ParamSpec",
     "ScaleParams",
     "ScaleContext",
