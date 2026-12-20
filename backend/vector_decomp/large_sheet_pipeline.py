@@ -42,7 +42,6 @@ from .large_sheet.common import (
     _shift_token_local,
 )
 from .large_sheet.detections import (
-    _filter_ocr_text_ghosts_spatial,
     _reconcile_polcap_diode_spatial,
     _vision_result_to_global_elements,
 )
@@ -77,7 +76,6 @@ __all__ = [
     "_build_fast_tile_vg",
     "_build_large_sheet_previews",
     "_encode_png_b64",
-    "_filter_ocr_text_ghosts_spatial",
     "_globalize_tile_trace",
     "_is_large_sheet_global_rail",
     "_mask_local_ocr_boxes",

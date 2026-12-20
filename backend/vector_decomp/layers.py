@@ -1776,7 +1776,6 @@ def extract_components_layer(
     geom = fuse_vision_and_vector_geometry(
         vision_res=vision_res,
         vg=vg,
-        ocr_tokens_for_ghost_guard=text_layer.tokens if text_layer.tokens else None,
         binary=sym_bin,
         gray=text_layer.no_text_gray,
         bgr=text_layer.no_text_bgr,

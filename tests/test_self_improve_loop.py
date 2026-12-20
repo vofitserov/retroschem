@@ -1405,7 +1405,7 @@ def test_empty_vision_fusion_guard_hard_negatives_and_orchestrator_wiring(
       3. `training/run_self_improve.py` Step 1c (`harvest_hard_negative_tiles`) wiring across
          `eval_only`, `dry_run`, disabled, and offline `--skip-teacher` autonomous cycles.
     """
-    from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+    from backend.vector_decomp.schema import VectorGraph
     from backend.vision_model.fusion import fuse_vision_and_vector_geometry
     from backend.vision_model.schema import VisionDetection, VisionJunction, VisionResult
 
@@ -1424,7 +1424,7 @@ def test_empty_vision_fusion_guard_hard_negatives_and_orchestrator_wiring(
     assert res_empty.vision_active is True
     assert res_empty.elements == [], f"Expected empty-vision tile to yield no components, got {res_empty.elements}"
 
-    # (b) Active YOLO with a real component next to an OCR text token -> keep the real component
+    # (b) Active YOLO with a real component -> keep the real component
     vis_with_real = VisionResult(
         detections=[
             VisionDetection(
@@ -1440,19 +1440,9 @@ def test_empty_vision_fusion_guard_hard_negatives_and_orchestrator_wiring(
         image_width=800,
         image_height=800,
     )
-    ocr_tok = AnnotatedTextToken(
-        text="CAPACITORS",
-        raw_text="CAPACITORS",
-        cx=340.0,
-        cy=212.0,
-        bbox=(290, 198, 100, 28),
-        score=0.93,
-        role="other",
-    )
     res_ocr_guard = fuse_vision_and_vector_geometry(
         vision_res=vis_with_real,
         vg=vg_hn,
-        ocr_tokens_for_ghost_guard=[ocr_tok],
     )
     assert res_ocr_guard.vision_active is True
     assert len(res_ocr_guard.elements) == 1

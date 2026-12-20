@@ -3,7 +3,7 @@
 
 Usage:
   ./.venv/bin/python tools/ablate.py                 # baseline + every ablation
-  ./.venv/bin/python tools/ablate.py baseline tri_opamps
+  ./.venv/bin/python tools/ablate.py baseline diag_bridge_diodes
 """
 from __future__ import annotations
 
@@ -35,9 +35,7 @@ def _empty(*_a: Any, **_k: Any) -> list:
 # name -> list of (module, attribute, replacement)
 ABLATIONS: Dict[str, List[Tuple[str, str, Callable]]] = {
     "baseline": [],
-    "tri_opamps": [("backend.vector_decomp.layers", "detect_triangular_opamps", _empty)],
     "text_removed_rescue": [("backend.vector_decomp.layers", "_filter_and_rescue_text_removed_vision_dets", _noop)],
-    "erased_dip_rescue": [("backend.vector_decomp.layers", "_maybe_rescue_erased_dip_ics", _noop)],
     "diode_polcap_pixel": [
         ("backend.vector_decomp.layers", "reconcile_diodes_and_polcaps_pixel", _noop),
         ("backend.vision_model.fusion", "reconcile_diodes_and_polcaps_pixel", _noop),

@@ -32,9 +32,7 @@ from backend.vector_decomp.diode_verifier import (
 from backend.vector_decomp.ports import find_ports_for_bbox
 from backend.vector_decomp.ocr_annotator import classify_text_token
 from backend.vector_decomp.schema import (
-    AnnotatedTextToken,
     DetectedElement,
-    VecSegment,
     VectorGraph,
 )
 from backend.vision_model.schema import VisionDetection, VisionResult
@@ -116,34 +114,6 @@ def _bbox_metrics(b1: BBox, b2: BBox) -> Tuple[float, float, float]:
     return iou, contain, cdist
 
 
-def _point_to_seg_dist(px: float, py: float, s: VecSegment) -> float:
-    dx = s.x2 - s.x1
-    dy = s.y2 - s.y1
-    l2 = dx * dx + dy * dy
-    if l2 < 1e-9:
-        return math.hypot(px - s.x1, py - s.y1)
-    t = max(0.0, min(1.0, ((px - s.x1) * dx + (py - s.y1) * dy) / l2))
-    return math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy))
-
-
-def _is_border_terminal_distractor(det: VisionDetection, vg: VectorGraph) -> bool:
-    """Reject low-confidence circular voltage/transistor FPs sitting directly on dash-dot PCB borders."""
-    if det.confidence >= 0.62:
-        return False
-    if det.comp_type not in ("voltage", "npn", "pnp", "njf", "pjf"):
-        return False
-    border_segs = getattr(vg, "border_segments", None) or []
-    if not border_segs:
-        return False
-    rad = 0.5 * max(det.bbox[2], det.bbox[3])
-    if rad > 26.0:
-        return False
-    for bs in border_segs:
-        if _point_to_seg_dist(det.cx, det.cy, bs) <= max(6.0, 0.75 * rad):
-            return True
-    return False
-
-
 # ---------------------------------------------------------------------------
 # Vision Detection Filtering, Cross-Class NMS & Conversion
 # ---------------------------------------------------------------------------
@@ -154,7 +124,7 @@ def _filter_and_dedup_vision_detections(
     vision_conf_thresh: float,
 ) -> List[Tuple[VisionDetection, Optional[Tuple[str, float]]]]:
     """
-    Filter low-confidence/border-distractor vision detections and resolve overlapping
+    Filter low-confidence vision detections and resolve overlapping
     multi-class predictions on the same symbol (recording runner-up alt class for OCR).
     """
     filtered: List[VisionDetection] = []
@@ -175,8 +145,6 @@ def _filter_and_dedup_vision_detections(
             if max(bw_i, bh_i) < 56 and abs(bw_i - bh_i) <= 14 and det.confidence < 0.85:
                 continue
         if det.confidence < thr:
-            continue
-        if _is_border_terminal_distractor(det, vg):
             continue
         # Reject low-conf circular voltage/transistor FPs directly overlapped by a stronger YOLO ext_port
         if det.comp_type in ("voltage", "npn", "pnp", "njf", "pjf") and det.confidence < 0.55:
@@ -409,77 +377,6 @@ def _infer_missing_structural_metadata(el: DetectedElement, vg: VectorGraph) -> 
             ann["core_type"] = "air"
 
 
-def _is_ocr_text_ghost_vision_fp(
-    el: DetectedElement,
-    ocr_tokens: Sequence[AnnotatedTextToken],
-    vg: VectorGraph,
-) -> bool:
-    """
-    Detect vision-only `antenna` or `ind` false positives fired directly on bold schematic
-    text glyphs (e.g., `VC1`/`TC1`/`TC2`/`T1` read as whip antenna, or `2SC945A`/`2SA733`
-    read as cursive inductor coils) when there is zero supporting vector/magnetic geometry.
-    """
-    if el.comp_type not in ("antenna", "ind"):
-        return False
-    if el.annotations.get("source") != "vision":
-        return False
-
-    ex, ey, ew, eh = el.bbox
-    e_area = float(max(1, ew * eh))
-
-    # Count vector arcs inside bbox for `ind` (keep real multi-arc coils unless completely
-    # covered by a high-confidence alphanumeric part_number / label box!)
-    arc_hits = 0
-    if el.comp_type == "ind":
-        arc_hits = sum(
-            1
-            for a in vg.arcs
-            if (ex - 6) <= a.cx <= (ex + ew + 6) and (ey - 6) <= a.cy <= (ey + eh + 6)
-        )
-        # Reject skinny low-confidence vision-only `ind` FPs (e.g. terminal dot + vertical wire)
-        # that have 0-1 tiny arcs and zero magnetic/vector coil support.
-        if el.confidence < 0.56 and min(ew, eh) <= 18 and arc_hits <= 1:
-            return True
-
-    for tok in ocr_tokens:
-        if tok.score < 0.44:
-            continue
-        if tok.role not in ("refdes", "part_number", "value", "net", "multi_refdes", "other"):
-            continue
-        if tok.role == "other":
-            alnum_cnt = sum(1 for ch in tok.text if ch.isalnum())
-            if alnum_cnt < 2 or tok.score < 0.45:
-                continue
-        # Never suppress a real antenna sitting near an explicit `ANT*` label
-        if el.comp_type == "antenna" and tok.comp_hint == "antenna":
-            continue
-        tx, ty, tw, th = tok.bbox
-        ix0 = max(ex, tx)
-        iy0 = max(ey, ty)
-        ix1 = min(ex + ew, tx + tw)
-        iy1 = min(ey + eh, ty + th)
-        if ix1 <= ix0 or iy1 <= iy0:
-            continue
-        inter = float((ix1 - ix0) * (iy1 - iy0))
-        t_area = float(max(1, tw * th))
-        min_cov = inter / max(1.0, min(e_area, t_area))
-        det_cov = inter / e_area
-        tok_center_in = (ex - 4) <= tok.cx <= (ex + ew + 4) and (ey - 4) <= tok.cy <= (ey + eh + 4)
-
-        if el.comp_type == "ind":
-            # A strong part_number / value / text token covering >= 65% of a vision-only `ind` box
-            # (e.g. bold rounded `2SA733`, `2SC945A`, `-32V`, `21V`) is text, not a coil!
-            if det_cov >= 0.65 and tok.score >= 0.45:
-                return True
-            if arc_hits < 2 and ((min_cov >= 0.48 and det_cov >= 0.25) or (tok_center_in and min_cov >= 0.42)):
-                return True
-        else:
-            if (min_cov >= 0.48 and det_cov >= 0.20) or (tok_center_in and min_cov >= 0.42):
-                return True
-
-    return False
-
-
 # ---------------------------------------------------------------------------
 # Post-OCR Borderline Visual Class Reconciliation
 # ---------------------------------------------------------------------------
@@ -623,78 +520,6 @@ def _classify_junction_dot_vs_tee(
     if is_vec_tee and diag_hits <= 2:
         return "tee"
     return "dot" if arms >= 4 or disk_fill >= 0.80 else "tee"
-
-
-def _extract_vector_plain_crossings(
-    vg: VectorGraph,
-    existing_junctions: Sequence[Tuple[float, float, float]],
-    existing_crossings: Sequence[Tuple[float, float, float]],
-    elements: Sequence[DetectedElement],
-    *,
-    binary: Optional[np.ndarray] = None,
-) -> List[Tuple[float, float, float]]:
-    """
-    Detect pure vector 4-way non-dot orthogonal wire crossings (H wire crossing V wire
-    strictly in both interiors without a filled solder dot) not already claimed by a
-    junction, existing crossing, or component body.
-    """
-    if not vg.wire_segments:
-        return []
-    sw = max(1.2, float(vg.avg_stroke_width or 2.0))
-    merge_r = max(9.0, 2.8 * sw)
-    merge_r2 = merge_r * merge_r
-    margin = max(6.0, 2.5 * sw)
-
-    h_segs = []
-    v_segs = []
-    for s in vg.wire_segments:
-        if s.orient == "H":
-            x_lo, x_hi = min(s.x1, s.x2), max(s.x1, s.x2)
-            if x_hi - x_lo >= 2.0 * margin:
-                h_segs.append((0.5 * (s.y1 + s.y2), x_lo, x_hi))
-        elif s.orient == "V":
-            y_lo, y_hi = min(s.y1, s.y2), max(s.y1, s.y2)
-            if y_hi - y_lo >= 2.0 * margin:
-                v_segs.append((0.5 * (s.x1 + s.x2), y_lo, y_hi))
-
-    extra: List[Tuple[float, float, float]] = []
-    for hy, hx0, hx1 in h_segs:
-        for vx, vy0, vy1 in v_segs:
-            if not (hx0 + margin <= vx <= hx1 - margin and vy0 + margin <= hy <= vy1 - margin):
-                continue
-            if any((vx - j[0]) ** 2 + (hy - j[1]) ** 2 <= merge_r2 for j in existing_junctions):
-                continue
-            if any((vx - c[0]) ** 2 + (hy - c[1]) ** 2 <= merge_r2 for c in existing_crossings):
-                continue
-            if any((vx - c[0]) ** 2 + (hy - c[1]) ** 2 <= merge_r2 for c in extra):
-                continue
-            # Ignore crossings strictly inside a component body
-            in_comp = False
-            for el in elements:
-                bx, by, bw, bh = el.bbox
-                if (bx + 2) <= vx <= (bx + bw - 2) and (by + 2) <= hy <= (by + bh - 2):
-                    in_comp = True
-                    break
-            if in_comp:
-                continue
-            # Verify no filled solder dot at this crossing
-            if binary is not None:
-                kind_chk = _classify_junction_dot_vs_tee(
-                    vx, hy, has_vec_dot=False, is_vec_tee=False, binary=binary, stroke_w=sw
-                )
-                # Double check diagonals specifically (a plain 4-way crossing has 4 arms but empty diagonals!)
-                h_b, w_b = binary.shape[:2]
-                ix, iy = int(round(vx)), int(round(hy))
-                d_diag = max(2, int(round(1.15 * sw)))
-                diag_hits = sum(
-                    1
-                    for dx_s, dy_s in ((-d_diag, -d_diag), (d_diag, -d_diag), (-d_diag, d_diag), (d_diag, d_diag))
-                    if 0 <= ix + dx_s < w_b and 0 <= iy + dy_s < h_b and binary[iy + dy_s, ix + dx_s] > 0
-                )
-                if diag_hits >= 3 and kind_chk == "dot":
-                    continue
-            extra.append((round(float(vx), 2), round(float(hy), 2), 0.74))
-    return extra
 
 
 def _reconcile_vision_variable_passives_pixel(
@@ -939,7 +764,6 @@ def _fuse_junctions_and_crossings_typed(
     cap_plus_suppress_conf: float = 0.35,
     cap_plus_suppress_radius_px: float = 14.0,
     binary: Optional[np.ndarray] = None,
-    elements: Optional[Sequence[DetectedElement]] = None,
 ) -> Tuple[
     List[Tuple[float, float, float]],
     List[Tuple[float, float, float]],
@@ -1067,15 +891,6 @@ def _fuse_junctions_and_crossings_typed(
         if ci not in suppressed_cross:
             final_crosses.append((round(c[0], 2), round(c[1], 2), round(float(c[2]), 4)))
 
-    # Add pure-vector 4-way non-dot orthogonal wire crossings not already detected
-    if elements is not None:
-        vec_crosses = _extract_vector_plain_crossings(
-            vg, final_juncs, final_crosses, elements, binary=binary
-        )
-        if cap_plus_pts:
-            vec_crosses = [vc for vc in vec_crosses if not _near_cap_plus(vc[0], vc[1])]
-        final_crosses.extend(vec_crosses)
-
     return final_juncs, dot_juncs, tee_juncs, final_crosses
 
 
@@ -1087,7 +902,6 @@ def fuse_vision_and_vector_geometry(
     vision_res: Optional[VisionResult],
     vg: VectorGraph,
     *,
-    ocr_tokens_for_ghost_guard: Optional[Sequence[AnnotatedTextToken]] = None,
     vision_conf_thresh: float = 0.28,
     junc_conf_thresh: float = 0.28,
     cross_conf_thresh: float = 0.28,
@@ -1133,7 +947,6 @@ def fuse_vision_and_vector_geometry(
             junc_conf_thresh=junc_conf_thresh,
             cross_conf_thresh=cross_conf_thresh,
             binary=binary,
-            elements=raw_elements,
         )
         return GeometryFusionResult(
             elements=raw_elements,
@@ -1160,17 +973,13 @@ def fuse_vision_and_vector_geometry(
         _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
     ]
 
-    # 2. Suppress any residual vision-only `antenna`/`ind` text-ghost FP overlapping Layer 2 text regions
-    #     and vision-only `ind` FPs fired on multi-circle mechanical switches (e.g. 3-circle SPDT slide switch)
+    # 2. Suppress vision-only `ind` FPs fired on multi-circle mechanical switches (e.g. 3-circle SPDT slide switch)
     text_ghosts_suppressed = 0
     if vis_elements:
         import cv2 as _cv2_sw
 
         clean_vis: List[DetectedElement] = []
         for vd in vis_elements:
-            if ocr_tokens_for_ghost_guard and _is_ocr_text_ghost_vision_fp(vd, ocr_tokens_for_ghost_guard, vg):
-                text_ghosts_suppressed += 1
-                continue
             # Reject vision-only `ind` with 0-1 coil arcs that encloses >=2 closed circular holes (slide switch / pin header)
             if (
                 binary is not None
@@ -1286,7 +1095,6 @@ def fuse_vision_and_vector_geometry(
         junc_conf_thresh=junc_conf_thresh,
         cross_conf_thresh=cross_conf_thresh,
         binary=binary,
-        elements=fused_elements,
     )
 
     return GeometryFusionResult(

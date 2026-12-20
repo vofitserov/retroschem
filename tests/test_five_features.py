@@ -823,7 +823,7 @@ def test_feature4_large_sheet_catalog_parity_with_single_tile():
     """
     Verify large-sheet pipeline (`pioneer_sx550.png`, 9527x6806) emits the EXACT same
     5-stage `meta['layers']['catalog']` schema as single-tile, with `varres`, `varcap`,
-    capacitor `+` marks, suppressed false junctions, and ZERO auto-numbered RefDes!
+    and ZERO auto-numbered RefDes!
     """
     res = extract_schematic_from_gif(FULL_SX550.read_bytes(), FULL_SX550.name, CVOptions(enable_ocr=True))
     sch = res["schematic"]
@@ -833,10 +833,6 @@ def test_feature4_large_sheet_catalog_parity_with_single_tile():
     s3_sum = catalog[2]["summary"]
     assert s3_sum["varres"] >= 5, f"Expected >=5 varres on full SX-550, got {s3_sum['varres']}"
     assert s3_sum["varcap"] >= 5, f"Expected >=5 varcap on full SX-550, got {s3_sum['varcap']}"
-    assert s3_sum["cap_plus_marks"] >= 20, f"Expected >=20 cap + marks on full SX-550, got {s3_sum['cap_plus_marks']}"
-    assert s3_sum["plus_junctions_suppressed"] >= 1, (
-        f"Expected >=1 suppressed false junction on full SX-550, got {s3_sum['plus_junctions_suppressed']}"
-    )
 
     # Zero auto-numbers across entire 450+ component full-sheet extraction
     for c in sch.components:

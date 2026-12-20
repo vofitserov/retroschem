@@ -12,7 +12,7 @@ import numpy as np
 
 from ..schema import AnnotatedTextToken, DetectedElement
 from .context import LargeSheetContext
-from .detections import _filter_ocr_text_ghosts_spatial, _reconcile_polcap_diode_spatial
+from .detections import _reconcile_polcap_diode_spatial
 
 _log = logging.getLogger(__name__)
 _OPTIONAL_STEP_FAILED = "large_sheet_pipeline.extract_large_schematic: optional step failed"
@@ -39,7 +39,6 @@ def annotate_with_ocr(ctx: LargeSheetContext) -> None:
         max_workers=ctx.max_workers,
         bgr=ctx.bgr_work,
     )
-    ctx.elements, _ = _filter_ocr_text_ghosts_spatial(ctx.elements, ctx.ocr_tokens)
 
     try:
         _rescue_vertical_two_terminal_labels(ctx)

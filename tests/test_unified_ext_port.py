@@ -174,8 +174,19 @@ def test_pass_through_and_edge_ext_port_line_layout_wiring():
     bg = extract_background_layer(gray, binary)
     tl = extract_text_layer(bg, enable_ocr=True)
 
-    # Build deterministic ComponentsLayer with R1, R2 and fused/detected external port '25'
+    # Build ComponentsLayer with R1, R2 and NN-detected external port '25'
     comp_layer = extract_components_layer(bg, tl, use_vision_model=False, enable_local_ocr=True)
+    # Terminal posts come only from the NN (class-23 `ext_port`): simulate its detection of post '25'.
+    nn_post = VisionDetection(
+        class_id=EXT_PORT_CLASS_ID,
+        comp_type="ext_port",
+        bbox=(298, 128, 24, 24),
+        cx=310.0,
+        cy=140.0,
+        confidence=0.90,
+        rotation="R0",
+        keypoints=[VisionKeypoint("pin", 310.0, 140.0, 0.95)],
+    )
     # Ensure R1 and R2 exist deterministically on this minimal synthetic test canvas
     if sum(1 for e in comp_layer.elements if e.comp_type == "res") < 2:
         comp_layer.elements = [
@@ -188,10 +199,11 @@ def test_pass_through_and_edge_ext_port_line_layout_wiring():
                 ports=[{"name": "p0", "x": 520.0, "y": 165.0, "side": "T"}, {"name": "p1", "x": 520.0, "y": 225.0, "side": "B"}],
             ),
         ]
-        comp_layer.external_ports = detect_external_edge_ports(
-            bg.orig_gray, bg.orig_binary, comp_layer.elements, tl.tokens,
-            dotted_mask=bg.dotted_mask, border_tracks=bg.dotted_tracks, enable_local_ocr=True,
-        )
+    comp_layer.external_ports = detect_external_edge_ports(
+        bg.orig_gray, bg.orig_binary, comp_layer.elements, tl.tokens,
+        dotted_mask=bg.dotted_mask, border_tracks=bg.dotted_tracks, enable_local_ocr=True,
+        vision_ext_ports=[nn_post],
+    )
 
     assert any(p.pin_number == "25" for p in comp_layer.external_ports), (
         f"Expected pin 25 detected on border post, got {comp_layer.external_ports}"
@@ -225,26 +237,27 @@ def test_vision_ext_port_fusion_and_schema_24_classes():
     assert CLASS_PIN_NAMES["ext_port"] == ("pin",)
 
     # Synthetic fusion check: VisionDetection(ext_port) fused cleanly with wire-connected circle
+    # (board-edge post: with NN-only terminal posts, an un-bordered interior vision post is not a port)
     gray = np.full((240, 320), 255, dtype=np.uint8)
-    cv2.circle(gray, (80, 120), 10, 0, 2)
-    cv2.line(gray, (90, 120), (240, 120), 0, 2)
+    cv2.circle(gray, (30, 120), 10, 0, 2)
+    cv2.line(gray, (40, 120), (240, 120), 0, 2)
     binary = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY_INV)[1]
     vdet = VisionDetection(
         class_id=EXT_PORT_CLASS_ID,
         comp_type="ext_port",
-        bbox=(68, 108, 24, 24),
-        cx=80.0,
+        bbox=(18, 108, 24, 24),
+        cx=30.0,
         cy=120.0,
         confidence=0.88,
         rotation="R0",
-        keypoints=[VisionKeypoint("pin", 80.0, 120.0, 0.95)],
+        keypoints=[VisionKeypoint("pin", 30.0, 120.0, 0.95)],
     )
-    toks = [AnnotatedTextToken("25", "25", 48.0, 120.0, (36, 110, 24, 20), 0.95, "other")]
+    toks = [AnnotatedTextToken("25", "25", 30.0, 95.0, (18, 85, 24, 20), 0.95, "other")]
     ports = detect_external_edge_ports(
         gray, binary, elements=[], ocr_tokens=toks, vision_ext_ports=[vdet], enable_local_ocr=False
     )
     assert len(ports) >= 1
-    hit = next((p for p in ports if math.hypot(p.center_x - 80.0, p.center_y - 120.0) <= 12.0), None)
+    hit = next((p for p in ports if math.hypot(p.center_x - 30.0, p.center_y - 120.0) <= 12.0), None)
     assert hit is not None and hit.source in ("vision", "fused") and hit.pin_number == "25"
 
     # Active production ONNX must be 24-class [1, 40, 8400] and detect real ext_ports natively

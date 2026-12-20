@@ -18,7 +18,6 @@ from backend.models import CVOptions
 from backend.netlist import extract_topology
 from backend.vector_decomp.graph_tracer import trace_pin_connectivity
 from backend.vector_decomp.schema import (
-    AnnotatedTextToken,
     DetectedElement,
     VecJunction,
     VecSegment,
@@ -84,9 +83,9 @@ def test_onnx_model_exists_is_lightweight_and_runs_offline():
                 assert p["side"] in ("L", "R", "T", "B")
 
 
-def test_vision_geometry_fusion_keypoints_ghost_guard_and_junctions():
-    """Verify geometry fusion preserves YOLO keypoints, infers structural metadata, suppresses
-    OCR text-ghost inductors, and fuses junctions/crossings (with and without vision)."""
+def test_vision_geometry_fusion_keypoints_and_junctions():
+    """Verify geometry fusion preserves YOLO keypoints, infers structural metadata,
+    and fuses junctions/crossings (with and without vision)."""
     vg = VectorGraph(
         width=640,
         height=640,
@@ -95,19 +94,9 @@ def test_vision_geometry_fusion_keypoints_ghost_guard_and_junctions():
             VecJunction(x=250.0, y=250.0, degree=3, has_dot=False, kind="tee"),
         ],
     )
-    ocr_tokens = [
-        AnnotatedTextToken(
-            text="2SA726", raw_text="2SA726", cx=415.0, cy=368.0, bbox=(400, 360, 48, 16),
-            score=0.94, role="part_number", comp_hint="pnp",
-        ),
-        AnnotatedTextToken(
-            text="2SC945A", raw_text="2SC945A", cx=100.0, cy=480.0, bbox=(60, 465, 80, 30),
-            score=0.88, role="part_number", comp_hint="npn",
-        ),
-    ]
 
     # 1. No vision result -> vector-graph junctions only, no components
-    fb = fuse_vision_and_vector_geometry(None, vg, ocr_tokens_for_ghost_guard=ocr_tokens)
+    fb = fuse_vision_and_vector_geometry(None, vg)
     assert fb.vision_active is False
     assert fb.elements == []
     assert len(fb.junctions) == 2
@@ -144,12 +133,6 @@ def test_vision_geometry_fusion_keypoints_ghost_guard_and_junctions():
                     VisionKeypoint("cathode", 118.0, 142.0, 0.97),
                 ],
             ),
-            # Vision-only `ind` text-ghost fired directly on bold '2SC945A' label -> suppressed!
-            VisionDetection(
-                class_id=3, comp_type="ind", bbox=(65, 466, 70, 28), cx=100.0, cy=480.0,
-                confidence=0.75, rotation="R90",
-                keypoints=[VisionKeypoint("p0", 65.0, 480.0, 0.9), VisionKeypoint("p1", 135.0, 480.0, 0.9)],
-            ),
         ],
         junctions=[VisionJunction(x=101.0, y=99.0, confidence=0.93)],
         crossings=[VisionCrossing(x=310.0, y=200.0, confidence=0.95)],
@@ -157,13 +140,10 @@ def test_vision_geometry_fusion_keypoints_ghost_guard_and_junctions():
         inference_ms=15.0,
     )
 
-    fused = fuse_vision_and_vector_geometry(vres, vg, ocr_tokens_for_ghost_guard=ocr_tokens)
+    fused = fuse_vision_and_vector_geometry(vres, vg)
     assert fused.vision_active is True
-    assert fused.stats["text_ghosts_suppressed"] == 1
 
     by_type = {e.comp_type: e for e in fused.elements}
-    # Vision-only ghost inductor on the bold '2SC945A' label is suppressed
-    assert "ind" not in by_type
     assert sorted(by_type) == ["diode", "npn", "transformer"]
 
     # Transformer carries exact 4 YOLO pose pins + inferred winding_count / default core
