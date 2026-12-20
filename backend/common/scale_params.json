@@ -12,7 +12,7 @@
     "ref":     {"basis": null,     "description": "reference scale values the legacy literals were tuned at"}
   },
   "params": {
-    "ref_stroke_w":  {"default": 3.67,  "group": "ref", "kind": "ref", "description": "Reference wire stroke width (px) for the stroke basis [measured: median over 31 golden+check circuit tiles, native resolution, context estimator]"},
+    "ref_stroke_w":  {"default": 5.446,  "group": "ref", "kind": "ref", "description": "Reference ink-thickness for the stroke basis, measured with context_stroke_width = 2*ink_area/ink_perimeter (scale-equivariant; inflated vs true stroke width, only used as a ratio) [measured: median over 31 golden+check circuit tiles, native resolution, context estimator]"},
     "ref_symbol_px": {"default": 67.5, "group": "ref", "kind": "ref", "description": "Reference median 2/3-terminal symbol span (px) for the symbol basis [measured: median over 31 golden+check circuit tiles, native resolution, context estimator]"},
     "ref_text_h":    {"default": 36.0, "group": "ref", "kind": "ref", "description": "Reference median horizontal OCR text-box height (px) for the text basis [measured: median over 31 golden+check circuit tiles, native resolution, context estimator]"},
 

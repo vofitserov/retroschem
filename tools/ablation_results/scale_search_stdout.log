@@ -1,0 +1,14 @@
+[baseline] {} -> gold=0.9573 chk F1=0.9158 conn=0.7473 rare=0.7965 | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7325 | 202.2s resamp=4.7407 total=8.1576 feasible=True
+[A0:alpha_trace] {"alpha_trace": 0.5} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7239 | x2 F1=0.8953 conn=0.6914 | 112.8s resamp=4.7026 (native skipped)
+[A0:alpha_trace] {"alpha_trace": 1.0} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7253 | x2 F1=0.8953 conn=0.7019 | 112.2s resamp=4.7145 (native skipped)
+[A0:alpha_trace] {"alpha_trace": 0.25} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.6914 | 118.8s resamp=4.6996 (native skipped)
+[A0:alpha_trace] {"alpha_trace": 0.75} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7288 | x2 F1=0.8953 conn=0.6953 | 117.7s resamp=4.7114 (native skipped)
+[A0:alpha_text_rm] {"alpha_text_rm": 0.5} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7325 | 113.0s resamp=4.7407 (native skipped)
+[A0:alpha_text_rm] {"alpha_text_rm": 1.0} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7327 | 113.0s resamp=4.7276 (native skipped)
+[A0:alpha_text_rm] {"alpha_text_rm": 0.25} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7325 | 118.4s resamp=4.7407 (native skipped)
+[A0:alpha_text_rm] {"alpha_text_rm": 0.75} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7344 | 115.0s resamp=4.7426 (native skipped)
+[A0:alpha_ports] {"alpha_ports": 0.5} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7325 | 112.9s resamp=4.7407 (native skipped)
+[A0:alpha_ports] {"alpha_ports": 1.0} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7325 | 115.5s resamp=4.7407 (native skipped)
+[A0:alpha_ports] {"alpha_ports": 0.25} -> gold=- chk F1=- conn=- rare=- | x0.6 F1=0.8637 conn=0.7209 | x2 F1=0.8953 conn=0.7325 | 117.4s resamp=4.7407 (native skipped)
+BEST {} total=8.1576 (baseline 8.1576) -> backend/common/scale_params_tuned.json
+EXIT=0

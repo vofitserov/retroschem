@@ -291,6 +291,10 @@ def cmd_search(args: argparse.Namespace) -> int:
     deadline = time.time() + 60.0 * args.budget_min
     run_id = time.strftime("%Y%m%d-%H%M%S")
     eps = args.min_gain
+    alphas = tuple(args.alphas.split(",")) if args.alphas else ALPHAS
+    unknown = [a for a in alphas if a not in ALPHAS]
+    if unknown:
+        raise SystemExit(f"unknown alphas: {unknown}")
 
     def trial(params: Dict[str, Any], stage: str, *, force_native: bool = False) -> Dict[str, Any]:
         r = evaluate(params, native=False, resampled=True)
@@ -326,7 +330,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     # Stage A: coordinate search over the alpha exponents
     for sweep in range(args.sweeps):
         improved_any = False
-        for a in ALPHAS:
+        for a in alphas:
             for v in ALPHA_GRID:
                 if time.time() > deadline:
                     break
@@ -390,6 +394,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     s.add_argument("--stage-b", action="store_true")
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--min-gain", type=float, default=0.002)
+    s.add_argument("--alphas", default="", help="comma-separated subset of alpha_* to search (default: all 6)")
     args = ap.parse_args(argv)
     _ensure_data()
     return {"resample": cmd_resample, "measure-refs": cmd_measure_refs, "search": cmd_search}[args.cmd](args)

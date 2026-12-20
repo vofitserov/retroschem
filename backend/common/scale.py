@@ -362,24 +362,38 @@ def median_text_height(tokens: Any) -> Optional[float]:
     return float(np.median(hs)) if hs else None
 
 
-def context_stroke_width(binary: Optional[np.ndarray]) -> Optional[float]:
-    """Wide-clamp DT-median stroke estimate for the context (same family as `geometry.stroke_width`)."""
-    from .geometry import stroke_width
+def _area_perimeter(binary: np.ndarray) -> "tuple[float, float]":
+    import cv2
 
-    if binary is None or binary.size == 0:
+    b = np.where(binary > 0, 255, 0).astype(np.uint8)
+    contours, _ = cv2.findContours(b, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    perim = float(sum(cv2.arcLength(c, True) for c in contours))
+    return float(np.count_nonzero(b)), perim
+
+
+def context_stroke_width(binary: Optional[np.ndarray]) -> Optional[float]:
+    """Scale-equivariant ink-thickness measure for the context: `2 * ink_area / ink_perimeter`.
+
+    For long thin strokes this approaches the stroke width; text/blobs inflate it, so it is NOT
+    a drop-in stroke width - it is only ever used as a ratio against `ref_stroke_w`, which is
+    measured with this same estimator. Unlike the DT-median estimators (quantised to a handful of
+    distance-transform values), it varies continuously and scales linearly with resolution.
+    """
+    if binary is None or binary.size == 0 or not np.any(binary):
         return None
-    return stroke_width(binary, lo=0.8, hi=20.0, default=0.0) or None
+    area_px, perim = _area_perimeter(binary)
+    return (2.0 * area_px / perim) if perim > 0 else None
 
 
 def sheet_stroke_width(gray: np.ndarray, *, win: int = 1024, n: int = 3) -> Optional[float]:
-    """Context stroke estimate for huge sheets: DT median over an `n x n` grid of windows
-    (Otsu-binarised), so tiles share one sheet-level value without a full-sheet DT."""
+    """`context_stroke_width` for huge sheets: pooled over an `n x n` grid of Otsu-binarised
+    windows, so all tiles share one sheet-level value without a full-sheet pass."""
     import cv2
 
     if gray is None or gray.size == 0:
         return None
     h, w = gray.shape[:2]
-    vals: List[np.ndarray] = []
+    tot_a = tot_p = 0.0
     for iy in range(n):
         for ix in range(n):
             cy = int((iy + 0.5) * h / n)
@@ -391,14 +405,10 @@ def sheet_stroke_width(gray: np.ndarray, *, win: int = 1024, n: int = 3) -> Opti
             _, b = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
             if not np.any(b):
                 continue
-            dt = cv2.distanceTransform(b, cv2.DIST_L2, 3)
-            vals.append(dt[b > 0])
-    if not vals:
-        return None
-    nz = np.concatenate(vals)
-    if nz.size == 0:
-        return None
-    return float(max(0.8, min(20.0, 2.0 * float(np.median(nz)) - 0.15)))
+            a, p = _area_perimeter(b)
+            tot_a += a
+            tot_p += p
+    return (2.0 * tot_a / tot_p) if tot_p > 0 else None
 
 
 __all__ = [
