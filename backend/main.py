@@ -147,7 +147,7 @@ def _list_available_demo_tiles() -> List[Dict[str, str]]:
 def health() -> Dict[str, Any]:
     return {
         "status": "ok",
-        "engine": "Local Offline YOLOv11n-Pose ONNX + Deterministic Graph Tracer + RapidOCR + MNA SPICE",
+        "engine": "Local Offline YOLOv11n-Pose ONNX + Deterministic Graph Tracer + ONNX OCR + MNA SPICE",
         "payment_mode": schematic_store.payment_mode,
     }
 
@@ -219,7 +219,7 @@ def load_sample(
     gif_data_url = "data:image/gif;base64," + base64.b64encode(gif_bytes).decode("ascii")
 
     if mode == "reference":
-        # Fast path: verified reference schematic + rendered GIF underlay without loading ONNX/RapidOCR
+        # Fast path: verified reference schematic + rendered GIF underlay without loading ONNX models
         ref_sch.image_transform = {
             "scale": 1.0,
             "offset_x": 0.0,
@@ -309,7 +309,7 @@ async def extract_from_upload(
     crop_w: Optional[float] = Form(None),
     crop_h: Optional[float] = Form(None),
 ) -> Dict[str, Any]:
-    """Upload a vintage circuit GIF (or PNG/JPG/BMP) and run local OpenCV + RapidOCR extraction."""
+    """Upload a vintage circuit GIF (or PNG/JPG/BMP) and run local OpenCV + ONNX OCR extraction."""
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
