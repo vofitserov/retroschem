@@ -928,30 +928,30 @@ export class SchematicEditor {
           ctx.beginPath();
           ctx.arc(ax, ay + 12, 4.5, 0, Math.PI * 2);
           ctx.fill();
-          ctx.font = '700 10px "SFMono-Regular", Menlo, monospace';
+          ctx.font = '700 12px "SFMono-Regular", Menlo, monospace';
           const tag = vdc !== undefined && this.showDcOverlay ? `${n.name} ${vdc.toFixed(2)}V` : `PROBE ${n.name}`;
           const tw = ctx.measureText(tag).width;
           ctx.fillStyle = "#0b0f14";
           ctx.strokeStyle = col;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.roundRect(ax - tw / 2 - 5, ay - 13, tw + 10, 15, 4);
+          ctx.roundRect(ax - tw / 2 - 6, ay - 16, tw + 12, 18, 4);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = col;
           ctx.textAlign = "center";
-          ctx.fillText(tag, ax, ay - 2);
+          ctx.fillText(tag, ax, ay - 3);
           ctx.restore();
         } else if (this.showDcOverlay && vdc !== undefined && Math.abs(vdc) > 1e-3) {
           ctx.save();
-          ctx.font = '600 10px "SFMono-Regular", Menlo, monospace';
+          ctx.font = '600 12px "SFMono-Regular", Menlo, monospace';
           const tag = `${vdc >= 0 ? "+" : ""}${vdc.toFixed(2)}V`;
           const tw = ctx.measureText(tag).width;
           ctx.fillStyle = this.lightMode ? "rgba(255,255,255,0.88)" : "rgba(13, 22, 32, 0.86)";
           ctx.strokeStyle = "rgba(52, 211, 153, 0.5)";
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.roundRect(ax - tw / 2 - 4, ay - 8, tw + 8, 14, 3);
+          ctx.roundRect(ax - tw / 2 - 5, ay - 11, tw + 10, 17, 3);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = this.lightMode ? "#047857" : "#34d399";
@@ -999,21 +999,21 @@ export class SchematicEditor {
       ctx.fill();
       ctx.stroke();
 
-      ctx.font = '700 9.5px "SFMono-Regular", Menlo, Consolas, monospace';
+      ctx.font = '700 12px "SFMono-Regular", Menlo, Consolas, monospace';
       const tw = ctx.measureText(tag).width;
-      const bx = pin.x - tw / 2 - 5;
-      const by = pin.y - 24;
+      const bx = pin.x - tw / 2 - 6;
+      const by = pin.y - 28;
       ctx.fillStyle = this.lightMode ? "rgba(255, 255, 255, 0.94)" : "rgba(11, 18, 28, 0.92)";
       ctx.strokeStyle = this.lightMode ? "#0284c7" : "#38bdf8";
       ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.roundRect(bx, by, tw + 10, 15, 4);
+      ctx.roundRect(bx, by, tw + 12, 19, 4);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = this.lightMode ? "#0369a1" : "#7dd3fc";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, pin.x, by + 7.5);
+      ctx.fillText(tag, pin.x, by + 9.5);
       ctx.restore();
     }
 

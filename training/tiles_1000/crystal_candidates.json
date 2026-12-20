@@ -1,0 +1,1841 @@
+{
+  "version": "1.0.0",
+  "templates": {
+    "2pin_ref": "/Users/vofitserov/.gemini/antigravity/brain/88e178ec-2d08-41ce-a402-199262d9d5a4/.user_uploaded/media_1797642034944_b466e6fb.png",
+    "3pin_ref": "/Users/vofitserov/.gemini/antigravity/brain/88e178ec-2d08-41ce-a402-199262d9d5a4/.user_uploaded/media_1797642034958_7672e62c.png"
+  },
+  "total_candidate_tiles": 40,
+  "by_brand": {
+    "toshiba": 8,
+    "pioneer": 6,
+    "yamaha": 26
+  },
+  "by_split": {
+    "val": 18,
+    "train": 22
+  },
+  "total_ncc_matches": 25,
+  "candidates": [
+    {
+      "tile_id": "toshiba_sa725_val_001_xtal",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa725",
+      "split": "val",
+      "image_path": "images/toshiba_sa725_val_001_xtal.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa725_val_001_xtal.png",
+      "tile_crystal_score": 1.048,
+      "has_crystal_hint": true,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 0,
+          "scale": 1.2,
+          "ncc_score": 0.798,
+          "bbox": [
+            236,
+            855,
+            161,
+            137
+          ],
+          "cx": 316.5,
+          "cy": 923.5,
+          "nearby_ocr": [
+            {
+              "text": "10.7MM",
+              "kind": "freq_value",
+              "bbox": [
+                228,
+                740,
+                218,
+                70
+              ],
+              "cx": 337.0,
+              "cy": 775.0,
+              "conf": 1.0,
+              "dist_px": 149.9
+            },
+            {
+              "text": "Z101",
+              "kind": "refdes_strong",
+              "bbox": [
+                250,
+                664,
+                128,
+                65
+              ],
+              "cx": 314.0,
+              "cy": 696.5,
+              "conf": 1.0,
+              "dist_px": 227.0
+            }
+          ],
+          "combined_score": 1.048
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.82,
+          "ncc_score": 0.6559,
+          "bbox": [
+            1207,
+            913,
+            83,
+            64
+          ],
+          "cx": 1248.5,
+          "cy": 945.0,
+          "nearby_ocr": [],
+          "combined_score": 0.6559
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 180,
+          "scale": 0.82,
+          "ncc_score": 0.6302,
+          "bbox": [
+            815,
+            1268,
+            83,
+            64
+          ],
+          "cx": 856.5,
+          "cy": 1300.0,
+          "nearby_ocr": [],
+          "combined_score": 0.6302
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.82,
+          "ncc_score": 0.5761,
+          "bbox": [
+            608,
+            1198,
+            83,
+            64
+          ],
+          "cx": 649.5,
+          "cy": 1230.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5761
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "10.7MM",
+          "kind": "freq_value",
+          "bbox": [
+            228,
+            740,
+            218,
+            70
+          ],
+          "cx": 337.0,
+          "cy": 775.0,
+          "conf": 1.0
+        },
+        {
+          "text": "Z101",
+          "kind": "refdes_strong",
+          "bbox": [
+            250,
+            664,
+            128,
+            65
+          ],
+          "cx": 314.0,
+          "cy": 696.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa725_val_007_xtal",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa725",
+      "split": "val",
+      "image_path": "images/toshiba_sa725_val_007_xtal.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa725_val_007_xtal.png",
+      "tile_crystal_score": 0.9881,
+      "has_crystal_hint": true,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 1.2,
+          "ncc_score": 0.7381,
+          "bbox": [
+            402,
+            421,
+            121,
+            94
+          ],
+          "cx": 462.5,
+          "cy": 468.0,
+          "nearby_ocr": [
+            {
+              "text": "T103",
+              "kind": "refdes_strong",
+              "bbox": [
+                368,
+                322,
+                138,
+                68
+              ],
+              "cx": 437.0,
+              "cy": 356.0,
+              "conf": 1.0,
+              "dist_px": 114.9
+            }
+          ],
+          "combined_score": 0.9881
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 180,
+          "scale": 0.82,
+          "ncc_score": 0.6546,
+          "bbox": [
+            676,
+            53,
+            83,
+            64
+          ],
+          "cx": 717.5,
+          "cy": 85.0,
+          "nearby_ocr": [],
+          "combined_score": 0.6546
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "T103",
+          "kind": "refdes_strong",
+          "bbox": [
+            368,
+            322,
+            138,
+            68
+          ],
+          "cx": 437.0,
+          "cy": 356.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa725_val_002",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa725",
+      "split": "val",
+      "image_path": "images/toshiba_sa725_val_002.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa725_val_002.png",
+      "tile_crystal_score": 0.8871,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 0,
+          "scale": 1.2,
+          "ncc_score": 0.6371,
+          "bbox": [
+            342,
+            1034,
+            161,
+            137
+          ],
+          "cx": 422.5,
+          "cy": 1102.5,
+          "nearby_ocr": [
+            {
+              "text": "Z102",
+              "kind": "refdes_strong",
+              "bbox": [
+                216,
+                1152,
+                144,
+                67
+              ],
+              "cx": 288.0,
+              "cy": 1185.5,
+              "conf": 1.0,
+              "dist_px": 158.0
+            }
+          ],
+          "combined_score": 0.8871
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.82,
+          "ncc_score": 0.6559,
+          "bbox": [
+            1207,
+            13,
+            83,
+            64
+          ],
+          "cx": 1248.5,
+          "cy": 45.0,
+          "nearby_ocr": [],
+          "combined_score": 0.6559
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 180,
+          "scale": 0.82,
+          "ncc_score": 0.6302,
+          "bbox": [
+            815,
+            368,
+            83,
+            64
+          ],
+          "cx": 856.5,
+          "cy": 400.0,
+          "nearby_ocr": [],
+          "combined_score": 0.6302
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.82,
+          "ncc_score": 0.6161,
+          "bbox": [
+            377,
+            643,
+            83,
+            64
+          ],
+          "cx": 418.5,
+          "cy": 675.0,
+          "nearby_ocr": [],
+          "combined_score": 0.6161
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "Z102",
+          "kind": "refdes_strong",
+          "bbox": [
+            216,
+            1152,
+            144,
+            67
+          ],
+          "cx": 288.0,
+          "cy": 1185.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx3700_tr_023",
+      "brand": "pioneer",
+      "schematic_id": "pioneer_sx3700",
+      "split": "train",
+      "image_path": "images/pioneer_sx3700_tr_023.png",
+      "repo_image_path": "training/tiles_1000/images/pioneer_sx3700_tr_023.png",
+      "tile_crystal_score": 0.8536,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 90,
+          "scale": 0.54,
+          "ncc_score": 0.7336,
+          "bbox": [
+            477,
+            650,
+            42,
+            55
+          ],
+          "cx": 498.0,
+          "cy": 677.5,
+          "nearby_ocr": [
+            {
+              "text": "X201",
+              "kind": "refdes_weak",
+              "bbox": [
+                376,
+                664,
+                71,
+                30
+              ],
+              "cx": 411.5,
+              "cy": 679.0,
+              "conf": 1.0,
+              "dist_px": 86.5
+            },
+            {
+              "text": "X201",
+              "kind": "refdes_weak",
+              "bbox": [
+                404,
+                733,
+                72,
+                29
+              ],
+              "cx": 440.0,
+              "cy": 747.5,
+              "conf": 1.0,
+              "dist_px": 90.9
+            }
+          ],
+          "combined_score": 0.8536
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "X201",
+          "kind": "refdes_weak",
+          "bbox": [
+            376,
+            664,
+            71,
+            30
+          ],
+          "cx": 411.5,
+          "cy": 679.0,
+          "conf": 1.0
+        },
+        {
+          "text": "X201",
+          "kind": "refdes_weak",
+          "bbox": [
+            404,
+            733,
+            72,
+            29
+          ],
+          "cx": 440.0,
+          "cy": 747.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx3700_tr_069_ic",
+      "brand": "pioneer",
+      "schematic_id": "pioneer_sx3700",
+      "split": "train",
+      "image_path": "images/pioneer_sx3700_tr_069_ic.png",
+      "repo_image_path": "training/tiles_1000/images/pioneer_sx3700_tr_069_ic.png",
+      "tile_crystal_score": 0.8126,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 180,
+          "scale": 0.54,
+          "ncc_score": 0.6926,
+          "bbox": [
+            2091,
+            167,
+            55,
+            42
+          ],
+          "cx": 2118.5,
+          "cy": 188.0,
+          "nearby_ocr": [
+            {
+              "text": "X1",
+              "kind": "refdes_weak",
+              "bbox": [
+                2198,
+                80,
+                50,
+                27
+              ],
+              "cx": 2223.0,
+              "cy": 93.5,
+              "conf": 1.0,
+              "dist_px": 140.9
+            },
+            {
+              "text": "X1",
+              "kind": "refdes_weak",
+              "bbox": [
+                2096,
+                139,
+                36,
+                26
+              ],
+              "cx": 2114.0,
+              "cy": 152.0,
+              "conf": 1.0,
+              "dist_px": 36.3
+            }
+          ],
+          "combined_score": 0.8126
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "X1",
+          "kind": "refdes_weak",
+          "bbox": [
+            2198,
+            80,
+            50,
+            27
+          ],
+          "cx": 2223.0,
+          "cy": 93.5,
+          "conf": 1.0
+        },
+        {
+          "text": "X1",
+          "kind": "refdes_weak",
+          "bbox": [
+            2096,
+            139,
+            36,
+            26
+          ],
+          "cx": 2114.0,
+          "cy": 152.0,
+          "conf": 1.0
+        },
+        {
+          "text": "X1",
+          "kind": "refdes_weak",
+          "bbox": [
+            2388,
+            317,
+            40,
+            31
+          ],
+          "cx": 2408.0,
+          "cy": 332.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa304_tr_012",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa304",
+      "split": "train",
+      "image_path": "images/toshiba_sa304_tr_012.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa304_tr_012.png",
+      "tile_crystal_score": 0.8087,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 180,
+          "scale": 0.54,
+          "ncc_score": 0.5587,
+          "bbox": [
+            661,
+            572,
+            72,
+            62
+          ],
+          "cx": 697.0,
+          "cy": 603.0,
+          "nearby_ocr": [
+            {
+              "text": "CF03",
+              "kind": "refdes_strong",
+              "bbox": [
+                587,
+                636,
+                79,
+                30
+              ],
+              "cx": 626.5,
+              "cy": 651.0,
+              "conf": 1.0,
+              "dist_px": 85.3
+            }
+          ],
+          "combined_score": 0.8087
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "CF02",
+          "kind": "refdes_strong",
+          "bbox": [
+            178,
+            636,
+            76,
+            30
+          ],
+          "cx": 216.0,
+          "cy": 651.0,
+          "conf": 1.0
+        },
+        {
+          "text": "CF03",
+          "kind": "refdes_strong",
+          "bbox": [
+            587,
+            636,
+            79,
+            30
+          ],
+          "cx": 626.5,
+          "cy": 651.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx626_val_001_opamp_xtal",
+      "brand": "pioneer",
+      "schematic_id": "pioneer_sx626",
+      "split": "val",
+      "image_path": "images/pioneer_sx626_val_001_opamp_xtal.png",
+      "repo_image_path": "training/tiles_1000/images/pioneer_sx626_val_001_opamp_xtal.png",
+      "tile_crystal_score": 0.7389,
+      "has_crystal_hint": true,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.54,
+          "ncc_score": 0.6189,
+          "bbox": [
+            528,
+            419,
+            55,
+            42
+          ],
+          "cx": 555.5,
+          "cy": 440.0,
+          "nearby_ocr": [
+            {
+              "text": "F1",
+              "kind": "refdes_weak",
+              "bbox": [
+                669,
+                313,
+                54,
+                59
+              ],
+              "cx": 696.0,
+              "cy": 342.5,
+              "conf": 1.0,
+              "dist_px": 171.0
+            }
+          ],
+          "combined_score": 0.7389
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 180,
+          "scale": 0.54,
+          "ncc_score": 0.5718,
+          "bbox": [
+            128,
+            963,
+            55,
+            42
+          ],
+          "cx": 155.5,
+          "cy": 984.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5718
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "F1",
+          "kind": "refdes_weak",
+          "bbox": [
+            669,
+            313,
+            54,
+            59
+          ],
+          "cx": 696.0,
+          "cy": 342.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx626_val_002_opamp",
+      "brand": "pioneer",
+      "schematic_id": "pioneer_sx626",
+      "split": "val",
+      "image_path": "images/pioneer_sx626_val_002_opamp.png",
+      "repo_image_path": "training/tiles_1000/images/pioneer_sx626_val_002_opamp.png",
+      "tile_crystal_score": 0.7389,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.54,
+          "ncc_score": 0.6189,
+          "bbox": [
+            50,
+            419,
+            55,
+            42
+          ],
+          "cx": 77.5,
+          "cy": 440.0,
+          "nearby_ocr": [
+            {
+              "text": "F1",
+              "kind": "refdes_weak",
+              "bbox": [
+                191,
+                313,
+                54,
+                60
+              ],
+              "cx": 218.0,
+              "cy": 343.0,
+              "conf": 1.0,
+              "dist_px": 170.7
+            }
+          ],
+          "combined_score": 0.7389
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "F1",
+          "kind": "refdes_weak",
+          "bbox": [
+            191,
+            313,
+            54,
+            60
+          ],
+          "cx": 218.0,
+          "cy": 343.0,
+          "conf": 1.0
+        },
+        {
+          "text": "F3",
+          "kind": "refdes_weak",
+          "bbox": [
+            814,
+            315,
+            59,
+            56
+          ],
+          "cx": 843.5,
+          "cy": 343.0,
+          "conf": 1.0
+        },
+        {
+          "text": "F2",
+          "kind": "refdes_weak",
+          "bbox": [
+            648,
+            311,
+            60,
+            59
+          ],
+          "cx": 678.0,
+          "cy": 340.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa304_tr_011",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa304",
+      "split": "train",
+      "image_path": "images/toshiba_sa304_tr_011.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa304_tr_011.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 180,
+          "scale": 0.54,
+          "ncc_score": 0.5514,
+          "bbox": [
+            446,
+            574,
+            72,
+            62
+          ],
+          "cx": 482.0,
+          "cy": 605.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5514
+        },
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 180,
+          "scale": 0.54,
+          "ncc_score": 0.5419,
+          "bbox": [
+            510,
+            574,
+            72,
+            62
+          ],
+          "cx": 546.0,
+          "cy": 605.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5419
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "CF02",
+          "kind": "refdes_strong",
+          "bbox": [
+            863,
+            636,
+            78,
+            30
+          ],
+          "cx": 902.0,
+          "cy": 651.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa500_val_003_opamp",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa500",
+      "split": "val",
+      "image_path": "images/toshiba_sa500_val_003_opamp.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa500_val_003_opamp.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.44,
+          "ncc_score": 0.5702,
+          "bbox": [
+            241,
+            1080,
+            44,
+            34
+          ],
+          "cx": 263.0,
+          "cy": 1097.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5702
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "CF02",
+          "kind": "refdes_strong",
+          "bbox": [
+            475,
+            282,
+            91,
+            35
+          ],
+          "cx": 520.5,
+          "cy": 299.5,
+          "conf": 1.0
+        },
+        {
+          "text": "CF03",
+          "kind": "refdes_strong",
+          "bbox": [
+            612,
+            1003,
+            105,
+            41
+          ],
+          "cx": 664.5,
+          "cy": 1023.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_val_005_ic",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "val",
+      "image_path": "images/yamaha_cr600_val_005_ic.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_val_005_ic.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 90,
+          "scale": 0.3,
+          "ncc_score": 0.5924,
+          "bbox": [
+            137,
+            468,
+            23,
+            30
+          ],
+          "cx": 148.5,
+          "cy": 483.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5924
+        }
+      ],
+      "ocr_hits": [
+        {
+          "text": "T103",
+          "kind": "refdes_strong",
+          "bbox": [
+            492,
+            29,
+            62,
+            31
+          ],
+          "cx": 523.0,
+          "cy": 44.5,
+          "conf": 1.0
+        },
+        {
+          "text": "X911",
+          "kind": "refdes_weak",
+          "bbox": [
+            110,
+            902,
+            25,
+            50
+          ],
+          "cx": 122.5,
+          "cy": 927.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx780_tr_002",
+      "brand": "pioneer",
+      "schematic_id": "pioneer_sx780",
+      "split": "train",
+      "image_path": "images/pioneer_sx780_tr_002.png",
+      "repo_image_path": "training/tiles_1000/images/pioneer_sx780_tr_002.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z11",
+          "kind": "refdes_strong",
+          "bbox": [
+            448,
+            950,
+            29,
+            68
+          ],
+          "cx": 462.5,
+          "cy": 984.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx780_tr_019",
+      "brand": "pioneer",
+      "schematic_id": "pioneer_sx780",
+      "split": "train",
+      "image_path": "images/pioneer_sx780_tr_019.png",
+      "repo_image_path": "training/tiles_1000/images/pioneer_sx780_tr_019.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z11",
+          "kind": "refdes_strong",
+          "bbox": [
+            448,
+            220,
+            29,
+            70
+          ],
+          "cx": 462.5,
+          "cy": 255.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa500_val_001_opamp",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa500",
+      "split": "val",
+      "image_path": "images/toshiba_sa500_val_001_opamp.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa500_val_001_opamp.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF02",
+          "kind": "refdes_strong",
+          "bbox": [
+            475,
+            925,
+            91,
+            35
+          ],
+          "cx": 520.5,
+          "cy": 942.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa500_val_004_opamp",
+      "brand": "toshiba",
+      "schematic_id": "toshiba_sa500",
+      "split": "val",
+      "image_path": "images/toshiba_sa500_val_004_opamp.png",
+      "repo_image_path": "training/tiles_1000/images/toshiba_sa500_val_004_opamp.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF02",
+          "kind": "refdes_strong",
+          "bbox": [
+            148,
+            282,
+            91,
+            36
+          ],
+          "cx": 193.5,
+          "cy": 300.0,
+          "conf": 1.0
+        },
+        {
+          "text": "CF03",
+          "kind": "refdes_strong",
+          "bbox": [
+            286,
+            1003,
+            105,
+            41
+          ],
+          "cx": 338.5,
+          "cy": 1023.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_tr_004",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "train",
+      "image_path": "images/yamaha_cr600_tr_004.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_tr_004.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF102",
+          "kind": "refdes_strong",
+          "bbox": [
+            891,
+            914,
+            79,
+            26
+          ],
+          "cx": 930.5,
+          "cy": 927.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_tr_009",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "train",
+      "image_path": "images/yamaha_cr600_tr_009.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_tr_009.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF102",
+          "kind": "refdes_strong",
+          "bbox": [
+            891,
+            228,
+            78,
+            27
+          ],
+          "cx": 930.0,
+          "cy": 241.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_tr_016",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "train",
+      "image_path": "images/yamaha_cr600_tr_016.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_tr_016.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z24Z",
+          "kind": "refdes_strong",
+          "bbox": [
+            415,
+            828,
+            28,
+            80
+          ],
+          "cx": 429.0,
+          "cy": 868.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_tr_033",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "train",
+      "image_path": "images/yamaha_cr600_tr_033.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_tr_033.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z10",
+          "kind": "refdes_strong",
+          "bbox": [
+            0,
+            904,
+            53,
+            32
+          ],
+          "cx": 26.5,
+          "cy": 920.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_tr_042",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "train",
+      "image_path": "images/yamaha_cr600_tr_042.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_tr_042.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z10",
+          "kind": "refdes_strong",
+          "bbox": [
+            0,
+            218,
+            53,
+            33
+          ],
+          "cx": 26.5,
+          "cy": 234.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_tr_048",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "train",
+      "image_path": "images/yamaha_cr600_tr_048.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_tr_048.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z420",
+          "kind": "refdes_strong",
+          "bbox": [
+            449,
+            652,
+            25,
+            56
+          ],
+          "cx": 461.5,
+          "cy": 680.0,
+          "conf": 1.0
+        },
+        {
+          "text": "Z8",
+          "kind": "refdes_weak",
+          "bbox": [
+            725,
+            700,
+            25,
+            37
+          ],
+          "cx": 737.5,
+          "cy": 718.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_val_001_ic",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "val",
+      "image_path": "images/yamaha_cr600_val_001_ic.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_val_001_ic.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "T103",
+          "kind": "refdes_strong",
+          "bbox": [
+            494,
+            592,
+            60,
+            27
+          ],
+          "cx": 524.0,
+          "cy": 605.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr600_val_006",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr600",
+      "split": "val",
+      "image_path": "images/yamaha_cr600_val_006.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr600_val_006.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z20B",
+          "kind": "refdes_strong",
+          "bbox": [
+            966,
+            761,
+            29,
+            71
+          ],
+          "cx": 980.5,
+          "cy": 796.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr620_val_002_opamp",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr620",
+      "split": "val",
+      "image_path": "images/yamaha_cr620_val_002_opamp.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr620_val_002_opamp.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF101",
+          "kind": "refdes_strong",
+          "bbox": [
+            641,
+            774,
+            79,
+            25
+          ],
+          "cx": 680.5,
+          "cy": 786.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr620_val_003",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr620",
+      "split": "val",
+      "image_path": "images/yamaha_cr620_val_003.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr620_val_003.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF103",
+          "kind": "refdes_strong",
+          "bbox": [
+            575,
+            776,
+            78,
+            27
+          ],
+          "cx": 614.0,
+          "cy": 789.5,
+          "conf": 1.0
+        },
+        {
+          "text": "CF102",
+          "kind": "refdes_strong",
+          "bbox": [
+            320,
+            778,
+            88,
+            28
+          ],
+          "cx": 364.0,
+          "cy": 792.0,
+          "conf": 1.0
+        },
+        {
+          "text": "CF104",
+          "kind": "refdes_strong",
+          "bbox": [
+            692,
+            769,
+            82,
+            32
+          ],
+          "cx": 733.0,
+          "cy": 785.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr620_val_004_ic",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr620",
+      "split": "val",
+      "image_path": "images/yamaha_cr620_val_004_ic.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr620_val_004_ic.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "X2",
+          "kind": "refdes_weak",
+          "bbox": [
+            235,
+            851,
+            129,
+            40
+          ],
+          "cx": 299.5,
+          "cy": 871.0,
+          "conf": 1.0
+        },
+        {
+          "text": "CF104",
+          "kind": "refdes_strong",
+          "bbox": [
+            10,
+            768,
+            77,
+            32
+          ],
+          "cx": 48.5,
+          "cy": 784.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr620_val_006_opamp",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr620",
+      "split": "val",
+      "image_path": "images/yamaha_cr620_val_006_opamp.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr620_val_006_opamp.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF101",
+          "kind": "refdes_strong",
+          "bbox": [
+            641,
+            269,
+            80,
+            24
+          ],
+          "cx": 681.0,
+          "cy": 281.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr800_tr_053",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr800",
+      "split": "train",
+      "image_path": "images/yamaha_cr800_tr_053.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr800_tr_053.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF8",
+          "kind": "refdes_strong",
+          "bbox": [
+            900,
+            586,
+            80,
+            33
+          ],
+          "cx": 940.0,
+          "cy": 602.5,
+          "conf": 1.0
+        },
+        {
+          "text": "Y8",
+          "kind": "refdes_weak",
+          "bbox": [
+            6,
+            974,
+            26,
+            47
+          ],
+          "cx": 19.0,
+          "cy": 997.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr800_tr_054",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr800",
+      "split": "train",
+      "image_path": "images/yamaha_cr800_tr_054.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr800_tr_054.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF8",
+          "kind": "refdes_strong",
+          "bbox": [
+            214,
+            587,
+            80,
+            32
+          ],
+          "cx": 254.0,
+          "cy": 603.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_012",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_012.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_012.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF20R",
+          "kind": "refdes_strong",
+          "bbox": [
+            845,
+            557,
+            89,
+            29
+          ],
+          "cx": 889.5,
+          "cy": 571.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_013",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_013.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_013.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF20R",
+          "kind": "refdes_strong",
+          "bbox": [
+            118,
+            558,
+            87,
+            27
+          ],
+          "cx": 161.5,
+          "cy": 571.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_046",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_046.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_046.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "T103",
+          "kind": "refdes_strong",
+          "bbox": [
+            722,
+            419,
+            28,
+            76
+          ],
+          "cx": 736.0,
+          "cy": 457.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_063",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_063.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_063.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z100",
+          "kind": "refdes_strong",
+          "bbox": [
+            1032,
+            479,
+            26,
+            76
+          ],
+          "cx": 1045.0,
+          "cy": 517.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_064",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_064.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_064.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z100",
+          "kind": "refdes_strong",
+          "bbox": [
+            304,
+            480,
+            26,
+            76
+          ],
+          "cx": 317.0,
+          "cy": 518.0,
+          "conf": 1.0
+        },
+        {
+          "text": "X7",
+          "kind": "refdes_weak",
+          "bbox": [
+            462,
+            373,
+            25,
+            58
+          ],
+          "cx": 474.5,
+          "cy": 402.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_083",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_083.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_083.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "Z08",
+          "kind": "refdes_strong",
+          "bbox": [
+            696,
+            363,
+            27,
+            56
+          ],
+          "cx": 709.5,
+          "cy": 391.0,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_val_001_opamp_xtal",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "val",
+      "image_path": "images/yamaha_cr1020_val_001_opamp_xtal.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_val_001_opamp_xtal.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": true,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF103",
+          "kind": "refdes_strong",
+          "bbox": [
+            399,
+            712,
+            90,
+            29
+          ],
+          "cx": 444.0,
+          "cy": 726.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_val_002_ic",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "val",
+      "image_path": "images/yamaha_cr1020_val_002_ic.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_val_002_ic.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF103",
+          "kind": "refdes_strong",
+          "bbox": [
+            1079,
+            102,
+            88,
+            28
+          ],
+          "cx": 1123.0,
+          "cy": 116.0,
+          "conf": 1.0
+        },
+        {
+          "text": "CF102",
+          "kind": "refdes_strong",
+          "bbox": [
+            610,
+            87,
+            91,
+            29
+          ],
+          "cx": 655.5,
+          "cy": 101.5,
+          "conf": 1.0
+        },
+        {
+          "text": "CF101",
+          "kind": "refdes_strong",
+          "bbox": [
+            450,
+            85,
+            82,
+            27
+          ],
+          "cx": 491.0,
+          "cy": 98.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_val_003_opamp",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "val",
+      "image_path": "images/yamaha_cr1020_val_003_opamp.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_val_003_opamp.png",
+      "tile_crystal_score": 0.68,
+      "has_crystal_hint": false,
+      "ncc_matches": [],
+      "ocr_hits": [
+        {
+          "text": "CF103",
+          "kind": "refdes_strong",
+          "bbox": [
+            398,
+            102,
+            91,
+            29
+          ],
+          "cx": 443.5,
+          "cy": 116.5,
+          "conf": 1.0
+        }
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_052",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_052.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_052.png",
+      "tile_crystal_score": 0.5938,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 90,
+          "scale": 1.0,
+          "ncc_score": 0.5938,
+          "bbox": [
+            65,
+            147,
+            114,
+            134
+          ],
+          "cx": 122.0,
+          "cy": 214.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5938
+        },
+        {
+          "crystal_kind": "crystal_2pin",
+          "rotation_deg": 0,
+          "scale": 0.44,
+          "ncc_score": 0.5646,
+          "bbox": [
+            416,
+            312,
+            44,
+            34
+          ],
+          "cx": 438.0,
+          "cy": 329.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5646
+        },
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 90,
+          "scale": 1.0,
+          "ncc_score": 0.5606,
+          "bbox": [
+            63,
+            412,
+            114,
+            134
+          ],
+          "cx": 120.0,
+          "cy": 479.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5606
+        }
+      ],
+      "ocr_hits": []
+    },
+    {
+      "tile_id": "yamaha_cr1020_tr_051",
+      "brand": "yamaha",
+      "schematic_id": "yamaha_cr1020",
+      "split": "train",
+      "image_path": "images/yamaha_cr1020_tr_051.png",
+      "repo_image_path": "training/tiles_1000/images/yamaha_cr1020_tr_051.png",
+      "tile_crystal_score": 0.5938,
+      "has_crystal_hint": false,
+      "ncc_matches": [
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 90,
+          "scale": 1.0,
+          "ncc_score": 0.5938,
+          "bbox": [
+            794,
+            147,
+            114,
+            134
+          ],
+          "cx": 851.0,
+          "cy": 214.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5938
+        },
+        {
+          "crystal_kind": "crystal_3pin",
+          "rotation_deg": 90,
+          "scale": 1.0,
+          "ncc_score": 0.5606,
+          "bbox": [
+            792,
+            412,
+            114,
+            134
+          ],
+          "cx": 849.0,
+          "cy": 479.0,
+          "nearby_ocr": [],
+          "combined_score": 0.5606
+        }
+      ],
+      "ocr_hits": []
+    }
+  ]
+}

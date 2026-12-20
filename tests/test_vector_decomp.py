@@ -213,8 +213,13 @@ def test_vector_decomp_buck_regulator_coil_semiconductors_zener():
 
     inds = [c for c in comps if c["type"] == "ind"]
     assert len(inds) == 1
-    assert parse_spice_value(inds[0]["value"]) == pytest.approx(10e-3, rel=0.05)
+    # Unlabeled inductor must not receive a fake hardcoded placeholder on the extracted schematic
+    # (if OCR reads "(use 10mH core)" it should parse to 10mH; otherwise empty "" with SPICE fallback at sim time).
+    if inds[0]["value"]:
+        assert parse_spice_value(inds[0]["value"]) == pytest.approx(10e-3, rel=0.05)
     assert inds[0]["annotations"].get("core_type") == "iron"
+    netlist_txt = body.get("netlist") or generate_spice_netlist(SchematicModel(**body["schematic"]))
+    assert any(line.startswith("L") and "10m" in line for line in netlist_txt.splitlines())
 
     pns = {c["part_number"] for c in comps if c.get("part_number")}
     assert {"BC547", "BC327", "UF4004"}.issubset(pns)

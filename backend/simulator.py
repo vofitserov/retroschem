@@ -130,6 +130,9 @@ class _MNACircuit:
                 default_c = 50e-12 if comp.type == "varcap" else 1e-7
                 c = max(1e-15, c if c and c > 0 else default_c)
                 self.devices.append(_CompiledDevice(comp, nodes, val_num=c, params={}))
+            elif comp.type == "crystal":
+                # Small-signal static holder capacitance (5pF) so AC/DC/tran simulate cleanly
+                self.devices.append(_CompiledDevice(comp, nodes, val_num=5e-12, params={}))
             elif comp.type in ("ind", "ind_tapped"):
                 lval = parse_spice_value(comp.value)
                 lval = max(1e-12, lval if lval and lval > 0 else 1e-2)
@@ -497,7 +500,7 @@ class _MNACircuit:
                 else:
                     self._stamp_g(A, nodes[0], nodes[1], 1.0 / dev.val_num)
 
-            elif ct in ("cap", "polcap", "varcap"):
+            elif ct in ("cap", "polcap", "varcap", "crystal"):
                 if tran_dt is not None and prev_x is not None:
                     c = dev.val_num
                     v_prev = self._v(prev_x, nodes[0]) - self._v(prev_x, nodes[1])
@@ -872,7 +875,7 @@ class _MNACircuit:
             for dev in self.devices:
                 ct = dev.comp.type
                 nodes = dev.nodes
-                if ct in ("cap", "polcap", "varcap"):
+                if ct in ("cap", "polcap", "varcap", "crystal"):
                     self._stamp_g(Ac, nodes[0], nodes[1], jw * dev.val_num)
                 elif ct in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
                     Ac[dev.branch_idx, dev.branch_idx] -= jw * dev.val_num
@@ -985,7 +988,7 @@ class _MNACircuit:
 
         x_prev = dc_x.copy()
         prev_cap_i: Dict[str, float] = {
-            d.comp.id: 0.0 for d in self.devices if d.comp.type in ("cap", "polcap", "varcap")
+            d.comp.id: 0.0 for d in self.devices if d.comp.type in ("cap", "polcap", "varcap", "crystal")
         }
 
         converged_steps = 0
@@ -1024,7 +1027,7 @@ class _MNACircuit:
 
             # Update capacitor companion currents for next Trapezoidal step
             for d in self.devices:
-                if d.comp.type in ("cap", "polcap", "varcap"):
+                if d.comp.type in ("cap", "polcap", "varcap", "crystal"):
                     v_new = self._v(x_next, d.nodes[0]) - self._v(x_next, d.nodes[1])
                     v_old = self._v(x_prev, d.nodes[0]) - self._v(x_prev, d.nodes[1])
                     if use_trap:
@@ -1103,10 +1106,14 @@ class _MNACircuit:
                     "power_mw": round(pwr * 1e3, 3),
                     "status": "Overload (>250mW)" if pwr > 0.25 else f"Wiper {int(round(w_pos * 100))}%",
                 })
-            elif ct in ("cap", "polcap", "varcap"):
+            elif ct in ("cap", "polcap", "varcap", "crystal"):
                 v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
                 status = "REVERSE BIAS!" if (ct == "polcap" and v < -0.5) else "Charged (DC Open)"
-                cap_label = "Electrolytic Cap" if ct == "polcap" else ("Variable Cap" if ct == "varcap" else "Capacitor")
+                cap_label = (
+                    "Crystal / Filter"
+                    if ct == "crystal"
+                    else ("Electrolytic Cap" if ct == "polcap" else ("Variable Cap" if ct == "varcap" else "Capacitor"))
+                )
                 rows.append({
                     "refdes": disp_ref,
                     "type": cap_label,

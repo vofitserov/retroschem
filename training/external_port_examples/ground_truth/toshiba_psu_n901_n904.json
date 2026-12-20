@@ -14,58 +14,13 @@
   "notes": "Toshiba SA-725 PSU +B_FM / +B_R boundary wires & pilot lamp external rails N901..N904 + dashed enclosure lines",
   "ports": [
     {
-      "x": 52.0,
-      "y": 395.0,
-      "radius": 8.0,
-      "pin_number": null,
-      "label": "+BR",
-      "edge_side": "L",
-      "kind": "boundary_wire"
-    },
-    {
       "x": 270.0,
       "y": 298.0,
-      "radius": 8.0,
       "pin_number": null,
       "label": "+BFM",
       "edge_side": "BOARD",
-      "kind": "boundary_wire"
-    },
-    {
-      "x": 897.5,
-      "y": 395.0,
-      "radius": 10.0,
-      "pin_number": "N901",
-      "label": "N901",
-      "edge_side": "T",
-      "kind": "boundary_wire"
-    },
-    {
-      "x": 1525.5,
-      "y": 395.0,
-      "radius": 10.0,
-      "pin_number": "N902",
-      "label": "N902",
-      "edge_side": "T",
-      "kind": "boundary_wire"
-    },
-    {
-      "x": 2254.5,
-      "y": 395.0,
-      "radius": 10.0,
-      "pin_number": "N903",
-      "label": "N903",
-      "edge_side": "T",
-      "kind": "boundary_wire"
-    },
-    {
-      "x": 2918.0,
-      "y": 395.0,
-      "radius": 10.0,
-      "pin_number": "N904",
-      "label": "N904",
-      "edge_side": "T",
-      "kind": "boundary_wire"
+      "kind": "boundary_wire",
+      "radius": 8.0
     }
   ]
 }

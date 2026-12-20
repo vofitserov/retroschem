@@ -1,0 +1,281 @@
+{
+  "passed": true,
+  "errors": [],
+  "tile_counts": {
+    "total": 1000,
+    "train": 900,
+    "val": 100,
+    "gemini_eval_subset": 20,
+    "schematics_covered": 14
+  },
+  "ic_safety": {
+    "catalog_total_ics": 62,
+    "catalog_total_opamps": 56,
+    "total_ic_tile_checks": 8906,
+    "total_included_ic_instances": 264,
+    "split_ic_violations": 0,
+    "margin_violations": 0,
+    "min_ic_margin_px": 120,
+    "p10_ic_margin_px": 120.0,
+    "median_ic_margin_px": 129.5
+  },
+  "leakage_checks": {
+    "golden_spatial_overlaps": 0,
+    "golden_sha256_collisions": 0,
+    "train_val_spatial_overlaps": 0
+  },
+  "overlap_stats": {
+    "target_overlap": 0.33,
+    "tiles_with_overlapping_neighbor": 995,
+    "tiles_with_overlapping_neighbor_pct": 99.5,
+    "cardinal_neighbor_pairs": 1472,
+    "median_neighbor_overlap": 0.3301,
+    "mean_neighbor_overlap": 0.3499
+  },
+  "harvest_summary": {
+    "total_schematics": 14,
+    "ic_tiles": 124,
+    "opamp_tiles": 99,
+    "ic_or_opamp_tiles": 217,
+    "crystal_candidate_tiles": 40,
+    "total_detections": 21293,
+    "total_ic_pins": 1883,
+    "total_circled_badge_pins": 92,
+    "total_plain_lead_pins": 1791,
+    "class_counts": {
+      "npn": 910,
+      "cap": 3950,
+      "res": 6031,
+      "diode": 845,
+      "gnd": 2680,
+      "ext_port": 3532,
+      "pnp": 430,
+      "ind": 480,
+      "voltage": 58,
+      "polcap": 1479,
+      "transformer": 241,
+      "varcap": 144,
+      "varres": 146,
+      "ic": 115,
+      "njf": 39,
+      "zener": 80,
+      "pjf": 5,
+      "opamp": 123,
+      "antenna": 4,
+      "nmos": 1
+    }
+  },
+  "crystal_summary": {
+    "candidate_tiles": 40,
+    "total_ncc_matches": 25,
+    "by_brand": {
+      "toshiba": 8,
+      "pioneer": 6,
+      "yamaha": 26
+    },
+    "top_10_tiles": [
+      {
+        "tile_id": "toshiba_sa725_val_001_xtal",
+        "score": 1.048,
+        "ocr": [
+          "10.7MM",
+          "Z101"
+        ],
+        "ncc": [
+          [
+            "crystal_3pin",
+            0.798,
+            0
+          ],
+          [
+            "crystal_2pin",
+            0.6559,
+            0
+          ]
+        ]
+      },
+      {
+        "tile_id": "toshiba_sa725_val_007_xtal",
+        "score": 0.9881,
+        "ocr": [
+          "T103"
+        ],
+        "ncc": [
+          [
+            "crystal_2pin",
+            0.7381,
+            0
+          ],
+          [
+            "crystal_2pin",
+            0.6546,
+            180
+          ]
+        ]
+      },
+      {
+        "tile_id": "toshiba_sa725_val_002",
+        "score": 0.8871,
+        "ocr": [
+          "Z102"
+        ],
+        "ncc": [
+          [
+            "crystal_3pin",
+            0.6371,
+            0
+          ],
+          [
+            "crystal_2pin",
+            0.6559,
+            0
+          ]
+        ]
+      },
+      {
+        "tile_id": "pioneer_sx3700_tr_023",
+        "score": 0.8536,
+        "ocr": [
+          "X201",
+          "X201"
+        ],
+        "ncc": [
+          [
+            "crystal_2pin",
+            0.7336,
+            90
+          ]
+        ]
+      },
+      {
+        "tile_id": "pioneer_sx3700_tr_069_ic",
+        "score": 0.8126,
+        "ocr": [
+          "X1",
+          "X1",
+          "X1"
+        ],
+        "ncc": [
+          [
+            "crystal_2pin",
+            0.6926,
+            180
+          ]
+        ]
+      },
+      {
+        "tile_id": "toshiba_sa304_tr_012",
+        "score": 0.8087,
+        "ocr": [
+          "CF02",
+          "CF03"
+        ],
+        "ncc": [
+          [
+            "crystal_3pin",
+            0.5587,
+            180
+          ]
+        ]
+      },
+      {
+        "tile_id": "pioneer_sx626_val_001_opamp_xtal",
+        "score": 0.7389,
+        "ocr": [
+          "F1"
+        ],
+        "ncc": [
+          [
+            "crystal_2pin",
+            0.6189,
+            0
+          ],
+          [
+            "crystal_2pin",
+            0.5718,
+            180
+          ]
+        ]
+      },
+      {
+        "tile_id": "pioneer_sx626_val_002_opamp",
+        "score": 0.7389,
+        "ocr": [
+          "F1",
+          "F3",
+          "F2"
+        ],
+        "ncc": [
+          [
+            "crystal_2pin",
+            0.6189,
+            0
+          ]
+        ]
+      },
+      {
+        "tile_id": "toshiba_sa304_tr_011",
+        "score": 0.68,
+        "ocr": [
+          "CF02"
+        ],
+        "ncc": [
+          [
+            "crystal_3pin",
+            0.5514,
+            180
+          ],
+          [
+            "crystal_3pin",
+            0.5419,
+            180
+          ]
+        ]
+      },
+      {
+        "tile_id": "toshiba_sa500_val_003_opamp",
+        "score": 0.68,
+        "ocr": [
+          "CF02",
+          "CF03"
+        ],
+        "ncc": [
+          [
+            "crystal_2pin",
+            0.5702,
+            0
+          ]
+        ]
+      }
+    ]
+  },
+  "by_brand": {
+    "pioneer": {
+      "total": 406,
+      "train": 369,
+      "val": 37,
+      "ic_tiles": 71,
+      "opamp_tiles": 41,
+      "crystal_candidate_tiles": 6,
+      "ic_pins": 1127
+    },
+    "toshiba": {
+      "total": 280,
+      "train": 249,
+      "val": 31,
+      "ic_tiles": 9,
+      "opamp_tiles": 27,
+      "crystal_candidate_tiles": 8,
+      "ic_pins": 264
+    },
+    "yamaha": {
+      "total": 314,
+      "train": 282,
+      "val": 32,
+      "ic_tiles": 44,
+      "opamp_tiles": 31,
+      "crystal_candidate_tiles": 26,
+      "ic_pins": 492
+    }
+  }
+}

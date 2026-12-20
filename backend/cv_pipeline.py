@@ -457,11 +457,18 @@ def _preprocess_vintage_image(
     """
     h, w = bgr.shape[:2]
 
-    # Measure ink edge complexity at native resolution to detect dense full-chassis service manuals
+    # Measure ink edge complexity & focus sharpness at native resolution:
+    # Distinguish sharp dense full-chassis service manuals (e.g. Pioneer SX-550 1024x644,
+    # lap_var ~ 5900, p50=255) from blurry low-contrast gray-paper scans (e.g. Yamaha CR-800
+    # 1024x1024, lap_var ~ 560, p50=219) where paper grain trips Canny edge density and
+    # 1.8x upscaling + small-block adaptive thresholding shatters blurry wires into specks!
     raw_gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     edges = cv2.Canny(raw_gray, 60, 160)
     edge_density = float(np.mean(edges > 0))
-    is_dense_sheet = edge_density > 0.105 and max(h, w) >= 700
+    lap_var = float(cv2.Laplacian(raw_gray, cv2.CV_64F).var())
+    raw_p50 = float(np.percentile(raw_gray, 50))
+    is_blurry_low_contrast = (lap_var < 1200.0) and (raw_p50 < 240.0) and (max(h, w) >= 600)
+    is_dense_sheet = edge_density > 0.105 and max(h, w) >= 700 and (not is_blurry_low_contrast)
 
     scale = 1.0
     is_tiny_crop = max(h, w) < 280
@@ -508,10 +515,28 @@ def _preprocess_vintage_image(
     if p98 - p5 > 20 and (p98 < 235 or p5 > 30):
         gray_norm = np.clip((gray_norm.astype(np.float32) - p5) * (255.0 / (p98 - p5)), 0, 255).astype(np.uint8)
 
-    # Binarization: crisp threshold for clean GIFs / normalized scans, adaptive for uneven paper
+    # Binarization: crisp threshold for clean GIFs / normalized scans, Otsu-hybrid for
+    # blurry low-contrast gray scans (prevents small-window adaptive threshold from hollowing
+    # blurred wires into fragmented specks), and adaptive for uneven paper.
     bright_norm = gray_norm[gray_norm > 175]
     norm_std = float(np.std(bright_norm)) if bright_norm.size > 50 else 30.0
-    if norm_std < 13.0 and not is_dense_sheet:
+    if is_blurry_low_contrast:
+        otsu_t, _ = cv2.threshold(gray_norm, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        # Keep blurred wires connected WITHOUT fattening gray blur halos into 6-8px blobs
+        # that bridge closely spaced IC/op-amp pins into GND (e.g. Yamaha CR-800 IC101/IC102!).
+        c_val = max(12, opts.threshold_offset + 12)
+        bin_ada = cv2.adaptiveThreshold(
+            gray_norm,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY_INV,
+            31,
+            c_val,
+        )
+        dark_floor = min(118, max(82, int(otsu_t) - 48))
+        binary = cv2.bitwise_or(bin_ada, (gray_norm < dark_floor).astype(np.uint8) * 255)
+        binary[gray_norm > 218] = 0
+    elif norm_std < 13.0 and not is_dense_sheet:
         thresh_val = max(100, min(235, 218 - opts.threshold_offset * 3))
         _, binary = cv2.threshold(gray_norm, thresh_val, 255, cv2.THRESH_BINARY_INV)
     else:
@@ -932,6 +957,8 @@ def _build_diagnostic_previews(
             col = (55, 205, 195)   # Teal-gold for variable resistor
         elif el.comp_type == "varcap":
             col = (180, 225, 55)   # Cyan-green for variable capacitor
+        elif el.comp_type == "crystal":
+            col = (120, 225, 85)   # Crisp emerald for 2-pin/3-pin crystal & ceramic filter
         elif el.comp_type == "polcap":
             col = (35, 165, 245)   # Warm amber-orange for polarized cap
         elif is_vision:

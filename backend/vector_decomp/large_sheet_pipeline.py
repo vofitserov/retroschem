@@ -251,6 +251,9 @@ def _vision_result_to_global_elements(
     raw_dets = list(getattr(vision_res, "detections", []) or [])
     filtered = []
     for det in raw_dets:
+        # Class-23 external ports are fused with deterministic terminal posts + OCR per tile
+        if det.comp_type == "ext_port":
+            continue
         thr = vision_conf_thresh
         if det.comp_type in ("gnd", "antenna"):
             thr = max(vision_conf_thresh + 0.08, 0.36)
@@ -679,59 +682,29 @@ def _mask_local_ocr_boxes(
     local_ocr_tokens: Sequence[AnnotatedTextToken],
     local_elements: Sequence[DetectedElement],
     min_wire_length: int = 22,
+    *,
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+    stroke_w: Optional[float] = None,
 ) -> np.ndarray:
     """
-    Safely erase detected local OCR text boxes from a tile binary mask while strictly
-    protecting long orthogonal wires AND every detected component body bbox.
+    Safely erase detected local OCR text boxes from a tile binary mask using the
+    shared wire-safe & symbol-safe `text_remover` engine (external-extending wire
+    protection, `+` polarity protection, and discrete component body protection).
     """
-    no_text = binary.copy()
     if not local_ocr_tokens:
-        return no_text
+        return binary.copy()
+    from .text_remover import mask_tile_ocr_tokens_safe
 
-    h, w = binary.shape[:2]
-    wire_k = max(24, int(min_wire_length) + 4)
-    long_wires = cv2.bitwise_or(
-        cv2.morphologyEx(binary, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wire_k, 1))),
-        cv2.morphologyEx(binary, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wire_k))),
+    return mask_tile_ocr_tokens_safe(
+        binary,
+        local_ocr_tokens,
+        local_elements,
+        gray=gray,
+        bgr=bgr,
+        min_wire_length=min_wire_length,
+        stroke_w=stroke_w,
     )
-
-    comp_protect = np.zeros((h, w), dtype=np.uint8)
-    for el in local_elements:
-        bx, by, bw, bh = el.bbox
-        x0, y0 = max(0, bx - 2), max(0, by - 2)
-        x1, y1 = min(w, bx + bw + 2), min(h, by + bh + 2)
-        if x1 > x0 and y1 > y0:
-            comp_protect[y0:y1, x0:x1] = 255
-
-    protected = cv2.bitwise_or(long_wires, comp_protect)
-    unprotected = cv2.bitwise_and(binary, cv2.bitwise_not(protected))
-    n_ucc, ucc_lbl, ucc_stats, _ = cv2.connectedComponentsWithStats(unprotected, connectivity=8)
-    if n_ucc <= 1:
-        return no_text
-
-    for tok in local_ocr_tokens:
-        tx, ty, tw, th = tok.bbox
-        if tw <= 1 or th <= 1:
-            continue
-        x0, y0 = max(0, tx - 1), max(0, ty - 1)
-        x1, y1 = min(w, tx + tw + 1), min(h, ty + th + 1)
-        if x1 <= x0 or y1 <= y0:
-            continue
-        roi_lbl = ucc_lbl[y0:y1, x0:x1]
-        roi_bin = no_text[y0:y1, x0:x1]
-        for cid_np in np.unique(roi_lbl):
-            cid = int(cid_np)
-            if cid == 0:
-                continue
-            cc_area = int(ucc_stats[cid, cv2.CC_STAT_AREA])
-            if cc_area <= 0:
-                continue
-            in_mask = roi_lbl == cid
-            frac = int(np.sum(in_mask)) / float(cc_area)
-            if frac >= 0.68 or (tok.role != "other" and frac >= 0.50 and cc_area <= 260):
-                roi_bin[in_mask] = 0
-
-    return no_text
 
 
 def _build_fast_tile_vg(
@@ -1028,6 +1001,7 @@ def trace_tile_local(
     corridor_only: bool = False,
     precomputed_binary: Optional[np.ndarray] = None,
     global_plus_marks: Sequence[Dict[str, Any]] = (),
+    global_vision_ext_ports: Sequence[Any] = (),
 ) -> TileTraceOutput:
     """
     Run local binarization, safe OCR text masking, capacitor '+' mark masking, and
@@ -1080,6 +1054,8 @@ def trace_tile_local(
         local_toks,
         local_els,
         min_wire_length=opts.min_wire_length,
+        gray=bg_tile.clean_gray,
+        stroke_w=stroke_w,
     )
     tile_text_mask = ((bg_tile.clean_binary > 0) & (raw_no_text_bin == 0)).astype(np.uint8) * 255
     no_text_bin, text_healed_cnt = heal_wire_intersections_across_mask(
@@ -1136,9 +1112,40 @@ def trace_tile_local(
     vg_local = _build_fast_tile_vg(no_text_bin, stroke_w, local_els)
 
     # Detect board-edge terminal posts inside non-corridor active tiles using precomputed
-    # Layer 1 dotted_mask/dotted_tracks & native-resolution OCR tokens
+    # Layer 1 dotted_mask/dotted_tracks, native YOLO ext_port detections & OCR tokens
     local_ext_ports: List[ExternalPort] = []
     if not corridor_only:
+        local_vis_ports: List[Any] = []
+        if global_vision_ext_ports:
+            from ..vision_model.schema import VisionDetection, VisionKeypoint
+
+            for vd in global_vision_ext_ports:
+                vx = float(getattr(vd, "cx", 0.0))
+                vy = float(getattr(vd, "cy", 0.0))
+                if not (x0 <= vx <= x1 and y0 <= vy <= y1):
+                    continue
+                vbx, vby, vbw, vbh = getattr(vd, "bbox", (0, 0, 0, 0))
+                vkpts = [
+                    VisionKeypoint(
+                        name=kp.name,
+                        x=float(kp.x) - x0,
+                        y=float(kp.y) - y0,
+                        conf=float(kp.conf),
+                    )
+                    for kp in (getattr(vd, "keypoints", None) or [])
+                ]
+                local_vis_ports.append(
+                    VisionDetection(
+                        class_id=int(getattr(vd, "class_id", 23)),
+                        comp_type="ext_port",
+                        bbox=(int(vbx - x0), int(vby - y0), int(vbw), int(vbh)),
+                        cx=vx - x0,
+                        cy=vy - y0,
+                        confidence=float(getattr(vd, "confidence", 0.0)),
+                        rotation="R0",
+                        keypoints=vkpts,
+                    )
+                )
         raw_tile_ports = detect_external_edge_ports(
             tile_gray,
             binary,
@@ -1147,6 +1154,7 @@ def trace_tile_local(
             vg=vg_local,
             dotted_mask=bg_tile.dotted_mask,
             border_tracks=bg_tile.dotted_tracks,
+            vision_ext_ports=local_vis_ports,
             enable_local_ocr=False,
         )
         for p in raw_tile_ports:
@@ -2248,13 +2256,15 @@ def _build_large_sheet_previews(
         cv2.rectangle(layer_txt_vis, p0_t, p1_t, col_t, 1)
 
     #    Layer 3: Components + Polarity (+) + Ports + Dot/T Junctions + Crossings + External Ports
-    layer_comp_vis = cv2.cvtColor(gray_small, cv2.COLOR_GRAY2BGR)
-    for tok in ocr_tokens:
-        tx, ty, tw_t, th_t = tok.bbox
-        p0_t, p1_t = _pt(tx, ty), _pt(tx + tw_t, ty + th_t)
-        if p1_t[0] > p0_t[0] and p1_t[1] > p0_t[1]:
-            layer_comp_vis[p0_t[1] : p1_t[1], p0_t[0] : p1_t[0]] = (248, 248, 248)
-    layer_text_removed_vis = layer_comp_vis.copy()
+    from .text_remover import render_wire_safe_text_removed_preview
+
+    layer_text_removed_vis = render_wire_safe_text_removed_preview(
+        gray_small,
+        scale,
+        ocr_tokens,
+        elements,
+    )
+    layer_comp_vis = layer_text_removed_vis.copy()
     comp_drawn_plus: List[Tuple[int, int]] = []
     for el in elements:
         bx, by, bw, bh = el.bbox
@@ -2282,14 +2292,16 @@ def _build_large_sheet_previews(
         cv2.drawMarker(layer_comp_vis, _pt(tc.x, tc.y), (45, 45, 240), cv2.MARKER_TILTED_CROSS, 7, 1)
     for ep in external_ports:
         ex_i, ey_i = _pt(ep.x, ep.y)
-        cv2.drawMarker(layer_comp_vis, (ex_i, ey_i), (235, 65, 235), cv2.MARKER_SQUARE, 9, 2)
+        cx_i, cy_i = _pt(ep.center_x if ep.center_x > 0 else ep.x, ep.center_y if ep.center_y > 0 else ep.y)
+        cv2.circle(layer_comp_vis, (cx_i, cy_i), 5, (235, 190, 20), 2, cv2.LINE_AA)
+        cv2.circle(layer_comp_vis, (ex_i, ey_i), 2, (0, 215, 255), -1)
         cv2.putText(
             layer_comp_vis,
             ep.label_name,
             (ex_i + 6, max(12, ey_i - 3)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.34,
-            (210, 40, 210),
+            (215, 170, 20),
             1,
             cv2.LINE_AA,
         )
@@ -2297,7 +2309,9 @@ def _build_large_sheet_previews(
     #    Layer 4: Lines (connected wire graph + junctions + crossings + external ports)
     layer_lines_vis = wires_vis.copy()
     for ep in external_ports:
-        cv2.drawMarker(layer_lines_vis, _pt(ep.x, ep.y), (240, 95, 245), cv2.MARKER_SQUARE, 9, 2)
+        ex_i, ey_i = _pt(ep.x, ep.y)
+        cv2.circle(layer_lines_vis, (ex_i, ey_i), 5, (235, 190, 20), 2, cv2.LINE_AA)
+        cv2.circle(layer_lines_vis, (ex_i, ey_i), 2, (0, 215, 255), -1)
 
     return {
         "original": _encode_png_b64(orig_small),
@@ -3190,17 +3204,43 @@ def extract_large_schematic(
                 lt.cy -= ry0
                 local_toks.append(lt)
 
+        local_vis_ic_pins = None
+        global_vis_ic_pins = list(getattr(vision_res, "ic_pins", None) or ()) if vision_res is not None else []
+        if global_vis_ic_pins:
+            from ..vision_model.schema import VisionDetection, VisionKeypoint
+
+            local_vis_ic_pins = []
+            for ip in global_vis_ic_pins:
+                if rx0 <= ip.cx <= rx1 and ry0 <= ip.cy <= ry1:
+                    ipx, ipy, ipw, iph = ip.bbox
+                    local_vis_ic_pins.append(
+                        VisionDetection(
+                            class_id=ip.class_id,
+                            comp_type=ip.comp_type,
+                            bbox=(ipx - rx0, ipy - ry0, ipw, iph),
+                            cx=ip.cx - rx0,
+                            cy=ip.cy - ry0,
+                            confidence=ip.confidence,
+                            rotation=ip.rotation,
+                            keypoints=[
+                                VisionKeypoint(kp.name, kp.x - rx0, kp.y - ry0, kp.conf)
+                                for kp in ip.keypoints
+                            ],
+                        )
+                    )
+
         l_frame, l_pins = extract_ic_pins_and_numbers(
             roi_gray,
             roi_bin,
             local_el,
             ocr_tokens=local_toks,
             snap_bbox=(el.comp_type == "ic"),
+            vision_ic_pins=local_vis_ic_pins or None,
         )
         if not l_pins:
             continue
 
-        if el.comp_type == "ic":
+        if el.comp_type == "ic" or local_el.annotations.get("ic_pin_source") == "nn":
             fx, fy, fw, fh = l_frame
             el.bbox = (fx + rx0, fy + ry0, fw, fh)
             el.cx = el.bbox[0] + 0.5 * fw
@@ -3211,32 +3251,40 @@ def extract_large_schematic(
             gp = dict(p)
             gp["x"] = round(float(p["x"]) + rx0, 1)
             gp["y"] = round(float(p["y"]) + ry0, 1)
+            if "port_x" in p and "port_y" in p:
+                gp["port_x"] = round(float(p["port_x"]) + rx0, 1)
+                gp["port_y"] = round(float(p["port_y"]) + ry0, 1)
             global_pins.append(gp)
 
         el.annotations["ic_pins"] = global_pins
         el.annotations["pin_count"] = len(global_pins)
         el.vector_evidence["pin_count"] = len(global_pins)
-        for t_key in ("ic_shape", "apex_dir", "invert_polarity_flipped"):
+        for t_key in ("ic_shape", "apex_dir", "invert_polarity_flipped", "ic_pin_source", "has_circled_badges"):
             if t_key in local_el.annotations:
                 el.annotations[t_key] = local_el.annotations[t_key]
             if t_key in local_el.vector_evidence:
                 el.vector_evidence[t_key] = local_el.vector_evidence[t_key]
-        if el.comp_type == "ic" or len(global_pins) >= 4:
+        if el.comp_type == "ic" or len(global_pins) >= 4 or el.annotations.get("ic_pin_source") == "nn":
             out_off = 8.0 if el.comp_type == "ic" else 0.0
+            port_src = "nn_ic_pin" if el.annotations.get("ic_pin_source") == "nn" else "ic_pin_extractor"
             pin_ports = []
             for gp in global_pins:
                 if not gp.get("connected", True):
                     continue
                 sd = gp["side"]
-                px_p = max(0.0, min(float(orig_w - 1), float(gp["x"]) + (-out_off if sd == "L" else (out_off if sd == "R" else 0.0))))
-                py_p = max(0.0, min(float(orig_h - 1), float(gp["y"]) + (-out_off if sd == "T" else (out_off if sd == "B" else 0.0))))
+                if "port_x" in gp and "port_y" in gp:
+                    px_p = max(0.0, min(float(orig_w - 1), float(gp["port_x"])))
+                    py_p = max(0.0, min(float(orig_h - 1), float(gp["port_y"])))
+                else:
+                    px_p = max(0.0, min(float(orig_w - 1), float(gp["x"]) + (-out_off if sd == "L" else (out_off if sd == "R" else 0.0))))
+                    py_p = max(0.0, min(float(orig_h - 1), float(gp["y"]) + (-out_off if sd == "T" else (out_off if sd == "B" else 0.0))))
                 pin_ports.append({
                     "name": f"pin{gp['pin']}",
                     "pin": str(gp["pin"]),
                     "side": sd,
                     "x": px_p,
                     "y": py_p,
-                    "source": "ic_pin_extractor",
+                    "source": port_src,
                 })
             if pin_ports:
                 el.ports = pin_ports
@@ -3359,6 +3407,12 @@ def extract_large_schematic(
         if getattr(tw, "active", False) or has_adj_circuit:
             trace_jobs.append((tw, True))
 
+    _global_vis_ext_ports = (
+        list(vision_res.ext_ports)
+        if (vision_res is not None and hasattr(vision_res, "ext_ports"))
+        else []
+    )
+
     def _run_one_tile(job: Tuple[Any, bool]) -> TileTraceOutput:
         tw, is_corr = job
         crop = gray[tw.y0 : tw.y1, tw.x0 : tw.x1]
@@ -3381,6 +3435,7 @@ def extract_large_schematic(
             opts=opts,
             corridor_only=is_corr,
             global_plus_marks=tile_plus_marks.get(tw.tile_id, ()),
+            global_vision_ext_ports=_global_vis_ext_ports,
         )
 
     tile_outputs: List[TileTraceOutput] = []
@@ -3565,18 +3620,20 @@ def extract_large_schematic(
                 "npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"
             ):
                 model_name = part_number
-        if not model_name:
-            model_name = sym.default_model
 
+        # Strictly emit OCR-recognized values/part_numbers only — no placeholder defaults!
         if el.value:
             value = normalize_vintage_value(el.value, ctype)
             if ctype == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", value):
                 value = f"{value}u"
             values_assigned_ls += 1
+            ann["value_source"] = "ocr"
         elif part_number:
             value = part_number
+            ann["value_source"] = "ocr"
         else:
-            value = sym.default_value
+            value = ""
+            ann["value_source"] = "none"
 
         bx, by, bw_b, bh_b = el.bbox
         new_idx = len(components)
@@ -3653,6 +3710,48 @@ def extract_large_schematic(
         px_to_sch=px_to_sch,
     )
     bind_traced_nets_to_ic_pins(ordered_comp_elements, components, projected_trace)
+
+    # Materialize wired external ports as unified 1-pin `ext_port` components right on their
+    # connected schematic wire coordinates so wires terminate cleanly at pin `"1"`!
+    if global_ext_ports and sch_wires:
+        from .layers import _merge_element_annotations as _merge_el_ann_ls
+        from .layers import _point_touches_any_wire as _pt_on_wire_ls
+
+        for ep_idx, ep in enumerate(global_ext_ports, start=1):
+            ep_sx, ep_sy = px_to_sch(float(ep.x), float(ep.y))
+            snap_pt: Optional[Tuple[int, int]] = None
+            if _pt_on_wire_ls((ep_sx, ep_sy), sch_wires):
+                snap_pt = (ep_sx, ep_sy)
+            else:
+                # Snap within 1 grid step (16u) onto an adjacent wire endpoint/segment
+                for ddx, ddy in ((0, -16), (0, 16), (-16, 0), (16, 0)):
+                    cand_pt = (ep_sx + ddx, ep_sy + ddy)
+                    if _pt_on_wire_ls(cand_pt, sch_wires):
+                        snap_pt = cand_pt
+                        break
+            if snap_pt is None:
+                continue
+            ep_el = ep.to_detected_element(idx=ep_idx)
+            ep_bx, ep_by, ep_bw, ep_bh = ep_el.bbox
+            ep_ann = _merge_el_ann_ls(ep_el)
+            components.append(
+                ComponentModel(
+                    id=f"c{comp_id_num}",
+                    refdes=(ep_el.refdes or ""),
+                    type="ext_port",
+                    value=(ep_el.value or ""),
+                    model=None,
+                    part_number=None,
+                    x=snap_pt[0],
+                    y=snap_pt[1],
+                    rotation="R0",
+                    confidence=round(float(ep.confidence), 2),
+                    source_bbox=[int(ep_bx), int(ep_by), int(ep_bw), int(ep_bh)],
+                    annotations=ep_ann,
+                )
+            )
+            ordered_comp_elements.append(ep_el)
+            comp_id_num += 1
 
     unmatched_notes: List[TextNoteModel] = []
     note_id = 1

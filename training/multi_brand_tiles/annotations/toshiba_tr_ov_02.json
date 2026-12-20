@@ -1,134 +1,197 @@
 {
-  "audit_summary": "All 14 Pass-1 detections were verified against the clean tile. Every component class (4 cap, 6 gnd, 2 res, 1 diode, 1 ic) and bounding box is accurate and tightly framed. Partial ceramic filter Z102 at top edge and red voltage callouts were properly excluded, and no components were missed.",
+  "audit_summary": "Verified all 21 Pass-1 detections against the clean schematic tile. Every component class, bounding box, reference designator, and part number is accurate and tight; no missed components, false positives, or misclassifications were found.",
   "added_count": 0,
   "removed_count": 0,
   "reclassified_count": 0,
   "adjusted_count": 0,
   "objects": [
     {
+      "cls": "ind",
+      "ymin": 80,
+      "xmin": 409,
+      "ymax": 132,
+      "xmax": 486,
+      "refdes": "L102",
+      "part_number": null
+    },
+    {
       "cls": "cap",
-      "ymin": 38,
-      "xmin": 761,
-      "ymax": 82,
-      "xmax": 799,
+      "ymin": 87,
+      "xmin": 545,
+      "ymax": 132,
+      "xmax": 569,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 125,
+      "xmin": 294,
+      "ymax": 252,
+      "xmax": 326,
+      "refdes": "L103",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 198,
+      "xmin": 874,
+      "ymax": 245,
+      "xmax": 899,
+      "refdes": "C111",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 205,
+      "xmin": 523,
+      "ymax": 245,
+      "xmax": 583,
+      "refdes": "R109",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 279,
+      "xmin": 251,
+      "ymax": 322,
+      "xmax": 278,
       "refdes": "C105",
       "part_number": null
     },
     {
       "cls": "gnd",
-      "ymin": 104,
-      "xmin": 372,
-      "ymax": 134,
-      "xmax": 421,
+      "ymin": 350,
+      "xmin": 0,
+      "ymax": 386,
+      "xmax": 34,
       "refdes": null,
       "part_number": null
     },
     {
       "cls": "gnd",
-      "ymin": 110,
-      "xmin": 675,
-      "ymax": 138,
-      "xmax": 727,
+      "ymin": 354,
+      "xmin": 196,
+      "ymax": 388,
+      "xmax": 230,
       "refdes": null,
       "part_number": null
     },
     {
       "cls": "ic",
-      "ymin": 162,
-      "xmin": 731,
-      "ymax": 695,
+      "ymin": 409,
+      "xmin": 234,
+      "ymax": 970,
+      "xmax": 868,
+      "refdes": "Q103",
+      "part_number": "HA11211"
+    },
+    {
+      "cls": "gnd",
+      "ymin": 413,
+      "xmin": 930,
+      "ymax": 446,
+      "xmax": 964,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 436,
+      "xmin": 880,
+      "ymax": 475,
+      "xmax": 908,
+      "refdes": "C112",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 551,
+      "xmin": 78,
+      "ymax": 653,
+      "xmax": 105,
+      "refdes": "R107",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 730,
+      "xmin": 982,
+      "ymax": 823,
       "xmax": 1000,
       "refdes": null,
       "part_number": null
     },
     {
-      "cls": "res",
-      "ymin": 298,
-      "xmin": 489,
-      "ymax": 392,
-      "xmax": 531,
-      "refdes": "R107",
-      "part_number": null
-    },
-    {
-      "cls": "gnd",
-      "ymin": 400,
-      "xmin": 0,
-      "ymax": 431,
-      "xmax": 33,
-      "refdes": null,
-      "part_number": null
-    },
-    {
       "cls": "cap",
-      "ymin": 474,
-      "xmin": 487,
-      "ymax": 507,
-      "xmax": 529,
+      "ymin": 737,
+      "xmin": 76,
+      "ymax": 774,
+      "xmax": 105,
       "refdes": "C104",
       "part_number": null
     },
     {
+      "cls": "cap",
+      "ymin": 756,
+      "xmin": 926,
+      "ymax": 794,
+      "xmax": 953,
+      "refdes": "C113",
+      "part_number": null
+    },
+    {
       "cls": "gnd",
-      "ymin": 540,
-      "xmin": 478,
-      "ymax": 569,
-      "xmax": 532,
+      "ymin": 805,
+      "xmin": 72,
+      "ymax": 839,
+      "xmax": 106,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 851,
+      "xmin": 977,
+      "ymax": 884,
+      "xmax": 1000,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 853,
+      "xmin": 922,
+      "ymax": 886,
+      "xmax": 956,
       "refdes": null,
       "part_number": null
     },
     {
       "cls": "cap",
-      "ymin": 622,
-      "xmin": 594,
-      "ymax": 656,
-      "xmax": 637,
+      "ymin": 892,
+      "xmin": 145,
+      "ymax": 930,
+      "xmax": 173,
       "refdes": "C124",
       "part_number": null
     },
     {
       "cls": "gnd",
-      "ymin": 683,
-      "xmin": 588,
-      "ymax": 712,
-      "xmax": 642,
+      "ymin": 899,
+      "xmin": 874,
+      "ymax": 932,
+      "xmax": 909,
       "refdes": null,
       "part_number": null
-    },
-    {
-      "cls": "diode",
-      "ymin": 739,
-      "xmin": 667,
-      "ymax": 789,
-      "xmax": 717,
-      "refdes": "D101",
-      "part_number": "1S1555"
     },
     {
       "cls": "gnd",
-      "ymin": 740,
-      "xmin": 818,
-      "ymax": 767,
-      "xmax": 871,
+      "ymin": 956,
+      "xmin": 142,
+      "ymax": 990,
+      "xmax": 176,
       "refdes": null,
-      "part_number": null
-    },
-    {
-      "cls": "cap",
-      "ymin": 829,
-      "xmin": 975,
-      "ymax": 864,
-      "xmax": 1000,
-      "refdes": null,
-      "part_number": null
-    },
-    {
-      "cls": "res",
-      "ymin": 854,
-      "xmin": 758,
-      "ymax": 893,
-      "xmax": 847,
-      "refdes": "R116",
       "part_number": null
     }
   ]

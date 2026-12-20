@@ -709,7 +709,8 @@ def test_feature3_capacitor_plus_polarity_and_false_junction_suppression_synthet
 def test_feature3_capacitor_plus_polarity_on_real_pioneer_tile12_and_c43_connectivity():
     """
     Real Pioneer `tile_12_psu_reg.png`:
-      - Recognizes >= 6 electrolytic capacitor `+` marks & suppresses >= 1 false junction
+      - Recognizes >= 6 electrolytic capacitor `+` marks with ZERO false junctions/crossings
+        within 18px of any detected `+` mark
       - Every `+`-marked cap is `polcap` with rotation matching `PLUS_SIDE_TO_POLCAP_ROT[side]`
       - Regression guard for Bug 2: top-left `C43` polcap has BOTH `+` and `-` connected!
     """
@@ -722,9 +723,17 @@ def test_feature3_capacitor_plus_polarity_on_real_pioneer_tile12_and_c43_connect
 
     catalog = _assert_valid_5_layer_catalog(meta, ctx="tile_12_psu_reg")
     s3_sum = catalog[2]["summary"]
+    s3_items = catalog[2]["items"]
     assert s3_sum["cap_plus_marks"] >= 6, f"Expected >=6 cap + marks on tile_12, got {s3_sum['cap_plus_marks']}"
-    assert s3_sum["plus_junctions_suppressed"] >= 1, (
-        f"Expected >=1 suppressed false junction on tile_12, got {s3_sum['plus_junctions_suppressed']}"
+    # Strictly zero junctions or crossings surviving on/near any detected `+` polarity mark!
+    false_juncs_on_plus = [
+        (pm, jc, float(np.hypot(pm["x"] - jc["x"], pm["y"] - jc["y"])))
+        for pm in s3_items["plus_marks"]
+        for jc in (s3_items["junctions"] + s3_items["crossings"])
+        if float(np.hypot(pm["x"] - jc["x"], pm["y"] - jc["y"])) < 18.0
+    ]
+    assert false_juncs_on_plus == [], (
+        f"False junction/crossing survived within 18px of cap '+' mark on tile_12: {false_juncs_on_plus}"
     )
 
     plus_caps = [c for c in sch.components if (c.annotations or {}).get("plus_mark")]

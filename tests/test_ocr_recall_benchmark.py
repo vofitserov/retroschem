@@ -479,16 +479,32 @@ def test_end_to_end_extract_ocr_tokens_recall_and_no_text_bin_safety_on_held_out
             f"(retained {kept_ratio:.1%} of foreground pixels)"
         )
 
-        # Long orthogonal wires (>=48px) must remain overwhelmingly intact for Layer 4 tracing
-        h_wires = cv2.morphologyEx(binary, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (48, 1)))
-        v_wires = cv2.morphologyEx(binary, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 48)))
+        # Long orthogonal black-ink wires (scaled strictly above local glyph height and
+        # excluding red-ink voltage annotation borders so tall 65px+ letters and Toshiba
+        # red voltage frames aren't miscounted as circuit wires) must remain overwhelmingly
+        # intact for Layer 4 tracing.
+        char_heights = [
+            (gt.bbox[3] if gt.orientation not in ("V", "V_DOWN") else gt.bbox[2])
+            for gt in sample.gt_boxes
+        ]
+        med_char_h = float(np.median(char_heights)) if char_heights else 24.0
+        wire_k = max(48, int(round(1.9 * med_char_h)))
+        wire_src = binary
+        if bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == binary.shape[:2]:
+            b_ch = bgr[:, :, 0].astype(np.int16)
+            g_ch = bgr[:, :, 1].astype(np.int16)
+            r_ch = bgr[:, :, 2].astype(np.int16)
+            is_red_ink = (r_ch - np.maximum(b_ch, g_ch) >= 35) & (r_ch >= 90)
+            wire_src = np.where((binary > 0) & (~is_red_ink), 255, 0).astype(np.uint8)
+        h_wires = cv2.morphologyEx(wire_src, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wire_k, 1)))
+        v_wires = cv2.morphologyEx(wire_src, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wire_k)))
         long_wires = cv2.bitwise_or(h_wires, v_wires)
         wire_px = int(np.count_nonzero(long_wires > 0))
         if wire_px >= 200:
             kept_wire_px = int(np.count_nonzero((long_wires > 0) & (no_text_bin > 0)))
             wire_keep_ratio = kept_wire_px / float(wire_px)
             assert wire_keep_ratio >= 0.97, (
-                f"{sample.tile_id}: no_text_bin damaged long wires (kept {wire_keep_ratio:.2%})"
+                f"{sample.tile_id}: no_text_bin damaged long black wires (wk={wire_k}, kept {wire_keep_ratio:.2%})"
             )
 
         # --- Recall & precision evaluation against Gemini GT boxes ---

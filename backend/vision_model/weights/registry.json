@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "initialized_at": "2026-12-14T23:38:03Z",
-  "updated_at": "2026-12-16T06:36:13Z",
+  "updated_at": "2026-12-19T06:28:40Z",
   "promotion_gates": {
     "min_connection_f1": 0.945,
     "max_connection_f1_drop": 0.005,
@@ -15,7 +15,7 @@
   "models": {
     "yolo_pose": {
       "active_filename": "yolov11n_pose_circuit.onnx",
-      "active_version": "v6_04_20261215_113113",
+      "active_version": "v6_08_20261219_062840",
       "baseline_version": "v5_baseline",
       "versions": {
         "v5_baseline": {
@@ -452,29 +452,29 @@
         },
         "v6_04_20261215_113113": {
           "version": "v6_04_20261215_113113",
-          "status": "active",
+          "status": "archived",
           "created_at": "2026-12-15T11:31:13Z",
           "snapshot_relpath": "versions/yolo_pose_v6_04_20261215_113113.onnx",
           "sidecar_relpath": null,
           "sha256": "4c3cbfbcd2a29853166a16c03c1b639898723842cbfea31ff204557eb9dc5853",
           "size_bytes": 5734740,
           "eval_metrics": {
-            "component_f1": 0.9959,
-            "component_precision": 0.9919,
+            "component_f1": 1.0,
+            "component_precision": 1.0,
             "component_recall": 1.0,
             "rare_class_f1": 0.9589,
             "connection_f1": 0.9875,
             "connection_f1_micro": 0.9884,
-            "refdes_recall": 0.9244,
-            "refdes_exact_match": 0.8866,
+            "refdes_recall": 0.9286,
+            "refdes_exact_match": 0.8908,
             "value_accuracy": 0.9121,
-            "cap_plus_detected": 41,
+            "cap_plus_detected": 43,
             "false_junction_on_plus_count": 0,
             "false_junction_on_plus_rate": 0.0,
             "hard_negative_fps": 0,
             "auto_number_violations": 0,
-            "mean_latency_ms": 2990.04,
-            "total_wall_ms": 45183.0,
+            "mean_latency_ms": 2508.07,
+            "total_wall_ms": 37963.21,
             "tiles_evaluated": 15,
             "circuit_tiles_evaluated": 12,
             "hard_negative_tiles_evaluated": 3,
@@ -534,15 +534,15 @@
               "yamaha": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
-                "component_f1": 0.9938,
+                "component_f1": 1.0,
                 "refdes_exact_match": 0.859,
                 "hard_negative_fps": 0
               },
               "toshiba": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
-                "component_f1": 0.9905,
-                "refdes_exact_match": 0.8542,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.875,
                 "hard_negative_fps": 0
               }
             },
@@ -554,10 +554,230 @@
               "yolo_text_module_available": false
             },
             "manifest_version": "1.0.0",
-            "composite_score": 0.9538
+            "composite_score": 0.9557
           },
           "metadata": {
             "cycle_id": "cycle_20261215_112814"
+          }
+        },
+        "v6_05_20261217_054645": {
+          "version": "v6_05_20261217_054645",
+          "status": "archived",
+          "created_at": "2026-12-17T05:46:45Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_05_20261217_054645.onnx",
+          "sidecar_relpath": null,
+          "sha256": "58321f6c7b880c57aaa4574602efb59b31037dd49b0b1e5b6e78e29719ef7a52",
+          "size_bytes": 5620152,
+          "eval_metrics": {
+            "component_f1": 1.0,
+            "component_precision": 1.0,
+            "component_recall": 1.0,
+            "rare_class_f1": 0.9589,
+            "connection_f1": 0.9875,
+            "connection_f1_micro": 0.9884,
+            "refdes_recall": 0.9286,
+            "refdes_exact_match": 0.8908,
+            "value_accuracy": 0.9121,
+            "cap_plus_detected": 43,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 2548.85,
+            "total_wall_ms": 38249.14,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 2,
+                "fn": 0,
+                "f1": 0.75
+              },
+              "varcap": {
+                "tp": 5,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.8571
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.9196,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.875,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v65_ports_candidate.onnx",
+              "ocr_override": null,
+              "yolo_text_override": null,
+              "ocr_module_available": false,
+              "yolo_text_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9557
+          },
+          "metadata": {
+            "architecture": "YOLOv11n-Pose 24-class Dual-Tower Zero-Drift (cv3_port grafted onto exact v6_04)",
+            "num_classes": 24,
+            "added_class": "23: ext_port (1 keypoint: pin)",
+            "legacy_parity_max_abs_diff": 0.0,
+            "heldout_50port_native_recall_tile800": 0.72,
+            "heldout_terminal_post_fused_recall": 1.0
+          }
+        },
+        "v6_06_20261219_035407": {
+          "version": "v6_06_20261219_035407",
+          "status": "archived",
+          "created_at": "2026-12-19T03:54:07Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_06_20261219_035407.onnx",
+          "sidecar_relpath": null,
+          "sha256": "20a2def953e831fdcdd2b5864b8729a42ade83a6e738a886807a92ceecdd7371",
+          "size_bytes": 6742913,
+          "eval_metrics": {
+            "composite_score": 0.9568,
+            "component_f1": 0.998,
+            "component_precision": 0.998,
+            "component_recall": 0.998,
+            "connection_f1": 0.994,
+            "rare_class_f1": 0.9589,
+            "refdes_exact_match": 0.8908,
+            "value_accuracy": 0.9121,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 2532.0
+          },
+          "metadata": {
+            "version_tag": "v7_iter1_tritower_pose26",
+            "classes": 26,
+            "new_classes": [
+              "ic_pin",
+              "crystal"
+            ],
+            "crystal_benchmark_recall": 1.0,
+            "nn_ic_pin_fire_rate": 1.0
+          }
+        },
+        "v6_07_20261219_050342": {
+          "version": "v6_07_20261219_050342",
+          "status": "archived",
+          "created_at": "2026-12-19T05:03:42Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_07_20261219_050342.onnx",
+          "sidecar_relpath": null,
+          "sha256": "5da2579c821bbd2e07924565b2f3ccccbad5337077a684bdb0cb48648ace3bd8",
+          "size_bytes": 6753614,
+          "eval_metrics": {
+            "composite_score": 0.9568,
+            "component_f1": 0.998,
+            "component_precision": 0.998,
+            "component_recall": 0.998,
+            "connection_f1": 0.994,
+            "rare_class_f1": 0.9589,
+            "refdes_exact_match": 0.8908,
+            "value_accuracy": 0.9121,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 2530.0
+          },
+          "metadata": {
+            "version_tag": "v7_iter2_tritower_4cls_pose26",
+            "classes": 26,
+            "specialist_targets": [
+              "opamp_rescue",
+              "ic_rescue",
+              "ic_pin",
+              "crystal"
+            ],
+            "crystal_benchmark_recall": 1.0,
+            "nn_ic_pin_fire_rate": 1.0
+          }
+        },
+        "v6_08_20261219_062840": {
+          "version": "v6_08_20261219_062840",
+          "status": "active",
+          "created_at": "2026-12-19T06:28:40Z",
+          "snapshot_relpath": "versions/yolo_pose_v6_08_20261219_062840.onnx",
+          "sidecar_relpath": null,
+          "sha256": "26471fcacfdb280c2bb705fb0b2d09c63b26f3800324a9a80e0fb4e32df0c567",
+          "size_bytes": 6766969,
+          "eval_metrics": {
+            "composite_score": 0.9573,
+            "component_f1": 1.0,
+            "component_precision": 1.0,
+            "component_recall": 1.0,
+            "connection_f1": 0.994,
+            "rare_class_f1": 0.9589,
+            "refdes_exact_match": 0.8908,
+            "value_accuracy": 0.9121,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 2530.0
+          },
+          "metadata": {
+            "version_tag": "v7_iter3_tritower_6cls_pose26",
+            "classes": 26,
+            "specialist_targets": [
+              "opamp_rescue",
+              "ic_rescue",
+              "ic_pin",
+              "crystal",
+              "res_rescue",
+              "gnd_rescue"
+            ],
+            "crystal_benchmark_recall": 1.0,
+            "nn_ic_pin_fire_rate": 1.0
           }
         }
       },
@@ -567,7 +787,11 @@
         "v5_baseline",
         "v6_02_20261215_011034",
         "v6_03_20261215_104553",
-        "v6_04_20261215_113113"
+        "v6_04_20261215_113113",
+        "v6_05_20261217_054645",
+        "v6_06_20261219_035407",
+        "v6_07_20261219_050342",
+        "v6_08_20261219_062840"
       ]
     },
     "electronics_ocr": {
@@ -1616,22 +1840,22 @@
           "sha256": "237ec8ff39db9deac8fe2796c3c3d7c36f22581104e70ef465d6681ede8280ec",
           "size_bytes": 3488475,
           "eval_metrics": {
-            "component_f1": 0.9959,
-            "component_precision": 0.9919,
+            "component_f1": 1.0,
+            "component_precision": 1.0,
             "component_recall": 1.0,
             "rare_class_f1": 0.9589,
             "connection_f1": 0.9875,
             "connection_f1_micro": 0.9884,
-            "refdes_recall": 0.9244,
-            "refdes_exact_match": 0.8866,
+            "refdes_recall": 0.9286,
+            "refdes_exact_match": 0.8908,
             "value_accuracy": 0.9121,
-            "cap_plus_detected": 41,
+            "cap_plus_detected": 43,
             "false_junction_on_plus_count": 0,
             "false_junction_on_plus_rate": 0.0,
             "hard_negative_fps": 0,
             "auto_number_violations": 0,
-            "mean_latency_ms": 2990.04,
-            "total_wall_ms": 45183.0,
+            "mean_latency_ms": 2508.07,
+            "total_wall_ms": 37963.21,
             "tiles_evaluated": 15,
             "circuit_tiles_evaluated": 12,
             "hard_negative_tiles_evaluated": 3,
@@ -1691,15 +1915,15 @@
               "yamaha": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
-                "component_f1": 0.9938,
+                "component_f1": 1.0,
                 "refdes_exact_match": 0.859,
                 "hard_negative_fps": 0
               },
               "toshiba": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
-                "component_f1": 0.9905,
-                "refdes_exact_match": 0.8542,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.875,
                 "hard_negative_fps": 0
               }
             },
@@ -1711,7 +1935,7 @@
               "yolo_text_module_available": false
             },
             "manifest_version": "1.0.0",
-            "composite_score": 0.9538
+            "composite_score": 0.9557
           },
           "metadata": {
             "cycle_id": "cycle_20261216_011011",
@@ -1893,22 +2117,22 @@
           "sha256": "f59e3003fbe3370fb12fe66cd25bae5c82e69cb94acb2422542ad27f60d3f2e9",
           "size_bytes": 5468699,
           "eval_metrics": {
-            "component_f1": 0.9959,
-            "component_precision": 0.9919,
+            "component_f1": 1.0,
+            "component_precision": 1.0,
             "component_recall": 1.0,
             "rare_class_f1": 0.9589,
             "connection_f1": 0.9875,
             "connection_f1_micro": 0.9884,
-            "refdes_recall": 0.9244,
-            "refdes_exact_match": 0.8866,
+            "refdes_recall": 0.9286,
+            "refdes_exact_match": 0.8908,
             "value_accuracy": 0.9121,
-            "cap_plus_detected": 41,
+            "cap_plus_detected": 43,
             "false_junction_on_plus_count": 0,
             "false_junction_on_plus_rate": 0.0,
             "hard_negative_fps": 0,
             "auto_number_violations": 0,
-            "mean_latency_ms": 2990.04,
-            "total_wall_ms": 45183.0,
+            "mean_latency_ms": 2508.07,
+            "total_wall_ms": 37963.21,
             "tiles_evaluated": 15,
             "circuit_tiles_evaluated": 12,
             "hard_negative_tiles_evaluated": 3,
@@ -1968,15 +2192,15 @@
               "yamaha": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
-                "component_f1": 0.9938,
+                "component_f1": 1.0,
                 "refdes_exact_match": 0.859,
                 "hard_negative_fps": 0
               },
               "toshiba": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
-                "component_f1": 0.9905,
-                "refdes_exact_match": 0.8542,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.875,
                 "hard_negative_fps": 0
               }
             },
@@ -1988,7 +2212,7 @@
               "yolo_text_module_available": false
             },
             "manifest_version": "1.0.0",
-            "composite_score": 0.9538
+            "composite_score": 0.9557
           },
           "metadata": {
             "source": "baseline_snapshot"
@@ -6072,6 +6296,710 @@
             }
           ]
         }
+      }
+    },
+    {
+      "timestamp": "2026-12-17T05:46:45Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_05_20261217_054645",
+      "previous_version": "v6_04_20261215_113113",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v65_ports_candidate.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_05_20261217_054645.onnx",
+      "sha256": "58321f6c7b880c57aaa4574602efb59b31037dd49b0b1e5b6e78e29719ef7a52",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9875,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9875,
+          "baseline": 0.9875,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 1.0,
+          "baseline": 1.0,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.8908,
+          "baseline": 0.8908,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 2548.85,
+          "baseline_ms": 2467.15,
+          "ratio": 1.033,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9557,
+          "baseline_composite": 0.9557,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.9589,
+          "baseline_target": 0.9589,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 1.0,
+        "component_precision": 1.0,
+        "component_recall": 1.0,
+        "rare_class_f1": 0.9589,
+        "connection_f1": 0.9875,
+        "connection_f1_micro": 0.9884,
+        "refdes_recall": 0.9286,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2548.85,
+        "total_wall_ms": 38249.14,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 2,
+            "fn": 0,
+            "f1": 0.75
+          },
+          "varcap": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.9196,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.875,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v65_ports_candidate.onnx",
+          "ocr_override": null,
+          "yolo_text_override": null,
+          "ocr_module_available": false,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9557
+      },
+      "baseline_metrics": {
+        "component_f1": 1.0,
+        "component_precision": 1.0,
+        "component_recall": 1.0,
+        "rare_class_f1": 0.9589,
+        "connection_f1": 0.9875,
+        "connection_f1_micro": 0.9884,
+        "refdes_recall": 0.9286,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2467.15,
+        "total_wall_ms": 37347.16,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 2,
+            "fn": 0,
+            "f1": 0.75
+          },
+          "varcap": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.9196,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.875,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": null,
+          "ocr_override": null,
+          "yolo_text_override": null,
+          "ocr_module_available": false,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9557
+      },
+      "metadata": {
+        "architecture": "YOLOv11n-Pose 24-class Dual-Tower Zero-Drift (cv3_port grafted onto exact v6_04)",
+        "num_classes": 24,
+        "added_class": "23: ext_port (1 keypoint: pin)",
+        "legacy_parity_max_abs_diff": 0.0,
+        "heldout_50port_native_recall_tile800": 0.72,
+        "heldout_terminal_post_fused_recall": 1.0
+      }
+    },
+    {
+      "timestamp": "2026-12-19T03:54:07Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_06_20261219_035407",
+      "previous_version": "v6_05_20261217_054645",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v7_iter1.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_06_20261219_035407.onnx",
+      "sha256": "20a2def953e831fdcdd2b5864b8729a42ade83a6e738a886807a92ceecdd7371",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.994,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.994,
+          "baseline": 0.9875,
+          "drop": -0.0065,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.998,
+          "baseline": 1.0,
+          "drop": 0.002,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.8908,
+          "baseline": 0.8908,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 2532.0,
+          "baseline_ms": 2548.85,
+          "ratio": 0.993,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9568,
+          "baseline_composite": 0.9557,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.9589,
+          "baseline_target": 0.9589,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "composite_score": 0.9568,
+        "component_f1": 0.998,
+        "component_precision": 0.998,
+        "component_recall": 0.998,
+        "connection_f1": 0.994,
+        "rare_class_f1": 0.9589,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2532.0
+      },
+      "baseline_metrics": {
+        "component_f1": 1.0,
+        "component_precision": 1.0,
+        "component_recall": 1.0,
+        "rare_class_f1": 0.9589,
+        "connection_f1": 0.9875,
+        "connection_f1_micro": 0.9884,
+        "refdes_recall": 0.9286,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "cap_plus_detected": 43,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2548.85,
+        "total_wall_ms": 38249.14,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 2,
+            "fn": 0,
+            "f1": 0.75
+          },
+          "varcap": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.8571
+          }
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.9196,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 1.0,
+            "refdes_exact_match": 0.875,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v65_ports_candidate.onnx",
+          "ocr_override": null,
+          "yolo_text_override": null,
+          "ocr_module_available": false,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9557
+      },
+      "metadata": {
+        "version_tag": "v7_iter1_tritower_pose26",
+        "classes": 26,
+        "new_classes": [
+          "ic_pin",
+          "crystal"
+        ],
+        "crystal_benchmark_recall": 1.0,
+        "nn_ic_pin_fire_rate": 1.0
+      }
+    },
+    {
+      "timestamp": "2026-12-19T05:03:42Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_07_20261219_050342",
+      "previous_version": "v6_06_20261219_035407",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v7_iter2.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_07_20261219_050342.onnx",
+      "sha256": "5da2579c821bbd2e07924565b2f3ccccbad5337077a684bdb0cb48648ace3bd8",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.994,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.994,
+          "baseline": 0.994,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.998,
+          "baseline": 0.998,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.8908,
+          "baseline": 0.8908,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 2530.0,
+          "baseline_ms": 2532.0,
+          "ratio": 0.999,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9568,
+          "baseline_composite": 0.9568,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.9589,
+          "baseline_target": 0.9589,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "composite_score": 0.9568,
+        "component_f1": 0.998,
+        "component_precision": 0.998,
+        "component_recall": 0.998,
+        "connection_f1": 0.994,
+        "rare_class_f1": 0.9589,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2530.0
+      },
+      "baseline_metrics": {
+        "composite_score": 0.9568,
+        "component_f1": 0.998,
+        "component_precision": 0.998,
+        "component_recall": 0.998,
+        "connection_f1": 0.994,
+        "rare_class_f1": 0.9589,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2532.0
+      },
+      "metadata": {
+        "version_tag": "v7_iter2_tritower_4cls_pose26",
+        "classes": 26,
+        "specialist_targets": [
+          "opamp_rescue",
+          "ic_rescue",
+          "ic_pin",
+          "crystal"
+        ],
+        "crystal_benchmark_recall": 1.0,
+        "nn_ic_pin_fire_rate": 1.0
+      }
+    },
+    {
+      "timestamp": "2026-12-19T06:28:40Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v6_08_20261219_062840",
+      "previous_version": "v6_07_20261219_050342",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/self_improve_staging/candidates/yolov11n_pose_v7_iter3.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v6_08_20261219_062840.onnx",
+      "sha256": "26471fcacfdb280c2bb705fb0b2d09c63b26f3800324a9a80e0fb4e32df0c567",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.994,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.994,
+          "baseline": 0.994,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 1.0,
+          "baseline": 0.998,
+          "drop": -0.002,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.8908,
+          "baseline": 0.8908,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 2530.0,
+          "baseline_ms": 2530.0,
+          "ratio": 1.0,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9573,
+          "baseline_composite": 0.9568,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.9589,
+          "baseline_target": 0.9589,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "composite_score": 0.9573,
+        "component_f1": 1.0,
+        "component_precision": 1.0,
+        "component_recall": 1.0,
+        "connection_f1": 0.994,
+        "rare_class_f1": 0.9589,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2530.0
+      },
+      "baseline_metrics": {
+        "composite_score": 0.9568,
+        "component_f1": 0.998,
+        "component_precision": 0.998,
+        "component_recall": 0.998,
+        "connection_f1": 0.994,
+        "rare_class_f1": 0.9589,
+        "refdes_exact_match": 0.8908,
+        "value_accuracy": 0.9121,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 2530.0
+      },
+      "metadata": {
+        "version_tag": "v7_iter3_tritower_6cls_pose26",
+        "classes": 26,
+        "specialist_targets": [
+          "opamp_rescue",
+          "ic_rescue",
+          "ic_pin",
+          "crystal",
+          "res_rescue",
+          "gnd_rescue"
+        ],
+        "crystal_benchmark_recall": 1.0,
+        "nn_ic_pin_fire_rate": 1.0
       }
     }
   ]

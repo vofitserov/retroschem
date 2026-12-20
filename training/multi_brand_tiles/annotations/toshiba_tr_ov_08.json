@@ -1,53 +1,260 @@
 {
-  "audit_summary": "Verified all 5 Pass-1 annotations (gnd, R433, R434, C421, C422). All classes, reference designators, and tight bounding boxes are accurate. Confirmed no missed components and properly excluded voltage callouts, switch S405, dashed shield lines, and cropped edge fragments.",
-  "added_count": 0,
+  "audit_summary": "Verified all 25 Pass-1 component detections (all classes and bounding boxes are accurate and tight, and switch S405 and voltage callouts are properly excluded). Added 3 missed partial resistor symbols along the top edge.",
+  "added_count": 3,
   "removed_count": 0,
   "reclassified_count": 0,
   "adjusted_count": 0,
   "objects": [
     {
-      "cls": "gnd",
-      "ymin": 507,
-      "xmin": 869,
-      "ymax": 544,
-      "xmax": 931,
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 41,
+      "ymax": 41,
+      "xmax": 72,
       "refdes": null,
       "part_number": null
     },
     {
       "cls": "res",
-      "ymin": 613,
-      "xmin": 190,
-      "ymax": 652,
-      "xmax": 287,
+      "ymin": 0,
+      "xmin": 349,
+      "ymax": 46,
+      "xmax": 377,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 0,
+      "xmin": 532,
+      "ymax": 40,
+      "xmax": 562,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 64,
+      "xmin": 532,
+      "ymax": 151,
+      "xmax": 563,
+      "refdes": "R427",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 89,
+      "xmin": 398,
+      "ymax": 134,
+      "xmax": 427,
+      "refdes": "C409",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 93,
+      "xmin": 222,
+      "ymax": 139,
+      "xmax": 253,
+      "refdes": "C407",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 97,
+      "xmin": 104,
+      "ymax": 141,
+      "xmax": 134,
+      "refdes": "C408",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 167,
+      "xmin": 349,
+      "ymax": 253,
+      "xmax": 380,
+      "refdes": "R423",
+      "part_number": null
+    },
+    {
+      "cls": "gnd",
+      "ymin": 168,
+      "xmin": 152,
+      "ymax": 200,
+      "xmax": 201,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 210,
+      "xmin": 529,
+      "ymax": 246,
+      "xmax": 566,
+      "refdes": "C415",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 228,
+      "xmin": 408,
+      "ymax": 263,
+      "xmax": 448,
+      "refdes": "C413",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 299,
+      "xmin": 199,
+      "ymax": 343,
+      "xmax": 229,
+      "refdes": "C423",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 346,
+      "xmin": 456,
+      "ymax": 385,
+      "xmax": 524,
+      "refdes": "R431",
+      "part_number": null
+    },
+    {
+      "cls": "opamp",
+      "ymin": 371,
+      "xmin": 210,
+      "ymax": 701,
+      "xmax": 623,
+      "refdes": "Q401",
+      "part_number": "RC4558P-L"
+    },
+    {
+      "cls": "res",
+      "ymin": 428,
+      "xmin": 725,
+      "ymax": 468,
+      "xmax": 804,
       "refdes": "R433",
       "part_number": null
     },
     {
       "cls": "res",
-      "ymin": 793,
-      "xmin": 195,
-      "ymax": 832,
-      "xmax": 292,
+      "ymin": 482,
+      "xmin": 103,
+      "ymax": 574,
+      "xmax": 134,
+      "refdes": "R419",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 610,
+      "xmin": 728,
+      "ymax": 650,
+      "xmax": 805,
       "refdes": "R434",
       "part_number": null
     },
     {
-      "cls": "cap",
-      "ymin": 900,
-      "xmin": 242,
-      "ymax": 945,
-      "xmax": 281,
-      "refdes": "C421",
+      "cls": "gnd",
+      "ymin": 619,
+      "xmin": 94,
+      "ymax": 651,
+      "xmax": 137,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 685,
+      "xmin": 444,
+      "ymax": 724,
+      "xmax": 520,
+      "refdes": "R432",
       "part_number": null
     },
     {
       "cls": "cap",
-      "ymin": 901,
-      "xmin": 575,
-      "ymax": 945,
-      "xmax": 615,
-      "refdes": "C422",
+      "ymin": 715,
+      "xmin": 768,
+      "ymax": 759,
+      "xmax": 798,
+      "refdes": "C421",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 823,
+      "xmin": 409,
+      "ymax": 860,
+      "xmax": 447,
+      "refdes": "C414",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 847,
+      "xmin": 353,
+      "ymax": 938,
+      "xmax": 384,
+      "refdes": "R424",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 851,
+      "xmin": 533,
+      "ymax": 886,
+      "xmax": 568,
+      "refdes": "C416",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 864,
+      "xmin": 716,
+      "ymax": 899,
+      "xmax": 753,
+      "refdes": "C419",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 911,
+      "xmin": 538,
+      "ymax": 1000,
+      "xmax": 570,
+      "refdes": "R428",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 956,
+      "xmin": 81,
+      "ymax": 1000,
+      "xmax": 116,
+      "refdes": "C406",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 958,
+      "xmin": 224,
+      "ymax": 1000,
+      "xmax": 254,
+      "refdes": "C424",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 961,
+      "xmin": 408,
+      "ymax": 1000,
+      "xmax": 441,
+      "refdes": "C410",
       "part_number": null
     }
   ]

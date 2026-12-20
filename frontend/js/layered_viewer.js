@@ -787,23 +787,22 @@ function buildLayerTableHtml(
     }
     if (activeTab === "external_ports") {
       const items = (obj.external_ports || []).filter((ep) =>
-        matchAny([ep.name, ep.pin_number, ep.edge_side, ep.kind])
+        matchAny([ep.name, ep.pin_number, ep.kind, "ext_port"])
       );
       const rows = items.map(
         (ep) => `<tr>
           <td class="mono"><strong>${escapeHtml(ep.name || ep.pin_number || "PORT")}</strong></td>
           <td class="mono">${escapeHtml(ep.pin_number || "—")}</td>
-          <td><span class="tag-pill">${escapeHtml(ep.edge_side || "?")}</span></td>
-          <td>${escapeHtml(ep.kind || "port")}</td>
-          <td class="mono">(${Math.round(ep.x ?? 0)}, ${Math.round(ep.y ?? 0)})</td>
+          <td><span class="tag-pill">ext_port</span></td>
+          <td class="mono">pin (${Math.round(ep.x ?? 0)}, ${Math.round(ep.y ?? 0)})</td>
           <td class="mono">${Math.round((ep.confidence ?? 0) * 100)}%</td>
         </tr>`
       );
       return renderPaginated(
-        ["Port Name", "Pin #", "Edge", "Kind", "Coordinates", "Conf"],
+        ["Port Name", "Pin #", "Type", "Pin Coordinates", "Conf"],
         rows,
         items.length,
-        "No external board-edge ports detected."
+        "No external ports detected."
       );
     }
 

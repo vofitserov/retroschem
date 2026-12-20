@@ -72,6 +72,48 @@ CANVAS_JS = REPO_ROOT / "frontend" / "js" / "canvas.js"
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _point_in_triangle_strict(
+    px: float,
+    py: float,
+    v0: Tuple[float, float],
+    v1: Tuple[float, float],
+    v2: Tuple[float, float],
+    eps: float = 1e-3,
+) -> bool:
+    """Return True if (px, py) lies strictly inside triangle (v0, v1, v2)."""
+    def _sign(ax: float, ay: float, bx: float, by: float) -> float:
+        return (px - bx) * (ay - by) - (ax - bx) * (py - by)
+
+    d1 = _sign(v0[0], v0[1], v1[0], v1[1])
+    d2 = _sign(v1[0], v1[1], v2[0], v2[1])
+    d3 = _sign(v2[0], v2[1], v0[0], v0[1])
+    return (d1 > eps and d2 > eps and d3 > eps) or (d1 < -eps and d2 < -eps and d3 < -eps)
+
+
+def _wire_crosses_triangle_strict_interior(
+    w: WireModel,
+    v0: Tuple[float, float],
+    v1: Tuple[float, float],
+    v2: Tuple[float, float],
+) -> bool:
+    """Return True if an orthogonal wire enters the strict interior of triangle (v0, v1, v2)."""
+    x1, y1, x2, y2 = float(w.x1), float(w.y1), float(w.x2), float(w.y2)
+    bx0, bx1 = min(v0[0], v1[0], v2[0]), max(v0[0], v1[0], v2[0])
+    by0, by1 = min(v0[1], v1[1], v2[1]), max(v0[1], v1[1], v2[1])
+    if max(x1, x2) <= bx0 or min(x1, x2) >= bx1 or max(y1, y2) <= by0 or min(y1, y2) >= by1:
+        return False
+    # Sample along the segment interior (excluding endpoints) on fine 4u steps
+    length = max(abs(x2 - x1), abs(y2 - y1))
+    steps = max(4, int(length / 4.0))
+    for k in range(1, steps):
+        t = k / float(steps)
+        px = x1 + t * (x2 - x1)
+        py = y1 + t * (y2 - y1)
+        if _point_in_triangle_strict(px, py, v0, v1, v2, eps=4.0):
+            return True
+    return False
+
+
 def _wire_crosses_box_strict_interior(
     w: WireModel, bx0: int, by0: int, bx1: int, by1: int
 ) -> bool:
@@ -592,23 +634,72 @@ def _assert_first_class_ic_invariants(
     wps = get_world_pins(ic.type, ic.x, ic.y, ic.rotation, custom_pins=ic.custom_pins)
     assert len(wps) == len(ic.custom_pins)
 
-    # Every custom pin sits on exact 16-unit grid, strictly on custom_bbox edge, with unique world coords
+    # Every custom pin sits on exact 16-unit grid, strictly on custom_bbox edge (or on/outside
+    # the sloped triangle hypotenuse for triangular op-amps), with unique world coords
     world_coords: Set[Tuple[int, int]] = set()
     wbx0, wby0, wbx1, wby1 = get_component_world_bbox(ic)
+    is_tri = ic.type in ("opamp", "opamp2") and (ic.annotations or {}).get("ic_shape") == "triangle"
+    tri_apex_dir = str((ic.annotations or {}).get("apex_dir") or "R").upper()
+    tri_local: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]] | None = None
+    tri_world: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]] | None = None
+    if is_tri:
+        if tri_apex_dir in ("R", "L"):
+            ap_side = "R" if tri_apex_dir == "R" else "L"
+            ap_pins = [p for p in ic.custom_pins if str(p.get("side", "")).upper() == ap_side]
+            ap_y = int(ap_pins[0]["dy"]) if len(ap_pins) == 1 else snap_to_grid(0.5 * (by0 + by1))
+            if tri_apex_dir == "R":
+                tri_local = ((float(bx0), float(by0)), (float(bx0), float(by1)), (float(bx1), float(ap_y)))
+            else:
+                tri_local = ((float(bx1), float(by0)), (float(bx1), float(by1)), (float(bx0), float(ap_y)))
+        else:
+            ap_side = "B" if tri_apex_dir == "D" else "T"
+            ap_pins = [p for p in ic.custom_pins if str(p.get("side", "")).upper() == ap_side]
+            ap_x = int(ap_pins[0]["dx"]) if len(ap_pins) == 1 else snap_to_grid(0.5 * (bx0 + bx1))
+            if tri_apex_dir == "D":
+                tri_local = ((float(bx0), float(by0)), (float(bx1), float(by0)), (float(ap_x), float(by1)))
+            else:
+                tri_local = ((float(bx0), float(by1)), (float(bx1), float(by1)), (float(ap_x), float(by0)))
+        tw = []
+        for vx, vy in tri_local:
+            tx, ty = transform_point(int(vx), int(vy), ic.rotation)
+            tw.append((float(ic.x + tx), float(ic.y + ty)))
+        tri_world = (tw[0], tw[1], tw[2])
+
     for cp, wp in zip(ic.custom_pins, wps):
         dx, dy = int(cp["dx"]), int(cp["dy"])
         wx, wy = int(wp["x"]), int(wp["y"])
         assert dx % 16 == 0 and dy % 16 == 0 and wx % 16 == 0 and wy % 16 == 0
         assert (wx, wy) not in world_coords, f"{ctx_name}: duplicate pin coord {(wx, wy)}"
         world_coords.add((wx, wy))
-        assert (dx in (bx0, bx1) and by0 <= dy <= by1) or (dy in (by0, by1) and bx0 <= dx <= bx1), (
-            f"{ctx_name}: pin {cp} not on custom_bbox edge {ic.custom_bbox}"
-        )
+        on_rect_edge = (dx in (bx0, bx1) and by0 <= dy <= by1) or (dy in (by0, by1) and bx0 <= dx <= bx1)
+        if is_tri and tri_local is not None:
+            sd = str(cp.get("side", "")).upper()
+            is_sloped = (tri_apex_dir in ("R", "L") and sd in ("T", "B")) or (
+                tri_apex_dir in ("U", "D") and sd in ("L", "R")
+            )
+            if is_sloped:
+                assert bx0 <= dx <= bx1 and by0 <= dy <= by1, (
+                    f"{ctx_name}: sloped triangle pin {cp} outside custom_bbox {ic.custom_bbox}"
+                )
+                assert not _point_in_triangle_strict(float(dx), float(dy), *tri_local, eps=4.0), (
+                    f"{ctx_name}: sloped triangle pin {cp} lies inside triangle interior {tri_local}"
+                )
+            else:
+                assert on_rect_edge, f"{ctx_name}: pin {cp} not on custom_bbox edge {ic.custom_bbox}"
+        else:
+            assert on_rect_edge, (
+                f"{ctx_name}: pin {cp} not on custom_bbox edge {ic.custom_bbox}"
+            )
 
-    # Zero schematic wires may cut through the strict interior of custom_bbox!
-    interior_violations = [
-        w for w in sch.wires if _wire_crosses_box_strict_interior(w, wbx0, wby0, wbx1, wby1)
-    ]
+    # Zero schematic wires may cut through the strict interior of the IC / triangle body!
+    if is_tri and tri_world is not None:
+        interior_violations = [
+            w for w in sch.wires if _wire_crosses_triangle_strict_interior(w, *tri_world)
+        ]
+    else:
+        interior_violations = [
+            w for w in sch.wires if _wire_crosses_box_strict_interior(w, wbx0, wby0, wbx1, wby1)
+        ]
     assert not interior_violations, (
         f"{ctx_name} ({ic.refdes}): {len(interior_violations)} wires enter IC body interior "
         f"{(wbx0, wby0, wbx1, wby1)}: {interior_violations[:3]}"

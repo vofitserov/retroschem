@@ -197,24 +197,24 @@ TOSHIBA_HERO_TRAIN_SPECS: List[MultiBrandTileSpec] = [
     # Pink 18-pin DIP IC Q103 HA11211 — 3 overlapping shifted framings (all cleanly disjoint from val_05 at x>=5780,y>=3880!)
     MultiBrandTileSpec(
         "toshiba_tr_h01_if_ha11211_left", "toshiba", "train", False, "if_ic",
-        4720, 2450, 1720, 1400,
-        "Left-shifted overlapping view of pink 18-pin DIP Q103 HA11211 + Z102 + R107 + D101",
+        4780, 2450, 2220, 1425,
+        "Left-shifted overlapping view of full pink 18-pin DIP Q103 HA11211 + Z102 + R107 + L103 + C104/C105",
     ),
     MultiBrandTileSpec(
         "toshiba_tr_h02_if_ha11211_center", "toshiba", "train", False, "if_ic",
-        5180, 2460, 1780, 1390,
-        "Centered overlapping view of pink 18-pin DIP Q103 HA11211 + L103 + T101 + R125..R127",
+        5080, 2460, 2040, 1415,
+        "Centered overlapping view of full pink 18-pin DIP Q103 HA11211 + L103 + T101 + R125..R127",
     ),
     MultiBrandTileSpec(
         "toshiba_tr_h03_if_ha11211_right", "toshiba", "train", False, "if_ic",
-        5520, 2480, 1710, 1370,
-        "Right-shifted overlapping view of pink 18-pin DIP Q103 HA11211 + D108 + C132 + R201/R202",
+        5180, 2480, 2070, 1395,
+        "Right-shifted overlapping view of full pink 18-pin DIP Q103 HA11211 + D108 + C132 + R201/R202",
     ),
     # Pink 8-pin dual op-amp Q401 RC4558P-L (Tone Amp) — 3 overlapping framings
     MultiBrandTileSpec(
         "toshiba_tr_h04_tone_rc4558_upper", "toshiba", "train", False, "tone_amp",
-        7320, 5620, 1680, 1520,
-        "Upper Tone Amp pink dual op-amp Q401 RC4558P-L + R421..R434 + C407..C417",
+        7320, 5880, 1680, 1740,
+        "Upper Tone Amp full pink dual op-amp Q401 RC4558P-L + R421..R434 + C407..C417",
     ),
     MultiBrandTileSpec(
         "toshiba_tr_h05_tone_rc4558_center", "toshiba", "train", False, "tone_amp",
@@ -226,21 +226,21 @@ TOSHIBA_HERO_TRAIN_SPECS: List[MultiBrandTileSpec] = [
         7340, 6820, 1680, 1520,
         "Lower Tone Amp Q401 RC4558P-L + R419..R444 + C412..C424 + S405",
     ),
-    # Left Power Amp pink hybrid triangle Q501-1 STK-463 1/2 — 3 overlapping framings (x+w <= 10530 < val_03 x=10560)
+    # Left Power Amp pink hybrid triangle Q501-1 STK-463 1/2 — 3 overlapping framings (x+w <= 10555 < val_03 x=10560)
     MultiBrandTileSpec(
         "toshiba_tr_h07_pwr_stk463_l_top", "toshiba", "train", False, "power_amp",
-        9080, 5050, 1440, 1420,
-        "Upper Left Power Amp pink triangle Q501-1 STK-463 1/2 + C501/C511 + R517 + red voltages",
+        9080, 5050, 1475, 1420,
+        "Upper Left Power Amp full pink triangle Q501-1 STK-463 1/2 + C501/C511 + R517 + red voltages",
     ),
     MultiBrandTileSpec(
         "toshiba_tr_h08_pwr_stk463_l_mid", "toshiba", "train", False, "power_amp",
-        9080, 5420, 1440, 1540,
+        9080, 5360, 1475, 1540,
         "Full Left Power Amp pink triangle Q501-1 STK-463 1/2 + R502..R514 + C504..C510",
     ),
     MultiBrandTileSpec(
         "toshiba_tr_h09_pwr_stk463_l_low", "toshiba", "train", False, "power_amp",
-        9200, 5880, 1320, 1360,
-        "Lower Left Power Amp output R508/R510/R514 + C504/C506/C508/C510 + F502",
+        9180, 5420, 1375, 1780,
+        "Lower Left Power Amp full pink triangle Q501-1 STK-463 1/2 + R504..R514 + C504..C510 + F502",
     ),
     # FM IF Q101 2SC1923-0 & AM IF Q102 2SC941-Y + Front End 2SC535/2SC461
     MultiBrandTileSpec(
@@ -270,8 +270,8 @@ TOSHIBA_HERO_TRAIN_SPECS: List[MultiBrandTileSpec] = [
     ),
     MultiBrandTileSpec(
         "toshiba_tr_h15_am_t103_left", "toshiba", "train", False, "am_if",
-        4120, 3820, 1620, 1360,
-        "AM-IF T103 transformer, D101 1S1555, R116/R117, C123..C125",
+        4120, 3855, 1620, 1360,
+        "AM-IF T103 transformer, D101 1S1555, R116/R117, C123..C125 (shifted below HA11211)",
     ),
     # MPX diodes & PSU transformer / bridge rectifier
     MultiBrandTileSpec(
@@ -338,14 +338,14 @@ PIONEER_VAL_SPECS: List[MultiBrandTileSpec] = [
 ]
 
 PIONEER_HERO_TRAIN_SPECS: List[MultiBrandTileSpec] = [
-    # 16-pin DIP Q1 HA1137 — 3 overlapping shifted framings (staying y+h <= 3250 < val_01 y=3280)
-    MultiBrandTileSpec("pioneer_tr_h01_ha1137_left", "pioneer", "train", False, "fm_if_ic", 2320, 2240, 1140, 1010, "Left-shifted Q1 HA1137 16-pin DIP IC + surrounding R/C"),
-    MultiBrandTileSpec("pioneer_tr_h02_ha1137_center", "pioneer", "train", False, "fm_if_ic", 2560, 2240, 1180, 1010, "Centered Q1 HA1137 16-pin DIP IC + T2 discriminator transformer"),
-    MultiBrandTileSpec("pioneer_tr_h03_ha1137_right", "pioneer", "train", False, "fm_if_ic", 2880, 2240, 1120, 1010, "Right-shifted Q1 HA1137 + T2 coil + bridge into MPX"),
-    # 14-pin DIP Q5 HA1156W-P — 3 overlapping shifted framings
-    MultiBrandTileSpec("pioneer_tr_h04_ha1156_left", "pioneer", "train", False, "mpx_ic", 3920, 2220, 1120, 1080, "Left-shifted Q5 HA1156W-P 14-pin DIP + 1S2473 diodes"),
-    MultiBrandTileSpec("pioneer_tr_h05_ha1156_center", "pioneer", "train", False, "mpx_ic", 4140, 2220, 1140, 1080, "Centered Q5 HA1156W-P 14-pin DIP + VR1 + surrounding caps/resistors"),
-    MultiBrandTileSpec("pioneer_tr_h06_ha1156_right", "pioneer", "train", False, "mpx_ic", 4400, 2220, 1100, 1080, "Right-shifted Q5 HA1156W-P + Q6 2SC945 + 1S2473"),
+    # 16-pin DIP Q4 HA1137 — 3 overlapping shifted framings (all 100% full IC, staying y+h <= 3260 < val_01 y=3280)
+    MultiBrandTileSpec("pioneer_tr_h01_ha1137_left", "pioneer", "train", False, "fm_if_ic", 2280, 2240, 1320, 1020, "Left-shifted full Q4 HA1137 16-pin DIP IC + surrounding R/C"),
+    MultiBrandTileSpec("pioneer_tr_h02_ha1137_center", "pioneer", "train", False, "fm_if_ic", 2400, 2240, 1320, 1020, "Centered full Q4 HA1137 16-pin DIP IC + T5 discriminator transformer"),
+    MultiBrandTileSpec("pioneer_tr_h03_ha1137_right", "pioneer", "train", False, "fm_if_ic", 2430, 2240, 1480, 1020, "Right-shifted full Q4 HA1137 + T5 coil + bridge into MPX"),
+    # 14-pin DIP Q5 HA1156W-P — 3 overlapping shifted framings (all 100% full IC)
+    MultiBrandTileSpec("pioneer_tr_h04_ha1156_left", "pioneer", "train", False, "mpx_ic", 3920, 2220, 1120, 1080, "Left-shifted full Q5 HA1156W-P 14-pin DIP + 1S2473 diodes"),
+    MultiBrandTileSpec("pioneer_tr_h05_ha1156_center", "pioneer", "train", False, "mpx_ic", 4000, 2220, 1280, 1080, "Centered full Q5 HA1156W-P 14-pin DIP + VR1 + surrounding caps/resistors"),
+    MultiBrandTileSpec("pioneer_tr_h06_ha1156_right", "pioneer", "train", False, "mpx_ic", 4030, 2220, 1460, 1080, "Right-shifted full Q5 HA1156W-P + Q6 2SC945 + 1S2473"),
     # RF osc + AM antenna + Mic preamp + Upper Power Amp + Tone/Volume + AC Power Xfmr
     MultiBrandTileSpec("pioneer_tr_h07_rf_osc_2sc461", "pioneer", "train", False, "rf_osc", 920, 2480, 1280, 780, "Q3 2SC461 RF osc + coils + L1/T3 AM bar antenna"),
     MultiBrandTileSpec("pioneer_tr_h08_mic_preamp", "pioneer", "train", False, "mic_preamp", 920, 3520, 950, 1120, "Mic preamp Q13 2SC1312 + passives"),

@@ -33,8 +33,10 @@ from .vintage_library import (
     VINTAGE_MODELS,
     SymbolDef,
     format_si_value,
+    get_component_world_pins,
     get_tapped_ind_tap_fraction,
     get_world_pins,
+    is_3pin_crystal,
     is_tapped_inductor,
     parse_spice_value,
     parse_transformer_value,
@@ -214,7 +216,11 @@ def _resolve_custom_symbol_specs(
                 "connected": bool(p.get("connected", True)),
             })
 
-        shape = "triangle" if comp.type in ("opamp", "opamp2") else "rect"
+        shape = (
+            "crystal3"
+            if comp.type == "crystal"
+            else ("triangle" if comp.type in ("opamp", "opamp2") else "rect")
+        )
         apex_dir = ""
         if shape == "triangle":
             ann_c = comp.annotations or {}
@@ -362,6 +368,16 @@ def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
                         lines.append(f"LINE Normal {gx} {gy - 4} {gx} {gy + 4}")
 
             desc = f"RetroSchem auto-generated triangular OpAmp IC symbol ({len(pins)} pins)"
+        elif shape == "crystal3":
+            # 3-pin ceramic crystal filter (`Z101 10.7MM` style): split top bars + piezo rect + bottom T bar
+            lines.append("LINE Normal 16 0 16 18")
+            lines.append("LINE Normal 4 18 26 18")
+            lines.append("LINE Normal 48 0 48 18")
+            lines.append("LINE Normal 38 18 60 18")
+            lines.append("RECTANGLE Normal 6 24 58 40")
+            lines.append("LINE Normal 18 46 46 46")
+            lines.append("LINE Normal 32 46 32 64")
+            desc = "RetroSchem auto-generated 3-pin ceramic crystal filter symbol"
         else:
             lines.append(f"RECTANGLE Normal {bx0} {by0} {bx1} {by1}")
             desc = f"RetroSchem auto-generated multi-pin IC symbol ({len(pins)} pins)"
@@ -488,10 +504,12 @@ def export_ltspice_asc(
             lines.append(f"WIRE {g['WT'][0]} {g['WT'][1]} {g['MT'][0]} {g['MT'][1]}")
 
     # 2. Flags (Ground "0" and named net labels)
+    emitted_flags: Set[Tuple[int, int, str]] = set()
     for lbl in schematic.labels:
         lx = snap_to_grid(lbl.x)
         ly = snap_to_grid(lbl.y)
         name = "0" if lbl.name.strip().upper() in {"0", "GND", "AGND", "EARTH"} else lbl.name.strip()
+        emitted_flags.add((lx, ly, name.upper()))
         lines.append(f"FLAG {lx} {ly} {name}")
 
     # 3. Symbols
@@ -573,6 +591,24 @@ def export_ltspice_asc(
             extra_comments.append((cx, max(16, cy), f";ANT {inst} {val}"))
             continue
 
+        if comp.type == "ext_port":
+            # Emit authentic LTspice external port FLAG + BiDir IOPIN right at pin 1
+            pins = get_world_pins("ext_port", cx, cy, rot)
+            px = snap_to_grid(pins[0]["x"]) if pins else cx
+            py = snap_to_grid(pins[0]["y"]) if pins else cy
+            raw_pname = (
+                (comp.annotations or {}).get("port_label")
+                or comp.refdes
+                or comp.value
+                or inst
+            )
+            pname = re.sub(r"\s+", "_", str(raw_pname).strip()) or inst
+            if (px, py, pname.upper()) not in emitted_flags:
+                lines.append(f"FLAG {px} {py} {pname}")
+                emitted_flags.add((px, py, pname.upper()))
+            lines.append(f"IOPIN {px} {py} BiDir")
+            continue
+
         if comp.type == "varres":
             try:
                 wiper = float((comp.params or {}).get("wiper", 0.5))
@@ -585,6 +621,23 @@ def export_ltspice_asc(
             extra_comments.append(
                 (cx, max(16, cy - 16), f";VarRes {inst} {val} (wiper={int(round(wiper * 100))}%)")
             )
+            continue
+
+        if comp.type == "crystal":
+            if is_3pin_crystal(comp) and comp.id in comp_id_to_sym:
+                custom_sym = comp_id_to_sym[comp.id]
+                lines.append(f"SYMBOL {custom_sym} {cx} {cy} {rot}")
+                lines.append(f"SYMATTR InstName {inst}")
+                lines.append(f"SYMATTR Value {val}")
+                extra_comments.append((cx, max(16, cy - 16), f";Crystal3 {inst} {val}"))
+                sub_lbl = _sanitize_ltspice_symbol_name(val or custom_sym)
+                if sub_lbl not in ic_subckts:
+                    ic_subckts[sub_lbl] = ["P1", "P2", "GND"]
+            else:
+                lines.append(f"SYMBOL xtal {cx} {cy} {rot}")
+                lines.append(f"SYMATTR InstName {inst}")
+                lines.append(f"SYMATTR Value {val}")
+                extra_comments.append((cx, max(16, cy - 16), f";Crystal {inst} {val}"))
             continue
 
         if comp.type == "varcap":
@@ -708,6 +761,8 @@ def export_ltspice_asc(
 _LTSPICE_SYM_TO_TYPE: Dict[str, str] = {
     "res": "res",
     "cap": "cap",
+    "xtal": "crystal",
+    "crystal": "crystal",
     "polcap": "polcap",
     "ind": "ind",
     "ind2": "ind",
@@ -790,6 +845,40 @@ def import_ltspice_asc(asc_text: str, title: str = "Imported LTspice Schematic")
                     )
                 )
                 label_idx += 1
+            current_comp = None
+            continue
+
+        if line.startswith("IOPIN "):
+            parts = line.split()
+            if len(parts) >= 4:
+                ix, iy = int(parts[1]), int(parts[2])
+                iopin_dir = parts[3].strip()
+                port_name = ""
+                for li in range(len(labels) - 1, -1, -1):
+                    if labels[li].x == ix and labels[li].y == iy:
+                        port_name = labels[li].name
+                        if port_name != "0":
+                            labels.pop(li)
+                        break
+                components.append(
+                    ComponentModel(
+                        id=f"c{comp_idx}",
+                        refdes=port_name,
+                        type="ext_port",
+                        value=port_name,
+                        model=None,
+                        x=ix,
+                        y=iy,
+                        rotation="R0",
+                        confidence=1.0,
+                        annotations={
+                            "port_label": port_name,
+                            "iopin_dir": iopin_dir,
+                            "refdes_source": "ocr" if port_name else "none",
+                        },
+                    )
+                )
+                comp_idx += 1
             current_comp = None
             continue
 

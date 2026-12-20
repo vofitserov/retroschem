@@ -1,49 +1,130 @@
 {
-  "summary": "Input coupling and biasing components (C501, C502, R502, and chassis grounds) feeding the left border pins of an output power amplifier hybrid IC.",
+  "summary": "Power amplifier stage centered on hybrid IC Q501-1 (STK-463) with input coupling capacitors, feedback network, and power supply decoupling components.",
   "objects": [
     {
       "cls": "gnd",
-      "ymin": 0,
-      "xmin": 856,
-      "ymax": 25,
-      "xmax": 917,
+      "ymin": 69,
+      "xmin": 443,
+      "ymax": 102,
+      "xmax": 492,
       "refdes": null,
       "part_number": null
     },
     {
       "cls": "polcap",
-      "ymin": 118,
-      "xmin": 875,
-      "ymax": 165,
-      "xmax": 914,
+      "ymin": 2,
+      "xmin": 517,
+      "ymax": 48,
+      "xmax": 550,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 5,
+      "xmin": 621,
+      "ymax": 44,
+      "xmax": 692,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 190,
+      "xmin": 460,
+      "ymax": 234,
+      "xmax": 491,
       "refdes": "C501",
       "part_number": null
     },
     {
       "cls": "polcap",
-      "ymin": 305,
-      "xmin": 794,
-      "ymax": 350,
-      "xmax": 833,
+      "ymin": 370,
+      "xmin": 391,
+      "ymax": 412,
+      "xmax": 424,
       "refdes": "C502",
       "part_number": null
     },
     {
+      "cls": "opamp",
+      "ymin": 293,
+      "xmin": 505,
+      "ymax": 622,
+      "xmax": 951,
+      "refdes": "Q501-1",
+      "part_number": "STK-463"
+    },
+    {
       "cls": "res",
-      "ymin": 377,
-      "xmin": 870,
-      "ymax": 460,
-      "xmax": 909,
+      "ymin": 438,
+      "xmin": 456,
+      "ymax": 515,
+      "xmax": 487,
       "refdes": "R502",
       "part_number": null
     },
     {
       "cls": "gnd",
-      "ymin": 530,
-      "xmin": 860,
-      "ymax": 562,
-      "xmax": 922,
+      "ymin": 583,
+      "xmin": 448,
+      "ymax": 616,
+      "xmax": 497,
       "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 606,
+      "xmin": 840,
+      "ymax": 684,
+      "xmax": 870,
+      "refdes": "R508",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 703,
+      "xmin": 645,
+      "ymax": 747,
+      "xmax": 675,
+      "refdes": "C504",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 706,
+      "xmin": 751,
+      "ymax": 740,
+      "xmax": 824,
+      "refdes": "R506",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 699,
+      "xmin": 941,
+      "ymax": 744,
+      "xmax": 974,
+      "refdes": "C506",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 819,
+      "xmin": 772,
+      "ymax": 854,
+      "xmax": 844,
+      "refdes": "R510",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 917,
+      "xmin": 583,
+      "ymax": 951,
+      "xmax": 621,
+      "refdes": "C508",
       "part_number": null
     }
   ]

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Tuple
 
 
 # ---------------------------------------------------------------------------
-# Class definitions (23 classes: IDs 0..19 preserved identically; 20..22 appended)
+# Class definitions (26 classes: IDs 0..23 preserved bit-for-bit; 24..25 appended)
 # ---------------------------------------------------------------------------
 
 CLASS_NAMES: Tuple[str, ...] = (
@@ -41,6 +41,9 @@ CLASS_NAMES: Tuple[str, ...] = (
     "varres",       # 20
     "varcap",       # 21
     "cap_plus",     # 22
+    "ext_port",     # 23
+    "ic_pin",       # 24
+    "crystal",      # 25
 )
 
 NUM_CLASSES: int = len(CLASS_NAMES)
@@ -50,8 +53,11 @@ ID_TO_CLASS: Dict[int, str] = {idx: name for idx, name in enumerate(CLASS_NAMES)
 JUNCTION_CLASS_ID: int = 18
 CROSSING_CLASS_ID: int = 19
 CAP_PLUS_CLASS_ID: int = 22
+EXT_PORT_CLASS_ID: int = 23
+IC_PIN_CLASS_ID: int = 24
+CRYSTAL_CLASS_ID: int = 25
 
-COMPONENT_CLASS_IDS: Tuple[int, ...] = tuple(range(18)) + (20, 21)
+COMPONENT_CLASS_IDS: Tuple[int, ...] = tuple(range(18)) + (20, 21, 23, 25)
 COMPONENT_CLASS_NAMES: Tuple[str, ...] = tuple(CLASS_NAMES[i] for i in COMPONENT_CLASS_IDS)
 
 
@@ -71,6 +77,7 @@ CLASS_PIN_NAMES: Dict[str, Tuple[str, ...]] = {
     # 1-pin (terminal / center)
     "gnd": ("gnd",),
     "antenna": ("p0",),
+    "ext_port": ("pin",),
     "junction": ("center",),
     "crossing": ("center",),
     "cap_plus": ("center",),
@@ -83,7 +90,9 @@ CLASS_PIN_NAMES: Dict[str, Tuple[str, ...]] = {
     "diode": ("anode", "cathode"),
     "zener": ("anode", "cathode"),
     "voltage": ("pos", "neg"),
-    # 3-pin
+    "ic_pin": ("pin", "exit"),
+    # 3-pin (crystal uses 2 visible keypoints p0, p1 for 2-pin quartz crystals, or all 3 for 3-pin ceramic filters)
+    "crystal": ("p0", "p1", "gnd"),
     "varres": ("p0", "p1", "W"),
     "npn": ("B", "C", "E"),
     "pnp": ("B", "C", "E"),
@@ -199,17 +208,25 @@ class VisionResult:
     junctions: List[VisionJunction] = field(default_factory=list)
     crossings: List[VisionCrossing] = field(default_factory=list)
     cap_plus_marks: List[VisionCapPlus] = field(default_factory=list)
+    ic_pins: List[VisionDetection] = field(default_factory=list)
     model_name: str = ""
     inference_ms: float = 0.0
     image_width: int = 0
     image_height: int = 0
     tiled: bool = False
 
+    @property
+    def ext_ports(self) -> List[VisionDetection]:
+        """Return detected external ports (class 23: ext_port) with 1 pin keypoint."""
+        return [d for d in self.detections if d.comp_type == "ext_port"]
+
     def to_summary_dict(self) -> Dict[str, Any]:
         return {
             "model_name": self.model_name,
             "inference_ms": round(self.inference_ms, 2),
             "detections": len(self.detections),
+            "ext_ports": len(self.ext_ports),
+            "ic_pins": len(self.ic_pins),
             "junctions": len(self.junctions),
             "crossings": len(self.crossings),
             "cap_plus_marks": len(self.cap_plus_marks),

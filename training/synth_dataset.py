@@ -46,6 +46,8 @@ from backend.vision_model.schema import (
     CLASS_PIN_NAMES,
     CLASS_TO_ID,
     CROSSING_CLASS_ID,
+    CRYSTAL_CLASS_ID,
+    IC_PIN_CLASS_ID,
     JUNCTION_CLASS_ID,
     KPT_VIS_UNUSED,
     KPT_VIS_VISIBLE,
@@ -145,8 +147,34 @@ class PlacedSymbol:
     pins: List[Tuple[float, float]]            # exact ordered pin coords
     pin_dirs: List[Tuple[float, float]]        # outward unit direction per pin
     extra_pins: List[Tuple[float, float, Tuple[float, float]]] = field(default_factory=list)
+    ic_pin_anns: List[Annotation] = field(default_factory=list)
     label_hint: str = ""
     orient: str = "H"                          # "H" or "V"
+
+
+def _make_ic_pin_annotation(
+    pin_pt: Tuple[float, float],
+    exit_pt: Tuple[float, float],
+    half_w: float,
+    half_h: float,
+) -> Annotation:
+    """Build a class-24 `ic_pin` Annotation with exact `(pin, exit)` keypoints."""
+    px, py = float(pin_pt[0]), float(pin_pt[1])
+    ex, ey = float(exit_pt[0]), float(exit_pt[1])
+    kps = [
+        (px, py, KPT_VIS_VISIBLE),
+        (ex, ey, KPT_VIS_VISIBLE),
+        (0.0, 0.0, KPT_VIS_UNUSED),
+        (0.0, 0.0, KPT_VIS_UNUSED),
+    ]
+    return Annotation(
+        class_id=IC_PIN_CLASS_ID,
+        x1=px - float(half_w),
+        y1=py - float(half_h),
+        x2=px + float(half_w),
+        y2=py + float(half_h),
+        keypoints=kps,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +445,20 @@ def random_component_label(comp_type: str, idx: int, style: str, rng: random.Ran
         return f"IC{rng.randint(1,6)}", rng.choice(["HA1137", "HA1156W-P", "PA3001", "TA7317P", "uPC577H", "LM386", "NE555", "CA3089"])
     if comp_type == "voltage":
         return rng.choice(["V1", "B1", "BT1", ""]), rng.choice(["12V", "15V", "9V", "1v5", "24V", "+B"])
+    if comp_type == "crystal":
+        ref = rng.choice([
+            f"Z{rng.choice([101, 102, 103, 1, 2])}",
+            f"CF{rng.randint(1, 4)}",
+            f"X{rng.randint(1, 4)}",
+            f"Y{rng.randint(1, 3)}",
+            f"XTAL{rng.randint(1, 2)}",
+            f"T{rng.choice([103, 104, 105])}",
+        ])
+        val = rng.choice([
+            "10.7MM", "10.7MHz", "10.7M", "455K", "455kHz",
+            "3.58MHz", "3.58M", "19K", "4.5M", "4.5MHz",
+        ])
+        return ref, val
     return "", ""
 
 
@@ -1274,15 +1316,16 @@ def render_mosfet(img, cx, cy, is_pmos: bool, style, stroke, ink, rng: random.Ra
 
 
 def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
-    """Render large Pioneer TA7136P-style OR medium NE5532-style op-amp.
-    Keypoints: in_pos, in_neg, out.
+    """Render large Pioneer TA7136P-style, Yamaha driver, Toshiba circled-badge RC4558/STK,
+    OR medium NE5532-style op-amp.
+    Keypoints: in_pos, in_neg, out. Emits class-24 `ic_pin` annotations for every perimeter pin.
     """
     rot = rng.choices([0, 180, 90, 270], weights=[0.58, 0.32, 0.05, 0.05])[0]
     flip_y = rng.random() < 0.5  # swaps + on top vs - on top
-    ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
 
     is_yamaha_driver = (style == "yamaha" and rng.random() < 0.58)
-    is_pioneer_large = (not is_yamaha_driver) and (
+    is_circled_badge = (not is_yamaha_driver) and (rng.random() < 0.28)
+    is_pioneer_large = (not is_yamaha_driver) and (not is_circled_badge) and (
         (style == "pioneer" and rng.random() < 0.65)
         or (style == "mixed_dense" and rng.random() < 0.45)
         or (style == "yamaha")
@@ -1290,6 +1333,10 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
     if is_yamaha_driver:
         L = rng.uniform(195, 275)
         H = rng.uniform(155, 215)
+        t = max(3, stroke)
+    elif is_circled_badge:
+        L = rng.uniform(135, 195)
+        H = rng.uniform(110, 155)
         t = max(3, stroke)
     elif is_pioneer_large:
         L = rng.uniform(125, 185)
@@ -1302,12 +1349,65 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
 
     hl = L * 0.5
     hh = H * 0.5
+    # Never let a synthetic op-amp extend outside or clip the tile border!
+    img_h, img_w = img.shape[:2]
+    half_x = (hh if rot in (90, 270) else hl) + (24.0 if is_circled_badge else 8.0)
+    half_y = (hl if rot in (90, 270) else hh) + (24.0 if is_circled_badge else 8.0)
+    cx = max(half_x + 36.0, min(float(img_w) - half_x - 36.0, float(cx)))
+    cy = max(half_y + 36.0, min(float(img_h) - half_y - 36.0, float(cy)))
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, flip_y=flip_y, ink=ink)
     tri_pts = [(-hl, -hh), (-hl, hh), (hl, 0.0)]
-    ld.fill_poly(tri_pts, color=(255, 255, 255))
+    tri_fill = (242, 232, 248) if (is_circled_badge and rng.random() < 0.65) else (255, 255, 255)
+    ld.fill_poly(tri_pts, color=tri_fill)
     ld.polyline(tri_pts, thickness=t, closed=True)
 
     # Input pins at flat base (-hl), output pin at apex (+hl) — span both classic (0.48) & wide Pioneer TA7136P (0.68)!
-    in_off = hh * rng.uniform(0.46, 0.70)
+    in_off = hh * rng.uniform(0.46, 0.68)
+    ic_pin_anns: List[Annotation] = []
+    extra_pins: List[Tuple[float, float, Tuple[float, float]]] = []
+
+    if is_circled_badge:
+        # Toshiba-style circled pin badges `①..⑧` sitting right along triangle walls & apex!
+        badge_r = rng.uniform(11.0, 15.5)
+        stub = badge_r + 6.0
+        pin_font_sz = max(11, int(round(badge_r * 1.15)))
+
+        def _draw_tri_badge(lx_b: float, ly_b: float, out_dx: float, out_dy: float, pnum_str: str) -> Tuple[float, float]:
+            ex_l = lx_b + out_dx * (badge_r + 6.0)
+            ey_l = ly_b + out_dy * (badge_r + 6.0)
+            ld.line(lx_b + out_dx * badge_r, ly_b + out_dy * badge_r, ex_l, ey_l, thickness=stroke)
+            ld.circle(lx_b, ly_b, badge_r, thickness=max(2, stroke), fill=(255, 255, 255))
+            gx_b, gy_b = ld.pt(lx_b, ly_b)
+            gx_e, gy_e = ld.pt(ex_l, ey_l)
+            draw_text_pil_or_cv(img, pnum_str, int(round(gx_b)), int(round(gy_b)), size=pin_font_sz, bold=False, ink=ink, rng=rng, center=True)
+            ic_pin_anns.append(_make_ic_pin_annotation((gx_b, gy_b), (gx_e, gy_e), badge_r + 3.0, badge_r + 3.0))
+            return (gx_e, gy_e)
+
+        p_pos = _draw_tri_badge(-hl, -in_off, -1.0, 0.0, "3")
+        p_neg = _draw_tri_badge(-hl, +in_off, -1.0, 0.0, "2")
+        p_out = _draw_tri_badge(hl, 0.0, 1.0, 0.0, "1")
+
+        # '+' and '-' inside base
+        pm_arm = max(4.0, H * 0.055)
+        ld.plus_sign(-hl + badge_r + L * 0.11, -in_off, arm=pm_arm, thickness=max(2, stroke - 1))
+        ld.minus_sign(-hl + badge_r + L * 0.11, +in_off, arm=pm_arm, thickness=max(2, stroke - 1))
+
+        tx, ty = ld.pt(-hl * 0.15, 0.0)
+        draw_text_pil_or_cv(img, rng.choice(["Q401", "Q301", "IC401", "RC4558"]), int(tx), int(ty), size=max(14, int(H * 0.15)), bold=False, ink=ink, rng=rng, center=True)
+
+        # Supply / bias circled badges on top & bottom sloped walls
+        for sx_frac, top_sign, pnum in [(-0.14, -1.0, "8"), (-0.14, +1.0, "4")]:
+            if rng.random() < 0.85:
+                sx = sx_frac * L
+                frac = (sx + hl) / L
+                edge_y = top_sign * hh * (1.0 - frac)
+                ep_pt = _draw_tri_badge(sx, edge_y, 0.0, top_sign, pnum)
+                extra_pins.append((*ep_pt, ld.vec(0.0, top_sign)))
+
+        bx1, by1, bx2, by2 = ld.box_from_local(-hl - stub - 2, -hh - badge_r - 4, hl + stub + 2, hh + badge_r + 4)
+        dirs = [ld.vec(-1, 0), ld.vec(-1, 0), ld.vec(1, 0)]
+        return PlacedSymbol("opamp", bx1, by1, bx2, by2, [p_pos, p_neg, p_out], dirs, extra_pins=extra_pins, ic_pin_anns=ic_pin_anns, orient="H")
+
     stub = 6.0
     ld.line(-hl - stub, -in_off, -hl, -in_off, thickness=stroke)
     ld.line(-hl - stub, +in_off, -hl, +in_off, thickness=stroke)
@@ -1330,8 +1430,13 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
         tx, ty = ld.pt(-hl * 0.22, 0.0)
         draw_text_pil_or_cv(img, rng.choice(["Q10", "Q9", "IC1", "IC2", "U1"]), int(tx), int(ty), size=int(H * 0.22), bold=False, ink=ink, rng=rng, center=True)
 
+    plain_pin_hw = max(10.0, min(16.0, H * 0.11))
+    # Emit class-24 `ic_pin` annotations for primary base/apex pins
+    ic_pin_anns.append(_make_ic_pin_annotation(ld.pt(-hl, -in_off), ld.pt(-hl - stub, -in_off), plain_pin_hw, plain_pin_hw))
+    ic_pin_anns.append(_make_ic_pin_annotation(ld.pt(-hl, +in_off), ld.pt(-hl - stub, +in_off), plain_pin_hw, plain_pin_hw))
+    ic_pin_anns.append(_make_ic_pin_annotation(ld.pt(hl, 0.0), ld.pt(hl + stub, 0.0), plain_pin_hw, plain_pin_hw))
+
     # Optional pin numbers & power/comp pins along sloped edges (like tile_09, esp_p06-f1, & Yamaha IG02950/80)
-    extra_pins: List[Tuple[float, float, Tuple[float, float]]] = []
     if is_yamaha_driver:
         for sx_frac, top_sign, pnum in [(-0.36, -1.0, "15"), (-0.12, -1.0, "7"), (0.14, -1.0, "8"),
                                         (-0.32, +1.0, "9"), (-0.06, +1.0, "12"), (0.18, +1.0, "11")]:
@@ -1342,6 +1447,7 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
                 out_y = top_sign * (hh + 5.0)
                 ld.line(sx, edge_y, sx, out_y, thickness=stroke)
                 extra_pins.append((*ld.pt(sx, out_y), ld.vec(0.0, top_sign)))
+                ic_pin_anns.append(_make_ic_pin_annotation(ld.pt(sx, edge_y), ld.pt(sx, edge_y + top_sign * (stub + 2.0)), plain_pin_hw, plain_pin_hw))
                 nx, ny = ld.pt(sx + 10, edge_y + top_sign * 10)
                 draw_text_pil_or_cv(img, pnum, int(nx), int(ny), size=14, bold=False, ink=ink, rng=rng, center=True)
     elif rng.random() < 0.72:
@@ -1363,6 +1469,7 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
                 out_y = top_sign * (hh + 4.0)
                 ld.line(sx, edge_y, sx, out_y, thickness=stroke)
                 extra_pins.append((*ld.pt(sx, out_y), ld.vec(0.0, top_sign)))
+                ic_pin_anns.append(_make_ic_pin_annotation(ld.pt(sx, edge_y), ld.pt(sx, edge_y + top_sign * (stub + 2.0)), plain_pin_hw, plain_pin_hw))
                 nx, ny = ld.pt(sx + 10, edge_y + top_sign * 10)
                 draw_text_pil_or_cv(img, pnum, int(nx), int(ny), size=max(11, int(H * 0.13)), bold=False, ink=ink, rng=rng, center=True)
 
@@ -1371,35 +1478,42 @@ def render_opamp(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedS
     p_neg = ld.pt(-hl - stub, +in_off)
     p_out = ld.pt(hl + stub, 0.0)
     dirs = [ld.vec(-1, 0), ld.vec(-1, 0), ld.vec(1, 0)]
-    return PlacedSymbol("opamp", bx1, by1, bx2, by2, [p_pos, p_neg, p_out], dirs, extra_pins=extra_pins, orient="H")
+    return PlacedSymbol("opamp", bx1, by1, bx2, by2, [p_pos, p_neg, p_out], dirs, extra_pins=extra_pins, ic_pin_anns=ic_pin_anns, orient="H")
 
 
 def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
     """Render multi-pin vintage DIP/SIP IC boxes across authentic aspect ratios:
     - Wide horizontal Pioneer/Japanese DIP-14/16/18/20 (aspect 3.0:1..5.2:1, interior
       ascending/descending pin numbers 1..16 / 16..1 + exterior DC bias voltages!)
+    - Toshiba-style circled-badge shaded DIP ICs (`①..⑱` around walls, e.g. HA11211 / uPC1161)
     - Compact/medium horizontal DIP-8/14 (classic/ESP style)
     - Wide single-row SIP-8/10/12 audio power ICs (LA4440 / STK style)
     - Tall vertical DIP-8/14/16 ICs (LM324 / NE555 style)
-    4 representative corner pin keypoints (p0, p1, p2, p3).
+    4 representative corner pin keypoints (p0, p1, p2, p3) + class-24 `ic_pin` annotations for ALL pins.
     """
     if style == "yamaha":
         variant = rng.choices(
-            ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip"],
-            weights=[0.42, 0.16, 0.34, 0.08],
+            ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip", "circled_dip_h"],
+            weights=[0.36, 0.14, 0.28, 0.07, 0.15],
         )[0]
     else:
         variant = rng.choices(
-            ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip"],
-            weights=[0.52, 0.20, 0.12, 0.16],
+            ["wide_dip_h", "med_dip_h", "sip_h", "vert_dip", "circled_dip_h"],
+            weights=[0.38, 0.16, 0.10, 0.12, 0.24],
         )[0]
     horiz = variant != "vert_dip"
+    is_circled_ic = variant == "circled_dip_h"
 
     if variant == "wide_dip_h":
         n_side = rng.choice([7, 8, 8, 9, 10])
         pitch = rng.uniform(44.0, 74.0)
         W = min(640.0, max(310.0, pitch * (n_side + 0.45)))
         H = rng.uniform(76.0, 148.0) if style == "yamaha" else rng.uniform(96.0, 152.0)
+    elif variant == "circled_dip_h":
+        n_side = rng.choice([6, 7, 8, 9])
+        pitch = rng.uniform(46.0, 68.0)
+        W = min(620.0, max(290.0, pitch * (n_side + 0.6)))
+        H = rng.uniform(118.0, 170.0)
     elif variant == "med_dip_h":
         n_side = rng.randint(4, 7)
         W = rng.uniform(155.0, 290.0)
@@ -1419,40 +1533,83 @@ def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymb
         W = rng.uniform(86.0, 148.0)
         H = rng.uniform(150.0, 320.0)
 
+    # Never let a synthetic IC extend outside or clip the tile border!
+    img_h, img_w = img.shape[:2]
+    W = min(W, max(96.0, float(img_w) - 96.0))
+    H = min(H, max(64.0, float(img_h) - 96.0))
     hw, hh = W * 0.5, H * 0.5
+    cx = max(hw + 44.0, min(float(img_w) - hw - 44.0, float(cx)))
+    cy = max(hh + 44.0, min(float(img_h) - hh - 44.0, float(cy)))
     t = max(3, stroke + (1 if style == "pioneer" else 0))
-    fill = (224, 224, 210) if (style == "classic_gif" and rng.random() < 0.30) else (255, 255, 255)
+    if is_circled_ic:
+        fill = (242, 232, 248) if rng.random() < 0.70 else (238, 238, 238)
+    elif style == "classic_gif" and rng.random() < 0.30:
+        fill = (224, 224, 210)
+    else:
+        fill = (255, 255, 255)
     ld = LocalDraw(img, cx, cy, rot_deg=0, ink=ink)
     ld.rect(-hw, -hh, hw, hh, thickness=t, fill=fill)
 
-    # RefDes + Part number inside box (just like Q4 HA1137 / Q9 HA1138 / Q5 HA1156W-P / IC1 LA1235)
+    # RefDes + Part number inside box (just like Q4 HA1137 / Q9 HA1138 / Q5 HA1156W-P / Q103 HA11211 / IC1 LA1235)
     part_choices = [
-        "Q4 HA1137", "Q9 HA1138", "Q5 HA1156W-P", "IC1 LA1235", "IC2 LA3350",
-        "IC3 NE645B", "IC4 TC9122P", "IC2 LA4440", "PA3001", "TA7317P",
-        "uPC577H", "MC1310P", "CA3089", "LM324", "NE555", "AN7112", "uPD1703C",
-        "IC301 LA1240", "IC201 IG02920", "IC101 uPC577H", "IC102 uPC577H",
+        "Q4 HA1137", "Q9 HA1138", "Q5 HA1156W-P", "Q103 HA11211", "Q201 uPC1161",
+        "IC1 LA1235", "IC2 LA3350", "IC3 NE645B", "IC4 TC9122P", "IC2 LA4440",
+        "PA3001", "TA7317P", "uPC577H", "MC1310P", "CA3089", "LM324", "NE555",
+        "AN7112", "uPD1703C", "IC301 LA1240", "IC201 IG02920", "IC101 uPC577H",
     ]
     part = rng.choice(part_choices)
     font_sz = max(16, min(32, int(min(W * 0.14, H * 0.26))))
     draw_text_pil_or_cv(img, part, int(cx), int(cy), size=font_sz, bold=True, ink=ink, rng=rng, center=True)
 
-    # Place pins along edges + interior/exterior pin numbers + optional DC bias voltage callouts!
+    # Place pins along edges + interior/exterior/circled pin numbers + optional DC bias voltage callouts!
     stub = 6.0
     all_pins: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    ic_pin_anns: List[Annotation] = []
     pnum_size = max(12, min(22, int(min(W, H) * 0.18)))
     inverted_dip = rng.random() < 0.48  # e.g. HA1138 (16..9 top, 1..8 bottom) & HA1156W-P (14..8 top, 1..7 bottom)
-    draw_voltages = (variant in ("wide_dip_h", "med_dip_h")) and (rng.random() < 0.65)
+    draw_voltages = (variant in ("wide_dip_h", "med_dip_h", "circled_dip_h")) and (rng.random() < 0.65)
     volt_pool = ["1.9V", "2.3V", "2.6V", "3.2V", "4.2V", "4.7V", "5.4V", "5.6V", "8.2V", "10.6V", "11.2V", "12.8V"]
     v_size = max(11, int(pnum_size * 0.92))
+    plain_pin_hw = max(10.0, min(16.0, pnum_size * 0.80))
 
-    if variant == "sip_h":
+    if is_circled_ic:
+        badge_r = max(10.0, min(16.0, (W / max(1, n_side + 1)) * 0.30))
+        badge_font = max(10, int(round(badge_r * 1.15)))
+        xs = np.linspace(-hw * 0.82, hw * 0.82, n_side)
+        top_nums = list(range(2 * n_side, n_side, -1)) if inverted_dip else list(range(1, n_side + 1))
+        bot_nums = list(range(1, n_side + 1)) if inverted_dip else list(range(2 * n_side, n_side, -1))
+        for px, pnum in zip(xs, top_nums):
+            ex_y = -hh - badge_r - stub
+            ld.line(px, -hh - badge_r, px, ex_y, thickness=stroke)
+            ld.circle(px, -hh, badge_r, thickness=max(2, stroke), fill=(255, 255, 255))
+            gx_b, gy_b = ld.pt(px, -hh)
+            gx_e, gy_e = ld.pt(px, ex_y)
+            draw_text_pil_or_cv(img, str(pnum), int(round(gx_b)), int(round(gy_b)), size=badge_font, bold=False, ink=ink, rng=rng, center=True)
+            all_pins.append(((gx_e, gy_e), (0.0, -1.0)))
+            ic_pin_anns.append(_make_ic_pin_annotation((gx_b, gy_b), (gx_e, gy_e), badge_r + 3.0, badge_r + 3.0))
+        for px, pnum in zip(xs, bot_nums):
+            ex_y = hh + badge_r + stub
+            if rng.random() > 0.06:
+                ld.line(px, hh + badge_r, px, ex_y, thickness=stroke)
+            ld.circle(px, hh, badge_r, thickness=max(2, stroke), fill=(255, 255, 255))
+            gx_b, gy_b = ld.pt(px, hh)
+            gx_e, gy_e = ld.pt(px, ex_y)
+            draw_text_pil_or_cv(img, str(pnum), int(round(gx_b)), int(round(gy_b)), size=badge_font, bold=False, ink=ink, rng=rng, center=True)
+            all_pins.append(((gx_e, gy_e), (0.0, 1.0)))
+            ic_pin_anns.append(_make_ic_pin_annotation((gx_b, gy_b), (gx_e, gy_e), badge_r + 3.0, badge_r + 3.0))
+        key_indices = [0, n_side - 1, 2 * n_side - 1, n_side]
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - 3, -hh - badge_r - stub - 2, hw + 3, hh + badge_r + stub + 2)
+    elif variant == "sip_h":
         xs = np.linspace(-hw * 0.84, hw * 0.84, n_side)
         bottom_side = rng.random() < 0.78
         sy = hh if bottom_side else -hh
         dy_out = 1.0 if bottom_side else -1.0
         for i, px in enumerate(xs):
             ld.line(px, sy, px, sy + dy_out * stub, thickness=stroke)
-            all_pins.append((ld.pt(px, sy + dy_out * stub), (0.0, dy_out)))
+            pin_pt = ld.pt(px, sy)
+            exit_pt = ld.pt(px, sy + dy_out * stub)
+            all_pins.append((exit_pt, (0.0, dy_out)))
+            ic_pin_anns.append(_make_ic_pin_annotation(pin_pt, exit_pt, plain_pin_hw, plain_pin_hw))
             draw_text_pil_or_cv(
                 img, str(i + 1), int(cx + px), int(cy + sy - dy_out * pnum_size * 0.85),
                 size=pnum_size, bold=False, ink=ink, rng=rng, center=True,
@@ -1460,13 +1617,17 @@ def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymb
         # 4 spread anchor pins across the SIP width
         k0, k1, k2, k3 = 0, max(1, n_side // 3), max(2, (2 * n_side) // 3), n_side - 1
         key_indices = [k0, k1, k2, k3]
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - 3, -hh - stub - 2, hw + 3, hh + stub + 2)
     elif horiz:
         xs = np.linspace(-hw * 0.84, hw * 0.84, n_side)
         top_nums = list(range(2 * n_side, n_side, -1)) if inverted_dip else list(range(1, n_side + 1))
         bot_nums = list(range(1, n_side + 1)) if inverted_dip else list(range(2 * n_side, n_side, -1))
         for px, pnum in zip(xs, top_nums):
             ld.line(px, -hh, px, -hh - stub, thickness=stroke)
-            all_pins.append((ld.pt(px, -hh - stub), (0.0, -1.0)))
+            pin_pt = ld.pt(px, -hh)
+            exit_pt = ld.pt(px, -hh - stub)
+            all_pins.append((exit_pt, (0.0, -1.0)))
+            ic_pin_anns.append(_make_ic_pin_annotation(pin_pt, exit_pt, plain_pin_hw, plain_pin_hw))
             draw_text_pil_or_cv(
                 img, str(pnum), int(cx + px), int(cy - hh + pnum_size * 0.90),
                 size=pnum_size, bold=False, ink=ink, rng=rng, center=True,
@@ -1480,7 +1641,10 @@ def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymb
             # Occasionally leave 1 NC pin unwired (like pin 15 on HA1137) while still printing its number
             if rng.random() > 0.06:
                 ld.line(px, hh, px, hh + stub, thickness=stroke)
-            all_pins.append((ld.pt(px, hh + stub), (0.0, 1.0)))
+            pin_pt = ld.pt(px, hh)
+            exit_pt = ld.pt(px, hh + stub)
+            all_pins.append((exit_pt, (0.0, 1.0)))
+            ic_pin_anns.append(_make_ic_pin_annotation(pin_pt, exit_pt, plain_pin_hw, plain_pin_hw))
             draw_text_pil_or_cv(
                 img, str(pnum), int(cx + px), int(cy + hh - pnum_size * 0.90),
                 size=pnum_size, bold=False, ink=ink, rng=rng, center=True,
@@ -1492,31 +1656,166 @@ def render_ic(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymb
                 )
         # Canonical 4 corner pins: top-left, top-right, bottom-right, bottom-left
         key_indices = [0, n_side - 1, 2 * n_side - 1, n_side]
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - 3, -hh - stub - 2, hw + 3, hh + stub + 2)
     else:
         ys = np.linspace(-hh * 0.80, hh * 0.80, n_side)
         outside_nums = rng.random() < 0.45
         for i, py in enumerate(ys):
             ld.line(-hw, py, -hw - stub, py, thickness=stroke)
-            all_pins.append((ld.pt(-hw - stub, py), (-1.0, 0.0)))
+            pin_pt = ld.pt(-hw, py)
+            exit_pt = ld.pt(-hw - stub, py)
+            all_pins.append((exit_pt, (-1.0, 0.0)))
+            ic_pin_anns.append(_make_ic_pin_annotation(pin_pt, exit_pt, plain_pin_hw, plain_pin_hw))
             nx = int(cx - hw - pnum_size * 0.95) if outside_nums else int(cx - hw + pnum_size * 0.88)
             draw_text_pil_or_cv(img, str(i + 1), nx, int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
         for i, py in enumerate(reversed(ys)):
             ld.line(hw, py, hw + stub, py, thickness=stroke)
-            all_pins.append((ld.pt(hw + stub, py), (1.0, 0.0)))
+            pin_pt = ld.pt(hw, py)
+            exit_pt = ld.pt(hw + stub, py)
+            all_pins.append((exit_pt, (1.0, 0.0)))
+            ic_pin_anns.append(_make_ic_pin_annotation(pin_pt, exit_pt, plain_pin_hw, plain_pin_hw))
             nx = int(cx + hw + pnum_size * 0.95) if outside_nums else int(cx + hw - pnum_size * 0.88)
             draw_text_pil_or_cv(img, str(n_side + i + 1), nx, int(cy + py), size=pnum_size, bold=False, ink=ink, rng=rng, center=True)
         key_indices = [0, n_side - 1, n_side, 2 * n_side - 1]
+        bx1, by1, bx2, by2 = ld.box_from_local(-hw - stub - 2, -hh - 3, hw + stub + 2, hh + 3)
 
     k_pins = [all_pins[i][0] for i in key_indices]
     k_dirs = [all_pins[i][1] for i in key_indices]
     extra_pins = [(*all_pins[i][0], all_pins[i][1]) for i in range(len(all_pins)) if i not in key_indices]
 
-    if horiz:
-        bx1, by1, bx2, by2 = ld.box_from_local(-hw - 3, -hh - stub - 2, hw + 3, hh + stub + 2)
-    else:
-        bx1, by1, bx2, by2 = ld.box_from_local(-hw - stub - 2, -hh - 3, hw + stub + 2, hh + 3)
+    return PlacedSymbol("ic", bx1, by1, bx2, by2, k_pins, k_dirs, extra_pins=extra_pins, ic_pin_anns=ic_pin_anns, orient="H" if horiz else "V")
 
-    return PlacedSymbol("ic", bx1, by1, bx2, by2, k_pins, k_dirs, extra_pins=extra_pins, orient="H" if horiz else "V")
+
+def _draw_local_halftone_band(
+    img: np.ndarray,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    rng: random.Random,
+    *,
+    red_tint: bool = False,
+) -> None:
+    """Draw an authentic vintage halftone stipple dot band (like `T103` & `Z101 10.7MM`)."""
+    ih, iw = img.shape[:2]
+    rx0, ry0 = max(0, int(round(min(x1, x2)))), max(0, int(round(min(y1, y2))))
+    rx1, ry1 = min(iw - 1, int(round(max(x1, x2)))), min(ih - 1, int(round(max(y1, y2))))
+    if rx1 - rx0 < 8 or ry1 - ry0 < 6:
+        return
+    step = rng.randint(5, 8)
+    dot_r = rng.choice([1, 1, 2])
+    dot_col = (75, 55, 205) if red_tint else (45, 45, 45)
+    row_i = 0
+    for yy in range(ry0 + 2, ry1 - 1, step):
+        x_off = (step // 2) if (row_i % 2 == 1) else 0
+        for xx in range(rx0 + 2 + x_off, rx1 - 1, step):
+            cv2.circle(img, (xx, yy), dot_r, dot_col, -1, cv2.LINE_AA)
+        row_i += 1
+
+
+def render_crystal(
+    img: np.ndarray,
+    cx: float,
+    cy: float,
+    style: str,
+    stroke: int,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    terminals: Optional[int] = None,
+    rot_deg: Optional[int] = None,
+) -> PlacedSymbol:
+    """
+    Render authentic vintage schematic piezo crystal oscillators & ceramic filters
+    across all 4 rotations (`R0/R90/R180/R270`):
+      - 2-pin quartz crystal (`T103` style): 2 parallel electrode bars flanking a
+        hollow piezo rectangle + 2 axial leads -> emits 2 visible keypoints `(p0, p1)`.
+      - 3-pin ceramic crystal filter / resonator (`Z101 10.7MM` style): 2 split
+        electrode bars on one side + wide hollow piezo rectangle + 1 center T electrode
+        bar on the opposite side -> emits 3 visible keypoints `(p0, p1, gnd)`.
+    """
+    n_terms = terminals if terminals in (2, 3) else rng.choice([2, 3])
+    rot = int(rot_deg) % 360 if rot_deg is not None else rng.choice([0, 90, 180, 270])
+    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
+    t_bar = max(2, stroke + (1 if rng.random() < 0.45 else 0))
+    t_rect = max(2, stroke)
+
+    if n_terms == 2:
+        # Canonical R0 is vertical (p0 top, p1 bottom); R90/R270 is horizontal (`T103` style!)
+        slab_w = rng.uniform(22.0, 34.0)
+        slab_h = rng.uniform(12.0, 20.0)
+        gap = rng.uniform(4.5, 7.5)
+        bar_len = slab_w + rng.uniform(4.0, 10.0)
+        stub = rng.uniform(6.0, 11.0)
+        y_bar = slab_h * 0.5 + gap
+        y_pin = y_bar + stub
+
+        # Optional authentic vintage halftone stipple band passing across crystal body (like `T103`!)
+        if rng.random() < 0.42:
+            hb_x1, hb_y1, hb_x2, hb_y2 = ld.box_from_local(-bar_len * 0.45, -y_pin - 6, bar_len * 0.45, y_pin + 6)
+            _draw_local_halftone_band(img, hb_x1, hb_y1, hb_x2, hb_y2, rng, red_tint=(rng.random() < 0.35))
+
+        # Hollow piezo rectangle (filled white or showing halftone behind)
+        if rng.random() < 0.55:
+            ld.rect(-slab_w * 0.5, -slab_h * 0.5, slab_w * 0.5, slab_h * 0.5, thickness=t_rect, fill=(255, 255, 255))
+        else:
+            ld.rect(-slab_w * 0.5, -slab_h * 0.5, slab_w * 0.5, slab_h * 0.5, thickness=t_rect, fill=None)
+
+        # Parallel electrode plates + axial lead stubs
+        ld.line(-bar_len * 0.5, -y_bar, bar_len * 0.5, -y_bar, thickness=t_bar)
+        ld.line(-bar_len * 0.5, +y_bar, bar_len * 0.5, +y_bar, thickness=t_bar)
+        ld.line(0.0, -y_pin, 0.0, -y_bar, thickness=stroke)
+        ld.line(0.0, +y_bar, 0.0, +y_pin, thickness=stroke)
+
+        bx1, by1, bx2, by2 = ld.box_from_local(-bar_len * 0.5 - 3.0, -y_pin - 2.0, bar_len * 0.5 + 3.0, y_pin + 2.0)
+        p0 = ld.pt(0.0, -y_pin)
+        p1 = ld.pt(0.0, +y_pin)
+        dirs = [ld.vec(0.0, -1.0), ld.vec(0.0, 1.0)]
+        orient = "V" if rot in (0, 180) else "H"
+        return PlacedSymbol("crystal", bx1, by1, bx2, by2, [p0, p1], dirs, label_hint="crystal_2pin", orient=orient)
+
+    # 3-pin ceramic crystal filter / resonator (`Z101 10.7MM` style!)
+    # Canonical R0: 2 split bars on TOP (p0 left, p1 right), wide hollow rect in middle, 1 center T bar on BOTTOM (gnd)
+    slab_w = rng.uniform(44.0, 68.0)
+    slab_h = rng.uniform(14.0, 22.0)
+    gap = rng.uniform(4.5, 8.0)
+    stub_top = rng.uniform(7.0, 13.0)
+    stub_bot = rng.uniform(10.0, 16.0)
+    y_bar_top = -(slab_h * 0.5 + gap)
+    y_bar_bot = +(slab_h * 0.5 + gap)
+    y_pin_top = y_bar_top - stub_top
+    y_pin_bot = y_bar_bot + stub_bot
+    x_p0 = -slab_w * 0.33
+    x_p1 = +slab_w * 0.33
+
+    # Optional red/black halftone signal-path stipple band along the split top leads (just like `Z101 10.7MM`!)
+    if rng.random() < 0.48:
+        hb1 = ld.box_from_local(-slab_w * 0.78, y_pin_top - 4.0, -slab_w * 0.24, y_bar_top - 1.0)
+        hb2 = ld.box_from_local(+slab_w * 0.24, y_pin_top - 4.0, +slab_w * 0.78, y_bar_top - 1.0)
+        is_red = rng.random() < 0.55
+        _draw_local_halftone_band(img, *hb1, rng, red_tint=is_red)
+        _draw_local_halftone_band(img, *hb2, rng, red_tint=is_red)
+
+    # Hollow piezo slab
+    ld.rect(-slab_w * 0.5, -slab_h * 0.5, slab_w * 0.5, slab_h * 0.5, thickness=t_rect, fill=(255, 255, 255))
+
+    # Split top electrode bars + top leads
+    ld.line(-slab_w * 0.52, y_bar_top, -slab_w * 0.14, y_bar_top, thickness=t_bar)
+    ld.line(+slab_w * 0.14, y_bar_top, +slab_w * 0.52, y_bar_top, thickness=t_bar)
+    ld.line(x_p0, y_pin_top, x_p0, y_bar_top, thickness=stroke)
+    ld.line(x_p1, y_pin_top, x_p1, y_bar_top, thickness=stroke)
+
+    # Bottom center electrode bar + ground stem ('T')
+    ld.line(-slab_w * 0.28, y_bar_bot, +slab_w * 0.28, y_bar_bot, thickness=t_bar)
+    ld.line(0.0, y_bar_bot, 0.0, y_pin_bot, thickness=stroke)
+
+    bx1, by1, bx2, by2 = ld.box_from_local(-slab_w * 0.55 - 3.0, y_pin_top - 2.0, slab_w * 0.55 + 3.0, y_pin_bot + 2.0)
+    p0 = ld.pt(x_p0, y_pin_top)
+    p1 = ld.pt(x_p1, y_pin_top)
+    p_gnd = ld.pt(0.0, y_pin_bot)
+    dirs = [ld.vec(0.0, -1.0), ld.vec(0.0, -1.0), ld.vec(0.0, 1.0)]
+    orient = "H" if rot in (0, 180) else "V"
+    return PlacedSymbol("crystal", bx1, by1, bx2, by2, [p0, p1, p_gnd], dirs, label_hint="crystal_3pin", orient=orient)
 
 
 def render_voltage(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
@@ -2053,9 +2352,9 @@ def draw_pcb_border_and_distractors(
                     occupied_boxes.append((sx - hw, sy - hh, sx + hw, sy + hh))
                     break
 
-    # 5) Hard-negative ceramic filter / crystal / block boxes (F1, F2 in tile_03: rect with internal V/slash -> NOT opamp!)
+    # 5) Hard-negative block filter boxes (F1, F2 in tile_03: rect with internal V/slash -> NOT opamp!)
     if style in ("pioneer", "mixed_dense") and rng.random() < 0.32:
-        for flbl in rng.sample(["F1", "F2", "CF1", "X1"], k=rng.randint(1, 2)):
+        for flbl in rng.sample(["F1", "F2", "FLT1"], k=rng.randint(1, 2)):
             for _ in range(10):
                 fx = rng.randint(60, W - 60)
                 fy = rng.randint(60, H - 60)
@@ -2388,25 +2687,25 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
 
     # --- STEP A: Place 3..5 active/large multi-pin anchors (boosted wide DIP IC coverage!) ---
     if archetype == "yamaha":
-        # Boost PNP, IC, OpAmp & Transformer in Yamaha synthetic tiles to balance real-tile skew!
-        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer"]
-        anchor_weights = [0.18, 0.28, 0.05, 0.03, 0.03, 0.03, 0.14, 0.16, 0.10]
+        # Boost PNP, IC, OpAmp, Transformer & Crystal in Yamaha synthetic tiles to balance real-tile skew!
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "crystal"]
+        anchor_weights = [0.16, 0.25, 0.05, 0.03, 0.03, 0.03, 0.14, 0.16, 0.09, 0.06]
         n_anchors = rng.randint(4, 6)
     elif archetype == "mixed_dense":
-        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
-        anchor_weights = [0.08, 0.08, 0.10, 0.11, 0.11, 0.11, 0.11, 0.18, 0.08, 0.04]
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage", "crystal"]
+        anchor_weights = [0.08, 0.08, 0.09, 0.10, 0.10, 0.10, 0.11, 0.17, 0.07, 0.04, 0.06]
         n_anchors = rng.randint(4, 5)
     elif archetype == "partial_board":
-        anchor_pool = ["npn", "pnp", "njf", "nmos", "opamp", "ic", "transformer"]
-        anchor_weights = [0.22, 0.20, 0.10, 0.08, 0.14, 0.14, 0.12]
+        anchor_pool = ["npn", "pnp", "njf", "nmos", "opamp", "ic", "transformer", "crystal"]
+        anchor_weights = [0.20, 0.18, 0.09, 0.08, 0.14, 0.14, 0.11, 0.06]
         n_anchors = rng.randint(2, 4)
     elif archetype == "pioneer":
-        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer"]
-        anchor_weights = [0.16, 0.14, 0.10, 0.08, 0.07, 0.07, 0.10, 0.20, 0.08]
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "crystal"]
+        anchor_weights = [0.15, 0.13, 0.09, 0.08, 0.07, 0.07, 0.10, 0.19, 0.06, 0.06]
         n_anchors = rng.randint(3, 5)
     else:
-        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage"]
-        anchor_weights = [0.12, 0.10, 0.09, 0.08, 0.09, 0.09, 0.12, 0.18, 0.07, 0.06]
+        anchor_pool = ["npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "ic", "transformer", "voltage", "crystal"]
+        anchor_weights = [0.11, 0.09, 0.09, 0.08, 0.08, 0.08, 0.12, 0.17, 0.07, 0.05, 0.06]
         n_anchors = rng.randint(3, 4)
 
     chosen_anchors = rng.choices(anchor_pool, weights=anchor_weights, k=n_anchors)
@@ -2432,22 +2731,11 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
 
     for anchor_type in filtered_anchors:
         placed = False
-        # ~18% of DIP ICs placed clipped at left or right border (simulating tile boundaries!)
-        if anchor_type == "ic" and rng.random() < 0.18:
-            side = rng.choice(["left", "right"])
-            acx = rng.uniform(35, 110) if side == "left" else W - rng.uniform(35, 110)
-            acy = rng.uniform(H * 0.34, H * 0.66)
-            if _can_place(acx - 160, acy - 76, acx + 160, acy + 76, pad=16.0, allow_edge_clip=True):
-                sym = render_ic(img, acx, acy, archetype, base_stroke, ink, rng)
-                symbols.append(sym)
-                occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
-                placed = True
-
-        # Center-first placement for wide DIP ICs so 400..620px horizontal ICs fit comfortably!
-        if not placed and anchor_type == "ic":
+        # Center-first placement for wide DIP ICs so full 310..640px horizontal ICs fit cleanly with surrounding circuitry!
+        if anchor_type == "ic":
             acx = W * rng.uniform(0.42, 0.58)
             acy = H * rng.uniform(0.36, 0.64)
-            if _can_place(acx - 240, acy - 78, acx + 240, acy + 78, pad=12.0, allow_edge_clip=True):
+            if _can_place(acx - 240, acy - 78, acx + 240, acy + 78, pad=12.0, allow_edge_clip=False):
                 sym = render_ic(img, acx, acy, archetype, base_stroke, ink, rng)
                 symbols.append(sym)
                 occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
@@ -2486,6 +2774,8 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
                     sym = render_transformer(img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng)
                 elif anchor_type == "voltage":
                     sym = render_voltage(img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng)
+                elif anchor_type == "crystal":
+                    sym = render_crystal(img, acx, acy, archetype, base_stroke, ink, rng, terminals=3 if rng.random() < 0.65 else 2)
                 else:
                     continue
                 symbols.append(sym)
@@ -2538,17 +2828,17 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
 
     # --- STEP B: Populate horizontal & vertical grid edges with 2-pin components + wires! ---
     if archetype == "yamaha":
-        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
-        twopin_weights = [0.30, 0.21, 0.15, 0.08, 0.08, 0.16, 0.02]
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage", "crystal"]
+        twopin_weights = [0.29, 0.20, 0.15, 0.08, 0.08, 0.15, 0.02, 0.03]
     elif archetype == "pioneer":
-        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
-        twopin_weights = [0.34, 0.24, 0.15, 0.09, 0.08, 0.07, 0.03]
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage", "crystal"]
+        twopin_weights = [0.32, 0.23, 0.15, 0.09, 0.08, 0.07, 0.03, 0.03]
     elif archetype == "classic_gif":
-        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
-        twopin_weights = [0.24, 0.16, 0.10, 0.30, 0.08, 0.06, 0.06]
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage", "crystal"]
+        twopin_weights = [0.23, 0.16, 0.10, 0.29, 0.08, 0.06, 0.05, 0.03]
     else:
-        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage"]
-        twopin_weights = [0.21, 0.18, 0.14, 0.13, 0.12, 0.13, 0.09]
+        twopin_pool = ["res", "cap", "polcap", "ind", "diode", "zener", "voltage", "crystal"]
+        twopin_weights = [0.20, 0.17, 0.14, 0.13, 0.12, 0.12, 0.08, 0.04]
 
     def _place_twopin_on_edge(x1, y1, x2, y2, orient: str):
         span = math.hypot(x2 - x1, y2 - y1)
@@ -2616,6 +2906,9 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
                     sym = render_diode_or_zener(img, mx, my, orient, False, archetype, base_stroke, c_ink, rng)
                 elif ctype == "zener":
                     sym = render_diode_or_zener(img, mx, my, orient, True, archetype, base_stroke, c_ink, rng)
+                elif ctype == "crystal":
+                    rot_c = rng.choice([90, 270]) if orient == "H" else rng.choice([0, 180])
+                    sym = render_crystal(img, mx, my, archetype, base_stroke, c_ink, rng, terminals=2, rot_deg=rot_c)
                 else:
                     sym = render_voltage(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
                 symbols.append(sym)
@@ -2811,6 +3104,18 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
             vref = f"{rng.choice(['VC', 'TC'])}{rng.randint(1, 6)}"
             draw_text_pil_or_cv(img, vref, int(cx), max(14, int(sym.y1 - 14)), size=rng.randint(16, 20), bold=False, vertical=False, ink=ink, rng=rng, center=True)
             return
+        if sym.comp_type == "crystal":
+            fsize_c = rng.randint(14, 19)
+            if val and rng.random() < 0.65:
+                # Stacked 2-line refdes + frequency (authentic `Z101 / 10.7MM` style!)
+                above = sym.y1 > 44
+                y_l1 = max(14, int(sym.y1 - 28)) if above else min(H - 28, int(sym.y2 + 12))
+                y_l2 = y_l1 + fsize_c + 2
+                draw_text_pil_or_cv(img, ref, int(cx), y_l1, size=fsize_c, bold=False, ink=ink, rng=rng, center=True)
+                draw_text_pil_or_cv(img, val, int(cx), y_l2, size=fsize_c, bold=False, ink=ink, rng=rng, center=True)
+            else:
+                draw_text_pil_or_cv(img, ref, int(cx), max(14, int(sym.y1 - 14)), size=fsize_c, bold=False, ink=ink, rng=rng, center=True)
+            return
 
         # Determine text orientation: Pioneer frequently rotates vertical component labels 90° CCW!
         is_vert_sym = sym.orient == "V" and sym.comp_type in ("res", "cap", "polcap", "ind", "diode", "zener")
@@ -2871,7 +3176,7 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
                     cv2.line(img, (vx, vy + 4), (ax, ay), ink, 2, cv2.LINE_AA)
                 text_boxes.append((vx - 26, vy - 12, vx + 26, vy + 12))
 
-    # --- STEP I: Collect all annotations (components + junctions + crossings) ---
+    # --- STEP I: Collect all annotations (components + ic_pins + junctions + crossings) ---
     anns: List[Annotation] = []
     for sym in symbols:
         cid = CLASS_TO_ID[sym.comp_type]
@@ -2883,6 +3188,8 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
             else:
                 kps.append((0.0, 0.0, KPT_VIS_UNUSED))
         anns.append(Annotation(cid, sym.x1, sym.y1, sym.x2, sym.y2, kps))
+        if sym.ic_pin_anns:
+            anns.extend(sym.ic_pin_anns)
     anns.extend(jc_anns)
 
     # --- STEP J: Scan & Geometric Augmentations (exact bbox + keypoint transforms!) ---
@@ -2950,12 +3257,20 @@ def apply_scan_augmentations(
             new_anns.append(Annotation(a.class_id, nx1, ny1, nx2, ny2, nkps))
         anns = new_anns
 
-    # 4) Occasional edge crop (~20%) so model handles border-clipped partial symbols!
+    # 4) Occasional edge crop (~20%) so model handles border-clipped passives,
+    #    while NEVER clipping any IC (15) or op-amp (14)!
     if rng.random() < 0.22:
         dx0 = rng.randint(0, int(W * 0.08))
         dy0 = rng.randint(0, int(H * 0.08))
         dx1 = W - rng.randint(0, int(W * 0.08))
         dy1 = H - rng.randint(0, int(H * 0.08))
+        ic_pad = 18
+        for a in anns:
+            if a.class_id in (14, 15, IC_PIN_CLASS_ID):
+                dx0 = min(dx0, max(0, int(math.floor(a.x1)) - ic_pad))
+                dy0 = min(dy0, max(0, int(math.floor(a.y1)) - ic_pad))
+                dx1 = max(dx1, min(W, int(math.ceil(a.x2)) + ic_pad))
+                dy1 = max(dy1, min(H, int(math.ceil(a.y2)) + ic_pad))
         if (dx1 - dx0) >= 480 and (dy1 - dy0) >= 420:
             img = img[dy0:dy1, dx0:dx1].copy()
             shifted: List[Annotation] = []
@@ -3033,8 +3348,8 @@ def apply_scan_augmentations(
                 any_vis = True
             else:
                 nkps.append((0.0, 0.0, KPT_VIS_UNUSED))
-        # Drop junctions/crossings whose center fell outside frame
-        if a.class_id in (JUNCTION_CLASS_ID, CROSSING_CLASS_ID) and not any_vis:
+        # Drop junctions/crossings/ic_pins whose center fell outside frame
+        if a.class_id in (JUNCTION_CLASS_ID, CROSSING_CLASS_ID, IC_PIN_CLASS_ID) and not any_vis:
             continue
         final_anns.append(Annotation(a.class_id, cx1, cy1, cx2, cy2, nkps))
 
@@ -3088,7 +3403,7 @@ def draw_debug_overlay(img: np.ndarray, anns: List[Annotation]) -> np.ndarray:
                 cv2.line(vis, (ix - 5, iy - 5), (ix + 5, iy + 5), col, 2)
                 cv2.line(vis, (ix - 5, iy + 5), (ix + 5, iy - 5), col, 2)
         else:
-            col = (230, 110, 0)
+            col = (210, 90, 210) if a.class_id == IC_PIN_CLASS_ID else ((60, 200, 110) if a.class_id == CRYSTAL_CLASS_ID else (230, 110, 0))
             cv2.rectangle(vis, (x1, y1), (x2, y2), col, 2)
             cv2.putText(vis, cname, (x1, max(12, y1 - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
             pnames = CLASS_PIN_NAMES[cname]

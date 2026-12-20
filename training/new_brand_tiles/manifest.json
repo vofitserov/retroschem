@@ -311,22 +311,22 @@
       "source_schematic": "schematics/pioneer_sx626.png",
       "rotate_ccw": 0,
       "source_crop_bbox": [
-        10100,
-        6150,
-        3500,
-        2800
+        9450,
+        6450,
+        3850,
+        3700
       ],
       "tile_size": [
-        1260,
-        1008
+        1386,
+        1332
       ],
       "scale_factor": 0.36,
       "image_path": "images/train/pioneer_sx626_tr_03_mpx_if_coils.png",
       "annotation_path": "annotations/pioneer_sx626_tr_03_mpx_if_coils.json",
       "label_path": "labels/train/pioneer_sx626_tr_03_mpx_if_coils.txt",
       "overlay_path": "overlays/pioneer_sx626_tr_03_mpx_if_coils.png",
-      "image_sha256": "14166a56019279a77d38b42307c834b0ba6b9c47c13822bf537f78e31b86e15c",
-      "notes": "Q8 HA1142 14-pin DIP IC, T7/T8/T9 IF/MPX coils/transformers, VR1 trimpot, D4/D5 diodes"
+      "image_sha256": "366cca8570c7cb87813dc00a5d9ed06b51297501b002b1b2715d1841704fa676",
+      "notes": "Full Q7 HA1142 14-pin DIP IC (complete body & pins), T7/T8/T9 IF/MPX coils/transformers, VR1 trimpot, D4/D5 diodes, surrounding R/C"
     },
     {
       "tile_id": "pioneer_sx626_tr_04_pwr_amp",
@@ -573,21 +573,21 @@
       "rotate_ccw": 0,
       "source_crop_bbox": [
         2750,
-        5650,
+        5950,
         2200,
-        1760
+        1850
       ],
       "tile_size": [
         1260,
-        1008
+        1060
       ],
       "scale_factor": 0.57273,
       "image_path": "images/train/pioneer_sx750_tr_03_phono_opamp.png",
       "annotation_path": "annotations/pioneer_sx750_tr_03_phono_opamp.json",
       "label_path": "labels/train/pioneer_sx750_tr_03_phono_opamp.txt",
       "overlay_path": "overlays/pioneer_sx750_tr_03_phono_opamp.png",
-      "image_sha256": "5e665978ee11d32510d054331161858540c0e1c9c68de7bcaa34717b21435420",
-      "notes": "Phono EQ Q1/Q2 TA7136P triangular op-amps, WZ-192/WZ-210 zeners, RIAA passives & polcaps"
+      "image_sha256": "45cdd9874364242bd4a4e10b8a32033af2fb0f8a91221b872e191586040e8b9a",
+      "notes": "Phono EQ BOTH full Q9 & Q10 TA7136P triangular op-amps, WZ-192/WZ-210 zeners, RIAA passives & polcaps"
     },
     {
       "tile_id": "pioneer_sx750_tr_04_psu_protect",
@@ -1442,22 +1442,22 @@
       "source_schematic": "schematics/pioneer_sx780.png",
       "rotate_ccw": 0,
       "source_crop_bbox": [
-        9400,
+        10000,
         4050,
-        2500,
-        2000
+        3450,
+        2200
       ],
       "tile_size": [
-        1280,
-        1024
+        1600,
+        1020
       ],
-      "scale_factor": 0.512,
+      "scale_factor": 0.46377,
       "image_path": "images/val/pioneer_sx780_val_02_if_mpx_ic.png",
       "annotation_path": "annotations/pioneer_sx780_val_02_if_mpx_ic.json",
       "label_path": "labels/val/pioneer_sx780_val_02_if_mpx_ic.txt",
       "overlay_path": "overlays/pioneer_sx780_val_02_if_mpx_ic.png",
-      "image_sha256": "cfc5f2b7b2c29b5d9b7e3c3d9ebe375960222cbddca9c59f0c693a07ff09fb4c",
-      "notes": "Q5 PA3001-A 16-pin DIP IC + T2/T3 IF discriminator transformers + D1/D2 1S2076 diodes + coils"
+      "image_sha256": "c7e5db51c374a3974ca4138138fef9cedccde33fc8f3f9a1d9dd46305f0bb0be",
+      "notes": "Full Q5 PA3001-A 16-pin DIP IC (all 16 pins + body) + T2 discriminator transformer + L7 coil + VR1 trimpot + D1/D2 diodes + surrounding R/C"
     },
     {
       "tile_id": "pioneer_sx780_val_03_phono_opamp",
@@ -1471,22 +1471,22 @@
       "source_schematic": "schematics/pioneer_sx780.png",
       "rotate_ccw": 0,
       "source_crop_bbox": [
-        16900,
-        2600,
-        2500,
-        2000
+        16800,
+        2450,
+        2700,
+        2750
       ],
       "tile_size": [
-        1280,
-        1024
+        1382,
+        1408
       ],
-      "scale_factor": 0.512,
+      "scale_factor": 0.51185,
       "image_path": "images/val/pioneer_sx780_val_03_phono_opamp.png",
       "annotation_path": "annotations/pioneer_sx780_val_03_phono_opamp.json",
       "label_path": "labels/val/pioneer_sx780_val_03_phono_opamp.txt",
       "overlay_path": "overlays/pioneer_sx780_val_03_phono_opamp.png",
-      "image_sha256": "6fb9bc8b74d0caaae94179e5941f0ac6621908c0a1b6b2caf84394b88de68f41",
-      "notes": "Phono/AF Amp Q1 HA1457 triangular op-amp + RIAA R/C/polcaps + gnds"
+      "image_sha256": "670725273b6c844c884930b6ea72c27d9b51db013413c56d3a8b6f0f1bb99ac7",
+      "notes": "Phono/AF Amp BOTH full Q1 & Q2 HA1457 triangular op-amps + RIAA R/C/polcaps + gnds"
     },
     {
       "tile_id": "pioneer_sx780_val_04_pwr_amp",
@@ -1809,30 +1809,30 @@
     }
   ],
   "distill_summary": {
-    "total_labels_all_23_classes": 4031,
-    "total_components": 1836,
-    "total_coils": 58,
+    "total_labels_all_23_classes": 4103,
+    "total_components": 1876,
+    "total_coils": 60,
     "tapped_coils": 19,
     "class_counts": {
-      "junction": 1849,
-      "res": 597,
-      "cap": 388,
-      "gnd": 285,
-      "crossing": 240,
-      "polcap": 116,
-      "cap_plus": 106,
+      "junction": 1874,
+      "res": 605,
+      "cap": 398,
+      "gnd": 299,
+      "crossing": 241,
+      "polcap": 122,
+      "cap_plus": 112,
       "npn": 95,
-      "diode": 90,
+      "diode": 89,
       "varcap": 85,
-      "ind": 58,
-      "transformer": 35,
+      "ind": 60,
+      "transformer": 36,
       "pnp": 32,
       "varres": 18,
       "nmos": 9,
-      "ic": 9,
       "zener": 9,
-      "njf": 5,
-      "opamp": 5
+      "ic": 7,
+      "opamp": 7,
+      "njf": 5
     }
   }
 }

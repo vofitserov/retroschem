@@ -28,8 +28,8 @@ from backend.models import CVOptions
 from backend.netlist import extract_topology
 from tests.tile_benchmark.gemini_oracle import OracleElement, TileGroundTruth, extract_ground_truth_with_gemini
 
-# Ignore non-SPICE decorative/mechanical classes when scoring analog extraction
-IGNORED_ORACLE_TYPES = {"other", "switch"}
+# Ignore non-SPICE decorative/mechanical classes & external ports when scoring analog extraction
+IGNORED_ORACLE_TYPES = {"other", "switch", "ext_port"}
 
 TYPE_FAMILY = {
     "res": "res",
@@ -118,8 +118,9 @@ def validate_tile_against_oracle(
     ]
     oracle_by_id = {el.id: el for el in oracle_els}
 
-    # 2. Gather extracted elements with normalized centers
-    ext_comps = list(sch.components)
+    # 2. Gather extracted circuit elements with normalized centers (exclude external port terminals
+    #    which are board-edge/module interface nodes rather than internal analog circuit elements)
+    ext_comps = [c for c in sch.components if c.type != "ext_port"]
     ext_centers = [_norm_comp_center(c, img_w, img_h) for c in ext_comps]
 
     # 3. Bipartite matching between oracle_els and ext_comps (Hungarian assignment)

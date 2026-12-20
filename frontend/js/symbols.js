@@ -90,7 +90,46 @@ export const FALLBACK_SYMBOLS = {
     ],
     bbox: [0, 16, 48, 96],
   },
+  ext_port: {
+    comp_type: "ext_port",
+    ltspice_symbol: "FLAG",
+    display_name: "External Port",
+    prefix: "P",
+    category: "Terminal",
+    default_value: "",
+    pins: [
+      { name: "1", dx: 0, dy: 0, order: 1 },
+    ],
+    bbox: [-8, -8, 8, 8],
+  },
+  crystal: {
+    comp_type: "crystal",
+    ltspice_symbol: "xtal",
+    display_name: "Crystal / Ceramic Filter",
+    prefix: "X",
+    category: "RF",
+    default_value: "10.7MHz",
+    pins: [
+      { name: "1", dx: 16, dy: 0, order: 1 },
+      { name: "2", dx: 16, dy: 64, order: 2 },
+    ],
+    bbox: [0, 0, 32, 64],
+  },
 };
+
+function isThreePinCrystal(comp) {
+  if (comp?.type !== "crystal") return false;
+  if (Number(comp?.params?.terminals) === 3) return true;
+  if (Array.isArray(comp?.custom_pins) && comp.custom_pins.length === 3) return true;
+  if (Number(comp?.annotations?.crystal_terminals) === 3) return true;
+  return false;
+}
+
+const CRYSTAL_3PIN_DEFS = [
+  { name: "1", dx: 16, dy: 0, order: 1, side: "T", connected: true },
+  { name: "2", dx: 48, dy: 0, order: 2, side: "T", connected: true },
+  { name: "GND", dx: 32, dy: 64, order: 3, side: "B", connected: true },
+];
 
 export function getWorldPins(comp, symbolLib) {
   if (Array.isArray(comp?.custom_pins) && comp.custom_pins.length > 0) {
@@ -101,6 +140,19 @@ export function getWorldPins(comp, symbolLib) {
         order: Number(p.order ?? idx + 1),
         side: p.side || null,
         connected: p.connected !== false,
+        x: comp.x + tx,
+        y: comp.y + ty,
+      };
+    });
+  }
+  if (isThreePinCrystal(comp)) {
+    return CRYSTAL_3PIN_DEFS.map((p) => {
+      const [tx, ty] = transformPoint(p.dx, p.dy, comp.rotation);
+      return {
+        name: p.name,
+        order: p.order,
+        side: p.side,
+        connected: true,
         x: comp.x + tx,
         y: comp.y + ty,
       };
@@ -133,6 +185,9 @@ function getCustomBBoxLocal(comp) {
     if (x1 - x0 < 32) { x0 -= 16; x1 += 16; }
     if (y1 - y0 < 32) { y0 -= 16; y1 += 16; }
     return [x0, y0, x1, y1];
+  }
+  if (isThreePinCrystal(comp)) {
+    return [0, 0, 64, 64];
   }
   return null;
 }
@@ -399,7 +454,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
 
     // Draw lead stubs from sloped walls to exact grid-aligned pin coords + crisp pin numbers
     ctx.save();
-    ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+    ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const side of ["T", "B", "L", "R"]) {
@@ -428,16 +483,17 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
           const t = Math.max(0.02, Math.min(0.98, denom !== 0 ? (dx - baseX) / denom : 0.5));
           const vStart = side === "T" ? vBaseA : vBaseB;
           wyWall = vStart[1] + t * (vApex[1] - vStart[1]);
-          lblX = dx + 10;
-          lblY = (dy + wyWall) * 0.5 + (side === "T" ? -3 : 3);
+          // Place pin number cleanly just inside the sloped triangle edge so it never overlaps external wires
+          lblX = dx + (apexDir === "R" ? -2 : 2);
+          lblY = wyWall + (side === "T" ? 11 : -11);
         } else {
           const baseY = vBaseA[1];
           const denom = vApex[1] - baseY;
           const t = Math.max(0.02, Math.min(0.98, denom !== 0 ? (dy - baseY) / denom : 0.5));
           const vStart = side === "L" ? vBaseA : vBaseB;
           wxWall = vStart[0] + t * (vApex[0] - vStart[0]);
-          lblX = (dx + wxWall) * 0.5 + (side === "L" ? -3 : 3);
-          lblY = dy - 10;
+          lblX = wxWall + (side === "L" ? 11 : -11);
+          lblY = dy + (apexDir === "D" ? -2 : 2);
         }
 
         if (isConnPin) {
@@ -483,8 +539,8 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
         const fitTriText = (txt, fontPx) => {
           ctx.font = `700 ${fontPx}px "SFMono-Regular", Menlo, Consolas, monospace`;
           let s = txt;
-          if (ctx.measureText(s).width > maxLabelW && fontPx > 8.5) {
-            ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+          if (ctx.measureText(s).width > maxLabelW && fontPx > 11.5) {
+            ctx.font = '700 11.5px "SFMono-Regular", Menlo, Consolas, monospace';
           }
           if (ctx.measureText(s).width > maxLabelW) {
             while (s.length > 3 && ctx.measureText(s + "…").width > maxLabelW) {
@@ -496,12 +552,12 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
         };
         if (refStr && pnStr && refStr.toLowerCase() !== pnStr.toLowerCase()) {
           ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitTriText(refStr, 10.5), icx, icy - 6.5);
+          ctx.fillText(fitTriText(refStr, 16), icx, icy - 10);
           ctx.fillStyle = lightMode ? "#0f766e" : "#5eead4";
-          ctx.fillText(fitTriText(pnStr, 9.5), icx, icy + 6.5);
+          ctx.fillText(fitTriText(pnStr, 14.5), icx, icy + 10);
         } else {
           ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitTriText(refStr || pnStr, 10.5), icx, icy);
+          ctx.fillText(fitTriText(refStr || pnStr, 16), icx, icy);
         }
         ctx.restore();
       }
@@ -536,7 +592,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
 
     // Draw every numbered pin directly at its exact grid-aligned `(dx, dy)` edge coordinate
     ctx.save();
-    ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+    ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const cp of comp.custom_pins) {
@@ -574,7 +630,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
       }
 
       // Pin number right inside the package edge
-      const [wtx, wty] = p(dx + inx * 11, dy + iny * 11);
+      const [wtx, wty] = p(dx + inx * 12.5, dy + iny * 12.5);
       ctx.fillStyle = isConnPin
         ? (lightMode ? "#9a3412" : "#fde68a")
         : (lightMode ? "#64748b" : "#94a3b8");
@@ -596,8 +652,8 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
         const fitText = (txt, fontPx) => {
           ctx.font = `700 ${fontPx}px "SFMono-Regular", Menlo, Consolas, monospace`;
           let s = txt;
-          if (ctx.measureText(s).width > maxLabelW && fontPx > 8.5) {
-            ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+          if (ctx.measureText(s).width > maxLabelW && fontPx > 11.5) {
+            ctx.font = '700 11.5px "SFMono-Regular", Menlo, Consolas, monospace';
           }
           if (ctx.measureText(s).width > maxLabelW) {
             while (s.length > 3 && ctx.measureText(s + "…").width > maxLabelW) {
@@ -609,12 +665,12 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
         };
         if (refStr && pnStr && refStr.toLowerCase() !== pnStr.toLowerCase()) {
           ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitText(refStr, 11), icx, icy - 7);
+          ctx.fillText(fitText(refStr, 16), icx, icy - 10.5);
           ctx.fillStyle = lightMode ? "#0f766e" : "#5eead4";
-          ctx.fillText(fitText(pnStr, 10.5), icx, icy + 7);
+          ctx.fillText(fitText(pnStr, 15), icx, icy + 10.5);
         } else {
           ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitText(refStr || pnStr, 11), icx, icy);
+          ctx.fillText(fitText(refStr || pnStr, 16), icx, icy);
         }
         ctx.restore();
       }
@@ -676,6 +732,26 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
         poly([[29, 12], [27.5, 20.5], [21.5, 16.5]], true, true);
         ctx.restore();
       }
+    }
+  } else if (ct === "crystal") {
+    if (isThreePinCrystal(comp)) {
+      // 3-pin ceramic crystal filter / resonator (`Z101 10.7MM` style):
+      // Split top electrode bars (pins 1 & 2) + hollow piezo slab + bottom center T electrode (GND)
+      line(16, 0, 16, 18);
+      line(4, 18, 26, 18);
+      line(48, 0, 48, 18);
+      line(38, 18, 60, 18);
+      poly([[6, 24], [58, 24], [58, 40], [6, 40]], true, false);
+      line(18, 46, 46, 46);
+      line(32, 46, 32, 64);
+    } else {
+      // 2-pin quartz crystal oscillator (`T103` style):
+      // Two parallel electrode bars flanking a hollow piezo slab + 2 axial leads
+      line(16, 0, 16, 18);
+      line(2, 18, 30, 18);
+      poly([[6, 24], [26, 24], [26, 40], [6, 40]], true, false);
+      line(2, 46, 30, 46);
+      line(16, 46, 16, 64);
     }
   } else if (ct === "ind" || ct === "ind_tapped") {
     line(16, 16, 16, 24);
@@ -810,7 +886,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     const opPins = Array.isArray(comp.annotations?.ic_pins) ? comp.annotations.ic_pins : [];
     if (opPins.length >= 3) {
       ctx.save();
-      ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+      ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
       ctx.fillStyle = lightMode ? "#9a3412" : "#fde68a";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -874,7 +950,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
         const sorted = [...pinsArr].sort((a, b) => (a.rel_pos ?? 0) - (b.rel_pos ?? 0));
         const n = sorted.length;
         ctx.save();
-        ctx.font = '700 8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+        ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         sorted.forEach((ip, idx) => {
@@ -933,7 +1009,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
       ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = '700 10.5px "SFMono-Regular", Menlo, Consolas, monospace';
+      ctx.font = '700 15px "SFMono-Regular", Menlo, Consolas, monospace';
       ctx.fillText(icText, icx, icy);
       ctx.restore();
     } else {
@@ -965,12 +1041,12 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
         ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.font = '700 9.5px "SFMono-Regular", Menlo, Consolas, monospace';
+        ctx.font = '700 12.5px "SFMono-Regular", Menlo, Consolas, monospace';
         let label = icText;
-        if (ctx.measureText(label).width > 52) {
-          ctx.font = '700 8px "SFMono-Regular", Menlo, Consolas, monospace';
-          if (ctx.measureText(label).width > 52) {
-            while (label.length > 3 && ctx.measureText(label + "…").width > 52) {
+        if (ctx.measureText(label).width > 54) {
+          ctx.font = '700 10.5px "SFMono-Regular", Menlo, Consolas, monospace';
+          if (ctx.measureText(label).width > 54) {
+            while (label.length > 3 && ctx.measureText(label + "…").width > 54) {
               label = label.slice(0, -1);
             }
             label += "…";
@@ -986,6 +1062,16 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     ctx.fillStyle = bodyFill;
     poly([[-18, 6], [18, 6], [0, 30]], true, true);
     line(0, 64, 0, 6);
+  } else if (ct === "ext_port") {
+    // Unified 1-pin vintage external terminal post (hollow circle centered on pin 1 at (0, 0))
+    const [wx, wy] = p(0, 0);
+    ctx.fillStyle = lightMode ? "#ffffff" : "#0b1118";
+    ctx.strokeStyle = selected ? "#f59e0b" : (lightMode ? "#b45309" : "#f5a623");
+    ctx.lineWidth = selected ? 2.4 : 2.0;
+    ctx.beginPath();
+    ctx.arc(wx, wy, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   } else if (ct === "voltage" || ct === "current") {
     const cy = ct === "voltage" ? 56 : 40;
     const pTop = ct === "voltage" ? 16 : 0;
@@ -1060,7 +1146,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     labelLines.push({
       text: refClean,
       color: refColor,
-      font: '600 11px "SFMono-Regular", Menlo, Consolas, monospace',
+      font: '700 16px "SFMono-Regular", Menlo, Consolas, monospace',
     });
   }
 
@@ -1068,13 +1154,13 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     labelLines.push({
       text: trunc(partNum),
       color: partColor,
-      font: '600 10.5px "SFMono-Regular", Menlo, Consolas, monospace',
+      font: '700 15px "SFMono-Regular", Menlo, Consolas, monospace',
     });
     if (rawVal && rawVal.toLowerCase() !== partNum.toLowerCase()) {
       labelLines.push({
         text: trunc(rawVal),
         color: valColor,
-        font: '600 10px "SFMono-Regular", Menlo, Consolas, monospace',
+        font: '600 14.5px "SFMono-Regular", Menlo, Consolas, monospace',
       });
     }
   } else {
@@ -1083,7 +1169,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
       labelLines.push({
         text: trunc(valStr),
         color: valColor,
-        font: '600 11px "SFMono-Regular", Menlo, Consolas, monospace',
+        font: '600 15.5px "SFMono-Regular", Menlo, Consolas, monospace',
       });
     }
   }
@@ -1092,27 +1178,27 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     labelLines.push({
       text: `${comp.annotations.winding_count}-coil`,
       color: tagColor,
-      font: '600 9.5px "SFMono-Regular", Menlo, Consolas, monospace',
+      font: '600 13px "SFMono-Regular", Menlo, Consolas, monospace',
     });
   }
 
-  const lineStep = 12.5;
+  const lineStep = 18;
   if (isHoriz) {
     ctx.textAlign = "center";
     const n = labelLines.length;
     labelLines.forEach((ln, idx) => {
       ctx.font = ln.font;
       ctx.fillStyle = ln.color;
-      ctx.fillText(ln.text, cx, bb.y0 - 3 - (n - 1 - idx) * lineStep);
+      ctx.fillText(ln.text, cx, bb.y0 - 5 - (n - 1 - idx) * lineStep);
     });
   } else {
     ctx.textAlign = "left";
     const n = labelLines.length;
-    const startY = cy - ((n - 1) * lineStep) / 2 + 3.5;
+    const startY = cy - ((n - 1) * lineStep) / 2 + 5;
     labelLines.forEach((ln, idx) => {
       ctx.font = ln.font;
       ctx.fillStyle = ln.color;
-      ctx.fillText(ln.text, bb.x1 + 7, startY + idx * lineStep);
+      ctx.fillText(ln.text, bb.x1 + 9, startY + idx * lineStep);
     });
   }
   ctx.restore();
@@ -1136,7 +1222,7 @@ export function drawNetLabel(ctx, lbl, { selected = false, lightMode = false } =
     ctx.moveTo(x - 4, y + 22); ctx.lineTo(x + 4, y + 22);
     ctx.stroke();
   } else {
-    ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
+    ctx.font = '700 14px "SFMono-Regular", Menlo, Consolas, monospace';
     const tw = ctx.measureText(lbl.name).width;
     ctx.beginPath();
     ctx.arc(lbl.x, lbl.y, 3.2, 0, Math.PI * 2);
@@ -1145,12 +1231,12 @@ export function drawNetLabel(ctx, lbl, { selected = false, lightMode = false } =
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(lbl.x - tw / 2 - 5, lbl.y - 22, tw + 10, 16, 4);
+    ctx.roundRect(lbl.x - tw / 2 - 7, lbl.y - 26, tw + 14, 20, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = color;
     ctx.textAlign = "center";
-    ctx.fillText(lbl.name, lbl.x, lbl.y - 10);
+    ctx.fillText(lbl.name, lbl.x, lbl.y - 11);
   }
   ctx.restore();
 }

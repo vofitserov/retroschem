@@ -877,6 +877,25 @@ def build_dotted_dashed_outline_mask(
                         if (not g_ink) and min_dash_gap <= g_len <= max_dash_gap and _gap_box_is_clean(g0, g1):
                             dash_groups[-1].append(ri)
                             continue
+                    elif ri == prev_ri + 4:
+                        # Allow chaining collinear shield-can dashes across a single interrupting
+                        # hollow terminal circle / crossing wire (e.g. Pioneer SX-626 T5 shield wall!)
+                        # WITHOUT adding the interrupting circle itself to `grp`!
+                        g1_ink, g1a, g1b, g1_len = runs[prev_ri + 1]
+                        ob_ink, ob_a, ob_b, ob_len = runs[prev_ri + 2]
+                        g2_ink, g2a, g2b, g2_len = runs[prev_ri + 3]
+                        if (
+                            (not g1_ink)
+                            and ob_ink
+                            and (not g2_ink)
+                            and min_dash_gap <= g1_len <= max_dash_gap
+                            and min_dash_gap <= g2_len <= max_dash_gap
+                            and 4 <= ob_len <= max(46, int(round(sw * 13.0)))
+                            and _gap_box_is_clean(g1a, g1b)
+                            and _gap_box_is_clean(g2a, g2b)
+                        ):
+                            dash_groups[-1].append(ri)
+                            continue
                     dash_groups.append([ri])
 
                 for grp in dash_groups:
@@ -884,15 +903,32 @@ def build_dotted_dashed_outline_mask(
                         continue
                     d_lens = [runs[ri][3] for ri in grp]
                     d_ts = [dash_info[ri][0] for ri in grp]
-                    g_lens = [runs[grp[j] + 1][3] for j in range(len(grp) - 1)]
+                    # Only include true adjacent dash-to-dash gaps (skip obstacle-bridged hops)
+                    g_lens = [
+                        runs[grp[j] + 1][3]
+                        for j in range(len(grp) - 1)
+                        if grp[j + 1] == grp[j] + 2
+                    ]
+                    if not g_lens:
+                        # All hops crossed terminal circles: use flanking clean gaps adjacent to dashes
+                        g_lens = [runs[grp[j] + 1][3] for j in range(len(grp) - 1)]
 
                     med_d = float(np.median(d_lens))
                     med_g = float(np.median(g_lens))
                     med_t = float(np.median(d_ts))
 
-                    # 1. Strict periodic duty cycle guard (< 0.78) — NEVER touches broken solid wires!
+                    # 1. Strict periodic duty cycle guard (< 0.78 normally; up to < 0.85 ONLY for
+                    #    strictly uniform periodic IF-transformer shield-can dashes with >= 3 clean
+                    #    dashes & consistent gaps >= 5px, e.g. Pioneer SX-626 T5 30px-dash / 8px-gap!)
                     periodic_duty = med_d / max(1.0, med_d + med_g)
-                    if periodic_duty >= 0.78 or periodic_duty < 0.16:
+                    is_uniform_shield = (
+                        len(grp) >= 3
+                        and med_g >= 5.0
+                        and max(d_lens) <= max(1.75 * min(d_lens), min(d_lens) + 14)
+                        and all((0.50 * med_g <= gl <= 1.75 * med_g) or abs(gl - med_g) <= 4.0 for gl in g_lens)
+                    )
+                    max_duty = 0.85 if is_uniform_shield else 0.78
+                    if periodic_duty >= max_duty or periodic_duty < 0.16:
                         continue
 
                     # 2. Uniform stroke thickness across the dashed run
@@ -935,12 +971,16 @@ def build_dotted_dashed_outline_mask(
                     # Also check gap-boundary perpendicular bars: for series capacitors, BOTH sides
                     # of every gap have perpendicular bars! Reject if >= 50% of gaps are flanked by bars.
                     bar_flanked_gaps = 0
+                    adj_pairs = 0
                     for j in range(len(grp) - 1):
+                        if grp[j + 1] != grp[j] + 2:
+                            continue
+                        adj_pairs += 1
                         _, _, prev_rf = dash_info[grp[j]]
                         _, next_lf, _ = dash_info[grp[j + 1]]
                         if (not prev_rf) and (not next_lf):
                             bar_flanked_gaps += 1
-                    if bar_flanked_gaps > 0 and bar_flanked_gaps >= 0.5 * len(g_lens):
+                    if bar_flanked_gaps > 0 and adj_pairs > 0 and bar_flanked_gaps >= 0.5 * adj_pairs:
                         continue
 
                     # Expand by 1 corner dash at each end if it's a valid short L-corner arm
@@ -1027,6 +1067,92 @@ def build_dotted_dashed_outline_mask(
                             bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
                             sub = cc_labels[by:by + bh_c, bx:bx + bw_c] == cid_i
                             mask[by:by + bh_c, bx:bx + bw_c][sub] = 255
+
+    # ------------------------------------------------------------------
+    # Detector 5: Rectangular IF-transformer / shield-can dashed side & bottom wall completion
+    # When a crisp horizontal dashed shield-can cap `('H', y0, xa, xb)` is confirmed (e.g.
+    # Pioneer SX-626 T5 top dashed wall), mask collinear isolated vertical dash CCs descending/
+    # ascending directly from corners `xa` & `xb` (which often break into 2-dash fragments around
+    # hollow terminal posts) plus any matching opposite horizontal dashed closure wall!
+    # ------------------------------------------------------------------
+    max_dash_w_s = max(9, int(round(sw * 2.8)))
+    min_dash_l_s = max(10, int(round(sw * 2.8)))
+    max_dash_l_s = max(56, int(round(sw * 14.0)))
+    for _, y_cap, xa_cap, xb_cap, _ in h_dashed:
+        cap_span = xb_cap - xa_cap
+        if not (56.0 <= cap_span <= 380.0):
+            continue
+        for dy_sign in (+1, -1):
+            y_search_a = int(round(y_cap + 6)) if dy_sign > 0 else max(0, int(round(y_cap - 380)))
+            y_search_b = min(h, int(round(y_cap + 380))) if dy_sign > 0 else max(0, int(round(y_cap - 6)))
+            if y_search_b - y_search_a < 40:
+                continue
+            side_hits: List[List[int]] = [[], []]
+            side_ys: List[float] = []
+            for s_idx, x_corner in enumerate((xa_cap, xb_cap)):
+                xc0 = max(0, int(round(x_corner - 14)))
+                xc1 = min(w, int(round(x_corner + 15)))
+                if xc1 <= xc0:
+                    continue
+                roi_l = cc_labels[y_search_a:y_search_b, xc0:xc1]
+                for cid in np.unique(roi_l):
+                    cid_i = int(cid)
+                    if cid_i <= 0 or cid_i in stipple_ids:
+                        continue
+                    bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
+                    by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
+                    bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
+                    bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
+                    if exclude_mask is not None and np.any(exclude_mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c] > 0):
+                        continue
+                    if not (min_dash_l_s <= bh_c <= max_dash_l_s and bw_c <= max_dash_w_s):
+                        continue
+                    if float(bh_c) / float(max(1, bw_c)) < 2.2:
+                        continue
+                    cc_x = float(cc_cents[cid_i][0])
+                    if abs(cc_x - x_corner) > 12.0:
+                        continue
+                    side_hits[s_idx].append(cid_i)
+                    side_ys.append(float(by_c + bh_c) if dy_sign > 0 else float(by_c))
+            # Require genuine vertical dashes on BOTH left & right shield-can walls (>=2 on one, >=1 on other)
+            if max(len(side_hits[0]), len(side_hits[1])) >= 2 and min(len(side_hits[0]), len(side_hits[1])) >= 1:
+                for lst in side_hits:
+                    for cid_i in lst:
+                        bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
+                        by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
+                        bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
+                        bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
+                        sub = cc_labels[by_c : by_c + bh_c, bx_c : bx_c + bw_c] == cid_i
+                        mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c][sub] = 255
+                # Also mask matching opposite horizontal closure dashes (bottom/top of shield can)
+                if side_ys:
+                    y_far = max(side_ys) if dy_sign > 0 else min(side_ys)
+                    yb0 = max(0, int(round(y_far - 18)))
+                    yb1 = min(h, int(round(y_far + 42 if dy_sign > 0 else y_far + 18)))
+                    xb0 = max(0, int(round(xa_cap - 10)))
+                    xb1 = min(w, int(round(xb_cap + 10)))
+                    if yb1 > yb0 and xb1 > xb0:
+                        bot_cids: List[int] = []
+                        for cid in np.unique(cc_labels[yb0:yb1, xb0:xb1]):
+                            cid_i = int(cid)
+                            if cid_i <= 0 or cid_i in stipple_ids:
+                                continue
+                            bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
+                            by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
+                            bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
+                            bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
+                            if exclude_mask is not None and np.any(exclude_mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c] > 0):
+                                continue
+                            if min_dash_l_s <= bw_c <= max_dash_l_s and bh_c <= max_dash_w_s and float(bw_c) / float(max(1, bh_c)) >= 2.2:
+                                bot_cids.append(cid_i)
+                        if len(bot_cids) >= 2:
+                            for cid_i in bot_cids:
+                                bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
+                                by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
+                                bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
+                                bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
+                                sub = cc_labels[by_c : by_c + bh_c, bx_c : bx_c + bw_c] == cid_i
+                                mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c][sub] = 255
 
     # Assign clean sequential IDs to border_segments
     for idx, bs in enumerate(border_segments):

@@ -28,9 +28,10 @@ training/ocr_dataset/*.npz
 training/ocr_dataset/train_manifest.jsonl
 training/ocr_dataset/val_manifest.jsonl
 
-# Regenerable self-improvement staging scratch & coil visual audits
+# Regenerable self-improvement staging scratch & visual audits
 training/self_improve_staging/
 training/coil_audit/
+training/text_removal_audit/
 
 # Regenerable large PNG tile crops/overlays sliced deterministically from tracked schematics
 # (Gemini JSON annotations, distilled YOLO-pose labels, manifest & val QC mosaics stay tracked)
@@ -62,3 +63,10 @@ tests/tile_benchmark/oracle_cache/
 .DS_Store
 .vscode/
 .idea/
+
+# Large regenerable self-improve datasets & eval renders
+training/dataset_v7/
+training/tiles_1000/images/
+training/tiles_1000/auto_labels/
+training/layout_eval_runs/*/comparisons/
+*.json.bak

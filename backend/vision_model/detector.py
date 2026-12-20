@@ -24,6 +24,9 @@ from backend.vision_model.schema import (
     CLASS_PIN_NAMES,
     COMPONENT_CLASS_IDS,
     CROSSING_CLASS_ID,
+    CRYSTAL_CLASS_ID,
+    EXT_PORT_CLASS_ID,
+    IC_PIN_CLASS_ID,
     ID_TO_CLASS,
     JUNCTION_CLASS_ID,
     KPT_DIMS,
@@ -435,6 +438,48 @@ def infer_rotation_from_keypoints(
                 return _vector_to_rot_from_down(dx, dy)
         return "R0"
 
+    # 2-pin quartz crystal (`p0`, `p1`) or 3-pin ceramic crystal filter (`p0`, `p1`, `gnd`)
+    if comp_type == "crystal":
+        k0 = kp_map.get("p0")
+        k1 = kp_map.get("p1")
+        kg = kp_map.get("gnd")
+        if kg is not None:
+            if k0 is not None and k1 is not None:
+                mx = 0.5 * (k0.x + k1.x)
+                my = 0.5 * (k0.y + k1.y)
+            elif k0 is not None or k1 is not None:
+                other = k0 if k0 is not None else k1
+                assert other is not None
+                mx, my = other.x, other.y
+            else:
+                mx = x + 0.5 * w
+                my = y + 0.5 * h
+            dx = kg.x - mx
+            dy = kg.y - my
+            if math.hypot(dx, dy) >= 2.0:
+                return _vector_to_rot_from_down(dx, dy)
+        if k0 is not None and k1 is not None:
+            dx = k1.x - k0.x
+            dy = k1.y - k0.y
+            if math.hypot(dx, dy) >= 2.0:
+                return _vector_to_rot_from_down(dx, dy)
+        return "R90" if w > h * 1.15 else "R0"
+
+    # IC perimeter pin (`pin` -> `exit` points outward from IC wall)
+    if comp_type == "ic_pin":
+        k_pin = kp_map.get("pin")
+        k_exit = kp_map.get("exit")
+        if k_pin is not None and k_exit is not None:
+            dx = k_exit.x - k_pin.x
+            dy = k_exit.y - k_pin.y
+            if math.hypot(dx, dy) >= 2.0:
+                return _vector_to_rot_from_right(dx, dy)
+        return "R0"
+
+    # 1-pin external port: symmetric hollow terminal post centered on its single pin
+    if comp_type == "ext_port":
+        return "R0"
+
     return "R0"
 
 
@@ -491,10 +536,13 @@ class VisionDetector:
         junction_conf_threshold: float = 0.25,
         crossing_conf_threshold: float = 0.25,
         cap_plus_conf_threshold: float = 0.25,
+        ic_pin_conf_threshold: float = 0.25,
         iou_threshold: float = 0.45,
         jc_iou_threshold: float = 0.30,
+        ic_pin_iou_threshold: float = 0.35,
         cross_class_iou_threshold: float = 0.72,
         jc_min_dist_px: float = 12.0,
+        ic_pin_min_dist_px: float = 6.0,
         tile_trigger_px: int = 1100,
         tile_size: int = 896,
         tile_overlap: float = 0.28,
@@ -506,10 +554,13 @@ class VisionDetector:
         self.junction_conf_threshold = float(junction_conf_threshold)
         self.crossing_conf_threshold = float(crossing_conf_threshold)
         self.cap_plus_conf_threshold = float(cap_plus_conf_threshold)
+        self.ic_pin_conf_threshold = float(ic_pin_conf_threshold)
         self.iou_threshold = float(iou_threshold)
         self.jc_iou_threshold = float(jc_iou_threshold)
+        self.ic_pin_iou_threshold = float(ic_pin_iou_threshold)
         self.cross_class_iou_threshold = float(cross_class_iou_threshold)
         self.jc_min_dist_px = float(jc_min_dist_px)
+        self.ic_pin_min_dist_px = float(ic_pin_min_dist_px)
         self.tile_trigger_px = int(tile_trigger_px)
         self.tile_size = int(tile_size)
         self.tile_overlap = float(tile_overlap)
@@ -564,9 +615,10 @@ class VisionDetector:
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
 
-        Supports both legacy 20-class ONNX weights (`output0` channel dim 36 = 4+20+12)
-        and 23-class ONNX weights (`output0` channel dim 39 = 4+23+12) seamlessly by
-        auto-detecting `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
+        Supports legacy 20-class (`C=36`), 23-class (`C=39`), 24-class (`C=40`,
+        adding `23: ext_port`), and 26-class (`C=42`, adding `24: ic_pin` and
+        `25: crystal`) ONNX weights seamlessly by auto-detecting
+        `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
         """
         arr = np.asarray(raw, dtype=np.float32)
         if arr.ndim == 3:
@@ -583,7 +635,12 @@ class VisionDetector:
             else:
                 preds = arr
         else:
-            known_cs = {4 + NUM_CLASSES + kpt_channels, 4 + 20 + kpt_channels}
+            known_cs = {
+                4 + NUM_CLASSES + kpt_channels,
+                4 + 24 + kpt_channels,
+                4 + 23 + kpt_channels,
+                4 + 20 + kpt_channels,
+            }
             if arr.shape[0] in known_cs and arr.shape[1] not in known_cs:
                 preds = arr.T
             elif arr.shape[1] in known_cs and arr.shape[0] not in known_cs:
@@ -610,21 +667,84 @@ class VisionDetector:
             )
 
         cls_scores = preds[:, 4 : 4 + nc]
-        class_ids = np.argmax(cls_scores, axis=1)
-        scores = cls_scores[np.arange(len(preds)), class_ids]
+        if nc > EXT_PORT_CLASS_ID:
+            # Dual-tower non-interference:
+            #  - Core classes: 0..22 plus 25 (`crystal`) when present compete cleanly via argmax.
+            #  - Class 23 (`ext_port`) decodes independently on anchors not owned by a confident
+            #    core symbol (>= 0.45) so zero core anchors are stolen.
+            #  - Class 24 (`ic_pin`, when nc >= 25) decodes independently so perimeter pins never
+            #    steal anchors from or get blocked by overlapping `ic`/`opamp` anchors.
+            if nc > CRYSTAL_CLASS_ID:
+                core_cols = np.array(
+                    list(range(EXT_PORT_CLASS_ID)) + [CRYSTAL_CLASS_ID], dtype=np.int64
+                )
+                core_scores = cls_scores[:, core_cols]
+                core_local = np.argmax(core_scores, axis=1)
+                core_cids = core_cols[core_local]
+                core_best = core_scores[np.arange(len(preds)), core_local]
+            else:
+                core_scores = cls_scores[:, :EXT_PORT_CLASS_ID]
+                core_cids = np.argmax(core_scores, axis=1)
+                core_best = core_scores[np.arange(len(preds)), core_cids]
+            core_mask = core_best >= min_any_conf
 
-        mask = scores >= min_any_conf
-        if not np.any(mask):
-            return (
-                np.zeros((0, 4), dtype=np.float32),
-                np.zeros((0,), dtype=np.float32),
-                np.zeros((0,), dtype=np.int64),
-                np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
-            )
+            port_scores = cls_scores[:, EXT_PORT_CLASS_ID]
+            port_mask = (port_scores >= min_any_conf) & (core_best < 0.45)
 
-        preds = preds[mask]
-        scores = scores[mask]
-        class_ids = class_ids[mask]
+            has_ic_pin = nc > IC_PIN_CLASS_ID
+            ic_pin_scores = cls_scores[:, IC_PIN_CLASS_ID] if has_ic_pin else None
+            ic_pin_mask = (ic_pin_scores >= min_any_conf) if ic_pin_scores is not None else None
+
+            if (
+                not np.any(core_mask)
+                and not np.any(port_mask)
+                and (ic_pin_mask is None or not np.any(ic_pin_mask))
+            ):
+                return (
+                    np.zeros((0, 4), dtype=np.float32),
+                    np.zeros((0,), dtype=np.float32),
+                    np.zeros((0,), dtype=np.int64),
+                    np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
+                )
+
+            sel_preds_list = []
+            sel_scores_list = []
+            sel_cids_list = []
+            if np.any(core_mask):
+                sel_preds_list.append(preds[core_mask])
+                sel_scores_list.append(core_best[core_mask])
+                sel_cids_list.append(core_cids[core_mask])
+            if np.any(port_mask):
+                sel_preds_list.append(preds[port_mask])
+                sel_scores_list.append(port_scores[port_mask])
+                sel_cids_list.append(
+                    np.full(int(np.sum(port_mask)), EXT_PORT_CLASS_ID, dtype=np.int64)
+                )
+            if ic_pin_mask is not None and ic_pin_scores is not None and np.any(ic_pin_mask):
+                sel_preds_list.append(preds[ic_pin_mask])
+                sel_scores_list.append(ic_pin_scores[ic_pin_mask])
+                sel_cids_list.append(
+                    np.full(int(np.sum(ic_pin_mask)), IC_PIN_CLASS_ID, dtype=np.int64)
+                )
+            preds = np.concatenate(sel_preds_list, axis=0)
+            scores = np.concatenate(sel_scores_list, axis=0)
+            class_ids = np.concatenate(sel_cids_list, axis=0)
+        else:
+            class_ids = np.argmax(cls_scores, axis=1)
+            scores = cls_scores[np.arange(len(preds)), class_ids]
+
+            mask = scores >= min_any_conf
+            if not np.any(mask):
+                return (
+                    np.zeros((0, 4), dtype=np.float32),
+                    np.zeros((0,), dtype=np.float32),
+                    np.zeros((0,), dtype=np.int64),
+                    np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
+                )
+
+            preds = preds[mask]
+            scores = scores[mask]
+            class_ids = class_ids[mask]
 
         cx = preds[:, 0]
         cy = preds[:, 1]
@@ -696,15 +816,20 @@ class VisionDetector:
         elapsed_ms: float,
         tiled: bool,
         cap_plus_thr: Optional[float] = None,
+        ic_pin_thr: Optional[float] = None,
+        ic_pin_iou: Optional[float] = None,
     ) -> VisionResult:
-        """Apply class-aware NMS, cross-class dedup, keypoint decoding, and J/C/cap_plus dedup."""
+        """Apply class-aware NMS, cross-class dedup, keypoint decoding, and J/C/cap_plus/ic_pin dedup."""
         cp_thr = self.cap_plus_conf_threshold if cap_plus_thr is None else float(cap_plus_thr)
+        ip_thr = self.ic_pin_conf_threshold if ic_pin_thr is None else float(ic_pin_thr)
+        ip_iou = self.ic_pin_iou_threshold if ic_pin_iou is None else float(ic_pin_iou)
         if len(scores) == 0:
             return VisionResult(
                 detections=[],
                 junctions=[],
                 crossings=[],
                 cap_plus_marks=[],
+                ic_pins=[],
                 model_name=model_name,
                 inference_ms=elapsed_ms,
                 image_width=img_w,
@@ -731,18 +856,106 @@ class VisionDetector:
             kept_local = _nms_single(boxes[idx_pool], scores[idx_pool], comp_iou)
             comp_indices_kept.extend(int(idx_pool[k]) for k in kept_local)
 
+        # Sort purely by descending confidence so a lower-conf false-positive `crystal`
+        # NEVER overrides a higher-conf same-size `polcap`/`cap` or overlapping `ic`!
+        _xtal_suppressed_types = frozenset({"cap", "polcap", "opamp", "opamp2", "ind"})
         comp_indices_kept.sort(key=lambda i: float(scores[i]), reverse=True)
         final_comp_indices: List[int] = []
         if comp_indices_kept:
             cand_boxes = boxes[comp_indices_kept]
             iou_mat = _compute_iou_matrix(cand_boxes, cand_boxes)
+            # Precompute pairwise box containment `inter / min(area_a, area_b)`
+            x1_c = np.maximum(cand_boxes[:, None, 0], cand_boxes[None, :, 0])
+            y1_c = np.maximum(cand_boxes[:, None, 1], cand_boxes[None, :, 1])
+            x2_c = np.minimum(cand_boxes[:, None, 2], cand_boxes[None, :, 2])
+            y2_c = np.minimum(cand_boxes[:, None, 3], cand_boxes[None, :, 3])
+            inter_c = np.maximum(0.0, x2_c - x1_c) * np.maximum(0.0, y2_c - y1_c)
+            areas_c = np.maximum(1e-6, (cand_boxes[:, 2] - cand_boxes[:, 0]) * (cand_boxes[:, 3] - cand_boxes[:, 1]))
+            min_areas_c = np.minimum(areas_c[:, None], areas_c[None, :])
+            contain_mat = inter_c / min_areas_c
+
             suppressed = [False] * len(comp_indices_kept)
+            # Pre-pass 1: suppress low-conf false `crystal` detections overlapping a real higher-conf `ic`/`transformer`
+            for a in range(len(comp_indices_kept)):
+                cid_a = int(cids[comp_indices_kept[a]])
+                cname_a = ID_TO_CLASS.get(cid_a, "")
+                if cname_a not in ("ic", "transformer") or float(scores[comp_indices_kept[a]]) < 0.35:
+                    continue
+                for b in range(len(comp_indices_kept)):
+                    if a == b or suppressed[b]:
+                        continue
+                    if (
+                        int(cids[comp_indices_kept[b]]) == CRYSTAL_CLASS_ID
+                        and float(scores[comp_indices_kept[b]]) < float(scores[comp_indices_kept[a]])
+                        and (contain_mat[a, b] >= 0.45 or iou_mat[a, b] >= 0.25)
+                    ):
+                        suppressed[b] = True
+
+            # Pre-pass 2: a surviving confident `crystal` (>= 0.28) that strictly encloses a much smaller
+            # internal plate `cap`/`polcap`/`opamp`/`ind` (e.g. Z101 10.7MM enclosing plate-cap `c2`!)
+            # suppresses that contained sub-box even if the sub-box had slightly higher raw confidence.
+            for x in range(len(comp_indices_kept)):
+                if suppressed[x]:
+                    continue
+                idx_x = comp_indices_kept[x]
+                if int(cids[idx_x]) != CRYSTAL_CLASS_ID or float(scores[idx_x]) < 0.28:
+                    continue
+                score_x = float(scores[idx_x])
+                for p in range(len(comp_indices_kept)):
+                    if p == x or suppressed[p]:
+                        continue
+                    idx_p = comp_indices_kept[p]
+                    cname_p = ID_TO_CLASS.get(int(cids[idx_p]), "")
+                    if (
+                        cname_p in _xtal_suppressed_types
+                        and areas_c[p] <= 0.55 * areas_c[x]
+                        and contain_mat[x, p] >= 0.65
+                        and score_x >= float(scores[idx_p]) - 0.35
+                    ):
+                        suppressed[p] = True
+
             for a in range(len(comp_indices_kept)):
                 if suppressed[a]:
                     continue
-                final_comp_indices.append(comp_indices_kept[a])
+                idx_a = comp_indices_kept[a]
+                cid_a = int(cids[idx_a])
+                cname_a = ID_TO_CLASS.get(cid_a, "")
+                score_a = float(scores[idx_a])
+                final_comp_indices.append(idx_a)
                 for b in range(a + 1, len(comp_indices_kept)):
                     if suppressed[b]:
+                        continue
+                    idx_b = comp_indices_kept[b]
+                    cid_b = int(cids[idx_b])
+                    cname_b = ID_TO_CLASS.get(cid_b, "")
+                    # Never let an ext_port detection suppress a core circuit symbol (0..21)
+                    if cid_a == EXT_PORT_CLASS_ID and cid_b != EXT_PORT_CLASS_ID:
+                        continue
+                    # Higher-conf crystal (>= 0.28) suppresses overlapping cap/polcap/opamp/opamp2/ind
+                    if (
+                        cid_a == CRYSTAL_CLASS_ID
+                        and score_a >= 0.28
+                        and cname_b in _xtal_suppressed_types
+                        and (iou_mat[a, b] >= 0.22 or contain_mat[a, b] >= 0.55)
+                    ):
+                        suppressed[b] = True
+                        continue
+                    # Higher-conf cap/polcap suppresses same-size lower-conf false-positive crystal
+                    if (
+                        cname_a in ("cap", "polcap")
+                        and cid_b == CRYSTAL_CLASS_ID
+                        and areas_c[a] > 0.55 * areas_c[b]
+                        and (iou_mat[a, b] >= 0.45 or contain_mat[a, b] >= 0.68)
+                    ):
+                        suppressed[b] = True
+                        continue
+                    # Deduplicate stacked identical cap/polcap detections on blurry scans
+                    if (
+                        cname_a in ("cap", "polcap")
+                        and cname_b in ("cap", "polcap")
+                        and (iou_mat[a, b] >= 0.35 or contain_mat[a, b] >= 0.62)
+                    ):
+                        suppressed[b] = True
                         continue
                     if iou_mat[a, b] >= self.cross_class_iou_threshold:
                         suppressed[b] = True
@@ -874,11 +1087,62 @@ class VisionDetector:
                 accepted_cp_pts.append((px, py))
                 cap_plus_marks.append(VisionCapPlus(x=px, y=py, confidence=sc, bbox=bbox))
 
+        # --- 4. IC perimeter pin detections (class 24: tight NMS + pin-center dedup) ---
+        ic_pins: List[VisionDetection] = []
+        ip_pool = np.flatnonzero((cids == IC_PIN_CLASS_ID) & (scores >= ip_thr))
+        if ip_pool.size > 0:
+            kept_ip = _nms_single(boxes[ip_pool], scores[ip_pool], ip_iou)
+            ip_cands = [(int(ip_pool[k]), float(scores[ip_pool[k]])) for k in kept_ip]
+            ip_cands.sort(key=lambda item: item[1], reverse=True)
+            accepted_ip_pts: List[Tuple[float, float]] = []
+            ip_min_d2 = self.ic_pin_min_dist_px * self.ic_pin_min_dist_px
+            ip_pin_names = CLASS_PIN_NAMES.get("ic_pin", ("pin", "exit"))
+            for gi, sc in ip_cands:
+                x1, y1, x2, y2 = boxes[gi]
+                bx = int(round(float(x1)))
+                by = int(round(float(y1)))
+                bw = max(1, int(round(float(x2 - x1))))
+                bh = max(1, int(round(float(y2 - y1))))
+                bbox = (bx, by, bw, bh)
+                cx = 0.5 * float(x1 + x2)
+                cy = 0.5 * float(y1 + y2)
+
+                det_kpts: List[VisionKeypoint] = []
+                for p_idx in range(min(len(ip_pin_names), NUM_KEYPOINTS)):
+                    det_kpts.append(
+                        VisionKeypoint(
+                            name=ip_pin_names[p_idx],
+                            x=float(kpts[gi, p_idx, 0]),
+                            y=float(kpts[gi, p_idx, 1]),
+                            conf=float(kpts[gi, p_idx, 2]),
+                        )
+                    )
+                pin_kp = det_kpts[0] if det_kpts else None
+                px_ref = pin_kp.x if (pin_kp is not None and pin_kp.conf >= 0.25) else cx
+                py_ref = pin_kp.y if (pin_kp is not None and pin_kp.conf >= 0.25) else cy
+                if any((px_ref - ax) ** 2 + (py_ref - ay) ** 2 < ip_min_d2 for ax, ay in accepted_ip_pts):
+                    continue
+                accepted_ip_pts.append((px_ref, py_ref))
+                rot_ip = infer_rotation_from_keypoints("ic_pin", det_kpts, bbox)
+                ic_pins.append(
+                    VisionDetection(
+                        class_id=IC_PIN_CLASS_ID,
+                        comp_type="ic_pin",
+                        bbox=bbox,
+                        cx=cx,
+                        cy=cy,
+                        confidence=sc,
+                        rotation=rot_ip,
+                        keypoints=det_kpts,
+                    )
+                )
+
         return VisionResult(
             detections=detections,
             junctions=junctions,
             crossings=crossings,
             cap_plus_marks=cap_plus_marks,
+            ic_pins=ic_pins,
             model_name=model_name,
             inference_ms=elapsed_ms,
             image_width=img_w,
@@ -895,8 +1159,10 @@ class VisionDetector:
         junction_conf_threshold: Optional[float] = None,
         crossing_conf_threshold: Optional[float] = None,
         cap_plus_conf_threshold: Optional[float] = None,
+        ic_pin_conf_threshold: Optional[float] = None,
         iou_threshold: Optional[float] = None,
         jc_iou_threshold: Optional[float] = None,
+        ic_pin_iou_threshold: Optional[float] = None,
     ) -> Optional[List[VisionResult]]:
         """
         Run ONNX inference across a sequence of schematic crops (BGR or grayscale).
@@ -936,9 +1202,15 @@ class VisionDetector:
             if cap_plus_conf_threshold is None
             else float(cap_plus_conf_threshold)
         )
+        ip_thr = (
+            self.ic_pin_conf_threshold
+            if ic_pin_conf_threshold is None
+            else float(ic_pin_conf_threshold)
+        )
         comp_iou = self.iou_threshold if iou_threshold is None else float(iou_threshold)
         jc_iou = self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold)
-        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr)
+        ip_iou = self.ic_pin_iou_threshold if ic_pin_iou_threshold is None else float(ic_pin_iou_threshold)
+        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr, ip_thr)
         eff_batch = max(1, int(batch_size))
         model_name = str(meta["model_name"])
 
@@ -968,6 +1240,8 @@ class VisionDetector:
                 elapsed_ms=elapsed_ms,
                 tiled=False,
                 cap_plus_thr=cp_thr,
+                ic_pin_thr=ip_thr,
+                ic_pin_iou=ip_iou,
             )
 
         # Path A: True dynamic-batch ONNX forward pass
@@ -1025,6 +1299,8 @@ class VisionDetector:
                         elapsed_ms=per_item_ms,
                         tiled=False,
                         cap_plus_thr=cp_thr,
+                        ic_pin_thr=ip_thr,
+                        ic_pin_iou=ip_iou,
                     )
             return results
 
@@ -1044,8 +1320,10 @@ class VisionDetector:
         junction_conf_threshold: Optional[float] = None,
         crossing_conf_threshold: Optional[float] = None,
         cap_plus_conf_threshold: Optional[float] = None,
+        ic_pin_conf_threshold: Optional[float] = None,
         iou_threshold: Optional[float] = None,
         jc_iou_threshold: Optional[float] = None,
+        ic_pin_iou_threshold: Optional[float] = None,
         tile_trigger_px: Optional[int] = None,
         tile_size: Optional[int] = None,
         tile_overlap: Optional[float] = None,
@@ -1141,7 +1419,7 @@ class VisionDetector:
                     relaxed_spans = [
                         float(max(d.bbox[2], d.bbox[3]))
                         for d in probe_res.detections
-                        if d.comp_type not in ("ic", "transformer", "opamp")
+                        if d.comp_type not in ("ic", "transformer", "opamp", "ext_port")
                         and max(d.bbox[2], d.bbox[3]) >= 8
                     ]
                     if len(relaxed_spans) >= 3:
@@ -1158,7 +1436,7 @@ class VisionDetector:
                 max_dim = max(img_h_in, img_w_in)
                 med_floor = 832 if max_dim > 1400 else 768
                 cal_tile_size = int(min(1360, max(med_floor, int(round(18.0 * est_sym)))))
-                n_probe_dets = len(probe_res.detections)
+                n_probe_dets = sum(1 for d in probe_res.detections if d.comp_type != "ext_port")
                 needs_split = (max_dim > int(round(cal_tile_size * 1.18))) or (n_probe_dets >= 38)
                 if not needs_split:
                     return probe_res
@@ -1210,13 +1488,19 @@ class VisionDetector:
             if cap_plus_conf_threshold is None
             else float(cap_plus_conf_threshold)
         )
+        ip_thr = (
+            self.ic_pin_conf_threshold
+            if ic_pin_conf_threshold is None
+            else float(ic_pin_conf_threshold)
+        )
         comp_iou = self.iou_threshold if iou_threshold is None else float(iou_threshold)
         jc_iou = self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold)
+        ip_iou = self.ic_pin_iou_threshold if ic_pin_iou_threshold is None else float(ic_pin_iou_threshold)
         t_trigger = self.tile_trigger_px if tile_trigger_px is None else int(tile_trigger_px)
         t_size = self.tile_size if tile_size is None else int(tile_size)
         t_overlap = self.tile_overlap if tile_overlap is None else float(tile_overlap)
 
-        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr)
+        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr, ip_thr)
         use_tiling = (
             force_tiling
             if force_tiling is not None
@@ -1304,6 +1588,8 @@ class VisionDetector:
             elapsed_ms=elapsed_ms,
             tiled=use_tiling,
             cap_plus_thr=cp_thr,
+            ic_pin_thr=ip_thr,
+            ic_pin_iou=ip_iou,
         )
 
 

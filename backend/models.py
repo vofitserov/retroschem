@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 class ComponentModel(BaseModel):
     id: str
     refdes: str
-    type: str  # Key in SYMBOL_LIBRARY (res, cap, polcap, ind, transformer, antenna, diode, zener, npn, pnp, njf, pjf, nmos, pmos, opamp, opamp2, ic, voltage, current)
+    type: str  # Key in SYMBOL_LIBRARY (res, varres, cap, varcap, polcap, ind, ind_tapped, transformer, crystal, antenna, ext_port, diode, zener, npn, pnp, njf, pjf, nmos, pmos, opamp, opamp2, ic, voltage, current)
     value: str = ""
     model: Optional[str] = None
     part_number: Optional[str] = None

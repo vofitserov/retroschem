@@ -1,0 +1,398 @@
+{
+  "iteration": "iter2_v7_and_algo2",
+  "generated_at": "2026-12-19T05:18:59Z",
+  "model": "gemini-4-neon",
+  "project": "vofitserov-retroschem-test",
+  "wall_seconds": 311.51,
+  "mean_extract_ms": 2537.3,
+  "out_dir": "training/layout_eval_runs/iter2_v7_and_algo2",
+  "comparisons_dir": "training/layout_eval_runs/iter2_v7_and_algo2/comparisons",
+  "results_jsonl": "training/layout_eval_runs/iter2_v7_and_algo2/results.jsonl",
+  "summary": {
+    "tiles_total": 20,
+    "tiles_ok": 20,
+    "tiles_error": 0,
+    "ic_tiles_evaluated": 12,
+    "mean_overall_score": 54.3,
+    "median_overall_score": 56.5,
+    "min_overall_score": 15.0,
+    "max_overall_score": 93.0,
+    "mean_component_score": 64.3,
+    "mean_ic_pin_score": 54.5,
+    "mean_routing_score": 47.85,
+    "mean_labeling_score": 57.5,
+    "error_counts": {
+      "total": 423,
+      "missing_components": 67,
+      "wrong_components": 69,
+      "ic_pin_errors": 33,
+      "wire_routing_errors": 98,
+      "label_errors": 156,
+      "missing_by_type": {
+        "res": 37,
+        "gnd": 6,
+        "ind": 5,
+        "varres": 5,
+        "polcap": 4,
+        "cap": 3,
+        "transformer": 2,
+        "crystal": 1,
+        "ic": 1,
+        "fuse": 1,
+        "connector": 1,
+        "diode": 1
+      },
+      "wrong_by_pair": {
+        "polcap->none": 7,
+        "polcap->cap": 7,
+        "ext_port->none": 5,
+        "cap->none": 5,
+        "varres->res": 4,
+        "pnp->npn": 3,
+        "cap->polcap": 3,
+        "npn->none": 3,
+        "opamp->none": 2,
+        "pnp->none": 2,
+        "res->none": 2,
+        "ind->none": 2,
+        "crystal (3-pin)->crystal (2-pin)": 1,
+        "crystal (rot=r270 vertical)->crystal (rot=r0 horizontal)": 1,
+        "crystal->cap": 1
+      },
+      "ic_pin_by_type": {
+        "extra_pin": 10,
+        "shorted_pins": 10,
+        "bad_pin_position": 5,
+        "wrong_pin_number": 4,
+        "missing_pin": 4
+      },
+      "wire_by_type": {
+        "missing_wire": 37,
+        "short_circuit": 25,
+        "dangling_stub": 23,
+        "fake_ext_port_on_dot": 8,
+        "bad_elbow": 4,
+        "wire_through_component": 1
+      }
+    },
+    "per_brand": {
+      "pioneer": {
+        "tiles": 7,
+        "mean_overall_score": 53.43,
+        "mean_component_score": 65.71,
+        "mean_ic_pin_score": 64.2,
+        "mean_routing_score": 46.14,
+        "mean_labeling_score": 59.14
+      },
+      "toshiba": {
+        "tiles": 7,
+        "mean_overall_score": 57.86,
+        "mean_component_score": 64.14,
+        "mean_ic_pin_score": 46.5,
+        "mean_routing_score": 54.0,
+        "mean_labeling_score": 59.86
+      },
+      "yamaha": {
+        "tiles": 6,
+        "mean_overall_score": 51.17,
+        "mean_component_score": 62.83,
+        "mean_ic_pin_score": 49.0,
+        "mean_routing_score": 42.67,
+        "mean_labeling_score": 52.83
+      }
+    },
+    "top_recurring_failure_modes": [
+      {
+        "mode": "label:mismatch",
+        "count": 156
+      },
+      {
+        "mode": "wire:missing_wire",
+        "count": 37
+      },
+      {
+        "mode": "missing:res",
+        "count": 37
+      },
+      {
+        "mode": "wire:short_circuit",
+        "count": 25
+      },
+      {
+        "mode": "wire:dangling_stub",
+        "count": 23
+      },
+      {
+        "mode": "ic_pin:extra_pin",
+        "count": 10
+      },
+      {
+        "mode": "ic_pin:shorted_pins",
+        "count": 10
+      },
+      {
+        "mode": "wire:fake_ext_port_on_dot",
+        "count": 8
+      },
+      {
+        "mode": "wrong:polcap->none",
+        "count": 7
+      },
+      {
+        "mode": "wrong:polcap->cap",
+        "count": 7
+      },
+      {
+        "mode": "missing:gnd",
+        "count": 6
+      },
+      {
+        "mode": "ic_pin:bad_pin_position",
+        "count": 5
+      },
+      {
+        "mode": "wrong:ext_port->none",
+        "count": 5
+      },
+      {
+        "mode": "missing:ind",
+        "count": 5
+      },
+      {
+        "mode": "wrong:cap->none",
+        "count": 5
+      }
+    ],
+    "prioritized_fixes": [
+      {
+        "category": "algorithm",
+        "target": "graph_tracer",
+        "mentions": 22,
+        "examples": [
+          "Retain border-to-border pass-through wires (such as the bus looping over Q101 and the two right-edge wires) even when they do not terminate on a component inside the tile, to support seamless multi-tile netlist stitching.",
+          "Strengthen wire tracing across dense text/value intersections so R20.1 connects up to the top rail, CF02 pin 1 connects to N011, and R15/c15/TR03 pins do not terminate as dangling unconnected stubs.",
+          "Make line binarization and wire tracing resilient to stippled/hatched signal-path shading so shaded traces (such as the wire from c2 to T1's secondary tap) are traced rather than dropped into false border labels."
+        ]
+      },
+      {
+        "category": "algorithm",
+        "target": "ocr_annotator",
+        "mentions": 17,
+        "examples": [
+          "Retain hyphenated transistor hFE rank suffixes (e.g. '-O' in '2SC1923-O') during semiconductor part-number normalization.",
+          "Expand OCR association radius for header-grouped part callouts (TR03, TR04, IC01/TA7060), inductors (L05/L07 560u), ceramic filters (CF02), and adjacent resistor/capacitor values (R15 390, R19 100, R21 100K, C19 0.001).",
+          "Propagate shared semiconductor part-number callouts (e.g., 2SC1815 / 2SC2320) to paired adjacent transistors (Q103 alongside Q104) and associate partially clipped edge RefDes tokens (C101)."
+        ]
+      },
+      {
+        "category": "algorithm",
+        "target": "external_ports",
+        "mentions": 10,
+        "examples": [
+          "Detect component pins whose trace extends to the tile boundary (such as R104 pin 2 at the bottom edge) and assign them a border external port label (e.g. EXT_B2) rather than marking them unconnected.",
+          "Filter out interior/spurious external ports (PIN_0 below C19) and isolated floating border/shield-line fragments (EXT_1 above L05) that do not correspond to real border wires.",
+          "Restrict ext_port creation to true hollow terminal circles and reject plain border-exiting wires (PIN_9, I_F), while pairing OCR labels like DX and LO to their adjacent terminal circles."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "crystal",
+        "mentions": 4,
+        "examples": [
+          "Distinguish 2-pin quartz crystals from 3-pin ceramic crystal filters during classification/keypoint detection to prevent hallucinated GND pins that short to signal nets.",
+          "Augment 3-pin ceramic filter (CF*) training data with dense IF-stage crops and orientation keypoints so filters like CF103 are not missed and filters like CF104 are not rotated 90 degrees.",
+          "Add hard-negative training examples of standard ceramic capacitors (like C34) near ground/IC pins so 2-pin crystals are not falsely triggered on noisy capacitor plates."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "ic_pin",
+        "mentions": 4,
+        "examples": [
+          "Reduce false-positive IC pin detections on unnumbered op-amp-in-box ICs like Q5 (hallucinated extra pins on left and right walls) and ensure bottom-wall GND pins are traced to ground rather than defaulted to NC.",
+          "Improve IC pin keypoint/number detection and enforce known package pin counts or deduplicate closely spaced wall detections to prevent hallucinated pins (Q6 pins 8-9) and missed corner pins (Q5 pin 16).",
+          "Constrain NN IC pin detection to require visible wire attachment or printed pin numbers, eliminating hallucinated extra pins (Q5 pins 2 and 3/4) on unlabeled IC bodies."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "cap",
+        "mentions": 2,
+        "examples": [
+          "Add training examples of small tuning capacitors located tightly adjacent to IF transformer coils and dashed shield lines so the parallel capacitor across T1's secondary is detected.",
+          "Suppress false-positive capacitor/polcap detections on polarity plus-signs (c7 next to C214) and heavily clipped right-border wire stubs (c4)."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "transformer",
+        "mentions": 2,
+        "examples": [
+          "Support tapped transformer windings (center-tap pin keypoints) so taps to R117 and c2 are extracted without disconnecting parallel tuning capacitors like c5.",
+          "Add shielded IF transformer examples (with internal tuning capacitors and dashed shield boxes like IT204) to detector training data to prevent misclassification as 3-pin crystals."
+        ]
+      },
+      {
+        "category": "algorithm",
+        "target": "ic_pin",
+        "mentions": 2,
+        "examples": [
+          "Support triangular multi-pin IC outlines (or shrink-wrapped polygons) during pin extraction and layout placement so rectangular IC bounding boxes do not swallow adjacent passives like C307 or duplicate sloped-edge pins onto the right wall.",
+          "Do not force a default apex output pin on triangular op-amp/IF-amp symbols when no wire pixel evidence exists at the apex (prevents hallucinated pin 1 on IC101)."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "varres_vs_res",
+        "mentions": 2,
+        "examples": [
+          "Add hard-negative training examples of tile-clipped resistors near image borders to prevent partial horizontal resistors (R313, R314) from being misclassified as vertical potentiometers (varres).",
+          "Refine detector training to distinguish fixed resistors (R18, R14) from 3-pin trimmer potentiometers (VR01, VR02) to eliminate missed pots and spurious unconnected wiper pins."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "resistor_and_bjt_detector",
+        "mentions": 1,
+        "examples": [
+          "Improve dense-region recall for resistors overlapping printed text (R22 330 between CF02 and IC01) and BJT emitter-arrow classification (TR03 NPN vs PNP), while suppressing false-positive polcap detections on clipped border text."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "gnd",
+        "mentions": 1,
+        "examples": [
+          "Improve earth ground symbol recall near dashed shield boundaries and tile edges to recover the missed grounds below T1 and at the top-right."
+        ]
+      },
+      {
+        "category": "model",
+        "target": "ic / display_tube",
+        "mentions": 1,
+        "examples": [
+          "Add training examples of large multi-pin vacuum fluorescent displays (VFDs), CRTs, and vertical rounded-envelope tube/connector blocks so they are detected as multi-pin IC/module symbols rather than missed or partially misclassified as op-amps."
+        ]
+      }
+    ],
+    "worst_tiles": [
+      {
+        "tile_id": "toshiba_sa500_val_007_ic",
+        "brand": "toshiba",
+        "overall_layout_score": 15.0,
+        "component_accuracy_score": 15.0,
+        "ic_pin_accuracy_score": 0.0,
+        "wire_routing_score": 20.0,
+        "labeling_score": 15.0,
+        "summary": "Severely degraded extraction: the fuse F01, pilot lamps PL01-PL05/PL07, and J12 voltage selector are heavily misclassified or missed, while a bogus op-amp, PNP transistor, and voltage source are hallucinated. Wiring is broken across both the pilot-lamp rails and J12, leaving 7 unconnected pins and almost no valid RefDes labels."
+      },
+      {
+        "tile_id": "pioneer_sx727_val_003",
+        "brand": "pioneer",
+        "overall_layout_score": 25.0,
+        "component_accuracy_score": 35.0,
+        "ic_pin_accuracy_score": null,
+        "wire_routing_score": 20.0,
+        "labeling_score": 30.0,
+        "summary": "Severely degraded extraction: while the 3 real resistors on the scan are detected, 4 of the 8 extracted components are false positives (an NPN transistor on crossing wires, two polarized capacitors on jack/DIN circles, and a resistor on text), and most of the interconnect wiring is missing or dangling."
+      },
+      {
+        "tile_id": "yamaha_cr800_val_003_opamp",
+        "brand": "yamaha",
+        "overall_layout_score": 30.0,
+        "component_accuracy_score": 42.0,
+        "ic_pin_accuracy_score": 15.0,
+        "wire_routing_score": 28.0,
+        "labeling_score": 30.0,
+        "summary": "Severely degraded extraction: IC102 (U7) is flipped horizontally with 12 hallucinated pins, IC101 (IC10) has 7 of 9 pins shorted to GND, roughly ten resistors plus VR102 and L101 are missed, and multiple components are misclassified or left with dangling pins."
+      },
+      {
+        "tile_id": "pioneer_sx727_val_005",
+        "brand": "pioneer",
+        "overall_layout_score": 30.0,
+        "component_accuracy_score": 50.0,
+        "ic_pin_accuracy_score": null,
+        "wire_routing_score": 25.0,
+        "labeling_score": 20.0,
+        "summary": "The pipeline correctly detects the three resistors and earth ground in the upper-left area, but hallucinates a false-positive PNP transistor and electrolytic capacitor on circled DIN connector pins while missing almost all surrounding bus wiring. In addition, five bogus floating net labels are generated from OCR noise, leaving the extracted schematic electrically broken."
+      },
+      {
+        "tile_id": "yamaha_cr600_val_005_ic",
+        "brand": "yamaha",
+        "overall_layout_score": 42.0,
+        "component_accuracy_score": 55.0,
+        "ic_pin_accuracy_score": 52.0,
+        "wire_routing_score": 28.0,
+        "labeling_score": 45.0,
+        "summary": "IC102 (LA3311) is accurately placed with correct pin ordering, but the extraction misses ~16 components (including T102, VR102, and multiple resistors/caps) and suffers severe electrical shorting across mega-nets EXT_L3, PIN_1, and EXT_L5 that short IC pins, transistor terminals, and passives. Three fake interior ext_ports, 7 unconnected pins, and widespread OCR RefDes/value errors further degrade usability."
+      },
+      {
+        "tile_id": "toshiba_sa400_val_004_ic",
+        "brand": "toshiba",
+        "overall_layout_score": 44.0,
+        "component_accuracy_score": 48.0,
+        "ic_pin_accuracy_score": 38.0,
+        "wire_routing_score": 40.0,
+        "labeling_score": 52.0,
+        "summary": "The extracted layout has severe structural and electrical defects: the triangular 16-pin IC TA-7054 P is rendered as a 17-pin rectangle whose bounding box swallows C307, its top pins are shifted/duplicated with 4 unconnected IC pins, two shielded coils (T301, T303) are missed and traced as wire loops, and multiple components are misclassified or hallucinated."
+      },
+      {
+        "tile_id": "pioneer_sx3700_val_004_ic",
+        "brand": "pioneer",
+        "overall_layout_score": 48.0,
+        "component_accuracy_score": 55.0,
+        "ic_pin_accuracy_score": 58.0,
+        "wire_routing_score": 32.0,
+        "labeling_score": 65.0,
+        "summary": "Q2 and Q3 (HA12010 16-pin ICs) are accurately detected and labeled with correct pinouts, but the large VFD tube V1 (AAV-009) on the right is completely missed and its lower section is misclassified as a 10-pin triangular op-amp. Consequently, 18 of 24 IC-to-V1 drive wires and two perimeter nets are missing (replaced by single-pin net labels), and Q2 pin 15 is falsely shorted onto EXT_L2."
+      },
+      {
+        "tile_id": "yamaha_cr600_val_004",
+        "brand": "yamaha",
+        "overall_layout_score": 48.0,
+        "component_accuracy_score": 62.0,
+        "ic_pin_accuracy_score": null,
+        "wire_routing_score": 38.0,
+        "labeling_score": 45.0,
+        "summary": "The extracted layout captures the general two-band topology and many passives/BJTs, but suffers from severe electrical and component defects including 10 missed components (L102, VR102, R140, R151, C140, R156, R138, R155, C143, R157), 3 misclassified/hallucinated parts, 5 self-shorted components, 9 unconnected pins, and widespread OCR label corruption."
+      },
+      {
+        "tile_id": "yamaha_cr600_val_006",
+        "brand": "yamaha",
+        "overall_layout_score": 48.0,
+        "component_accuracy_score": 58.0,
+        "ic_pin_accuracy_score": null,
+        "wire_routing_score": 42.0,
+        "labeling_score": 45.0,
+        "summary": "The bottom half (TR116/T104/L106 stage) is moderately well extracted visually, but the dense top half suffers from numerous missed passives (including VR101 and multiple resistors), several misclassified symbols, and catastrophic short circuits on the PIN_99 net that short TR107, TR108, and C132. Frequent OCR refdes/value mismatches, 11 unconnected pins, and 2 fake external ports further degrade electrical fidelity."
+      },
+      {
+        "tile_id": "toshiba_sa304_val_005",
+        "brand": "toshiba",
+        "overall_layout_score": 56.0,
+        "component_accuracy_score": 68.0,
+        "ic_pin_accuracy_score": null,
+        "wire_routing_score": 52.0,
+        "labeling_score": 48.0,
+        "summary": "The extracted layout captures the overall dual-channel amplifier topology but suffers from critical electrical and classification defects, including shorting the bottom channel's +B1 supply rail and C23 to GND, misclassifying NPN transistors TR05 and TR11 as PNP, missing VR01 and R21, and breaking both diode bias strings."
+      }
+    ]
+  },
+  "comparison": {
+    "delta_overall": 8.95,
+    "delta_component": 6.45,
+    "delta_ic_pin": 23.08,
+    "delta_routing": 9.1,
+    "delta_labeling": 5.05,
+    "error_deltas": {
+      "total": -32,
+      "missing_components": -10,
+      "wrong_components": -11,
+      "ic_pin_errors": -7,
+      "wire_routing_errors": -4,
+      "label_errors": 0
+    },
+    "improved": true
+  },
+  "compared_against": "iter1_v7_and_algo1"
+}

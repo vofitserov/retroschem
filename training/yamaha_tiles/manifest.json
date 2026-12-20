@@ -1,5 +1,5 @@
 {
-  "source_schematic": "tests/real_circuits/yamaha_schematic_2a6e70.jpg",
+  "source_schematic": "schematics/yamaha_cr620.jpg",
   "upright_size": [
     13200,
     10200
@@ -257,10 +257,10 @@
       "split": "train",
       "hard_negative": false,
       "stage": "power_driver",
-      "x": 7420,
-      "y": 4780,
-      "w": 1260,
-      "h": 980,
+      "x": 7300,
+      "y": 4760,
+      "w": 1460,
+      "h": 990,
       "notes": "Pre/Power Driver upper ch: IC701 IG02950 + IC703 IG02980 + VR701 + R/C/polcap",
       "image_path": "images/tr_18_driver_upper_ic701_ic703.png",
       "annotation_path": "annotations/tr_18_driver_upper_ic701_ic703.json",

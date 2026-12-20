@@ -210,7 +210,7 @@ function buildPalette() {
   const container = $("componentPalette");
   container.innerHTML = "";
   const order = [
-    "res", "varres", "cap", "polcap", "varcap", "ind", "transformer",
+    "res", "varres", "cap", "polcap", "varcap", "ind", "transformer", "crystal",
     "diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos",
     "opamp", "opamp2", "ic", "antenna", "voltage", "current",
   ];
@@ -901,16 +901,16 @@ function wbBuildLayerTableHtml(layer, query, subFilter, limitKey, defaultLimit =
       return renderTable(["Kind", "Coords", "Src", "Conf"], rows, "No crossings detected.");
     }
     if (tab === "external_ports") {
-      const items = (obj.external_ports || []).filter((ep) => matchAny([ep.name, ep.pin_number, ep.edge_side]));
+      const items = (obj.external_ports || []).filter((ep) => matchAny([ep.name, ep.pin_number, "ext_port"]));
       const rows = items.map(
         (ep) => `<tr>
           <td><strong>${escapeHtml(ep.name || ep.pin_number || "PORT")}</strong></td>
-          <td><span class="wb-tag">${escapeHtml(ep.edge_side || "?")}</span></td>
-          <td>(${Math.round(ep.x ?? 0)}, ${Math.round(ep.y ?? 0)})</td>
+          <td><span class="wb-tag">ext_port</span></td>
+          <td>pin (${Math.round(ep.x ?? 0)}, ${Math.round(ep.y ?? 0)})</td>
           <td>${Math.round((ep.confidence ?? 0) * 100)}%</td>
         </tr>`
       );
-      return renderTable(["Port", "Edge", "Coords", "Conf"], rows, "No external ports detected.");
+      return renderTable(["Port", "Type", "Pin Coords", "Conf"], rows, "No external ports detected.");
     }
 
     const items = (obj.components || []).filter((c) =>

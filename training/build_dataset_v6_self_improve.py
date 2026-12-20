@@ -1850,18 +1850,19 @@ def _discover_staged_tiles(root_dir: Path, require_label: bool) -> List[Tuple[Pa
 
 def write_data_yaml_23cls(out_dir: Path) -> None:
     """Write explicit 23-class YOLOv11-pose data.yaml (`nc: 23`, `kpt_shape: [4, 3]`)."""
+    names_23 = CLASS_NAMES[:23]
     lines = [
         f"path: {out_dir.resolve()}",
         "train: images/train",
         "val: images/val",
         "",
-        f"nc: {NUM_CLASSES}",
+        f"nc: {len(names_23)}",
         f"kpt_shape: [{NUM_KEYPOINTS}, 3]",
         "flip_idx: [0, 1, 2, 3]",
         "",
         "names:",
     ]
-    for idx, name in enumerate(CLASS_NAMES):
+    for idx, name in enumerate(names_23):
         lines.append(f"  {idx}: {name}")
     (out_dir / "data.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -2046,6 +2047,18 @@ def build_dataset_v6(
                 ph, pw = padded.shape[:2]
                 cx0, cy0 = rng.randint(0, int(pw * 0.07)), rng.randint(0, int(ph * 0.07))
                 cx1, cy1 = pw - rng.randint(0, int(pw * 0.07)), ph - rng.randint(0, int(ph * 0.07))
+                # Never crop into any IC (15) or op-amp (14)
+                ic_pad = 18
+                for cid_o, ocx_o, ocy_o, obw_o, obh_o, _ in cur_objs:
+                    if cid_o in (14, 15):
+                        ix0 = int(math.floor(ocx_o - 0.5 * obw_o + pl))
+                        iy0 = int(math.floor(ocy_o - 0.5 * obh_o + pt))
+                        ix1 = int(math.ceil(ocx_o + 0.5 * obw_o + pl))
+                        iy1 = int(math.ceil(ocy_o + 0.5 * obh_o + pt))
+                        cx0 = min(cx0, max(0, ix0 - ic_pad))
+                        cy0 = min(cy0, max(0, iy0 - ic_pad))
+                        cx1 = max(cx1, min(pw, ix1 + ic_pad))
+                        cy1 = max(cy1, min(ph, iy1 + ic_pad))
                 aug_img = _augment_color_and_scan(padded[cy0:cy1, cx0:cx1].copy(), rng)
                 ox, oy = float(pl - cx0), float(pt - cy0)
 
@@ -2258,6 +2271,20 @@ def build_dataset_v6(
     # -----------------------------------------------------------------------
     # 4. Balanced enriched replay of base synthetic + Gemini IC tiles (`training/dataset/`)
     # -----------------------------------------------------------------------
+    def _has_edge_clipped_ic(lbl_path: Path, margin_norm: float = 0.015) -> bool:
+        try:
+            for ln in lbl_path.read_text(encoding="utf-8").splitlines():
+                parts = ln.strip().split()
+                if len(parts) < 5:
+                    continue
+                if int(parts[0]) in (14, 15):
+                    cx_n, cy_n, w_n, h_n = map(float, parts[1:5])
+                    if min(cx_n - 0.5 * w_n, cy_n - 0.5 * h_n, 1.0 - (cx_n + 0.5 * w_n), 1.0 - (cy_n + 0.5 * h_n)) < margin_norm:
+                        return True
+        except Exception:
+            pass
+        return False
+
     base_tasks_tr: List[Tuple[str, str, str, str]] = []
     base_tasks_va: List[Tuple[str, str, str, str]] = []
     for split, limit, bucket in (
@@ -2269,14 +2296,17 @@ def build_dataset_v6(
         if not src_img_dir.is_dir():
             continue
         all_imgs = sorted(src_img_dir.glob("*.png"))
-        gem_imgs = [p for p in all_imgs if "gem_ic" in p.stem]
-        other_imgs = [p for p in all_imgs if "gem_ic" not in p.stem]
+        clean_imgs = [
+            p for p in all_imgs
+            if (src_lbl_dir / f"{p.stem}.txt").is_file()
+            and not _has_edge_clipped_ic(src_lbl_dir / f"{p.stem}.txt")
+        ]
+        gem_imgs = [p for p in clean_imgs if "gem_ic" in p.stem]
+        other_imgs = [p for p in clean_imgs if "gem_ic" not in p.stem]
         rng.shuffle(other_imgs)
         chosen = gem_imgs + other_imgs[: max(0, limit - len(gem_imgs))]
         for img_p in chosen:
             lbl_p = src_lbl_dir / f"{img_p.stem}.txt"
-            if not lbl_p.is_file():
-                continue
             bucket.append((
                 str(img_p),
                 str(lbl_p),
@@ -2388,9 +2418,10 @@ def build_dataset_v6(
     if not leak_audit["passed"]:
         raise RuntimeError(f"GOLDEN LEAKAGE DETECTED in dataset_v6: {leak_audit}")
 
+    names_23 = CLASS_NAMES[:23]
     summary = {
-        "nc": NUM_CLASSES,
-        "class_names": list(CLASS_NAMES),
+        "nc": len(names_23),
+        "class_names": list(names_23),
         "train_images": n_tr,
         "val_images": n_va,
         "hard_negative_train_images": int(total_hn_train_written),
@@ -2403,8 +2434,8 @@ def build_dataset_v6(
         "excluded_tiles": excluded_log,
         "source_stats": source_stats,
         "real_enrich_upgrades": dict(enrich_totals),
-        "train_class_counts": {CLASS_NAMES[i]: int(train_cls_counts[i]) for i in range(NUM_CLASSES)},
-        "val_class_counts": {CLASS_NAMES[i]: int(val_cls_counts[i]) for i in range(NUM_CLASSES)},
+        "train_class_counts": {names_23[i]: int(train_cls_counts[i]) for i in range(len(names_23))},
+        "val_class_counts": {names_23[i]: int(val_cls_counts[i]) for i in range(len(names_23))},
     }
     (out_dir / "build_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(

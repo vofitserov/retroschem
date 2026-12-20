@@ -1257,6 +1257,9 @@ def _stitch_component_candidates(
                         if prev_idx in checked:
                             continue
                         checked.add(prev_idx)
+                        # Keep ext_port (class 23) independent of core circuit symbols (0..21)
+                        if (final_dets[prev_idx].comp_type == "ext_port") != (det.comp_type == "ext_port"):
+                            continue
                         if _box_iou_xyxy(box, final_boxes[prev_idx]) >= cross_class_iou:
                             suppressed = True
                             break
@@ -1295,10 +1298,12 @@ def _stitch_component_candidates(
                         if prev_idx in checked:
                             continue
                         checked.add(prev_idx)
+                        prev_det = final_dets[prev_idx]
+                        if (prev_det.comp_type == "ext_port") != (fb.det.comp_type == "ext_port"):
+                            continue
                         if _box_iou_xyxy(fb_box, final_boxes[prev_idx]) >= fallback_cover_iou:
                             covered = True
                             break
-                        prev_det = final_dets[prev_idx]
                         prev_span = max(1.0, float(max(prev_det.bbox[2], prev_det.bbox[3])))
                         dist = math.hypot(fb.det.cx - prev_det.cx, fb.det.cy - prev_det.cy)
                         if dist <= fallback_cover_dist_ratio * max(fb_span, prev_span):
@@ -1512,6 +1517,7 @@ def detect_large_schematic_tiled(
 
     comp_candidates: List[_TileDetectionCandidate] = []
     margin_fallback_candidates: List[_TileDetectionCandidate] = []
+    ic_pin_candidates: List[_TileDetectionCandidate] = []
     point_candidates: List[_TilePointCandidate] = []
     margin_rescue_min_conf = 0.40
     margin_edge_clearance = 12.0
@@ -1596,6 +1602,42 @@ def detect_large_schematic_tiled(
                 )
             )
 
+        # Keep-Core filter for IC perimeter pins (class 24)
+        for ip_det in getattr(res, "ic_pins", None) or ():
+            gcx = ip_det.cx + ox
+            gcy = ip_det.cy + oy
+            if not win.contains_core(gcx, gcy):
+                continue
+            bx, by, bw, bh = ip_det.bbox
+            global_kpts = [
+                VisionKeypoint(
+                    name=kp.name,
+                    x=float(np.clip(kp.x + ox, 0.0, float(img_w))),
+                    y=float(np.clip(kp.y + oy, 0.0, float(img_h))),
+                    conf=kp.conf,
+                )
+                for kp in ip_det.keypoints
+            ]
+            global_ip = VisionDetection(
+                class_id=ip_det.class_id,
+                comp_type=ip_det.comp_type,
+                bbox=(bx + ox, by + oy, bw, bh),
+                cx=gcx,
+                cy=gcy,
+                confidence=ip_det.confidence,
+                rotation=ip_det.rotation,
+                keypoints=global_kpts,
+            )
+            centered = _tile_centeredness(gcx, gcy, win, img_w, img_h)
+            ic_pin_candidates.append(
+                _TileDetectionCandidate(
+                    det=global_ip,
+                    tile_id=win.tile_id,
+                    centeredness=centered,
+                    weight=ip_det.confidence * (0.5 + 0.5 * centered),
+                )
+            )
+
         # Keep-Core filter for crossings
         for cross in res.crossings:
             gx = cross.x + ox
@@ -1633,12 +1675,32 @@ def detect_large_schematic_tiled(
         radius_px=jc_dedup_radius,
     )
 
+    stitched_ic_pins: List[VisionDetection] = []
+    if ic_pin_candidates:
+        ic_pin_candidates.sort(key=lambda c: c.weight, reverse=True)
+        accepted_ip_pts: List[Tuple[float, float]] = []
+        ip_min_d = float(getattr(detector, "ic_pin_min_dist_px", 6.0))
+        ip_min_d2 = ip_min_d * ip_min_d
+        ip_iou_thr = float(getattr(detector, "ic_pin_iou_threshold", 0.35))
+        for cand in ic_pin_candidates:
+            d = cand.det
+            pin_kp = next((kp for kp in d.keypoints if kp.name == "pin" and kp.conf >= 0.25), None)
+            px_r = pin_kp.x if pin_kp is not None else d.cx
+            py_r = pin_kp.y if pin_kp is not None else d.cy
+            if any((px_r - ax) ** 2 + (py_r - ay) ** 2 < ip_min_d2 for ax, ay in accepted_ip_pts):
+                continue
+            if any(_box_iou_xyxy(d.bbox_xyxy, prev.bbox_xyxy) > ip_iou_thr for prev in stitched_ic_pins):
+                continue
+            accepted_ip_pts.append((px_r, py_r))
+            stitched_ic_pins.append(d)
+
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return (
         VisionResult(
             detections=stitched_detections,
             junctions=stitched_junctions,
             crossings=stitched_crossings,
+            ic_pins=stitched_ic_pins,
             model_name=model_name,
             inference_ms=elapsed_ms,
             image_width=img_w,

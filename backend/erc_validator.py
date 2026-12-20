@@ -159,9 +159,15 @@ def run_erc(
             component_id=comp.id,
         )
 
-    # 5. Dangling single-pin nets
+    # 5. Dangling single-pin nets (skip intentional single-pin external ports)
+    ext_port_ids = {c.id for c in schematic.components if c.type == "ext_port"}
     for net_name, pins in topo.net_to_pins.items():
         if len(pins) == 1 and net_name != "0":
+            if any(
+                topo.component_pin_nets.get(cid, {}).get("1") == net_name
+                for cid in ext_port_ids
+            ):
+                continue
             pts = topo.net_to_points.get(net_name, [(0, 0)])
             add_issue(
                 "warning",
@@ -198,32 +204,38 @@ def run_erc(
         # Value syntax checks for passive components
         cname = _comp_display_name(comp)
         if comp.type in ("res", "varres", "cap", "polcap", "varcap", "ind"):
-            val_num = parse_spice_value(comp.value)
-            if val_num is None or val_num <= 0:
-                add_issue(
-                    "error",
-                    "INVALID_VALUE",
-                    f"{cname} has invalid or non-positive value '{comp.value}'.",
-                    "Set a valid SPICE value (e.g. 10k, 4.7k, 100n, 10u, 10m).",
-                    x=comp.x,
-                    y=comp.y,
-                    component_id=comp.id,
-                )
+            raw_val_s = (comp.value or "").strip()
+            if not raw_val_s:
+                # Unlabeled extracted component (no placeholder default injected);
+                # SPICE/simulator apply safe fallback defaults strictly at sim time.
+                val_num = None
             else:
-                norm = normalize_vintage_value(comp.value, comp.type)
-                if norm != comp.value.strip() and any(
-                    ch in comp.value for ch in ("Ω", "ohm", "OHM", "Ohm", "K", "R")
-                ):
+                val_num = parse_spice_value(raw_val_s)
+                if val_num is None or val_num <= 0:
                     add_issue(
-                        "info",
-                        "VINTAGE_NOTATION",
-                        f"{cname} uses vintage notation '{comp.value}' (parsed as {norm}).",
-                        f"Can auto-normalize to LTspice standard '{norm}'.",
+                        "error",
+                        "INVALID_VALUE",
+                        f"{cname} has invalid or non-positive value '{comp.value}'.",
+                        "Set a valid SPICE value (e.g. 10k, 4.7k, 100n, 10u, 10m).",
                         x=comp.x,
                         y=comp.y,
                         component_id=comp.id,
-                        auto_fixable=True,
                     )
+                else:
+                    norm = normalize_vintage_value(comp.value, comp.type)
+                    if norm != raw_val_s and any(
+                        ch in comp.value for ch in ("Ω", "ohm", "OHM", "Ohm", "K", "R")
+                    ):
+                        add_issue(
+                            "info",
+                            "VINTAGE_NOTATION",
+                            f"{cname} uses vintage notation '{comp.value}' (parsed as {norm}).",
+                            f"Can auto-normalize to LTspice standard '{norm}'.",
+                            x=comp.x,
+                            y=comp.y,
+                            component_id=comp.id,
+                            auto_fixable=True,
+                        )
 
         # Shorted 2-pin component check (plus varres pins 1 & 2 shorted)
         if len(pin_nets) == 2 and pin_nets[0] and pin_nets[0] == pin_nets[1]:
@@ -291,8 +303,8 @@ def run_erc(
                     component_id=comp.id,
                 )
 
-        # Build DC conduction graph (everything except capacitors conducts some DC)
-        if comp.type not in ("cap", "polcap", "varcap"):
+        # Build DC conduction graph (everything except capacitors & crystals conducts some DC)
+        if comp.type not in ("cap", "polcap", "varcap", "crystal"):
             if comp.type == "varres":
                 vr_nets = [pmap.get("1", ""), pmap.get("2", "")]
                 if (comp.id, "W") not in unconnected_keys and pmap.get("W"):
@@ -324,8 +336,8 @@ def run_erc(
                         if n:
                             dc_adj[n].add("0")
                             dc_adj["0"].add(n)
-            elif comp.type in ("ic", "antenna"):
-                # ICs have internal high-Z bias paths to GND; antennas terminate via 50/300 ohm RF impedance to GND
+            elif comp.type in ("ic", "antenna", "ext_port"):
+                # ICs have internal high-Z bias paths to GND; antennas & external ports terminate off-sheet
                 for n in pin_nets:
                     if n and n != "NC":
                         dc_adj[n].add("0")

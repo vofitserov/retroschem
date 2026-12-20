@@ -71,6 +71,7 @@ PRODUCTION_WEIGHTS_PATH = (
 )
 
 _DEFAULT_V5_CANDIDATES: Tuple[Path, ...] = (
+    REPO_ROOT / "training" / "runs" / "pose" / "yolov11n_circuit_v6_4_zerodrift" / "weights" / "best_head_soup.pt",
     REPO_ROOT / "training" / "runs" / "pose" / "yolov11n_circuit_v5_final" / "best.pt",
     REPO_ROOT / "training" / "runs" / "pose" / "yolov11n_circuit_v5e" / "weights" / "best.pt",
     REPO_ROOT / "training" / "runs" / "pose" / "yolov11n_circuit_v5b" / "weights" / "best.pt",
@@ -111,14 +112,14 @@ def build_warmstart_23cls_checkpoint(
         out_pt.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(base_weights, out_pt)
         return {
-            "mode": "direct_23cls",
+            "mode": f"direct_{NUM_CLASSES}cls",
             "source": str(base_weights),
             "out_pt": str(out_pt),
             "src_nc": src_nc,
             "dst_nc": NUM_CLASSES,
         }
 
-    if src_nc != 20:
+    if src_nc not in (20, 23):
         # Generic Ultralytics fallback (e.g. COCO 1-class yolo11n-pose.pt)
         out_pt.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(base_weights, out_pt)
@@ -130,7 +131,7 @@ def build_warmstart_23cls_checkpoint(
             "dst_nc": NUM_CLASSES,
         }
 
-    # Exact surgical 20 -> 23 expansion
+    # Exact surgical src_nc (20 or 23) -> NUM_CLASSES (24) expansion
     torch.manual_seed(seed)
     cfg = copy.deepcopy(src_m.yaml)
     cfg["nc"] = NUM_CLASSES
@@ -146,11 +147,12 @@ def build_warmstart_23cls_checkpoint(
     expanded = 0
     skipped: List[str] = []
 
-    # Warm-init map: new class -> closest parent class in 0..19
+    # Warm-init map: new class -> closest parent class in 0..(src_nc-1)
     warm_parent = {
         20: 0,   # varres   <- res
         21: 1,   # varcap   <- cap
         22: 19,  # cap_plus <- crossing
+        23: 18,  # ext_port <- junction (compact 1-pin center terminal marker)
     }
 
     for k, v in dst_sd.items():
@@ -160,13 +162,14 @@ def build_warmstart_23cls_checkpoint(
         elif (
             k in src_sd
             and ".cv3." in k
-            and src_sd[k].shape[0] == 20
+            and src_sd[k].shape[0] == src_nc
             and v.shape[0] == NUM_CLASSES
             and src_sd[k].shape[1:] == v.shape[1:]
         ):
             new_t = v.clone()
-            new_t[:20] = src_sd[k]
-            for new_c, old_c in warm_parent.items():
+            new_t[:src_nc] = src_sd[k]
+            for new_c in range(src_nc, NUM_CLASSES):
+                old_c = warm_parent.get(new_c, 18)
                 if new_t.ndim == 1:
                     # Slightly lower initial bias so new classes fire cleanly only on real cues
                     new_t[new_c] = src_sd[k][old_c] + float(new_cls_bias_offset)
@@ -204,7 +207,7 @@ def build_warmstart_23cls_checkpoint(
     }
     torch.save(save_ckpt, str(out_pt))
     return {
-        "mode": "surgical_20_to_23_warmstart",
+        "mode": f"surgical_{src_nc}_to_{NUM_CLASSES}_warmstart",
         "source": str(base_weights),
         "out_pt": str(out_pt),
         "src_nc": src_nc,
@@ -253,9 +256,9 @@ def export_candidate_onnx_v6(
     else:
         raise ValueError(f"Unsupported precision mode: {precision}")
 
-    # Update description metadata to v6 23-class
+    # Update description metadata to current NUM_CLASSES
     m_onnx = onnx.load(str(onnx_out))
-    desc = "RetroSchem YOLOv11n-pose 23-class circuit symbol, varres/varcap, cap_plus, junction & crossing detector v6"
+    desc = f"RetroSchem YOLOv11n-pose {NUM_CLASSES}-class circuit symbol, varres/varcap, cap_plus, ext_port, junction & crossing detector v6"
     found_desc = False
     for prop in m_onnx.metadata_props:
         if prop.key == "description":
@@ -308,6 +311,7 @@ def build_channel_aware_v5_v6_soup(
     cls_head_p4_res_alpha: float = 0.65,
     cls_head_p5_alpha: float = 0.10,
     cls_head_alpha: Optional[float] = None,
+    preserve_nc: int = 20,
     imgsz: int = 640,
     precision: str = "fp16_weights",
     sample_image: Optional[Path] = None,
@@ -361,24 +365,26 @@ def build_channel_aware_v5_v6_soup(
             soup_sd[k] = v6.clone()
             continue
         v5 = sd5[k]
+        p_nc = min(int(preserve_nc), int(v5.shape[0]), int(v6.shape[0]))
         is_cls_final = (
             k.startswith("model.23.cv3.")
             and (k.endswith(".2.weight") or k.endswith(".2.bias"))
-            and v5.shape[0] in (20, NUM_CLASSES)
+            and v5.shape[0] in (20, 23, 24, NUM_CLASSES)
             and v6.shape[0] == NUM_CLASSES
             and v5.shape[1:] == v6.shape[1:]
         )
         if is_cls_final:
             t = v6.float().clone()
-            v5_20 = v5[:20].float()
+            v5_p = v5[:p_nc].float()
             if k.startswith("model.23.cv3.0."):
-                t[:20] = a_c3 * v6[:20].float() + (1.0 - a_c3) * v5_20
+                t[:p_nc] = a_c3 * v6[:p_nc].float() + (1.0 - a_c3) * v5_p
             elif k.startswith("model.23.cv3.1."):
-                t[:20] = a_c4 * v6[:20].float() + (1.0 - a_c4) * v5_20
-                t[0] = a_c4_res * v6[0].float() + (1.0 - a_c4_res) * v5_20[0]
+                t[:p_nc] = a_c4 * v6[:p_nc].float() + (1.0 - a_c4) * v5_p
+                if p_nc > 0 and a_c4_res != a_c4:
+                    t[0] = a_c4_res * v6[0].float() + (1.0 - a_c4_res) * v5_p[0]
             else:
-                t[:20] = a_c5 * v6[:20].float() + (1.0 - a_c5) * v5_20
-            # Keep 20..22 (varres, varcap, cap_plus) 100% pure v6!
+                t[:p_nc] = a_c5 * v6[:p_nc].float() + (1.0 - a_c5) * v5_p
+            # Keep new classes [p_nc..NUM_CLASSES-1] 100% pure trained v6!
             soup_sd[k] = t.to(v6.dtype)
             blended_cls_20 += 1
         elif v5.shape == v6.shape:
@@ -490,7 +496,7 @@ def build_backbone_identical_neck_head_soup(
         is_cls_final = (
             k.startswith("model.23.cv3.")
             and (k.endswith(".2.weight") or k.endswith(".2.bias"))
-            and v5.shape[0] in (20, NUM_CLASSES)
+            and v5.shape[0] in (20, 23, 24, NUM_CLASSES)
             and vc.shape[0] == NUM_CLASSES
             and v5.shape[1:] == vc.shape[1:]
         )
@@ -640,7 +646,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--exact-v5-preserve",
         action="store_true",
-        help="Strictly freeze ALL v5 weights/BN stats (model.0..22, cv2, cv4, cv3.*.0/1, cv3.*.2[:20]) and train ONLY new classes 20..22 (varres, varcap, cap_plus) for mathematically zero legacy drift",
+        help="Strictly freeze ALL base weights/BN stats (model.0..22, cv2, cv4, cv3.*.0/1, cv3.*.2[:preserve_nc]) and train ONLY new classes [preserve_nc..nc-1] for mathematically zero legacy drift",
+    )
+    parser.add_argument(
+        "--preserve-nc",
+        type=int,
+        default=20,
+        help="Number of leading classes to preserve verbatim when --exact-v5-preserve or --soup-only is set (20 for v5->v6, 23 for v6.4->v6.5)",
     )
     parser.add_argument("--amp", action="store_true")
     parser.add_argument("--precision", choices=("fp16_weights", "fp32"), default="fp16_weights")
@@ -822,11 +834,12 @@ def main() -> None:
     model = YOLO(str(warmstart_pt))
     cache_val: Any = False if args.cache.lower() in ("false", "none", "0", "") else args.cache
 
+    preserve_nc = int(args.preserve_nc)
     if args.exact_v5_preserve:
-        # Snapshot exact v5 cls[:20] weights & lock EVERY layer/BN except cv3.*.2[20:23]
-        orig_cls20_ref: Dict[str, torch.Tensor] = {}
+        # Snapshot exact base cls[:preserve_nc] weights & lock EVERY layer/BN except cv3.*.2[preserve_nc:]
+        orig_cls_ref: Dict[str, torch.Tensor] = {}
 
-        def _lock_exact_v5_on_train_start(trainer: Any) -> None:
+        def _lock_exact_base_on_train_start(trainer: Any) -> None:
             m = trainer.model
             for name, param in m.named_parameters():
                 is_cls_out = name.startswith("model.23.cv3.") and (
@@ -834,10 +847,10 @@ def main() -> None:
                 )
                 if is_cls_out:
                     param.requires_grad = True
-                    orig_cls20_ref[name] = param.detach()[:20].clone()
+                    orig_cls_ref[name] = param.detach()[:preserve_nc].clone()
                     def _zero_legacy_grad(grad: torch.Tensor) -> torch.Tensor:
                         g = grad.clone()
-                        g[:20].zero_()
+                        g[:preserve_nc].zero_()
                         return g
                     param.register_hook(_zero_legacy_grad)
                 else:
@@ -853,16 +866,16 @@ def main() -> None:
                 if isinstance(mod, torch.nn.BatchNorm2d):
                     mod.eval()
 
-        def _restore_cls20_on_batch_end(trainer: Any) -> None:
+        def _restore_cls_on_batch_end(trainer: Any) -> None:
             with torch.no_grad():
                 for name, param in trainer.model.named_parameters():
-                    if name in orig_cls20_ref:
-                        ref = orig_cls20_ref[name].to(param.device, dtype=param.dtype)
-                        param.data[:20].copy_(ref)
+                    if name in orig_cls_ref:
+                        ref = orig_cls_ref[name].to(param.device, dtype=param.dtype)
+                        param.data[:preserve_nc].copy_(ref)
 
-        model.add_callback("on_train_start", _lock_exact_v5_on_train_start)
+        model.add_callback("on_train_start", _lock_exact_base_on_train_start)
         model.add_callback("on_train_epoch_start", _keep_bn_eval_on_epoch_start)
-        model.add_callback("on_train_batch_end", _restore_cls20_on_batch_end)
+        model.add_callback("on_train_batch_end", _restore_cls_on_batch_end)
     elif args.freeze is not None and int(args.freeze) > 0:
         # Lock BatchNorm running stats strictly in eval mode for frozen backbone/neck layers
         # `model.0..(freeze-1)` (and optionally `model.23.cv2`/`dfl` when --freeze-boxes is set)
@@ -948,8 +961,8 @@ def main() -> None:
         raise FileNotFoundError(f"No trained checkpoint found under {save_dir / 'weights'}")
 
     if args.exact_v5_preserve:
-        # Surgically transplant ONLY trained channels 20..22 onto bit-exact anchor!
-        exact_pt = save_dir / "weights" / "best_exact_v5.pt"
+        # Surgically transplant ONLY trained channels [preserve_nc..NUM_CLASSES-1] onto bit-exact anchor!
+        exact_pt = save_dir / "weights" / f"best_exact_{preserve_nc}cls.pt"
         soup_report = build_channel_aware_v5_v6_soup(
             anchor_weights,
             best_pt,
@@ -965,11 +978,12 @@ def main() -> None:
             cls_head_p4_alpha=0.0,
             cls_head_p4_res_alpha=0.0,
             cls_head_p5_alpha=0.0,
+            preserve_nc=preserve_nc,
             imgsz=args.imgsz,
             precision=args.precision,
             sample_image=sample_img,
         )
-        soup_report["mode"] = "exact_anchor_zero_drift_23cls"
+        soup_report["mode"] = f"exact_anchor_zero_drift_{NUM_CLASSES}cls"
         export_report = soup_report["export"]
         eval_pt = exact_pt
     elif args.cls_head_only_soup:

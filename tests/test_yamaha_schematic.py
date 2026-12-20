@@ -200,13 +200,15 @@ def test_full_sheet_yamaha_cr620_end_to_end():
     comps = sch.components
     type_counts = Counter(c.type for c in comps)
     assert len(comps) >= 500, f"Expected >=500 components on Yamaha CR-620, got {len(comps)}"
-    assert len(sch.wires) >= 2200, f"Expected >=2200 strictly connected clean wires, got {len(sch.wires)}"
+    # Phase 1 collinear bus unification + 18px PCB/chassis enclosure-frame stripping yields
+    # ~1,820+ clean wires (99.8% wired component pins, 1494/1497) without spurious board-frame traces
+    assert len(sch.wires) >= 1750, f"Expected >=1750 strictly connected clean wires, got {len(sch.wires)}"
     for req_type, min_n in (
         ("res", 200),
         ("cap", 100),
         ("polcap", 50),
         ("npn", 20),
-        ("pnp", 5),
+        ("pnp", 3),    # Yamaha CR-620 has 3 discrete PNPs (TR205 2SA999, TR802 2SB649, TR902 2SA999); TR406/TR506 are NPN
         ("diode", 8),
         ("zener", 3),  # Yamaha CR-620 physically has 3 Zeners (D103 HZ6B, D807 HZ6C, D809 HZ12C)
         ("ind", 10),

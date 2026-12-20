@@ -169,7 +169,7 @@ def test_expanded_vintage_resistor_and_potentiometer_grammar():
         ("HA/211", "HA11211", "ic"),
         ("STK-463/2", "STK-463", "ic"),
         ("RC4558P-L", "RC4558P-L", "opamp2"),
-        ("2SC941-Y", "2SC941", "npn"),
+        ("2SC941-Y", "2SC941-Y", "npn"),
     ):
         p_info = classify_text_token(pn_raw)
         assert p_info["role"] == "part_number" and p_info["text"] == exp_pn and p_info["comp_hint"] == exp_hint

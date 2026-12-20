@@ -1,62 +1,134 @@
 {
-  "audit_summary": "Verified all 5 Pass-1 boxes (2 gnd, 2 polcap, 1 res) as accurate and tight. Added 1 missed edge-truncated triangular opamp symbol with circled pins 16 and 14 on the right edge.",
-  "added_count": 1,
+  "audit_summary": "Verified all 14 Pass-1 detections against the clean tile. All components (2 gnd, 5 polcap, 1 cap, 5 res, 1 opamp) are accurately classified and tightly bounded; fuse F502 and red voltage callouts are correctly excluded, and no components were missed.",
+  "added_count": 0,
   "removed_count": 0,
   "reclassified_count": 0,
   "adjusted_count": 0,
   "objects": [
     {
       "cls": "gnd",
-      "ymin": 0,
-      "xmin": 856,
-      "ymax": 25,
-      "xmax": 917,
+      "ymin": 69,
+      "xmin": 443,
+      "ymax": 102,
+      "xmax": 492,
       "refdes": null,
       "part_number": null
     },
     {
       "cls": "polcap",
-      "ymin": 118,
-      "xmin": 875,
-      "ymax": 165,
-      "xmax": 914,
+      "ymin": 2,
+      "xmin": 517,
+      "ymax": 48,
+      "xmax": 550,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 5,
+      "xmin": 621,
+      "ymax": 44,
+      "xmax": 692,
+      "refdes": null,
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 190,
+      "xmin": 460,
+      "ymax": 234,
+      "xmax": 491,
       "refdes": "C501",
       "part_number": null
     },
     {
       "cls": "polcap",
-      "ymin": 305,
-      "xmin": 794,
-      "ymax": 350,
-      "xmax": 833,
+      "ymin": 370,
+      "xmin": 391,
+      "ymax": 412,
+      "xmax": 424,
       "refdes": "C502",
       "part_number": null
     },
     {
+      "cls": "opamp",
+      "ymin": 293,
+      "xmin": 505,
+      "ymax": 622,
+      "xmax": 951,
+      "refdes": "Q501-1",
+      "part_number": "STK-463"
+    },
+    {
       "cls": "res",
-      "ymin": 377,
-      "xmin": 870,
-      "ymax": 460,
-      "xmax": 909,
+      "ymin": 438,
+      "xmin": 456,
+      "ymax": 515,
+      "xmax": 487,
       "refdes": "R502",
       "part_number": null
     },
     {
       "cls": "gnd",
-      "ymin": 530,
-      "xmin": 860,
-      "ymax": 562,
-      "xmax": 922,
+      "ymin": 583,
+      "xmin": 448,
+      "ymax": 616,
+      "xmax": 497,
       "refdes": null,
       "part_number": null
     },
     {
-      "cls": "opamp",
-      "ymin": 240,
-      "xmin": 932,
-      "ymax": 557,
-      "xmax": 1000,
-      "refdes": null,
+      "cls": "res",
+      "ymin": 606,
+      "xmin": 840,
+      "ymax": 684,
+      "xmax": 870,
+      "refdes": "R508",
+      "part_number": null
+    },
+    {
+      "cls": "cap",
+      "ymin": 703,
+      "xmin": 645,
+      "ymax": 747,
+      "xmax": 675,
+      "refdes": "C504",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 706,
+      "xmin": 751,
+      "ymax": 740,
+      "xmax": 824,
+      "refdes": "R506",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 699,
+      "xmin": 941,
+      "ymax": 744,
+      "xmax": 974,
+      "refdes": "C506",
+      "part_number": null
+    },
+    {
+      "cls": "res",
+      "ymin": 819,
+      "xmin": 772,
+      "ymax": 854,
+      "xmax": 844,
+      "refdes": "R510",
+      "part_number": null
+    },
+    {
+      "cls": "polcap",
+      "ymin": 917,
+      "xmin": 583,
+      "ymax": 951,
+      "xmax": 621,
+      "refdes": "C508",
       "part_number": null
     }
   ]

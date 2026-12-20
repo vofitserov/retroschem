@@ -40,6 +40,9 @@ const CLASS_COLORS = Object.freeze({
   crossing: "#ef4444",
   varres: "#22d3ee",
   varcap: "#14b8a6",
+  cap_plus: "#f59e0b",
+  ext_port: "#f5a623",
+  ic_pin: "#818cf8",
   potentiometer: "#0ea5e9",
   trimmer: "#2dd4bf",
   switch: "#fbbf24",
@@ -79,17 +82,29 @@ const YOLO_CLASSES = Object.freeze([
   "gnd",
   "junction",
   "crossing",
+  "varres",
+  "varcap",
+  "cap_plus",
+  "ext_port",
+  "ic_pin",
+  "crystal",
 ]);
 
 const YOLO_PIN_NAMES = Object.freeze({
   gnd: ["gnd"],
   antenna: ["p0"],
+  ext_port: ["pin"],
+  ic_pin: ["pin", "exit"],
   junction: ["center"],
   crossing: ["center"],
+  cap_plus: ["center"],
   res: ["p0", "p1"],
+  varres: ["p0", "p1", "W"],
   cap: ["p0", "p1"],
+  varcap: ["p0", "p1"],
   polcap: ["pos", "neg"],
   ind: ["p0", "p1"],
+  crystal: ["p0", "p1", "gnd"],
   diode: ["anode", "cathode"],
   zener: ["anode", "cathode"],
   voltage: ["pos", "neg"],
@@ -148,17 +163,7 @@ const RESIZE_HANDLES = Object.freeze([
   { id: "w", fx: 0, fy: 0.5, cursor: "ew-resize" },
 ]);
 
-const EDGE_COLORS = Object.freeze({
-  TOP: "#38bdf8",
-  T: "#38bdf8",
-  BOTTOM: "#fb923c",
-  B: "#fb923c",
-  LEFT: "#2dd4bf",
-  L: "#2dd4bf",
-  RIGHT: "#c084fc",
-  R: "#c084fc",
-  BOARD: "#f5a623",
-});
+const EXT_PORT_COLOR = CLASS_COLORS.ext_port;
 
 const KIND_LABELS = Object.freeze({
   circuit: "Circuit",
@@ -175,8 +180,10 @@ function classColor(cls) {
   return CLASS_COLORS[String(cls || "").toLowerCase()] || "#60a5fa";
 }
 
-function edgeColor(side) {
-  return EDGE_COLORS[String(side || "").toUpperCase()] || "#c084fc";
+// Unified external port color — all external ports share one consistent component color
+// regardless of which board/module edge they sit on.
+function edgeColor(_side) {
+  return EXT_PORT_COLOR;
 }
 
 function formatKind(kind) {
@@ -1746,7 +1753,7 @@ function getCurrentModeItems() {
 
 function getItemGroupKey(item, mode) {
   if (mode === "ports") {
-    return String(item.edge_side || item.kind || "PORT").toUpperCase();
+    return "ext_port";
   }
   return String(item.cls || "unknown");
 }
@@ -1855,7 +1862,7 @@ function renderLabelsTable() {
   const headRow = document.createElement("tr");
   const cols =
     mode === "ports"
-      ? ["#", "Pin #", "Label", "Edge / Kind", "Pos (px)"]
+      ? ["#", "Pin #", "Label", "Type", "Pin (px)"]
       : mode === "gemini"
         ? ["#", "Class", "RefDes / Value / Part #", "BBox (px)"]
         : ["#", "Class", "BBox (px)", "Pins"];
@@ -1918,12 +1925,12 @@ function renderLabelsTable() {
       const edgeTd = document.createElement("td");
       const badge = el("span", "tbl-cls-badge");
       const dot = el("span", "cls-dot");
-      dot.style.background = edgeColor(item.edge_side);
+      dot.style.background = EXT_PORT_COLOR;
       badge.appendChild(dot);
-      badge.appendChild(document.createTextNode(`${item.edge_side || "BOARD"}${item.kind ? ` · ${item.kind}` : ""}`));
+      badge.appendChild(document.createTextNode("ext_port"));
       edgeTd.appendChild(badge);
       tr.appendChild(edgeTd);
-      tr.appendChild(el("td", "tbl-bbox tabular-nums", `${Math.round(item.x || 0)}, ${Math.round(item.y || 0)}`));
+      tr.appendChild(el("td", "tbl-bbox tabular-nums", `pin (${Math.round(item.x || 0)}, ${Math.round(item.y || 0)})`));
     } else if (mode === "gemini") {
       const clsTd = document.createElement("td");
       const badge = el("span", "tbl-cls-badge");
@@ -2271,8 +2278,7 @@ function renderPortsSvg(svg, ports) {
     const idx = port.index ?? arrIdx;
     const x = Number(port.x || 0);
     const y = Number(port.y || 0);
-    const side = String(port.edge_side || "BOARD").toUpperCase();
-    const color = edgeColor(side);
+    const color = EXT_PORT_COLOR;
 
     const g = svgEl("g", { class: "ov-item", "data-idx": String(idx) });
 
@@ -2327,7 +2333,7 @@ function renderPortsSvg(svg, ports) {
     if (state.overlays.tags) {
       const pin = port.pin_number ? `[${port.pin_number}] ` : "";
       const lbl = port.label_name || port.label || `Port ${idx}`;
-      const tagStr = `${pin}${lbl} · ${side}`;
+      const tagStr = `${pin}${lbl}`;
       const padX = 6;
       const h = 19;
       const w = Math.max(46, tagStr.length * 6.7 + padX * 2);
@@ -2417,7 +2423,7 @@ function describeItem(idx) {
   const imgH = detail.height || 1000;
 
   if (mode === "ports") {
-    return `Port #${idx}: pin ${item.pin_number || "—"} · ${item.label_name || item.label || "unnamed"} · ${item.edge_side || "BOARD"} (${Math.round(item.x || 0)}, ${Math.round(item.y || 0)} px)`;
+    return `External Port #${idx}: pin ${item.pin_number || "—"} · ${item.label_name || item.label || "unnamed"} · pin (${Math.round(item.x || 0)}, ${Math.round(item.y || 0)} px)`;
   }
   if (mode === "gemini") {
     const [x0, y0, bw, bh] = getBBoxPx(item, imgW, imgH);
@@ -3989,7 +3995,7 @@ function renderSelectedEditorPanel() {
   }
 
   if (mode === "ports") {
-    dotEl.style.background = edgeColor(item.edge_side);
+    dotEl.style.background = EXT_PORT_COLOR;
     titleEl.textContent = `External Port #${item.index}`;
 
     const row1 = el("div", "attr-grid-2");
@@ -4013,26 +4019,27 @@ function renderSelectedEditorPanel() {
 
     const row2 = el("div", "attr-grid-2");
     row2.appendChild(
-      makeLabeledSelect("Edge Side", [...EDGE_SIDES], item.edge_side || "BOARD", (val) => {
-        const beforeSnap = captureEditorSnapshot();
-        item.edge_side = val;
-        pushUndoSnapshot(beforeSnap, "ports");
-        refreshAfterEditorMutation();
-      })
-    );
-    row2.appendChild(
-      makeLabeledSelect("Kind", [...PORT_KINDS], item.kind || "terminal_post", (val) => {
+      makeLabeledSelect("Port Kind", [...PORT_KINDS], item.kind || "terminal_post", (val) => {
         const beforeSnap = captureEditorSnapshot();
         item.kind = val;
         pushUndoSnapshot(beforeSnap, "ports");
         refreshAfterEditorMutation();
       })
     );
+    row2.appendChild(
+      makeLabeledInput("Radius (px)", { type: "number", step: "0.5", min: "1", value: item.radius ?? "" }, (val) => {
+        const beforeSnap = captureEditorSnapshot();
+        const num = parseFloat(val);
+        item.radius = Number.isFinite(num) && num > 0 ? num : null;
+        pushUndoSnapshot(beforeSnap, "ports");
+        refreshAfterEditorMutation();
+      })
+    );
     body.appendChild(row2);
 
-    const row3 = el("div", "attr-grid-4");
+    const row3 = el("div", "attr-grid-2");
     row3.appendChild(
-      makeLabeledInput("X (px)", { type: "number", step: "0.5", "data-attr": "port-x", value: Math.round(item.x * 10) / 10 }, (val) => {
+      makeLabeledInput("Pin X (px)", { type: "number", step: "0.5", "data-attr": "port-x", value: Math.round(item.x * 10) / 10 }, (val) => {
         const num = parseFloat(val);
         if (!Number.isFinite(num)) return;
         const beforeSnap = captureEditorSnapshot();
@@ -4043,21 +4050,12 @@ function renderSelectedEditorPanel() {
       })
     );
     row3.appendChild(
-      makeLabeledInput("Y (px)", { type: "number", step: "0.5", "data-attr": "port-y", value: Math.round(item.y * 10) / 10 }, (val) => {
+      makeLabeledInput("Pin Y (px)", { type: "number", step: "0.5", "data-attr": "port-y", value: Math.round(item.y * 10) / 10 }, (val) => {
         const num = parseFloat(val);
         if (!Number.isFinite(num)) return;
         const beforeSnap = captureEditorSnapshot();
         item.y = clampNum(num, 0, imgH);
         syncPortGeom(item, imgW, imgH);
-        pushUndoSnapshot(beforeSnap, "ports");
-        refreshAfterEditorMutation();
-      })
-    );
-    row3.appendChild(
-      makeLabeledInput("Radius", { type: "number", step: "0.5", min: "1", value: item.radius ?? "" }, (val) => {
-        const beforeSnap = captureEditorSnapshot();
-        const num = parseFloat(val);
-        item.radius = Number.isFinite(num) && num > 0 ? num : null;
         pushUndoSnapshot(beforeSnap, "ports");
         refreshAfterEditorMutation();
       })

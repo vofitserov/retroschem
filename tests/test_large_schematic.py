@@ -889,6 +889,8 @@ def test_full_sheet_pioneer_sx550_9527x6806_end_to_end_and_12_tile_gemini_accura
         tile_comps = []
         tile_centers = []
         for c in comps:
+            if c.type == "ext_port":
+                continue
             if not c.source_bbox or len(c.source_bbox) != 4:
                 continue
             bx, by, bw, bh = c.source_bbox

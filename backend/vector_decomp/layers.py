@@ -67,7 +67,7 @@ from backend.vintage_library import (
     transform_point,
 )
 
-from .diode_verifier import reconcile_diodes_and_polcaps_pixel
+from .diode_verifier import classify_diode_or_polcap, reconcile_diodes_and_polcaps_pixel
 from .element_classifier import classify_vector_elements
 from .external_ports import ExternalPort, detect_external_edge_ports
 from .graph_tracer import (
@@ -172,6 +172,10 @@ class TextLayer:
     counts_by_category: Dict[str, int] = field(default_factory=dict)
     counts_by_direction: Dict[str, int] = field(default_factory=dict)
     symbol_no_text_binary: Optional[np.ndarray] = None
+    pass1_boxes_erased: int = 0
+    pass2_residual_detected: int = 0
+    pass2_boxes_cleaned: int = 0
+    pass2_pixels_cleaned: int = 0
 
     def to_summary_dict(self) -> Dict[str, Any]:
         return {
@@ -180,6 +184,10 @@ class TextLayer:
             "healed_intersections": int(self.healed_intersections),
             "counts_by_category": dict(self.counts_by_category),
             "counts_by_direction": dict(self.counts_by_direction),
+            "pass1_boxes_erased": int(self.pass1_boxes_erased),
+            "pass2_residual_detected": int(self.pass2_residual_detected),
+            "pass2_boxes_cleaned": int(self.pass2_boxes_cleaned),
+            "pass2_pixels_cleaned": int(self.pass2_pixels_cleaned),
         }
 
 
@@ -221,6 +229,7 @@ class ComponentsLayer:
             "components_by_type": dict(type_counts),
             "varres": int(type_counts.get("varres", 0)),
             "varcap": int(type_counts.get("varcap", 0)),
+            "crystal": int(type_counts.get("crystal", 0)),
             "cap_plus_marks": len(self.plus_marks),
             "plus_junctions_suppressed": int(self.plus_junctions_suppressed),
             "dot_junctions": len(self.dot_junctions),
@@ -488,6 +497,7 @@ def build_layers_catalog(
         "by_type": dict(comp_by_type),
         "varres": int(comp_by_type.get("varres", 0)),
         "varcap": int(comp_by_type.get("varcap", 0)),
+        "crystal": int(comp_by_type.get("crystal", 0)),
         "polcaps": int(comp_by_type.get("polcap", 0)),
         "cap_plus_marks": len(pm_items),
         "plus_junctions_suppressed": int(comp_summary.get("plus_junctions_suppressed", 0)),
@@ -812,22 +822,40 @@ def _paint_erased_pixels_on_gray_and_bgr(
     clean_bin: np.ndarray,
     orig_gray: np.ndarray,
     orig_bgr: Optional[np.ndarray],
+    *,
+    extra_erase_mask: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
     """
-    Paint masked-out pixels (and their 1px anti-aliased fringe strictly outside surviving ink)
+    Paint masked-out pixels (including unbinarized faint-gray / red-ink text pixels in
+    `extra_erase_mask`, plus their 1px anti-aliased fringe strictly outside surviving ink)
     to clean local paper white on grayscale & BGR copies while restoring exact original ink
     wherever `clean_bin > 0` (including healed wire intersections).
     """
     erased = (orig_bin > 0) & (clean_bin == 0)
-    if not np.any(erased):
+    has_extra = (
+        extra_erase_mask is not None
+        and extra_erase_mask.shape[:2] == orig_bin.shape[:2]
+        and bool(np.any(extra_erase_mask > 0))
+    )
+    if not np.any(erased) and not has_extra:
         return orig_gray.copy(), (orig_bgr.copy() if orig_bgr is not None else None)
 
     k3 = np.ones((3, 3), dtype=np.uint8)
-    erased_u8 = erased.astype(np.uint8) * 255
     surv_u8 = (clean_bin > 0).astype(np.uint8) * 255
     surv_dil = cv2.dilate(surv_u8, k3) > 0
+
+    if has_extra and extra_erase_mask is not None:
+        extra_safe = (extra_erase_mask > 0) & (~surv_dil)
+        erased_all = erased | extra_safe
+    else:
+        erased_all = erased
+
+    if not np.any(erased_all):
+        return orig_gray.copy(), (orig_bgr.copy() if orig_bgr is not None else None)
+
+    erased_u8 = erased_all.astype(np.uint8) * 255
     halo_safe = (cv2.dilate(erased_u8, k3) > 0) & (~surv_dil)
-    clear_mask = erased | halo_safe
+    clear_mask = erased_all | halo_safe
 
     bg_pixels = orig_gray[orig_bin == 0]
     if bg_pixels.size >= 64:
@@ -1214,12 +1242,15 @@ def extract_text_layer(
 
     # Read OCR directly from crisp original scan so decimal dots (e.g. '4.7M') and labels
     # adjacent to module borders (e.g. 'R60 3.6K') stay 100% intact!
+    erasure_info: Dict[str, Any] = {}
     ocr_tokens, orig_no_text_bin = extract_ocr_tokens(
         bg_layer.orig_gray,
         bg_layer.orig_binary,
         is_dense_sheet=is_dense_sheet,
         min_wire_length=min_wire_length,
         bgr=bg_layer.orig_bgr,
+        erasure_out=erasure_info,
+        stroke_w=bg_layer.stroke_width,
     )
 
     # Guarantee direction, angle_deg, and semantic category on every token
@@ -1250,6 +1281,7 @@ def extract_text_layer(
         max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
     )
     pure_text_mask = ((bg_layer.orig_binary > 0) & (orig_healed == 0)).astype(np.uint8) * 255
+    gray_erase_mask: Optional[np.ndarray] = erasure_info.get("gray_erase_mask")
 
     # 1. Layer 4 wire canvas: bg_layer.clean_binary (100% dotted-free) minus text + intersection healing
     raw_l4_bin = bg_layer.clean_binary.copy()
@@ -1273,13 +1305,82 @@ def extract_text_layer(
         max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
     )
 
-    final_text_mask = ((bg_layer.clean_binary > 0) & (no_text_binary == 0)).astype(np.uint8) * 255
     no_text_gray, no_text_bgr = _paint_erased_pixels_on_gray_and_bgr(
         sym_bin_base,
         symbol_no_text_binary,
         sym_gray_base,
         sym_bgr_base,
+        extra_erase_mask=gray_erase_mask,
     )
+
+    # 3. Optional lightweight closed-loop Pass-2 verify-and-clean on `no_text_gray`
+    p1_erased_cnt = len(erasure_info.get("erased_boxes") or ())
+    p2_detected = 0
+    p2_cleaned = 0
+    p2_pixels_cleaned = 0
+    try:
+        from .ocr_recall_config import get_ocr_recall_config
+
+        active_cfg = get_ocr_recall_config()
+    except Exception:
+        active_cfg = None
+
+    if active_cfg is not None and getattr(active_cfg, "text_remover_enable_pass2_cleanup", False):
+        try:
+            from .text_remover import verify_and_clean_residual_text_pass2
+
+            p2_res, p2_telem = verify_and_clean_residual_text_pass2(
+                no_text_gray,
+                symbol_no_text_binary,
+                no_text_bgr=no_text_bgr,
+                pass1_boxes=erasure_info.get("pass1_boxes") or (),
+                min_wire_length=min_wire_length,
+                stroke_w=bg_layer.stroke_width,
+                cfg=active_cfg,
+            )
+            p2_detected = int(p2_telem.get("pass2_detected", 0))
+            p2_cleaned = int(p2_telem.get("pass2_cleaned", 0))
+            p2_pixels_cleaned = int(p2_telem.get("pass2_pixels_cleaned", 0))
+
+            p2_bin_mask = p2_res.bin_erase_mask
+            p2_gray_mask = p2_res.gray_erase_mask
+            if np.any(p2_bin_mask > 0) or np.any(p2_gray_mask > 0):
+                if np.any(p2_bin_mask > 0):
+                    raw_l4_p2 = no_text_binary.copy()
+                    raw_l4_p2[p2_bin_mask > 0] = 0
+                    no_text_binary, healed_p2 = heal_wire_intersections_across_mask(
+                        no_text_binary,
+                        p2_bin_mask,
+                        raw_l4_p2,
+                        stroke_w=bg_layer.stroke_width,
+                        max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
+                    )
+                    healed_cnt += int(healed_p2)
+
+                    raw_l3_p2 = symbol_no_text_binary.copy()
+                    raw_l3_p2[p2_bin_mask > 0] = 0
+                    symbol_no_text_binary, _ = heal_wire_intersections_across_mask(
+                        symbol_no_text_binary,
+                        p2_bin_mask,
+                        raw_l3_p2,
+                        stroke_w=bg_layer.stroke_width,
+                        max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
+                    )
+
+                combined_gray_mask = p2_gray_mask
+                if gray_erase_mask is not None and gray_erase_mask.shape[:2] == p2_gray_mask.shape[:2]:
+                    combined_gray_mask = cv2.bitwise_or(gray_erase_mask, p2_gray_mask)
+                no_text_gray, no_text_bgr = _paint_erased_pixels_on_gray_and_bgr(
+                    sym_bin_base,
+                    symbol_no_text_binary,
+                    sym_gray_base,
+                    sym_bgr_base,
+                    extra_erase_mask=combined_gray_mask,
+                )
+        except Exception:
+            pass
+
+    final_text_mask = ((bg_layer.clean_binary > 0) & (no_text_binary == 0)).astype(np.uint8) * 255
 
     return TextLayer(
         tokens=ocr_tokens,
@@ -1291,12 +1392,483 @@ def extract_text_layer(
         counts_by_category=dict(cat_counts),
         counts_by_direction=dict(dir_counts),
         symbol_no_text_binary=symbol_no_text_binary,
+        pass1_boxes_erased=p1_erased_cnt,
+        pass2_residual_detected=p2_detected,
+        pass2_boxes_cleaned=p2_cleaned,
+        pass2_pixels_cleaned=p2_pixels_cleaned,
     )
 
 
 # ---------------------------------------------------------------------------
 # Layer 3: Components Layer (Symbols + Dot/T Junctions + Crossings + External Ports)
 # ---------------------------------------------------------------------------
+
+_BJT_FET_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
+
+
+def _bbox_iou_xywh(
+    a: Tuple[int, int, int, int],
+    b: Tuple[int, int, int, int],
+) -> float:
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1 = max(ax1, bx1)
+    iy1 = max(ay1, by1)
+    ix2 = min(ax2, bx2)
+    iy2 = min(ay2, by2)
+    iw = max(0, ix2 - ix1)
+    ih = max(0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0:
+        return 0.0
+    union = aw * ah + bw * bh - inter
+    return float(inter) / float(max(1, union))
+
+
+def _filter_and_rescue_text_removed_vision_dets(
+    vision_res: Any,
+    *,
+    sym_bin: np.ndarray,
+    text_mask: Optional[np.ndarray],
+    no_text_gray: np.ndarray,
+    no_text_bgr: Optional[np.ndarray],
+    base_conf: float,
+) -> None:
+    """
+    Post-filter YOLOv11n-pose detections on the text-free canvas:
+      1. Drop empty/text-erased circled-badge false-positive BJTs/FETs (e.g.
+         circled IC pin badges whose interior pin digits were erased cleanly,
+         leaving a hollow circle that mimics a transistor outline, or low-conf
+         edge-clipped hollow holes).
+      2. Rescue low-confidence (`0.18 <= conf < base_conf`) `diode`/`zener`
+         detections ONLY when strict pixel-profile geometry (`classify_diode_or_polcap`)
+         unambiguously confirms a solid/winged diode with dual leads.
+    """
+    dets = list(getattr(vision_res, "detections", None) or [])
+    if not dets:
+        return
+    h, w = sym_bin.shape[:2]
+    has_tm = (
+        text_mask is not None
+        and isinstance(text_mask, np.ndarray)
+        and text_mask.shape[:2] == (h, w)
+    )
+
+    kept: List[Any] = []
+    low_diode_cands: List[Any] = []
+
+    for det in dets:
+        conf = float(getattr(det, "confidence", 0.0))
+        ctype = str(getattr(det, "comp_type", ""))
+        if conf < base_conf:
+            if ctype in ("diode", "zener") and conf >= 0.18:
+                low_diode_cands.append(det)
+            continue
+
+        if ctype in _BJT_FET_TYPES:
+            bx, by, bw, bh = det.bbox
+            if bw >= 12 and bh >= 12:
+                x0 = max(0, bx + int(round(bw * 0.27)))
+                x1 = min(w, bx + int(round(bw * 0.73)))
+                y0 = max(0, by + int(round(bh * 0.27)))
+                y1 = min(h, by + int(round(bh * 0.73)))
+                if x1 > x0 and y1 > y0:
+                    area = float((x1 - x0) * (y1 - y0))
+                    core_ink = float(np.count_nonzero(sym_bin[y0:y1, x0:x1])) / area
+                    core_txt = (
+                        float(np.count_nonzero(text_mask[y0:y1, x0:x1])) / area
+                        if has_tm
+                        else 0.0
+                    )
+                    touches_edge = (
+                        bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2)
+                    )
+                    is_empty_core = core_ink < 0.04
+                    is_erased_badge = (
+                        core_txt >= 0.06
+                        and core_ink <= 0.30
+                        and core_txt >= 0.45 * max(core_ink, 1e-6)
+                    )
+                    is_edge_hollow = touches_edge and conf < 0.38 and core_ink < 0.28
+                    # Also catch stretched BJT false positives (e.g. a circled IC pin badge
+                    # fused with adjacent hatched IC interior, aspect >= 1.35) where one
+                    # `sq x sq` end-square is an empty text-erased badge circle!
+                    is_stretched_erased_badge = False
+                    if (
+                        has_tm
+                        and not (is_empty_core or is_erased_badge or is_edge_hollow)
+                        and max(bw, bh) >= int(round(1.35 * min(bw, bh)))
+                    ):
+                        sq = min(bw, bh)
+                        end_squares = (
+                            [(bx, by, sq, sq), (bx, by + bh - sq, sq, sq)]
+                            if bh >= bw
+                            else [(bx, by, sq, sq), (bx + bw - sq, by, sq, sq)]
+                        )
+                        for sx, sy, sw, sh in end_squares:
+                            ex0 = max(0, sx + int(round(sw * 0.25)))
+                            ex1 = min(w, sx + int(round(sw * 0.75)))
+                            ey0 = max(0, sy + int(round(sh * 0.25)))
+                            ey1 = min(h, sy + int(round(sh * 0.75)))
+                            if ex1 > ex0 and ey1 > ey0:
+                                e_area = float((ex1 - ex0) * (ey1 - ey0))
+                                e_ink = float(np.count_nonzero(sym_bin[ey0:ey1, ex0:ex1])) / e_area
+                                e_txt = float(np.count_nonzero(text_mask[ey0:ey1, ex0:ex1])) / e_area
+                                if e_txt >= 0.10 and e_ink <= 0.14 and e_txt >= 1.2 * max(e_ink, 1e-6):
+                                    is_stretched_erased_badge = True
+                                    break
+                    if is_empty_core or is_erased_badge or is_edge_hollow or is_stretched_erased_badge:
+                        continue
+        elif ctype in ("cap", "polcap") and len(getattr(det, "keypoints", None) or ()) >= 2:
+            # Guard against collapsed or deeply-recessed YOLO-pose keypoints on near-square
+            # capacitors (e.g. both keypoints clustered inside the plates < 55% of min(bw, bh),
+            # which leaves cap_polarity_detector guessing orientation or strands a port deep
+            # inside the masked body away from its lead wire!): probe the actual wire lead
+            # strips outside the L/R vs T/B bbox edges in `sym_bin` and anchor onto the leads.
+            bx, by, bw, bh = det.bbox
+            k0, k1 = det.keypoints[0], det.keypoints[1]
+            k_dist = math.hypot(float(k0.x) - float(k1.x), float(k0.y) - float(k1.y))
+            if min(bw, bh) >= 14 and k_dist < 0.55 * float(min(bw, bh)):
+                pad_s = max(5, min(12, int(round(0.25 * min(bw, bh)))))
+                mx0 = max(0, bx + int(round(0.25 * bw)))
+                mx1 = min(w, bx + int(round(0.75 * bw)))
+                my0 = max(0, by + int(round(0.25 * bh)))
+                my1 = min(h, by + int(round(0.75 * bh)))
+                l_strip = sym_bin[my0:my1, max(0, bx - pad_s) : max(0, bx)]
+                r_strip = sym_bin[my0:my1, min(w, bx + bw) : min(w, bx + bw + pad_s)]
+                t_strip = sym_bin[max(0, by - pad_s) : max(0, by), mx0:mx1]
+                b_strip = sym_bin[min(h, by + bh) : min(h, by + bh + pad_s), mx0:mx1]
+                l_cov = float((l_strip > 0).any(axis=0).mean()) if l_strip.size > 0 else 0.0
+                r_cov = float((r_strip > 0).any(axis=0).mean()) if r_strip.size > 0 else 0.0
+                t_cov = float((t_strip > 0).any(axis=1).mean()) if t_strip.size > 0 else 0.0
+                b_cov = float((b_strip > 0).any(axis=1).mean()) if b_strip.size > 0 else 0.0
+                cx_b = float(bx) + 0.5 * float(bw)
+                cy_b = float(by) + 0.5 * float(bh)
+                if min(l_cov, r_cov) >= 0.45 and max(t_cov, b_cov) < 0.25:
+                    if float(k0.x) <= float(k1.x):
+                        k0.x, k0.y = float(bx) + 0.12 * float(bw), cy_b
+                        k1.x, k1.y = float(bx) + 0.88 * float(bw), cy_b
+                    else:
+                        k0.x, k0.y = float(bx) + 0.88 * float(bw), cy_b
+                        k1.x, k1.y = float(bx) + 0.12 * float(bw), cy_b
+                elif min(t_cov, b_cov) >= 0.45 and max(l_cov, r_cov) < 0.25:
+                    if float(k0.y) <= float(k1.y):
+                        k0.x, k0.y = cx_b, float(by) + 0.12 * float(bh)
+                        k1.x, k1.y = cx_b, float(by) + 0.88 * float(bh)
+                    else:
+                        k0.x, k0.y = cx_b, float(by) + 0.88 * float(bh)
+                        k1.x, k1.y = cx_b, float(by) + 0.12 * float(bh)
+
+            # Also trim junction-dot overhang off a cap/polcap edge when a confirmed
+            # `vision_res.junction` sits within <= 14px outside the edge and there is a
+            # clear thin lead-wire pinch between the overhang and the wide capacitor plate
+            # (prevents `_expand_plate_edges` from walking up into an adjacent bus junction dot!).
+            juncs_v = list(getattr(vision_res, "junctions", None) or ())
+            if juncs_v and bw >= 16 and bh >= 16:
+                cx_m0 = max(0, bx + int(round(0.15 * bw)))
+                cx_m1 = min(w, bx + int(round(0.85 * bw)))
+                cy_m0 = max(0, by + int(round(0.15 * bh)))
+                cy_m1 = min(h, by + int(round(0.85 * bh)))
+                pinch_max_w = max(9, int(round(0.35 * bw)))
+                plate_min_w = max(14, int(round(0.55 * bw)))
+                pinch_max_h = max(9, int(round(0.35 * bh)))
+                plate_min_h = max(14, int(round(0.55 * bh)))
+                for jv in juncs_v:
+                    jx, jy = float(jv.x), float(jv.y)
+                    # Top edge overhang toward a junction directly above
+                    if bx <= jx <= bx + bw and 0.0 < (float(by) - jy) <= 14.0 and bh >= 24:
+                        max_trim = min(10, bh - 20)
+                        pinch_y: Optional[int] = None
+                        for dy_t in range(max_trim + 1):
+                            ry = by + dy_t
+                            if 0 <= ry < h:
+                                rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
+                                if rw_ink <= pinch_max_w:
+                                    pinch_y = ry
+                                elif pinch_y is not None and rw_ink >= plate_min_w:
+                                    break
+                        if pinch_y is not None and pinch_y > by:
+                            plate_below = any(
+                                int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
+                                for py_c in range(pinch_y + 1, min(h, pinch_y + 7))
+                            )
+                            if plate_below:
+                                new_bh = (by + bh) - pinch_y
+                                if new_bh >= 20:
+                                    det.bbox = (bx, pinch_y, bw, new_bh)
+                                    by, bh = pinch_y, new_bh
+                                    for kp in det.keypoints[:2]:
+                                        if float(kp.y) < float(by) + 1.0:
+                                            kp.y = float(by) + 2.0
+                    # Bottom edge overhang toward a junction directly below
+                    elif bx <= jx <= bx + bw and 0.0 < (jy - float(by + bh)) <= 14.0 and bh >= 24:
+                        max_trim = min(10, bh - 20)
+                        pinch_y = None
+                        for dy_t in range(max_trim + 1):
+                            ry = (by + bh - 1) - dy_t
+                            if 0 <= ry < h:
+                                rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
+                                if rw_ink <= pinch_max_w:
+                                    pinch_y = ry
+                                elif pinch_y is not None and rw_ink >= plate_min_w:
+                                    break
+                        if pinch_y is not None and pinch_y < (by + bh - 1):
+                            plate_above = any(
+                                int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
+                                for py_c in range(max(0, pinch_y - 6), pinch_y)
+                            )
+                            if plate_above:
+                                new_bh = (pinch_y + 1) - by
+                                if new_bh >= 20:
+                                    det.bbox = (bx, by, bw, new_bh)
+                                    bh = new_bh
+                                    for kp in det.keypoints[:2]:
+                                        if float(kp.y) > float(by + bh) - 1.0:
+                                            kp.y = float(by + bh) - 2.0
+                    # Left edge overhang toward a junction directly left
+                    elif by <= jy <= by + bh and 0.0 < (float(bx) - jx) <= 14.0 and bw >= 24:
+                        max_trim = min(10, bw - 20)
+                        pinch_x: Optional[int] = None
+                        for dx_t in range(max_trim + 1):
+                            rx = bx + dx_t
+                            if 0 <= rx < w:
+                                rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
+                                if rh_ink <= pinch_max_h:
+                                    pinch_x = rx
+                                elif pinch_x is not None and rh_ink >= plate_min_h:
+                                    break
+                        if pinch_x is not None and pinch_x > bx:
+                            plate_right = any(
+                                int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
+                                for px_c in range(pinch_x + 1, min(w, pinch_x + 7))
+                            )
+                            if plate_right:
+                                new_bw = (bx + bw) - pinch_x
+                                if new_bw >= 20:
+                                    det.bbox = (pinch_x, by, new_bw, bh)
+                                    bx, bw = pinch_x, new_bw
+                                    for kp in det.keypoints[:2]:
+                                        if float(kp.x) < float(bx) + 1.0:
+                                            kp.x = float(bx) + 2.0
+                    # Right edge overhang toward a junction directly right
+                    elif by <= jy <= by + bh and 0.0 < (jx - float(bx + bw)) <= 14.0 and bw >= 24:
+                        max_trim = min(10, bw - 20)
+                        pinch_x = None
+                        for dx_t in range(max_trim + 1):
+                            rx = (bx + bw - 1) - dx_t
+                            if 0 <= rx < w:
+                                rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
+                                if rh_ink <= pinch_max_h:
+                                    pinch_x = rx
+                                elif pinch_x is not None and rh_ink >= plate_min_h:
+                                    break
+                        if pinch_x is not None and pinch_x < (bx + bw - 1):
+                            plate_left = any(
+                                int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
+                                for px_c in range(max(0, pinch_x - 6), pinch_x)
+                            )
+                            if plate_left:
+                                new_bw = (pinch_x + 1) - bx
+                                if new_bw >= 20:
+                                    det.bbox = (bx, by, new_bw, bh)
+                                    bw = new_bw
+                                    for kp in det.keypoints[:2]:
+                                        if float(kp.x) > float(bx + bw) - 1.0:
+                                            kp.x = float(bx + bw) - 2.0
+        kept.append(det)
+
+    for cand in low_diode_cands:
+        cbx, cby, cbw, cbh = cand.bbox
+        if cbw < 10 or cbh < 10:
+            continue
+        ccx = cbx + 0.5 * cbw
+        ccy = cby + 0.5 * cbh
+        overlaps = False
+        for k in kept:
+            if _bbox_iou_xywh(cand.bbox, k.bbox) >= 0.20:
+                overlaps = True
+                break
+            kx, ky, kw, kh = k.bbox
+            if kx <= ccx <= kx + kw and ky <= ccy <= ky + kh:
+                overlaps = True
+                break
+        if overlaps:
+            continue
+        try:
+            analysis = classify_diode_or_polcap(
+                sym_bin,
+                cand.bbox,
+                gray=no_text_gray,
+                bgr=no_text_bgr,
+            )
+        except Exception:
+            continue
+        if (
+            analysis.verdict in ("diode", "zener")
+            and (not analysis.has_zero_gap)
+            and analysis.score >= 2.75
+            and analysis.corr >= 0.93
+            and analysis.tri_fill >= 0.90
+            and analysis.lead_score >= 1.50
+        ):
+            cand.comp_type = analysis.verdict
+            cand.confidence = max(float(cand.confidence), 0.34)
+            kept.append(cand)
+
+    vision_res.detections = kept
+
+
+def _has_uncovered_dip_ic_signature(
+    vision_res: Any,
+    text_tokens: Sequence[AnnotatedTextToken],
+) -> bool:
+    """
+    Fast (<0.2ms) check for whether Layer 2 erased interior text of an unhatched
+    rectangular DIP IC (e.g. HA1156W, HA1137, or aligned pin numbers 1..16 inside
+    a full or edge-clipped IC body) that YOLOv11n-pose missed or only half-boxed
+    on the completely hollow white `no_text_gray` canvas.
+    """
+    dets = list(getattr(vision_res, "detections", None) or [])
+    strong_ics = [
+        d.bbox
+        for d in dets
+        if str(getattr(d, "comp_type", "")) == "ic" and float(getattr(d, "confidence", 0.0)) >= 0.78
+    ]
+    # Any weak/partial IC detection (< 0.78, e.g. half-boxed edge-clipped DIP IC) warrants check
+    if any(
+        str(getattr(d, "comp_type", "")) == "ic" and float(getattr(d, "confidence", 0.0)) < 0.78
+        for d in dets
+    ):
+        return True
+
+    def _in_strong_ic(cx: float, cy: float) -> bool:
+        for ix, iy, iw, ih in strong_ics:
+            if (ix - 8) <= cx <= (ix + iw + 8) and (iy - 8) <= cy <= (iy + ih + 8):
+                return True
+        return False
+
+    pin_pts: List[Tuple[float, float]] = []
+    for tok in text_tokens:
+        if _in_strong_ic(tok.cx, tok.cy):
+            continue
+        if tok.role == "part_number" and tok.comp_hint in ("ic", "opamp", "opamp2"):
+            return True
+        txt_s = (tok.text or "").strip()
+        if txt_s.isdigit():
+            val = int(txt_s)
+            if 1 <= val <= 64 and max(tok.bbox[2], tok.bbox[3]) <= 72:
+                pin_pts.append((float(tok.cx), float(tok.cy)))
+
+    # >= 3 uncovered small pin-number digits aligned on a horizontal row or vertical column
+    # (classic DIP IC pin numbering along top/bottom or left/right interior walls!)
+    n_p = len(pin_pts)
+    if n_p >= 3:
+        for i in range(n_p):
+            xi, yi = pin_pts[i]
+            h_row = [
+                xj
+                for j, (xj, yj) in enumerate(pin_pts)
+                if abs(yj - yi) <= 22.0 and abs(xj - xi) <= 520.0
+            ]
+            if len(h_row) >= 3 and (max(h_row) - min(h_row)) >= 60.0:
+                return True
+            v_col = [
+                yj
+                for j, (xj, yj) in enumerate(pin_pts)
+                if abs(xj - xi) <= 22.0 and abs(yj - yi) <= 520.0
+            ]
+            if len(v_col) >= 3 and (max(v_col) - min(v_col)) >= 60.0:
+                return True
+    return False
+
+
+def _maybe_rescue_erased_dip_ics(
+    detector: Any,
+    vision_res: Any,
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+) -> None:
+    """
+    When Layer 2 cleanly erases all interior text (`HA1156W-P`, `HA1137`, pin digits
+    `1..14`) from an unhatched rectangular DIP IC, `no_text_gray` leaves a blank
+    white rectangle that YOLOv11n-pose (trained on labeled DIP ICs) can miss or
+    half-box. Whenever `_has_uncovered_dip_ic_signature` fires, run a targeted
+    `ic`-only lookup on `bg_layer.clean_gray` and merge ONLY confirmed `ic` boxes
+    (`conf >= 0.55`) that enclose erased interior tokens — keeping `Text Removed`
+    100% text-free while restoring full DIP IC recall!
+    """
+    if vision_res is None or not text_layer.tokens:
+        return
+    if not _has_uncovered_dip_ic_signature(vision_res, text_layer.tokens):
+        return
+    try:
+        clean_vr = detector.detect(bg_layer.clean_gray)
+    except Exception:
+        return
+    if clean_vr is None or not getattr(clean_vr, "detections", None):
+        return
+
+    cur_dets = list(getattr(vision_res, "detections", None) or [])
+    for cand in clean_vr.detections:
+        if str(getattr(cand, "comp_type", "")) != "ic":
+            continue
+        c_conf = float(getattr(cand, "confidence", 0.0))
+        if c_conf < 0.55:
+            continue
+        cx0, cy0, cw, ch = cand.bbox
+        cx1, cy1 = cx0 + cw, cy0 + ch
+        if cw < 32 or ch < 24:
+            continue
+
+        # Must actually enclose interior erased text (an IC part number or >= 3 tokens)
+        has_ic_pn = False
+        enclosed_toks = 0
+        for tok in text_layer.tokens:
+            if (cx0 - 8) <= tok.cx <= (cx1 + 8) and (cy0 - 8) <= tok.cy <= (cy1 + 8):
+                enclosed_toks += 1
+                if tok.role == "part_number" and tok.comp_hint in ("ic", "opamp", "opamp2"):
+                    has_ic_pn = True
+        if not has_ic_pn and enclosed_toks < 3:
+            continue
+
+        # Check overlap with existing `ic` detections: replace a weaker/partial half-box
+        # (like tile_06's 0.60 half-box inside the 0.91 full IC) or append if new!
+        matched_idx: Optional[int] = None
+        should_skip = False
+        c_area = float(max(1, cw * ch))
+        for idx, ex in enumerate(cur_dets):
+            if str(getattr(ex, "comp_type", "")) != "ic":
+                continue
+            ex0, ey0, ew, eh = ex.bbox
+            ex1, ey1 = ex0 + ew, ey0 + eh
+            ix0, iy0 = max(cx0, ex0), max(cy0, ey0)
+            ix1, iy1 = min(cx1, ex1), min(cy1, ey1)
+            inter = max(0, ix1 - ix0) * max(0, iy1 - iy0)
+            if inter <= 0:
+                continue
+            ex_area = float(max(1, ew * eh))
+            iou = float(inter) / float(max(1.0, c_area + ex_area - inter))
+            contain_min = float(inter) / float(min(c_area, ex_area))
+            if iou >= 0.25 or contain_min >= 0.45:
+                ex_conf = float(getattr(ex, "confidence", 0.0))
+                if (c_conf >= ex_conf + 0.08 and c_area >= ex_area * 1.15) or (
+                    c_conf >= ex_conf + 0.15
+                ):
+                    matched_idx = idx
+                else:
+                    should_skip = True
+                break
+        if should_skip:
+            continue
+        if matched_idx is not None:
+            cur_dets[matched_idx] = cand
+        else:
+            cur_dets.append(cand)
+
+    vision_res.detections = cur_dets
+
 
 def extract_components_layer(
     bg_layer: BackgroundLayer,
@@ -1358,7 +1930,32 @@ def extract_components_layer(
         try:
             detector = _get_vision_detector()
             if detector is not None and detector.is_available:
-                vision_res = detector.detect(text_layer.no_text_gray)
+                base_conf = float(getattr(detector, "conf_threshold", 0.25))
+                t_trig = int(getattr(detector, "tile_trigger_px", 1100))
+                im_h, im_w = text_layer.no_text_gray.shape[:2]
+                if max(im_h, im_w) <= t_trig and base_conf > 0.18:
+                    vision_res = detector.detect(
+                        text_layer.no_text_gray,
+                        conf_threshold=0.18,
+                    )
+                else:
+                    vision_res = detector.detect(text_layer.no_text_gray)
+                if vision_res is not None and getattr(vision_res, "detections", None):
+                    _filter_and_rescue_text_removed_vision_dets(
+                        vision_res,
+                        sym_bin=sym_bin,
+                        text_mask=text_layer.text_mask,
+                        no_text_gray=text_layer.no_text_gray,
+                        no_text_bgr=text_layer.no_text_bgr,
+                        base_conf=base_conf,
+                    )
+                if vision_res is not None:
+                    _maybe_rescue_erased_dip_ics(
+                        detector,
+                        vision_res,
+                        bg_layer=bg_layer,
+                        text_layer=text_layer,
+                    )
         except Exception:
             vision_res = None
 
@@ -1376,13 +1973,73 @@ def extract_components_layer(
 
     # 5. Enrich rectangular DIP ICs & multi-pin op-amps with exact numbered pin coordinates.
     #    Reads pin numbers from `bg_layer.orig_gray` / `orig_binary` (which preserves
-    #    interior printed pin digits `1..16` before text masking!).
+    #    interior printed pin digits `1..16` before text masking!) and passes `orig_bgr`
+    #    so pink halftone IC fills and red voltage callouts/arrows are cleanly stripped.
+    vision_ic_pins = (
+        list(vision_res.ic_pins)
+        if (vision_res is not None and hasattr(vision_res, "ic_pins") and vision_res.ic_pins)
+        else None
+    )
     enrich_ic_elements_with_pins(
         bg_layer.orig_gray,
         bg_layer.orig_binary,
         geom.elements,
         ocr_tokens=text_layer.tokens,
+        bgr=bg_layer.orig_bgr,
+        vision_ic_pins=vision_ic_pins,
     )
+
+    # Guard against hatched rectangular DIP ICs (e.g. uPC1161 with perimeter pin circles
+    # and 45° diagonal hatching) being falsely converted from YOLO `ic` -> triangular `opamp`
+    # when text removal slightly shifts the IC bbox: a true triangle pointing U/D cannot have
+    # a straight vertical wall covering >= 55% of its L/R bbox side (nor T/B for L/R apex).
+    _orig_b = bg_layer.orig_binary
+    _ob_h, _ob_w = _orig_b.shape[:2]
+    for _el in geom.elements:
+        if (
+            _el.comp_type == "opamp"
+            and (_el.annotations or {}).get("ic_shape") == "triangle"
+            and (_el.vector_evidence or {}).get("vision_class") == "ic"
+        ):
+            _bx, _by, _bw, _bh = _el.bbox
+            _x0 = max(0, int(_bx))
+            _y0 = max(0, int(_by))
+            _x1 = min(_ob_w, int(_bx + _bw))
+            _y1 = min(_ob_h, int(_by + _bh))
+            if (_x1 - _x0) >= 32 and (_y1 - _y0) >= 32:
+                _apex = str((_el.annotations or {}).get("apex_dir") or "")
+                _rect_wall_violation = False
+                if _apex in ("U", "D"):
+                    _l_cov = float(
+                        (_orig_b[_y0:_y1, max(0, _x0 - 5) : min(_ob_w, _x0 + 6)] > 0)
+                        .any(axis=1)
+                        .mean()
+                    )
+                    _r_cov = float(
+                        (_orig_b[_y0:_y1, max(0, _x1 - 6) : min(_ob_w, _x1 + 5)] > 0)
+                        .any(axis=1)
+                        .mean()
+                    )
+                    _rect_wall_violation = max(_l_cov, _r_cov) >= 0.55
+                elif _apex in ("L", "R"):
+                    _t_cov = float(
+                        (_orig_b[max(0, _y0 - 5) : min(_ob_h, _y0 + 6), _x0:_x1] > 0)
+                        .any(axis=0)
+                        .mean()
+                    )
+                    _b_cov = float(
+                        (_orig_b[max(0, _y1 - 6) : min(_ob_h, _y1 + 5), _x0:_x1] > 0)
+                        .any(axis=0)
+                        .mean()
+                    )
+                    _rect_wall_violation = max(_t_cov, _b_cov) >= 0.55
+                if _rect_wall_violation:
+                    _el.comp_type = "ic"
+                    _el.annotations.pop("ic_shape", None)
+                    _el.annotations.pop("apex_dir", None)
+                    if isinstance(_el.vector_evidence, dict):
+                        _el.vector_evidence.pop("ic_shape", None)
+                        _el.vector_evidence.pop("apex_dir", None)
 
     # 5b. Variable passives (res -> varres, cap -> varcap) and capacitor (+) polarity
     #     recognition + false-junction / crossing suppression on capacitor '+' marks.
@@ -1470,7 +2127,13 @@ def extract_components_layer(
         pass
 
     # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
-    #    Uses Layer 1's precomputed dotted_mask & dotted_tracks + original crisp ink for digit OCR.
+    #    Fuses native YOLOv11n-Pose class-23 `ext_port` detections (with pin keypoint) with
+    #    deterministic hollow-circle / square-pad / boundary-wire detection + pin-number OCR.
+    vision_ext_ports = (
+        list(vision_res.ext_ports)
+        if (vision_res is not None and hasattr(vision_res, "ext_ports"))
+        else []
+    )
     external_ports = detect_external_edge_ports(
         bg_layer.orig_gray,
         bg_layer.orig_binary,
@@ -1479,6 +2142,7 @@ def extract_components_layer(
         vg=vg,
         dotted_mask=bg_layer.dotted_mask,
         border_tracks=bg_layer.dotted_tracks,
+        vision_ext_ports=vision_ext_ports,
         enable_local_ocr=enable_local_ocr,
     )
 
@@ -1560,6 +2224,9 @@ def _merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
         "plus_mark",
         "positive_terminal_side",
         "variable_symbol",
+        "crystal_terminals",
+        "ic_pin_source",
+        "has_circled_badges",
     ):
         if key in ev and key not in ann:
             ann[key] = ev[key]
@@ -1661,10 +2328,21 @@ def extract_line_layer(
         scy = el.cy * grid_scale + offset_y
         sx, sy = _place_component_for_center(ctype, el.rotation, scx, scy)
 
-        # Align exact pin track to incoming wire axis for 2-terminal (and varres/varcap) components
-        if el.ports:
+        is_3pin_xtal = (
+            ctype == "crystal"
+            and (
+                int((el.annotations or {}).get("crystal_terminals", 0) or 0) == 3
+                or any(
+                    str(p.get("name", "")).strip().lower() in ("gnd", "3")
+                    for p in (el.ports or ())
+                )
+            )
+        )
+
+        # Align exact pin track to incoming wire axis for 2-terminal (and varres/varcap/2-pin crystal) components
+        if el.ports and not is_3pin_xtal:
             if el.rotation in ("R0", "R180") and ctype in (
-                "res", "varres", "cap", "varcap", "polcap", "ind", "diode", "zener", "voltage", "current"
+                "res", "varres", "cap", "varcap", "polcap", "ind", "crystal", "diode", "zener", "voltage", "current"
             ):
                 tb_ports = [p for p in el.ports if p.get("side") in ("T", "B")]
                 if tb_ports:
@@ -1672,7 +2350,7 @@ def extract_line_layer(
                     pin0_dx, _ = transform_point(sym.pins[0].dx, sym.pins[0].dy, el.rotation)
                     sx = snap_to_grid(wx - pin0_dx)
             elif el.rotation in ("R90", "R270") and ctype in (
-                "res", "varres", "cap", "varcap", "polcap", "ind", "diode", "zener", "voltage", "current"
+                "res", "varres", "cap", "varcap", "polcap", "ind", "crystal", "diode", "zener", "voltage", "current"
             ):
                 lr_ports = [p for p in el.ports if p.get("side") in ("L", "R")]
                 if lr_ports:
@@ -1693,8 +2371,8 @@ def extract_line_layer(
             id=f"c{comp_id_num}",
             refdes="",
             type=ctype,
-            value=sym.default_value,
-            model=sym.default_model,
+            value="",
+            model=None,
             part_number=None,
             x=sx,
             y=sy,
@@ -1703,6 +2381,23 @@ def extract_line_layer(
             source_bbox=orig_bbox,
             annotations=ann,
         )
+        # Populate 2-pin vs 3-pin geometry for crystal oscillators & ceramic filters (`T103` vs `Z101`)
+        if ctype == "crystal":
+            if is_3pin_xtal:
+                from backend.vintage_library import build_crystal_3pin_custom_pins
+
+                cpins_x, cbbox_x = build_crystal_3pin_custom_pins()
+                comp.custom_pins = cpins_x
+                comp.custom_bbox = cbbox_x
+                comp.params["terminals"] = 3
+                comp.annotations["crystal_terminals"] = 3
+                # Center 3-pin crystal (64x64 local bbox, center (32, 32)) directly on (scx, scy)
+                ox_c, oy_c = transform_point(32, 32, comp.rotation)
+                comp.x = snap_to_grid(scx - ox_c)
+                comp.y = snap_to_grid(scy - oy_c)
+            else:
+                comp.params["terminals"] = 2
+                comp.annotations["crystal_terminals"] = 2
         # Populate 3+-pin custom_pins/custom_bbox for middle-tapped coils (ind + is_tapped_coil)
         if ctype == "ind" and (ann.get("is_tapped_coil") or ann.get("coil_taps")):
             coil_taps = ann.get("coil_taps") or []
@@ -1728,10 +2423,85 @@ def extract_line_layer(
         comp_elements.append(el)
         comp_id_num += 1
 
+    # Materialize every detected ExternalPort as a unified 1-pin `ext_port` component
+    # (pin `"1"` placed directly at `px_to_sch(ep.x, ep.y)`) so wires route cleanly to
+    # AND from the port's pin during Layer 4 line layout!
+    # Skip on 0-component non-circuit hard-negative tiles (title banners / ratings tables).
+    ext_port_start_idx = len(components)
+    if ext_port_start_idx > 0:
+        for ep_idx, ep in enumerate(comp_layer.external_ports, start=1):
+            ep_el = ep.to_detected_element(idx=ep_idx)
+            ep_sx, ep_sy = px_to_sch(float(ep.x), float(ep.y))
+            ep_bx, ep_by, ep_bw, ep_bh = ep_el.bbox
+            ep_orig_bbox = [
+                int(round(ep_bx / resize_scale)),
+                int(round(ep_by / resize_scale)),
+                int(round(ep_bw / resize_scale)),
+                int(round(ep_bh / resize_scale)),
+            ]
+            ep_ann = _merge_element_annotations(ep_el)
+            ep_comp = ComponentModel(
+                id=f"c{comp_id_num}",
+                refdes=(ep_el.refdes or ""),
+                type="ext_port",
+                value=(ep_el.value or ""),
+                model=None,
+                part_number=None,
+                x=ep_sx,
+                y=ep_sy,
+                rotation="R0",
+                confidence=round(float(ep.confidence), 2),
+                source_bbox=ep_orig_bbox,
+                annotations=ep_ann,
+            )
+            components.append(ep_comp)
+            comp_elements.append(ep_el)
+            comp_id_num += 1
+
     layer4_net_flags = _build_layer4_rail_and_port_flags(text_layer, comp_layer)
 
+    # On 2-color red+black service manuals (e.g. Toshiba SA-725 voltage callout arrows
+    # `[0.03V] -->` and Yamaha CR-620 red section divider bars / signal-path halos),
+    # all real electrical wires are neutral black ink while chromatic red pixels are
+    # non-circuit annotations that can bridge adjacent IC pins (e.g. Q401 pin 8 -> pin 6)
+    # or merge circuits across section dividers! Strip strictly chromatic red pixels from
+    # Layer 4's wire mask (only on large 2-color red+black sheets with near-zero green/blue
+    # ink, never touching multi-color web GIFs or B&W scans) and heal crossing black wires.
+    wire_no_text_bin = text_layer.no_text_binary
+    if (
+        bg_layer.orig_bgr is not None
+        and bg_layer.orig_bgr.ndim == 3
+        and bg_layer.orig_bgr.shape[:2] == wire_no_text_bin.shape[:2]
+        and min(wire_no_text_bin.shape[:2]) >= 600
+    ):
+        _obgr = bg_layer.orig_bgr
+        _step = max(1, max(_obgr.shape[:2]) // 600)
+        _sub = _obgr[::_step, ::_step]
+        _sb = _sub[:, :, 0].astype(np.int16)
+        _sg = _sub[:, :, 1].astype(np.int16)
+        _sr = _sub[:, :, 2].astype(np.int16)
+        _rf = float((((_sr - _sg) >= 34) & ((_sr - _sb) >= 28) & (_sr >= 110)).mean())
+        _gf = float((((_sg - _sr) >= 34) & ((_sg - _sb) >= 28) & (_sg >= 110)).mean())
+        _bf = float((((_sb - _sr) >= 34) & ((_sb - _sg) >= 28) & (_sb >= 110)).mean())
+        if _rf >= 0.004 and _gf < 0.001 and _bf < 0.001:
+            _b = _obgr[:, :, 0].astype(np.int16)
+            _g = _obgr[:, :, 1].astype(np.int16)
+            _r = _obgr[:, :, 2].astype(np.int16)
+            _red_ann = ((_r - _g) >= 34) & ((_r - _b) >= 28) & (_r >= 110)
+            _red_mask = ((wire_no_text_bin > 0) & _red_ann).astype(np.uint8) * 255
+            if np.any(_red_mask):
+                _stripped = wire_no_text_bin.copy()
+                _stripped[_red_mask > 0] = 0
+                wire_no_text_bin, _ = heal_wire_intersections_across_mask(
+                    wire_no_text_bin,
+                    _red_mask,
+                    _stripped,
+                    stroke_w=bg_layer.stroke_width,
+                    max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
+                )
+
     sch_wires, sch_junctions, labels, trace_result = trace_and_project_schematic_topology(
-        no_text_bin=text_layer.no_text_binary,
+        no_text_bin=wire_no_text_bin,
         vg=comp_layer.vector_graph,
         comp_elements=comp_elements,
         components=components,
@@ -1742,8 +2512,36 @@ def extract_line_layer(
         yolo_junctions=comp_layer.junction_tuples,
         yolo_crossings=comp_layer.crossing_tuples,
         gray=bg_layer.orig_gray,
+        bgr=bg_layer.orig_bgr,
         external_ports=comp_layer.external_ports,
     )
+
+    # Drop any disconnected orphan `ext_port` component whose pin `"1"` did not connect
+    # to any schematic wire (keeping `comp_layer.external_ports` intact for metadata while
+    # guaranteeing every placed `ext_port` component is genuinely wired in line layout!).
+    if ext_port_start_idx < len(components) and sch_wires:
+        kept_comps: List[ComponentModel] = []
+        kept_els: List[DetectedElement] = []
+        idx_remap: Dict[int, int] = {}
+        for old_i, (c_it, el_it) in enumerate(zip(components, comp_elements)):
+            if c_it.type == "ext_port":
+                if not _point_touches_any_wire((int(c_it.x), int(c_it.y)), sch_wires):
+                    continue
+            idx_remap[old_i] = len(kept_comps)
+            kept_comps.append(c_it)
+            kept_els.append(el_it)
+        if len(kept_comps) != len(components):
+            components = kept_comps
+            comp_elements = kept_els
+            trace_result.comp_touches = {
+                idx_remap[k]: v
+                for k, v in (trace_result.comp_touches or {}).items()
+                if k in idx_remap
+            }
+            trace_result.net_to_comp_indices = {
+                n: [idx_remap[i] for i in idxs if i in idx_remap]
+                for n, idxs in (trace_result.net_to_comp_indices or {}).items()
+            }
 
     # Belt-and-suspenders: guarantee zero traced junctions/crossings on capacitor '+' marks
     if comp_layer.plus_marks:
@@ -1845,6 +2643,37 @@ def _update_component_type_preserving_pins(
     dx = snap_to_grid(old_mid_x - new_mid_x)
     dy = snap_to_grid(old_mid_y - new_mid_y)
 
+    # For 3-pin transistor class refinements (e.g. pjf/njf -> npn/pnp where symbol width
+    # shifts 48u <-> 64u and control pin shifts 32u <-> 48u), lock the new symbol's shared
+    # C/E (D/S) track AND control B/G track directly onto the old symbol's wired tracks so
+    # all 3 pins stay collinear on their straight Layer 4 wires with ZERO 16u elbow stubs!
+    _tr_3pin = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
+    if len(align_old) == 3 and comp.type in _tr_3pin and new_type in _tr_3pin:
+        old_by_nm = {str(p["name"]): (int(p["x"]), int(p["y"])) for p in align_old}
+        new_by_nm = {str(p["name"]): (int(p["x"]), int(p["y"])) for p in align_new}
+        old_ctrl = "B" if comp.type in ("npn", "pnp") else "G"
+        old_pair = ("C", "E") if comp.type in ("npn", "pnp") else ("D", "S")
+        new_ctrl = "B" if new_type in ("npn", "pnp") else "G"
+        new_pair = ("C", "E") if new_type in ("npn", "pnp") else ("D", "S")
+        if (
+            old_ctrl in old_by_nm
+            and old_pair[0] in old_by_nm
+            and old_pair[1] in old_by_nm
+            and new_ctrl in new_by_nm
+            and new_pair[0] in new_by_nm
+            and new_pair[1] in new_by_nm
+        ):
+            oa, ob, oc = old_by_nm[old_pair[0]], old_by_nm[old_pair[1]], old_by_nm[old_ctrl]
+            na, nb, nc = new_by_nm[new_pair[0]], new_by_nm[new_pair[1]], new_by_nm[new_ctrl]
+            if oa[0] == ob[0] and na[0] == nb[0]:
+                # Vertical C/E & D/S axis: lock X to old C/E track, Y to old B/G track!
+                dx = snap_to_grid(oa[0] - na[0])
+                dy = snap_to_grid(oc[1] - nc[1])
+            elif oa[1] == ob[1] and na[1] == nb[1]:
+                # Horizontal C/E & D/S axis: lock Y to old C/E track, X to old B/G track!
+                dy = snap_to_grid(oa[1] - na[1])
+                dx = snap_to_grid(oc[0] - nc[0])
+
     # If a Stage 5 type refinement changes pin geometry (e.g. cap 64u <-> res 80u, or
     # npn <-> nmos/njf), anchor directly onto a single wired pin or emit clean orthogonal
     # bridges from each wired old pin to its corresponding new pin so Stage 5 NEVER strands
@@ -1905,6 +2734,45 @@ def _update_component_type_preserving_pins(
                         for w in wires
                     )
                     if already_linked:
+                        # If `op` is a dead-end wire tip that only belongs to the single collinear
+                        # wire connecting `op -> np_pt` (with no branch touching the trimmed span),
+                        # trim that endpoint back to `np_pt` so shifting the pin along its wire
+                        # never leaves an orphaned overshoot stub tip.
+                        at_op = [w for w in wires if _point_touches_any_wire(op, (w,))]
+                        if len(at_op) == 1:
+                            w_only = at_op[0]
+                            is_ep1 = (w_only.x1, w_only.y1) == op
+                            is_ep2 = (w_only.x2, w_only.y2) == op
+                            if (is_ep1 or is_ep2) and _point_touches_any_wire(np_pt, (w_only,)):
+                                branch_on_trim = False
+                                for w2 in wires:
+                                    if w2 is w_only:
+                                        continue
+                                    wx_lo, wx_hi = min(w2.x1, w2.x2), max(w2.x1, w2.x2)
+                                    wy_lo, wy_hi = min(w2.y1, w2.y2), max(w2.y1, w2.y2)
+                                    if op[0] == np_pt[0]:
+                                        if wx_lo - 2 <= op[0] <= wx_hi + 2:
+                                            if op[1] < np_pt[1] and wy_lo < np_pt[1] and wy_hi >= op[1]:
+                                                branch_on_trim = True
+                                                break
+                                            if op[1] > np_pt[1] and wy_hi > np_pt[1] and wy_lo <= op[1]:
+                                                branch_on_trim = True
+                                                break
+                                    elif op[1] == np_pt[1]:
+                                        if wy_lo - 2 <= op[1] <= wy_hi + 2:
+                                            if op[0] < np_pt[0] and wx_lo < np_pt[0] and wx_hi >= op[0]:
+                                                branch_on_trim = True
+                                                break
+                                            if op[0] > np_pt[0] and wx_hi > np_pt[0] and wx_lo <= op[0]:
+                                                branch_on_trim = True
+                                                break
+                                if not branch_on_trim:
+                                    if is_ep1:
+                                        w_only.x1, w_only.y1 = np_pt[0], np_pt[1]
+                                    else:
+                                        w_only.x2, w_only.y2 = np_pt[0], np_pt[1]
+                                    if (w_only.x1, w_only.y1) == (w_only.x2, w_only.y2):
+                                        remove_wire_ids.add(w_only.id)
                         continue
                     if op[0] == np_pt[0] or op[1] == np_pt[1]:
                         bridge_segs.append((op, np_pt))
@@ -1962,17 +2830,18 @@ def label_circuit_from_layers(
     )
 
     comp_elements = line_layer.comp_elements
+    circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
     components = line_layer.components
     tokens_work = copy.deepcopy(text_layer.tokens)
 
     rescued_vertical_count = 0
     vision_active = bool(comp_layer.fusion_stats.get("vision_active", False))
 
-    if enable_ocr and comp_elements:
+    if enable_ocr and circuit_elements:
         # 5a. Pixel + OCR diode/polcap context refinement
         reconcile_diodes_and_polcaps_pixel(
             text_layer.no_text_binary,
-            comp_elements,
+            circuit_elements,
             gray=text_layer.no_text_gray,
             bgr=text_layer.no_text_bgr,
             ocr_tokens=tokens_work,
@@ -1992,7 +2861,7 @@ def label_circuit_from_layers(
                 rescued_v = extract_component_anchored_vertical_tokens(
                     src_rgb,
                     bg_layer.orig_binary,
-                    comp_elements,
+                    circuit_elements,
                     tokens_work,
                     bgr=bg_layer.orig_bgr,
                     eng=_get_ocr_engine(),
@@ -2021,6 +2890,12 @@ def label_circuit_from_layers(
                                         skip_new = True
                                     elif rtok.score > ot.score + 0.04 or len(rtok.text) > len(ot.text):
                                         continue
+                                elif (
+                                    cov >= 0.40
+                                    and ot.role in ("refdes", "value", "part_number", "net", "multi_refdes")
+                                    and ot.score >= 0.70
+                                ):
+                                    skip_new = True
                                 elif cov >= 0.55 and ot.role == "other" and ot.score < rtok.score + 0.10:
                                     continue
                             filtered_toks.append(ot)
@@ -2040,7 +2915,7 @@ def label_circuit_from_layers(
                 rescued_ref_toks = rescue_missing_component_refdes(
                     bg_layer.orig_gray,
                     bg_layer.orig_binary,
-                    comp_elements,
+                    circuit_elements,
                     tokens_work,
                     bgr=bg_layer.orig_bgr,
                     eng=_get_ocr_engine(),
@@ -2064,6 +2939,12 @@ def label_circuit_from_layers(
                                     skip_new = True
                                 else:
                                     continue
+                            elif (
+                                cov >= 0.40
+                                and ot.role in ("value", "part_number", "net", "multi_refdes")
+                                and ot.score >= 0.70
+                            ):
+                                skip_new = True
                             elif cov >= 0.55 and ot.role == "other":
                                 continue
                         filtered_toks_r.append(ot)
@@ -2077,7 +2958,7 @@ def label_circuit_from_layers(
         # 5c. Pre-OCR polcap/diode disambiguation (using Layer 2 tokens)
         if vision_active and tokens_work:
             _reconcile_polcap_diode_with_ocr_before_assign(
-                comp_elements,
+                circuit_elements,
                 tokens_work,
                 binary=text_layer.no_text_binary,
                 bgr=text_layer.no_text_bgr,
@@ -2085,7 +2966,7 @@ def label_circuit_from_layers(
 
         # 5d. Joint weighted horizontal + vertical proximity OCR assignment
         annotated_elements, tokens_out, _ = annotate_elements_with_ocr(
-            comp_elements,
+            circuit_elements,
             tokens_work,
             search_radius=search_radius,
         )
@@ -2104,9 +2985,9 @@ def label_circuit_from_layers(
         text_layer.counts_by_category = dict(cat_c)
         text_layer.counts_by_direction = dict(dir_c)
 
-        # Copy annotated fields back onto comp_elements (1-to-1 ordered)
+        # Copy annotated fields back onto circuit_elements (1-to-1 ordered; ext_port stays untouched)
         el_by_id = {e.id: e for e in annotated_elements}
-        for i, el in enumerate(comp_elements):
+        for i, el in enumerate(circuit_elements):
             src_el = el_by_id.get(el.id) if el.id else (annotated_elements[i] if i < len(annotated_elements) else None)
             if src_el is not None and src_el is not el:
                 el.comp_type = src_el.comp_type
@@ -2128,7 +3009,11 @@ def label_circuit_from_layers(
     types_refined = 0
 
     valid_pairs: List[Tuple[ComponentModel, DetectedElement, Any]] = []
+    ext_port_pairs: List[Tuple[ComponentModel, DetectedElement]] = []
     for comp, el in zip(components, comp_elements):
+        if comp.type == "ext_port":
+            ext_port_pairs.append((comp, el))
+            continue
         prev_type = comp.type
         if el.comp_type != comp.type or el.rotation != comp.rotation:
             _update_component_type_preserving_pins(
@@ -2141,6 +3026,19 @@ def label_circuit_from_layers(
         if not sym:
             continue
         valid_pairs.append((comp, el, sym))
+
+    # Preserve unified `ext_port` OCR labels & metadata verbatim without auto-numbering
+    for comp, el in ext_port_pairs:
+        ann_ep = _merge_element_annotations(el)
+        ref_ep = (el.refdes or "").strip()
+        if ref_ep and ann_ep.get("refdes_source") == "ocr":
+            comp.refdes = ref_ep
+            ann_ep["refdes_source"] = "ocr"
+        else:
+            comp.refdes = ""
+            ann_ep["refdes_source"] = "none"
+        comp.value = (el.value or ann_ep.get("pin_number") or ann_ep.get("port_label") or "").strip()
+        comp.annotations = ann_ep
 
     resolved_refs = assign_collision_free_refdes([(el, sym.prefix) for _, el, sym in valid_pairs])
 
@@ -2170,18 +3068,22 @@ def label_circuit_from_layers(
                 "npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"
             ):
                 model_name = part_number
-        if not model_name:
-            model_name = sym.default_model
 
+        # Strictly emit diagram-recognized values/part_numbers only — NEVER stamp
+        # hardcoded placeholder defaults (uA741, 2N2222, 1N4148, 10k, 100n, 10m)
+        # onto extracted schematics! SPICE/simulator apply defaults at simulation time.
         if el.value:
             value = normalize_vintage_value(el.value, comp.type)
             if comp.type == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", value):
                 value = f"{value}u"
             values_assigned += 1
+            ann["value_source"] = "ocr"
         elif part_number:
             value = part_number
+            ann["value_source"] = "ocr"
         else:
-            value = sym.default_value
+            value = ""
+            ann["value_source"] = "none"
 
         if part_number:
             part_numbers_assigned += 1
@@ -2431,7 +3333,13 @@ def render_layer_previews(decomp: LayeredDecomposition) -> Dict[str, str]:
         )
     for ep in comp.external_ports:
         ex_i, ey_i = int(round(ep.x)), int(round(ep.y))
-        cv2.drawMarker(vis_comp, (ex_i, ey_i), (235, 65, 235), cv2.MARKER_SQUARE, 12, 2)
+        cx_i = int(round(ep.center_x)) if ep.center_x > 0 else ex_i
+        cy_i = int(round(ep.center_y)) if ep.center_y > 0 else ey_i
+        rad_i = max(7, int(round(ep.radius)) if ep.radius > 0 else 10)
+        # Unified external port style: single consistent cyan-amber hollow circle + yellow pin dot
+        cv2.circle(vis_comp, (cx_i, cy_i), rad_i, (235, 190, 20), 2, cv2.LINE_AA)
+        cv2.circle(vis_comp, (ex_i, ey_i), 4, (0, 215, 255), -1)
+        cv2.circle(vis_comp, (ex_i, ey_i), 5, (20, 20, 20), 1)
         cv2.putText(
             vis_comp,
             ep.label_name,

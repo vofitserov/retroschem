@@ -11,6 +11,7 @@ import importlib
 from typing import Any
 
 from backend.vision_model.schema import (
+    CAP_PLUS_CLASS_ID,
     CLASS_NAMES,
     CLASS_PIN_COUNT,
     CLASS_PIN_NAMES,
@@ -18,12 +19,16 @@ from backend.vision_model.schema import (
     COMPONENT_CLASS_IDS,
     COMPONENT_CLASS_NAMES,
     CROSSING_CLASS_ID,
+    CRYSTAL_CLASS_ID,
+    EXT_PORT_CLASS_ID,
+    IC_PIN_CLASS_ID,
     ID_TO_CLASS,
     JUNCTION_CLASS_ID,
     KPT_DIMS,
     KPT_SHAPE,
     NUM_CLASSES,
     NUM_KEYPOINTS,
+    VisionCapPlus,
     VisionCrossing,
     VisionDetection,
     VisionJunction,
@@ -62,6 +67,7 @@ def __dir__() -> list[str]:
 
 __all__ = [
     # Schema
+    "CAP_PLUS_CLASS_ID",
     "CLASS_NAMES",
     "CLASS_PIN_COUNT",
     "CLASS_PIN_NAMES",
@@ -69,12 +75,16 @@ __all__ = [
     "COMPONENT_CLASS_IDS",
     "COMPONENT_CLASS_NAMES",
     "CROSSING_CLASS_ID",
+    "CRYSTAL_CLASS_ID",
+    "EXT_PORT_CLASS_ID",
+    "IC_PIN_CLASS_ID",
     "ID_TO_CLASS",
     "JUNCTION_CLASS_ID",
     "KPT_DIMS",
     "KPT_SHAPE",
     "NUM_CLASSES",
     "NUM_KEYPOINTS",
+    "VisionCapPlus",
     "VisionCrossing",
     "VisionDetection",
     "VisionJunction",

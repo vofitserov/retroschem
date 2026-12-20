@@ -211,8 +211,8 @@ CURATED_TILE_SPECS: List[NewTileSpec] = [
     ),
     NewTileSpec(
         "pioneer_sx626_tr_03_mpx_if_coils", "pioneer_sx626", "pioneer", "train",
-        False, True, "mpx_if", 10100, 6150, 3500, 2800, 1260,
-        "Q8 HA1142 14-pin DIP IC, T7/T8/T9 IF/MPX coils/transformers, VR1 trimpot, D4/D5 diodes",
+        False, True, "mpx_if", 9450, 6450, 3850, 3700, 1386,
+        "Full Q7 HA1142 14-pin DIP IC (complete body & pins), T7/T8/T9 IF/MPX coils/transformers, VR1 trimpot, D4/D5 diodes, surrounding R/C",
     ),
     NewTileSpec(
         "pioneer_sx626_tr_04_pwr_amp", "pioneer_sx626", "pioneer", "train",
@@ -260,8 +260,8 @@ CURATED_TILE_SPECS: List[NewTileSpec] = [
     ),
     NewTileSpec(
         "pioneer_sx750_tr_03_phono_opamp", "pioneer_sx750", "pioneer", "train",
-        False, False, "phono_eq", 2750, 5650, 2200, 1760, 1260,
-        "Phono EQ Q1/Q2 TA7136P triangular op-amps, WZ-192/WZ-210 zeners, RIAA passives & polcaps",
+        False, False, "phono_eq", 2750, 5950, 2200, 1850, 1260,
+        "Phono EQ BOTH full Q9 & Q10 TA7136P triangular op-amps, WZ-192/WZ-210 zeners, RIAA passives & polcaps",
     ),
     NewTileSpec(
         "pioneer_sx750_tr_04_psu_protect", "pioneer_sx750", "pioneer", "train",
@@ -422,13 +422,13 @@ CURATED_TILE_SPECS: List[NewTileSpec] = [
     ),
     NewTileSpec(
         "pioneer_sx780_val_02_if_mpx_ic", "pioneer_sx780", "pioneer", "val",
-        False, True, "if_mpx", 9400, 4050, 2500, 2000, 1280,
-        "Q5 PA3001-A 16-pin DIP IC + T2/T3 IF discriminator transformers + D1/D2 1S2076 diodes + coils",
+        False, True, "if_mpx", 10000, 4050, 3450, 2200, 1600,
+        "Full Q5 PA3001-A 16-pin DIP IC (all 16 pins + body) + T2 discriminator transformer + L7 coil + VR1 trimpot + D1/D2 diodes + surrounding R/C",
     ),
     NewTileSpec(
         "pioneer_sx780_val_03_phono_opamp", "pioneer_sx780", "pioneer", "val",
-        False, False, "phono_eq", 16900, 2600, 2500, 2000, 1280,
-        "Phono/AF Amp Q1 HA1457 triangular op-amp + RIAA R/C/polcaps + gnds",
+        False, False, "phono_eq", 16800, 2450, 2700, 2750, 1382,
+        "Phono/AF Amp BOTH full Q1 & Q2 HA1457 triangular op-amps + RIAA R/C/polcaps + gnds",
     ),
     NewTileSpec(
         "pioneer_sx780_val_04_pwr_amp", "pioneer_sx780", "pioneer", "val",

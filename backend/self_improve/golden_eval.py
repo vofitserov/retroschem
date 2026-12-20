@@ -41,7 +41,7 @@ RARE_CLASSES: Tuple[str, ...] = (
 )
 _RARE_CLASS_SET: Set[str] = set(RARE_CLASSES)
 
-IGNORED_GT_TYPES: Set[str] = {"other", "switch", "gnd", "junction", "crossing", "cap_plus"}
+IGNORED_GT_TYPES: Set[str] = {"other", "switch", "gnd", "junction", "crossing", "cap_plus", "ext_port", "ic_pin"}
 
 TYPE_FAMILY: Dict[str, str] = {
     "res": "res",
@@ -51,6 +51,7 @@ TYPE_FAMILY: Dict[str, str] = {
     "polcap": "cap",
     "ind": "mag",
     "transformer": "mag",
+    "crystal": "crystal",
     "antenna": "antenna",
     "diode": "diode",
     "zener": "diode",
@@ -66,6 +67,7 @@ TYPE_FAMILY: Dict[str, str] = {
     "voltage": "source",
     "current": "source",
     "gnd": "gnd",
+    "ext_port": "ext_port",
 }
 
 _SUBSCRIPT_TRANS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
@@ -611,6 +613,306 @@ def compute_composite_score(metrics: Dict[str, Any]) -> float:
     return round(max(0.0, score), 4)
 
 
+def audit_schematic_routing_quality(sch: Any, topo: Any) -> Dict[str, Any]:
+    """
+    Objective pin-binding & wire-routing cleanliness audit on a projected `SchematicModel`.
+
+    Measures:
+      - Pin-attached micro-elbows & Z-doglegs (<= 32u L-bends or 3-segment step-outs right off
+        a component pin) overall and per component family (`transistor`, `ic`, `ext_port`, `passive`).
+      - External port straight-connection rate (zero <= 32u jogs or U-dips at `ext_port` pin `"1"`).
+      - Transistor 3-pin wiring & distinct-net integrity (B/C/E or G/D/S).
+      - Multi-pin IC / op-amp pin wiring & numeric pin-label coverage.
+    """
+    from collections import defaultdict
+    from backend.vintage_library import get_world_pins
+
+    transistor_types = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
+    ic_types = {"ic", "opamp", "opamp2"}
+    passive_types = {"res", "varres", "cap", "varcap", "polcap", "ind", "ind_tapped", "crystal", "diode", "zener", "transformer"}
+
+    def _rfamily(ctype: str) -> str:
+        if ctype in transistor_types:
+            return "transistor"
+        if ctype in ic_types:
+            return "ic"
+        if ctype == "ext_port":
+            return "ext_port"
+        if ctype in passive_types:
+            return "passive"
+        return "other"
+
+    # Build grid adjacency graph across all orthogonal wires (splitting at all pin/label/junction/crossing pts)
+    all_pin_pts: Set[Tuple[int, int]] = set()
+    all_label_pts: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in (sch.labels or [])}
+    all_junc_pts: Set[Tuple[int, int]] = {(int(j.x), int(j.y)) for j in (sch.junctions or [])}
+
+    comp_pins_cache: List[Tuple[Any, List[Dict[str, Any]]]] = []
+    for comp in (sch.components or []):
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+        comp_pins_cache.append((comp, wpins))
+        for wp in wpins:
+            all_pin_pts.add((int(wp["x"]), int(wp["y"])))
+
+    # Group orthogonal wires by net via point_to_net so insulated crossings stay separate in adjacency!
+    p2n = getattr(topo, "point_to_net", None) or {}
+    h_by_net: Dict[str, Dict[int, List[Tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
+    v_by_net: Dict[str, Dict[int, List[Tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
+    for w in (sch.wires or []):
+        x1, y1, x2, y2 = int(w.x1), int(w.y1), int(w.x2), int(w.y2)
+        if x1 == x2 and y1 == y2:
+            continue
+        net_nm = p2n.get((x1, y1)) or p2n.get((x2, y2)) or "__UNNET__"
+        if y1 == y2:
+            h_by_net[net_nm][y1].append((min(x1, x2), max(x1, x2)))
+        elif x1 == x2:
+            v_by_net[net_nm][x1].append((min(y1, y2), max(y1, y2)))
+
+    def _merge_1d(ivals: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+        if not ivals:
+            return []
+        ivals.sort()
+        out = [ivals[0]]
+        for a, b in ivals[1:]:
+            if a <= out[-1][1]:
+                out[-1] = (out[-1][0], max(out[-1][1], b))
+            else:
+                out.append((a, b))
+        return out
+
+    # Per-net planar orthogonal adjacency graph
+    net_adj: Dict[str, Dict[Tuple[int, int], Set[Tuple[int, int]]]] = {}
+    all_nets = set(h_by_net.keys()) | set(v_by_net.keys())
+    special_by_y: Dict[int, List[int]] = defaultdict(list)
+    special_by_x: Dict[int, List[int]] = defaultdict(list)
+    for pt in (all_pin_pts | all_label_pts | all_junc_pts):
+        special_by_y[pt[1]].append(pt[0])
+        special_by_x[pt[0]].append(pt[1])
+
+    for net_nm in all_nets:
+        mh: List[Tuple[int, int, int]] = []
+        for y, ivs in h_by_net.get(net_nm, {}).items():
+            for a, b in _merge_1d(ivs):
+                mh.append((a, b, y))
+        mv: List[Tuple[int, int, int]] = []
+        for x, ivs in v_by_net.get(net_nm, {}).items():
+            for a, b in _merge_1d(ivs):
+                mv.append((x, a, b))
+        h_sp = [{a, b} for a, b, _ in mh]
+        v_sp = [{a, b} for _, a, b in mv]
+        for hi, (x0, x1, y) in enumerate(mh):
+            for px in special_by_y.get(y, ()):
+                if x0 <= px <= x1:
+                    h_sp[hi].add(px)
+            for vi, (vx, y0, y1) in enumerate(mv):
+                if x0 <= vx <= x1 and y0 <= y <= y1:
+                    h_sp[hi].add(vx)
+                    v_sp[vi].add(y)
+        for vi, (x, y0, y1) in enumerate(mv):
+            for py in special_by_x.get(x, ()):
+                if y0 <= py <= y1:
+                    v_sp[vi].add(py)
+        adj: Dict[Tuple[int, int], Set[Tuple[int, int]]] = defaultdict(set)
+        for hi, (_, _, y) in enumerate(mh):
+            xs = sorted(h_sp[hi])
+            for xa, xb in zip(xs, xs[1:]):
+                adj[(xa, y)].add((xb, y))
+                adj[(xb, y)].add((xa, y))
+        for vi, (x, _, _) in enumerate(mv):
+            ys = sorted(v_sp[vi])
+            for ya, yb in zip(ys, ys[1:]):
+                adj[(x, ya)].add((x, yb))
+                adj[(x, yb)].add((x, ya))
+        net_adj[net_nm] = adj
+
+    def _classify_pin_elbow(
+        pt: Tuple[int, int],
+        adj: Dict[Tuple[int, int], Set[Tuple[int, int]]],
+        *,
+        outward_axis: Optional[str] = None,
+        is_ext_port: bool = False,
+    ) -> Tuple[bool, bool]:
+        """Return `(has_micro_elbow, has_off_axis_elbow)` for a wired component pin."""
+        nbrs = adj.get(pt)
+        if not nbrs:
+            return False, False
+        has_micro = False
+        has_off_axis = False
+        for nb in nbrs:
+            # Direct pin-to-pin jumper wire (e.g. tied IC pins 2-3) is NEVER an elbow
+            if nb in all_pin_pts:
+                continue
+            dx1, dy1 = nb[0] - pt[0], nb[1] - pt[1]
+            len1 = abs(dx1) + abs(dy1)
+            ax1 = "H" if dy1 == 0 else "V"
+            # Case A: Pin exits into a short <=32u segment ending at an unprotected degree-2 bend
+            if len1 <= 32 and nb not in all_label_pts:
+                nb_nbrs = adj.get(nb, set())
+                if len(nb_nbrs) == 2:
+                    other = next(o for o in nb_nbrs if o != pt)
+                    ax2 = "H" if other[1] == nb[1] else "V"
+                    len2 = abs(other[0] - nb[0]) + abs(other[1] - nb[1])
+                    if ax2 != ax1 and len2 >= 16:
+                        has_micro = True
+                        if is_ext_port or (outward_axis is not None and ax1 != outward_axis):
+                            has_off_axis = True
+            # Case B: Outward-normal pin exits perpendicular for <=32u before turning onto its outward axis
+            if outward_axis is not None and ax1 != outward_axis and len1 <= 32:
+                has_micro = True
+                has_off_axis = True
+            # Case C: Straight exit <=48u followed by a tiny 16..32u sideways Z-jog into a parallel wire
+            if nb not in all_label_pts:
+                nb_nbrs = adj.get(nb, set())
+                if len(nb_nbrs) == 2:
+                    mid = next(o for o in nb_nbrs if o != pt)
+                    ax2 = "H" if mid[1] == nb[1] else "V"
+                    len2 = abs(mid[0] - nb[0]) + abs(mid[1] - nb[1])
+                    if ax2 != ax1 and len2 <= 32 and mid not in all_pin_pts and mid not in all_label_pts:
+                        mid_nbrs = adj.get(mid, set())
+                        if len(mid_nbrs) == 2:
+                            far = next(o for o in mid_nbrs if o != nb)
+                            ax3 = "H" if far[1] == mid[1] else "V"
+                            if ax3 == ax1 and len1 <= 48:
+                                has_micro = True
+                                has_off_axis = True
+        return has_micro, has_off_axis
+
+    total_wired_pins = 0
+    micro_elbow_pins = 0
+    off_axis_elbow_pins = 0
+    wired_by_fam: Dict[str, int] = {"transistor": 0, "ic": 0, "ext_port": 0, "passive": 0, "other": 0}
+    elbows_by_fam: Dict[str, int] = {"transistor": 0, "ic": 0, "ext_port": 0, "passive": 0, "other": 0}
+    off_axis_by_fam: Dict[str, int] = {"transistor": 0, "ic": 0, "ext_port": 0, "passive": 0, "other": 0}
+
+    ext_port_total = 0
+    ext_port_straight = 0
+
+    transistor_total = 0
+    transistor_3pin_wired = 0
+    transistor_distinct_3net = 0
+    transistor_pins_total = 0
+    transistor_pins_wired = 0
+
+    ic_total = 0
+    ic_pins_total = 0
+    ic_pins_expected_wired = 0
+    ic_pins_wired = 0
+    ic_pins_numbered = 0
+
+    pin_nets_map = getattr(topo, "component_pin_nets", None) or {}
+
+    for comp, wpins in comp_pins_cache:
+        fam = _rfamily(comp.type)
+        c_pnet = pin_nets_map.get(comp.id, {})
+
+        # Precompute expected outward axis per pin for 2-pin passives, custom-pin ICs, and transistors
+        pin_out_axis: Dict[str, Optional[str]] = {}
+        if len(wpins) == 2 and fam == "passive":
+            ax = "H" if int(wpins[0]["y"]) == int(wpins[1]["y"]) else "V"
+            for wp in wpins:
+                pin_out_axis[str(wp["name"])] = ax
+        elif comp.custom_pins:
+            for wp in wpins:
+                sd = str(wp.get("side") or "").upper()
+                pin_out_axis[str(wp["name"])] = "V" if sd in ("T", "B") else ("H" if sd in ("L", "R") else None)
+        elif fam == "transistor" and len(wpins) == 3:
+            wmap = {str(wp["name"]): (int(wp["x"]), int(wp["y"])) for wp in wpins}
+            ctrl_nm = "B" if comp.type in ("npn", "pnp") else "G"
+            pair_nms = ("C", "E") if comp.type in ("npn", "pnp") else ("D", "S")
+            if ctrl_nm in wmap and pair_nms[0] in wmap and pair_nms[1] in wmap:
+                if wmap[pair_nms[0]][0] == wmap[pair_nms[1]][0]:
+                    pin_out_axis[pair_nms[0]] = "V"
+                    pin_out_axis[pair_nms[1]] = "V"
+                    pin_out_axis[ctrl_nm] = "H"
+                elif wmap[pair_nms[0]][1] == wmap[pair_nms[1]][1]:
+                    pin_out_axis[pair_nms[0]] = "H"
+                    pin_out_axis[pair_nms[1]] = "H"
+                    pin_out_axis[ctrl_nm] = "V"
+
+        if fam == "transistor":
+            transistor_total += 1
+            tr_wired_nets: List[str] = []
+            for wp in wpins:
+                transistor_pins_total += 1
+                pt = (int(wp["x"]), int(wp["y"]))
+                net_nm = c_pnet.get(wp["name"]) or p2n.get(pt)
+                adj = net_adj.get(net_nm or "", {})
+                if net_nm and net_nm != "NC" and bool(adj.get(pt)):
+                    transistor_pins_wired += 1
+                    tr_wired_nets.append(net_nm)
+            if len(tr_wired_nets) >= 3:
+                transistor_3pin_wired += 1
+                if len(set(tr_wired_nets)) >= 3:
+                    transistor_distinct_3net += 1
+
+        if comp.type == "ic" or (comp.type in ("opamp", "opamp2") and comp.custom_pins):
+            ic_total += 1
+            for wp in wpins:
+                ic_pins_total += 1
+                pname = str(wp.get("name", "")).strip()
+                if pname.isdigit():
+                    ic_pins_numbered += 1
+                is_conn_flag = wp.get("connected", True) is not False
+                if is_conn_flag:
+                    ic_pins_expected_wired += 1
+                pt = (int(wp["x"]), int(wp["y"]))
+                net_nm = c_pnet.get(wp["name"]) or p2n.get(pt)
+                adj = net_adj.get(net_nm or "", {})
+                if net_nm and net_nm != "NC" and bool(adj.get(pt)):
+                    ic_pins_wired += 1
+
+        for wp in wpins:
+            pt = (int(wp["x"]), int(wp["y"]))
+            net_nm = c_pnet.get(wp["name"]) or p2n.get(pt)
+            adj = net_adj.get(net_nm or "", {})
+            nbrs = adj.get(pt)
+            if not net_nm or net_nm == "NC" or not nbrs:
+                continue
+            total_wired_pins += 1
+            wired_by_fam[fam] += 1
+            has_elbow, has_off_ax = _classify_pin_elbow(
+                pt, adj, outward_axis=pin_out_axis.get(str(wp["name"])), is_ext_port=(fam == "ext_port")
+            )
+            if has_elbow:
+                micro_elbow_pins += 1
+                elbows_by_fam[fam] += 1
+            if has_off_ax:
+                off_axis_elbow_pins += 1
+                off_axis_by_fam[fam] += 1
+
+            if fam == "ext_port":
+                ext_port_total += 1
+                if not has_off_ax:
+                    ext_port_straight += 1
+
+    return {
+        "total_wired_pins": total_wired_pins,
+        "micro_elbow_pins": micro_elbow_pins,
+        "micro_elbow_rate": round(micro_elbow_pins / total_wired_pins, 4) if total_wired_pins else 0.0,
+        "off_axis_elbow_pins": off_axis_elbow_pins,
+        "off_axis_elbow_rate": round(off_axis_elbow_pins / total_wired_pins, 4) if total_wired_pins else 0.0,
+        "wired_pins_by_family": wired_by_fam,
+        "micro_elbows_by_family": elbows_by_fam,
+        "off_axis_elbows_by_family": off_axis_by_fam,
+        "ext_port_total": ext_port_total,
+        "ext_port_straight": ext_port_straight,
+        "ext_port_straight_rate": round(ext_port_straight / ext_port_total, 4) if ext_port_total else 1.0,
+        "transistor_total": transistor_total,
+        "transistor_3pin_wired": transistor_3pin_wired,
+        "transistor_distinct_3net": transistor_distinct_3net,
+        "transistor_pins_total": transistor_pins_total,
+        "transistor_pins_wired": transistor_pins_wired,
+        "transistor_pin_wired_rate": round(transistor_pins_wired / transistor_pins_total, 4) if transistor_pins_total else 1.0,
+        "ic_total": ic_total,
+        "ic_pins_total": ic_pins_total,
+        "ic_pins_expected_wired": ic_pins_expected_wired,
+        "ic_pins_wired": ic_pins_wired,
+        "ic_pins_numbered": ic_pins_numbered,
+        "ic_pin_wired_rate": round(ic_pins_wired / ic_pins_expected_wired, 4) if ic_pins_expected_wired else 1.0,
+        "ic_pin_numbered_rate": round(ic_pins_numbered / ic_pins_total, 4) if ic_pins_total else 1.0,
+    }
+
+
 def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
     import numpy as np
     from scipy.optimize import linear_sum_assignment
@@ -630,11 +932,15 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
     sch = cv_res["schematic"]
     img_w = int(cv_res["meta"]["orig_width"])
     img_h = int(cv_res["meta"]["orig_height"])
-    ext_comps = list(sch.components)
+    all_sch_comps = list(sch.components)
+    # Exclude unified 1-pin external ports from legacy circuit-component CompF1 matching
+    # (frozen GT manifests only annotate circuit symbols, not terminal posts/ports),
+    # while still auditing ALL components (including ext_port) for zero auto-numbering!
+    ext_comps = [c for c in all_sch_comps if c.type != "ext_port"]
 
     # Zero-auto-number invariant check across EVERY component on EVERY tile
     auto_number_violations = 0
-    for c in ext_comps:
+    for c in all_sch_comps:
         src = str((c.annotations or {}).get("refdes_source") or "").strip().lower()
         ref = (c.refdes or "").strip()
         if src == "auto" or (src == "none" and bool(ref)):
@@ -771,13 +1077,14 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
     el_f1 = (2.0 * el_prec * el_rec / (el_prec + el_rec)) if (el_prec + el_rec) > 0 else 0.0
 
     # Connection F1 (identical pairwise net logic to tests/tile_benchmark/validator.py)
+    topo = extract_topology(sch)
+    routing_quality = audit_schematic_routing_quality(sch, topo)
     has_conn = bool(tile.get("has_connection_gt")) and bool(gt_conns)
     conn_oracle_pairs = 0
     conn_ext_pairs = 0
     conn_matched_pairs = 0
     conn_f1: Optional[float] = None
     if has_conn:
-        topo = extract_topology(sch)
         oracle_pairs: Set[Tuple[str, str]] = set()
         for members in gt_conns:
             valid_m = sorted({m for m in members if m in gt_id_to_ext})
@@ -846,6 +1153,7 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
         "rare_fn": rare_fn,
         "cap_plus_detected": len(plus_marks),
         "false_junction_on_plus_count": false_junc_on_plus,
+        "routing_quality": routing_quality,
         "vision_model_name": (cv_res.get("meta") or {}).get("vision_model_name"),
     }
 
@@ -962,6 +1270,60 @@ def evaluate_pipeline_on_golden_set(
         sum(r["latency_ms"] for r in tile_reports) / len(tile_reports) if tile_reports else 0.0
     )
 
+    # Aggregate Phase-4 pin-binding & wire-routing cleanliness metrics across all circuit tiles
+    rq_fams = ("transistor", "ic", "ext_port", "passive", "other")
+    rq_tot_pins = sum(int((r.get("routing_quality") or {}).get("total_wired_pins", 0)) for r in circuit_reps)
+    rq_tot_elbows = sum(int((r.get("routing_quality") or {}).get("micro_elbow_pins", 0)) for r in circuit_reps)
+    rq_tot_off_ax = sum(int((r.get("routing_quality") or {}).get("off_axis_elbow_pins", 0)) for r in circuit_reps)
+    rq_wired_fam = {
+        f: sum(int(((r.get("routing_quality") or {}).get("wired_pins_by_family") or {}).get(f, 0)) for r in circuit_reps)
+        for f in rq_fams
+    }
+    rq_elbow_fam = {
+        f: sum(int(((r.get("routing_quality") or {}).get("micro_elbows_by_family") or {}).get(f, 0)) for r in circuit_reps)
+        for f in rq_fams
+    }
+    rq_off_ax_fam = {
+        f: sum(int(((r.get("routing_quality") or {}).get("off_axis_elbows_by_family") or {}).get(f, 0)) for r in circuit_reps)
+        for f in rq_fams
+    }
+    rq_ep_tot = sum(int((r.get("routing_quality") or {}).get("ext_port_total", 0)) for r in circuit_reps)
+    rq_ep_str = sum(int((r.get("routing_quality") or {}).get("ext_port_straight", 0)) for r in circuit_reps)
+    rq_tr_tot = sum(int((r.get("routing_quality") or {}).get("transistor_total", 0)) for r in circuit_reps)
+    rq_tr_3w = sum(int((r.get("routing_quality") or {}).get("transistor_3pin_wired", 0)) for r in circuit_reps)
+    rq_tr_3d = sum(int((r.get("routing_quality") or {}).get("transistor_distinct_3net", 0)) for r in circuit_reps)
+    rq_tr_pt = sum(int((r.get("routing_quality") or {}).get("transistor_pins_total", 0)) for r in circuit_reps)
+    rq_tr_pw = sum(int((r.get("routing_quality") or {}).get("transistor_pins_wired", 0)) for r in circuit_reps)
+    rq_ic_tot = sum(int((r.get("routing_quality") or {}).get("ic_total", 0)) for r in circuit_reps)
+    rq_ic_pt = sum(int((r.get("routing_quality") or {}).get("ic_pins_total", 0)) for r in circuit_reps)
+    rq_ic_pew = sum(int((r.get("routing_quality") or {}).get("ic_pins_expected_wired", 0)) for r in circuit_reps)
+    rq_ic_pw = sum(int((r.get("routing_quality") or {}).get("ic_pins_wired", 0)) for r in circuit_reps)
+    rq_ic_pn = sum(int((r.get("routing_quality") or {}).get("ic_pins_numbered", 0)) for r in circuit_reps)
+    routing_quality_agg: Dict[str, Any] = {
+        "total_wired_pins": rq_tot_pins,
+        "micro_elbow_pins": rq_tot_elbows,
+        "micro_elbow_rate": round(rq_tot_elbows / rq_tot_pins, 4) if rq_tot_pins else 0.0,
+        "off_axis_elbow_pins": rq_tot_off_ax,
+        "off_axis_elbow_rate": round(rq_tot_off_ax / rq_tot_pins, 4) if rq_tot_pins else 0.0,
+        "wired_pins_by_family": rq_wired_fam,
+        "micro_elbows_by_family": rq_elbow_fam,
+        "off_axis_elbows_by_family": rq_off_ax_fam,
+        "ext_port_total": rq_ep_tot,
+        "ext_port_straight": rq_ep_str,
+        "ext_port_straight_rate": round(rq_ep_str / rq_ep_tot, 4) if rq_ep_tot else 1.0,
+        "transistor_total": rq_tr_tot,
+        "transistor_3pin_wired": rq_tr_3w,
+        "transistor_distinct_3net": rq_tr_3d,
+        "transistor_pin_wired_rate": round(rq_tr_pw / rq_tr_pt, 4) if rq_tr_pt else 1.0,
+        "ic_total": rq_ic_tot,
+        "ic_pins_total": rq_ic_pt,
+        "ic_pins_expected_wired": rq_ic_pew,
+        "ic_pins_wired": rq_ic_pw,
+        "ic_pins_numbered": rq_ic_pn,
+        "ic_pin_wired_rate": round(rq_ic_pw / rq_ic_pew, 4) if rq_ic_pew else 1.0,
+        "ic_pin_numbered_rate": round(rq_ic_pn / rq_ic_pt, 4) if rq_ic_pt else 1.0,
+    }
+
     # Per-brand summary
     by_brand: Dict[str, Dict[str, Any]] = {}
     for brand in ("pioneer", "yamaha", "toshiba"):
@@ -1007,6 +1369,7 @@ def evaluate_pipeline_on_golden_set(
         "hard_negative_tiles_evaluated": len(hn_reps),
         "connection_tiles_evaluated": len(conn_reps),
         "rare_class_breakdown": rare_breakdown,
+        "routing_quality": routing_quality_agg,
         "by_brand": by_brand,
         "weights": mount_info,
         "manifest_version": manifest.get("version"),

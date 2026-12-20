@@ -16,8 +16,10 @@ from .vintage_library import (
     VINTAGE_MODELS,
     SymbolDef,
     format_si_value,
+    get_component_world_pins,
     get_tapped_ind_tap_fraction,
     get_world_pins,
+    is_3pin_crystal,
     is_tapped_inductor,
     parse_spice_value,
     parse_transformer_value,
@@ -107,7 +109,7 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
     all_pin_points: Dict[Point, List[Tuple[ComponentModel, str]]] = defaultdict(list)
     nc_candidate_points: Set[Point] = set()
     for comp in schematic.components:
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+        wpins = get_component_world_pins(comp)
         comp_pins_world[comp.id] = wpins
         for p in wpins:
             pt = (int(p["x"]), int(p["y"]))
@@ -404,6 +406,20 @@ def generate_spice_netlist(
             lines.append(f"{lp_name} {nodes[0]} {nodes[1]} {format_si_value(lp)}")
             lines.append(f"{ls_name} {nodes[2]} {nodes[3]} {format_si_value(ls)}")
             lines.append(f"K_{inst} {lp_name} {ls_name} {k:.4g}")
+        elif comp.type == "crystal":
+            if is_3pin_crystal(comp):
+                n1 = pin_map.get("1", nodes[0] if len(nodes) > 0 else "NC")
+                n2 = pin_map.get("2", nodes[1] if len(nodes) > 1 else "NC")
+                ng = pin_map.get("GND", pin_map.get("3", "0"))
+                c_base = inst if inst.upper().startswith("C") else f"C_{inst}"
+                lines.append(f"* 3-Pin Ceramic Crystal Filter {inst} ({val})")
+                lines.append(f"{c_base}_1 {n1} {ng} 10p")
+                lines.append(f"{c_base}_2 {n2} {ng} 10p")
+                lines.append(f"{c_base}_C {n1} {n2} 2p")
+            else:
+                c_base = inst if inst.upper().startswith("C") else f"C_{inst}"
+                lines.append(f"* 2-Pin Quartz Crystal {inst} ({val})")
+                lines.append(f"{c_base}_0 {nodes[0]} {nodes[1]} 5p")
         elif comp.type == "antenna":
             # 1-pin RF port modeled as weak AC source with 50/75/300 ohm source impedance to GND
             ann_type = (comp.annotations or {}).get("antenna_type", "")
@@ -412,6 +428,15 @@ def generate_spice_netlist(
             lines.append(f"* Antenna {inst} ({val}, Z={z_ant}ohm)")
             lines.append(f"V_{inst} N_{inst}_INT 0 {src_val}")
             lines.append(f"R_{inst} N_{inst}_INT {nodes[0]} {z_ant}")
+        elif comp.type == "ext_port":
+            # 1-pin unified external port (passive named terminal connected directly to its net)
+            port_lbl = (
+                (comp.annotations or {}).get("port_label")
+                or comp.refdes
+                or comp.value
+                or inst
+            )
+            lines.append(f"* External Port {port_lbl} ({inst}) -> net {nodes[0]}")
         elif comp.type in ("diode", "zener"):
             lines.append(f"{inst} {nodes[0]} {nodes[1]} {model_name}")
             used_models.add(model_name)

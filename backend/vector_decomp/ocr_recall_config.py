@@ -107,6 +107,18 @@ class OCRRecallConfig:
     component_active_rescan_refdes_min_score: float = 0.86
     component_active_rescan_value_min_score: float = 0.88
 
+    # --- 9. Wire-Safe & Symbol-Safe Schematic Text Remover Controls ---
+    text_remover_erase_upscale: bool = True
+    text_remover_erase_safe_single_char: bool = True
+    text_remover_erase_safe_cc_residual: bool = True
+    text_remover_min_det_conf: float = 0.22
+    text_remover_other_min_score: float = 0.40
+    text_remover_single_char_min_score: float = 0.72
+    text_remover_enable_narrow_neck_cut: bool = True
+    text_remover_enable_gray_red_whitening: bool = True
+    text_remover_enable_pass2_cleanup: bool = True
+    text_remover_pass2_conf_thresh: float = 0.28
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 

@@ -146,6 +146,19 @@ SYMBOL_LIBRARY: Dict[str, SymbolDef] = {
         ),
         bbox=(-8, 16, 72, 96),
     ),
+    "crystal": SymbolDef(
+        comp_type="crystal",
+        ltspice_symbol="xtal",
+        display_name="Crystal / Ceramic Filter",
+        prefix="X",
+        category="RF",
+        default_value="10.7MHz",
+        pins=(
+            PinDef("1", 16, 0, 1),
+            PinDef("2", 16, 64, 2),
+        ),
+        bbox=(0, 0, 32, 64),
+    ),
     "diode": SymbolDef(
         comp_type="diode",
         ltspice_symbol="diode",
@@ -325,6 +338,18 @@ SYMBOL_LIBRARY: Dict[str, SymbolDef] = {
             PinDef("RF", 0, 64, 1),
         ),
         bbox=(-24, 0, 24, 64),
+    ),
+    "ext_port": SymbolDef(
+        comp_type="ext_port",
+        ltspice_symbol="FLAG",
+        display_name="External Port",
+        prefix="P",
+        category="Terminal",
+        default_value="",
+        pins=(
+            PinDef("1", 0, 0, 1),
+        ),
+        bbox=(-8, -8, 8, 8),
     ),
     "voltage": SymbolDef(
         comp_type="voltage",
@@ -785,13 +810,16 @@ def get_world_pins(
 
 
 def get_component_world_pins(comp: Any) -> List[Dict[str, Any]]:
-    """Return world coordinates of every pin for a `ComponentModel` (honoring `custom_pins`)."""
+    """Return world coordinates of every pin for a `ComponentModel` (honoring `custom_pins` and 3-pin crystals)."""
+    cpins = getattr(comp, "custom_pins", None)
+    if not cpins and is_3pin_crystal(comp):
+        cpins, _ = build_crystal_3pin_custom_pins()
     return get_world_pins(
         comp.type,
         comp.x,
         comp.y,
         comp.rotation,
-        custom_pins=getattr(comp, "custom_pins", None),
+        custom_pins=cpins,
     )
 
 
@@ -800,6 +828,9 @@ def get_component_world_bbox(comp: Any) -> Optional[Tuple[int, int, int, int]]:
     cb = getattr(comp, "custom_bbox", None)
     if cb and len(cb) == 4:
         bx0, by0, bx1, by1 = int(cb[0]), int(cb[1]), int(cb[2]), int(cb[3])
+    elif is_3pin_crystal(comp):
+        _, cb3 = build_crystal_3pin_custom_pins()
+        bx0, by0, bx1, by1 = cb3
     else:
         sym = SYMBOL_LIBRARY.get(comp.type)
         if not sym:
@@ -814,6 +845,92 @@ def get_component_world_bbox(comp: Any) -> Optional[Tuple[int, int, int, int]]:
     xs = [int(comp.x) + c[0] for c in corners]
     ys = [int(comp.y) + c[1] for c in corners]
     return (min(xs), min(ys), max(xs), max(ys))
+
+
+def build_crystal_3pin_custom_pins() -> Tuple[List[Dict[str, Any]], List[int]]:
+    """
+    Build canonical 16-unit LTspice grid `(custom_pins, custom_bbox)` for a 3-pin
+    ceramic crystal filter / resonator (`Z101 10.7MM` style):
+      - Pin "1"   at (16, 0)  (TOP-LEFT in R0)
+      - Pin "2"   at (48, 0)  (TOP-RIGHT in R0)
+      - Pin "GND" at (32, 64) (BOTTOM-CENTER in R0)
+      - Local bbox `[0, 0, 64, 64]` (rotates cleanly through R0/R90/R180/R270).
+    """
+    pins: List[Dict[str, Any]] = [
+        {"name": "1", "dx": 16, "dy": 0, "order": 1, "side": "T", "connected": True},
+        {"name": "2", "dx": 48, "dy": 0, "order": 2, "side": "T", "connected": True},
+        {"name": "GND", "dx": 32, "dy": 64, "order": 3, "side": "B", "connected": True},
+    ]
+    return pins, [0, 0, 64, 64]
+
+
+def is_3pin_crystal(comp: Any) -> bool:
+    """Return True if `comp` is a 3-terminal crystal / ceramic resonator (`Z101` style)."""
+    ctype = getattr(comp, "type", None) or getattr(comp, "comp_type", "")
+    if ctype != "crystal":
+        return False
+    params = getattr(comp, "params", None) or {}
+    try:
+        if int(params.get("terminals", 0)) == 3:
+            return True
+    except (TypeError, ValueError):
+        pass
+    cpins = getattr(comp, "custom_pins", None) or ()
+    if len(cpins) >= 3:
+        return True
+    ann = getattr(comp, "annotations", None) or {}
+    try:
+        if int(ann.get("crystal_terminals", 0)) == 3:
+            return True
+    except (TypeError, ValueError):
+        pass
+    ports = getattr(comp, "ports", None) or ()
+    return any(str(p.get("name", "")).strip().lower() in ("gnd", "3") for p in ports)
+
+
+def parse_crystal_frequency_hz(text: str) -> Optional[float]:
+    """
+    Parse crystal / ceramic filter frequency strings into Hz:
+      '10.7MHz', '10.7MM', '10.7MC', '10.7M' -> 10.7e6
+      '455kHz', '455KC', '455K', '19K' -> 455e3 / 19e3
+      '3.58M', '4.5M', '32.768kHz', '100Hz', '1.2GHz'
+    """
+    if not text:
+        return None
+    s = str(text).strip().replace(" ", "")
+    m = re.fullmatch(
+        r"(\d+(?:\.\d+)?)(GHz|MHz|kHz|Hz|MM|MC|KC|Meg|G|M|k|K)",
+        s,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    num = float(m.group(1))
+    unit = m.group(2).lower()
+    if num <= 0:
+        return None
+    if unit in ("ghz", "g"):
+        return num * 1e9
+    if unit in ("mhz", "mm", "mc", "meg", "m"):
+        return num * 1e6
+    if unit in ("khz", "kc", "k"):
+        return num * 1e3
+    return num
+
+
+def format_frequency_hz(freq_hz: float) -> str:
+    """Format a frequency in Hz into crisp schematic notation (e.g. '10.7MHz', '455kHz', '3.58MHz')."""
+    if freq_hz <= 0:
+        return "0Hz"
+    for factor, unit in ((1e9, "GHz"), (1e6, "MHz"), (1e3, "kHz"), (1.0, "Hz")):
+        if freq_hz >= factor * 0.9999:
+            scaled = freq_hz / factor
+            if abs(scaled - round(scaled)) < 1e-6:
+                num_str = str(int(round(scaled)))
+            else:
+                num_str = f"{scaled:.6g}"
+            return f"{num_str}{unit}"
+    return f"{freq_hz:.3g}Hz"
 
 
 def build_tapped_ind_custom_pins(
@@ -976,13 +1093,15 @@ def normalize_vintage_value(text: str, comp_type: str = "res") -> str:
         return ""
     s = text.strip()
     # Don't mutate device model names or SPICE source functions like SINE(...) / AC 1
-    if comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic", "antenna", "transformer"):
+    if comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic", "antenna", "transformer", "crystal"):
         return s
     if re.search(r"(?i)\b(sin|sine|pulse|ac|exp|pwl)\b", s):
         return s
     val = parse_spice_value(s)
     if val is None:
         return s
+    if comp_type == "ind":
+        return f"{format_si_value(val)}H"
     return format_si_value(val)
 
 

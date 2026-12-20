@@ -164,6 +164,7 @@ _EXTENDED_GEMINI_CLASSES: Tuple[str, ...] = (
 
 _VALID_EDGE_SIDES: Set[str] = {
     "",
+    "PORT",
     "L",
     "R",
     "T",

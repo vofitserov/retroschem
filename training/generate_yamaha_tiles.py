@@ -96,7 +96,7 @@ YAMAHA_TILE_SPECS: List[TileSpec] = [
     TileSpec("tr_15_tone_upper", "train", False, "tone_control", 4520, 4860, 1120, 1040, "Tone Control upper ch: TR501/TR503/TR505, VR501, R/C/polcap, gnds"),
     TileSpec("tr_16_filters_upper", "train", False, "filters", 5920, 4880, 1140, 1020, "Filters/Loudness upper: VR601/VR602, SW601, R601..R609, C601..C611, gnds"),
     TileSpec("tr_17_filters_lower", "train", False, "filters", 5780, 5800, 1040, 940, "Filters/Loudness lower: R602..R608, C602..C614, SW601-2, gnds"),
-    TileSpec("tr_18_driver_upper_ic701_ic703", "train", False, "power_driver", 7420, 4780, 1260, 980, "Pre/Power Driver upper ch: IC701 IG02950 + IC703 IG02980 + VR701 + R/C/polcap"),
+    TileSpec("tr_18_driver_upper_ic701_ic703", "train", False, "power_driver", 7300, 4760, 1460, 990, "Pre/Power Driver upper ch: full IC701 IG02950 + IC703 IG02980 + VR701 + R/C/polcap"),
     TileSpec("tr_19_driver_ic701_close", "train", False, "power_driver", 7080, 4820, 980, 940, "Pre-Driver IC701 IG02950 + C703/C705/C707/C713/C715 + VR701"),
     TileSpec("tr_20_driver_ic703_close", "train", False, "power_driver", 7980, 4820, 960, 940, "Power Driver IC703 IG02980 + C717/C721/C723/C725/C727 + R717"),
     TileSpec("tr_21_driver_l701_out_upper", "train", False, "power_driver", 8700, 4820, 1080, 1040, "Output coil L701, R725/R727, C729/C731/C739, speaker SW701, gnds"),

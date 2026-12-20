@@ -284,7 +284,7 @@ def test_real_tile_layers_endpoint_payload_caching_refresh_and_png_images(real_c
     meta = d1["meta"]
     orig_w = int(meta["orig_width"])
     orig_h = int(meta["orig_height"])
-    assert orig_w == 1140 and orig_h == 1010
+    assert orig_w == 1320 and orig_h in (1010, 1020)
     catalog = meta.get("layers", {}).get("catalog")
     assert isinstance(catalog, list)
     assert [c["id"] for c in catalog] == _FIVE_STAGE_IDS

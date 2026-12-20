@@ -58,6 +58,7 @@ TYPE_FAMILY: Dict[str, str] = {
     "varcap": "cap",
     "ind": "mag",
     "transformer": "mag",
+    "crystal": "crystal",
     "antenna": "antenna",
     "diode": "diode",
     "zener": "diode",
@@ -92,6 +93,7 @@ _STRUCTURAL_ANN_KEYS: Tuple[str, ...] = (
     "circled",
     "antenna_type",
     "rail_port_count",
+    "crystal_terminals",
 )
 
 _TRANSISTOR_TYPES: Set[str] = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
@@ -209,17 +211,34 @@ def _filter_and_dedup_vision_detections(
     multi-class predictions on the same symbol (recording runner-up alt class for OCR).
     """
     filtered: List[VisionDetection] = []
+    ext_port_dets: List[VisionDetection] = [d for d in detections if d.comp_type == "ext_port"]
     for det in detections:
+        # External ports (class 23) are fused separately with deterministic terminal-post
+        # & boundary-wire detection + pin-number OCR in `detect_external_edge_ports()`.
+        if det.comp_type == "ext_port":
+            continue
         thr = vision_conf_thresh
         if det.comp_type in ("gnd", "antenna"):
             thr = max(vision_conf_thresh + 0.08, 0.36)
         elif det.comp_type == "ic":
-            # Real DIP/SIP ICs score >= 0.75; rejecting weak <0.45 boxes prevents border wire-loop FPs
+            # Real DIP/SIP ICs score >= 0.75; rejecting weak <0.45 boxes prevents border wire-loop FPs,
+            # and a tiny <=54px single-circle terminal badge is never a real DIP IC!
             thr = max(vision_conf_thresh + 0.17, 0.45)
+            bw_i, bh_i = int(det.bbox[2]), int(det.bbox[3])
+            if max(bw_i, bh_i) < 56 and abs(bw_i - bh_i) <= 14 and det.confidence < 0.85:
+                continue
         if det.confidence < thr:
             continue
         if _is_border_terminal_distractor(det, vg):
             continue
+        # Reject low-conf circular voltage/transistor FPs directly overlapped by a stronger YOLO ext_port
+        if det.comp_type in ("voltage", "npn", "pnp", "njf", "pjf") and det.confidence < 0.55:
+            if any(
+                ep.confidence >= max(0.45, det.confidence + 0.10)
+                and math.hypot(det.cx - ep.cx, det.cy - ep.cy) <= max(14.0, 0.65 * max(ep.bbox[2], ep.bbox[3]))
+                for ep in ext_port_dets
+            ):
+                continue
         filtered.append(det)
 
     # Unify any co-linear wide DIP IC box fragments (e.g. left/right halves of a 16-pin DIP)
@@ -227,34 +246,83 @@ def _filter_and_dedup_vision_detections(
 
     filtered = merge_collinear_ic_detections(filtered, 0, 0)
 
-    # Sort descending by confidence; prioritize unified transformers & wide ICs over fragments
+    # Sort descending by confidence; prioritize unified transformers & wide ICs (NOT low-conf crystals!)
     filtered.sort(
-        key=lambda d: (1 if d.comp_type in ("transformer", "ic") and d.confidence >= 0.35 else 0, d.confidence),
+        key=lambda d: (
+            1 if (d.comp_type in ("transformer", "ic") and d.confidence >= 0.35) else 0,
+            d.confidence,
+        ),
         reverse=True,
     )
 
     kept: List[VisionDetection] = []
     alt_class: List[Optional[Tuple[str, float]]] = []
+    _xtal_sub_types = frozenset({"cap", "polcap", "opamp", "opamp2", "ind"})
 
     for det in filtered:
         suppressed = False
+        evict_indices: List[int] = []
         dfam = _family_of(det.comp_type)
+        d_area = float(max(1, det.bbox[2] * det.bbox[3]))
         for idx, prev in enumerate(kept):
             iou, contain, cdist = _bbox_metrics(det.bbox, prev.bbox)
             pfam = _family_of(prev.comp_type)
+            p_area = float(max(1, prev.bbox[2] * prev.bbox[3]))
 
             # Unified transformer absorbs overlapping individual inductor coils inside its bbox
             if prev.comp_type == "transformer" and det.comp_type == "ind" and (contain >= 0.42 or iou >= 0.25):
                 suppressed = True
                 break
 
-            same_fam = (dfam == pfam)
-            max_dim = float(max(det.bbox[2], det.bbox[3], prev.bbox[2], prev.bbox[3], 1))
-            if same_fam and (iou >= 0.45 or contain >= 0.68 or cdist <= 0.32 * max_dim):
-                if det.comp_type != prev.comp_type and alt_class[idx] is None:
-                    alt_class[idx] = (det.comp_type, float(det.confidence))
+            # Confident IC / transformer absorbs overlapping lower-conf false-positive crystal
+            if (
+                prev.comp_type in ("ic", "transformer")
+                and prev.confidence >= 0.35
+                and det.comp_type == "crystal"
+                and det.confidence < prev.confidence
+                and (contain >= 0.45 or iou >= 0.25)
+            ):
                 suppressed = True
                 break
+
+            # Higher-conf crystal (2-pin/3-pin ceramic filter) suppresses overlapping cap/polcap/opamp/ind
+            if (
+                prev.comp_type == "crystal"
+                and prev.confidence >= 0.28
+                and det.comp_type in _xtal_sub_types
+                and (iou >= 0.22 or contain >= 0.55)
+            ):
+                suppressed = True
+                break
+
+            # Confident crystal that strictly encloses a much smaller plate-cap sub-box (e.g. Z101 10.7MM
+            # enclosing `c2`!) evicts the sub-box; same-size higher-conf cap/polcap suppresses false crystal!
+            if (
+                det.comp_type == "crystal"
+                and det.confidence >= 0.28
+                and prev.comp_type in _xtal_sub_types
+            ):
+                if p_area <= 0.55 * d_area and contain >= 0.65 and det.confidence >= prev.confidence - 0.35:
+                    evict_indices.append(idx)
+                    continue
+                if prev.comp_type in ("cap", "polcap") and p_area > 0.55 * d_area and (iou >= 0.45 or contain >= 0.68):
+                    suppressed = True
+                    break
+
+            same_fam = (dfam == pfam)
+            max_dim = float(max(det.bbox[2], det.bbox[3], prev.bbox[2], prev.bbox[3], 1))
+            if same_fam:
+                is_cap_pair = det.comp_type in ("cap", "polcap") and prev.comp_type in ("cap", "polcap")
+                dup_same = (
+                    (iou >= 0.32 or contain >= 0.58 or cdist <= 0.38 * max_dim)
+                    if is_cap_pair
+                    else (iou >= 0.45 or contain >= 0.68 or cdist <= 0.32 * max_dim)
+                )
+                if dup_same:
+                    if det.comp_type != prev.comp_type and alt_class[idx] is None:
+                        alt_class[idx] = (det.comp_type, float(det.confidence))
+                    suppressed = True
+                    break
 
             if (not same_fam):
                 # Preserve genuine parallel components of distinct families (e.g. parallel RC `R53 || C100`)
@@ -270,16 +338,102 @@ def _filter_and_dedup_vision_detections(
                     break
 
         if not suppressed:
+            if evict_indices:
+                for e_idx in reversed(evict_indices):
+                    kept.pop(e_idx)
+                    alt_class.pop(e_idx)
             kept.append(det)
             alt_class.append(None)
 
     return list(zip(kept, alt_class))
 
 
+def _crystal_has_physical_gnd_lead(
+    binary: Optional[np.ndarray],
+    bbox: Tuple[int, int, int, int],
+    ports: Sequence[Dict[str, Any]],
+) -> bool:
+    """
+    Verify actual continuous black wire/electrode ink exits the 3rd (`gnd`) side of a
+    crystal/ceramic-filter body before promoting it to 3-pin (`crystal_terminals = 3`).
+    Prevents 2-pin quartz crystals (e.g. Toshiba T103) with a weak hallucinated `gnd`
+    keypoint from acquiring a spurious GND terminal, while preserving all true 3-pin
+    ceramic filters (Z101, CF02, F1..F3, CF101..104).
+    """
+    gnd_p = next((p for p in ports if str(p.get("name", "")).strip().lower() == "gnd"), None)
+    if gnd_p is None:
+        return False
+    if binary is None or not isinstance(binary, np.ndarray) or binary.size == 0:
+        return True
+
+    h, w = binary.shape[:2]
+    bx, by, bw, bh = [int(v) for v in bbox]
+    if bw < 8 or bh < 8:
+        return True
+
+    p0 = next((p for p in ports if str(p.get("name", "")).strip().lower() in ("p0", "1")), None)
+    p1 = next((p for p in ports if str(p.get("name", "")).strip().lower() in ("p1", "2")), None)
+    if p0 is not None and p1 is not None:
+        horiz = abs(float(p1["x"]) - float(p0["x"])) >= abs(float(p1["y"]) - float(p0["y"]))
+    else:
+        horiz = bw >= bh
+
+    ink = (binary > 0).astype(np.uint8)
+    gx, gy = float(gnd_p["x"]), float(gnd_p["y"])
+    probe_len = max(12, min(22, int(round(0.20 * max(bw, bh)))))
+
+    def _max_line_cov(strip: np.ndarray, axis: int) -> float:
+        if strip.size == 0 or strip.shape[axis] < 5:
+            return 0.0
+        # 3px perpendicular tolerance so slight scan skew never drops a real lead
+        if axis == 0:
+            s_l = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
+            s_r = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
+            s_tol = np.maximum(strip, np.maximum(s_l, s_r))
+            return float(s_tol.mean(axis=0).max())
+        s_u = np.pad(strip[1:, :], ((0, 1), (0, 0)))
+        s_d = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
+        s_tol = np.maximum(strip, np.maximum(s_u, s_d))
+        return float(s_tol.mean(axis=1).max())
+
+    if horiz:
+        is_bot = gy >= (by + 0.5 * bh)
+        y_edge = (by + bh) if is_bot else by
+        ya = min(h, y_edge + 2) if is_bot else max(0, y_edge - probe_len)
+        yb = min(h, y_edge + probe_len) if is_bot else max(0, y_edge - 2)
+        xa = max(0, int(round(bx + 0.18 * bw)))
+        xb = min(w, int(round(bx + 0.82 * bw)))
+        edge_cov = _max_line_cov(ink[ya:yb, xa:xb], axis=0)
+
+        ya2 = min(h, int(round(gy)) + 2) if is_bot else max(0, int(round(gy)) - probe_len)
+        yb2 = min(h, int(round(gy)) + probe_len) if is_bot else max(0, int(round(gy)) - 2)
+        gxa = max(0, int(round(gx - max(12.0, 0.20 * bw))))
+        gxb = min(w, int(round(gx + max(12.0, 0.20 * bw))))
+        from_g_cov = _max_line_cov(ink[ya2:yb2, gxa:gxb], axis=0)
+    else:
+        is_right = gx >= (bx + 0.5 * bw)
+        x_edge = (bx + bw) if is_right else bx
+        xa = min(w, x_edge + 2) if is_right else max(0, x_edge - probe_len)
+        xb = min(w, x_edge + probe_len) if is_right else max(0, x_edge - 2)
+        ya = max(0, int(round(by + 0.18 * bh)))
+        yb = min(h, int(round(by + 0.82 * bh)))
+        edge_cov = _max_line_cov(ink[ya:yb, xa:xb], axis=1)
+
+        xa2 = min(w, int(round(gx)) + 2) if is_right else max(0, int(round(gx)) - probe_len)
+        xb2 = min(w, int(round(gx)) + probe_len) if is_right else max(0, int(round(gx)) - 2)
+        gya = max(0, int(round(gy - max(12.0, 0.20 * bh))))
+        gyb = min(h, int(round(gy + max(12.0, 0.20 * bh))))
+        from_g_cov = _max_line_cov(ink[gya:gyb, xa2:xb2], axis=1)
+
+    return max(edge_cov, from_g_cov) >= 0.55
+
+
 def _vision_det_to_element(
     det: VisionDetection,
     alt: Optional[Tuple[str, float]],
     vg: VectorGraph,
+    *,
+    binary: Optional[np.ndarray] = None,
 ) -> DetectedElement:
     """Convert a VisionDetection (with exact YOLO pose pin keypoints) into a DetectedElement."""
     ports = det.to_ports(min_conf=0.20)
@@ -322,6 +476,19 @@ def _vision_det_to_element(
         }
         ann["variable_symbol"] = dict(var_info)
         ev["variable_symbol"] = dict(var_info)
+    elif det.comp_type == "crystal":
+        has_gnd_kp = any(
+            str(p.get("name", "")).strip().lower() == "gnd"
+            and float(p.get("conf", 1.0)) >= 0.25
+            for p in ports
+        )
+        has_gnd = has_gnd_kp and _crystal_has_physical_gnd_lead(binary, det.bbox, ports)
+        if has_gnd_kp and not has_gnd:
+            ports = [p for p in ports if str(p.get("name", "")).strip().lower() != "gnd"]
+            ev["vision_port_count"] = sum(1 for p in ports if p.get("source") == "vision")
+        n_terms = 3 if has_gnd else 2
+        ann["crystal_terminals"] = n_terms
+        ev["crystal_terminals"] = n_terms
 
     return DetectedElement(
         id="",
@@ -867,7 +1034,7 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
     2SC* -> npn; 2SK* -> njf; 1S2473 -> diode; WZ-140 -> zener; TA7136P -> opamp).
     """
     for el in elements:
-        if el.comp_type in ("gnd", "varres", "varcap"):
+        if el.comp_type in ("gnd", "varres", "varcap", "crystal"):
             continue
 
         ann = el.annotations
@@ -1566,7 +1733,7 @@ def fuse_vision_and_vector_geometry(
     # 1. Convert filtered & cross-class-NMS'd VisionDetections -> DetectedElements
     kept_vis = _filter_and_dedup_vision_detections(vision_res.detections, vg, vision_conf_thresh)
     vis_elements: List[DetectedElement] = [
-        _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
+        _vision_det_to_element(det, alt, vg, binary=binary) for det, alt in kept_vis
     ]
 
     # 2. Unify multi-winding transformers when magnetic detector sees 2+ coils inside YOLO ind boxes
@@ -1669,6 +1836,39 @@ def fuse_vision_and_vector_geometry(
                 binary=binary,
                 bgr=bgr,
             ):
+                # Suppress vector-fallback cap/polcap/ind hallucinations overlapping a vision
+                # crystal, op-amp/IC wall (e.g. c9 on IC101 left wall), or stacked tightly onto
+                # another cap/polcap (e.g. stacked c36/c38/c39 on blurry low-contrast scans!).
+                skip_vec_dup = False
+                if ve.comp_type in ("cap", "polcap", "ind", "opamp", "opamp2"):
+                    for vd in vis_elements:
+                        iou_v, cont_v, _ = _bbox_metrics(ve.bbox, vd.bbox)
+                        if (
+                            vd.comp_type == "crystal"
+                            and vd.confidence >= 0.28
+                            and (iou_v >= 0.20 or cont_v >= 0.50)
+                        ):
+                            skip_vec_dup = True
+                            break
+                        if (
+                            ve.comp_type in ("cap", "polcap")
+                            and vd.comp_type in ("opamp", "opamp2", "ic")
+                            and (iou_v >= 0.15 or cont_v >= 0.40)
+                        ):
+                            skip_vec_dup = True
+                            break
+                if not skip_vec_dup and ve.comp_type in ("cap", "polcap"):
+                    for prev_el in vis_elements + fallback_elements:
+                        if prev_el.comp_type not in ("cap", "polcap"):
+                            continue
+                        iou_c, cont_c, cdist_c = _bbox_metrics(ve.bbox, prev_el.bbox)
+                        mdim_c = float(max(ve.bbox[2], ve.bbox[3], prev_el.bbox[2], prev_el.bbox[3], 1))
+                        if iou_c >= 0.25 or cont_c >= 0.50 or cdist_c <= max(28.0, 0.70 * mdim_c):
+                            skip_vec_dup = True
+                            break
+                if skip_vec_dup:
+                    suppressed_count += 1
+                    continue
                 ve.annotations.setdefault("source", "vector_fallback")
                 ve.vector_evidence.setdefault("source", "vector_fallback")
                 fallback_elements.append(ve)
