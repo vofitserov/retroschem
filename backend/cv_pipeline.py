@@ -1022,6 +1022,10 @@ def _build_diagnostic_previews(
     }
 
 
+# Images larger than this (max side, px) use the tiled large-sheet pipeline.
+LARGE_SHEET_MIN_PX = 2200
+
+
 def extract_schematic_from_gif(
     image_bytes: bytes,
     filename: str = "vintage_circuit.gif",
@@ -1064,7 +1068,7 @@ def extract_schematic_from_gif(
     # For all normal/small/medium images (<= 2200px), keep the exact proven path untouched.
     ih_cur, iw_cur = bgr.shape[:2]
     page_rotation_deg = 0
-    if max(ih_cur, iw_cur) > 2200 and opts.auto_deskew and opts.enable_ocr and not cropped:
+    if max(ih_cur, iw_cur) > LARGE_SHEET_MIN_PX and opts.auto_deskew and opts.enable_ocr and not cropped:
         page_rotation_deg = detect_page_orientation_90(bgr)
         if page_rotation_deg != 0:
             img_meta["raw_width"] = int(iw_cur)
@@ -1075,7 +1079,7 @@ def extract_schematic_from_gif(
             img_meta["orig_height"] = int(ih_cur)
     img_meta["page_rotation_deg"] = int(page_rotation_deg)
 
-    if max(ih_cur, iw_cur) > 2200 and opts.use_vision_model and _get_vision_detector is not None:
+    if max(ih_cur, iw_cur) > LARGE_SHEET_MIN_PX and opts.use_vision_model and _get_vision_detector is not None:
         try:
             detector = _get_vision_detector()
         except Exception:
