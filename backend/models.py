@@ -77,6 +77,9 @@ class CVOptions(BaseModel):
     crop_y: Optional[float] = None
     crop_w: Optional[float] = None
     crop_h: Optional[float] = None
+    # Resize layered-path (<=2200px) inputs so the NN-probed median symbol span matches
+    # `symbol_norm_target_px` before preprocessing. None -> ScaleParams `symbol_norm_enabled`.
+    normalize_symbol_scale: Optional[bool] = None
 
 
 class ERCIssue(BaseModel):

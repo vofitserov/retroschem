@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from ..common.color import chromatic_mask, dark_ink_mask
 from .schema import AnnotatedTextToken, DetectedElement
 import logging
 
@@ -60,17 +61,13 @@ def strip_red_highlights_for_ocr(
     """
     if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != ocr_rgb.shape[:2]:
         return ocr_rgb
-    b = bgr[:, :, 0].astype(np.int16)
-    g = bgr[:, :, 1].astype(np.int16)
-    r = bgr[:, :, 2].astype(np.int16)
-    is_red = ((r - g) >= 18) & (r >= 95)
-    is_pink = ((r - b) >= 22) & (r >= 135) & (g >= 85)
-    red_mask = is_red | is_pink
+    # (R-G >= 18 & R >= 95) | (R-B >= 22 & R >= 135 & G >= 85)
+    red_mask = chromatic_mask(bgr, "highlight_loose")
     if not np.any(red_mask):
         return ocr_rgb
     out = ocr_rgb.copy()
     # Keep genuinely dark black ink untouched even inside red highlight ribbons
-    dark_black = (r < 115) & (g < 115) & (b < 115)
+    dark_black = dark_ink_mask(bgr)
     out[red_mask & (~dark_black)] = (255, 255, 255)
     return out
 

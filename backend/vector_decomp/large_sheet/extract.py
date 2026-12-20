@@ -8,6 +8,7 @@ from typing import Any, Dict
 import cv2
 import numpy as np
 
+from ...common.scale import ensure_scale, median_text_height, sheet_stroke_width, update_scale
 from ...models import CVOptions
 from .annotate_stage import annotate_with_ocr
 from .context import LargeSheetContext, renumber_elements
@@ -59,18 +60,38 @@ def extract_large_schematic(
       - Step B: Detect-first local OCR + spatially partitioned O(N) annotation
       - Step C: Parallel tile-local crossing-aware wire tracing + boundary-portal O(N) global net stitching
       - Step D: Spatially-indexed LTspice grid projection + module clustering + crisp <=2400px previews
+
+    All tiles share ONE sheet-level `ScaleContext` (tiler symbol estimate + sampled stroke).
     """
+    with ensure_scale():
+        return _extract_large_schematic(bgr, img_meta, filename, opts, detector=detector, max_workers=max_workers)
+
+
+def _extract_large_schematic(
+    bgr: np.ndarray,
+    img_meta: Dict[str, Any],
+    filename: str,
+    opts: CVOptions,
+    *,
+    detector: Any,
+    max_workers: int,
+) -> Dict[str, Any]:
     t0 = time.perf_counter()
     ctx = _new_context(bgr, opts, max_workers)
 
     # Step A: tiled vision + local-ROI refinements before OCR
     run_tiled_vision(ctx, detector)
+    update_scale(
+        symbol_px=getattr(ctx.tile_plan, "estimated_symbol_px", None) or None,
+        stroke_w=sheet_stroke_width(ctx.gray),
+    )
     detect_missed_opamps_and_bridges(ctx)
     verify_diode_polarity(ctx)
     detect_variable_passives_and_plus_marks(ctx)
 
     # Step B: OCR annotation, then IC frame cleanup and pin extraction
     annotate_with_ocr(ctx)
+    update_scale(text_h=median_text_height(ctx.ocr_tokens))
     renumber_elements(ctx)
     refine_ic_frames(ctx)
     merge_colinear_ic_fragments(ctx.elements)

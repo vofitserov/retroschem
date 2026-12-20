@@ -9,6 +9,8 @@ from typing import List, Optional
 import cv2
 import numpy as np
 
+from ..common.color import chromatic_mask
+from ..common.scale import param as _sp
 from ..vector_decomp.schema import AnnotatedTextToken
 from .common import _is_numeric_or_voltage_like, _set_token_extra
 
@@ -129,11 +131,9 @@ def _is_red_ink_bbox(
     fg = patch[gray_p < 215]
     if fg.shape[0] < 8:
         return False
-    b_c = fg[:, 0].astype(np.int16)
-    g_c = fg[:, 1].astype(np.int16)
-    r_c = fg[:, 2].astype(np.int16)
-    red_mask = (r_c - np.maximum(g_c, b_c) >= 35) & (r_c >= 110)
-    return float(np.mean(red_mask)) >= 0.55
+    # R - max(G, B) >= 35 & R >= 110
+    red_mask = chromatic_mask(fg, "red_ink_dc_voltage")
+    return float(np.mean(red_mask)) >= _sp("color_dcv_majority_frac")
 
 
 def _apply_red_ink_dc_voltage_filter(

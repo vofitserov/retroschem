@@ -67,6 +67,13 @@ from backend.vintage_library import (
     transform_point,
 )
 
+from ..common.scale import (
+    context_stroke_width,
+    ensure_scale,
+    median_symbol_span,
+    median_text_height,
+    update_scale,
+)
 from .diode_verifier import classify_diode_or_polcap, reconcile_diodes_and_polcaps_pixel
 from .external_ports import ExternalPort, detect_external_edge_ports
 from .graph_tracer import (
@@ -1947,6 +1954,9 @@ def extract_components_layer(
     #    Reads pin numbers from `bg_layer.orig_gray` / `orig_binary` (which preserves
     #    interior printed pin digits `1..16` before text masking!) and passes `orig_bgr`
     #    so pink halftone IC fills and red voltage callouts/arrows are cleanly stripped.
+    # Scale context: median discrete-symbol span (feeds `alpha_ic` / `alpha_ports` symbol basis)
+    update_scale(symbol_px=median_symbol_span(geom.elements))
+
     vision_ic_pins = (
         list(vision_res.ic_pins)
         if (vision_res is not None and hasattr(vision_res, "ic_pins") and vision_res.ic_pins)
@@ -3095,6 +3105,38 @@ def run_layered_decomposition(
     grid_scale_mult: float = 1.0,
 ) -> LayeredDecomposition:
     """Execute the full 5-stage layered decomposition pipeline strictly in order."""
+    with ensure_scale():
+        return _run_layered_decomposition(
+            gray,
+            binary,
+            bgr=bgr,
+            enable_ocr=enable_ocr,
+            use_vision_model=use_vision_model,
+            is_dense_sheet=is_dense_sheet,
+            min_wire_length=min_wire_length,
+            gap_bridge=gap_bridge,
+            resize_scale=resize_scale,
+            grid_scale_mult=grid_scale_mult,
+        )
+
+
+def _run_layered_decomposition(
+    gray: np.ndarray,
+    binary: np.ndarray,
+    *,
+    bgr: Optional[np.ndarray],
+    enable_ocr: bool,
+    use_vision_model: bool,
+    is_dense_sheet: bool,
+    min_wire_length: int,
+    gap_bridge: int,
+    resize_scale: float,
+    grid_scale_mult: float,
+) -> LayeredDecomposition:
+    # Scale context: wide-clamp stroke estimate of the working binary (context only; the
+    # legacy per-stage stroke estimators are untouched).
+    update_scale(stroke_w=context_stroke_width(binary))
+
     # Layer 1: Background (dotted/dashed outline masking + solid intersection healing)
     bg_layer = extract_background_layer(gray, binary, bgr=bgr)
 
@@ -3105,6 +3147,7 @@ def run_layered_decomposition(
         is_dense_sheet=is_dense_sheet,
         min_wire_length=min_wire_length,
     )
+    update_scale(text_h=median_text_height(text_layer.tokens))
 
     # Layer 3: Components + Dot/T Junctions + Plain Crossings + External Ports (on text-free image!)
     comp_layer = extract_components_layer(

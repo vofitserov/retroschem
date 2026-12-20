@@ -32,6 +32,8 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from ..common.color import chromatic_mask
+from ..common.scale import area as _sarea, px as _spx
 from .electronics_ocr import is_electronics_ocr_available, recognize_general_ocr_crops
 from .ocr_annotator import _get_ocr_engine
 from .schema import AnnotatedTextToken, DetectedElement
@@ -279,13 +281,14 @@ def snap_ic_bbox_to_frame(
     """
     ih, iw = binary.shape[:2]
     bx, by, bw, bh = [int(v) for v in bbox]
-    if bw < 28 or bh < 24:
+    if bw < _spx("ic_min_box_w") or bh < _spx("ic_min_box_h"):
         return bx, by, bw, bh
 
     # Wide outward search ONLY along the major axis (horizontal for wide DIP, vertical for tall DIP);
     # keep perpendicular wall search tight (<= 34px) so boxes never jump onto unrelated adjacent ICs!
-    pad_x = max(18, int(bw * 0.85)) if bw >= bh else min(34, max(16, int(bw * 0.22)))
-    pad_y = min(34, max(16, int(bh * 0.22))) if bw >= bh else max(18, int(bh * 0.85))
+    perp_cap = int(_spx("ic_perp_pad_cap"))
+    pad_x = max(18, int(bw * 0.85)) if bw >= bh else min(perp_cap, max(16, int(bw * 0.22)))
+    pad_y = min(perp_cap, max(16, int(bh * 0.22))) if bw >= bh else max(18, int(bh * 0.85))
     x0 = max(0, bx - pad_x)
     x1 = min(iw - 1, bx + bw + pad_x)
     y0 = max(0, by - pad_y)
@@ -1812,11 +1815,14 @@ def _discover_opamp_exterior_digit_cands(
     # Reject glyphs that are clearly part of a longer horizontal/vertical word (e.g. `-17.5V`, `47K`, `100K`)
     # by checking if 2+ other glyphs sit closely collinear with it in the full non-wire mask
     all_cands_raw = []
+    g_min_h, g_max_h = _spx("ic_glyph_min_h"), _spx("ic_glyph_max_h")
+    g_min_w, g_max_w = _spx("ic_glyph_min_w"), _spx("ic_glyph_max_w")
+    g_min_area = _spx("ic_glyph_min_area")
     for lid in range(1, n_lbl):
         cw = int(stats[lid, cv2.CC_STAT_WIDTH])
         ch = int(stats[lid, cv2.CC_STAT_HEIGHT])
         area = int(stats[lid, cv2.CC_STAT_AREA])
-        if ch < 7 or ch > 34 or cw < 3 or cw > 30 or area < 14:
+        if ch < g_min_h or ch > g_max_h or cw < g_min_w or cw > g_max_w or area < g_min_area:
             continue
         all_cands_raw.append((rx0 + float(cents[lid][0]), ry0 + float(cents[lid][1]), cw, ch))
 
@@ -2323,10 +2329,8 @@ def _strip_chromatic_red_pink(
     """
     if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != binary.shape[:2]:
         return binary
-    b = bgr[:, :, 0].astype(np.int16)
-    g = bgr[:, :, 1].astype(np.int16)
-    r = bgr[:, :, 2].astype(np.int16)
-    is_red_pink = (r - g >= 24) & (r - b >= 20) & (r >= 105)
+    # (R-G >= 24) & (R-B >= 20) & (R >= 105)
+    is_red_pink = chromatic_mask(bgr, "ic_red_pink")
     if not np.any(is_red_pink):
         return binary
     out = binary.copy()
@@ -2553,8 +2557,9 @@ def _filter_badges_to_ic_perimeter(
     bx, by, bw, bh = bbox
     ic_cx_est = bx + 0.5 * bw
     ic_cy_est = by + 0.5 * bh
-    tight_reach_x = 0.5 * bw + max(r_med * 2.2, 95.0)
-    tight_reach_y = 0.5 * bh + max(r_med * 2.2, 95.0)
+    reach_floor = _spx("ic_badge_reach_floor")
+    tight_reach_x = 0.5 * bw + max(r_med * 2.2, reach_floor)
+    tight_reach_y = 0.5 * bh + max(r_med * 2.2, reach_floor)
     kept_indices: List[int] = [
         idx
         for idx, b in enumerate(badges)
@@ -2565,7 +2570,7 @@ def _filter_badges_to_ic_perimeter(
         kys = [badges[i][1] for i in kept_indices]
         k_min_x, k_max_x = min(kxs), max(kxs)
         k_min_y, k_max_y = min(kys), max(kys)
-        step_reach = max(r_med * 2.65, 125.0)
+        step_reach = max(r_med * 2.65, _spx("ic_badge_step_reach_floor"))
         kept_set = set(kept_indices)
         for idx, b in enumerate(badges):
             if idx in kept_set:
@@ -2855,8 +2860,10 @@ def _detect_circled_ic_pin_badges(
     if rh < 40 or rw < 40:
         return [], frame, None
 
-    max_digit_dim = max(38, min(60, int(round(min(bw, bh) * 0.14))))
-    max_digit_area = max(650, int(round(max_digit_dim * max_digit_dim * 0.36)))
+    max_digit_dim = max(
+        int(_spx("ic_digit_dim_floor")), min(int(_spx("ic_digit_dim_cap")), int(round(min(bw, bh) * 0.14)))
+    )
+    max_digit_area = max(int(_sarea("ic_digit_area_floor")), int(round(max_digit_dim * max_digit_dim * 0.36)))
     min_d = max(24, int(round(min(bw, bh) * 0.06)))
     max_d = min(140, int(round(min(bw, bh) * 0.30)))
     raw_badges = _find_white_circle_badges(
@@ -3147,8 +3154,10 @@ def _associate_vision_ic_pins(
     cands.sort(key=lambda it: it[0], reverse=True)
     kept: List[Any] = []
     kept_pts: List[Tuple[float, float]] = []
+    dedupe_r = _spx("ic_pin_dedupe_r")
+    dedupe_r2 = dedupe_r * dedupe_r
     for conf, px, py, det in cands:
-        if any((px - ax) ** 2 + (py - ay) ** 2 < 64.0 for ax, ay in kept_pts):
+        if any((px - ax) ** 2 + (py - ay) ** 2 < dedupe_r2 for ax, ay in kept_pts):
             continue
         kept_pts.append((px, py))
         kept.append(det)
@@ -5166,22 +5175,25 @@ def _unify_snapped_ic_frames(
             return False
         return any(gx0 <= cx <= gx1 and gy0 <= cy <= gy1 for cx, cy in non_ic_centers)
 
+    rail_tol = _spx("ic_frame_rail_tol")
+    frame_gap_max = _spx("ic_frame_gap_max")
+
     def _same_frame(a: DetectedElement, b: DetectedElement) -> bool:
         ax0, ay0, aw, ah = a.bbox
         bx0, by0, bw, bh = b.bbox
         ax1, ay1 = ax0 + aw, ay0 + ah
         bx1, by1 = bx0 + bw, by0 + bh
         # Same horizontal top & bottom frame rails (within 14px) and touching/overlapping horizontally
-        if abs(ay0 - by0) <= 14 and abs(ay1 - by1) <= 14:
+        if abs(ay0 - by0) <= rail_tol and abs(ay1 - by1) <= rail_tol:
             h_gap = max(ax0, bx0) - min(ax1, bx1)
-            if h_gap <= 28:
+            if h_gap <= frame_gap_max:
                 if h_gap > 4 and _has_comp_between(min(ax1, bx1), min(ay0, by0), max(ax0, bx0), max(ay1, by1)):
                     return False
                 return True
         # Same vertical left & right frame rails (within 14px) and touching/overlapping vertically
-        if abs(ax0 - bx0) <= 14 and abs(ax1 - bx1) <= 14:
+        if abs(ax0 - bx0) <= rail_tol and abs(ax1 - bx1) <= rail_tol:
             v_gap = max(ay0, by0) - min(ay1, by1)
-            if v_gap <= 28:
+            if v_gap <= frame_gap_max:
                 if v_gap > 4 and _has_comp_between(min(ax0, bx0), min(ay1, by1), max(ax1, bx1), max(ay0, by0)):
                     return False
                 return True

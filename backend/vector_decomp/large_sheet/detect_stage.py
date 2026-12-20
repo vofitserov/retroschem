@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from ...common.scale import propagate
 from ..schema import DetectedElement
 from .common import _shift_element_local
 from .context import LargeSheetContext, plus_mark_junction_suppressor
@@ -144,7 +145,7 @@ def detect_missed_opamps_and_bridges(ctx: LargeSheetContext) -> None:
     extra_opamps: List[DetectedElement] = []
     if ctx.max_workers > 1 and len(active_tri_windows) > 1:
         with ThreadPoolExecutor(max_workers=ctx.max_workers) as pool:
-            for batch in pool.map(_scan, active_tri_windows):
+            for batch in pool.map(propagate(_scan), active_tri_windows):
                 extra_opamps.extend(batch)
     else:
         for tw in active_tri_windows:

@@ -30,6 +30,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from ..common.scale import area as _sarea
 from .schema import (
     VecArc,
     VecCircle,
@@ -860,7 +861,7 @@ def _extract_filled_triangles(
 
                         tri_poly = np.array(verts_sep, dtype=np.float32)
                         t_area = float(cv2.contourArea(tri_poly))
-                        if t_area < 75.0 or t_area > 900.0:
+                        if t_area < _sarea("vec_opamp_tri_min_area") or t_area > _sarea("vec_opamp_tri_max_area"):
                             continue
 
                         xs_s = [v[0] for v in verts_sep]

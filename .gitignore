@@ -73,3 +73,6 @@ training/layout_eval_runs/*/comparisons/
 
 training/check_set_v1/overlays/
 tools/ablation_results/
+
+# Synthetic resampled check-set copies (regenerate: tools/tune_scale_params.py resample)
+training/check_set_v1/resampled/x*/

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Set, Tuple
 
+from ...common.scale import propagate
 from ..external_ports import ExternalPort
 from ..graph_tracer import GraphTraceResult
 from ..schema import AnnotatedTextToken, DetectedElement
@@ -209,7 +210,7 @@ def _run_tile_traces(
         return []
     if ctx.max_workers > 1 and len(trace_jobs) >= 4:
         with ThreadPoolExecutor(max_workers=min(ctx.max_workers, len(trace_jobs))) as pool:
-            return list(pool.map(_run_one_tile, trace_jobs))
+            return list(pool.map(propagate(_run_one_tile), trace_jobs))
     return [_run_one_tile(job) for job in trace_jobs]
 
 

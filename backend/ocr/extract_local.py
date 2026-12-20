@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ..common.scale import propagate
 from ..vector_decomp.ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from .engine import _get_ocr_worker_engines
@@ -918,7 +919,7 @@ def _map_over_engines(fn: Any, items: Sequence[Any], n_engines: int) -> List[Ann
             out.extend(fn(item))
     else:
         with ThreadPoolExecutor(max_workers=n_engines) as pool:
-            for res in pool.map(fn, items):
+            for res in pool.map(propagate(fn), items):
                 out.extend(res)
     return out
 

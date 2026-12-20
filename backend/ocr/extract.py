@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from ..common.color import chromatic_mask
 from ..vector_decomp.ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from ..vector_decomp.schema import AnnotatedTextToken
 from .engine import _get_ocr_engine
@@ -608,11 +609,9 @@ def _cc_strip_pale_highlighter(
     """Strip ONLY pale/wide red/pink highlighter ribbons (keep crisp dark/red voltage ink)."""
     work_bgr = ocr_rgb.copy()
     if color_bgr is not None and color_bgr.ndim == 3 and color_bgr.shape[:2] == (h, w):
-        b_c = color_bgr[:, :, 0].astype(np.int16)
-        g_c = color_bgr[:, :, 1].astype(np.int16)
-        r_c = color_bgr[:, :, 2].astype(np.int16)
-        # Pale highlighter ribbon: bright pink/salmon background (NOT thin saturated red ink digits)
-        pale_ribbon = ((r_c - b_c) >= 24) & (r_c >= 165) & (g_c >= 115)
+        # Pale highlighter ribbon: bright pink/salmon background (NOT thin saturated red ink digits):
+        # R-B >= 24 & R >= 165 & G >= 115
+        pale_ribbon = chromatic_mask(color_bgr, "pale_highlighter")
         if np.any(pale_ribbon):
             work_bgr[pale_ribbon] = (255, 255, 255)
     return work_bgr
