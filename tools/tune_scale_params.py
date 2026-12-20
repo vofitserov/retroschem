@@ -382,6 +382,21 @@ def cmd_search(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    """Evaluate fixed parameter sets (native + resampled) and log them as `eval:<label>` trials."""
+    run_id = time.strftime("%Y%m%d-%H%M%S")
+    for spec in args.configs:
+        label, _, js = spec.partition("=")
+        params = json.loads(js) if js else {}
+        r = evaluate(params, native=True, resampled=True)
+        entry = {"run": run_id, "stage": f"eval:{label}", "params": params, "metrics": r,
+                 "resamp_obj": round(resamp_obj(r), 4), "native_obj": round(native_obj(r), 4)}
+        entry["total"] = round(entry["resamp_obj"] + entry["native_obj"], 4)
+        _log(entry)
+        print(f"[eval:{label}] {json.dumps(params)} -> {_fmt(r)} resamp={entry['resamp_obj']} total={entry['total']}", flush=True)
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -395,9 +410,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--min-gain", type=float, default=0.002)
     s.add_argument("--alphas", default="", help="comma-separated subset of alpha_* to search (default: all 6)")
+    e = sub.add_parser("eval")
+    e.add_argument("configs", nargs="+", help='label=JSON params, e.g. on=\'{"symbol_norm_enabled": true}\'')
     args = ap.parse_args(argv)
     _ensure_data()
-    return {"resample": cmd_resample, "measure-refs": cmd_measure_refs, "search": cmd_search}[args.cmd](args)
+    return {"resample": cmd_resample, "measure-refs": cmd_measure_refs, "search": cmd_search, "eval": cmd_eval}[args.cmd](args)
 
 
 if __name__ == "__main__":

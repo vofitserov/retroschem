@@ -9,12 +9,19 @@
     "vec":     {"basis": "stroke", "description": "vectorizer symbol-shape areas"},
     "conf":    {"basis": null,     "description": "confidence thresholds (never scaled)"},
     "color":   {"basis": null,     "description": "red/pink chromatic mask thresholds, see backend/common/color.py (never scaled)"},
-    "ref":     {"basis": null,     "description": "reference scale values the legacy literals were tuned at"}
+    "ref":     {"basis": null,     "description": "reference scale values the legacy literals were tuned at"},
+    "symnorm": {"basis": null,     "description": "symbol-size-driven working resolution for the layered path (cv_pipeline._symbol_normalization)"}
   },
   "params": {
     "ref_stroke_w":  {"default": 5.446,  "group": "ref", "kind": "ref", "description": "Reference ink-thickness for the stroke basis, measured with context_stroke_width = 2*ink_area/ink_perimeter (scale-equivariant; inflated vs true stroke width, only used as a ratio) [measured: median over 31 golden+check circuit tiles, native resolution, context estimator]"},
     "ref_symbol_px": {"default": 67.5, "group": "ref", "kind": "ref", "description": "Reference median 2/3-terminal symbol span (px) for the symbol basis [measured: median over 31 golden+check circuit tiles, native resolution, context estimator]"},
     "ref_text_h":    {"default": 36.0, "group": "ref", "kind": "ref", "description": "Reference median horizontal OCR text-box height (px) for the text basis [measured: median over 31 golden+check circuit tiles, native resolution, context estimator]"},
+
+    "symbol_norm_enabled":    {"default": false, "group": "symnorm", "kind": "flag",  "where": "cv_pipeline._symbol_normalization", "description": "Default for CVOptions.normalize_symbol_scale=None: resize so the NN-probed median symbol span hits the target"},
+    "symbol_norm_target_px":  {"default": 52.5,  "group": "symnorm", "kind": "ref",   "where": "cv_pipeline._symbol_normalization", "description": "Target NN-probed median 2-pin symbol span (px); 52.5 = median probe span over 30 native golden+check circuit tiles (tools/ablation_results/symbol_probe_spans.json)"},
+    "symbol_norm_min_factor": {"default": 0.5,   "group": "symnorm", "kind": "ratio", "where": "cv_pipeline._symbol_normalization", "description": "Lower clamp of the symbol normalization resize factor"},
+    "symbol_norm_max_factor": {"default": 2.5,   "group": "symnorm", "kind": "ratio", "where": "cv_pipeline._symbol_normalization", "description": "Upper clamp of the symbol normalization resize factor"},
+    "symbol_norm_deadband":   {"default": 0.35,  "group": "symnorm", "kind": "ratio", "where": "cv_pipeline._symbol_normalization", "description": "Skip resizing when |factor-1| <= this (keeps native tiles untouched)"},
 
     "alpha_trace":   {"default": 0.0, "group": "trace",   "kind": "alpha", "description": "Scaling exponent of the trace group (0 = legacy absolute px)"},
     "alpha_ic":      {"default": 0.0, "group": "ic",      "kind": "alpha", "description": "Scaling exponent of the ic group"},

@@ -42,7 +42,7 @@ from scipy.spatial import cKDTree
 if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
     Image.MAX_IMAGE_PIXELS = 300_000_000
 
-from .common.scale import use_scale
+from .common.scale import param as _sp, use_scale
 from .models import (
     CVOptions,
     ComponentModel,
@@ -444,13 +444,70 @@ def _remove_halftone_stipple_bands(
     return gray_clean, binary_clean
 
 
+def _probe_symbol_span(bgr: np.ndarray) -> Optional[float]:
+    """Median 2-pin symbol span (px) from ONE untiled detector pass (same strict/relaxed
+    class logic as the detector's medium-sheet scale probe). None when unavailable."""
+    if _get_vision_detector is None:
+        return None
+    try:
+        detector = _get_vision_detector()
+    except Exception:
+        return None
+    if detector is None or not detector.is_available:
+        return None
+    from .vision_model.tiler import _SCALE_PROBE_CLASSES
+
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    try:
+        res = detector.detect(gray, force_tiling=False, auto_scale_tiling=False)
+    except Exception:
+        return None
+    dets = list(getattr(res, "detections", None) or [])
+    strict = [
+        float(max(d.bbox[2], d.bbox[3]))
+        for d in dets
+        if d.comp_type in _SCALE_PROBE_CLASSES and d.confidence >= 0.30 and max(d.bbox[2], d.bbox[3]) >= 8
+    ]
+    if len(strict) >= 3:
+        return float(np.median(strict))
+    relaxed = [
+        float(max(d.bbox[2], d.bbox[3]))
+        for d in dets
+        if d.comp_type not in ("ic", "transformer", "opamp", "ext_port") and max(d.bbox[2], d.bbox[3]) >= 8
+    ]
+    return float(np.median(relaxed)) if len(relaxed) >= 3 else None
+
+
+def _symbol_normalization(bgr: np.ndarray, opts: CVOptions) -> Optional[Dict[str, Any]]:
+    """Symbol-size-driven working-resolution factor (None when the feature is disabled).
+
+    factor = clamp(symbol_norm_target_px / probed_span, [min, max]); applied only when
+    |factor - 1| > symbol_norm_deadband, and then REPLACES the image-size resize policy.
+    """
+    enabled = opts.normalize_symbol_scale
+    if enabled is None:
+        enabled = bool(_sp("symbol_norm_enabled"))
+    if not enabled or not opts.use_vision_model:
+        return None
+    span = _probe_symbol_span(bgr)
+    info: Dict[str, Any] = {"probe_span_px": None if span is None else round(span, 2), "factor": 1.0, "applied": False}
+    if span is None or span <= 0:
+        return info
+    f = float(_sp("symbol_norm_target_px")) / span
+    f = float(min(float(_sp("symbol_norm_max_factor")), max(float(_sp("symbol_norm_min_factor")), f)))
+    info["factor"] = round(f, 4)
+    info["applied"] = abs(f - 1.0) > float(_sp("symbol_norm_deadband"))
+    return info
+
+
 def _preprocess_vintage_image(
-    bgr: np.ndarray, opts: CVOptions
+    bgr: np.ndarray, opts: CVOptions, *, scale_override: Optional[float] = None
 ) -> Tuple[np.ndarray, np.ndarray, float, float, bool]:
     """
     Resize to optimal working resolution (up to 3.5x on small subcircuit crops),
     normalize uneven scan creases/folds, invert dark blueprints, binarize cleanly,
-    despeckle, and deskew.
+    despeckle, and deskew. `scale_override` (symbol-size normalization) replaces the
+    image-size resize policy.
     Returns: (work_gray, binary_inv, resize_scale, skew_deg, is_dense_sheet)
     """
     h, w = bgr.shape[:2]
@@ -479,9 +536,14 @@ def _preprocess_vintage_image(
         # Dense service manual foldout (e.g. 1024x644 Pioneer SX-550): upscale 1.8x so tiny symbols separate
         scale = min(1.85, 1850.0 / max(h, w))
     # Never downscale large schematics (< 1.0x destroys thin wires, pin numbers, and fine part labels).
+    if scale_override is not None:
+        scale = float(scale_override)
 
     if abs(scale - 1.0) > 0.02:
-        work = cv2.resize(bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_CUBIC)
+        # Downscaling only happens via symbol-size normalization (the size policy never shrinks):
+        # INTER_AREA there so thin wires do not alias into dashes.
+        interp_w = cv2.INTER_CUBIC if scale >= 1.0 else cv2.INTER_AREA
+        work = cv2.resize(bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=interp_w)
     else:
         work = bgr.copy()
 
@@ -1002,7 +1064,12 @@ def _extract_schematic_from_gif(
                 detector=detector,
             )
 
-    gray, binary, resize_scale, skew_deg, is_dense_sheet = _preprocess_vintage_image(bgr, opts)
+    sym_norm = _symbol_normalization(bgr, opts)
+    if sym_norm is not None:
+        img_meta["symbol_normalization"] = sym_norm
+    gray, binary, resize_scale, skew_deg, is_dense_sheet = _preprocess_vintage_image(
+        bgr, opts, scale_override=(sym_norm["factor"] if (sym_norm and sym_norm["applied"]) else None)
+    )
     h, w = binary.shape
 
     # Align BGR color image with working `binary` grid when unskewed (for Yamaha/Toshiba red highlight stripping)
