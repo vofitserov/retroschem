@@ -70,16 +70,17 @@ def load_gt(name: str = "manifest.json") -> List[Dict[str, Any]]:
 def gt_instance(t: Dict[str, Any], w: int, h: int, ox: float = 0.0, oy: float = 0.0, s: float = 1.0) -> Dict[str, Any]:
     """GT transistor in pixel coords (tile px * s + offset)."""
     cx, cy = t["cx_norm"] * w, t["cy_norm"] * h
-    sides, pos_sides = {}, {}
+    sides, pos_sides, exits = {}, {}, {}
     for term in t["terminals"]:
         r = ROLE[term["name"]]
         sides[r] = term["side"]
         if term.get("exit_x_norm") is not None and term.get("exit_y_norm") is not None:
             pos_sides[r] = side_of(term["exit_x_norm"] * w - cx, term["exit_y_norm"] * h - cy)
+            exits[r] = (ox + term["exit_x_norm"] * w * s, oy + term["exit_y_norm"] * h * s)
     return {
         "cx": ox + cx * s, "cy": oy + cy * s, "half": max(8.0, t["half_size_norm"] * w) * s,
         "type": t["type"], "refdes": t.get("refdes"), "part_number": t.get("part_number"),
-        "sides": sides, "pos_sides": pos_sides, "partial": bool(t.get("is_partial_on_border")),
+        "sides": sides, "pos_sides": pos_sides, "exits": exits, "partial": bool(t.get("is_partial_on_border")),
         "has_circle": bool(t.get("has_circle")), "confidence": t.get("confidence", "high"),
         "edge_margin": min(cx, cy, w - cx, h - cy) * s, "verify": t.get("verify"),
     }
@@ -144,6 +145,59 @@ def pin_wiring(comp: Any, sch: Any, topo: Any, gt_sides: Dict[str, str]) -> Dict
             "wire_dirs": sorted(dirs),
             "wire_toward_gt": gt_sides.get(r) in dirs,
         }
+    return out
+
+
+def _seg_dist(px: float, py: float, w: Any) -> float:
+    x1, y1, x2, y2 = float(w.x1), float(w.y1), float(w.x2), float(w.y2)
+    dx, dy = x2 - x1, y2 - y1
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / L2))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def net_correctness(comp: Any, sch: Any, topo: Any, g: Dict[str, Any]) -> Dict[str, Optional[bool]]:
+    """Per role: does the pin's net equal the net of the predicted wire found just outside the symbol
+    along the GT lead (GT exit point pushed outward along the GT side)? None = no wire found there.
+    The probe uses the schematic image_transform (image px -> schematic units)."""
+    tf = getattr(sch, "image_transform", None) or {}
+    sc = float(tf.get("scale") or 0.0)
+    if sc <= 0:
+        return {}
+    ox, oy = float(tf.get("offset_x", 0.0)), float(tf.get("offset_y", 0.0))
+    pin_nets = topo.component_pin_nets.get(comp.id, {})
+    role_net = {ROLE.get(str(k).upper()): v for k, v in pin_nets.items()}
+    unconnected = {n for c, n, _ in topo.unconnected_pins if c.id == comp.id}
+    unconnected_roles = {ROLE.get(str(n).upper()) for n in unconnected}
+    half_s = g["half"] * sc
+    tol = max(8.0, 0.22 * half_s)
+    out: Dict[str, Optional[bool]] = {}
+    for r in ROLES:
+        ex = g["exits"].get(r)
+        side = g["sides"].get(r)
+        if ex is None or side not in SIDE_VEC:
+            out[r] = None
+            continue
+        vx, vy = SIDE_VEC[side]
+        found = None
+        for k in (0.35, 0.6, 0.9):
+            px = (ex[0] + vx * k * g["half"]) * sc + ox
+            py = (ex[1] + vy * k * g["half"]) * sc + oy
+            best = None
+            for w in sch.wires:
+                d = _seg_dist(px, py, w)
+                # prefer wires running along the lead (a perpendicular wire is usually a crossing)
+                along = (w.y1 == w.y2) if vx else (w.x1 == w.x2)
+                key = (0 if along else 1, d)
+                if d <= tol and (best is None or key < best[0]):
+                    best = (key, w)
+            if best is not None:
+                found = topo.point_to_net.get((int(best[1].x1), int(best[1].y1)))
+                break
+        if found is None:
+            out[r] = None
+        else:
+            out[r] = (r not in unconnected_roles) and role_net.get(r) == found
     return out
 
 
@@ -223,6 +277,8 @@ def match_and_score(gts: List[Dict[str, Any]], preds: List[Dict[str, Any]], sch:
         gs = g["sides"]
         row.update({
             "detected": True, "pred_type": c.type, "pred_rotation": c.rotation, "pred_refdes": c.refdes or None,
+            "pred_part_number": c.part_number or None,
+            "type_refined_from": (c.annotations or {}).get("type_refined_from"),
             "pred_cx": round(p["cx"], 1), "pred_cy": round(p["cy"], 1), "pred_custom_pins": bool(c.custom_pins),
             "type_correct": c.type == g["type"], "family_correct": FAMILY[c.type] == FAMILY[g["type"]],
             "pred_sides": ps,
@@ -242,6 +298,11 @@ def match_and_score(gts: List[Dict[str, Any]], preds: List[Dict[str, Any]], sch:
         row["pin_wiring"] = wiring
         row["pins_wired"] = sum(1 for r in ROLES if wiring.get(r, {}).get("wired"))
         row["pins_wire_toward_gt"] = sum(1 for r in ROLES if wiring.get(r, {}).get("wire_toward_gt"))
+        nc = net_correctness(c, sch, topo, g)
+        row["net_ok"] = nc
+        row["pins_net_probed"] = sum(1 for r in ROLES if nc.get(r) is not None)
+        row["pins_net_ok"] = sum(1 for r in ROLES if nc.get(r))
+        row["all3_net_ok"] = row["pins_net_probed"] == 3 and row["pins_net_ok"] == 3
         rows.append(row)
     return rows
 
@@ -272,6 +333,8 @@ def summarize(rows: List[Dict[str, Any]], key: str) -> List[Dict[str, Any]]:
             "orient_ok_canonical": sum(r["orient_ok"] for r in det if r["gt_canonical"]),
             "pins_wired": sum(r["pins_wired"] for r in det), "pins_toward": sum(r["pins_wire_toward_gt"] for r in det),
             "all3_wired": sum(r["pins_wired"] == 3 for r in det),
+            "net_probed": sum(r["pins_net_probed"] for r in det), "net_ok": sum(r["pins_net_ok"] for r in det),
+            "net3_n": sum(r["pins_net_probed"] == 3 for r in det), "net3_ok": sum(r["all3_net_ok"] for r in det),
         }
         out.append(s)
     return out
@@ -279,7 +342,7 @@ def summarize(rows: List[Dict[str, Any]], key: str) -> List[Dict[str, Any]]:
 
 def print_table(summ: List[Dict[str, Any]], key: str) -> str:
     hdr = (f"{key:16s} {'GT':>4s} {'recall':>7s} {'type':>7s} {'B side':>7s} {'C side':>7s} {'E side':>7s} "
-           f"{'orient':>7s} {'or.len':>7s} {'or|can':>7s} {'C/E sw':>7s} {'B wrg':>7s} {'pinsW':>7s} {'3wired':>7s} {'wire>GT':>7s}")
+           f"{'orient':>7s} {'or.len':>7s} {'or|can':>7s} {'C/E sw':>7s} {'B wrg':>7s} {'pinsW':>7s} {'3wired':>7s} {'wire>GT':>7s} {'netOK':>7s} {'net3OK':>7s}")
     lines = [hdr, "-" * len(hdr)]
     for s in summ:
         nd = s["detected"]
@@ -287,7 +350,8 @@ def print_table(summ: List[Dict[str, Any]], key: str) -> str:
             f"{s[key]:16s} {s['gt']:4d} {pct(nd, s['gt']):>7s} {pct(s['type_ok'], nd):>7s} {pct(s['B_ok'], nd):>7s} "
             f"{pct(s['C_ok'], nd):>7s} {pct(s['E_ok'], nd):>7s} {pct(s['orient_ok'], nd):>7s} {pct(s['orient_ok_lenient'], nd):>7s} "
             f"{pct(s['orient_ok_canonical'], s['gt_canonical']):>7s} {pct(s['ce_swap'], nd):>7s} {pct(s['b_wrong'], nd):>7s} "
-            f"{pct(s['pins_wired'], 3 * nd):>7s} {pct(s['all3_wired'], nd):>7s} {pct(s['pins_toward'], 3 * nd):>7s}")
+            f"{pct(s['pins_wired'], 3 * nd):>7s} {pct(s['all3_wired'], nd):>7s} {pct(s['pins_toward'], 3 * nd):>7s} "
+            f"{pct(s['net_ok'], s['net_probed']):>7s} {pct(s['net3_ok'], s['net3_n']):>7s}")
     txt = "\n".join(lines)
     print(txt)
     return txt
@@ -441,7 +505,8 @@ def main() -> int:
     for k, v in fs.items():
         print(f"  {k}: {v}")
     print(f"\nmeta: {json.dumps(meta, default=str)[:2000]}")
-    errors = [r for r in rows if not r["partial"] and (not r["detected"] or not r["orient_ok"] or not r["type_correct"] or r["pins_wired"] < 3)]
+    errors = [r for r in rows if not r["partial"] and (not r["detected"] or not r["orient_ok"] or not r["type_correct"]
+                                                     or r["pins_wired"] < 3 or r["pins_net_ok"] < r["pins_net_probed"])]
     RESULTS.mkdir(parents=True, exist_ok=True)
     out = RESULTS / f"transistor_bench_{mode}.json"
     out.write_text(json.dumps({"mode": mode, "summary": summ, "table": table, "failure_stats": fs, "meta": meta,
