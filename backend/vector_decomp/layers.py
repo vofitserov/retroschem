@@ -92,6 +92,7 @@ from .ocr_annotator import (
     extract_ocr_tokens,
 )
 from .schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
+from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from .vectorizer import vectorize_schematic
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
 from ..common.geometry import iou_xywh
@@ -2721,6 +2722,10 @@ def label_circuit_from_layers(
             ext_port_pairs.append((comp, el))
             continue
         prev_type = comp.type
+        if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and not comp.custom_pins:
+            # Layer 4 bound the traced nets to pin NAMES: a polarity / family refinement keeps every
+            # role (B/G, C/D, E/S) on its side so it never swaps the C and E nets.
+            el.rotation = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
         if el.comp_type != comp.type or el.rotation != comp.rotation:
             _update_component_type_preserving_pins(
                 comp, el.comp_type, el.rotation, wires=line_layer.wires
