@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Upper-left angled lead carries the arrowhead, pointing toward the base bar (IN).",
+ "type": "pnp",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "D"
+  },
+  {
+   "name": "E",
+   "side": "U"
+  }
+ ]
+}

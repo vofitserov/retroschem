@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing routing bus lines with red and black stippled borders, a diode (D101) in a dashed box at top-left, and a resistor-capacitor network (R425, R429, R441, R443, C411, C417) with a +Bp label in a dashed box at bottom-left. No transistors are present.",
+ "transistors": []
+}

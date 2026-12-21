@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Power supply section showing transformer T1, rectifier bridges D7-D14, fuses FU1-FU5, and voltage regulator circuits containing four bipolar transistors (Q13, Q14, Q15, and partial Q16 on the bottom edge).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q13",
+   "part_number": "2SD313",
+   "cx_norm": 0.19,
+   "cy_norm": 0.497,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.19,
+     "exit_y_norm": 0.525
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.47
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.212,
+     "exit_y_norm": 0.47
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q14",
+   "part_number": "2SC945A",
+   "cx_norm": 0.162,
+   "cy_norm": 0.612,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.135,
+     "exit_y_norm": 0.612
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.59
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.635
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q15",
+   "part_number": "2SD313",
+   "cx_norm": 0.19,
+   "cy_norm": 0.848,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.19,
+     "exit_y_norm": 0.875
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.82
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.212,
+     "exit_y_norm": 0.82
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q16",
+   "part_number": null,
+   "cx_norm": 0.368,
+   "cy_norm": 0.99,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.368,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.346,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.39,
+     "exit_y_norm": 0.964
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

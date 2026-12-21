@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One partially visible upright NPN bipolar transistor in a circle cut off at the top border, surrounded by resistors, capacitors, variable/trimmer capacitors, and a dashed shield line.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.312,
+   "cy_norm": 0.043,
+   "half_size_norm": 0.085,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.228,
+     "exit_y_norm": 0.043
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.338,
+     "exit_y_norm": 0.131
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

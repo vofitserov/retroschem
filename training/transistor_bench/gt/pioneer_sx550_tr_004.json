@@ -1,0 +1,403 @@
+{
+ "tile_id": "pioneer_sx550_tr_004",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx550",
+ "image_path": "training/tiles_1000/images/pioneer_sx550_tr_004.png",
+ "image_size": [
+  1024,
+  816
+ ],
+ "native_xyxy": [
+  6860,
+  2112,
+  7884,
+  2928
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 5,
+ "n_pass2": 5,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q5",
+   "part_number": "2SC1211",
+   "cx_norm": 0.504,
+   "cy_norm": 0.145,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.465,
+     "exit_y_norm": 0.145
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.53,
+     "exit_y_norm": 0.11
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.53,
+     "exit_y_norm": 0.18
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.465,
+      "exit_y_norm": 0.145
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.53,
+      "exit_y_norm": 0.11
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.53,
+      "exit_y_norm": 0.18
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right lead, pointing away from the base bar (OUT)"
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead has the arrowhead pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q9",
+   "part_number": null,
+   "cx_norm": 0.659,
+   "cy_norm": 0.145,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.62,
+     "exit_y_norm": 0.145
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.685,
+     "exit_y_norm": 0.11
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.685,
+     "exit_y_norm": 0.18
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.62,
+      "exit_y_norm": 0.145
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.685,
+      "exit_y_norm": 0.11
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.685,
+      "exit_y_norm": 0.18
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead carries the arrowhead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": null,
+   "cx_norm": 0.316,
+   "cy_norm": 0.646,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.277,
+     "exit_y_norm": 0.646
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.343,
+     "exit_y_norm": 0.61
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.343,
+     "exit_y_norm": 0.68
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.277,
+      "exit_y_norm": 0.646
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.343,
+      "exit_y_norm": 0.61
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.343,
+      "exit_y_norm": 0.68
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead has an arrowhead pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q7",
+   "part_number": "2SA697",
+   "cx_norm": 0.507,
+   "cy_norm": 0.645,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.468,
+     "exit_y_norm": 0.645
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.533,
+     "exit_y_norm": 0.61
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.533,
+     "exit_y_norm": 0.68
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "pnp",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.468,
+      "exit_y_norm": 0.645
+     },
+     {
+      "name": "E",
+      "side": "U",
+      "exit_x_norm": 0.533,
+      "exit_y_norm": 0.61
+     },
+     {
+      "name": "C",
+      "side": "D",
+      "exit_x_norm": 0.533,
+      "exit_y_norm": 0.68
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "Upper-right angled lead has an arrowhead pointing down-left toward the vertical base bar (IN)."
+    },
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "The arrowhead is on the upper-right angled lead (emitter) and points down-left toward the base bar (IN)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q5",
+   "type": "pnp",
+   "refdes": "Q11",
+   "part_number": null,
+   "cx_norm": 0.659,
+   "cy_norm": 0.644,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.62,
+     "exit_y_norm": 0.644
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.686,
+     "exit_y_norm": 0.61
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.686,
+     "exit_y_norm": 0.68
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "pnp",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.62,
+      "exit_y_norm": 0.644
+     },
+     {
+      "name": "E",
+      "side": "U",
+      "exit_x_norm": 0.686,
+      "exit_y_norm": 0.61
+     },
+     {
+      "name": "C",
+      "side": "D",
+      "exit_x_norm": 0.686,
+      "exit_y_norm": 0.68
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "upper-right lead, pointing IN toward the base bar"
+    },
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "upper-right angled lead, pointing IN toward the base bar"
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

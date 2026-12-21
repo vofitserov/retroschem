@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Schematic tile showing the sub-drive amplifier stage with two complete bipolar transistors (TR02 PNP and TR04 NPN) and two extreme-right-edge circle arcs whose transistor bodies are outside the tile.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR02",
+   "part_number": null,
+   "cx_norm": 0.655,
+   "cy_norm": 0.382,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.597,
+     "exit_y_norm": 0.382
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.678,
+     "exit_y_norm": 0.33
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.68,
+     "exit_y_norm": 0.433
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR04",
+   "part_number": null,
+   "cx_norm": 0.826,
+   "cy_norm": 0.503,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.768,
+     "exit_y_norm": 0.504
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.858,
+     "exit_y_norm": 0.457
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.858,
+     "exit_y_norm": 0.548
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Section of the MPX circuit containing resistors (R203, R204, R205, R206, variable resistor R221), capacitors (C202, C205, C206, and partial capacitors on the right edge), a partial switch at top left, and DC voltage annotations (12V, 10V, 5.6V, 5.4V). No transistors are present in this tile.",
+ "transistors": []
+}

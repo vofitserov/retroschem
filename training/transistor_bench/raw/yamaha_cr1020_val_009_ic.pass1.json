@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing one complete PNP bipolar transistor (TR118) inside a circle, along with passive components, a zener diode (D108), an IC104 voltage table, and wiring buses. Only a tiny sliver of TR117's circle appears on the far left border without its body visible.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR118",
+   "part_number": null,
+   "cx_norm": 0.208,
+   "cy_norm": 0.587,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.177,
+     "exit_y_norm": 0.588
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.22,
+     "exit_y_norm": 0.549
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.22,
+     "exit_y_norm": 0.625
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

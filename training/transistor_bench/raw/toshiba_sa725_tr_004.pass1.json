@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Front-end LC tuned circuit (coil, C001, TC03, 33P) and capacitive divider (12P) feeding a partial NPN transistor (Q1) cut off at the top-right corner, above a dashed shield boundary.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.975,
+   "cy_norm": 0.042,
+   "half_size_norm": 0.083,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.892,
+     "exit_y_norm": 0.042
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.998,
+     "exit_y_norm": 0.128
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

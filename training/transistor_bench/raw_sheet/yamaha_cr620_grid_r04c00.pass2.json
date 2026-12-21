@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Left margin and upper-left corner of the EQUALIZER section containing the PHONO jack and one NPN transistor (TR401) in the bottom-right corner.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR401",
+   "part_number": "2SC2240(GR, or 2SC2300",
+   "cx_norm": 0.968,
+   "cy_norm": 0.964,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.938,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.987,
+     "exit_y_norm": 0.941
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.987,
+     "exit_y_norm": 0.988
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

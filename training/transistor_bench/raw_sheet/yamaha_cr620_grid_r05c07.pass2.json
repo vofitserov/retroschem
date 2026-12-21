@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing four triangular IC blocks (IC701, IC702 iG02950 and IC703, IC704 iG02980), associated resistors, trimpots (VR701, VR702), capacitors, and a low filter switch (SW601-2). No discrete transistor symbols are present in this tile.",
+ "transistors": []
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing board borders, power supply terminals (+B2 OR, +B1 RE), a resistor (R814 10K) and zener diode (WZ130 or HZ12C) on the upper left, and switch assemblies (OFF, A, B, A+B) on the lower left. No transistors are present.",
+ "transistors": []
+}

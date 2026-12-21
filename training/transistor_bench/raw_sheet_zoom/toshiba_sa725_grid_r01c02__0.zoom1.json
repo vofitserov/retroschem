@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Arrow on the left gate lead pointing IN (right) toward the vertical channel bar.",
+ "type": "njf",
+ "terminals": [
+  {
+   "name": "G",
+   "side": "L"
+  },
+  {
+   "name": "D",
+   "side": "R"
+  },
+  {
+   "name": "S",
+   "side": "D"
+  }
+ ]
+}

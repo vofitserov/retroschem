@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Power amplifier driver and output stage section containing five circled bipolar transistors: two NPN transistors (TR06, TR10) in the upper half, one NPN transistor (TR04) in the lower-left, and two PNP transistors (TR08 and an unlabeled output transistor) in the lower half.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR06",
+   "part_number": null,
+   "cx_norm": 0.37,
+   "cy_norm": 0.14,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.313,
+     "exit_y_norm": 0.137
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.395,
+     "exit_y_norm": 0.09
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.395,
+     "exit_y_norm": 0.19
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR10",
+   "part_number": null,
+   "cx_norm": 0.516,
+   "cy_norm": 0.142,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.459,
+     "exit_y_norm": 0.139
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.537,
+     "exit_y_norm": 0.091
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.539,
+     "exit_y_norm": 0.194
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR04",
+   "part_number": null,
+   "cx_norm": 0.156,
+   "cy_norm": 0.504,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.099,
+     "exit_y_norm": 0.504
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.184,
+     "exit_y_norm": 0.456
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.549
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "TR08",
+   "part_number": null,
+   "cx_norm": 0.376,
+   "cy_norm": 0.499,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.5
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.399,
+     "exit_y_norm": 0.447
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.402,
+     "exit_y_norm": 0.549
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "pnp",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.516,
+   "cy_norm": 0.5,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.459,
+     "exit_y_norm": 0.501
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.541,
+     "exit_y_norm": 0.45
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.543,
+     "exit_y_norm": 0.55
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

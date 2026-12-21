@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Left edge of schematic showing FM/AM antenna input terminals (75 ohm UNBAL, 300 ohm BAL, GND, AM), RF transformer T1, variable/trimmer capacitors VC1 and TC1, fixed capacitors C1 and C112, and a callout label 'Q1 2SK55', with no transistor symbols present in this tile.",
+ "transistors": []
+}

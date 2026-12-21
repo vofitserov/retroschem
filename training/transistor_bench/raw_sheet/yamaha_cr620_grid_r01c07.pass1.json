@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Top edge of the IC and AUDIO AMP / FM schematic section containing only passive components (resistors, capacitors, and trimmer potentiometers VR201, VR202) and wiring. No transistors are present in this tile.",
+ "transistors": []
+}

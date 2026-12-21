@@ -1,0 +1,22 @@
+{
+ "tile_id": "toshiba_sa725_tr_021_opamp",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "image_path": "training/tiles_1000/images/toshiba_sa725_tr_021_opamp.png",
+ "image_size": [
+  1344,
+  1344
+ ],
+ "native_xyxy": [
+  7359,
+  6773,
+  8703,
+  8117
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

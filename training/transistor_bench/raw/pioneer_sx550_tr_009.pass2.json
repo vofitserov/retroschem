@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Four bipolar transistors in a symmetrical stereo amplifier stage: two PNP transistors (Q14, Q15, 2SA725) and two NPN transistors partially on the right border (unlabeled next to the symbols).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "Q14",
+   "part_number": "2SA725",
+   "cx_norm": 0.752,
+   "cy_norm": 0.098,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.713,
+     "exit_y_norm": 0.098
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.781,
+     "exit_y_norm": 0.071
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.781,
+     "exit_y_norm": 0.125
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "Q15",
+   "part_number": "2SA725",
+   "cx_norm": 0.749,
+   "cy_norm": 0.459,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.71,
+     "exit_y_norm": 0.459
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.778,
+     "exit_y_norm": 0.432
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.779,
+     "exit_y_norm": 0.486
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.963,
+   "cy_norm": 0.156,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.924,
+     "exit_y_norm": 0.156
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.991,
+     "exit_y_norm": 0.128
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.991,
+     "exit_y_norm": 0.184
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.962,
+   "cy_norm": 0.413,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.923,
+     "exit_y_norm": 0.413
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.99,
+     "exit_y_norm": 0.385
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.99,
+     "exit_y_norm": 0.441
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

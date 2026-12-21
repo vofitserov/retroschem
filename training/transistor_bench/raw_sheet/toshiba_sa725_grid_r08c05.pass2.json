@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing switch contacts (TAPE), resistors (R446 1M and a partial resistor at top right), capacitors (C211 0.022, C404 0.01, and a partial capacitor at bottom left), and interconnecting wiring. No transistors are present in this tile.",
+ "transistors": []
+}

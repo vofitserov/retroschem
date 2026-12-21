@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Bottom lead (gate) carries a small arrowhead pointing upward toward the horizontal channel bar (IN).",
+ "type": "njf",
+ "terminals": [
+  {
+   "name": "G",
+   "side": "D"
+  },
+  {
+   "name": "S",
+   "side": "L"
+  },
+  {
+   "name": "D",
+   "side": "R"
+  }
+ ]
+}

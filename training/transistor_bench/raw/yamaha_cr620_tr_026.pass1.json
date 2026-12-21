@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile showing the TUNER 5/6 switch/potentiometer section on the left and the TONE CONTROL input amplifier stage on the right containing three circular NPN transistors (TR501, TR503, TR505) labeled 2SC1815 Y,GR) x 3.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR501",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.704,
+   "cy_norm": 0.641,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.662,
+     "exit_y_norm": 0.641
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.728,
+     "exit_y_norm": 0.608
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.728,
+     "exit_y_norm": 0.674
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR503",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.839,
+   "cy_norm": 0.576,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.797,
+     "exit_y_norm": 0.576
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.863,
+     "exit_y_norm": 0.543
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.863,
+     "exit_y_norm": 0.609
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR505",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.945,
+   "cy_norm": 0.641,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.903,
+     "exit_y_norm": 0.641
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.97,
+     "exit_y_norm": 0.608
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.97,
+     "exit_y_norm": 0.674
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

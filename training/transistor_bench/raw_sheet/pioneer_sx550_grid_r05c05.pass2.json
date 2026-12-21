@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Lower-right region of a power supply / regulator schematic showing one NPN bipolar transistor (Q15, 2SD313) in the upper-right quadrant, along with resistors, capacitors, a zener diode (ZD15), and terminal labels.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q15",
+   "part_number": "2SD313",
+   "cx_norm": 0.904,
+   "cy_norm": 0.133,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.904,
+     "exit_y_norm": 0.16
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.881,
+     "exit_y_norm": 0.113
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.926,
+     "exit_y_norm": 0.113
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

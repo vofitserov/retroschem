@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing parallel horizontal wiring buses, vertical interconnecting lines, resistors (33K, R123 5.6K), capacitors (C129 0.01 and another partial capacitor) to ground along the top edge, and switch contacts (S403) along the bottom edge. No transistor symbols are present.",
+ "transistors": []
+}

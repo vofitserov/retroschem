@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Schematic tile from Yamaha CR-600 containing five NPN bipolar transistors (TR108, TR109, TR110, TR111, and partial TR112 on the right edge) along with surrounding passive components and diodes.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR108",
+   "part_number": null,
+   "cx_norm": 0.09,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.04,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.106,
+     "exit_y_norm": 0.743
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.106,
+     "exit_y_norm": 0.833
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR109",
+   "part_number": null,
+   "cx_norm": 0.312,
+   "cy_norm": 0.715,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.262,
+     "exit_y_norm": 0.715
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.333,
+     "exit_y_norm": 0.671
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.333,
+     "exit_y_norm": 0.76
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR110",
+   "part_number": null,
+   "cx_norm": 0.61,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.56,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.63,
+     "exit_y_norm": 0.743
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.63,
+     "exit_y_norm": 0.833
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR111",
+   "part_number": null,
+   "cx_norm": 0.755,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.705,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.777,
+     "exit_y_norm": 0.743
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.777,
+     "exit_y_norm": 0.833
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR112",
+   "part_number": "2SC458",
+   "cx_norm": 0.975,
+   "cy_norm": 0.435,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.925,
+     "exit_y_norm": 0.435
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.391
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.479
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

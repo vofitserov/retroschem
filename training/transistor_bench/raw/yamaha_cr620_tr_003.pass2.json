@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing resistor R224, capacitor C219, resistor R235, and one NPN bipolar transistor TR202 (2SD655) near the bottom-left corner.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR202",
+   "part_number": "2SD655",
+   "cx_norm": 0.146,
+   "cy_norm": 0.955,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.955
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.922
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.988
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

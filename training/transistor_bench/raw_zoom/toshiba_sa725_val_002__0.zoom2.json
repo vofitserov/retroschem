@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No transistor is centered in the crop; the center shows resistor R105 (1K) and a capacitor, with only the bottom edge of a transistor visible at the top margin.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

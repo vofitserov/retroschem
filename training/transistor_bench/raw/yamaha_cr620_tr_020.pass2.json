@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing resistors (R243, R244, R245, R814, R815), a Zener diode (D809), power rails (+B1, +B2, -B1), and vertical bus lines. No transistors are present in this tile.",
+ "transistors": []
+}

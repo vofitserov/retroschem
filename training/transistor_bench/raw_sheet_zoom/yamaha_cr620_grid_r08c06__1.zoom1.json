@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No centered transistor symbol is present; only a capacitor and wires are in the left/center, while a transistor circle is partially cut off at the right edge with no visible arrowhead.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

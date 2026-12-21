@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Schematic tile showing tuner/stereo indicator section with three LEDs (D204-D206), one NPN driver transistor TR204, and one NPN series regulator transistor TR806 at the bottom. Only the extreme right edge of TR205's circle is visible at the left border without its body.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR204",
+   "part_number": "2SC1815(Y.GR) or 2SC2320(E.F)",
+   "cx_norm": 0.466,
+   "cy_norm": 0.132,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.436,
+     "exit_y_norm": 0.132
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.485,
+     "exit_y_norm": 0.109
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.485,
+     "exit_y_norm": 0.155
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR806",
+   "part_number": "2SD669(C,D) or 2SC1624(O,Y)",
+   "cx_norm": 0.563,
+   "cy_norm": 0.874,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.563,
+     "exit_y_norm": 0.904
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.54,
+     "exit_y_norm": 0.855
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.586,
+     "exit_y_norm": 0.855
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

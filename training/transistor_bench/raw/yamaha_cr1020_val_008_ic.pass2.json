@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Schematic tile containing two PNP bipolar transistors (TR117 and TR118) with surrounding bias resistors, LC filter stages (L104/C153, L105/C154), an IC104 voltage table, and board edge terminals.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR117",
+   "part_number": null,
+   "cx_norm": 0.123,
+   "cy_norm": 0.505,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.095,
+     "exit_y_norm": 0.505
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.132,
+     "exit_y_norm": 0.466
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.132,
+     "exit_y_norm": 0.544
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR118",
+   "part_number": null,
+   "cx_norm": 0.334,
+   "cy_norm": 0.587,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.306,
+     "exit_y_norm": 0.587
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.345,
+     "exit_y_norm": 0.548
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.345,
+     "exit_y_norm": 0.626
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

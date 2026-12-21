@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing a regulated power supply section at the top with one NPN series-pass transistor (TR806) and a zener diode (D809), and part of the POWER DRIVER section at the bottom with an IC (IC703), output network, and relay contacts.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR806",
+   "part_number": "2SD669(C,D) or 2SC1624(O,Y)",
+   "cx_norm": 0.563,
+   "cy_norm": 0.16,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.563,
+     "exit_y_norm": 0.19
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.586,
+     "exit_y_norm": 0.141
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.54,
+     "exit_y_norm": 0.141
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "tile_id": "pioneer_sx550_grid_r02c02",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx550",
+ "image_path": "training/transistor_bench/sheet_tiles/pioneer_sx550_grid_r02c02.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  2000,
+  2000,
+  3400,
+  3400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

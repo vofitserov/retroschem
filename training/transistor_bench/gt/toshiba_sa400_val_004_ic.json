@@ -1,0 +1,22 @@
+{
+ "tile_id": "toshiba_sa400_val_004_ic",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa400",
+ "image_path": "training/tiles_1000/images/toshiba_sa400_val_004_ic.png",
+ "image_size": [
+  1024,
+  1024
+ ],
+ "native_xyxy": [
+  13415,
+  2444,
+  15385,
+  4414
+ ],
+ "work_scale": 0.52,
+ "bench_source": "check_set",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

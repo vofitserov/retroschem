@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Section of the IF AMP stage showing IC1, ceramic filter CF101, surrounding resistors and capacitors, and one upright NPN transistor TR101 (2SC2240) in the lower right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR101",
+   "part_number": "2SC2240 (GR,BL)",
+   "cx_norm": 0.881,
+   "cy_norm": 0.795,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.839,
+     "exit_y_norm": 0.795
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.907,
+     "exit_y_norm": 0.762
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.907,
+     "exit_y_norm": 0.828
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Power supply rectifier and negative voltage regulator section containing one complete PNP pass transistor (TR802) and one partially visible transistor on the right border (plus the extreme left edge of another transistor circle at the top-right border whose base bar is not visible).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR802",
+   "part_number": "2SB649(C,D) or 2SA814(O,Y)",
+   "cx_norm": 0.946,
+   "cy_norm": 0.453,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.945,
+     "exit_y_norm": 0.422
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.922,
+     "exit_y_norm": 0.474
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.969,
+     "exit_y_norm": 0.474
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 1.005,
+   "cy_norm": 0.275,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.98,
+     "exit_y_norm": 0.255
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  }
+ ]
+}

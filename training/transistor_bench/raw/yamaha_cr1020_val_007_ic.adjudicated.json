@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Schematic tile containing four bipolar transistors: TR110 (NPN), TR111 (NPN), TR113 (PNP), and TR114 (PNP).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR110",
+   "part_number": null,
+   "cx_norm": 0.107,
+   "cy_norm": 0.232,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.077,
+     "exit_y_norm": 0.232
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.196
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.268
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR111",
+   "part_number": null,
+   "cx_norm": 0.214,
+   "cy_norm": 0.232,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.244,
+     "exit_y_norm": 0.232
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.201,
+     "exit_y_norm": 0.196
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.201,
+     "exit_y_norm": 0.268
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR113",
+   "part_number": null,
+   "cx_norm": 0.37,
+   "cy_norm": 0.15,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.34,
+     "exit_y_norm": 0.15
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.383,
+     "exit_y_norm": 0.114
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.383,
+     "exit_y_norm": 0.186
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "TR114",
+   "part_number": null,
+   "cx_norm": 0.59,
+   "cy_norm": 0.391,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.559,
+     "exit_y_norm": 0.391
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.602,
+     "exit_y_norm": 0.354
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.602,
+     "exit_y_norm": 0.428
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

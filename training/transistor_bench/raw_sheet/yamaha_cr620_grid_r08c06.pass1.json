@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Power supply section of the Yamaha CR-620 schematic containing transformer leads, fuse F804, diodes D802 and D803, filter capacitors, resistors, one complete PNP transistor TR802, and two tiny left-edge circle slivers of transistors on the right border whose bodies/base bars lie outside the tile.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR802",
+   "part_number": "2SB649(C,D) or 2SA814(O,Y)",
+   "cx_norm": 0.945,
+   "cy_norm": 0.454,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.945,
+     "exit_y_norm": 0.425
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.923,
+     "exit_y_norm": 0.475
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.968,
+     "exit_y_norm": 0.475
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

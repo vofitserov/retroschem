@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing IF amplifier ICs (IC101, IC102), ceramic filter CF103, transformers, passive components, and one circled NPN bipolar transistor partially cut off at the bottom-left edge.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.022,
+   "cy_norm": 0.723,
+   "half_size_norm": 0.04,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.062,
+     "exit_y_norm": 0.723
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.006,
+     "exit_y_norm": 0.679
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.006,
+     "exit_y_norm": 0.766
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

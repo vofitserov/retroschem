@@ -1,0 +1,37 @@
+{
+ "tile_summary": "LC tuned tank circuit (C001, TC03, 33P), biasing network (10K, 12P), shield boundary lines, and one partial NPN transistor cut off at the top-right corner.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.985,
+   "cy_norm": 0.04,
+   "half_size_norm": 0.09,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.895,
+     "exit_y_norm": 0.041
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.998,
+     "exit_y_norm": 0.132
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

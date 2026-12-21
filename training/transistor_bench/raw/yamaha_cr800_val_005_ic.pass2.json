@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Schematic tile showing two complete circled NPN bipolar transistors (TR402 and TR404) in the upper-right area, along with surrounding resistors, capacitors, and wiring. Very small partial circle edges of additional transistors appear at the top and far-right borders without visible C/E leads.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR402",
+   "part_number": null,
+   "cx_norm": 0.725,
+   "cy_norm": 0.315,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.672,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.752,
+     "exit_y_norm": 0.268
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.752,
+     "exit_y_norm": 0.362
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR404",
+   "part_number": null,
+   "cx_norm": 0.87,
+   "cy_norm": 0.313,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.817,
+     "exit_y_norm": 0.313
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.898,
+     "exit_y_norm": 0.268
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.898,
+     "exit_y_norm": 0.36
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

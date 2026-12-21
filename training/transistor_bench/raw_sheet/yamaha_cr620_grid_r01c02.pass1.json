@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Upper-right portion of the FM front-end section (F191U / PA00049) leading into the IF section, containing one N-channel JFET (TR1, 2SK61 GR2) in an RF amplifier stage and an IC (IC1).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.159,
+   "cy_norm": 0.819,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.129,
+     "exit_y_norm": 0.819
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.186,
+     "exit_y_norm": 0.806
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.17,
+     "exit_y_norm": 0.847
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

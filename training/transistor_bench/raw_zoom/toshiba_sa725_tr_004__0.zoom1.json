@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No arrowhead on the centered symbol, which is a capacitor (two parallel horizontal plates). A transistor is only partially visible at the upper-right edge.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Bottom border section of the schematic containing a 5-pin DIN connector, several resistors (R82, R83, R87, R88, R89, R90, R91, partial R95), tape REC/PB jacks (R ch and L ch, 150mV), ground symbols, and the schematic margin labeled '3'. No transistors are present in this tile.",
+ "transistors": []
+}

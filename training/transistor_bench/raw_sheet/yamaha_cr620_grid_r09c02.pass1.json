@@ -1,0 +1,4 @@
+{
+ "tile_summary": "AC mains wiring diagrams for British Models (power switch and 240V transformer primary winding) and General Models (AC plug, power switch with RC snubber, switched/unswitched outlets, and voltage selector). No transistors are present in this tile.",
+ "transistors": []
+}

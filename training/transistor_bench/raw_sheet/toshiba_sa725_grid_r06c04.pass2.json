@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains a partial op-amp IC (Q301 RC4558P-L), resistors (R310, R311, R312, R211, R213), capacitors (C308, C309, C310, C311, C312), ground symbols, and interconnecting wires. No transistor symbols are present.",
+ "transistors": []
+}

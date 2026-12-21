@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This tile contains horizontal bus lines (including shaded power/signal rails), dashed board boundary lines, a diode at the top right, capacitors (C150, C411), resistors (R421, R425, R441, and partial resistors), -Bp/+Bp labels, a 20V voltage marker, and small circular contacts at the bottom left. No transistor symbols are present.",
+ "transistors": []
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Front end block section containing one N-channel JFET (part number partially visible as SK45) with tuned LC tank circuits and RF transformer C003.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": null,
+   "part_number": "SK45",
+   "cx_norm": 0.273,
+   "cy_norm": 0.513,
+   "half_size_norm": 0.083,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.191,
+     "exit_y_norm": 0.513
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.313,
+     "exit_y_norm": 0.442
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.306,
+     "exit_y_norm": 0.588
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

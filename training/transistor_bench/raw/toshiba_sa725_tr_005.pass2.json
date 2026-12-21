@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Upper-left portion contains one NPN bipolar transistor partially cut off at the top border, along with surrounding resistors (10K, 1.5K), capacitors (12P, 3P), and variable/fixed capacitors (C119) on the upper right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.313,
+   "cy_norm": 0.04,
+   "half_size_norm": 0.09,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.223,
+     "exit_y_norm": 0.041
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.338,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.338,
+     "exit_y_norm": 0.135
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

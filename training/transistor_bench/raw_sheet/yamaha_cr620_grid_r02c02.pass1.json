@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Contains one N-channel JFET (TR1, 2SK61 GR2) in the upper-left FM front-end RF amplifier stage, along with IC1, tuning capacitors, inductors, and IF transformers T302/T303.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.159,
+   "cy_norm": 0.105,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.128,
+     "exit_y_norm": 0.105
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.091
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.17,
+     "exit_y_norm": 0.135
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

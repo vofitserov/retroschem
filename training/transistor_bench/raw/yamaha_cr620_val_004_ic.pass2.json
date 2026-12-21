@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Tuner 4/6 section showing two NPN bipolar transistors (TR104 and TR103, 2SC1815) configured as a differential pair below diodes D104 and D105, alongside IC101 (uPC577H) and surrounding passive components.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": "2SC1815",
+   "cx_norm": 0.141,
+   "cy_norm": 0.722,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.1,
+     "exit_y_norm": 0.722
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.69
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.172,
+     "exit_y_norm": 0.75
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR103",
+   "part_number": "2SC1815",
+   "cx_norm": 0.256,
+   "cy_norm": 0.722,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.298,
+     "exit_y_norm": 0.722
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.231,
+     "exit_y_norm": 0.69
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.226,
+     "exit_y_norm": 0.75
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,175 @@
+{
+ "tile_id": "yamaha_cr620_grid_r01c04",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/transistor_bench/sheet_tiles/yamaha_cr620_grid_r01c04.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  4000,
+  1000,
+  5400,
+  2400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 2,
+ "n_pass2": 2,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": "2SC1815 (Y,GR) or 2SC2320 (E,F)",
+   "cx_norm": 0.188,
+   "cy_norm": 0.795,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.158,
+     "exit_y_norm": 0.795
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.205,
+     "exit_y_norm": 0.771
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.205,
+     "exit_y_norm": 0.815
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.158,
+      "exit_y_norm": 0.795
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.205,
+      "exit_y_norm": 0.771
+     },
+     {
+      "name": "E",
+      "side": "R",
+      "exit_x_norm": 0.205,
+      "exit_y_norm": 0.815
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "R"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "R"
+     },
+     "arrow": "Arrowhead is on the lower-right angled lead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR103",
+   "part_number": "2SC1815 (Y,GR) or 2SC2320 (E,F)",
+   "cx_norm": 0.272,
+   "cy_norm": 0.795,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.302,
+     "exit_y_norm": 0.795
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.255,
+     "exit_y_norm": 0.771
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.255,
+     "exit_y_norm": 0.815
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "R",
+      "exit_x_norm": 0.302,
+      "exit_y_norm": 0.795
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.255,
+      "exit_y_norm": 0.771
+     },
+     {
+      "name": "E",
+      "side": "L",
+      "exit_x_norm": 0.255,
+      "exit_y_norm": 0.815
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "C": "U",
+      "E": "L"
+     },
+     "arrow": "The arrowhead is on the lower-left angled lead and points away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "C": "U",
+      "E": "L"
+     },
+     "arrow": "Lower-left angled lead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

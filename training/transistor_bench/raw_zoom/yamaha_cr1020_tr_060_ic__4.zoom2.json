@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Lower-left angled lead, pointing up-right toward the base bar (IN).",
+ "type": "pnp",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "L"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

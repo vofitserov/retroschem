@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Arrowhead is on the upper-left angled lead, pointing away from the base bar (OUT).",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "D"
+  },
+  {
+   "name": "E",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "R"
+  }
+ ]
+}

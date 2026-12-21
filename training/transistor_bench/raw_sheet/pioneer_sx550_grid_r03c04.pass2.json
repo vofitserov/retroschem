@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Schematic tile containing four bipolar transistors in circles: two PNP transistors (Q7, Q8, both 2SA725) in the upper-left section and two NPN transistors (Q14, Q16) in the lower-right section.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "Q7",
+   "part_number": "2SA725",
+   "cx_norm": 0.239,
+   "cy_norm": 0.263,
+   "half_size_norm": 0.027,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.212,
+     "exit_y_norm": 0.263
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.259,
+     "exit_y_norm": 0.244
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.259,
+     "exit_y_norm": 0.283
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "Q8",
+   "part_number": "2SA725",
+   "cx_norm": 0.241,
+   "cy_norm": 0.422,
+   "half_size_norm": 0.027,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.214,
+     "exit_y_norm": 0.422
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.261,
+     "exit_y_norm": 0.404
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.261,
+     "exit_y_norm": 0.441
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q14",
+   "part_number": null,
+   "cx_norm": 0.631,
+   "cy_norm": 0.867,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.604,
+     "exit_y_norm": 0.867
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.651,
+     "exit_y_norm": 0.849
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.651,
+     "exit_y_norm": 0.886
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "Q16",
+   "part_number": null,
+   "cx_norm": 0.786,
+   "cy_norm": 0.91,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.758,
+     "exit_y_norm": 0.91
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.806,
+     "exit_y_norm": 0.892
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.806,
+     "exit_y_norm": 0.929
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing IC102 (LA3311), coils T102, T103, L103, L104, passive components, and one NPN transistor (TR112, 2SC458) partially cut off at the bottom-left border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR112",
+   "part_number": "2SC458",
+   "cx_norm": 0.265,
+   "cy_norm": 0.984,
+   "half_size_norm": 0.047,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.218,
+     "exit_y_norm": 0.983
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.286,
+     "exit_y_norm": 0.943
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

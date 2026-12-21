@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Lower-right power supply section of the schematic containing one complete circled NPN transistor (Q15, 2SD313) regulating the 13.4V TUNER rail, along with resistors, capacitors, and labels for Q16 (2SA816) whose symbol lies off the right edge.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q15",
+   "part_number": "2SD313",
+   "cx_norm": 0.904,
+   "cy_norm": 0.132,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.904,
+     "exit_y_norm": 0.16
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.884,
+     "exit_y_norm": 0.112
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.924,
+     "exit_y_norm": 0.112
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "FM/AM front-end schematic section containing antenna input coils, variable/trimmer capacitors, and one N-channel JFET RF amplifier (TR1, 2SK61 GR2) in the upper right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.873,
+   "cy_norm": 0.105,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.844,
+     "exit_y_norm": 0.103
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.9,
+     "exit_y_norm": 0.09
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.883,
+     "exit_y_norm": 0.134
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

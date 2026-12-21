@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing the bottom-left corner of a board outline with power supply pins (35, 18 +B 30V, 3 +B 21V, 2 -B -19), RC network components (R71, R72, C79, C80, C82) on the left, resistors R82 and R83 connected to a partial switch on the top right, and the bottom frame border labeled 2. No transistor symbols are present.",
+ "transistors": []
+}

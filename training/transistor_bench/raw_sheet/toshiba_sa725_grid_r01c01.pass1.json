@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Antenna input terminal strip J001, RF input transformer, tuned circuit capacitors (C002, TC01, 12P), and one partial FET (3SK45) cut off by the right border of the tile.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "nmos",
+   "refdes": null,
+   "part_number": "3SK45",
+   "cx_norm": 0.988,
+   "cy_norm": 0.512,
+   "half_size_norm": 0.085,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.903,
+     "exit_y_norm": 0.516
+    },
+    {
+     "name": "D",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

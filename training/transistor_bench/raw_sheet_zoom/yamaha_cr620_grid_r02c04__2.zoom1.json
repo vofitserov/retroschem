@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Right half of the transistor symbol is cut off at the image edge; base lead enters from the left to a vertical base bar with upper-right and lower-right angled stubs visible, consistent with an NPN emitter on the lower-right pointing OUT.",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Power driver schematic section containing two triangular IC blocks (IC701 iG02950 and IC703 iG02980) along with surrounding resistors, capacitors, and trimmer VR701. No discrete transistor symbols are present in this tile.",
+ "transistors": []
+}

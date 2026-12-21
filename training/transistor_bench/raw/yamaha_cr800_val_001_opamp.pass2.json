@@ -1,0 +1,37 @@
+{
+ "tile_summary": "FM IF amplifier section containing IC101 (uPC-16C), ceramic filter CF103 (CF-10M-12), IC102 (uPC-16C), limiter diodes D102/D103, and one partial transistor on the left border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.002,
+   "cy_norm": 0.574,
+   "half_size_norm": 0.051,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.048,
+     "exit_y_norm": 0.574
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  }
+ ]
+}

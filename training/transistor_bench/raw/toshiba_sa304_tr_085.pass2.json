@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Four NPN bipolar transistors in circles: two complete on the left (TR03, TR04) and two partially cut off on the right edge, separated by tone control potentiometer networks.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR03",
+   "part_number": null,
+   "cx_norm": 0.085,
+   "cy_norm": 0.252,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.026,
+     "exit_y_norm": 0.252
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.108,
+     "exit_y_norm": 0.199
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.108,
+     "exit_y_norm": 0.305
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR04",
+   "part_number": null,
+   "cx_norm": 0.083,
+   "cy_norm": 0.739,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.024,
+     "exit_y_norm": 0.739
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.107,
+     "exit_y_norm": 0.686
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.107,
+     "exit_y_norm": 0.792
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.967,
+   "cy_norm": 0.333,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.908,
+     "exit_y_norm": 0.333
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.283
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.383
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.965,
+   "cy_norm": 0.804,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.906,
+     "exit_y_norm": 0.804
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.995,
+     "exit_y_norm": 0.753
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.995,
+     "exit_y_norm": 0.854
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

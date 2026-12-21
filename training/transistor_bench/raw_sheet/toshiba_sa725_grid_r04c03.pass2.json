@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing one NPN bipolar transistor (Q102, 2SC941-Y) coupled to transformer T102 and surrounding biasing resistors and capacitors.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q102",
+   "part_number": "2SC941-Y",
+   "cx_norm": 0.284,
+   "cy_norm": 0.313,
+   "half_size_norm": 0.087,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.197,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.323,
+     "exit_y_norm": 0.237
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.325,
+     "exit_y_norm": 0.388
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

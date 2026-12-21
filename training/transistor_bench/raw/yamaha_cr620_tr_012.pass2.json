@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One circled NPN transistor (TR204, 2SC1815 or 2SC2320) driving a three-diode indicator block (D204-D206, SLP-14 x 3); a label for TR205 appears at the bottom-left edge without its symbol.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR204",
+   "part_number": "2SC1815 (Y.GR) or 2SC2320 (E.F)",
+   "cx_norm": 0.411,
+   "cy_norm": 0.249,
+   "half_size_norm": 0.043,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.371,
+     "exit_y_norm": 0.247
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.438,
+     "exit_y_norm": 0.206
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.438,
+     "exit_y_norm": 0.292
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Front end block RF stage containing one N-channel JFET (part number clipped as SK45) in a circle, with a tuned input circuit on the left, a 100 ohm resistor and transformer C003 in the center, and another tuned circuit on the right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": null,
+   "part_number": "SK45",
+   "cx_norm": 0.273,
+   "cy_norm": 0.513,
+   "half_size_norm": 0.081,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.192,
+     "exit_y_norm": 0.514
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.313,
+     "exit_y_norm": 0.442
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.307,
+     "exit_y_norm": 0.588
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

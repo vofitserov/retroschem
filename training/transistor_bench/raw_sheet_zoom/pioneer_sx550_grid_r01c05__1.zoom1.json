@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Arrowhead is on the upper (gate) lead, pointing downward (IN) toward the horizontal channel bar.",
+ "type": "njf",
+ "terminals": [
+  {
+   "name": "G",
+   "side": "U"
+  },
+  {
+   "name": "S",
+   "side": "L"
+  },
+  {
+   "name": "D",
+   "side": "R"
+  }
+ ]
+}

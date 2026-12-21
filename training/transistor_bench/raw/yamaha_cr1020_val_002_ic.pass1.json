@@ -1,0 +1,37 @@
+{
+ "tile_summary": "IF/tuner schematic section containing ceramic filters CF101-CF103, IC101, zener diode D201, and one complete NPN transistor TR101 in the center. Only the very top arc of TR106's circle is clipped at the bottom edge (center and base bar off-tile), so it is excluded.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR101",
+   "part_number": null,
+   "cx_norm": 0.578,
+   "cy_norm": 0.48,
+   "half_size_norm": 0.035,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.613,
+     "exit_y_norm": 0.48
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.563,
+     "exit_y_norm": 0.452
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.563,
+     "exit_y_norm": 0.508
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

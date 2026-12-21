@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One NPN bipolar transistor (TR806, 2SD669 or 2SC1624) in a voltage regulator circuit at the bottom center; text for TR205 is visible on the left edge but its symbol is outside the tile.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR806",
+   "part_number": "2SD669(C,D) or 2SC1624(O,Y)",
+   "cx_norm": 0.543,
+   "cy_norm": 0.775,
+   "half_size_norm": 0.043,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.543,
+     "exit_y_norm": 0.818
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.51,
+     "exit_y_norm": 0.748
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.576,
+     "exit_y_norm": 0.748
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Cropped schematic tile showing tone/filter switches and passive components in the upper half and a protection/relay driver circuit in the lower right containing four bipolar transistors (TR901, TR902, TR903, TR904).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR901",
+   "part_number": "2SC1885(Y,GR) or 2SC2320(E,Y)",
+   "cx_norm": 0.625,
+   "cy_norm": 0.757,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.595,
+     "exit_y_norm": 0.757
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.644,
+     "exit_y_norm": 0.733
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.644,
+     "exit_y_norm": 0.781
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR902",
+   "part_number": "2SA999(E,F) or 2SA1015(O,Y)",
+   "cx_norm": 0.623,
+   "cy_norm": 0.871,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.593,
+     "exit_y_norm": 0.871
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.648,
+     "exit_y_norm": 0.854
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.645,
+     "exit_y_norm": 0.894
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR903",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.823,
+   "cy_norm": 0.711,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.711
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.845,
+     "exit_y_norm": 0.692
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.842,
+     "exit_y_norm": 0.735
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR904",
+   "part_number": "2SD734",
+   "cx_norm": 0.909,
+   "cy_norm": 0.756,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.879,
+     "exit_y_norm": 0.756
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.928,
+     "exit_y_norm": 0.732
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.928,
+     "exit_y_norm": 0.78
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing passive components (resistors R104, R108, R109; inductors L101, L102, L103; capacitors C102, C105), IF transformer T101, and pins 8, 11, 12, 13, 14, 15 of an IC block. No transistors are present.",
+ "transistors": []
+}

@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Tuner 4/6 section of the Yamaha CR-620 schematic containing a differential-style pair of NPN bipolar transistors (TR104 and TR103) below diodes D104/D105, alongside IC101 (uPC577H) and transformer T101.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": "2SC1815 (Y,GR) or 2SC2320 (E,F)",
+   "cx_norm": 0.188,
+   "cy_norm": 0.795,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.157,
+     "exit_y_norm": 0.795
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.206,
+     "exit_y_norm": 0.77
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.212,
+     "exit_y_norm": 0.814
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR103",
+   "part_number": "2SC1815 (Y,GR) or 2SC2320 (E,F)",
+   "cx_norm": 0.272,
+   "cy_norm": 0.795,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.303,
+     "exit_y_norm": 0.795
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.253,
+     "exit_y_norm": 0.77
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.247,
+     "exit_y_norm": 0.814
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

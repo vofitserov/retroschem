@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Mostly blank upper region with schematic border '5'; bottom-left shows the top corner of 'AF MUT ASS'y AWM-101' containing one circled N-channel JFET (Q2, 2SK30AW).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q2",
+   "part_number": "2SK30AW",
+   "cx_norm": 0.139,
+   "cy_norm": 0.912,
+   "half_size_norm": 0.027,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.139,
+     "exit_y_norm": 0.939
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.115,
+     "exit_y_norm": 0.899
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.163,
+     "exit_y_norm": 0.899
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

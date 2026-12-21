@@ -1,0 +1,37 @@
+{
+ "tile_summary": "FM front-end section containing one N-channel JFET (TR1, 2SK61 GR2) in a circle on the upper left, an IC (IC1) on the upper right, and surrounding RF tuning coils and capacitors.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.114,
+   "cy_norm": 0.264,
+   "half_size_norm": 0.041,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.073,
+     "exit_y_norm": 0.261
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.15,
+     "exit_y_norm": 0.243
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.129,
+     "exit_y_norm": 0.301
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

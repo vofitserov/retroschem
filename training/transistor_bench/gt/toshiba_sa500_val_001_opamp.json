@@ -1,0 +1,175 @@
+{
+ "tile_id": "toshiba_sa500_val_001_opamp",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa500",
+ "image_path": "training/tiles_1000/images/toshiba_sa500_val_001_opamp.png",
+ "image_size": [
+  1024,
+  1024
+ ],
+ "native_xyxy": [
+  7620,
+  1316,
+  9482,
+  3179
+ ],
+ "work_scale": 0.55,
+ "bench_source": "check_set",
+ "adjudicated": false,
+ "n_pass1": 2,
+ "n_pass2": 2,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR03",
+   "part_number": null,
+   "cx_norm": 0.049,
+   "cy_norm": 0.798,
+   "half_size_norm": 0.056,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.798
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.062,
+     "exit_y_norm": 0.744
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.062,
+     "exit_y_norm": 0.854
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.0,
+      "exit_y_norm": 0.798
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.062,
+      "exit_y_norm": 0.744
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.062,
+      "exit_y_norm": 0.854
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR04",
+   "part_number": "2SC380A-O",
+   "cx_norm": 0.213,
+   "cy_norm": 0.798,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.156,
+     "exit_y_norm": 0.798
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.228,
+     "exit_y_norm": 0.743
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.228,
+     "exit_y_norm": 0.853
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.156,
+      "exit_y_norm": 0.798
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.228,
+      "exit_y_norm": 0.743
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.228,
+      "exit_y_norm": 0.853
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead carries the arrowhead pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

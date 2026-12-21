@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing diodes D201 and D202, switches SW101-1/2/3, resistors, capacitors, and one circled PNP transistor TR205 (2SA1015 / 2SA999).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR205",
+   "part_number": "2SA1015 / 2SA999",
+   "cx_norm": 0.694,
+   "cy_norm": 0.623,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.694,
+     "exit_y_norm": 0.652
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.668,
+     "exit_y_norm": 0.608
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.72,
+     "exit_y_norm": 0.608
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

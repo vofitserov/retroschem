@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing IC1 (amplifier) on the left feeding the IF line through R101, CF101, and R102 into a single NPN transistor TR101 (2SC2240) on the right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR101",
+   "part_number": "2SC2240 (GR,BL)",
+   "cx_norm": 0.881,
+   "cy_norm": 0.301,
+   "half_size_norm": 0.041,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.841,
+     "exit_y_norm": 0.301
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.907,
+     "exit_y_norm": 0.269
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.907,
+     "exit_y_norm": 0.333
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

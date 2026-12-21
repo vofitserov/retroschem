@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One PNP transistor (TR116) located near the top-left corner, with the left edge of its envelope circle slightly clipped by the left border of the tile. The rest of the tile contains schematic wiring, red section borders, and partial labels.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR116",
+   "part_number": null,
+   "cx_norm": 0.021,
+   "cy_norm": 0.067,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.067
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.041,
+     "exit_y_norm": 0.044
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.041,
+     "exit_y_norm": 0.09
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

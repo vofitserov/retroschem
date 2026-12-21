@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Schematic tile containing four complete bipolar transistors (Q2, Q3, Q4 as NPN; Q5 as PNP) and one partially visible NPN transistor cut off at the top-left border, along with surrounding resistors, capacitors, and diodes.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.101,
+   "cy_norm": 0.017,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.058,
+     "exit_y_norm": 0.016
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.132,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.131,
+     "exit_y_norm": 0.046
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q2",
+   "part_number": null,
+   "cx_norm": 0.133,
+   "cy_norm": 0.71,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.091,
+     "exit_y_norm": 0.71
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.165,
+     "exit_y_norm": 0.68
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.165,
+     "exit_y_norm": 0.74
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": null,
+   "cx_norm": 0.498,
+   "cy_norm": 0.635,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.456,
+     "exit_y_norm": 0.635
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.528,
+     "exit_y_norm": 0.605
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.528,
+     "exit_y_norm": 0.665
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "Q4",
+   "part_number": null,
+   "cx_norm": 0.623,
+   "cy_norm": 0.637,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.666,
+     "exit_y_norm": 0.637
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.593,
+     "exit_y_norm": 0.607
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.593,
+     "exit_y_norm": 0.667
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "pnp",
+   "refdes": "Q5",
+   "part_number": null,
+   "cx_norm": 0.81,
+   "cy_norm": 0.335,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.768,
+     "exit_y_norm": 0.335
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.84,
+     "exit_y_norm": 0.305
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.84,
+     "exit_y_norm": 0.365
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

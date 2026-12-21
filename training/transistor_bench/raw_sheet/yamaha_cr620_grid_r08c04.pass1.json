@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains two dashed sub-boards (TUNERC BOARD) with 5-pin DIN connectors and associated resistors (R437-R444, R448) for REC1/PB2 jacks, plus a 2.2M resistor at the top. No transistors are present in this tile.",
+ "transistors": []
+}

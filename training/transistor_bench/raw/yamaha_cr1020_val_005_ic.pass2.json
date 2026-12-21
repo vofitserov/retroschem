@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Schematic section containing five circled bipolar transistors: a three-transistor cluster (TR104 npn, TR105 npn, TR106 pnp) on the lower left and two npn transistors (TR107, TR108) on the lower right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": null,
+   "cx_norm": 0.353,
+   "cy_norm": 0.791,
+   "half_size_norm": 0.024,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.329,
+     "exit_y_norm": 0.791
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.363,
+     "exit_y_norm": 0.753
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.363,
+     "exit_y_norm": 0.829
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR105",
+   "part_number": null,
+   "cx_norm": 0.406,
+   "cy_norm": 0.706,
+   "half_size_norm": 0.024,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.382,
+     "exit_y_norm": 0.706
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.415,
+     "exit_y_norm": 0.668
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.415,
+     "exit_y_norm": 0.744
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.458,
+   "cy_norm": 0.618,
+   "half_size_norm": 0.024,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.434,
+     "exit_y_norm": 0.618
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.466,
+     "exit_y_norm": 0.58
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.466,
+     "exit_y_norm": 0.656
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR107",
+   "part_number": null,
+   "cx_norm": 0.729,
+   "cy_norm": 0.745,
+   "half_size_norm": 0.024,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.753,
+     "exit_y_norm": 0.745
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.718,
+     "exit_y_norm": 0.707
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.718,
+     "exit_y_norm": 0.783
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR108",
+   "part_number": null,
+   "cx_norm": 0.876,
+   "cy_norm": 0.83,
+   "half_size_norm": 0.024,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.9,
+     "exit_y_norm": 0.83
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.863,
+     "exit_y_norm": 0.792
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.863,
+     "exit_y_norm": 0.868
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

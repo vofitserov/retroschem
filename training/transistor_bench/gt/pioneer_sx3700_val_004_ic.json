@@ -1,0 +1,22 @@
+{
+ "tile_id": "pioneer_sx3700_val_004_ic",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx3700",
+ "image_path": "training/tiles_1000/images/pioneer_sx3700_val_004_ic.png",
+ "image_size": [
+  1396,
+  2093
+ ],
+ "native_xyxy": [
+  26044,
+  7769,
+  28729,
+  11795
+ ],
+ "work_scale": 0.52,
+ "bench_source": "check_set",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

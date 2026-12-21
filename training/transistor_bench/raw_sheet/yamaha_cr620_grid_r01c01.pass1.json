@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Upper-left portion of the TUNER 1/6 FRONT END (PK101 FF191U) section showing the FM antenna input, RF tuned circuit, and one N-channel JFET RF amplifier transistor (TR1, 2SK61 GR2).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.873,
+   "cy_norm": 0.82,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.843,
+     "exit_y_norm": 0.818
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.903,
+     "exit_y_norm": 0.818
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.884,
+     "exit_y_norm": 0.848
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

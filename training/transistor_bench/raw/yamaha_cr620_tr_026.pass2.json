@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Tone control input stage showing three circular NPN transistors (TR501, TR503, TR505) labeled 2SC1815 Y,GR x 3, along with tuner switch/potentiometer connections on the left.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR501",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.703,
+   "cy_norm": 0.639,
+   "half_size_norm": 0.04,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.663,
+     "exit_y_norm": 0.64
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.728,
+     "exit_y_norm": 0.606
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.728,
+     "exit_y_norm": 0.673
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR503",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.838,
+   "cy_norm": 0.576,
+   "half_size_norm": 0.04,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.798,
+     "exit_y_norm": 0.576
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.863,
+     "exit_y_norm": 0.542
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.863,
+     "exit_y_norm": 0.609
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR505",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.945,
+   "cy_norm": 0.64,
+   "half_size_norm": 0.04,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.905,
+     "exit_y_norm": 0.64
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.97,
+     "exit_y_norm": 0.606
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.97,
+     "exit_y_norm": 0.673
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

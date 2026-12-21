@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This schematic tile contains wiring traces (black, blue, magenta, and red), ground symbols, resistors (R132 22K and R13... 100K), a capacitor (C12...), a horizontal signal/power bus line with an arrow, and partial legend text ('TR1...') at the bottom right. There are no transistor symbols in this tile.",
+ "transistors": []
+}

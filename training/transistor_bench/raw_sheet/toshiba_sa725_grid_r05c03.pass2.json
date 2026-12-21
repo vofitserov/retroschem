@@ -1,0 +1,4 @@
+{
+ "tile_summary": "EQ AMP section showing passive components (resistors R301, R303, R305, R307, R309; capacitors C301, C305, C307, C315), voltage labels, ground symbols, and the top portion of a triangular IC/op-amp with pins 5, 6, 7, and 8. No transistors are present in this tile.",
+ "transistors": []
+}

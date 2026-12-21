@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile containing two IC/op-amp blocks, ceramic filters CF02 and CF03, IF transformers IT04 and IT03, and three transistors: one N-channel JFET (TR05, 2SK19-GR) in the middle section and two NPN bipolar transistors in the lower section.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR05",
+   "part_number": "2SK19-GR",
+   "cx_norm": 0.372,
+   "cy_norm": 0.445,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.372,
+     "exit_y_norm": 0.495
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.325,
+     "exit_y_norm": 0.435
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.42,
+     "exit_y_norm": 0.435
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.09,
+   "cy_norm": 0.82,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.041,
+     "exit_y_norm": 0.82
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.106,
+     "exit_y_norm": 0.772
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.106,
+     "exit_y_norm": 0.868
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.513,
+   "cy_norm": 0.82,
+   "half_size_norm": 0.049,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.464,
+     "exit_y_norm": 0.82
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.531,
+     "exit_y_norm": 0.772
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.531,
+     "exit_y_norm": 0.868
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

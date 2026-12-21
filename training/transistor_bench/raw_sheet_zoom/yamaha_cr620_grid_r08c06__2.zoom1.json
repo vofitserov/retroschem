@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No transistor is centered in the crop; there is a capacitor labeled 0.01 on the left and only the cut-off left edge of a transistor circle on the right, with no arrow visible.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

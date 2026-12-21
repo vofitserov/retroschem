@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Lower-right (source) lead carries the arrowhead pointing right, away from the vertical channel bar (OUT).",
+ "type": "njf",
+ "terminals": [
+  {
+   "name": "G",
+   "side": "L"
+  },
+  {
+   "name": "D",
+   "side": "R"
+  },
+  {
+   "name": "S",
+   "side": "D"
+  }
+ ]
+}

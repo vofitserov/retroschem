@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This tile shows the POWER SW (power switch), a block of switched and unswitched AC convenience outlets (labeled 1, 2, 3 with terminals A and B), wiring, and a 2.2M resistor to ground. There are no transistors in this tile.",
+ "transistors": []
+}

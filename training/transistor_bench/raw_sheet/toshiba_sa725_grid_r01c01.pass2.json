@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Left edge of the FM front-end section showing antenna terminal J001, input balun transformer, tuning/trimmer capacitors C002, TC01, 12P, and one partial N-channel MOSFET (3SK45) cut off by the right border of the tile.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "nmos",
+   "refdes": null,
+   "part_number": "3SK45",
+   "cx_norm": 0.99,
+   "cy_norm": 0.512,
+   "half_size_norm": 0.087,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.904,
+     "exit_y_norm": 0.515
+    },
+    {
+     "name": "D",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

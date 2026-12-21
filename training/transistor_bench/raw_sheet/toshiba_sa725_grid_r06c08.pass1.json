@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Tone control passive network (resistors, capacitors, potentiometers R441/R443) and part of dual op-amp IC Q401 (RC4558P-L). No discrete transistor symbols are present in this tile.",
+ "transistors": []
+}

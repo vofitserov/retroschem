@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing FM stereo multiplex/demodulator section centered around IC201 (IG02920 or IG02921) with surrounding resistors, capacitors, trimmer potentiometers (VR201-VR204), and diode D201. No transistor symbols are present in this tile.",
+ "transistors": []
+}

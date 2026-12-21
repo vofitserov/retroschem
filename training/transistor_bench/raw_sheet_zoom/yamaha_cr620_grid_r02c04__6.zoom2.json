@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The lower-left emitter lead is cropped off at the bottom edge of the image so the arrowhead is not visible; the upper-left lead has no arrowhead and is the collector, inferring an NPN transistor with arrow pointing OUT on the lower-left lead.",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

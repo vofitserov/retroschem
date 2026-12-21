@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Bottom-left contains one NPN bipolar transistor (Q16) inside a circle; the rest of the tile contains switches, potentiometers, resistors, capacitors, and interconnecting wiring.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q16",
+   "part_number": null,
+   "cx_norm": 0.072,
+   "cy_norm": 0.911,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.044,
+     "exit_y_norm": 0.911
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.097,
+     "exit_y_norm": 0.89
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.097,
+     "exit_y_norm": 0.933
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

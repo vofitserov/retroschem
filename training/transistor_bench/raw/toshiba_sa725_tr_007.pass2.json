@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One NPN bipolar transistor (Q102, 2SC941-Y) inside a circle near the center of the tile, surrounded by biasing resistors, coupling capacitors, inductor L105, and IF transformer T102.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q102",
+   "part_number": "2SC941-Y",
+   "cx_norm": 0.518,
+   "cy_norm": 0.624,
+   "half_size_norm": 0.083,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.435,
+     "exit_y_norm": 0.626
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.556,
+     "exit_y_norm": 0.546
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.56,
+     "exit_y_norm": 0.698
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

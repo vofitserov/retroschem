@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "The centered symbol is a resistor labeled R105 1K (not a transistor); only the very bottom edge of a transistor circle is partially visible at the top border of the crop.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The arrowhead is on the lower-right angled lead and points toward the base bar (IN).",
+ "type": "pnp",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The arrowhead is on the lower-right lead (extending horizontally from the bottom of the vertical base bar before turning downward) and points away from the base bar (OUT).",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "R"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

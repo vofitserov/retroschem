@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No arrowhead is visible; the crop is centered on blank space below the label 2SC941- with only the top edge of a transistor symbol partially visible at the bottom.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

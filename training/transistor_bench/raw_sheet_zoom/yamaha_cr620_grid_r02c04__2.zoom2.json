@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The right half of the transistor symbol is cropped out, so the arrowhead is not visible; no inward arrow touches the visible base bar, consistent with an outward-pointing arrow on the cropped lower-right lead (OUT).",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No transistor is centered in the crop; the center contains only the label C902 47/35 and a connecting wire, with a capacitor on the left and partial transistors cut off at the top and right edges.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

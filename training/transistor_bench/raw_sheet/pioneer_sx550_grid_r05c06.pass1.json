@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Power supply regulator section and dial indicator lamp circuit containing two encircled bipolar transistors (Q15 2SD313 NPN and Q16 2SA816 PNP), zener diodes, resistors, capacitors, a fuse, a transformer winding, and three pilot lamps.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q15",
+   "part_number": "2SD313",
+   "cx_norm": 0.19,
+   "cy_norm": 0.133,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.19,
+     "exit_y_norm": 0.161
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.112
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.212,
+     "exit_y_norm": 0.112
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "Q16",
+   "part_number": "2SA816",
+   "cx_norm": 0.368,
+   "cy_norm": 0.278,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.368,
+     "exit_y_norm": 0.306
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.347,
+     "exit_y_norm": 0.258
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.389,
+     "exit_y_norm": 0.258
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

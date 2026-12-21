@@ -1,0 +1,133 @@
+{
+ "tile_summary": "IF amplifier and tuning indicator section containing four circled NPN bipolar transistors: TR101, TR102, TR104, and TR103, along with ceramic filters, resistors, capacitors, and indicator diodes D104/D105.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR101",
+   "part_number": "2SC2240 (GR,BL)",
+   "cx_norm": 0.188,
+   "cy_norm": 0.795,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.146,
+     "exit_y_norm": 0.795
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.214,
+     "exit_y_norm": 0.761
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.214,
+     "exit_y_norm": 0.829
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR102",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.481,
+   "cy_norm": 0.795,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.439,
+     "exit_y_norm": 0.795
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.51,
+     "exit_y_norm": 0.763
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.51,
+     "exit_y_norm": 0.828
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": "2SC1815 (Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.812,
+   "cy_norm": 0.722,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.77,
+     "exit_y_norm": 0.722
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.838,
+     "exit_y_norm": 0.688
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.841,
+     "exit_y_norm": 0.748
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR103",
+   "part_number": "2SC1815 (Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.927,
+   "cy_norm": 0.723,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.969,
+     "exit_y_norm": 0.723
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.903,
+     "exit_y_norm": 0.688
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.898,
+     "exit_y_norm": 0.748
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

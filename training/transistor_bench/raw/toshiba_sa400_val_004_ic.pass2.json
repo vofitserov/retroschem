@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains an IC (TA-7054P), three shielded tunable inductors/transformers (T301, T302, T303), resistors (including R302 and a variable resistor), and several capacitors (C306, C307, C312, C314, C315). No transistor symbols are present in this tile.",
+ "transistors": []
+}

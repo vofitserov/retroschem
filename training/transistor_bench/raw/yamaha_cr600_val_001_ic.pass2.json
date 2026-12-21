@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing FM MPX IC102 (LA3311), coils T102/T103/L103/L104, and one NPN transistor TR112 (2SC458) partially cut off at the bottom-left edge.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR112",
+   "part_number": "2SC458",
+   "cx_norm": 0.266,
+   "cy_norm": 0.982,
+   "half_size_norm": 0.047,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.219,
+     "exit_y_norm": 0.984
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.285,
+     "exit_y_norm": 0.94
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.285,
+     "exit_y_norm": 1.0
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

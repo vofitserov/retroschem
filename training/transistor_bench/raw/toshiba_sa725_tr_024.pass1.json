@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic section containing potentiometers (R437, R438, R439), fixed resistors (R402, R403, R406), capacitors (C402, C403), switch contacts, ground symbols, and a -20V rail annotation. No transistors are present in this tile.",
+ "transistors": []
+}

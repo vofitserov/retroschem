@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Tile shows routing wires in the upper and right portions, a dashed-box tone/filter network in the lower-left containing resistors (R425, R429, R427), potentiometers (R441, R443), and capacitors (C417, C411, C409, C415), and the printed label Q401 near the bottom edge with no transistor symbol visible in the tile.",
+ "transistors": []
+}

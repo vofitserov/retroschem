@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing routing traces (including a -20V supply line), resistor R120 (33K) at the top right, label R211 at bottom left, and switch S403 at bottom right. No transistors are present in this tile.",
+ "transistors": []
+}

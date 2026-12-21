@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile showing FM IF section with IC101, IC102 (uPC16C), ceramic filter CF103, diodes D102-D109, two complete NPN transistors TR105 and TR106 in the lower-left, and one partial transistor cut off on the upper-left border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR105",
+   "part_number": null,
+   "cx_norm": 0.173,
+   "cy_norm": 0.68,
+   "half_size_norm": 0.055,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.118,
+     "exit_y_norm": 0.68
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.198,
+     "exit_y_norm": 0.63
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.198,
+     "exit_y_norm": 0.73
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.309,
+   "cy_norm": 0.68,
+   "half_size_norm": 0.055,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.254,
+     "exit_y_norm": 0.68
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.336,
+     "exit_y_norm": 0.63
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.336,
+     "exit_y_norm": 0.73
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.0,
+   "cy_norm": 0.18,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.047,
+     "exit_y_norm": 0.18
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  }
+ ]
+}

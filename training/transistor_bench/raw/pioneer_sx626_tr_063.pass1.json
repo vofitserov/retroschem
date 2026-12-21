@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Output stage of an audio amplifier showing five circular bipolar transistors: Q6 (NPN), Q10 (NPN, 2SC793), Q8 (PNP), Q12 (NPN), and a partially cut-off NPN transistor on the bottom-left border, along with bias diode D2, trim pot VR4, resistors, and capacitors.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.34,
+   "cy_norm": 0.312,
+   "half_size_norm": 0.068,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.273,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.391,
+     "exit_y_norm": 0.268
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.388,
+     "exit_y_norm": 0.356
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q10",
+   "part_number": "2SC793",
+   "cx_norm": 0.59,
+   "cy_norm": 0.379,
+   "half_size_norm": 0.068,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.522,
+     "exit_y_norm": 0.378
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.637,
+     "exit_y_norm": 0.33
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.636,
+     "exit_y_norm": 0.422
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "Q8",
+   "part_number": null,
+   "cx_norm": 0.34,
+   "cy_norm": 0.735,
+   "half_size_norm": 0.068,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.273,
+     "exit_y_norm": 0.735
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.386,
+     "exit_y_norm": 0.69
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.386,
+     "exit_y_norm": 0.78
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "Q12",
+   "part_number": null,
+   "cx_norm": 0.584,
+   "cy_norm": 0.807,
+   "half_size_norm": 0.068,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.516,
+     "exit_y_norm": 0.808
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.631,
+     "exit_y_norm": 0.761
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.629,
+     "exit_y_norm": 0.854
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.058,
+   "cy_norm": 0.808,
+   "half_size_norm": 0.068,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.808
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.105,
+     "exit_y_norm": 0.762
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.104,
+     "exit_y_norm": 0.854
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

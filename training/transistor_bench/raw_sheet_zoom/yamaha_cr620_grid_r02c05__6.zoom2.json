@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The upper-left angled lead has no arrowhead, so it is the collector; the lower-left angled lead (emitter) is cut off at the bottom edge of the crop, so the arrowhead is not visible, though the collector-up/emitter-down orientation is standard for an NPN (arrow OUT).",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

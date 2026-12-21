@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing a board boundary with -B1 (WH) and +B2 (OR) terminals, a resistor T-network (R243, R244, R245), a partial tuner box at top-left, and resistor R814 with a Zener diode at bottom-left. No transistors are present.",
+ "transistors": []
+}

@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Schematic tile showing notes and stereo indicator lamp PL5 on the left, switch S2 and passive components at bottom right, and two N-channel JFETs (Q2 and Q1) inside a dashed subcircuit block at top right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q2",
+   "part_number": null,
+   "cx_norm": 0.853,
+   "cy_norm": 0.197,
+   "half_size_norm": 0.0285,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.853,
+     "exit_y_norm": 0.225
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.825,
+     "exit_y_norm": 0.184
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.88,
+     "exit_y_norm": 0.184
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "njf",
+   "refdes": "Q1",
+   "part_number": null,
+   "cx_norm": 0.853,
+   "cy_norm": 0.51,
+   "half_size_norm": 0.0285,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "U",
+     "exit_x_norm": 0.853,
+     "exit_y_norm": 0.482
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.825,
+     "exit_y_norm": 0.522
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.88,
+     "exit_y_norm": 0.522
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing switch S401-4, power supply regulator components (C904, C905, D902, R903, C907), resistor R210, and one NPN bipolar transistor Q901 (2SC496-Y) drawn inside a circle.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q901",
+   "part_number": "2SC496-Y",
+   "cx_norm": 0.898,
+   "cy_norm": 0.442,
+   "half_size_norm": 0.077,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.975,
+     "exit_y_norm": 0.444
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.861,
+     "exit_y_norm": 0.375
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.864,
+     "exit_y_norm": 0.509
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

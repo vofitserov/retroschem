@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing an RF/oscillator section with one NPN bipolar transistor (Q3, 2SC461) in the upper center, along with associated coils, variable capacitors, resistors, and switches/jacks in the lower left.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": "2SC461",
+   "cx_norm": 0.592,
+   "cy_norm": 0.219,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.563,
+     "exit_y_norm": 0.219
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.614,
+     "exit_y_norm": 0.199
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.614,
+     "exit_y_norm": 0.239
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

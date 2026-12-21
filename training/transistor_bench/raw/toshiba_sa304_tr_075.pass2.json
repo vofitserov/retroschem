@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Cropped schematic tile from a Toshiba SA-304 showing two complete NPN transistors (TR02, TR03) on the left, tone control potentiometers and passive networks in the center, and three NPN transistors along the right edge (one nearly complete and two partially cut off at the top-right and bottom-right corners).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR02",
+   "part_number": null,
+   "cx_norm": 0.084,
+   "cy_norm": 0.462,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.025,
+     "exit_y_norm": 0.462
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.109,
+     "exit_y_norm": 0.41
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.109,
+     "exit_y_norm": 0.514
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR03",
+   "part_number": null,
+   "cx_norm": 0.084,
+   "cy_norm": 0.922,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.025,
+     "exit_y_norm": 0.922
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.109,
+     "exit_y_norm": 0.87
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.109,
+     "exit_y_norm": 0.974
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.967,
+   "cy_norm": 0.0,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.909,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.047
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.967,
+   "cy_norm": 0.558,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.908,
+     "exit_y_norm": 0.558
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.506
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.608
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.967,
+   "cy_norm": 1.0,
+   "half_size_norm": 0.059,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.996,
+     "exit_y_norm": 0.955
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

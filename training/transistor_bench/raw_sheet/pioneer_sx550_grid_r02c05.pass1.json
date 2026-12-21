@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing the STEREO IND lamp (PL5), a portion of the FM/stereo indicator driver circuit with one NPN transistor Q6 (2SC945) and diode D2 (1S2473) on the left, board boundary pins in the center, and the passive treble/bass tone control network (VR1, VR2) on the right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": "2SC945",
+   "cx_norm": 0.055,
+   "cy_norm": 0.505,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.026,
+     "exit_y_norm": 0.505
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.082,
+     "exit_y_norm": 0.484
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.082,
+     "exit_y_norm": 0.526
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

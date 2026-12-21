@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing an IC (labeled ...37), IF transformer T5, meter symbol, diode D1 (1S2473), IC Q5, and one partially cut-off NPN transistor in the bottom-right corner.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.955,
+   "cy_norm": 0.978,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.926,
+     "exit_y_norm": 0.978
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.966,
+     "exit_y_norm": 0.951
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.966,
+     "exit_y_norm": 1.0
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

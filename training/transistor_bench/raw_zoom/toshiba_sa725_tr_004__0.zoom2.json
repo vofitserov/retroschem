@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No arrowhead on the centered symbol, which is a capacitor; a neighboring transistor is only partly visible at the upper-right edge.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

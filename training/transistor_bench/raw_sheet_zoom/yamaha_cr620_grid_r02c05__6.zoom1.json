@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Lower-left lead is cropped off at the bottom edge so the arrowhead is not visible; upper-left lead has no arrowhead (collector), indicating lower-left emitter with arrow inferred OUT.",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

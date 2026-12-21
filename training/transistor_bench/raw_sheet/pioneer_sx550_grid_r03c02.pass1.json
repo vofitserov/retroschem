@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing a 16-pin IC (Q9 HA1138) surrounded by passive components (resistors, capacitors, transformer T6, trimmer/variable capacitors TC4/VC4), two diodes (D3, D4 1S2473), and portions of rotary switch wafers on the right. No discrete transistor symbols are present.",
+ "transistors": []
+}

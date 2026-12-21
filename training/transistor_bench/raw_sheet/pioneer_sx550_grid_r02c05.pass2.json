@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing the stereo indicator lamp PL5, a portion of the FM circuit containing one NPN transistor Q6 (2SC945) with diode D2 and resistors/capacitors, board terminals, switch S2, and the passive treble/bass tone control network (VR1, VR2).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": "2SC945",
+   "cx_norm": 0.055,
+   "cy_norm": 0.505,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.026,
+     "exit_y_norm": 0.505
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.082,
+     "exit_y_norm": 0.483
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.082,
+     "exit_y_norm": 0.527
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

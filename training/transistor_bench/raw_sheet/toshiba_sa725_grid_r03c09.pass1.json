@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing vertical bus lines, dashed block boundaries, resistor R210 to ground on the left, part of a diode bridge rectifier (M4...), capacitor C909, and resistors R905 and R907 on the right. The transistor part number 2SC496-Y appears near the top edge, but no transistor symbols are present in this tile.",
+ "transistors": []
+}

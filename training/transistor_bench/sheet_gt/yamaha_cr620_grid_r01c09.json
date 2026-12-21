@@ -1,0 +1,99 @@
+{
+ "tile_id": "yamaha_cr620_grid_r01c09",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/transistor_bench/sheet_tiles/yamaha_cr620_grid_r01c09.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  9000,
+  1000,
+  10400,
+  2400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR202",
+   "part_number": "2SD655",
+   "cx_norm": 0.048,
+   "cy_norm": 0.964,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.079,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.029,
+     "exit_y_norm": 0.94
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.029,
+     "exit_y_norm": 0.989
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "R",
+      "exit_x_norm": 0.079,
+      "exit_y_norm": 0.964
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.029,
+      "exit_y_norm": 0.94
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.029,
+      "exit_y_norm": 0.989
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Arrowhead is on the lower-left angled lead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Arrowhead is on the lower-left angled lead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

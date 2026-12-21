@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Schematic tile containing four circular bipolar transistors (TR110, TR111, TR113, TR114) in the upper half, along with diodes D105, D106, D108, potentiometer VR105, an IC104 voltage table, and the label TR118 at the bottom edge with its symbol out of frame.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR110",
+   "part_number": null,
+   "cx_norm": 0.107,
+   "cy_norm": 0.232,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.077,
+     "exit_y_norm": 0.232
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.197
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.267
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR111",
+   "part_number": null,
+   "cx_norm": 0.214,
+   "cy_norm": 0.232,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.244,
+     "exit_y_norm": 0.232
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.2,
+     "exit_y_norm": 0.197
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.2,
+     "exit_y_norm": 0.267
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR113",
+   "part_number": null,
+   "cx_norm": 0.371,
+   "cy_norm": 0.15,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.341,
+     "exit_y_norm": 0.15
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.384,
+     "exit_y_norm": 0.115
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.384,
+     "exit_y_norm": 0.185
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR114",
+   "part_number": null,
+   "cx_norm": 0.589,
+   "cy_norm": 0.391,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.559,
+     "exit_y_norm": 0.391
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.603,
+     "exit_y_norm": 0.356
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.603,
+     "exit_y_norm": 0.426
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

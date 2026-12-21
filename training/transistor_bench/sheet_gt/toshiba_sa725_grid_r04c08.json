@@ -1,0 +1,22 @@
+{
+ "tile_id": "toshiba_sa725_grid_r04c08",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "image_path": "training/transistor_bench/sheet_tiles/toshiba_sa725_grid_r04c08.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  8000,
+  4000,
+  9400,
+  5400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

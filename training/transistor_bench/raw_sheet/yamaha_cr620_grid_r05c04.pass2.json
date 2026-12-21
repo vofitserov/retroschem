@@ -1,0 +1,197 @@
+{
+ "tile_summary": "Stereo preamplifier/tone-control input stage showing two symmetrical channels (upper and lower) with 6 circled NPN bipolar transistors (TR501, TR503, TR505 in the upper channel; TR502, TR504, TR506 in the lower channel), along with volume, bass, and treble potentiometers.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR501",
+   "part_number": null,
+   "cx_norm": 0.598,
+   "cy_norm": 0.328,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.568,
+     "exit_y_norm": 0.328
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.616,
+     "exit_y_norm": 0.304
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.616,
+     "exit_y_norm": 0.352
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR503",
+   "part_number": null,
+   "cx_norm": 0.698,
+   "cy_norm": 0.279,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.668,
+     "exit_y_norm": 0.279
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.254
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.304
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR505",
+   "part_number": null,
+   "cx_norm": 0.774,
+   "cy_norm": 0.328,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.744,
+     "exit_y_norm": 0.328
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.792,
+     "exit_y_norm": 0.304
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.792,
+     "exit_y_norm": 0.352
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR502",
+   "part_number": null,
+   "cx_norm": 0.598,
+   "cy_norm": 0.734,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.568,
+     "exit_y_norm": 0.734
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.616,
+     "exit_y_norm": 0.709
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.616,
+     "exit_y_norm": 0.759
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR504",
+   "part_number": null,
+   "cx_norm": 0.698,
+   "cy_norm": 0.786,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.668,
+     "exit_y_norm": 0.786
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.761
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.811
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": "TR506",
+   "part_number": null,
+   "cx_norm": 0.774,
+   "cy_norm": 0.734,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.744,
+     "exit_y_norm": 0.734
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.792,
+     "exit_y_norm": 0.709
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.792,
+     "exit_y_norm": 0.759
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

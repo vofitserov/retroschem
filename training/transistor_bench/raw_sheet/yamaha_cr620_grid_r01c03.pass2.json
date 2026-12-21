@@ -1,0 +1,133 @@
+{
+ "tile_summary": "IF AMP schematic section containing four circled NPN bipolar transistors: TR101, TR102, TR104, and one partially cut off on the right border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR101",
+   "part_number": "2SC2240 (GR,BL)",
+   "cx_norm": 0.445,
+   "cy_norm": 0.846,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.415,
+     "exit_y_norm": 0.846
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.464,
+     "exit_y_norm": 0.822
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.464,
+     "exit_y_norm": 0.87
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR102",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.659,
+   "cy_norm": 0.846,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.629,
+     "exit_y_norm": 0.846
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.679,
+     "exit_y_norm": 0.823
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.679,
+     "exit_y_norm": 0.869
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": "2SC1815",
+   "cx_norm": 0.901,
+   "cy_norm": 0.794,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.871,
+     "exit_y_norm": 0.794
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.92,
+     "exit_y_norm": 0.771
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.92,
+     "exit_y_norm": 0.817
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.985,
+   "cy_norm": 0.794,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.955,
+     "exit_y_norm": 0.794
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.998,
+     "exit_y_norm": 0.771
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.998,
+     "exit_y_norm": 0.817
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

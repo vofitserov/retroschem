@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing passive components (resistors R504, R506, R508, R510, R514; capacitors C504, C508, C422), ground symbols, voltage annotations (-0.06V, -1.25V), and partial IC/module outlines with numbered pins (4, 14, 15, 16). No transistors are present in this tile.",
+ "transistors": []
+}

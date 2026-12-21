@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Tile shows part of the FM IF section (T4, F1, F2, resistors, capacitors, and a 2.2uH inductor) on the left and a SWITCHES legend on the right. A label 'Q2 2SC535' appears near the top left and a tiny sliver of a circle edge is visible at the far left border (y ~ 0.48), but the transistor body (base bar and C/E leads) is completely cut off outside the tile. No complete or body-visible transistors are present.",
+ "transistors": []
+}

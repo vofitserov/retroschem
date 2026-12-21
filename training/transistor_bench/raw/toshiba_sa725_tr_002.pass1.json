@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing one complete circled NPN bipolar transistor in the lower-left (Q1), passive RF/IF components (inductor, trimmer/variable capacitors TC02, C004, TC04, C119, resistors, and capacitors), and only the extreme bottom arc/emitter tip of a second circled transistor cut off at the top edge (excluded because its base bar and collector are not visible).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.137,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.109,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.028,
+     "exit_y_norm": 0.79
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.704
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.87
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

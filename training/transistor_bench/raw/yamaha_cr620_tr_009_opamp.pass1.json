@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile containing three circled NPN bipolar transistors: TR106 (left, mirrored with base on right), TR107 (middle, rotated with base on top), and TR108 (right, standard upright orientation).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.064,
+   "cy_norm": 0.59,
+   "half_size_norm": 0.054,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.118,
+     "exit_y_norm": 0.59
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.032,
+     "exit_y_norm": 0.556
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.032,
+     "exit_y_norm": 0.624
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR107",
+   "part_number": null,
+   "cx_norm": 0.458,
+   "cy_norm": 0.562,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.458,
+     "exit_y_norm": 0.521
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.417,
+     "exit_y_norm": 0.588
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.499,
+     "exit_y_norm": 0.588
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR108",
+   "part_number": null,
+   "cx_norm": 0.703,
+   "cy_norm": 0.589,
+   "half_size_norm": 0.055,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.648,
+     "exit_y_norm": 0.589
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.735,
+     "exit_y_norm": 0.554
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.735,
+     "exit_y_norm": 0.624
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

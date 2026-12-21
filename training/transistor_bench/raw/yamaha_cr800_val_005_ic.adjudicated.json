@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Two complete NPN transistors (TR402, TR404) with envelope circles and one partial transistor cut off at the right border (Q3).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR402",
+   "part_number": null,
+   "cx_norm": 0.725,
+   "cy_norm": 0.315,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.672,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.753,
+     "exit_y_norm": 0.269
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.753,
+     "exit_y_norm": 0.361
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR404",
+   "part_number": null,
+   "cx_norm": 0.87,
+   "cy_norm": 0.313,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.817,
+     "exit_y_norm": 0.313
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.899,
+     "exit_y_norm": 0.268
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.899,
+     "exit_y_norm": 0.359
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 1.0,
+   "cy_norm": 0.315,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.968,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  }
+ ]
+}

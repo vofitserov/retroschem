@@ -1,0 +1,197 @@
+{
+ "tile_summary": "Cropped schematic tile showing four NPN bipolar transistors along the top row (TR106, TR107, TR108, and partial TR109), one NPN transistor in the middle-right IF/RF section (TR116, 2SC460), and one partial NPN transistor on the bottom-right edge. Two other transistor circles are barely clipped at the left and bottom-center edges without visible bodies.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.175,
+   "cy_norm": 0.091,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.125,
+     "exit_y_norm": 0.091
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.205,
+     "exit_y_norm": 0.05
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.205,
+     "exit_y_norm": 0.13
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR107",
+   "part_number": null,
+   "cx_norm": 0.636,
+   "cy_norm": 0.119,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.585,
+     "exit_y_norm": 0.119
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.073
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.165
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR108",
+   "part_number": null,
+   "cx_norm": 0.756,
+   "cy_norm": 0.119,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.706,
+     "exit_y_norm": 0.119
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.773,
+     "exit_y_norm": 0.073
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.773,
+     "exit_y_norm": 0.165
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR109",
+   "part_number": null,
+   "cx_norm": 0.97,
+   "cy_norm": 0.045,
+   "half_size_norm": 0.05,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.92,
+     "exit_y_norm": 0.045
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.988,
+     "exit_y_norm": 0.002
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.988,
+     "exit_y_norm": 0.092
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR116",
+   "part_number": "2SC460",
+   "cx_norm": 0.749,
+   "cy_norm": 0.64,
+   "half_size_norm": 0.049,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.699,
+     "exit_y_norm": 0.64
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.768,
+     "exit_y_norm": 0.596
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.768,
+     "exit_y_norm": 0.684
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.782,
+   "cy_norm": 0.987,
+   "half_size_norm": 0.049,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.831,
+     "exit_y_norm": 0.986
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.77,
+     "exit_y_norm": 0.94
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

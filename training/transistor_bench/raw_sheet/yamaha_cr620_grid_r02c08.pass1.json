@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Tuner section of Yamaha CR-620 schematic containing an IC (IG02920/IG02921), low-pass filters T201/T202, and three NPN bipolar transistors: muting pair TR202 and TR203 (2SD655 or 2SC2500) in the upper right, and TR204 (2SC1815 or 2SC2320) in the lower center.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR202",
+   "part_number": "2SD655 or 2SC2500",
+   "cx_norm": 0.762,
+   "cy_norm": 0.25,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.25
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.226
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.274
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR203",
+   "part_number": "2SD655 or 2SC2500",
+   "cx_norm": 0.762,
+   "cy_norm": 0.342,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.342
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.318
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.366
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR204",
+   "part_number": "2SC1815 (Y.GR) or 2SC2320 (E.F)",
+   "cx_norm": 0.466,
+   "cy_norm": 0.846,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.435,
+     "exit_y_norm": 0.846
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.486,
+     "exit_y_norm": 0.822
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.486,
+     "exit_y_norm": 0.87
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

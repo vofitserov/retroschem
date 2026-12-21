@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Pioneer SX-550 schematic tile showing part of the preamp/tone amp output stage on the left (Q16, Q17) and the power supply regulator section on the right (Q13, Q14, Q15).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q16",
+   "part_number": null,
+   "cx_norm": 0.072,
+   "cy_norm": 0.197,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.044,
+     "exit_y_norm": 0.197
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.095,
+     "exit_y_norm": 0.176
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.095,
+     "exit_y_norm": 0.218
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q17",
+   "part_number": null,
+   "cx_norm": 0.072,
+   "cy_norm": 0.386,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.044,
+     "exit_y_norm": 0.386
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.095,
+     "exit_y_norm": 0.365
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.095,
+     "exit_y_norm": 0.407
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q13",
+   "part_number": "2SD313",
+   "cx_norm": 0.903,
+   "cy_norm": 0.496,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.903,
+     "exit_y_norm": 0.524
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.882,
+     "exit_y_norm": 0.476
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.924,
+     "exit_y_norm": 0.476
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "Q14",
+   "part_number": "2SC945A",
+   "cx_norm": 0.878,
+   "cy_norm": 0.611,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.85,
+     "exit_y_norm": 0.611
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.9,
+     "exit_y_norm": 0.591
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.9,
+     "exit_y_norm": 0.631
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "Q15",
+   "part_number": "2SD313",
+   "cx_norm": 0.904,
+   "cy_norm": 0.846,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.904,
+     "exit_y_norm": 0.874
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.883,
+     "exit_y_norm": 0.826
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.925,
+     "exit_y_norm": 0.826
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

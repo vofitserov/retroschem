@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Output stage section showing two partial bipolar output transistors (Q9 NPN and an unlabeled PNP below it) cut by the left tile border, emitter resistors, R41/L1 Zobel/output network, rotary speaker selector switch S1, resistors R43/R44, and speaker terminals.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q9",
+   "part_number": null,
+   "cx_norm": 0.002,
+   "cy_norm": 0.202,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.025,
+     "exit_y_norm": 0.165
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.025,
+     "exit_y_norm": 0.238
+    }
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.002,
+   "cy_norm": 0.662,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.025,
+     "exit_y_norm": 0.625
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.025,
+     "exit_y_norm": 0.698
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

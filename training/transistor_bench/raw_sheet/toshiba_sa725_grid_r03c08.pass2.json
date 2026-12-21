@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing the lower-right corner of an IC (pins 11-14), associated passive components (C203, C213, C214, R217, R209, R210), voltage callouts, shaded signal traces, dashed section boundaries, and a diode note (D201~202 1S1555x2). No transistor symbols are present in this tile.",
+ "transistors": []
+}

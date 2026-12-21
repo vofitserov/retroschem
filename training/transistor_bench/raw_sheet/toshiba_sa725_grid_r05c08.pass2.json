@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing routing/bus lines (with red and grey shading), a diode inside a dashed box at the top-left, and an RC network (R425, C411, C417, R429, R441, R443) inside a dashed box at the bottom-left. No transistors are present.",
+ "transistors": []
+}

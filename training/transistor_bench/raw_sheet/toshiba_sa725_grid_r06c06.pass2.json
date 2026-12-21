@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing switches (S403 MODE, S101 MUTING, S402-1 TAPE), resistors (R223 100K, R401 22K, R405 2.2K), capacitor (C401 150P), and interconnecting wires. No transistors are present in this tile.",
+ "transistors": []
+}

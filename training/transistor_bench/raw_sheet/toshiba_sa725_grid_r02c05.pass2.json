@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains passive components (resistors R104, R108, R109; capacitors C102, C105; inductors L101, L102, L103), IF transformer T101, and part of an IC package (pins 8, 11-15). No transistors are present.",
+ "transistors": []
+}

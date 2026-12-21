@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing resistors (R446 1M, R40x 27K, 2.2K), capacitors (C404 0.01, C40x), switch contacts, and routing wires. No transistors are present in this tile.",
+ "transistors": []
+}

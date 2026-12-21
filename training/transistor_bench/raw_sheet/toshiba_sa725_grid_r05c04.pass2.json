@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Power supply decoupling and RC network section containing resistors (R309, R311, R313, R314), capacitors (C307, C309, C311, C313, C314), +Bp/-Bp supply lines, and voltage test points (20V, 1V, -20V). No transistors are present in this tile.",
+ "transistors": []
+}

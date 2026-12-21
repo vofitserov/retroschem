@@ -1,0 +1,293 @@
+{
+ "tile_summary": "Power amplifier voltage-amplification and driver stage containing two dual transistors (Q6 NPN current mirror, Q4 PNP differential pair) and five single bipolar transistors (Q8, Q10, Q12, Q14, Q16).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.098,
+   "cy_norm": 0.046,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.056,
+     "exit_y_norm": 0.046
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.119,
+     "exit_y_norm": 0.008
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.119,
+     "exit_y_norm": 0.084
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.195,
+   "cy_norm": 0.046,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.237,
+     "exit_y_norm": 0.046
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.171,
+     "exit_y_norm": 0.008
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.171,
+     "exit_y_norm": 0.084
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "Q4",
+   "part_number": null,
+   "cx_norm": 0.098,
+   "cy_norm": 0.312,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.056,
+     "exit_y_norm": 0.312
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.119,
+     "exit_y_norm": 0.273
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.145,
+     "exit_y_norm": 0.351
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q4",
+   "part_number": null,
+   "cx_norm": 0.195,
+   "cy_norm": 0.312,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.237,
+     "exit_y_norm": 0.312
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.171,
+     "exit_y_norm": 0.273
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.145,
+     "exit_y_norm": 0.351
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "Q8",
+   "part_number": null,
+   "cx_norm": 0.503,
+   "cy_norm": 0.091,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.464,
+     "exit_y_norm": 0.091
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.528,
+     "exit_y_norm": 0.064
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.528,
+     "exit_y_norm": 0.118
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": "Q10",
+   "part_number": null,
+   "cx_norm": 0.6,
+   "cy_norm": 0.258,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.561,
+     "exit_y_norm": 0.258
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.625,
+     "exit_y_norm": 0.23
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.625,
+     "exit_y_norm": 0.286
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q7",
+   "type": "pnp",
+   "refdes": "Q12",
+   "part_number": null,
+   "cx_norm": 0.599,
+   "cy_norm": 0.576,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.56,
+     "exit_y_norm": 0.576
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.625,
+     "exit_y_norm": 0.548
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.625,
+     "exit_y_norm": 0.604
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q8",
+   "type": "pnp",
+   "refdes": "Q16",
+   "part_number": null,
+   "cx_norm": 0.895,
+   "cy_norm": 0.16,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.857,
+     "exit_y_norm": 0.16
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.921,
+     "exit_y_norm": 0.132
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.921,
+     "exit_y_norm": 0.188
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q9",
+   "type": "npn",
+   "refdes": "Q14",
+   "part_number": null,
+   "cx_norm": 0.895,
+   "cy_norm": 0.513,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.857,
+     "exit_y_norm": 0.513
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.921,
+     "exit_y_norm": 0.485
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.921,
+     "exit_y_norm": 0.541
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

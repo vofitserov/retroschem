@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Power supply regulator section containing three circular bipolar transistors: TR803 (NPN), TR804 (PNP), and TR802 (PNP).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR803",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.298,
+   "cy_norm": 0.123,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.328,
+     "exit_y_norm": 0.123
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.277,
+     "exit_y_norm": 0.1
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.277,
+     "exit_y_norm": 0.146
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR804",
+   "part_number": "2SA999(E,F) or 2SA1015(O,Y)",
+   "cx_norm": 0.293,
+   "cy_norm": 0.272,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.293,
+     "exit_y_norm": 0.302
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.268,
+     "exit_y_norm": 0.256
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.318,
+     "exit_y_norm": 0.256
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR802",
+   "part_number": "2SB649(C,D) or 2SA814(O,Y)",
+   "cx_norm": 0.231,
+   "cy_norm": 0.453,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.231,
+     "exit_y_norm": 0.423
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.212,
+     "exit_y_norm": 0.475
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.25,
+     "exit_y_norm": 0.475
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Passive tone control network containing resistors, potentiometers (VR1b, VR2b), capacitors, terminal pins, and ground connections; no transistors are present in this tile.",
+ "transistors": []
+}

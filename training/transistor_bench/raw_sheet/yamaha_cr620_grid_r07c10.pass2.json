@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This tile shows lamp circuits (meter lights, pointer light, and a boxed LAMP section with 14.5V 80mA lamps) on the left and bottom, and a transistor package pinout legend box (TR802, 2SB64..., 2SA81...) on the right. There are no schematic transistor symbols in this tile.",
+ "transistors": []
+}

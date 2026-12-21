@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing a board boundary with terminals (8, 5, 4, 26, 17, 25), switch S3, power supply filter capacitors (C6, C7), bleeder resistors (R45, R46), rectifier diodes (D7-D10) with snubber capacitors (C31-C33), and a few resistors and capacitors at the top right (R2, R71, R8, C2, C4). No transistor symbols are present in this tile.",
+ "transistors": []
+}

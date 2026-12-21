@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Cropped schematic tile showing a three-transistor touch-sensor stage (TR104, TR105, TR106) with surrounding resistors, capacitors, Zener diode D201, and potentiometer VR102.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": null,
+   "cx_norm": 0.538,
+   "cy_norm": 0.793,
+   "half_size_norm": 0.036,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.502,
+     "exit_y_norm": 0.793
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.551,
+     "exit_y_norm": 0.756
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.551,
+     "exit_y_norm": 0.83
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR105",
+   "part_number": null,
+   "cx_norm": 0.616,
+   "cy_norm": 0.706,
+   "half_size_norm": 0.036,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.58,
+     "exit_y_norm": 0.706
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.627,
+     "exit_y_norm": 0.67
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.627,
+     "exit_y_norm": 0.743
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.692,
+   "cy_norm": 0.618,
+   "half_size_norm": 0.036,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.618
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.703,
+     "exit_y_norm": 0.581
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.703,
+     "exit_y_norm": 0.655
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,261 @@
+{
+ "tile_summary": "Power amplifier output/driver stage and speaker selector section containing 8 circular-envelope bipolar transistors: Q5 and Q9 (NPN), Q3 (NPN), Q7 and Q11 (PNP), Q4 (NPN), and Q8 and Q12 (PNP).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q5",
+   "part_number": "2SC1211",
+   "cx_norm": 0.268,
+   "cy_norm": 0.166,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.24,
+     "exit_y_norm": 0.166
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.292,
+     "exit_y_norm": 0.146
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.292,
+     "exit_y_norm": 0.186
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q9",
+   "part_number": null,
+   "cx_norm": 0.38,
+   "cy_norm": 0.166,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.352,
+     "exit_y_norm": 0.166
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.404,
+     "exit_y_norm": 0.146
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.404,
+     "exit_y_norm": 0.186
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": null,
+   "cx_norm": 0.13,
+   "cy_norm": 0.456,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.102,
+     "exit_y_norm": 0.456
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.154,
+     "exit_y_norm": 0.436
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.154,
+     "exit_y_norm": 0.476
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q7",
+   "part_number": "2SA697",
+   "cx_norm": 0.27,
+   "cy_norm": 0.456,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.242,
+     "exit_y_norm": 0.456
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.294,
+     "exit_y_norm": 0.436
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.294,
+     "exit_y_norm": 0.476
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "pnp",
+   "refdes": "Q11",
+   "part_number": "2SB596",
+   "cx_norm": 0.382,
+   "cy_norm": 0.456,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.354,
+     "exit_y_norm": 0.456
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.406,
+     "exit_y_norm": 0.436
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.406,
+     "exit_y_norm": 0.476
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": "Q4",
+   "part_number": null,
+   "cx_norm": 0.132,
+   "cy_norm": 0.814,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.104,
+     "exit_y_norm": 0.814
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.156,
+     "exit_y_norm": 0.794
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.156,
+     "exit_y_norm": 0.834
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q7",
+   "type": "pnp",
+   "refdes": "Q8",
+   "part_number": "2SA697",
+   "cx_norm": 0.273,
+   "cy_norm": 0.814,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.245,
+     "exit_y_norm": 0.814
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.297,
+     "exit_y_norm": 0.794
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.297,
+     "exit_y_norm": 0.834
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q8",
+   "type": "pnp",
+   "refdes": "Q12",
+   "part_number": "2SB596",
+   "cx_norm": 0.384,
+   "cy_norm": 0.814,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.356,
+     "exit_y_norm": 0.814
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.408,
+     "exit_y_norm": 0.794
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.408,
+     "exit_y_norm": 0.834
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

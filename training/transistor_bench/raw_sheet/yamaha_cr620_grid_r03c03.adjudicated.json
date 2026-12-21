@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Two complete NPN bipolar transistors (TR106 and TR107) in the upper-right quadrant; TR107 has its emitter arrow pointing down-right (E=R, C=L, B=U). A tiny sliver of another transistor circle (TR...) is cut off at the far right edge and excluded.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.661,
+   "cy_norm": 0.25,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.692,
+     "exit_y_norm": 0.25
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.642,
+     "exit_y_norm": 0.224
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.642,
+     "exit_y_norm": 0.276
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR107",
+   "part_number": null,
+   "cx_norm": 0.884,
+   "cy_norm": 0.229,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.884,
+     "exit_y_norm": 0.198
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.858,
+     "exit_y_norm": 0.249
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.91,
+     "exit_y_norm": 0.249
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

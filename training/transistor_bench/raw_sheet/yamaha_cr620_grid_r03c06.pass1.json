@@ -1,0 +1,37 @@
+{
+ "tile_summary": "A schematic tile mostly containing horizontal bus lines and borders of circuit blocks, with a single PNP transistor (TR116) located in the top-left corner partially cut off on its left edge.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR116",
+   "part_number": null,
+   "cx_norm": 0.021,
+   "cy_norm": 0.067,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.067
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.042,
+     "exit_y_norm": 0.044
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.042,
+     "exit_y_norm": 0.09
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing one partial NPN bipolar transistor on the far left edge, along with IC101 (LA1111), ceramic filter CF104, IF transformer T101 with detector diodes, and surrounding passive components.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.04,
+   "cy_norm": 0.643,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.643
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.066,
+     "exit_y_norm": 0.602
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.066,
+     "exit_y_norm": 0.684
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

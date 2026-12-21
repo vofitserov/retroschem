@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing one PNP bipolar transistor (TR205) with surrounding components including diode D202, capacitor C235, resistors R228 and R242, and switches SW101-2 and SW101-3.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR205",
+   "part_number": "2SA1015(O.Y) / 2SA999(E.F)",
+   "cx_norm": 0.416,
+   "cy_norm": 0.432,
+   "half_size_norm": 0.041,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.416,
+     "exit_y_norm": 0.473
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.38,
+     "exit_y_norm": 0.412
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.451,
+     "exit_y_norm": 0.411
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

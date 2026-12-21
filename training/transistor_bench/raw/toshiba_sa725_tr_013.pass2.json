@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing power supply rails (-Bp, +Bp), decoupling resistors and capacitors (R421, R422, C407, C408), and a tone/filter resistor-capacitor-potentiometer network (R425, R441, C411, C409, R423). No transistor symbols are present in this tile.",
+ "transistors": []
+}

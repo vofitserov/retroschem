@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing board interconnections (+B1, +B2, -B1, L1-L6), resistor R816 (2.2K), diode/LED D808 (SLP141B), and four dial/meter lamps. No transistors are present in this tile.",
+ "transistors": []
+}

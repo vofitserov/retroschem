@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing AM antenna coil L104, inductors L105 and L106, coupling capacitor C115, bias components R112, C116, R114, and one bipolar transistor partially visible on the right border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 1.0,
+   "cy_norm": 0.313,
+   "half_size_norm": 0.085,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.915,
+     "exit_y_norm": 0.316
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

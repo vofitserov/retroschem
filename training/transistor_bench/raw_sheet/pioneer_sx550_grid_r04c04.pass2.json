@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Schematic section showing balance/volume controls (VR2, VR3) and a two-channel amplifier stage with four circled bipolar transistors: Q14 and Q15 (2SA725 PNP) driving Q16 and Q17 (2SC1312 NPN).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "Q14",
+   "part_number": "2SA725",
+   "cx_norm": 0.631,
+   "cy_norm": 0.155,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.602,
+     "exit_y_norm": 0.155
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.654,
+     "exit_y_norm": 0.136
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.654,
+     "exit_y_norm": 0.175
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q16",
+   "part_number": "2SC1312",
+   "cx_norm": 0.787,
+   "cy_norm": 0.196,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.758,
+     "exit_y_norm": 0.196
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.811,
+     "exit_y_norm": 0.178
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.811,
+     "exit_y_norm": 0.214
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "Q15",
+   "part_number": "2SA725",
+   "cx_norm": 0.631,
+   "cy_norm": 0.418,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.602,
+     "exit_y_norm": 0.418
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.654,
+     "exit_y_norm": 0.399
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.654,
+     "exit_y_norm": 0.437
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "Q17",
+   "part_number": "2SC1312",
+   "cx_norm": 0.787,
+   "cy_norm": 0.385,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.758,
+     "exit_y_norm": 0.385
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.811,
+     "exit_y_norm": 0.366
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.811,
+     "exit_y_norm": 0.404
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

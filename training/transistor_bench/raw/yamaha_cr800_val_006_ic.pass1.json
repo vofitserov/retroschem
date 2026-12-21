@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Three complete circular NPN bipolar transistors (TR402, TR404, and an unlabeled/partially-labeled third transistor to the right) arranged horizontally in a row, with partial circle edges of adjacent transistors barely visible at the top and right borders.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR402",
+   "part_number": null,
+   "cx_norm": 0.594,
+   "cy_norm": 0.316,
+   "half_size_norm": 0.054,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.54,
+     "exit_y_norm": 0.316
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.621,
+     "exit_y_norm": 0.268
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.621,
+     "exit_y_norm": 0.364
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR404",
+   "part_number": null,
+   "cx_norm": 0.74,
+   "cy_norm": 0.315,
+   "half_size_norm": 0.054,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.686,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.768,
+     "exit_y_norm": 0.268
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.768,
+     "exit_y_norm": 0.363
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.892,
+   "cy_norm": 0.315,
+   "half_size_norm": 0.054,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.838,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.916,
+     "exit_y_norm": 0.268
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.916,
+     "exit_y_norm": 0.363
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "FM-IF input stage showing transformer IFT1, ceramic filter Z101, biasing resistors, and one NPN transistor Q101 inside a circle.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q101",
+   "part_number": null,
+   "cx_norm": 0.842,
+   "cy_norm": 0.52,
+   "half_size_norm": 0.084,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.758,
+     "exit_y_norm": 0.52
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.885,
+     "exit_y_norm": 0.448
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.881,
+     "exit_y_norm": 0.594
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

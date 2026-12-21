@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This tile shows the FM stereo indicator section (LED D203, R224, R220), power supply filtering components (R219, C216, C217), and surrounding resistors and capacitors (R206, R207, R208, C209, C210). No transistor symbols are present in this tile.",
+ "transistors": []
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing passive components (resistors R108, R109, R201, R202, R128; capacitors C108, C109, C110, C111, C112, C201; partial transformer/coil assembly), voltage callouts, and the corner of an IC with pins 12, 15, 16, and 17. No transistors are present.",
+ "transistors": []
+}

@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Upper portion contains a 3-transistor NPN amplifier stage (TR502, TR504, TR506) with shared part note 2SC1815(Y,GR)x3 or 2SC2320(E,F)x3; TR502 and TR506 are slightly clipped at the top edge. Lower portion shows POWER SW with an RC snubber and MAIN 3/4 connector P1.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR502",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.597,
+   "cy_norm": 0.019,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.568,
+     "exit_y_norm": 0.018
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.616,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.616,
+     "exit_y_norm": 0.043
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR504",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.696,
+   "cy_norm": 0.071,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.666,
+     "exit_y_norm": 0.071
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.048
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.095
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR506",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.775,
+   "cy_norm": 0.019,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.745,
+     "exit_y_norm": 0.019
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.043
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

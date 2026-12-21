@@ -76,3 +76,7 @@ tools/ablation_results/
 
 # Synthetic resampled check-set copies (regenerate: tools/tune_scale_params.py resample)
 training/check_set_v1/resampled/x*/
+
+# Transistor bench: regenerable overlays and full-sheet grid tile crops (GT json stays tracked)
+training/transistor_bench/overlays/
+training/transistor_bench/sheet_tiles/

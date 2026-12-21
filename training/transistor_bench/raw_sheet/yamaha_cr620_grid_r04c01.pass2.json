@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Upper half shows the signal meter and two filter capacitors (C304, C307); lower half shows a three-transistor phono equalizer/preamp stage (TR401, TR403, and an unlabeled third NPN transistor) plus associated resistors, capacitors, and PB-1 jack.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR401",
+   "part_number": "2SC2240(GR, BL) or 2SC2300",
+   "cx_norm": 0.254,
+   "cy_norm": 0.964,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.223,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.273,
+     "exit_y_norm": 0.938
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.273,
+     "exit_y_norm": 0.99
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR403",
+   "part_number": "2SC1815(Y,GR)",
+   "cx_norm": 0.433,
+   "cy_norm": 0.916,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.402,
+     "exit_y_norm": 0.916
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.451,
+     "exit_y_norm": 0.89
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.451,
+     "exit_y_norm": 0.942
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC1815(Y,GR)",
+   "cx_norm": 0.504,
+   "cy_norm": 0.964,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.473,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.523,
+     "exit_y_norm": 0.938
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.523,
+     "exit_y_norm": 0.99
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

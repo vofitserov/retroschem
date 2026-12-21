@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Pre-amp section containing two full circled NPN transistors (TR10 and TR12, 2SC1000 GR) and two symmetric partially-visible circled NPN transistors cut off along the top border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.446,
+   "cy_norm": 0.025,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.388,
+     "exit_y_norm": 0.031
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.47,
+     "exit_y_norm": 0.08
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.706,
+   "cy_norm": 0.022,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.648,
+     "exit_y_norm": 0.029
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.72,
+     "exit_y_norm": 0.079
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR10",
+   "part_number": "2SC1000 GR",
+   "cx_norm": 0.453,
+   "cy_norm": 0.435,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.395,
+     "exit_y_norm": 0.438
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.475,
+     "exit_y_norm": 0.38
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.475,
+     "exit_y_norm": 0.489
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR12",
+   "part_number": "2SC1000 GR",
+   "cx_norm": 0.703,
+   "cy_norm": 0.433,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.645,
+     "exit_y_norm": 0.436
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.725,
+     "exit_y_norm": 0.378
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.725,
+     "exit_y_norm": 0.488
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

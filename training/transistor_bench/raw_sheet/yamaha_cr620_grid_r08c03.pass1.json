@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing part of the TUNERC BOARD with a 5-pin DIN connector, resistors (R437, R438, R442), and a bottom-left power supply/switch section (MAIN (3) connector, power switch, RC snubber, transformer primary). No transistors are present.",
+ "transistors": []
+}

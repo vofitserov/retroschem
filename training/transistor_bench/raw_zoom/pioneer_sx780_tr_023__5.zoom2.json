@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The arrowhead sits on the lower-right angled lead and points up-left toward the base bar (IN).",
+ "type": "pnp",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "R"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

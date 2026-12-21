@@ -1,0 +1,22 @@
+{
+ "tile_id": "toshiba_sa725_val_005_ic",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "image_path": "training/tiles_1000/images/toshiba_sa725_val_005_ic.png",
+ "image_size": [
+  1344,
+  1344
+ ],
+ "native_xyxy": [
+  11700,
+  3600,
+  13044,
+  4944
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

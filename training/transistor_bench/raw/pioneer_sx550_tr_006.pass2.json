@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Passive tone control network containing potentiometers (VR1b, VR2b), resistors (R2, R4, R6, R8, R10, R11), capacitors (C2, C4, C6, C8, C10), ground symbol, and board pins (1, 8, 30). No transistors are present in this tile.",
+ "transistors": []
+}

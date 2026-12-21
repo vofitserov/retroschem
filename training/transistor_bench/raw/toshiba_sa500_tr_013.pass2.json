@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Schematic tile showing the COMP AMP section with five circled NPN bipolar transistors: TR01 (2SC-1000-Y) in the upper center and a row of four unlabeled NPN transistors along the bottom, the rightmost of which is partially cut off by the right tile border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR01",
+   "part_number": "2SC-1000-Y",
+   "cx_norm": 0.427,
+   "cy_norm": 0.312,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.37,
+     "exit_y_norm": 0.315
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.445,
+     "exit_y_norm": 0.255
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.445,
+     "exit_y_norm": 0.368
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.228,
+   "cy_norm": 0.88,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.17,
+     "exit_y_norm": 0.882
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.248,
+     "exit_y_norm": 0.825
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.248,
+     "exit_y_norm": 0.934
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.396,
+   "cy_norm": 0.876,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.338,
+     "exit_y_norm": 0.878
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.418,
+     "exit_y_norm": 0.822
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.415,
+     "exit_y_norm": 0.93
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.808,
+   "cy_norm": 0.871,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.75,
+     "exit_y_norm": 0.875
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.828,
+     "exit_y_norm": 0.816
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.826,
+     "exit_y_norm": 0.925
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.974,
+   "cy_norm": 0.868,
+   "half_size_norm": 0.058,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.916,
+     "exit_y_norm": 0.872
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.99,
+     "exit_y_norm": 0.812
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.994,
+     "exit_y_norm": 0.922
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

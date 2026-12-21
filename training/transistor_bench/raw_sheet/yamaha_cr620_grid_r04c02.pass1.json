@@ -1,0 +1,4 @@
+{
+ "tile_summary": "The tile shows two schematic sections separated by red borders: the upper section contains passive components (resistors R303-R310 and capacitors C307-C321) with ground symbols, and the lower section contains resistor R429, RCA jacks (REC-1, PB-2, REC-2, AUX), and input selector switch contacts. No transistor symbols are present in this tile.",
+ "transistors": []
+}

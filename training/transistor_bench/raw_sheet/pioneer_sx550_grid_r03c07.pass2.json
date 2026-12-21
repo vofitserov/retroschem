@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Power amplifier output stage section of AF Ass'y AWK-061 containing five circled bipolar transistors (Q4, Q8, Q12, Q6, Q10), bias diodes D4/D6, emitter resistors, output choke L2, rotary switch S1, fuse FU6, and transformer T1.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "Q4",
+   "part_number": null,
+   "cx_norm": 0.134,
+   "cy_norm": 0.1,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.105,
+     "exit_y_norm": 0.1
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.153,
+     "exit_y_norm": 0.08
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.153,
+     "exit_y_norm": 0.12
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q8",
+   "part_number": null,
+   "cx_norm": 0.273,
+   "cy_norm": 0.1,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.244,
+     "exit_y_norm": 0.1
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.292,
+     "exit_y_norm": 0.08
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.292,
+     "exit_y_norm": 0.12
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q12",
+   "part_number": null,
+   "cx_norm": 0.383,
+   "cy_norm": 0.1,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.354,
+     "exit_y_norm": 0.1
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.402,
+     "exit_y_norm": 0.08
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.402,
+     "exit_y_norm": 0.12
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.275,
+   "cy_norm": 0.381,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.246,
+     "exit_y_norm": 0.381
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.294,
+     "exit_y_norm": 0.361
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.294,
+     "exit_y_norm": 0.401
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "pnp",
+   "refdes": "Q10",
+   "part_number": "2SD526",
+   "cx_norm": 0.384,
+   "cy_norm": 0.381,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.355,
+     "exit_y_norm": 0.381
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.403,
+     "exit_y_norm": 0.361
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.403,
+     "exit_y_norm": 0.401
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing AM & FM low pass filter circuitry, resistors, and one bipolar NPN transistor (TR202) at the bottom right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR202",
+   "part_number": null,
+   "cx_norm": 0.725,
+   "cy_norm": 0.955,
+   "half_size_norm": 0.065,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.79,
+     "exit_y_norm": 0.955
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.684,
+     "exit_y_norm": 0.921
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.684,
+     "exit_y_norm": 0.989
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

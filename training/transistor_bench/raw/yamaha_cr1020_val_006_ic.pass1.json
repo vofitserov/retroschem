@@ -1,0 +1,75 @@
+{
+ "tile_summary": "Schematic tile containing 6 bipolar transistors (4 NPN: TR108, TR110, TR111, TR114; 2 PNP: TR113 and a partially cut-off transistor at the bottom-left border), along with diodes D105, D106, D108, resistors, capacitors, inductors, VR105, and an IC104 voltage table.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR108",
+   "part_number": null,
+   "cx_norm": 0.077,
+   "cy_norm": 0.159,
+   "half_size_norm": 0.025,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.102,
+     "exit_y_norm": 0.159
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.064,
+     "exit_y_norm": 0.122
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.064,
+     "exit_y_norm": 0.196
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR110",
+   "part_number": null,
+   "cx_norm": 0.323,
+   "cy_norm": 0.232,
+   "half_size_norm": 0.025,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.299,
+     "exit_y_norm": 0.232
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.335,
+     "exit_y_norm": 0.194
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.335,
+     "exit_y_norm": 0.27
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.335,
+     "exit_y_norm": 0.27
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

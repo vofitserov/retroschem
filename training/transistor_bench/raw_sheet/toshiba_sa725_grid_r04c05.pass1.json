@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing IF transformers, resistors (R116, R118, R119, R120), capacitors (C125, C126, C127, C128), ground symbols, voltage callouts, and interconnecting wires. No transistors are present.",
+ "transistors": []
+}

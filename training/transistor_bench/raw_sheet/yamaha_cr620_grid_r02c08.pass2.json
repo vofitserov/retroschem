@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile from the Yamaha CR-620 tuner section (4/6) showing low-pass filters T201/T202, muting transistors TR202 and TR203, IC IG02920/IG02921, and transistor TR204.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR202",
+   "part_number": "2SD655 or 2SC2500",
+   "cx_norm": 0.762,
+   "cy_norm": 0.25,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.79,
+     "exit_y_norm": 0.25
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.224
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.276
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR203",
+   "part_number": "2SD655 or 2SC2500",
+   "cx_norm": 0.762,
+   "cy_norm": 0.342,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.79,
+     "exit_y_norm": 0.342
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.316
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.368
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR204",
+   "part_number": "2SC1815 or 2SC2320",
+   "cx_norm": 0.465,
+   "cy_norm": 0.846,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.436,
+     "exit_y_norm": 0.846
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.486,
+     "exit_y_norm": 0.822
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.486,
+     "exit_y_norm": 0.87
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

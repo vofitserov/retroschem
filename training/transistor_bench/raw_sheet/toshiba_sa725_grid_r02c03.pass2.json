@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing one circled NPN transistor near the middle-left edge, surrounded by resistors, capacitors, and variable/trimmer capacitors (TC02, C004, TC04, C119, C005, TC05).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.086,
+   "cy_norm": 0.612,
+   "half_size_norm": 0.086,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.002,
+     "exit_y_norm": 0.612
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.109,
+     "exit_y_norm": 0.53
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.109,
+     "exit_y_norm": 0.694
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

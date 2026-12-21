@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No transistor is centered in the crop; only blank space and text labels are in the center, with only the top-left edge of a transistor symbol visible at the bottom-right corner.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Front end block schematic tile containing one circled NPN bipolar transistor (2SC535) with surrounding passive components (trimmer capacitor TC02, capacitors, inductor, and resistors).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC535",
+   "cx_norm": 0.7,
+   "cy_norm": 0.616,
+   "half_size_norm": 0.11,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.59,
+     "exit_y_norm": 0.616
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.75,
+     "exit_y_norm": 0.54
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.75,
+     "exit_y_norm": 0.695
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

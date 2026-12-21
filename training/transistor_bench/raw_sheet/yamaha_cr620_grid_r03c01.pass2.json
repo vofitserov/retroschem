@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing board boundary connections (AM, SM, SE), a meter at bottom-left, transformer T301 (GE10023), capacitors C303, C304, C307, resistor R311, and the left edge of an IC (pins 1 and 16). No transistors are present.",
+ "transistors": []
+}

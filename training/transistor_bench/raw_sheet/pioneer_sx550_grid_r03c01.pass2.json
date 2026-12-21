@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing a microphone/input switching circuit on the left, one NPN bipolar transistor Q13 (2SC1312) in the lower-left quadrant, and an IF filter F3, partial IC, and tuning/transformer circuit T6 on the right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q13",
+   "part_number": "2SC1312",
+   "cx_norm": 0.319,
+   "cy_norm": 0.766,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.738
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.296,
+     "exit_y_norm": 0.79
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.342,
+     "exit_y_norm": 0.79
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

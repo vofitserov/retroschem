@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Schematic tile showing the AF MUTE ASSY (AWM-101) containing two N-channel JFETs (Q1, Q2 2SK30AW), one NPN bipolar transistor (Q3 2SC945A), and one PNP bipolar transistor (Q4 2SA733), plus one partially clipped NPN bipolar transistor (Q5) on the lower-right border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q2",
+   "part_number": "2SK30AW",
+   "cx_norm": 0.139,
+   "cy_norm": 0.197,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.139,
+     "exit_y_norm": 0.225
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.111,
+     "exit_y_norm": 0.186
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.167,
+     "exit_y_norm": 0.186
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "njf",
+   "refdes": "Q1",
+   "part_number": "2SK30AW",
+   "cx_norm": 0.139,
+   "cy_norm": 0.509,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "U",
+     "exit_x_norm": 0.139,
+     "exit_y_norm": 0.481
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.111,
+     "exit_y_norm": 0.521
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.167,
+     "exit_y_norm": 0.521
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": "2SC945A",
+   "cx_norm": 0.35,
+   "cy_norm": 0.391,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.378,
+     "exit_y_norm": 0.391
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.331,
+     "exit_y_norm": 0.371
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.331,
+     "exit_y_norm": 0.411
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q4",
+   "part_number": "2SA733",
+   "cx_norm": 0.553,
+   "cy_norm": 0.391,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.581,
+     "exit_y_norm": 0.391
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.533,
+     "exit_y_norm": 0.371
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.533,
+     "exit_y_norm": 0.411
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "Q5",
+   "part_number": null,
+   "cx_norm": 0.982,
+   "cy_norm": 0.88,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.954,
+     "exit_y_norm": 0.88
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.999,
+     "exit_y_norm": 0.858
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.999,
+     "exit_y_norm": 0.903
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

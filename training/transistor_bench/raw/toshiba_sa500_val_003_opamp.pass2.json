@@ -1,0 +1,197 @@
+{
+ "tile_summary": "Schematic tile containing 6 transistors: 5 NPN bipolar transistors (one partially cut off on the left border) and 1 N-channel JFET (TR05, 2SK19-GR), alongside ceramic filters CF02/CF03, an IC amp, diodes D03/D04, and IF transformers IT02/IT04.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.05,
+   "cy_norm": 0.156,
+   "half_size_norm": 0.056,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.156
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.061,
+     "exit_y_norm": 0.106
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.061,
+     "exit_y_norm": 0.207
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.212,
+   "cy_norm": 0.156,
+   "half_size_norm": 0.056,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.156,
+     "exit_y_norm": 0.156
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.228,
+     "exit_y_norm": 0.106
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.228,
+     "exit_y_norm": 0.207
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.005,
+   "cy_norm": 0.511,
+   "half_size_norm": 0.056,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.061,
+     "exit_y_norm": 0.511
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "Q4",
+   "type": "njf",
+   "refdes": "TR05",
+   "part_number": "2SK19-GR",
+   "cx_norm": 0.748,
+   "cy_norm": 0.445,
+   "half_size_norm": 0.055,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.748,
+     "exit_y_norm": 0.496
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.694,
+     "exit_y_norm": 0.431
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.803,
+     "exit_y_norm": 0.431
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.422,
+   "cy_norm": 0.82,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.365,
+     "exit_y_norm": 0.818
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.44,
+     "exit_y_norm": 0.77
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.44,
+     "exit_y_norm": 0.87
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.912,
+   "cy_norm": 0.819,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.855,
+     "exit_y_norm": 0.818
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.931,
+     "exit_y_norm": 0.769
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.931,
+     "exit_y_norm": 0.869
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

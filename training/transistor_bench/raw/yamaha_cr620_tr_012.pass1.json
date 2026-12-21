@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One NPN bipolar transistor (TR204) in a circle above a three-LED block (D204, D205, D206) in the TUNER 4/6 section. Text for TR205 appears at the bottom-left edge without its symbol.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR204",
+   "part_number": "2SC1815 (Y.GR) or 2SC2320 (E.F)",
+   "cx_norm": 0.411,
+   "cy_norm": 0.248,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.369,
+     "exit_y_norm": 0.248
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.438,
+     "exit_y_norm": 0.205
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.438,
+     "exit_y_norm": 0.291
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

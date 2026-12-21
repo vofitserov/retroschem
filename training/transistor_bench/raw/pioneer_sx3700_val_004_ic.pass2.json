@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains two 16-pin ICs (Q2 and Q3, HA12010 comparator & FL drive) connected to a fluorescent display tube (V1:AAV-009). No discrete transistor symbols are present in this tile.",
+ "transistors": []
+}

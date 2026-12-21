@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Cropped schematic tile from a Pioneer SX-750 service manual showing five bipolar transistors inside circles: one partial NPN transistor cut off at the top-left border, NPN transistors Q2, Q3, and Q4, and PNP transistor Q5. A tiny arc of another transistor circle at the far-right edge has no visible body and is excluded.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.101,
+   "cy_norm": 0.015,
+   "half_size_norm": 0.043,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.058,
+     "exit_y_norm": 0.015
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.132,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.132,
+     "exit_y_norm": 0.045
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "Q5",
+   "part_number": null,
+   "cx_norm": 0.81,
+   "cy_norm": 0.334,
+   "half_size_norm": 0.044,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.766,
+     "exit_y_norm": 0.334
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.84,
+     "exit_y_norm": 0.302
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.84,
+     "exit_y_norm": 0.365
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": null,
+   "cx_norm": 0.499,
+   "cy_norm": 0.636,
+   "half_size_norm": 0.044,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.455,
+     "exit_y_norm": 0.636
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.53,
+     "exit_y_norm": 0.605
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.53,
+     "exit_y_norm": 0.667
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "Q4",
+   "part_number": null,
+   "cx_norm": 0.625,
+   "cy_norm": 0.636,
+   "half_size_norm": 0.044,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.669,
+     "exit_y_norm": 0.636
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.594,
+     "exit_y_norm": 0.605
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.594,
+     "exit_y_norm": 0.667
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "Q2",
+   "part_number": null,
+   "cx_norm": 0.133,
+   "cy_norm": 0.709,
+   "half_size_norm": 0.044,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.089,
+     "exit_y_norm": 0.709
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.165,
+     "exit_y_norm": 0.678
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.165,
+     "exit_y_norm": 0.74
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

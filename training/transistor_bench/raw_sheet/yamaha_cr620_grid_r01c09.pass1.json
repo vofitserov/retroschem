@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing the tuning meter section, board edge terminals TM/TE, capacitor C219, partial resistor R224, and one NPN transistor TR202 (2SD655) at the bottom-left corner.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR202",
+   "part_number": "2SD655",
+   "cx_norm": 0.048,
+   "cy_norm": 0.964,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.079,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.029,
+     "exit_y_norm": 0.94
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.029,
+     "exit_y_norm": 0.989
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

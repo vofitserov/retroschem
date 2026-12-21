@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Upper half shows part of an audio power amplifier input and driver stage containing a dual PNP differential pair (Q2, 2SA798), an NPN voltage amplifier transistor (Q4), and two partially visible complementary driver transistors on the right border (an unlabeled PNP at top-right and NPN Q6 below it). Lower half shows power supply rectifier diodes, fuses, and transformer T1 with no transistors.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "Q2",
+   "part_number": "2SA798",
+   "cx_norm": 0.523,
+   "cy_norm": 0.236,
+   "half_size_norm": 0.02,
+   "has_circle": false,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.511,
+     "exit_y_norm": 0.236
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.536,
+     "exit_y_norm": 0.219
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.536,
+     "exit_y_norm": 0.252
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "Q2",
+   "part_number": "2SA798",
+   "cx_norm": 0.59,
+   "cy_norm": 0.236,
+   "half_size_norm": 0.02,
+   "has_circle": false,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.602,
+     "exit_y_norm": 0.236
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.577,
+     "exit_y_norm": 0.219
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.577,
+     "exit_y_norm": 0.252
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q4",
+   "part_number": null,
+   "cx_norm": 0.848,
+   "cy_norm": 0.1,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.819,
+     "exit_y_norm": 0.1
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.869,
+     "exit_y_norm": 0.079
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.869,
+     "exit_y_norm": 0.121
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.989,
+   "cy_norm": 0.1,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.96,
+     "exit_y_norm": 0.1
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.99,
+   "cy_norm": 0.382,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.961,
+     "exit_y_norm": 0.382
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

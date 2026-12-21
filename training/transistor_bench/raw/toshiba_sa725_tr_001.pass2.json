@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Front end block schematic section containing one encircled NPN transistor (2SC535) with surrounding RF passive components.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC535",
+   "cx_norm": 0.7,
+   "cy_norm": 0.616,
+   "half_size_norm": 0.112,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.591,
+     "exit_y_norm": 0.615
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.752,
+     "exit_y_norm": 0.539
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.752,
+     "exit_y_norm": 0.693
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

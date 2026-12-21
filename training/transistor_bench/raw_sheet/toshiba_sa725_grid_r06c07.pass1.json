@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing switch S101 (MUTING), an op-amp/IC (pins 2, 3, 4, 5, 6, 8), resistors (R405, R419, R421, R422, R423, R425, R431, R432, R441), and capacitors (C405, C407, C408, C409, C411, C413, C423). No transistors are present in this tile.",
+ "transistors": []
+}

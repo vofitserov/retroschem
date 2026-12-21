@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No transistor is centered in the crop; the center contains text (C902 47/35) next to a capacitor on the left, while a transistor is only partially visible and cut off at the top edge.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

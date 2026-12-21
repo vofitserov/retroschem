@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The lower-left emitter lead is cropped off at the bottom of the image so the arrowhead is not directly visible; the upper-left angled lead has no arrowhead (collector), indicating the emitter is the lower-left lead with arrow pointing OUT in standard NPN orientation.",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains a hybrid power amplifier IC (STK-4xx, partially labeled Q50...) drawn as a large triangular amplifier symbol with pins 8-16, along with surrounding resistors (R502, R506, R508, R517) and capacitors (C501, C502, C504, C511). No discrete transistor symbols are present.",
+ "transistors": []
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic section spanning the border between the discriminator block and the MPX IC / Audio block. Contains diodes D101 and D102, capacitors C124 and C125, resistors R128, R129, R130, and R205, and interconnecting wires. No transistors are present in this tile.",
+ "transistors": []
+}

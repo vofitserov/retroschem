@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Upper portion contains parallel horizontal/vertical schematic lines and shaded borders. Lower-left dashed box contains a tone control / passive RC network with resistors (R425, R429, R427), potentiometers (R441, R443), and capacitors (C417, C411, C409, C415). A printed label 'Q401' appears at the bottom center-right, but no transistor symbols are present in this tile.",
+ "transistors": []
+}

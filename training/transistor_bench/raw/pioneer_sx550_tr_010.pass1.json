@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Four enclosed bipolar transistors (two PNP 2SA725: Q14, Q15 and two NPN 2SC1312: Q16, Q17) in a symmetrical stereo tone control output stage on the left side of the tile.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "Q14",
+   "part_number": "2SA725",
+   "cx_norm": 0.081,
+   "cy_norm": 0.098,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.042,
+     "exit_y_norm": 0.098
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.112,
+     "exit_y_norm": 0.072
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.111,
+     "exit_y_norm": 0.125
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q16",
+   "part_number": "2SC1312",
+   "cx_norm": 0.293,
+   "cy_norm": 0.154,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.254,
+     "exit_y_norm": 0.154
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.321,
+     "exit_y_norm": 0.125
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.321,
+     "exit_y_norm": 0.183
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "Q15",
+   "part_number": "2SA725",
+   "cx_norm": 0.08,
+   "cy_norm": 0.456,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.041,
+     "exit_y_norm": 0.456
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.11,
+     "exit_y_norm": 0.429
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.11,
+     "exit_y_norm": 0.484
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "Q17",
+   "part_number": "2SC1312",
+   "cx_norm": 0.292,
+   "cy_norm": 0.413,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.253,
+     "exit_y_norm": 0.413
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.321,
+     "exit_y_norm": 0.386
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.321,
+     "exit_y_norm": 0.441
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

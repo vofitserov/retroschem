@@ -1,0 +1,165 @@
+{
+ "tile_summary": "FM IF/detector section with IC101 (LA1111), T101 discriminator, and five visible NPN bipolar transistors (one partially clipped on the top-left border, TR106, TR107, TR108, and TR109 partially clipped on the bottom-right border). A heavily clipped circle on the bottom-left border lacks its base bar and is excluded.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.04,
+   "cy_norm": 0.186,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.186
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.065,
+     "exit_y_norm": 0.144
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.065,
+     "exit_y_norm": 0.228
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.175,
+   "cy_norm": 0.761,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.127,
+     "exit_y_norm": 0.761
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.203,
+     "exit_y_norm": 0.72
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.203,
+     "exit_y_norm": 0.802
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR107",
+   "part_number": "2SC458CorD",
+   "cx_norm": 0.635,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.587,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.745
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.831
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR108",
+   "part_number": "2SC458CorD",
+   "cx_norm": 0.755,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.707,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.773,
+     "exit_y_norm": 0.743
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.773,
+     "exit_y_norm": 0.833
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR109",
+   "part_number": "2SC458CorD",
+   "cx_norm": 0.968,
+   "cy_norm": 0.716,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.92,
+     "exit_y_norm": 0.716
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.99,
+     "exit_y_norm": 0.674
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.99,
+     "exit_y_norm": 0.758
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing a 5-pin DIN connector with four associated resistors (R82, R83, R86, R87), ground connections, partial switch contacts at the top right, a dashed board boundary line with a '30V' label on the left, and horizontal bus lines along the bottom. No transistors are present.",
+ "transistors": []
+}

@@ -1,0 +1,22 @@
+{
+ "tile_id": "pioneer_sx727_tr_014",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx727",
+ "image_path": "training/tiles_1000/images/pioneer_sx727_tr_014.png",
+ "image_size": [
+  1024,
+  1024
+ ],
+ "native_xyxy": [
+  7915,
+  3957,
+  9885,
+  5927
+ ],
+ "work_scale": 0.52,
+ "bench_source": "train",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

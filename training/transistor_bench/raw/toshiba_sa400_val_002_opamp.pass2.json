@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Contains one NPN bipolar transistor (TR201, 2SC380-O) partially clipped on the left border, along with an IC (TR-7046P / TR-7142P) and passive components.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR201",
+   "part_number": "2SC380-O",
+   "cx_norm": 0.036,
+   "cy_norm": 0.65,
+   "half_size_norm": 0.063,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.65
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.065,
+     "exit_y_norm": 0.594
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.065,
+     "exit_y_norm": 0.706
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

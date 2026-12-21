@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing a partial IC/op-amp symbol (pins 2, 3, 4, 5, 6), resistors (R406, R419, R420, R424, R426, R432), potentiometers (R439, R442), capacitors (C406, C410, C412, C414, C424), ground symbols, and voltage annotations (-20V, 0V, 0.03V). No transistors are present.",
+ "transistors": []
+}

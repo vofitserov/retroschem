@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing IF transformers, resistors (R116, R118, R119, R120), capacitors (C125, C126, C127, C128), voltage test points, and routing wires. No transistor symbols are present.",
+ "transistors": []
+}

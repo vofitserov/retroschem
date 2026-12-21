@@ -1,0 +1,99 @@
+{
+ "tile_id": "yamaha_cr620_tr_012",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/tiles_1000/images/yamaha_cr620_tr_012.png",
+ "image_size": [
+  1024,
+  776
+ ],
+ "native_xyxy": [
+  8232,
+  2992,
+  9256,
+  3768
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR204",
+   "part_number": "2SC1815 (Y.GR) or 2SC2320 (E.F)",
+   "cx_norm": 0.411,
+   "cy_norm": 0.248,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.369,
+     "exit_y_norm": 0.248
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.438,
+     "exit_y_norm": 0.205
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.438,
+     "exit_y_norm": 0.291
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.369,
+      "exit_y_norm": 0.248
+     },
+     {
+      "name": "E",
+      "side": "U",
+      "exit_x_norm": 0.438,
+      "exit_y_norm": 0.205
+     },
+     {
+      "name": "C",
+      "side": "D",
+      "exit_x_norm": 0.438,
+      "exit_y_norm": 0.291
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "Arrowhead is on the upper-right angled lead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "Arrowhead is on the upper-right angled lead and points away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

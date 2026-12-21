@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Phono input jack PJ401-2 and three NPN bipolar transistors in the phono equalizer stage (TR401, a second complete transistor to its upper-right, and a third transistor partially cut off at the right border).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR401",
+   "part_number": "2SC2240(GR,BL) or 2SC2300",
+   "cx_norm": 0.654,
+   "cy_norm": 0.535,
+   "half_size_norm": 0.041,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.613,
+     "exit_y_norm": 0.535
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.68,
+     "exit_y_norm": 0.503
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.68,
+     "exit_y_norm": 0.567
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC1815(Y,GR)",
+   "cx_norm": 0.9,
+   "cy_norm": 0.471,
+   "half_size_norm": 0.041,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.858,
+     "exit_y_norm": 0.471
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.923,
+     "exit_y_norm": 0.438
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.923,
+     "exit_y_norm": 0.504
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.996,
+   "cy_norm": 0.533,
+   "half_size_norm": 0.041,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.955,
+     "exit_y_norm": 0.533
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

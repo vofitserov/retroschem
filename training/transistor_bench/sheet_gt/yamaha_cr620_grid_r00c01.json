@@ -1,0 +1,22 @@
+{
+ "tile_id": "yamaha_cr620_grid_r00c01",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/transistor_bench/sheet_tiles/yamaha_cr620_grid_r00c01.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  1000,
+  0,
+  2400,
+  1400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

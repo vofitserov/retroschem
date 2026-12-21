@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains FM IF stage components including ceramic filters F1, F2, F3, an IC labeled Q5 HA1201 (drawn as an amplifier block, not a transistor), resistors R15-R17, capacitors C16-C18, and an inductor. No discrete transistor symbols are present.",
+ "transistors": []
+}

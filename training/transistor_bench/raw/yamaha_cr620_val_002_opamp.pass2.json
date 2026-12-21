@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing IC1 on the left and the start of the IF AMP section on the right containing one NPN bipolar transistor (TR101, 2SC2240) enclosed in a circle.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR101",
+   "part_number": "2SC2240 (GR,BL)",
+   "cx_norm": 0.881,
+   "cy_norm": 0.796,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.842,
+     "exit_y_norm": 0.796
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.907,
+     "exit_y_norm": 0.768
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.907,
+     "exit_y_norm": 0.824
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

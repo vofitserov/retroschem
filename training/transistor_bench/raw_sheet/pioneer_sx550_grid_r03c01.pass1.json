@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing MIC/input switching on the top left, a single NPN transistor stage (Q13, 2SC1312) on the lower left, and an IF/FM section with filter F3, a partial IC, and transformer T6 on the right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q13",
+   "part_number": "2SC1312",
+   "cx_norm": 0.319,
+   "cy_norm": 0.766,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.32,
+     "exit_y_norm": 0.739
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.34,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.296,
+     "exit_y_norm": 0.787
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

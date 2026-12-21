@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One NPN bipolar transistor (2SC1815 / 2SC2320) partially cut off on the left border, along with surrounding resistors (R202, R205, 33K) and capacitors (C201, C202).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC1815 (Y,GR) 2SC2320 (E,F)",
+   "cx_norm": 0.02,
+   "cy_norm": 0.569,
+   "half_size_norm": 0.055,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.569
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.05,
+     "exit_y_norm": 0.542
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.05,
+     "exit_y_norm": 0.598
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

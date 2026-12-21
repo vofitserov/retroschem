@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing resistors (R102, R103, R104, R106, R107), capacitors (C101, C102, C005, TC05), inductor (L101), ceramic filter (Z102), and voltage test points. Only the extreme left edge of a circle is visible at the lower-right border with no transistor body (base bar or C/E leads) visible, so no transistors are listed.",
+ "transistors": []
+}

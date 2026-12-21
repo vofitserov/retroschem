@@ -1,0 +1,4 @@
+{
+ "tile_summary": "AC mains power wiring diagram for different regional models (including Australian and British models), showing MAIN (3) board connectors, a transformer primary winding (220V, GA 62510), an AC plug, a double-pole power switch (POWER SW), and two 0.01/450 snubber capacitors. No transistors are present in this tile.",
+ "transistors": []
+}

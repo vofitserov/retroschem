@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One circled NPN bipolar transistor (2SC535) on the left side of the tile, next to IF transformer T5, filter F1, and IC Q5 (HA120...).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC535",
+   "cx_norm": 0.103,
+   "cy_norm": 0.371,
+   "half_size_norm": 0.066,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.037,
+     "exit_y_norm": 0.37
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.156,
+     "exit_y_norm": 0.33
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.152,
+     "exit_y_norm": 0.415
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

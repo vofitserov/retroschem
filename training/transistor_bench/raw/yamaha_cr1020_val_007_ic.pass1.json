@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Four circled bipolar transistors in the upper-left and upper-middle region: two NPN transistors (TR110, TR111) and two PNP transistors (TR113, TR114). Label TR118 appears at the bottom-left edge, but its symbol is outside the tile.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR110",
+   "part_number": null,
+   "cx_norm": 0.107,
+   "cy_norm": 0.233,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.077,
+     "exit_y_norm": 0.233
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.195
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.12,
+     "exit_y_norm": 0.271
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR111",
+   "part_number": null,
+   "cx_norm": 0.214,
+   "cy_norm": 0.232,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.244,
+     "exit_y_norm": 0.232
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.201,
+     "exit_y_norm": 0.194
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.201,
+     "exit_y_norm": 0.27
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR113",
+   "part_number": null,
+   "cx_norm": 0.37,
+   "cy_norm": 0.15,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.34,
+     "exit_y_norm": 0.15
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.383,
+     "exit_y_norm": 0.113
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.383,
+     "exit_y_norm": 0.188
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "TR114",
+   "part_number": null,
+   "cx_norm": 0.59,
+   "cy_norm": 0.391,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.559,
+     "exit_y_norm": 0.391
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.602,
+     "exit_y_norm": 0.353
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.602,
+     "exit_y_norm": 0.429
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

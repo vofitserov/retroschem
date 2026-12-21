@@ -1,0 +1,251 @@
+{
+ "tile_id": "yamaha_cr620_grid_r02c08",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/transistor_bench/sheet_tiles/yamaha_cr620_grid_r02c08.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  8000,
+  2000,
+  9400,
+  3400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 3,
+ "n_pass2": 3,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR202",
+   "part_number": "2SD655 or 2SC2500",
+   "cx_norm": 0.762,
+   "cy_norm": 0.25,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.25
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.226
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.274
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "R",
+      "exit_x_norm": 0.793,
+      "exit_y_norm": 0.25
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.742,
+      "exit_y_norm": 0.226
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.742,
+      "exit_y_norm": 0.274
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-left angled lead carries the arrowhead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-left angled lead and points away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR203",
+   "part_number": "2SD655 or 2SC2500",
+   "cx_norm": 0.762,
+   "cy_norm": 0.342,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.342
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.318
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.742,
+     "exit_y_norm": 0.366
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "R",
+      "exit_x_norm": 0.793,
+      "exit_y_norm": 0.342
+     },
+     {
+      "name": "E",
+      "side": "U",
+      "exit_x_norm": 0.742,
+      "exit_y_norm": 0.318
+     },
+     {
+      "name": "C",
+      "side": "D",
+      "exit_x_norm": 0.742,
+      "exit_y_norm": 0.366
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "Upper-left angled lead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "R",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "upper-left angled lead, pointing away from the base bar (OUT)"
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR204",
+   "part_number": "2SC1815 (Y.GR) or 2SC2320 (E.F)",
+   "cx_norm": 0.466,
+   "cy_norm": 0.846,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.435,
+     "exit_y_norm": 0.846
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.435,
+      "exit_y_norm": 0.846
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.486,
+      "exit_y_norm": 0.822
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.486,
+      "exit_y_norm": 0.87
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "upper-right angled lead, pointing away from the base bar (OUT)"
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "upper-right angled lead, pointing away from the base bar (OUT)"
+    }
+   ],
+   "verify": "corrected_by_zoom"
+  }
+ ]
+}

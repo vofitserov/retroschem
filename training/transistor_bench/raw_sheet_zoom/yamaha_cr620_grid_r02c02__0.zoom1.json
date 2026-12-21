@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "lower-right source lead, pointing away from the vertical channel bar (OUT)",
+ "type": "njf",
+ "terminals": [
+  {
+   "name": "G",
+   "side": "L"
+  },
+  {
+   "name": "D",
+   "side": "R"
+  },
+  {
+   "name": "S",
+   "side": "D"
+  }
+ ]
+}

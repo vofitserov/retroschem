@@ -1,0 +1,37 @@
+{
+ "tile_summary": "FM/AM antenna input section with one N-channel JFET (TR1, 2SK61 GR2) in the upper right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.874,
+   "cy_norm": 0.106,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.845,
+     "exit_y_norm": 0.104
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.899,
+     "exit_y_norm": 0.091
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.883,
+     "exit_y_norm": 0.133
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

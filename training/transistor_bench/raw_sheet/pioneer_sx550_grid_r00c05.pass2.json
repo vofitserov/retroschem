@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing mostly blank margin, border number 4, resistor/capacitor tolerance notes at bottom-left, and the top-left corner of an AF MUT block at bottom-right containing one N-channel JFET (Q2).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q2",
+   "part_number": null,
+   "cx_norm": 0.854,
+   "cy_norm": 0.91,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.854,
+     "exit_y_norm": 0.938
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.828,
+     "exit_y_norm": 0.898
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.88,
+     "exit_y_norm": 0.898
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

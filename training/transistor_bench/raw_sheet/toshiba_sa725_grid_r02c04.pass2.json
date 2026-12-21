@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic section showing passive components (resistors R102, R103, R104, R106, R107; capacitors C101, C102, C005, TC05; inductor L101; ceramic filter Z102) and voltage annotations (2.4V, 13V, 1.9V). No complete or identifiable transistor symbols are present in this tile (only a tiny leftmost arc of a circle appears at the lower-right border without any visible internal body).",
+ "transistors": []
+}

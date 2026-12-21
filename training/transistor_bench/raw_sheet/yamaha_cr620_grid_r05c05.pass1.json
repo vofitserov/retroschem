@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Tone control (BASS/TREBLE), MODE switch (SW101-4), and BALANCE (VR601) section with two symmetric NPN bipolar transistors (TR505 and TR506) on the left side.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR505",
+   "part_number": null,
+   "cx_norm": 0.06,
+   "cy_norm": 0.326,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.032,
+     "exit_y_norm": 0.326
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.078,
+     "exit_y_norm": 0.304
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.078,
+     "exit_y_norm": 0.349
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR506",
+   "part_number": null,
+   "cx_norm": 0.062,
+   "cy_norm": 0.732,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.034,
+     "exit_y_norm": 0.732
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.079,
+     "exit_y_norm": 0.71
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.079,
+     "exit_y_norm": 0.755
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

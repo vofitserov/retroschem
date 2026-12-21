@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing interconnecting wires, dashed board boundaries, a diode (D90...), electrolytic capacitors (C911, C511, C501), a resistor (R517), voltage callouts (30V, 29.5V, 0V), and partial labels (Q5..., STK...). No transistor symbols are present in this tile.",
+ "transistors": []
+}

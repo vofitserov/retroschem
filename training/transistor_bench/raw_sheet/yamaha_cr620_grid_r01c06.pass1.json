@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Top border of schematic showing parts of the discriminator (diodes D101, D102, capacitors C124, C125, resistors R128, R129, R130) and MPX IC/Audio section (resistor R205 on FM signal line) with interconnecting wires. No transistors are present in this tile.",
+ "transistors": []
+}

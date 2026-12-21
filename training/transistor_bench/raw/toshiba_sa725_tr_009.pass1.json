@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing interconnecting wires (including +BAM), dashed section boundaries, and part of a power supply circuit on the right with capacitors (C90x, C911), resistors (R90x), a zener diode, and a rectifier diode (D90x). No transistors are present.",
+ "transistors": []
+}

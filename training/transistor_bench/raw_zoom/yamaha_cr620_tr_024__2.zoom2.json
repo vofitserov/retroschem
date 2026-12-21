@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No centered transistor symbol; the center of the crop shows a wire junction between two partially cropped transistors at the upper-left and middle-right edges.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

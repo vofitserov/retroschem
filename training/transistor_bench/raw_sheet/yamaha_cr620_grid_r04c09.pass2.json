@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing PCB borders, power terminals (+B1, +B2, AL), resistor R814 (10K), zener diode WZ130/HZ12C, and selector/toggle switches (OFF, A, B, A+B). No transistors are present.",
+ "transistors": []
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing the headphone jack (JK702) with resistors at top-left, a vertical board boundary with power/lamp terminals (+B1, +B2, -B1, L1, L2, L3), resistor R816 at bottom-left, and two lamp symbols (METER LIGHT and POINTER LIGHT) at bottom-right. No transistors are present.",
+ "transistors": []
+}

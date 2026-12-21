@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic edge tile showing the left border ('F'), part of the resistor symbol legend at the bottom right, and a small portion of the circuit at the top right containing one NPN bipolar transistor (TR402).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR402",
+   "part_number": "2SC2240(GR, or 2SC2300",
+   "cx_norm": 0.971,
+   "cy_norm": 0.101,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.941,
+     "exit_y_norm": 0.101
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.989,
+     "exit_y_norm": 0.077
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.989,
+     "exit_y_norm": 0.125
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

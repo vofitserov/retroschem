@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing an RF/IF transformer T6 with capacitors C47, TC4, VC4, C48, C50, diodes D3 and D4 (1S2473), resistors R44, R71, R72, R82, R83, capacitors C52, C79, C80, C81, a partial rotary switch S8, interconnecting bus wires, and board terminals 35 and 18 (+B 30V). No transistors are present in this tile.",
+ "transistors": []
+}

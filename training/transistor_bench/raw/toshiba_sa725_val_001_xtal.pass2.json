@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One circled NPN bipolar transistor (Q101, 2SC1923-O) in an FM-IF stage with surrounding bias resistors, ceramic filter Z101, and bypass capacitor C103.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q101",
+   "part_number": "2SC1923-O",
+   "cx_norm": 0.506,
+   "cy_norm": 0.616,
+   "half_size_norm": 0.09,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.416,
+     "exit_y_norm": 0.616
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.55,
+     "exit_y_norm": 0.541
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.545,
+     "exit_y_norm": 0.694
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

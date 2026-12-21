@@ -1,0 +1,37 @@
+{
+ "tile_summary": "AM antenna coil L104/L105/L106 and input coupling network (C115, R112, C116) feeding one partially visible transistor on the right border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 1.0,
+   "cy_norm": 0.316,
+   "half_size_norm": 0.085,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.915,
+     "exit_y_norm": 0.316
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Upper-left corner of the EQUALIZER section showing the PHONO PJ 401-2 input jack, C403, R403, R405, and one NPN transistor TR401 near the bottom-right corner.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR401",
+   "part_number": "2SC2240 or 2SC2300",
+   "cx_norm": 0.968,
+   "cy_norm": 0.964,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.938,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.986,
+     "exit_y_norm": 0.939
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.986,
+     "exit_y_norm": 0.989
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,99 @@
+{
+ "tile_id": "yamaha_cr1020_val_009_ic",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr1020",
+ "image_path": "training/tiles_1000/images/yamaha_cr1020_val_009_ic.png",
+ "image_size": [
+  1404,
+  1088
+ ],
+ "native_xyxy": [
+  10029,
+  7560,
+  12582,
+  9539
+ ],
+ "work_scale": 0.55,
+ "bench_source": "val",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR118",
+   "part_number": null,
+   "cx_norm": 0.208,
+   "cy_norm": 0.587,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.177,
+     "exit_y_norm": 0.588
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.22,
+     "exit_y_norm": 0.549
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.22,
+     "exit_y_norm": 0.625
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "pnp",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.177,
+      "exit_y_norm": 0.588
+     },
+     {
+      "name": "E",
+      "side": "U",
+      "exit_x_norm": 0.22,
+      "exit_y_norm": 0.549
+     },
+     {
+      "name": "C",
+      "side": "D",
+      "exit_x_norm": 0.22,
+      "exit_y_norm": 0.625
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "The arrowhead is on the upper angled lead and points down-left toward the base bar (IN)."
+    },
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "upper-right lead, pointing IN toward the base bar"
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

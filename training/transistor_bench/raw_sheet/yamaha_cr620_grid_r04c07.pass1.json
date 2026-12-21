@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This tile shows switches (RX MODE, FUNCTION, MUTING) in the upper section and the PRE DRIVER and POWER DRIVER sections in the lower half containing two ICs (IC701 IG02950 and IC703 IG02980) along with surrounding resistors and capacitors. There are no discrete transistor symbols in this tile.",
+ "transistors": []
+}

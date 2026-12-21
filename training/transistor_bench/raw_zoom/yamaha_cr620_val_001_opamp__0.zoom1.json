@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The arrowhead is on the lower-right lead (which bends downward to exit the bottom of the circle) and points to the right, away from the vertical base bar (OUT).",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "R"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

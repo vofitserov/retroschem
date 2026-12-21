@@ -1,0 +1,99 @@
+{
+ "tile_id": "toshiba_sa725_grid_r01c01",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "image_path": "training/transistor_bench/sheet_tiles/toshiba_sa725_grid_r01c01.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  1000,
+  1000,
+  2400,
+  2400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": null,
+   "part_number": "3SK45",
+   "cx_norm": 0.988,
+   "cy_norm": 0.512,
+   "half_size_norm": 0.085,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.903,
+     "exit_y_norm": 0.516
+    },
+    {
+     "name": "D",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium",
+   "tile_read": {
+    "type": "nmos",
+    "terminals": [
+     {
+      "name": "G",
+      "side": "L",
+      "exit_x_norm": 0.903,
+      "exit_y_norm": 0.516
+     },
+     {
+      "name": "D",
+      "side": "U",
+      "exit_x_norm": null,
+      "exit_y_norm": null
+     },
+     {
+      "name": "S",
+      "side": "D",
+      "exit_x_norm": null,
+      "exit_y_norm": null
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "njf",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the left gate lead and points right, toward the vertical channel bar (IN)."
+    },
+    {
+     "type": "njf",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the left gate lead and points right, toward the vertical channel bar (IN)."
+    }
+   ],
+   "verify": "corrected_by_zoom"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Antenna input terminal block (75 ohm, 300 ohm, E, AM) with passive input components (C301, C302, R302, R311, L301) and shielded output leads (FM, E, AM). No transistors are present in this tile.",
+ "transistors": []
+}

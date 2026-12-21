@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No transistor is centered in the crop; the centered component is resistor R114 (47), with only the bottom edge of a neighbouring transistor visible at the top border.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

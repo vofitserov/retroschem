@@ -1,0 +1,175 @@
+{
+ "tile_id": "pioneer_sx550_grid_r01c05",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx550",
+ "image_path": "training/transistor_bench/sheet_tiles/pioneer_sx550_grid_r01c05.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  5000,
+  1000,
+  6400,
+  2400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 2,
+ "n_pass2": 2,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q2",
+   "part_number": null,
+   "cx_norm": 0.854,
+   "cy_norm": 0.196,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.854,
+     "exit_y_norm": 0.224
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.826,
+     "exit_y_norm": 0.184
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.881,
+     "exit_y_norm": 0.184
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "njf",
+    "terminals": [
+     {
+      "name": "G",
+      "side": "D",
+      "exit_x_norm": 0.854,
+      "exit_y_norm": 0.224
+     },
+     {
+      "name": "S",
+      "side": "L",
+      "exit_x_norm": 0.826,
+      "exit_y_norm": 0.184
+     },
+     {
+      "name": "D",
+      "side": "R",
+      "exit_x_norm": 0.881,
+      "exit_y_norm": 0.184
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "njf",
+     "sides": {
+      "B": "D",
+      "E": "L",
+      "C": "R"
+     },
+     "arrow": "The bottom gate lead carries the arrowhead, pointing upward toward the horizontal channel bar (IN)."
+    },
+    {
+     "type": "njf",
+     "sides": {
+      "B": "D",
+      "E": "L",
+      "C": "R"
+     },
+     "arrow": "The arrowhead is on the lower (gate) lead, pointing upward toward the horizontal channel bar (IN)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q2",
+   "type": "njf",
+   "refdes": "Q1",
+   "part_number": null,
+   "cx_norm": 0.854,
+   "cy_norm": 0.509,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "U",
+     "exit_x_norm": 0.854,
+     "exit_y_norm": 0.481
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.826,
+     "exit_y_norm": 0.521
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.881,
+     "exit_y_norm": 0.521
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "njf",
+    "terminals": [
+     {
+      "name": "G",
+      "side": "U",
+      "exit_x_norm": 0.854,
+      "exit_y_norm": 0.481
+     },
+     {
+      "name": "S",
+      "side": "L",
+      "exit_x_norm": 0.826,
+      "exit_y_norm": 0.521
+     },
+     {
+      "name": "D",
+      "side": "R",
+      "exit_x_norm": 0.881,
+      "exit_y_norm": 0.521
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "njf",
+     "sides": {
+      "B": "U",
+      "E": "L",
+      "C": "R"
+     },
+     "arrow": "Arrowhead is on the upper (gate) lead, pointing downward (IN) toward the horizontal channel bar."
+    },
+    {
+     "type": "njf",
+     "sides": {
+      "B": "U",
+      "E": "L",
+      "C": "R"
+     },
+     "arrow": "The arrowhead is on the upper (gate) lead, pointing downward (IN) toward the horizontal channel bar."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

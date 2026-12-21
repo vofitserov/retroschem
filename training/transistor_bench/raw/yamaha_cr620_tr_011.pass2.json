@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic section containing resistors (R214, R216, R221, R222, R228, 68K), trimmers (VR203, VR204), capacitors (C203, C209, C210, C211, C218), and diodes (D201, D202). A label for TR205 (2SA1015) appears at the bottom edge, but no transistor symbols are visible in this tile.",
+ "transistors": []
+}

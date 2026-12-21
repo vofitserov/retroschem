@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This tile contains the 16-pin IC Q5 (PA3001-A) along with surrounding passive components (resistors R22-R28, capacitors C23-C34, inductor L7, transformer T2) and diodes D1 and D2. No discrete transistor symbols are present in this tile.",
+ "transistors": []
+}

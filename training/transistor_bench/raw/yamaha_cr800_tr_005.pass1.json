@@ -1,0 +1,197 @@
+{
+ "tile_summary": "Schematic tile containing 6 bipolar transistors (4 complete, 2 partial on borders): an NPN partial on the left edge, TR117 (NPN), TR119 (PNP), an unlabeled/cut-off PNP pair to TR119 on the right, TR120 (NPN), and TR121 (NPN, partial on the bottom edge). A sliver of a seventh transistor circle on the far right edge has no C/E leads visible and is excluded.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.03,
+   "cy_norm": 0.465,
+   "half_size_norm": 0.054,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.465
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.053,
+     "exit_y_norm": 0.415
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.053,
+     "exit_y_norm": 0.515
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR117",
+   "part_number": null,
+   "cx_norm": 0.158,
+   "cy_norm": 0.398,
+   "half_size_norm": 0.054,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.105,
+     "exit_y_norm": 0.398
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.352
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.445
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR119",
+   "part_number": "2SA572WL",
+   "cx_norm": 0.613,
+   "cy_norm": 0.402,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.56,
+     "exit_y_norm": 0.402
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.648,
+     "exit_y_norm": 0.358
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.638,
+     "exit_y_norm": 0.448
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": null,
+   "part_number": "2SA572WL",
+   "cx_norm": 0.897,
+   "cy_norm": 0.402,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.95,
+     "exit_y_norm": 0.402
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.858,
+     "exit_y_norm": 0.358
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.878,
+     "exit_y_norm": 0.448
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR120",
+   "part_number": "2SC458",
+   "cx_norm": 0.534,
+   "cy_norm": 0.66,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.587,
+     "exit_y_norm": 0.66
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.515,
+     "exit_y_norm": 0.61
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.515,
+     "exit_y_norm": 0.708
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": "TR121",
+   "part_number": null,
+   "cx_norm": 0.668,
+   "cy_norm": 0.975,
+   "half_size_norm": 0.053,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.615,
+     "exit_y_norm": 0.975
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.695,
+     "exit_y_norm": 0.928
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.695,
+     "exit_y_norm": 1.0
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

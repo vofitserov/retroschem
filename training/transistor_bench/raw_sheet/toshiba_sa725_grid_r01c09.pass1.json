@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing resistors (R220, R903), capacitors (C904, C905), a diode (D902), a switch section (S401-4), a lamp (N901), and power rails (+BFM, +BR). No transistors are present in this tile.",
+ "transistors": []
+}

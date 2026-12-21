@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The upper-right angled lead has no arrowhead (collector). The lower-right angled lead (emitter) is cropped off at the bottom edge of the image, so the arrowhead is not visible; inferred on the lower-right lead pointing OUT.",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

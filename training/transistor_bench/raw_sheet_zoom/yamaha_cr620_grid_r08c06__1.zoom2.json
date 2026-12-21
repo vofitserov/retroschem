@@ -1,0 +1,5 @@
+{
+ "arrow_observation": "No centered transistor or arrowhead is visible; the crop shows a capacitor and wire junctions with only a cut-off portion of a transistor at the right edge.",
+ "type": "not_a_transistor",
+ "terminals": []
+}

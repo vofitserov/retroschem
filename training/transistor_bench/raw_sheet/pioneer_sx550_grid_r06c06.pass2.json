@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Bottom edge of schematic showing part of board BZ-320 (resistors R59, R61, R62, R64, zener diode D17, capacitors C47, C48), dial indicator lamps PL1-PL3, and the bottom border zone 5. Only the bottom arc of a cut-off transistor circle (near label 2SA816) appears at the top edge without a visible base bar or C/E leads, so no transistors are listed.",
+ "transistors": []
+}

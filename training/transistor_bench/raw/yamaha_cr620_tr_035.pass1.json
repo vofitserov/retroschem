@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing interconnecting wires, a thick bus line, headphone jack JK702 with 2P220 resistors (including R732), power/signal rails (+B1, +B2, -B1, L1, L2, L3), and resistor R816 (2.2K) above terminal +P. No transistors are present.",
+ "transistors": []
+}

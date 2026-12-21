@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Mostly empty upper border tile with part of the AF MUT ASS'y (AWM-101) block at the bottom left containing one N-channel JFET (Q2, 2SK30AW).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q2",
+   "part_number": "2SK30AW",
+   "cx_norm": 0.14,
+   "cy_norm": 0.911,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.14,
+     "exit_y_norm": 0.939
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.114,
+     "exit_y_norm": 0.9
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.166,
+     "exit_y_norm": 0.9
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

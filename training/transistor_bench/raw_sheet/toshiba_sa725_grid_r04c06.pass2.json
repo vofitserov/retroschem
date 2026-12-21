@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This schematic tile contains an IF/detector transformer (T104), several diodes (D102, D103, D104, D105, and an upper diode), resistors (R120-R123, R125), and capacitors (C126, C127, C129-C132), with no transistor symbols present.",
+ "transistors": []
+}

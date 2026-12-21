@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Contains one NPN bipolar transistor (Q13, 2SC1312) near the top-left, plus two op-amp IC symbols in the phono equalizer section at the bottom and a transformer (T6) at the top-right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q13",
+   "part_number": "2SC1312",
+   "cx_norm": 0.319,
+   "cy_norm": 0.053,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.024
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.296,
+     "exit_y_norm": 0.077
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.341,
+     "exit_y_norm": 0.077
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

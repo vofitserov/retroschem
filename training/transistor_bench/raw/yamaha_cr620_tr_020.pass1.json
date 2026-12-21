@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing resistors (R243, R244, R245, R814, R815), a zener diode (D809), ground symbols, power/signal buses (+B1, +B2, -B1), and partial text labels, with no transistor symbols present.",
+ "transistors": []
+}

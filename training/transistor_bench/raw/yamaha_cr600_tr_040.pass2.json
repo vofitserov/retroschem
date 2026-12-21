@@ -1,0 +1,261 @@
+{
+ "tile_summary": "Power amplifier stage showing a PNP differential input pair (TR701, TR703), NPN voltage amplifier (TR705), NPN Vbe multiplier (TR707), and complementary Darlington output stages (NPN TR709/TR713 and PNP TR711/TR715, with TR713 and TR715 partially cut off on the right border).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR701",
+   "part_number": null,
+   "cx_norm": 0.301,
+   "cy_norm": 0.3,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.253,
+     "exit_y_norm": 0.3
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.33,
+     "exit_y_norm": 0.256
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.33,
+     "exit_y_norm": 0.34
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR703",
+   "part_number": null,
+   "cx_norm": 0.41,
+   "cy_norm": 0.3,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.457,
+     "exit_y_norm": 0.3
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.386,
+     "exit_y_norm": 0.256
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.386,
+     "exit_y_norm": 0.34
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR707",
+   "part_number": null,
+   "cx_norm": 0.638,
+   "cy_norm": 0.428,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.59,
+     "exit_y_norm": 0.428
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.659,
+     "exit_y_norm": 0.384
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.659,
+     "exit_y_norm": 0.472
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR705",
+   "part_number": null,
+   "cx_norm": 0.64,
+   "cy_norm": 0.629,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.592,
+     "exit_y_norm": 0.629
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.662,
+     "exit_y_norm": 0.585
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.662,
+     "exit_y_norm": 0.673
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR709",
+   "part_number": null,
+   "cx_norm": 0.832,
+   "cy_norm": 0.146,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.784,
+     "exit_y_norm": 0.146
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.855,
+     "exit_y_norm": 0.103
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.855,
+     "exit_y_norm": 0.189
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": "TR713",
+   "part_number": null,
+   "cx_norm": 0.976,
+   "cy_norm": 0.145,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.928,
+     "exit_y_norm": 0.145
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.999,
+     "exit_y_norm": 0.102
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.999,
+     "exit_y_norm": 0.189
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q7",
+   "type": "pnp",
+   "refdes": "TR711",
+   "part_number": null,
+   "cx_norm": 0.832,
+   "cy_norm": 0.518,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.784,
+     "exit_y_norm": 0.518
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.855,
+     "exit_y_norm": 0.475
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.855,
+     "exit_y_norm": 0.561
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q8",
+   "type": "pnp",
+   "refdes": "TR715",
+   "part_number": null,
+   "cx_norm": 0.976,
+   "cy_norm": 0.517,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.928,
+     "exit_y_norm": 0.517
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.999,
+     "exit_y_norm": 0.474
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.999,
+     "exit_y_norm": 0.56
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

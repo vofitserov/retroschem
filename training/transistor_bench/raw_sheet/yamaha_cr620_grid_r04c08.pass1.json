@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Tile contains one NPN bipolar transistor (TR806) in the upper center power supply regulator section, along with IC703 (iG02980) in the lower left power driver section, passive components, a zener diode (D809), and switches/relay contacts.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR806",
+   "part_number": "2SD669(C,D) or 2SC1624(O,Y)",
+   "cx_norm": 0.563,
+   "cy_norm": 0.159,
+   "half_size_norm": 0.031,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.563,
+     "exit_y_norm": 0.19
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.535,
+     "exit_y_norm": 0.142
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.591,
+     "exit_y_norm": 0.142
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing transformer T2, inductor L5 (2.2uH), variable/trimmer capacitors VC5 and TC5, AUX R/L channel input jacks (150mV), MIC input jack (7mV) with internal switching contacts (A-H), resistor R127 (100K), and terminal pins 15, 17, 21, 22, 23. No transistors are present in this tile.",
+ "transistors": []
+}

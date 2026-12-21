@@ -1,0 +1,101 @@
+{
+ "tile_summary": "RF Ass'y AWE-072 schematic section containing 3 transistors: one N-channel JFET (Q1, 2SK55) and two upright NPN bipolar transistors (Q2 and Q3), all drawn inside circles.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q1",
+   "part_number": "2SK55",
+   "cx_norm": 0.352,
+   "cy_norm": 0.476,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.324,
+     "exit_y_norm": 0.476
+    },
+    {
+     "name": "D",
+     "side": "U",
+     "exit_x_norm": 0.365,
+     "exit_y_norm": 0.451
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.365,
+     "exit_y_norm": 0.502
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q2",
+   "part_number": null,
+   "cx_norm": 0.695,
+   "cy_norm": 0.476,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.667,
+     "exit_y_norm": 0.476
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.714,
+     "exit_y_norm": 0.456
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.714,
+     "exit_y_norm": 0.496
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": null,
+   "cx_norm": 0.591,
+   "cy_norm": 0.933,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.563,
+     "exit_y_norm": 0.933
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.61,
+     "exit_y_norm": 0.913
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.61,
+     "exit_y_norm": 0.953
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

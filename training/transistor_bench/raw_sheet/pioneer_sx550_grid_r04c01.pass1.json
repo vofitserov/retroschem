@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing one NPN bipolar transistor (Q13, 2SC1312) near the top-left, a transformer/tuned circuit (T6) at top-right, and phono preamp op-amp ICs (Q10 and another below it) with surrounding passive components in the lower half.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q13",
+   "part_number": "2SC1312",
+   "cx_norm": 0.318,
+   "cy_norm": 0.054,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.026
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.293,
+     "exit_y_norm": 0.08
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.343,
+     "exit_y_norm": 0.08
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

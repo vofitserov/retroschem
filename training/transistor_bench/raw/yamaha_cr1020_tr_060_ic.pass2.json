@@ -1,0 +1,293 @@
+{
+ "tile_summary": "Protection relay driver circuit in the upper half (TR702, TR706, differential pair, TR711) and power supply regulator section in the lower half (TR707, TR712, TR713, and partial TR703 on the bottom edge).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR702",
+   "part_number": "2SB544",
+   "cx_norm": 0.319,
+   "cy_norm": 0.139,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.345,
+     "exit_y_norm": 0.139
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.305,
+     "exit_y_norm": 0.105
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.309,
+     "exit_y_norm": 0.178
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR706",
+   "part_number": "2SC1918",
+   "cx_norm": 0.378,
+   "cy_norm": 0.341,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.404,
+     "exit_y_norm": 0.341
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.365,
+     "exit_y_norm": 0.304
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.365,
+     "exit_y_norm": 0.38
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.547,
+   "cy_norm": 0.244,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.521,
+     "exit_y_norm": 0.244
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.558,
+     "exit_y_norm": 0.207
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.561,
+     "exit_y_norm": 0.28
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.623,
+   "cy_norm": 0.244,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.649,
+     "exit_y_norm": 0.244
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.61,
+     "exit_y_norm": 0.207
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.61,
+     "exit_y_norm": 0.28
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "pnp",
+   "refdes": "TR711",
+   "part_number": "2SA844",
+   "cx_norm": 0.624,
+   "cy_norm": 0.38,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.65,
+     "exit_y_norm": 0.38
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.612,
+     "exit_y_norm": 0.346
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.614,
+     "exit_y_norm": 0.418
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "pnp",
+   "refdes": "TR707",
+   "part_number": null,
+   "cx_norm": 0.514,
+   "cy_norm": 0.905,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.54,
+     "exit_y_norm": 0.905
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.503,
+     "exit_y_norm": 0.868
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.503,
+     "exit_y_norm": 0.943
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q7",
+   "type": "npn",
+   "refdes": "TR712",
+   "part_number": null,
+   "cx_norm": 0.634,
+   "cy_norm": 0.826,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.634,
+     "exit_y_norm": 0.867
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.61,
+     "exit_y_norm": 0.806
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.659,
+     "exit_y_norm": 0.805
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q8",
+   "type": "npn",
+   "refdes": "TR713",
+   "part_number": null,
+   "cx_norm": 0.658,
+   "cy_norm": 0.935,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.658,
+     "exit_y_norm": 0.976
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.634,
+     "exit_y_norm": 0.914
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.683,
+     "exit_y_norm": 0.914
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q9",
+   "type": "npn",
+   "refdes": "TR703",
+   "part_number": null,
+   "cx_norm": 0.37,
+   "cy_norm": 1.0,
+   "half_size_norm": 0.026,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.358,
+     "exit_y_norm": 0.976
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  }
+ ]
+}

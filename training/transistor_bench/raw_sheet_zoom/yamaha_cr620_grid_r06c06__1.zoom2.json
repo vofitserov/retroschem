@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "upper-right angled lead, pointing IN toward the base bar",
+ "type": "pnp",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "E",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "D"
+  }
+ ]
+}

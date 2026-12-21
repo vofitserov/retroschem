@@ -1,0 +1,133 @@
+{
+ "tile_summary": "Schematic tile showing the output stage of a tone control amplifier with four circled bipolar transistors (two PNP 2SA725: Q14, Q15; two NPN 2SC1312: Q16, Q17) on the left half and power supply/board interconnections on the right half.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "Q14",
+   "part_number": "2SA725",
+   "cx_norm": 0.081,
+   "cy_norm": 0.098,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.042,
+     "exit_y_norm": 0.098
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.108,
+     "exit_y_norm": 0.07
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.108,
+     "exit_y_norm": 0.126
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q16",
+   "part_number": "2SC1312",
+   "cx_norm": 0.293,
+   "cy_norm": 0.153,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.254,
+     "exit_y_norm": 0.153
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.124
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.181
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q17",
+   "part_number": "2SC1312",
+   "cx_norm": 0.292,
+   "cy_norm": 0.415,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.253,
+     "exit_y_norm": 0.415
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.386
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.319,
+     "exit_y_norm": 0.443
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q15",
+   "part_number": "2SA725",
+   "cx_norm": 0.078,
+   "cy_norm": 0.459,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.039,
+     "exit_y_norm": 0.459
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.105,
+     "exit_y_norm": 0.431
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.105,
+     "exit_y_norm": 0.487
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

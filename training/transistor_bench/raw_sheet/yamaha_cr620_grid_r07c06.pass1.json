@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Power supply transformer secondary windings, bridge rectifier (D805/D806), regulator section with TR801, and protection circuit section at the top with four transistors (TR901-TR904 area). Five transistors have visible bodies (one partial on the top border).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.625,
+   "cy_norm": 0.043,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.596,
+     "exit_y_norm": 0.043
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.644,
+     "exit_y_norm": 0.019
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.644,
+     "exit_y_norm": 0.067
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR902",
+   "part_number": "2SA999(E,F) or 2SA1015(O,Y)",
+   "cx_norm": 0.622,
+   "cy_norm": 0.158,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.593,
+     "exit_y_norm": 0.158
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.647,
+     "exit_y_norm": 0.141
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.644,
+     "exit_y_norm": 0.181
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR903",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.822,
+   "cy_norm": 0.0,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.793,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.84,
+     "exit_y_norm": 0.0
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.84,
+     "exit_y_norm": 0.023
+    }
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR904",
+   "part_number": "2SD734",
+   "cx_norm": 0.908,
+   "cy_norm": 0.043,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.879,
+     "exit_y_norm": 0.043
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.927,
+     "exit_y_norm": 0.019
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.927,
+     "exit_y_norm": 0.067
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR801",
+   "part_number": "2SD669(C,D) or 2SC1624(O,Y)",
+   "cx_norm": 0.946,
+   "cy_norm": 0.644,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "D",
+     "exit_x_norm": 0.946,
+     "exit_y_norm": 0.673
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.918,
+     "exit_y_norm": 0.625
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.974,
+     "exit_y_norm": 0.625
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

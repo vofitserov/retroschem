@@ -1,0 +1,293 @@
+{
+ "tile_summary": "Cropped schematic tile from a Yamaha CR-620 showing IC102 (uPC577H), transformer/detector circuitry at the top, and 9 bipolar transistors (6 complete, 3 partially cut off along the bottom edge) in the lower half.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR105",
+   "part_number": null,
+   "cx_norm": 0.292,
+   "cy_norm": 0.611,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.262,
+     "exit_y_norm": 0.611
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.311,
+     "exit_y_norm": 0.587
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.311,
+     "exit_y_norm": 0.635
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR112",
+   "part_number": null,
+   "cx_norm": 0.168,
+   "cy_norm": 0.783,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.138,
+     "exit_y_norm": 0.783
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.759
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.188,
+     "exit_y_norm": 0.807
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR116",
+   "part_number": null,
+   "cx_norm": 0.736,
+   "cy_norm": 0.783,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.706,
+     "exit_y_norm": 0.783
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.756,
+     "exit_y_norm": 0.759
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.756,
+     "exit_y_norm": 0.807
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR111",
+   "part_number": null,
+   "cx_norm": 0.063,
+   "cy_norm": 0.862,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.033,
+     "exit_y_norm": 0.862
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.082,
+     "exit_y_norm": 0.838
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.082,
+     "exit_y_norm": 0.886
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR114",
+   "part_number": null,
+   "cx_norm": 0.494,
+   "cy_norm": 0.861,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.464,
+     "exit_y_norm": 0.861
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.514,
+     "exit_y_norm": 0.837
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.514,
+     "exit_y_norm": 0.885
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": "TR115",
+   "part_number": null,
+   "cx_norm": 0.496,
+   "cy_norm": 0.961,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.466,
+     "exit_y_norm": 0.961
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.515,
+     "exit_y_norm": 0.937
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.515,
+     "exit_y_norm": 0.985
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q7",
+   "type": "npn",
+   "refdes": "TR110",
+   "part_number": null,
+   "cx_norm": 0.052,
+   "cy_norm": 0.996,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.022,
+     "exit_y_norm": 0.996
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.068,
+     "exit_y_norm": 0.972
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  },
+  {
+   "id": "Q8",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.317,
+   "cy_norm": 0.997,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.347,
+     "exit_y_norm": 0.997
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.298,
+     "exit_y_norm": 0.973
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "Q9",
+   "type": "npn",
+   "refdes": "TR117",
+   "part_number": null,
+   "cx_norm": 0.631,
+   "cy_norm": 0.996,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.601,
+     "exit_y_norm": 0.996
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.651,
+     "exit_y_norm": 0.972
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

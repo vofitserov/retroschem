@@ -1,0 +1,99 @@
+{
+ "tile_id": "pioneer_sx550_val_003_ic",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx550",
+ "image_path": "training/tiles_1000/images/pioneer_sx550_val_003_ic.png",
+ "image_size": [
+  1024,
+  930
+ ],
+ "native_xyxy": [
+  4065,
+  2152,
+  5089,
+  3082
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.984,
+   "cy_norm": 0.597,
+   "half_size_norm": 0.037,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.947,
+     "exit_y_norm": 0.597
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.947,
+      "exit_y_norm": 0.597
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": null,
+      "exit_y_norm": null
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": null,
+      "exit_y_norm": null
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Arrowhead is on the lower-right angled lead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

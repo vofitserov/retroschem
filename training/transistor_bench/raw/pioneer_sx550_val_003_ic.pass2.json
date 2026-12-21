@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing 14-pin IC Q5 (HA1156W-P), surrounding passive components, diode D1, and one partially visible NPN transistor Q6 on the right border.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.986,
+   "cy_norm": 0.596,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.948,
+     "exit_y_norm": 0.596
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

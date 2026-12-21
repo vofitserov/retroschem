@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing power supply wiring (+BAM), dashed board boundaries, capacitors (C90x, C911), resistors (R90x), a Zener diode, and a standard diode (D90x). No transistors are present.",
+ "transistors": []
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic section showing IC102 (uPC577H), transformer T101, ceramic filter CF105, and the FM discriminator stage (T102, diodes D101/D102, capacitors, and resistors). No transistors are present in this tile.",
+ "transistors": []
+}

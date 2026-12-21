@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile showing FM MPX IC Q5 (HA1156W-P) and three bipolar transistors: Q6 (partial on right border), Q7, and Q8 (partial on bottom border).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q6",
+   "part_number": null,
+   "cx_norm": 0.986,
+   "cy_norm": 0.11,
+   "half_size_norm": 0.038,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.948,
+     "exit_y_norm": 0.11
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "Q7",
+   "part_number": null,
+   "cx_norm": 0.264,
+   "cy_norm": 0.757,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.225,
+     "exit_y_norm": 0.757
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.294,
+     "exit_y_norm": 0.731
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.292,
+     "exit_y_norm": 0.785
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "Q8",
+   "part_number": null,
+   "cx_norm": 0.267,
+   "cy_norm": 0.976,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.228,
+     "exit_y_norm": 0.976
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.295,
+     "exit_y_norm": 0.95
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.296,
+     "exit_y_norm": 1.0
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

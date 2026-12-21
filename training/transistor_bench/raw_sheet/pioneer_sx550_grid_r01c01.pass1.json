@@ -1,0 +1,101 @@
+{
+ "tile_summary": "RF Ass'y AWE-072 section of the Pioneer SX-550 schematic containing three circled transistors: one N-channel JFET (Q1, 2SK55) and two NPN bipolar transistors (Q2 and Q3).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q1",
+   "part_number": "2SK55",
+   "cx_norm": 0.353,
+   "cy_norm": 0.478,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "L",
+     "exit_x_norm": 0.325,
+     "exit_y_norm": 0.478
+    },
+    {
+     "name": "D",
+     "side": "U",
+     "exit_x_norm": 0.365,
+     "exit_y_norm": 0.452
+    },
+    {
+     "name": "S",
+     "side": "D",
+     "exit_x_norm": 0.365,
+     "exit_y_norm": 0.504
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q2",
+   "part_number": null,
+   "cx_norm": 0.695,
+   "cy_norm": 0.478,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.667,
+     "exit_y_norm": 0.478
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.458
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.498
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": null,
+   "cx_norm": 0.592,
+   "cy_norm": 0.933,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.564,
+     "exit_y_norm": 0.933
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.612,
+     "exit_y_norm": 0.913
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.612,
+     "exit_y_norm": 0.953
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

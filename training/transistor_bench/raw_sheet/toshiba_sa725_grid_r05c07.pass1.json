@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing horizontal and vertical bus lines, dashed boundary lines, a diode at top right, capacitors (C130, C411), resistors (R421, R425, R441, and a partial resistor), switch contacts at bottom left, and voltage/power labels (-Bp, +Bp, 20V). No transistors are present.",
+ "transistors": []
+}

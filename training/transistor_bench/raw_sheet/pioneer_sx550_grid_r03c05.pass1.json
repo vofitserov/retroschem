@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile containing tone control/potentiometer circuitry (VR1b, VR2b), switch S3, filter capacitors (C6, C7), resistors, board terminals, and one encircled NPN bipolar transistor (Q16) at the bottom-left.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q16",
+   "part_number": null,
+   "cx_norm": 0.072,
+   "cy_norm": 0.911,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.044,
+     "exit_y_norm": 0.911
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.094,
+     "exit_y_norm": 0.892
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.094,
+     "exit_y_norm": 0.931
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

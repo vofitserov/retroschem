@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Passive tone/filter and balance control section containing the BALANCE potentiometer (VR601), shielded cable (YE), LOUDNESS control (VR602), HIGH FILTER (SW601-1), LOW FILTER (SW601-2), and associated resistors and capacitors (R601-R610, C601-C610, R701-R716, C701-C706). No transistors are present in this tile.",
+ "transistors": []
+}

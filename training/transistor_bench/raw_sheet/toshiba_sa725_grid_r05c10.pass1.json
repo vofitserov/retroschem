@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains portions of the STK-463 hybrid power amplifier IC (Q501-1 and Q501-2, drawn as triangular amplifier blocks with numbered pins) and surrounding passive components (resistors R505-R508, capacitors C505-C506). No discrete transistor symbols are present.",
+ "transistors": []
+}

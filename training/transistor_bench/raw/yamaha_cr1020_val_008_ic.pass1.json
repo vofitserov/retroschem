@@ -1,0 +1,69 @@
+{
+ "tile_summary": "Schematic tile showing two PNP bipolar transistors (TR117 and TR118) with associated biasing resistors, trimmer VR105, Zener diode D108, LC filter networks (L104/C153, L105/C154), and an IC104 voltage table.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": "TR117",
+   "part_number": null,
+   "cx_norm": 0.123,
+   "cy_norm": 0.505,
+   "half_size_norm": 0.027,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.096,
+     "exit_y_norm": 0.505
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.132,
+     "exit_y_norm": 0.467
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.132,
+     "exit_y_norm": 0.543
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR118",
+   "part_number": null,
+   "cx_norm": 0.334,
+   "cy_norm": 0.588,
+   "half_size_norm": 0.027,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.307,
+     "exit_y_norm": 0.588
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.346,
+     "exit_y_norm": 0.55
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.346,
+     "exit_y_norm": 0.626
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

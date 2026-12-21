@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This tile shows a signal meter (top-left), capacitors C304 and C307 (top-right), resistors 270K, R413, and R429, and jack PB-1/PJ402-1 (bottom). Although the transistor part number 2SC1815(Y,GR) is printed near the bottom-left, no transistor symbols are visible in this tile.",
+ "transistors": []
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Power supply input section showing board terminals (BL, RE, OR, YE, BE), fuses F803 and F804, rectifier diodes (D803 and partial diodes), capacitors (C824, C821, C813, and partial capacitors), and a ground symbol. No transistors are present in this tile.",
+ "transistors": []
+}

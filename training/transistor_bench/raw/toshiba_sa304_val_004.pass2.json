@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile showing 1st AMP and SUB DRIVE stages with three complete circled bipolar transistors (TR13 npn, TR01 pnp, TR03 npn). Three additional transistor circles are barely grazed on the right edge without visible base bars or leads.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR13",
+   "part_number": null,
+   "cx_norm": 0.383,
+   "cy_norm": 0.274,
+   "half_size_norm": 0.055,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.328,
+     "exit_y_norm": 0.274
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.411,
+     "exit_y_norm": 0.226
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.411,
+     "exit_y_norm": 0.321
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR01",
+   "part_number": "TSA495-Y",
+   "cx_norm": 0.648,
+   "cy_norm": 0.35,
+   "half_size_norm": 0.055,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.594,
+     "exit_y_norm": 0.35
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.673,
+     "exit_y_norm": 0.301
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.673,
+     "exit_y_norm": 0.399
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR03",
+   "part_number": "2SC734",
+   "cx_norm": 0.828,
+   "cy_norm": 0.461,
+   "half_size_norm": 0.056,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.772,
+     "exit_y_norm": 0.461
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.858,
+     "exit_y_norm": 0.415
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.858,
+     "exit_y_norm": 0.507
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

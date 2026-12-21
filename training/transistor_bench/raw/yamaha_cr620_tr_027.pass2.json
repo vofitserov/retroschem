@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Tone control stage schematic tile containing three NPN bipolar transistors (one partially clipped on the left border, TR503, and TR505) labeled 2SC1815 Y,GR x 3, along with surrounding resistors, capacitors, and tone potentiometers VR502 and VR503.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.033,
+   "cy_norm": 0.64,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.64
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.058,
+     "exit_y_norm": 0.606
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.058,
+     "exit_y_norm": 0.674
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR503",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.17,
+   "cy_norm": 0.576,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.128,
+     "exit_y_norm": 0.576
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.193,
+     "exit_y_norm": 0.542
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.193,
+     "exit_y_norm": 0.61
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR505",
+   "part_number": "2SC1815 Y,GR",
+   "cx_norm": 0.275,
+   "cy_norm": 0.64,
+   "half_size_norm": 0.042,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.233,
+     "exit_y_norm": 0.64
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.3,
+     "exit_y_norm": 0.606
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.3,
+     "exit_y_norm": 0.674
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

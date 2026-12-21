@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "upper-right angled lead, pointing OUT (away from the base bar)",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "E",
+   "side": "U"
+  },
+  {
+   "name": "C",
+   "side": "D"
+  }
+ ]
+}

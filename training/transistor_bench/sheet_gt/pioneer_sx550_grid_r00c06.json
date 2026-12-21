@@ -1,0 +1,99 @@
+{
+ "tile_id": "pioneer_sx550_grid_r00c06",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx550",
+ "image_path": "training/transistor_bench/sheet_tiles/pioneer_sx550_grid_r00c06.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  6000,
+  0,
+  7400,
+  1400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "Q2",
+   "part_number": "2SK30AW",
+   "cx_norm": 0.14,
+   "cy_norm": 0.911,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.14,
+     "exit_y_norm": 0.939
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.114,
+     "exit_y_norm": 0.9
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.166,
+     "exit_y_norm": 0.9
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "njf",
+    "terminals": [
+     {
+      "name": "G",
+      "side": "D",
+      "exit_x_norm": 0.14,
+      "exit_y_norm": 0.939
+     },
+     {
+      "name": "S",
+      "side": "L",
+      "exit_x_norm": 0.114,
+      "exit_y_norm": 0.9
+     },
+     {
+      "name": "D",
+      "side": "R",
+      "exit_x_norm": 0.166,
+      "exit_y_norm": 0.9
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "njf",
+     "sides": {
+      "B": "D",
+      "E": "L",
+      "C": "R"
+     },
+     "arrow": "JFET gate lead on the bottom carries an arrowhead pointing up toward the horizontal channel bar (IN)."
+    },
+    {
+     "type": "njf",
+     "sides": {
+      "B": "D",
+      "E": "L",
+      "C": "R"
+     },
+     "arrow": "The arrowhead is on the bottom (gate) lead, pointing upward toward the horizontal channel bar (IN)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

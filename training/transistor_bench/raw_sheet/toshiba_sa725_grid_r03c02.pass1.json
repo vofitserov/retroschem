@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Schematic tile showing passive components (L106, L105, C001, TC03, C115, resistors, capacitors, ground symbols) and one partial bipolar transistor symbol cut off at the bottom-right corner.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.995,
+   "cy_norm": 1.015,
+   "half_size_norm": 0.075,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    }
+   ],
+   "confidence": "low"
+  }
+ ]
+}

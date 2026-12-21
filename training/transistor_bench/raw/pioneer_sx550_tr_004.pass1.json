@@ -1,0 +1,165 @@
+{
+ "tile_summary": "Power amplifier driver and output stage section containing 5 bipolar transistors (3 NPN: Q3, Q5, Q9; 2 PNP: Q7, Q11), all drawn with envelope circles.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q5",
+   "part_number": "2SC1211",
+   "cx_norm": 0.504,
+   "cy_norm": 0.145,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.465,
+     "exit_y_norm": 0.145
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.53,
+     "exit_y_norm": 0.11
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.53,
+     "exit_y_norm": 0.18
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "Q9",
+   "part_number": null,
+   "cx_norm": 0.659,
+   "cy_norm": 0.145,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.62,
+     "exit_y_norm": 0.145
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.685,
+     "exit_y_norm": 0.11
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.685,
+     "exit_y_norm": 0.18
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "Q3",
+   "part_number": null,
+   "cx_norm": 0.316,
+   "cy_norm": 0.646,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.277,
+     "exit_y_norm": 0.646
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.343,
+     "exit_y_norm": 0.61
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.343,
+     "exit_y_norm": 0.68
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "pnp",
+   "refdes": "Q7",
+   "part_number": "2SA697",
+   "cx_norm": 0.507,
+   "cy_norm": 0.645,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.468,
+     "exit_y_norm": 0.645
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.533,
+     "exit_y_norm": 0.61
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.533,
+     "exit_y_norm": 0.68
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "pnp",
+   "refdes": "Q11",
+   "part_number": null,
+   "cx_norm": 0.659,
+   "cy_norm": 0.644,
+   "half_size_norm": 0.039,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.62,
+     "exit_y_norm": 0.644
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.686,
+     "exit_y_norm": 0.61
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.686,
+     "exit_y_norm": 0.68
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

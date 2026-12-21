@@ -1,0 +1,197 @@
+{
+ "tile_summary": "IF amplifier and detector/muting section containing 6 visible NPN bipolar transistors (TR101, TR102, TR104, a partially clipped differential pair partner on the top-right edge, TR106, and TR107).",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR101",
+   "part_number": "2SC2240 (GR,BL)",
+   "cx_norm": 0.444,
+   "cy_norm": 0.134,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.415,
+     "exit_y_norm": 0.134
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.463,
+     "exit_y_norm": 0.111
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.463,
+     "exit_y_norm": 0.157
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR102",
+   "part_number": "2SC1815 (Y,GR) or 2SC2320 (E,F)",
+   "cx_norm": 0.659,
+   "cy_norm": 0.134,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.63,
+     "exit_y_norm": 0.134
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.679,
+     "exit_y_norm": 0.111
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.679,
+     "exit_y_norm": 0.157
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": "2SC1815 or 2SC2320",
+   "cx_norm": 0.901,
+   "cy_norm": 0.079,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.872,
+     "exit_y_norm": 0.079
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.92,
+     "exit_y_norm": 0.056
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.922,
+     "exit_y_norm": 0.099
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC1815 or 2SC2320",
+   "cx_norm": 0.984,
+   "cy_norm": 0.079,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.966,
+     "exit_y_norm": 0.056
+    },
+    {
+     "name": "E",
+     "side": "L",
+     "exit_x_norm": 0.964,
+     "exit_y_norm": 0.099
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.661,
+   "cy_norm": 0.964,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "R",
+     "exit_x_norm": 0.69,
+     "exit_y_norm": 0.964
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.642,
+     "exit_y_norm": 0.941
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.642,
+     "exit_y_norm": 0.987
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q6",
+   "type": "npn",
+   "refdes": "TR107",
+   "part_number": null,
+   "cx_norm": 0.884,
+   "cy_norm": 0.943,
+   "half_size_norm": 0.029,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "U",
+     "exit_x_norm": 0.884,
+     "exit_y_norm": 0.914
+    },
+    {
+     "name": "C",
+     "side": "L",
+     "exit_x_norm": 0.861,
+     "exit_y_norm": 0.962
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.907,
+     "exit_y_norm": 0.962
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Power driver stage containing IC703 (IG02980), resistors (R717, R721, R723, R725, R727), capacitors (C721, C723, C725, C727, C729, C731, C733, C735), and inductor L701. No discrete transistor symbols are present in this tile.",
+ "transistors": []
+}

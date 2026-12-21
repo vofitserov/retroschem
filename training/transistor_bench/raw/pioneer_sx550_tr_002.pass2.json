@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Tile contains one partially visible NPN bipolar transistor (Q9) cut by the left border, along with test points 33/34, resistors R41 and R43, text 'Q11, Q12 2SB596', and part of a numbered switch/connector.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q9",
+   "part_number": null,
+   "cx_norm": -0.01,
+   "cy_norm": 0.842,
+   "half_size_norm": 0.04,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.024,
+     "exit_y_norm": 0.804
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.024,
+     "exit_y_norm": 0.88
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

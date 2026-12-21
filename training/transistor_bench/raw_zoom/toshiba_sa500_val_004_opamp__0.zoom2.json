@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "bottom gate lead pointing IN (upward) toward the channel bar",
+ "type": "njf",
+ "terminals": [
+  {
+   "name": "G",
+   "side": "D"
+  },
+  {
+   "name": "S",
+   "side": "L"
+  },
+  {
+   "name": "D",
+   "side": "R"
+  }
+ ]
+}

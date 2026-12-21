@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "The upper-left angled lead has no arrowhead, and the lower-left emitter lead is cropped off at the bottom edge of the image; inferred as lower-left pointing OUT (away from the base bar).",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "R"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

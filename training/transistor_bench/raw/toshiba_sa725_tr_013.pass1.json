@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing power bus lines (-Bp, +Bp), a dashed board boundary, resistors (R421, R422, R423, R425), potentiometers (R441 and adjacent), capacitors (C407, C408, C409, C411, C423), a ground symbol, voltage callouts (20V, 0V), and a partial switch on the left edge. No transistors are present.",
+ "transistors": []
+}

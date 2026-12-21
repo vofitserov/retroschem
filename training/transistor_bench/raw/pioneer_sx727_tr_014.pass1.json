@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing unit terminal pins (5, 8, 10, 16, 20, 7, 13, 21, 24), dial pointer lamp (0.065A), signal meter with capacitor C6 (220/10), and two rotary switch wafers. No transistors are present in this tile.",
+ "transistors": []
+}

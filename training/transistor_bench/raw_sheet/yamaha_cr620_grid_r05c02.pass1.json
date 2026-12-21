@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Input/output pin jacks (PJ401-1, PJ402-2, PJ403-1, PJ403-2), a four-gang REC OUT selector switch (SW401), a horizontal ground bus, and interconnecting wires. No transistors are present in this tile.",
+ "transistors": []
+}

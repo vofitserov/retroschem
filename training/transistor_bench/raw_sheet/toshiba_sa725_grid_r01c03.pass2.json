@@ -1,0 +1,37 @@
+{
+ "tile_summary": "Front-end block schematic tile containing one circled NPN RF transistor (2SC535) feeding an IF transformer (IFT), surrounded by passive biasing and coupling components.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC535",
+   "cx_norm": 0.516,
+   "cy_norm": 0.519,
+   "half_size_norm": 0.084,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.432,
+     "exit_y_norm": 0.519
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.558,
+     "exit_y_norm": 0.447
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.555,
+     "exit_y_norm": 0.593
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

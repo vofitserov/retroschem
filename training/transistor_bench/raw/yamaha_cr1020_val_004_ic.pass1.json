@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile showing the touch-tuning/AFC switching section with three encircled bipolar transistors (TR104, TR105 as NPN and TR106 as PNP) arranged diagonally in the lower-center area.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR104",
+   "part_number": null,
+   "cx_norm": 0.537,
+   "cy_norm": 0.792,
+   "half_size_norm": 0.035,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.502,
+     "exit_y_norm": 0.792
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.551,
+     "exit_y_norm": 0.755
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.551,
+     "exit_y_norm": 0.829
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR105",
+   "part_number": null,
+   "cx_norm": 0.616,
+   "cy_norm": 0.706,
+   "half_size_norm": 0.035,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.581,
+     "exit_y_norm": 0.706
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.627,
+     "exit_y_norm": 0.668
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.627,
+     "exit_y_norm": 0.744
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "pnp",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.691,
+   "cy_norm": 0.618,
+   "half_size_norm": 0.035,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.618
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.704,
+     "exit_y_norm": 0.58
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.704,
+     "exit_y_norm": 0.656
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

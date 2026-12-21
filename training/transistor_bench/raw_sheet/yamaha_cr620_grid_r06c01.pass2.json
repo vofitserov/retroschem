@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile showing three circled NPN bipolar transistors (TR402, TR404, TR406) in an amplifier stage in the upper portion, with parts legend and area tables in the lower portion.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR402",
+   "part_number": "2SC2240(GR,BL) or 2SC2300",
+   "cx_norm": 0.257,
+   "cy_norm": 0.101,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.227,
+     "exit_y_norm": 0.101
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.275,
+     "exit_y_norm": 0.077
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.275,
+     "exit_y_norm": 0.125
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR404",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.438,
+   "cy_norm": 0.141,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.408,
+     "exit_y_norm": 0.141
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.454,
+     "exit_y_norm": 0.116
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.454,
+     "exit_y_norm": 0.166
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR406",
+   "part_number": "2SC1815(Y,GR) or 2SC2320(E,F)",
+   "cx_norm": 0.506,
+   "cy_norm": 0.094,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.476,
+     "exit_y_norm": 0.094
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.524,
+     "exit_y_norm": 0.069
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.524,
+     "exit_y_norm": 0.119
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

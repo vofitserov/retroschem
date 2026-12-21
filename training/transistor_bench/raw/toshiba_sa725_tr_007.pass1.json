@@ -1,0 +1,37 @@
+{
+ "tile_summary": "One NPN bipolar transistor (Q102, 2SC941-Y) in a circle, coupled via C115 to L105 on the left, with emitter resistors R114/R115 below and collector feeding transformer T102 on the right.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "Q102",
+   "part_number": "2SC941-Y",
+   "cx_norm": 0.518,
+   "cy_norm": 0.624,
+   "half_size_norm": 0.086,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.433,
+     "exit_y_norm": 0.625
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.558,
+     "exit_y_norm": 0.545
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.561,
+     "exit_y_norm": 0.7
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

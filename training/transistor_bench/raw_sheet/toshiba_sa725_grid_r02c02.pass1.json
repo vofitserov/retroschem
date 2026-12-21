@@ -1,0 +1,37 @@
+{
+ "tile_summary": "FM/AM local oscillator circuit section containing one NPN bipolar transistor (2SC461) drawn inside a circle, along with resonant tank coil, variable capacitors, resistors, and coupling capacitors.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC461",
+   "cx_norm": 0.8,
+   "cy_norm": 0.61,
+   "half_size_norm": 0.085,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.715,
+     "exit_y_norm": 0.615
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.823,
+     "exit_y_norm": 0.53
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.825,
+     "exit_y_norm": 0.695
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

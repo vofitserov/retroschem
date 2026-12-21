@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Lower-right angled lead carries the arrowhead pointing away from the base bar (OUT).",
+ "type": "npn",
+ "terminals": [
+  {
+   "name": "B",
+   "side": "L"
+  },
+  {
+   "name": "C",
+   "side": "U"
+  },
+  {
+   "name": "E",
+   "side": "D"
+  }
+ ]
+}

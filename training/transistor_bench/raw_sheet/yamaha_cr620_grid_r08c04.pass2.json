@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Contains two 5-pin DIN connector circuits (TUNERC BOARD) with associated resistors (R437-R444, R448), ground symbols, and connections to REC1 JACK and PB2 JACK, plus a 2.2M resistor at the top. No transistor symbols are present in this tile.",
+ "transistors": []
+}

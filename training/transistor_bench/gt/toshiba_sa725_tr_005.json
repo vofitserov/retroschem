@@ -1,0 +1,99 @@
+{
+ "tile_id": "toshiba_sa725_tr_005",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "image_path": "training/tiles_1000/images/toshiba_sa725_tr_005.png",
+ "image_size": [
+  1344,
+  1232
+ ],
+ "native_xyxy": [
+  2700,
+  2812,
+  4044,
+  4044
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.312,
+   "cy_norm": 0.043,
+   "half_size_norm": 0.085,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.228,
+     "exit_y_norm": 0.043
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.338,
+     "exit_y_norm": 0.131
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.228,
+      "exit_y_norm": 0.043
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": null,
+      "exit_y_norm": null
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.338,
+      "exit_y_norm": 0.131
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Arrowhead is on the lower-right angled lead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the vertical base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

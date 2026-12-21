@@ -1,0 +1,4 @@
+{
+ "tile_summary": "This schematic tile contains a portion of a dashed module boundary with resistor R210 (12K) on the left, three vertical wires in the center, a printed transistor part number '2SC496-Y' at the top (with no transistor symbol visible in the tile), and part of a power supply rectifier bridge with capacitor C909 and resistors R905 and R907 on the right. No transistor symbols are present in this tile.",
+ "transistors": []
+}

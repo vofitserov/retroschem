@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile containing IF transformer/filter T103, diode D101 (1S1555), resistors R116 (150K) and R117 (820), label R118 (47K), capacitors, ground symbols, and voltage annotations (0.7V, 3V). No transistors are present in this tile.",
+ "transistors": []
+}

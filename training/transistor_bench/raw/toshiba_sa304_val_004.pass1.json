@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Three complete bipolar transistors (TR13 npn, TR01 pnp, TR03 npn) are visible in the upper-middle and right-middle regions of the tile, along with several tiny edge-clipped circle arcs on the right and bottom borders whose transistor bodies are not visible.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR13",
+   "part_number": null,
+   "cx_norm": 0.383,
+   "cy_norm": 0.274,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.326,
+     "exit_y_norm": 0.274
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.411,
+     "exit_y_norm": 0.223
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.411,
+     "exit_y_norm": 0.325
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": "TR01",
+   "part_number": "TSA495-Y",
+   "cx_norm": 0.65,
+   "cy_norm": 0.35,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.593,
+     "exit_y_norm": 0.35
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.673,
+     "exit_y_norm": 0.298
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.673,
+     "exit_y_norm": 0.402
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR03",
+   "part_number": "2SC734",
+   "cx_norm": 0.827,
+   "cy_norm": 0.461,
+   "half_size_norm": 0.057,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.77,
+     "exit_y_norm": 0.461
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.86,
+     "exit_y_norm": 0.416
+    },
+    {
+     "name": "E",
+     "side": "R",
+     "exit_x_norm": 0.86,
+     "exit_y_norm": 0.506
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "arrow_observation": "Bottom gate lead (partially obscured/blobby from scan) pointing upward toward the channel bar (IN)",
+ "type": "njf",
+ "terminals": [
+  {
+   "name": "G",
+   "side": "D"
+  },
+  {
+   "name": "S",
+   "side": "L"
+  },
+  {
+   "name": "D",
+   "side": "R"
+  }
+ ]
+}

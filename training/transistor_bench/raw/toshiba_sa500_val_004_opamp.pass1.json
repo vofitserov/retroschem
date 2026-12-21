@@ -1,0 +1,101 @@
+{
+ "tile_summary": "Schematic tile showing two IF amplifier IC triangles, ceramic filters CF02 and CF03, IF transformers IT03 and IT04, one N-channel JFET (TR05, 2SK19-GR) in the middle section, and two NPN bipolar transistors in the lower section.",
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "njf",
+   "refdes": "TR05",
+   "part_number": "2SK19-GR",
+   "cx_norm": 0.372,
+   "cy_norm": 0.446,
+   "half_size_norm": 0.046,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "G",
+     "side": "D",
+     "exit_x_norm": 0.371,
+     "exit_y_norm": 0.493
+    },
+    {
+     "name": "S",
+     "side": "L",
+     "exit_x_norm": 0.326,
+     "exit_y_norm": 0.432
+    },
+    {
+     "name": "D",
+     "side": "R",
+     "exit_x_norm": 0.418,
+     "exit_y_norm": 0.432
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.09,
+   "cy_norm": 0.822,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.042,
+     "exit_y_norm": 0.821
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.105,
+     "exit_y_norm": 0.774
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.105,
+     "exit_y_norm": 0.87
+    }
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.513,
+   "cy_norm": 0.82,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.465,
+     "exit_y_norm": 0.819
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.531,
+     "exit_y_norm": 0.774
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.531,
+     "exit_y_norm": 0.869
+    }
+   ],
+   "confidence": "high"
+  }
+ ]
+}

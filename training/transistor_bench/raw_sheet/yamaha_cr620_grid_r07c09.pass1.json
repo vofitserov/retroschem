@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing board boundary terminals (+B1, +B2, -B1, L1-L6), four dial/meter lamps, resistor R816 (2.2K), and LED/diode D808 (SLP141B). No transistors are present in this tile.",
+ "transistors": []
+}

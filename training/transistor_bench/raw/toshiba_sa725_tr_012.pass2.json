@@ -1,0 +1,4 @@
+{
+ "tile_summary": "Schematic tile showing wiring, dashed section boundaries, a diode (D90...), capacitors (C911, C511, C501), a resistor (R517), voltage test points (30V, 29.5V, 0V), and partial labels for an STK module (Q5... STK...). No transistor symbols are present in this tile.",
+ "transistors": []
+}

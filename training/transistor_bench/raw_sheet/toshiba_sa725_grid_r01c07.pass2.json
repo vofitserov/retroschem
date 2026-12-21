@@ -1,0 +1,4 @@
+{
+ "tile_summary": "MPX section schematic area containing resistors (R203, R204, R205, R206, R221), capacitors (C202, C205, C206), voltage labels (12V, 10V, 5.6V, 5.4V), and a partial switch contact at top-left. No transistors are present in this tile.",
+ "transistors": []
+}
