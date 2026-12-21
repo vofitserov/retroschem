@@ -1772,8 +1772,11 @@ def _promote_boundary_edge_ports(
     flag_to_root: Dict[int, int],
     w: int,
     h: int,
+    *,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> List[Dict[str, Any]]:
     """Step 3g: Promote unlabeled component-connected wires exiting the image border into `EXT_{L,R,T,B}*` ports."""
+    ml, mt, mr, mb = seam_margins_px or (0, 0, 0, 0)
     edge_tol = max(12.0, min(28.0, 0.025 * min(w, h)))
     existing_pts: List[Tuple[float, float]] = [(float(nf["cx"]), float(nf["cy"])) for nf in flags_list]
     existing_pts.extend((float(g.cx), float(g.cy)) for g in valid_gnds)
@@ -1787,16 +1790,16 @@ def _promote_boundary_edge_ports(
         if s.orient == "H":
             x_lo, x_hi = min(s.x1, s.x2), max(s.x1, s.x2)
             sy = 0.5 * (s.y1 + s.y2)
-            if x_lo <= edge_tol:
+            if ml == 0 and x_lo <= edge_tol:
                 cands.append(("L", x_lo, sy, s.id))
-            if x_hi >= (w - 1) - edge_tol:
+            if mr == 0 and x_hi >= (w - 1) - edge_tol:
                 cands.append(("R", x_hi, sy, s.id))
         else:
             y_lo, y_hi = min(s.y1, s.y2), max(s.y1, s.y2)
             sx = 0.5 * (s.x1 + s.x2)
-            if y_lo <= edge_tol:
+            if mt == 0 and y_lo <= edge_tol:
                 cands.append(("T", sx, y_lo, s.id))
-            if y_hi >= (h - 1) - edge_tol:
+            if mb == 0 and y_hi >= (h - 1) - edge_tol:
                 cands.append(("B", sx, y_hi, s.id))
 
     promoted: List[Dict[str, Any]] = []
@@ -1849,13 +1852,56 @@ def _prune_unanchored_pixel_segments(
     comp_roots: Set[int],
     root_to_name: Dict[int, str],
     stroke_w: float,
+    *,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
+    img_wh: Optional[Tuple[int, int]] = None,
 ) -> Tuple[List[TraceSegment], Set[str]]:
     """Step 4b: Drop 0-component floating lines and iteratively peel unanchored dead-end leaf segments."""
     comp_net_names: Set[str] = {root_to_name[r] for r in comp_roots if r in root_to_name}
-    anchored_segs = [s for s in trace_segs if s.net_name in comp_net_names]
+    seam_sids: Set[int] = set()
+    keep_net_names: Set[str] = set(comp_net_names)
+    if seam_margins_px is not None and img_wh is not None and any(m > 0 for m in seam_margins_px):
+        ml, mt, mr, mb = seam_margins_px
+        iw, ih = img_wh
+
+        def _in_seam(x: float, y: float) -> bool:
+            return (
+                (ml > 0 and x <= ml)
+                or (mr > 0 and x >= iw - mr)
+                or (mt > 0 and y <= mt)
+                or (mb > 0 and y >= ih - mb)
+            )
+
+        by_net_all: Dict[str, List[TraceSegment]] = defaultdict(list)
+        for s in trace_segs:
+            by_net_all[s.net_name].append(s)
+            if _in_seam(s.x1, s.y1) or _in_seam(s.x2, s.y2):
+                seam_sids.add(s.id)
+        # Only keep a 0-component corridor net if it genuinely traverses from one non-sheet
+        # tile border to a DIFFERENT non-sheet tile border (avoids projecting floating boxes/text).
+        edge_tol = 36.0
+        for net_nm, nsegs in by_net_all.items():
+            if net_nm in keep_net_names:
+                continue
+            sides: Set[str] = set()
+            for s in nsegs:
+                for x, y in ((s.x1, s.y1), (s.x2, s.y2)):
+                    if ml > 0 and x <= edge_tol:
+                        sides.add("L")
+                    if mr > 0 and x >= iw - edge_tol:
+                        sides.add("R")
+                    if mt > 0 and y <= edge_tol:
+                        sides.add("T")
+                    if mb > 0 and y >= ih - edge_tol:
+                        sides.add("B")
+            if len(sides) >= 2:
+                keep_net_names.add(net_nm)
+
+    anchored_segs = [s for s in trace_segs if s.net_name in keep_net_names]
 
     anchored_sids: Set[int] = {nid for tl in raw_touches.values() for _, _, nid, *_ in tl}
     anchored_sids.update(flag_to_root.values())
+    anchored_sids.update(seam_sids)
     for sa, sb in repaired_seg_unions:
         anchored_sids.add(sa)
         anchored_sids.add(sb)
@@ -3092,12 +3138,16 @@ def _promote_border_exiting_leads(
     dotted_mask: Optional[np.ndarray],
     stroke_w: float,
     state: _TraceState,
+    *,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> None:
     """
     For still-unconnected ports near a tile border whose lead ink runs straight out to the
     border, synthesize a short border TraceSegment and promote an `EXT_{L,R,T,B}n` port.
     Appends to `trace_segs`, `promoted_boundary_flags` and `flag_to_root` in place.
     """
+    ml, mt, mr, mb = seam_margins_px or (0, 0, 0, 0)
+    seam_side = {"L": ml > 0, "T": mt > 0, "R": mr > 0, "B": mb > 0}
     h, w = solid_bin.shape[:2]
     raw_touches = state.raw_touches
     border_reach = max(28.0, min(52.0, 0.045 * float(min(w, h))))
@@ -3154,6 +3204,8 @@ def _promote_border_exiting_leads(
                 )
             )
             raw_touches[c_idx].append((px_p, py_p, new_sid, pname, eside, 0, True))
+            if seam_side.get(eside):
+                continue
             side_cnt_extra[eside] += 1
             ename = f"EXT_{eside}{side_cnt_extra[eside]}"
             while ename.upper() in used_ext_names:
@@ -3415,6 +3467,7 @@ def trace_pin_connectivity(
     external_ports: Optional[Sequence[Any]] = None,
     promote_boundary_ports: bool = True,
     prune_unanchored_segments: bool = True,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> GraphTraceResult:
     """
     Deterministic crossing-aware planar wire connectivity tracer operating directly
@@ -3485,7 +3538,8 @@ def trace_pin_connectivity(
     comp_roots = _component_net_roots(comp_elements, state)
     promoted_boundary_flags = (
         _promote_boundary_edge_ports(
-            trace_segs, state.raw_touches, flags_list, valid_gnds, comp_roots, uf, flag_to_root, w, h
+            trace_segs, state.raw_touches, flags_list, valid_gnds, comp_roots, uf, flag_to_root, w, h,
+            seam_margins_px=seam_margins_px,
         )
         if (promote_boundary_ports and comp_elements and trace_segs and comp_roots)
         else []
@@ -3494,6 +3548,7 @@ def trace_pin_connectivity(
         _promote_border_exiting_leads(
             comp_elements, trace_segs, flags_list, promoted_boundary_flags, valid_gnds, flag_to_root,
             solid_bin, comp_body_mask, el_masks, dotted_mask, stroke_w, state,
+            seam_margins_px=seam_margins_px,
         )
     all_flags_list = list(flags_list) + promoted_boundary_flags
 
@@ -3505,7 +3560,7 @@ def trace_pin_connectivity(
     if prune_unanchored_segments and comp_elements and trace_segs:
         trace_segs, surviving_px_nets = _prune_unanchored_pixel_segments(
             trace_segs, state.raw_touches, flag_to_root, valid_gnds, repaired_seg_unions, comp_roots,
-            root_to_name, stroke_w,
+            root_to_name, stroke_w, seam_margins_px=seam_margins_px, img_wh=(w, h),
         )
     else:
         surviving_px_nets = set(root_to_name.values())
@@ -4936,6 +4991,8 @@ def trace_and_project_schematic_topology(
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,
     external_ports: Optional[Sequence[Any]] = None,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
+    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel], GraphTraceResult]:
     """
     Run deterministic crossing-aware wire graph tracing and project onto the
@@ -4958,6 +5015,7 @@ def trace_and_project_schematic_topology(
         gray=gray,
         bgr=bgr,
         external_ports=external_ports,
+        seam_margins_px=seam_margins_px,
     )
     sch_wires, sch_junctions, labels = project_trace_to_schematic_grid(
         trace=trace,
@@ -4966,6 +5024,7 @@ def trace_and_project_schematic_topology(
         net_flags=net_flags,
         ocr_tokens=ocr_tokens,
         px_to_sch=px_to_sch,
+        seam_sch_bounds=seam_sch_bounds,
     )
     return sch_wires, sch_junctions, labels, trace
 
@@ -5849,6 +5908,7 @@ def enforce_strictly_connected_wires(
     comp_pin_points: Set[Tuple[int, int]],
     labels: Sequence[NetLabelModel],
     require_component_anchor: bool = True,
+    extra_anchors: Optional[Set[Tuple[int, int]]] = None,
 ) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]:
     """
     Enforce the strict zero-dangling / component-anchored schematic wire invariant in
@@ -5873,7 +5933,8 @@ def enforce_strictly_connected_wires(
         return [], list(labels)
 
     label_points: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in labels}
-    all_anchors: Set[Tuple[int, int]] = set(comp_pin_points) | label_points
+    extra_set: Set[Tuple[int, int]] = set(extra_anchors) if extra_anchors else set()
+    all_anchors: Set[Tuple[int, int]] = set(comp_pin_points) | label_points | extra_set
 
     wires_by_net: Dict[str, List[Tuple[int, int, int, int]]] = {}
     for x1, y1, x2, y2, net_name in accepted_wires:
@@ -5937,7 +5998,15 @@ def enforce_strictly_connected_wires(
             cc_comp_pins = [p for p in cc if p in comp_pin_points]
             cc_anchors = [p for p in cc if p in all_anchors]
             if require_component_anchor:
-                if len(cc_comp_pins) < 1 or len(cc_anchors) < 2:
+                ok_cc = len(cc_comp_pins) >= 1 and len(cc_anchors) >= 2
+                if not ok_cc and extra_set:
+                    cc_extra = [p for p in cc if p in extra_set]
+                    if len(cc_extra) >= 2:
+                        xs_cc = [p[0] for p in cc_extra]
+                        ys_cc = [p[1] for p in cc_extra]
+                        if (max(xs_cc) - min(xs_cc) >= 64) or (max(ys_cc) - min(ys_cc) >= 64):
+                            ok_cc = True
+                if not ok_cc:
                     continue
             else:
                 if len(cc_anchors) < 2:
@@ -7589,31 +7658,56 @@ def _emit_net_flag_labels(
                     break
 
 
+def _seam_anchor_points(
+    accepted_wires: Sequence[Tuple[int, int, int, int, str]],
+    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]],
+) -> Set[Tuple[int, int]]:
+    if seam_sch_bounds is None:
+        return set()
+    sx_lo, sy_lo, sx_hi, sy_hi = seam_sch_bounds
+    out: Set[Tuple[int, int]] = set()
+    for x1, y1, x2, y2, _ in accepted_wires:
+        for px, py in ((x1, y1), (x2, y2)):
+            if (
+                (sx_lo is not None and px <= sx_lo)
+                or (sx_hi is not None and px >= sx_hi)
+                or (sy_lo is not None and py <= sy_lo)
+                or (sy_hi is not None and py >= sy_hi)
+            ):
+                out.add((px, py))
+    return out
+
+
 def _trim_and_enforce_connected(
     accepted_wires: List[Tuple[int, int, int, int, str]],
     labels: List[NetLabelModel],
     components: Sequence[ComponentModel],
     pins: _ProjectedPinIndex,
+    *,
+    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]:
     """Trim overshoot stubs past junctions/corners, then enforce the component-anchored wire invariant."""
     pin_coord_to_tnet = pins.pin_coord_to_tnet
     real_comp_pins: Set[Tuple[int, int]] = {
         pt for pt, tn in pin_coord_to_tnet.items() if not tn.startswith("__NC_")
     }
+    seam_anchors = _seam_anchor_points(accepted_wires, seam_sch_bounds)
     protected_points: Set[Tuple[int, int]] = set(pin_coord_to_tnet.keys()) | {
         (int(lbl.x), int(lbl.y)) for lbl in labels
-    }
+    } | seam_anchors
     accepted_wires = _trim_junction_overshoot_stubs(
         accepted_wires,
         protected_points,
         two_pin_bodies=pins.two_pin_bodies,
         pin_points=set(pin_coord_to_tnet.keys()),
     )
+    seam_anchors = _seam_anchor_points(accepted_wires, seam_sch_bounds)
     return enforce_strictly_connected_wires(
         accepted_wires,
         comp_pin_points=real_comp_pins if components else set(),
         labels=labels,
         require_component_anchor=bool(components),
+        extra_anchors=seam_anchors or None,
     )
 
 
@@ -7771,6 +7865,8 @@ def project_trace_to_schematic_grid(
     net_flags: List[Dict[str, Any]],
     ocr_tokens: List[AnnotatedTextToken],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
+    *,
+    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
     """
     Unified spatially-indexed O(N) projection of a traced (or stitched multi-tile)
@@ -7790,6 +7886,25 @@ def project_trace_to_schematic_grid(
     _resolve_grid_pin_collisions(components, comp_pin_tnet)
     pins = _index_projected_pins(components, comp_pin_tnet)
     valid_proj_nets: Set[str] = set(pins.tnet_to_pin_coords.keys())
+    if seam_sch_bounds is not None:
+        sx_lo, sy_lo, sx_hi, sy_hi = seam_sch_bounds
+        net_sides: Dict[str, Set[str]] = defaultdict(set)
+        for s in trace.traced_segments:
+            if s.net_name in valid_proj_nets:
+                continue
+            gx1, gy1, gx2, gy2 = seg_grid_map.get(s.id) or (*px_to_sch(s.x1, s.y1), *px_to_sch(s.x2, s.y2))
+            for px, py in ((gx1, gy1), (gx2, gy2)):
+                if sx_lo is not None and px <= sx_lo:
+                    net_sides[s.net_name].add("L")
+                if sx_hi is not None and px >= sx_hi:
+                    net_sides[s.net_name].add("R")
+                if sy_lo is not None and py <= sy_lo:
+                    net_sides[s.net_name].add("T")
+                if sy_hi is not None and py >= sy_hi:
+                    net_sides[s.net_name].add("B")
+        for net_nm, sides in net_sides.items():
+            if len(sides) >= 2:
+                valid_proj_nets.add(net_nm)
 
     # 2. Project wires, then connect pins and heal grid-quantization splits
     ic_world_boxes = _get_ic_world_boxes(components)
@@ -7817,7 +7932,9 @@ def project_trace_to_schematic_grid(
     )
 
     # 4. Trim / enforce connectivity, straighten micro-elbows, then trim / enforce again
-    accepted_wires, labels = _trim_and_enforce_connected(wire_idx.accepted_wires, emitter.labels, components, pins)
+    accepted_wires, labels = _trim_and_enforce_connected(
+        wire_idx.accepted_wires, emitter.labels, components, pins, seam_sch_bounds=seam_sch_bounds
+    )
     accepted_wires = _straighten_pin_micro_elbows(
         accepted_wires,
         components=components,
@@ -7828,7 +7945,9 @@ def project_trace_to_schematic_grid(
         pin_coord_to_tnet=pins.pin_coord_to_tnet,
         tnet_to_pin_coords=pins.tnet_to_pin_coords,
     )
-    accepted_wires, labels = _trim_and_enforce_connected(accepted_wires, labels, components, pins)
+    accepted_wires, labels = _trim_and_enforce_connected(
+        accepted_wires, labels, components, pins, seam_sch_bounds=seam_sch_bounds
+    )
     emitter.reset(labels)
     sch_wires = [
         WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)

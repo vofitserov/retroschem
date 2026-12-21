@@ -2011,6 +2011,7 @@ def extract_line_layer(
     *,
     resize_scale: float = 1.0,
     grid_scale_mult: float = 1.0,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> LineLayer:
     """
     Layer 4 — Line Layer:
@@ -2225,6 +2226,16 @@ def extract_line_layer(
                     max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
                 )
 
+    seam_sch_bounds = None
+    if seam_margins_px is not None:
+        ml, mt, mr, mb = seam_margins_px
+        seam_sch_bounds = (
+            px_to_sch(float(ml), 0.0)[0] if ml > 0 else None,
+            px_to_sch(0.0, float(mt))[1] if mt > 0 else None,
+            px_to_sch(float(w - mr), 0.0)[0] if mr > 0 else None,
+            px_to_sch(0.0, float(h - mb))[1] if mb > 0 else None,
+        )
+
     sch_wires, sch_junctions, labels, trace_result = trace_and_project_schematic_topology(
         no_text_bin=wire_no_text_bin,
         vg=comp_layer.vector_graph,
@@ -2239,6 +2250,8 @@ def extract_line_layer(
         gray=bg_layer.orig_gray,
         bgr=bg_layer.orig_bgr,
         external_ports=comp_layer.external_ports,
+        seam_margins_px=seam_margins_px,
+        seam_sch_bounds=seam_sch_bounds,
     )
 
     # Drop any disconnected orphan `ext_port` component whose pin `"1"` did not connect
