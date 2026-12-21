@@ -275,10 +275,13 @@ def agree(tids: List[str]) -> Dict[str, Any]:
         if not (raw / "comp_a.json").exists() or not (raw / "comp_b.json").exists() or not lp.exists():
             continue
         n += 1
-        pa = raw / "comp_a_r1.json" if (raw / "comp_a_r1.json").exists() else raw / "comp_a.json"
-        pb = raw / "comp_b_r1.json" if (raw / "comp_b_r1.json").exists() else raw / "comp_b.json"
-        A = raw_comps(json.loads(pa.read_text()))
-        B = raw_comps(json.loads(pb.read_text()))
+        def _latest_pass(prefix: str) -> Path:
+            cands = [raw / f"{prefix}{s}.json" for s in ("_fix3", "_fix2", "_fix1", "_r2", "_r1", "")]
+            cands = [p for p in cands if p.exists()]
+            return max(cands, key=lambda p: p.stat().st_mtime) if cands else raw / f"{prefix}.json"
+
+        A = raw_comps(json.loads(_latest_pass("comp_a").read_text()))
+        B = raw_comps(json.loads(_latest_pass("comp_b").read_text()))
         lab = json.loads(lp.read_text())
         F = final_comps(lab)
         compare_sets(A, B, ab)
