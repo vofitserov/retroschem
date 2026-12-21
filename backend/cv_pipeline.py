@@ -1048,6 +1048,11 @@ def _extract_schematic_from_gif(
             img_meta["orig_height"] = int(ih_cur)
     img_meta["page_rotation_deg"] = int(page_rotation_deg)
 
+    if max(ih_cur, iw_cur) > LARGE_SHEET_MIN_PX and opts.unified_tiling:
+        from .vector_decomp.tiled_layered import extract_tiled_layered
+
+        return extract_tiled_layered(bgr=bgr, img_meta=img_meta, filename=filename, opts=opts)
+
     if max(ih_cur, iw_cur) > LARGE_SHEET_MIN_PX and opts.use_vision_model and _get_vision_detector is not None:
         try:
             detector = _get_vision_detector()
