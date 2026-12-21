@@ -43,7 +43,7 @@ REPAIR_CASES = [
     ("μPC1161", "UPC1161"),
     ("µPC577H", "UPC577H"),
     ("APC577H", "UPC577H"),
-    ("C577H", "C577H"),  # RefDes-shaped: clipped-prefix repair no longer applied
+    ("C577H", "UPC577H"),  # clipped stylized 'μP' with SIP package letter 'H' (not a RefDes suffix)
     ("RC4558P-I", "RC4558P-L"),
     ("1G02920", "IG02920"),
     ("602950", "IG02950"),

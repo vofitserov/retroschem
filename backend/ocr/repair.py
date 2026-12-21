@@ -106,8 +106,10 @@ def _pn_fuzzy_lexicon(up: str) -> str:
     """Snap an unknown token to the unique known part within OCR-weighted edit distance (see fuzzy_part)."""
     if up in _KNOWN_PART_HINTS or len(up) < 4 or not any(ch.isdigit() for ch in up):
         return up
-    if _RE_REFDES.fullmatch(up) or (not any(ch.isalpha() for ch in up) and ("/" in up or "." in up)):
-        return up  # well-formed RefDes, or value-like ('100/6', '0.47') tokens are never snapped
+    if (_RE_REFDES.fullmatch(up) and not (len(up) >= 5 and up[-1] in "HFGKMNPQSTW")) or (
+        not any(ch.isalpha() for ch in up) and ("/" in up or "." in up)
+    ):
+        return up  # well-formed RefDes (excl. IC package suffixes like C577H->UPC577H), or value-like tokens
     m_rank = re.fullmatch(r"(2S[ABCDKJ][0-9A-Z]{2,5})(-" + _JIS_RANK + r")", up)
     base, rank = (m_rank.group(1), m_rank.group(2)) if m_rank else (up, "")
     # A valid (possibly uncatalogued) part only takes glyph-confusion repairs; a short bare number (a value /
