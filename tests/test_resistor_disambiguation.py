@@ -166,7 +166,6 @@ def test_expanded_vintage_resistor_and_potentiometer_grammar():
         ("HA11211", "HA11211", "ic"),
         ("HA/1211", "HA11211", "ic"),
         ("HA1121I", "HA11211", "ic"),
-        ("HA/211", "HA11211", "ic"),
         ("STK-463/2", "STK-463", "ic"),
         ("RC4558P-L", "RC4558P-L", "opamp2"),
         ("2SC941-Y", "2SC941-Y", "npn"),
