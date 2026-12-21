@@ -18,6 +18,7 @@ from ..vintage_library import get_world_pins
 TRANSISTOR_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
 ALL_ROTATIONS: Tuple[str, ...] = ("R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270")
 ROLES: Tuple[str, ...] = ("B", "C", "E")
+_MIN_NAMING_CONF = 0.5  # weaker keypoints are unreliable: their roles fall back to lead directions
 _ROLE_OF = {"B": "B", "G": "B", "C": "C", "D": "C", "E": "E", "S": "E"}
 _BJT_NAME = {"B": "B", "C": "C", "E": "E"}
 _FET_NAME = {"B": "G", "C": "D", "E": "S"}
@@ -131,7 +132,7 @@ def resolve_transistor_pins(
     kp = {}
     for p in ports:
         r = role_of(p.get("name"))
-        if r and "x" in p and "y" in p and float(p.get("conf", 1.0)) >= 0.25 and r not in kp:
+        if r and "x" in p and "y" in p and float(p.get("conf", 1.0)) >= _MIN_NAMING_CONF and r not in kp:
             kp[r] = (float(p["x"]), float(p["y"]), float(p.get("conf", 1.0)))
 
     # 1. Named roles: keypoint touches first (a dead-end lead counts unless it is a speck next to an
@@ -139,13 +140,13 @@ def resolve_transistor_pins(
     named: Dict[str, Tuple[str, float, Tuple[float, float]]] = {}
     for t in touches:
         r = role_of(t.port_name) if t.from_keypoint else None
-        if not r or r in named:
+        if not r or r in named or r not in kp:
             continue
         if t.net_name not in cands:
             if any(o.net_name in cands and math.hypot(o.x - t.x, o.y - t.y) < 0.3 * size for o in touches):
                 continue
             cands.append(t.net_name)
-        named[r] = (t.net_name, kp.get(r, (0, 0, 0.5))[2], (float(t.x), float(t.y)))
+        named[r] = (t.net_name, kp[r][2], (float(t.x), float(t.y)))
     for r, (kx, ky, kc) in kp.items():
         if r in named:
             continue

@@ -29,7 +29,7 @@ def _wrap(name):
     setattr(gt_mod, name, f)
 
 
-_wrap("_assign_touches_to_world_pins")
+_wrap("_bind_transistor_pins")
 
 
 def main() -> int:
@@ -46,10 +46,11 @@ def main() -> int:
         rows = tb.match_and_score(gts, tb.pred_list(sch), sch, {"tile_id": tid})
         print(f"=== {tid}  scale={sch.image_transform}")
         for name, a, k, res in _LOG:
-            el, comp, touches = a[1], a[2], a[4]
+            el, comp, touches = a[1], a[2], a[3]
             if comp.type not in tb.TX_TYPES:
                 continue
-            print(f" EL {comp.type} rot={comp.rotation} bbox={el.bbox} conf={el.confidence:.2f} pn={el.part_number}")
+            print(f" EL {comp.type} rot={comp.rotation} bbox={el.bbox} conf={el.confidence:.2f} pn={el.part_number} "
+                  f"ev={ {k: el.annotations.get(k) for k in ('vision_type', 'arrow_polarity', 'arrow_emitter', 'arrow_margin')} }")
             for p in el.ports:
                 print(f"    port {p.get('name')} ({p.get('x', 0):.0f},{p.get('y', 0):.0f}) conf={float(p.get('conf', 1)):.2f}")
             for t in touches:

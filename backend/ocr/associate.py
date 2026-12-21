@@ -967,6 +967,12 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
         # Unambiguous semiconductor / op-amp / IC part numbers override generic family detections
         if hint in _TRANSISTOR_TYPES and old in _TRANSISTOR_TYPES:
             new_type = hint
+            if {old, hint} == {"npn", "pnp"} and (
+                el.annotations.get("polarity_votes") or el.annotations.get("arrow_polarity") == old
+            ):
+                # A part number is often bound to a neighbouring device: it never overrides a
+                # polarity read from the symbol pixels (multi-view re-detection or arrowhead check).
+                new_type = None
         elif hint in _DIODE_TYPES and old in _DIODE_TYPES:
             new_type = hint
         elif hint == "opamp2" and old in ("opamp", "ic"):

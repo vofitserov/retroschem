@@ -17,6 +17,10 @@ def _t(x, y, net, port=None):
     return SimpleNamespace(x=x, y=y, net_name=net, port_name=port, from_keypoint=port is not None)
 
 
+def _kps(touches, conf=0.9):
+    return [{"name": t.port_name, "x": t.x, "y": t.y, "conf": conf} for t in touches if t.port_name]
+
+
 @pytest.mark.parametrize("rot", ["R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270"])
 def test_polarity_change_keeps_roles_on_their_sides(rot):
     new_rot = rotation_preserving_roles("npn", rot, "pnp")
@@ -28,16 +32,19 @@ def test_polarity_change_keeps_roles_on_their_sides(rot):
 def test_sideways_collector_binds_by_identity_and_keeps_stock_orientation():
     # B left, collector leaves RIGHT from the top-right, emitter leaves down from the bottom-right
     touches = [_t(10, 50, "NB", "B"), _t(85, 20, "NC", "C"), _t(70, 95, "NE", "E")]
-    pins, rot = resolve_transistor_pins("npn", (50, 50), 100, touches, [], lambda n: True, "R0")
+    pins, rot = resolve_transistor_pins("npn", (50, 50), 100, touches, _kps(touches), lambda n: True, "R0")
     assert pins == {"B": "NB", "C": "NC", "E": "NE"}
     assert rot == "R0"
 
 
 def test_emitter_on_top_selects_mirrored_orientation():
     touches = [_t(10, 50, "NB", "B"), _t(80, 15, "NE", "E"), _t(80, 85, "NC", "C")]
-    pins, rot = resolve_transistor_pins("npn", (50, 50), 100, touches, [], lambda n: True, "R0")
+    pins, rot = resolve_transistor_pins("npn", (50, 50), 100, touches, _kps(touches), lambda n: True, "R0")
     assert pins == {"B": "NB", "C": "NC", "E": "NE"}
     assert rot == "M180"
+    # weak keypoints do not name roles: the lead geometry decides (here: stock C up / E down)
+    pins, rot = resolve_transistor_pins("npn", (50, 50), 100, touches, _kps(touches, 0.3), lambda n: True, "R0")
+    assert pins == {"B": "NB", "C": "NE", "E": "NC"} and rot == "R0"
 
 
 def test_unnamed_rim_leads_fit_orientation_and_assignment():
@@ -50,18 +57,20 @@ def test_unnamed_rim_leads_fit_orientation_and_assignment():
 
 def test_keypoint_without_touch_names_nearest_lead():
     touches = [_t(10, 50, "NB", "B"), _t(82, 12, "NX"), _t(82, 88, "NY")]
-    ports = [{"name": "E", "x": 78, "y": 18, "conf": 0.9}, {"name": "C", "x": 78, "y": 84, "conf": 0.9}]
+    ports = _kps(touches) + [{"name": "E", "x": 78, "y": 18, "conf": 0.9}, {"name": "C", "x": 78, "y": 84, "conf": 0.9}]
     pins, rot = resolve_transistor_pins("npn", (50, 50), 100, touches, ports, lambda n: True, "R0")
     assert pins == {"B": "NB", "E": "NX", "C": "NY"}
     assert rot == "M180"
 
 
-def _el(ctype, arrow=None):
+def _el(ctype, arrow=None, votes=None):
     ann = {"arrow_polarity": arrow} if arrow else {}
+    if votes:
+        ann["polarity_votes"] = votes
     return DetectedElement(id="q", comp_type=ctype, bbox=(0, 0, 10, 10), cx=5.0, cy=5.0, annotations=ann)
 
 
-def test_part_number_never_flips_an_arrow_confirmed_polarity():
+def test_part_number_never_overrides_a_pixel_read_polarity():
     el = _el("npn")
     _refine_comp_type_from_evidence(el, "pnp", source="part_number")
     assert el.comp_type == "pnp"
@@ -71,6 +80,9 @@ def test_part_number_never_flips_an_arrow_confirmed_polarity():
     el = _el("npn", arrow="pnp")
     _refine_comp_type_from_evidence(el, "pnp", source="part_number")
     assert el.comp_type == "pnp"
+    el = _el("npn", votes={"npn": 2.0, "pnp": 1.5})
+    _refine_comp_type_from_evidence(el, "pnp", source="part_number")
+    assert el.comp_type == "npn"
     el = _el("npn")
     _refine_comp_type_from_evidence(el, "njf", source="part_number")
     assert el.comp_type == "njf"

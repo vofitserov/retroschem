@@ -279,6 +279,7 @@ def match_and_score(gts: List[Dict[str, Any]], preds: List[Dict[str, Any]], sch:
             "detected": True, "pred_type": c.type, "pred_rotation": c.rotation, "pred_refdes": c.refdes or None,
             "pred_part_number": c.part_number or None,
             "type_refined_from": (c.annotations or {}).get("type_refined_from"),
+            "evidence": {k: (c.annotations or {}).get(k) for k in ("vision_type", "arrow_polarity", "arrow_emitter", "arrow_margin", "arrow_anchors", "polarity_votes")},
             "pred_cx": round(p["cx"], 1), "pred_cy": round(p["cy"], 1), "pred_custom_pins": bool(c.custom_pins),
             "type_correct": c.type == g["type"], "family_correct": FAMILY[c.type] == FAMILY[g["type"]],
             "pred_sides": ps,
@@ -459,7 +460,6 @@ def full_mode(args) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
 
         res = extract_schematic_from_gif(img.read_bytes(), filename=img.name, options=CVOptions())
         sch = res["schematic"]
-        im = res.get("image_meta") or {}
         rot = None
         for k in ("image_meta", "meta", "img_meta"):
             if isinstance(res.get(k), dict) and "page_rotation_deg" in res[k]:

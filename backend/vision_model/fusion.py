@@ -401,7 +401,11 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
             pn_hint = pn_info.get("comp_hint")
             if pn_hint and pn_hint != el.comp_type:
                 same_fam = _family_of(pn_hint) == _family_of(el.comp_type)
-                if same_fam or (alt_cls == pn_hint) or vis_conf < 0.62:
+                # a part number never overrides a polarity read from the symbol pixels
+                blocked = {pn_hint, el.comp_type} == {"npn", "pnp"} and (
+                    bool(ann.get("polarity_votes")) or ann.get("arrow_polarity") == el.comp_type
+                )
+                if not blocked and (same_fam or (alt_cls == pn_hint) or vis_conf < 0.62):
                     ann.setdefault("type_refined_from", el.comp_type)
                     if el.comp_type in _DIODE_TYPES and pn_hint in _DIODE_TYPES:
                         sync_diode_zener_rotation(el, pn_hint)
@@ -972,6 +976,13 @@ def fuse_vision_and_vector_geometry(
     vis_elements: List[DetectedElement] = [
         _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
     ]
+    from ..vector_decomp.transistor_arrow import annotate_bjt_arrows
+    from .detector import get_detector
+    from .polarity_tta import refine_bjt_polarity
+
+    annotate_bjt_arrows(vis_elements, gray)
+    if gray is not None:
+        refine_bjt_polarity(gray, vis_elements, get_detector())
 
     # 2. Suppress vision-only `ind` FPs fired on multi-circle mechanical switches (e.g. 3-circle SPDT slide switch)
     text_ghosts_suppressed = 0
