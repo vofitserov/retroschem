@@ -306,6 +306,11 @@ def _repair_refdes_candidate(t_norm: str) -> Tuple[str, Optional[str]]:
     if m_zpad_o:
         repaired_from = repaired_from or ref_cand
         ref_cand = f"{m_zpad_o.group(1).upper()}0{m_zpad_o.group(2).upper()}"
+    # Repair vintage-scan C->G confusion on ceramic filter RefDes ('GF104' -> 'CF104', 'GF02' -> 'CF02')
+    m_gf = re.fullmatch(r"GF([1-9]\d{0,2}|0[1-9])", ref_cand)
+    if m_gf:
+        repaired_from = repaired_from or ref_cand
+        ref_cand = f"CF{m_gf.group(1)}"
     return ref_cand, repaired_from
 
 

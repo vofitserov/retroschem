@@ -32,9 +32,15 @@ from ..models import (
 from ..common.color import chromatic_mask
 from ..common.scale import param as _sp, px as _spx
 from ..netlist import point_on_segment
-from ..vintage_library import get_world_pins, snap_to_grid, transform_point
+from ..vintage_library import (
+    build_inline_transistor_custom_pins,
+    get_world_pins,
+    is_inline_transistor,
+    snap_to_grid,
+    transform_point,
+)
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from .transistor_pins import resolve_transistor_pins
+from .transistor_pins import detect_inline_transistor_pins, resolve_transistor_pins
 from .wire_repair import (
     detect_dotted_dashed_outlines,
     repair_disconnected_wires_and_pins,
@@ -4406,18 +4412,42 @@ def _bind_transistor_pins(
     touches: Sequence[PinTouch],
     trace: GraphTraceResult,
 ) -> Dict[str, str]:
-    """Identity-based traced net per transistor pin + chirality-matched orientation (all 8 transforms)."""
+    """Identity-based traced net per transistor pin + chirality-matched orientation (all 8 transforms)
+    plus inline-collector / inline-emitter custom pin geometry when traced leads exit opposite Base."""
+    tr_size = float(max(1, min(el.bbox[2], el.bbox[3])))
+    ring = (el.annotations or {}).get("body_ring")
     pin_nets, rot = resolve_transistor_pins(
         comp.type,
         (float(el.cx), float(el.cy)),
-        float(max(1, min(el.bbox[2], el.bbox[3]))),
+        tr_size,
         touches,
         el.ports or (),
         lambda n: _is_anchored_net(n, c_idx, trace.net_to_comp_indices),
         (comp.rotation or "R0").upper(),
-        ring=(el.annotations or {}).get("body_ring"),
+        ring=ring,
     )
     _set_rotation_preserving_pin_midpoint(comp, el, rot)
+
+    inline_c, inline_e = detect_inline_transistor_pins(
+        comp.type,
+        comp.rotation,
+        (float(el.cx), float(el.cy)),
+        tr_size,
+        pin_nets,
+        touches,
+        trace.traced_segments,
+        ring=ring,
+    )
+    if inline_c or inline_e:
+        cpins, cbbox = build_inline_transistor_custom_pins(comp.type, inline_c=inline_c, inline_e=inline_e)
+        comp.custom_pins = cpins
+        comp.custom_bbox = cbbox
+        if comp.annotations is None:
+            comp.annotations = {}
+        comp.annotations["bjt_inline_c"] = bool(inline_c)
+        comp.annotations["bjt_inline_e"] = bool(inline_e)
+        el.annotations["bjt_inline_c"] = bool(inline_c)
+        el.annotations["bjt_inline_e"] = bool(inline_e)
     return pin_nets
 
 
@@ -6514,7 +6544,9 @@ class _WireTrackAligner:
         """Snapshot IC obstacles and lock pins of all fixed multi-pin components."""
         self.ic_world_boxes = _get_ic_world_boxes(components)
         for comp in components:
-            if comp.custom_pins or comp.type in ("ic", "opamp", "opamp2", "transformer", "ind_tapped"):
+            if (comp.custom_pins and not is_inline_transistor(comp)) or comp.type in (
+                "ic", "opamp", "opamp2", "transformer", "ind_tapped"
+            ):
                 self.lock_comp_pins(comp)
 
     def lock_comp_pins(self, comp: ComponentModel) -> None:
@@ -6739,13 +6771,41 @@ def _align_transistors_to_tracks(
     comp_elements: Sequence[DetectedElement],
     components: Sequence[ComponentModel],
 ) -> None:
-    """3-pin transistors: lock C/E (D/S) onto their wire track and B (G) onto its orthogonal track."""
+    """3-pin transistors: lock C/E (D/S) onto their wire track and B (G) onto its orthogonal track
+    (including inline-collector / inline-emitter custom-pin BJTs/JFETs)."""
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
-        if comp.custom_pins or comp.type not in _TRANSISTOR_TYPES:
+        if comp.type not in _TRANSISTOR_TYPES:
+            continue
+        is_inl = is_inline_transistor(comp)
+        if comp.custom_pins and not is_inl:
             continue
         pa = al.comp_pin_tnet.get(comp.id, {})
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
         if len(wpins) != 3 or not pa:
+            al.lock_comp_pins(comp)
+            continue
+        if is_inl:
+            # Inline-pin transistor: each pin's transformed `side` directly gives its wire track axis!
+            dx, dy = 0, 0
+            best_dx_score = -1.0
+            best_dy_score = -1.0
+            for wp in wpins:
+                pnm = str(wp["name"])
+                tn = pa.get(pnm)
+                if not tn:
+                    continue
+                sd = str(wp.get("side") or "").upper()
+                px, py = int(wp["x"]), int(wp["y"])
+                ix, iy = al.pin_img_pos(c_idx, el, comp, pnm, tn)
+                if sd in ("T", "B"):
+                    hit = al.best_track_for_pin(tn, ix, iy, px, want_v=True, max_img_d=46.0, max_grid_shift=32)
+                    if hit is not None and hit[1] > best_dx_score:
+                        dx, best_dx_score = hit[0] - px, hit[1]
+                elif sd in ("L", "R"):
+                    hit = al.best_track_for_pin(tn, ix, iy, py, want_v=False, max_img_d=46.0, max_grid_shift=32)
+                    if hit is not None and hit[1] > best_dy_score:
+                        dy, best_dy_score = hit[0] - py, hit[1]
+            al.apply_best_shift(comp, dx, dy, pa)
             al.lock_comp_pins(comp)
             continue
         wmap = {str(wp["name"]): (int(wp["x"]), int(wp["y"])) for wp in wpins}
@@ -7386,6 +7446,8 @@ def _index_projected_pins(
                 ix.pin_coord_counts[pt] += 1
             if wp.get("side") in ("T", "B", "L", "R"):
                 ix.pin_coord_to_side[pt] = str(wp["side"])
+                if is_tr:
+                    ix.outward_pin_coords.add(pt)
             elif is_tr:
                 dx_p, dy_p = pt[0] - tr_mx, pt[1] - tr_my
                 tr_side = ("R" if dx_p >= 0 else "L") if abs(dx_p) >= abs(dy_p) else ("B" if dy_p >= 0 else "T")

@@ -163,8 +163,8 @@ def _resolve_custom_symbol_specs(
     sym_sigs: Dict[str, Tuple[Any, ...]] = {}
 
     for comp in schematic.components:
-        if comp.type in ("ind", "ind_tapped"):
-            # Tapped inductors export natively as coupled standard LTspice `SYMBOL ind` pairs + K directive
+        if comp.type in ("ind", "ind_tapped", "npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+            # Tapped inductors & inline-pin BJTs/FETs export natively as standard LTspice symbols
             continue
         cpins = getattr(comp, "custom_pins", None)
         if not cpins:
@@ -687,6 +687,27 @@ def export_ltspice_asc(
             lines.append(f"SYMATTR Value {model_name}")
             if model_name not in used_models:
                 used_models.append(model_name)
+            # If an inline-collector/emitter BJT/JFET uses `custom_pins`, emit short orthogonal
+            # bridge wires from the native LTspice symbol pin to the custom pin coordinate so
+            # every schematic wire connects seamlessly in LTspice without a custom .asy block!
+            if comp.custom_pins and comp.type in ("npn", "pnp", "njf", "pjf"):
+                stock_by_name = {
+                    p.name: (cx + transform_point(p.dx, p.dy, rot)[0], cy + transform_point(p.dx, p.dy, rot)[1])
+                    for p in sym.pins
+                }
+                for cp in comp.custom_pins:
+                    pname = str(cp.get("name", ""))
+                    spt = stock_by_name.get(pname)
+                    if spt is None:
+                        continue
+                    cdx, cdy = transform_point(int(cp.get("dx", 0)), int(cp.get("dy", 0)), rot)
+                    cpt = (cx + cdx, cy + cdy)
+                    if spt != cpt:
+                        if spt[0] == cpt[0] or spt[1] == cpt[1]:
+                            lines.append(f"WIRE {spt[0]} {spt[1]} {cpt[0]} {cpt[1]}")
+                        else:
+                            lines.append(f"WIRE {spt[0]} {spt[1]} {spt[0]} {cpt[1]}")
+                            lines.append(f"WIRE {spt[0]} {cpt[1]} {cpt[0]} {cpt[1]}")
         elif comp.type == "opamp":
             lines.append("SYMATTR Value opamp")
             ann = comp.annotations or {}

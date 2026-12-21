@@ -947,7 +947,7 @@ def _associate_sheet_ocr(
 ) -> Tuple[List[Any], List[TextNoteModel]]:
     """Run sheet-level OCR association (`annotate_large_sheet_elements`) on stitched components & tokens."""
     from ..ocr.large_sheet import annotate_large_sheet_elements, reconcile_polcap_diode_spatial
-    from ..vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS, normalize_vintage_value
+    from ..vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS, is_inline_transistor, normalize_vintage_value
     from ..vision_model.fusion import _reconcile_borderline_classes_with_ocr
     from .layers import _merge_element_annotations, _update_component_type_preserving_pins
     from .schema import DetectedElement
@@ -1003,7 +1003,7 @@ def _associate_sheet_ocr(
         comp = components[idx]
         if mode == "full":
             new_rot = el.rotation
-            if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and not comp.custom_pins:
+            if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and (not comp.custom_pins or is_inline_transistor(comp)):
                 new_rot = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
             if el.comp_type != comp.type or new_rot != comp.rotation:
                 _update_component_type_preserving_pins(comp, el.comp_type, new_rot, wires=wire_models)

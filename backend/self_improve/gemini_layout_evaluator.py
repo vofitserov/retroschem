@@ -1303,10 +1303,21 @@ def _draw_component_on_canvas(
         circle(48, 48, 28, w=2.0, fill=body_fill)
         line(0, 48, 36, 48)
         line(36, 28, 36, 68, 3.2)
+        cp_map = {str(cp.get("name", "")): (int(cp.get("dx", 0)), int(cp.get("dy", 0))) for cp in (comp.custom_pins or ())}
+        top_pt = cp_map.get("C" if ct == "npn" else "E", (64, 0))
+        bot_pt = cp_map.get("E" if ct == "npn" else "C", (64, 96))
         line(36, 38, 64, 18)
-        line(64, 18, 64, 0)
+        if top_pt[0] > 64:
+            line(64, 18, 64, top_pt[1])
+            line(64, top_pt[1], top_pt[0], top_pt[1])
+        else:
+            line(64, 18, 64, 0)
         line(36, 58, 64, 78)
-        line(64, 78, 64, 96)
+        if bot_pt[0] > 64:
+            line(64, 78, 64, bot_pt[1])
+            line(64, bot_pt[1], bot_pt[0], bot_pt[1])
+        else:
+            line(64, 78, 64, 96)
         if ct == "npn":
             poly([(58, 74), (48, 72), (53, 65)], closed=True, fill=stroke)
         else:
@@ -1315,10 +1326,21 @@ def _draw_component_on_canvas(
     elif ct in ("njf", "pjf"):
         circle(38, 48, 26, w=2.0, fill=body_fill)
         line(30, 24, 30, 72, 3.0)
+        cp_map = {str(cp.get("name", "")): (int(cp.get("dx", 0)), int(cp.get("dy", 0))) for cp in (comp.custom_pins or ())}
+        top_pt = cp_map.get("D" if ct == "njf" else "S", (48, 0))
+        bot_pt = cp_map.get("S" if ct == "njf" else "D", (48, 96))
         line(30, 32, 48, 32)
-        line(48, 32, 48, 0)
+        if top_pt[0] > 48:
+            line(48, 32, 48, top_pt[1])
+            line(48, top_pt[1], top_pt[0], top_pt[1])
+        else:
+            line(48, 32, 48, 0)
         line(30, 64, 48, 64)
-        line(48, 64, 48, 96)
+        if bot_pt[0] > 48:
+            line(48, 64, 48, bot_pt[1])
+            line(48, bot_pt[1], bot_pt[0], bot_pt[1])
+        else:
+            line(48, 64, 48, 96)
         line(0, 64, 30, 64)
         if ct == "njf":
             poly([(29, 64), (20, 59), (20, 69)], closed=True, fill=stroke)

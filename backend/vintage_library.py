@@ -761,6 +761,24 @@ def transform_point(dx: int, dy: int, rotation: str) -> Tuple[int, int]:
     return dx, dy
 
 
+_SIDE_TO_VEC: Dict[str, Tuple[int, int]] = {
+    "T": (0, -1),
+    "B": (0, 1),
+    "L": (-1, 0),
+    "R": (1, 0),
+}
+_VEC_TO_SIDE: Dict[Tuple[int, int], str] = {v: k for k, v in _SIDE_TO_VEC.items()}
+
+
+def transform_side(side: str, rotation: str = "R0") -> str:
+    """Rotate/mirror a cardinal pin side ('T'|'B'|'L'|'R') through LTspice `rotation`."""
+    su = (side or "").strip().upper()
+    vec = _SIDE_TO_VEC.get(su)
+    if vec is None:
+        return su
+    return _VEC_TO_SIDE.get(transform_point(vec[0], vec[1], rotation), su)
+
+
 def get_world_pins(
     comp_type: str,
     x: int,
@@ -770,10 +788,10 @@ def get_world_pins(
 ) -> List[Dict[str, Any]]:
     """
     Return world coordinates of every pin of a component on the schematic grid.
-    When `custom_pins` is provided (e.g. dynamic multi-pin DIP/SIP ICs or hybrid
-    multi-pin op-amps), transforms each per-instance `(dx, dy)` offset through
-    `transform_point(..., rotation)` while preserving exact backwards compatibility
-    when `custom_pins` is omitted or empty.
+    When `custom_pins` is provided (e.g. dynamic multi-pin DIP/SIP ICs, 3-pin crystals,
+    or inline-collector/emitter BJTs), transforms each per-instance `(dx, dy)` offset
+    and cardinal `side` through `transform_point(..., rotation)` while preserving exact
+    backwards compatibility when `custom_pins` is omitted or empty.
     """
     if custom_pins:
         result: List[Dict[str, Any]] = []
@@ -788,7 +806,7 @@ def get_world_pins(
                 "y": int(y) + ty,
             }
             if "side" in p and p["side"] is not None:
-                entry["side"] = str(p["side"])
+                entry["side"] = transform_side(str(p["side"]), rotation)
             if "connected" in p:
                 entry["connected"] = bool(p["connected"])
             result.append(entry)
@@ -845,6 +863,75 @@ def get_component_world_bbox(comp: Any) -> Optional[Tuple[int, int, int, int]]:
     xs = [int(comp.x) + c[0] for c in corners]
     ys = [int(comp.y) + c[1] for c in corners]
     return (min(xs), min(ys), max(xs), max(ys))
+
+
+def build_inline_transistor_custom_pins(
+    comp_type: str,
+    inline_c: bool = False,
+    inline_e: bool = False,
+) -> Tuple[List[Dict[str, Any]], List[int]]:
+    """
+    Build canonical 16-unit LTspice grid `(custom_pins, custom_bbox)` for an inline-collector
+    and/or inline-emitter transistor (e.g. Toshiba/Pioneer/Yamaha `BL CR ED`, `BL CU ER`,
+    `BL CR ER`, `BR CL ED`, `BL CD ER`):
+      - Keeps the vintage body circle centered at `(48, 48)` (BJT) or `(38, 48)` (JFET)
+        and the control pin at `(0, 48)` (`B`) / `(0, 64)` (`G`), identical to the stock symbol.
+      - Routes an inline top leg horizontally out the right side to `(80, 32)` instead of `(64, 0)`/`(48, 0)`.
+      - Routes an inline bottom leg horizontally out the right side to `(80, 64)` instead of `(64, 96)`/`(48, 96)`.
+      - Preserves strict rotational `|dx| > |dy|` / `|dy| > |dx|` margins across all 8 LTspice transforms.
+    """
+    ct = (comp_type or "").lower()
+    if ct == "npn":
+        pins = [
+            {"name": "C", "dx": 96 if inline_c else 64, "dy": 16 if inline_c else 0, "order": 1, "side": "R" if inline_c else "T", "connected": True},
+            {"name": "B", "dx": 0, "dy": 48, "order": 2, "side": "L", "connected": True},
+            {"name": "E", "dx": 96 if inline_e else 64, "dy": 80 if inline_e else 96, "order": 3, "side": "R" if inline_e else "B", "connected": True},
+        ]
+        bbox = [0, 16 if inline_c else 0, 96 if (inline_c or inline_e) else 80, 80 if inline_e else 96]
+        return pins, bbox
+    if ct == "pnp":
+        pins = [
+            {"name": "C", "dx": 96 if inline_c else 64, "dy": 80 if inline_c else 96, "order": 1, "side": "R" if inline_c else "B", "connected": True},
+            {"name": "B", "dx": 0, "dy": 48, "order": 2, "side": "L", "connected": True},
+            {"name": "E", "dx": 96 if inline_e else 64, "dy": 16 if inline_e else 0, "order": 3, "side": "R" if inline_e else "T", "connected": True},
+        ]
+        bbox = [0, 16 if inline_e else 0, 96 if (inline_c or inline_e) else 80, 80 if inline_c else 96]
+        return pins, bbox
+    if ct == "njf":
+        pins = [
+            {"name": "D", "dx": 96 if inline_c else 48, "dy": 16 if inline_c else 0, "order": 1, "side": "R" if inline_c else "T", "connected": True},
+            {"name": "G", "dx": 0, "dy": 64, "order": 2, "side": "L", "connected": True},
+            {"name": "S", "dx": 96 if inline_e else 48, "dy": 80 if inline_e else 96, "order": 3, "side": "R" if inline_e else "B", "connected": True},
+        ]
+        bbox = [0, 16 if inline_c else 0, 96 if (inline_c or inline_e) else 64, 80 if inline_e else 96]
+        return pins, bbox
+    if ct == "pjf":
+        pins = [
+            {"name": "D", "dx": 96 if inline_c else 48, "dy": 80 if inline_c else 96, "order": 1, "side": "R" if inline_c else "B", "connected": True},
+            {"name": "G", "dx": 0, "dy": 64, "order": 2, "side": "L", "connected": True},
+            {"name": "S", "dx": 96 if inline_e else 48, "dy": 16 if inline_e else 0, "order": 3, "side": "R" if inline_e else "T", "connected": True},
+        ]
+        bbox = [0, 16 if inline_e else 0, 96 if (inline_c or inline_e) else 64, 80 if inline_c else 96]
+        return pins, bbox
+    sym = SYMBOL_LIBRARY.get(ct)
+    if sym:
+        return (
+            [{"name": p.name, "dx": p.dx, "dy": p.dy, "order": p.order, "connected": True} for p in sym.pins],
+            list(sym.bbox),
+        )
+    return [], [0, 0, 80, 96]
+
+
+def is_inline_transistor(comp: Any) -> bool:
+    """Return True if `comp` is a transistor carrying inline-collector or inline-emitter custom pins."""
+    ctype = (getattr(comp, "type", None) or getattr(comp, "comp_type", "") or "").lower()
+    if ctype not in ("npn", "pnp", "njf", "pjf"):
+        return False
+    ann = getattr(comp, "annotations", None) or {}
+    if ann.get("bjt_inline_c") or ann.get("bjt_inline_e"):
+        return True
+    cpins = getattr(comp, "custom_pins", None) or ()
+    return len(cpins) == 3 and any(int(p.get("dx", 0)) >= 80 for p in cpins)
 
 
 def build_crystal_3pin_custom_pins() -> Tuple[List[Dict[str, Any]], List[int]]:

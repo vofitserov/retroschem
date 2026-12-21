@@ -2341,6 +2341,49 @@ def _update_component_type_preserving_pins(
     if comp.type == new_type and comp.rotation == new_rotation:
         return
     if comp.custom_pins:
+        from backend.vintage_library import build_inline_transistor_custom_pins, is_inline_transistor
+
+        if is_inline_transistor(comp) and new_type in ("npn", "pnp", "njf", "pjf"):
+            # Rebuild inline transistor custom_pins/custom_bbox under `new_type` + `new_rotation`
+            # and shift (x, y) so every wired world pin stays pinned to Layer 4's exact coordinates!
+            ann = comp.annotations or {}
+            inl_c = bool(ann.get("bjt_inline_c", False))
+            inl_e = bool(ann.get("bjt_inline_e", False))
+            old_pins_inl = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+            new_cpins, new_cbbox = build_inline_transistor_custom_pins(new_type, inline_c=inl_c, inline_e=inl_e)
+            new_pins_inl = get_world_pins(new_type, comp.x, comp.y, new_rotation, custom_pins=new_cpins)
+            # Align by role (B/G -> B, C/D -> C, E/S -> E) so B/C/E stay on identical tracks
+            _rmap = {"B": "B", "G": "B", "C": "C", "D": "C", "E": "E", "S": "E"}
+            old_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in old_pins_inl}
+            new_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in new_pins_inl}
+            if "B" in old_by_r and "B" in new_by_r:
+                dx_i = snap_to_grid(old_by_r["B"][0] - new_by_r["B"][0])
+                dy_i = snap_to_grid(old_by_r["B"][1] - new_by_r["B"][1])
+            else:
+                dx_i, dy_i = 0, 0
+            comp.type = new_type
+            comp.rotation = new_rotation
+            comp.custom_pins = new_cpins
+            comp.custom_bbox = new_cbbox
+            comp.x = int(comp.x) + dx_i
+            comp.y = int(comp.y) + dy_i
+            # Bridge any residual pin shift (e.g. npn <-> njf where G/B offset differs by 16u)
+            if wires is not None:
+                final_pins_inl = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+                fin_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in final_pins_inl}
+                next_w = len(wires) + 1
+                for r_key, opt in old_by_r.items():
+                    fpt = fin_by_r.get(r_key)
+                    if fpt is not None and fpt != opt and _point_touches_any_wire(opt, wires):
+                        if opt[0] == fpt[0] or opt[1] == fpt[1]:
+                            wires.append(WireModel(id=f"w{next_w}", x1=opt[0], y1=opt[1], x2=fpt[0], y2=fpt[1]))
+                            next_w += 1
+                        else:
+                            wires.append(WireModel(id=f"w{next_w}", x1=opt[0], y1=opt[1], x2=fpt[0], y2=opt[1]))
+                            next_w += 1
+                            wires.append(WireModel(id=f"w{next_w}", x1=fpt[0], y1=opt[1], x2=fpt[0], y2=fpt[1]))
+                            next_w += 1
+            return
         # Multi-pin custom-geometry IC/opamp/tapped-coil keeps its exact pin coordinates
         comp.type = new_type
         return
@@ -2792,8 +2835,10 @@ def label_circuit_from_layers(
                     comp.annotations = ann_ep
                     continue
                 if el.comp_type != comp.type or el.rotation != comp.rotation:
+                    from backend.vintage_library import is_inline_transistor
+
                     new_rot = el.rotation
-                    if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and not comp.custom_pins:
+                    if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and (not comp.custom_pins or is_inline_transistor(comp)):
                         new_rot = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
                     _update_component_type_preserving_pins(comp, el.comp_type, new_rot, wires=line_layer.wires)
             bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
@@ -2859,7 +2904,9 @@ def label_circuit_from_layers(
             ext_port_pairs.append((comp, el))
             continue
         prev_type = comp.type
-        if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and not comp.custom_pins:
+        from backend.vintage_library import is_inline_transistor
+
+        if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and (not comp.custom_pins or is_inline_transistor(comp)):
             # Layer 4 bound the traced nets to pin NAMES: a polarity / family refinement keeps every
             # role (B/G, C/D, E/S) on its side so it never swaps the C and E nets.
             el.rotation = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)

@@ -189,6 +189,23 @@ def test_full_sheet_toshiba_sa725_end_to_end():
             f"Missing Toshiba pink IC part number {expected_pn!r} in circuit components: {dict(circuit_pns)}"
         )
 
+    # 3b. Crystal oscillators / ceramic filters (`Z101 10.7MHz` 3-pin, `Z102 10.7MHz` 3-pin, `T103` 2-pin)
+    #     and inline-collector `BL CR ED` transistors (`Q101`, `Q102`)!
+    from backend.vintage_library import is_3pin_crystal, is_inline_transistor
+
+    xtals_by_ref = {(c.refdes or "").upper(): c for c in comps if c.type == "crystal"}
+    assert "Z101" in xtals_by_ref, f"Missing Z101 10.7MM 3-pin ceramic filter on Toshiba SA-725: {list(xtals_by_ref)}"
+    assert is_3pin_crystal(xtals_by_ref["Z101"]) and xtals_by_ref["Z101"].value == "10.7MHz"
+    assert "Z102" in xtals_by_ref and is_3pin_crystal(xtals_by_ref["Z102"]) and xtals_by_ref["Z102"].value == "10.7MHz"
+    assert "T103" in xtals_by_ref and not is_3pin_crystal(xtals_by_ref["T103"]), (
+        "2-pin horizontal quartz crystal T103 must not be misclassified as 3-pin"
+    )
+    assert any(c.type == "res" and c.refdes == "R101" and c.value == "1k" for c in comps), (
+        "Expected R101 1k resistor adjacent to Z101 without truncation"
+    )
+    inline_bjts = [c for c in comps if is_inline_transistor(c)]
+    assert len(inline_bjts) >= 3, f"Expected >=3 inline-collector (BL CR ED) transistors on Toshiba SA-725, got {len(inline_bjts)}"
+
     # 4. Left 3D semiconductor/IC package drawings (x < 1850, y > 3300) strongly suppressed
     left_pkg_fps = [
         (c.refdes, c.type, c.source_bbox)

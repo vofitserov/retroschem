@@ -882,6 +882,7 @@ def should_erase_box(
     stroke_w: float = 2.0,
     is_pass2: bool = False,
     gray: Optional[np.ndarray] = None,
+    med_char_h: float = 0.0,
 ) -> Tuple[bool, bool]:
     """
     Decide whether `box` is eligible for safe text removal.
@@ -948,6 +949,13 @@ def should_erase_box(
             return False, False
         if bw > img_w * 0.94 or bh > img_h * 0.28:
             return False, False
+        # Never let a giant short non-domain hallucination (e.g. Pass-2 'MH' 282x165px spanning
+        # adjacent ceramic filters F2+F3!) wipe out circuit symbols!
+        if (not box.has_domain_token) and (not box.is_red_ink):
+            if len(stripped_alnum) <= 3 and (is_pass2 or min(bw, bh) >= 90):
+                return False, False
+            if is_pass2 and (det_conf < 0.45 or score < 0.72):
+                return False, False
         if (box.has_domain_token and score >= 0.85 and det_conf >= 0.22) or (det_conf >= 0.28 and score >= 0.40):
             return True, False
         return False, False
@@ -996,6 +1004,15 @@ def should_erase_box(
 
     # 7. Pass-2 multi-character boxes
     if is_pass2:
+        # Guard against oversized non-domain Pass-2 symbol hallucinations (char_h >> median text height)
+        if (
+            (not box.has_domain_token)
+            and (not box.is_red_ink)
+            and med_char_h >= 12.0
+            and box.char_h > 2.4 * med_char_h
+            and len(stripped_alnum) <= 3
+        ):
+            return False, False
         if box.overlaps_pass1:
             if det_conf >= 0.22 and (box.has_domain_token or box.is_red_ink or score >= 0.40):
                 return True, False
@@ -1514,6 +1531,7 @@ def remove_text_from_schematic(
     cfg: Optional[OCRRecallConfig] = None,
     extra_protect_mask: Optional[np.ndarray] = None,
     is_pass2: bool = False,
+    med_char_h_hint: Optional[float] = None,
 ) -> TextRemovalResult:
     """
     Erase approved text boxes from `binary` (producing `no_text_binary` with STRICTLY
@@ -1548,7 +1566,10 @@ def remove_text_from_schematic(
         for b in boxes
         if (not b.is_prose) and 6.0 <= b.char_h <= 120.0
     ]
-    med_char_h = float(np.median(char_hs)) if char_hs else max(16.0, sw * 8.0)
+    if med_char_h_hint is not None and med_char_h_hint >= 6.0:
+        med_char_h = float(med_char_h_hint)
+    else:
+        med_char_h = float(np.median(char_hs)) if char_hs else max(16.0, sw * 8.0)
 
     # Ultra-low-res full-page overview scans (e.g. pioneer_sx550_overview.jpg where an entire
     # receiver fits in 1024x644: med_char_h ~ 11px, 800+ boxes, resistors ~ 12x5px, BJTs ~ 18x18px).
@@ -1559,7 +1580,9 @@ def remove_text_from_schematic(
 
     eligible_pairs: List[Tuple[TextRemovalBox, bool]] = []
     for box in boxes:
-        ok, is_single = should_erase_box(box, w, h, eff_cfg, stroke_w=sw, is_pass2=is_pass2, gray=gray)
+        ok, is_single = should_erase_box(
+            box, w, h, eff_cfg, stroke_w=sw, is_pass2=is_pass2, gray=gray, med_char_h=med_char_h
+        )
         if not ok:
             continue
         if is_tiny_overview:
@@ -1668,9 +1691,10 @@ def _box_overlaps_any_pass1(
     bh_a = max(1, y1 - y0)
     char_h_a = float(min(bw_a, bh_a))
     # Expand generously along the reading axis so clipped remnants like '-A' beside 'PA3001'
-    # or 'r' beside 'or' recognize their Pass-1 parent box cleanly!
-    mx = int(margin) if margin is not None else max(8, int(round(0.55 * char_h_a)))
-    my = int(margin) if margin is not None else max(6, int(round(0.35 * char_h_a)))
+    # or 'r' beside 'or' recognize their Pass-1 parent box cleanly, while capping expansion
+    # so giant hallucinated boxes cannot graze distant Pass-1 labels above/below them.
+    mx = int(margin) if margin is not None else min(40, max(8, int(round(0.55 * char_h_a))))
+    my = int(margin) if margin is not None else min(28, max(6, int(round(0.35 * char_h_a))))
     ax0, ay0, ax1, ay1 = x0 - mx, y0 - my, x1 + mx, y1 + my
     area_a = float(bw_a * bh_a)
     for px0, py0, px1, py1 in pass1_boxes:
@@ -1679,6 +1703,11 @@ def _box_overlaps_any_pass1(
         ix1 = min(ax1, px1)
         iy1 = min(ay1, py1)
         if ix1 > ix0 and iy1 > iy0:
+            area_p1 = float(max(1, (px1 - px0) * (py1 - py0)))
+            ux0, uy0, ux1, uy1 = max(x0, px0), max(y0, py0), min(x1, px1), min(y1, py1)
+            u_inter = float(max(0, ux1 - ux0) * max(0, uy1 - uy0))
+            if area_a > 3.5 * area_p1 and u_inter / area_a < 0.12:
+                continue
             inter = float((ix1 - ix0) * (iy1 - iy0))
             if inter / area_a >= 0.18:
                 return True
@@ -1726,13 +1755,16 @@ def verify_and_clean_residual_text_pass2(
     # Skip Pass-2 on ultra-low-res full-page overview scans (`med_char_h < 15px` AND `>= 120`
     # Pass-1 boxes, where discrete resistors are ~12x5px and transistors are ~18x18px!).
     # Zero effect on standard/hi-res tiles or clean vintage GIFs (`< 120` boxes).
+    pass1_med_char_h: Optional[float] = None
     if pass1_boxes:
         _p1_hs = [
             float(min(px1 - px0, py1 - py0))
             for px0, py0, px1, py1 in pass1_boxes
             if px1 > px0 and py1 > py0
         ]
-        if len(_p1_hs) >= 120 and float(np.median(_p1_hs)) < 15.0:
+        if _p1_hs:
+            pass1_med_char_h = float(np.median(_p1_hs))
+        if len(_p1_hs) >= 120 and pass1_med_char_h is not None and pass1_med_char_h < 15.0:
             return empty_res, telem
 
     eff_cfg = cfg if cfg is not None else OCRRecallConfig()
@@ -1810,6 +1842,7 @@ def verify_and_clean_residual_text_pass2(
         stroke_w=stroke_w,
         cfg=eff_cfg,
         is_pass2=True,
+        med_char_h_hint=pass1_med_char_h,
     )
     telem["pass2_cleaned"] = len(res.erased_boxes)
     telem["pass2_pixels_cleaned"] = int(res.stats.get("bin_pixels_erased", 0)) + int(

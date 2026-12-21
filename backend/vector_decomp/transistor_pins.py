@@ -264,3 +264,169 @@ def resolve_transistor_pins(
         weights = {r: (1.0 if r in named else 0.5) for r in role_dir}
         rot = best_rotation(comp_type, role_dir, weights, prefer=(ref_rot, cur_rot))[0]
     return {pin_name(comp_type, r): n for r, n in role_net.items()}, rot
+
+
+def _cardinal_vec(dx: float, dy: float) -> Tuple[float, float]:
+    if abs(dx) >= abs(dy):
+        return (1.0, 0.0) if dx >= 0.0 else (-1.0, 0.0)
+    return (0.0, 1.0) if dy >= 0.0 else (0.0, -1.0)
+
+
+def _point_to_seg_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    dx, dy = x2 - x1, y2 - y1
+    l2 = dx * dx + dy * dy
+    t = 0.0 if l2 <= 1e-6 else max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def detect_inline_transistor_pins(
+    comp_type: str,
+    rot: str,
+    center: Tuple[float, float],
+    size: float,
+    pin_nets: Dict[str, str],
+    touches: Sequence,
+    traced_segments: Sequence,
+    ring: Optional[Sequence[float]] = None,
+) -> Tuple[bool, bool]:
+    """
+    Detect whether a bound BJT/JFET's collector/drain (`C`) and/or emitter/source (`E`)
+    exits inline (opposite to the Base/Gate direction, e.g. Toshiba/Pioneer/Yamaha `BL CR ED`,
+    `BL CU ER`, `BL CR ER`, `BR CL ED`, `BL CD ER`) rather than along the stock perpendicular axis.
+
+    A role `r in ("C", "E")` is marked inline iff:
+      1. A traced segment of `r`'s bound net leaves its rim touch along the `-B` (inline) axis
+         starting right at the transistor rim (`d <= max(10, 0.16*size)`, outward run >= `max(10, 0.20*size)`),
+      2. That segment does NOT cross over the transistor center onto the Base side (ruling out
+         overhead supply buses grazing a canonical transistor), AND
+      3. NO traced segment of `r`'s bound net leaves the rim touch along the canonical `C`/`E` axis
+         (`d <= max(16, 0.22*size)`, outward run >= `max(6, 0.12*size)`).
+    """
+    ct = (comp_type or "").lower()
+    if ct not in ("npn", "pnp", "njf", "pjf") or not touches or not traced_segments:
+        return False, False
+
+    sd = stock_role_dirs(ct, rot)
+    if not sd or "B" not in sd or "C" not in sd or "E" not in sd:
+        return False, False
+
+    cx, cy = (float(ring[0]), float(ring[1])) if ring else center
+    rr = float(ring[2]) if (ring and len(ring) >= 3 and float(ring[2]) > 4.0) else (0.45 * size)
+    b_vec = _cardinal_vec(sd["B"][0], sd["B"][1])
+    inl_vec = (-b_vec[0], -b_vec[1])
+    inl_orient = "H" if abs(inl_vec[0]) > 0.5 else "V"
+    can_orient = "V" if inl_orient == "H" else "H"
+
+    b_net = pin_nets.get(pin_name(ct, "B"))
+    d_max_inl = max(10.0, 0.16 * size)
+    d_max_can = max(16.0, 0.22 * size)
+    min_ext_inl = max(10.0, 0.20 * size)
+    min_ext_can = max(6.0, 0.05 * size)
+
+    # Index segments by net_name once for fast lookup
+    target_nets = {
+        pin_nets.get(pin_name(ct, "C")),
+        pin_nets.get(pin_name(ct, "E")),
+    }
+    target_nets.discard(None)
+    if not target_nets:
+        return False, False
+    segs_by_net: Dict[str, List] = {}
+    for seg in traced_segments:
+        sn = getattr(seg, "net_name", None)
+        if sn in target_nets:
+            segs_by_net.setdefault(sn, []).append(seg)
+
+    def _is_role_inline(role: str) -> bool:
+        net = pin_nets.get(pin_name(ct, role))
+        if not net:
+            return False
+        can_vec = _cardinal_vec(sd[role][0], sd[role][1])
+        # Select touches for this role (if shorted to B or the other C/E pin, restrict to this role's half)
+        other_role = "E" if role == "C" else "C"
+        other_net = pin_nets.get(pin_name(ct, other_role))
+        role_touches = []
+        for t in touches:
+            if t.net_name != net:
+                continue
+            tx, ty = float(t.x), float(t.y)
+            if net == b_net or net == other_net:
+                # Must lie on this role's canonical half relative to body center
+                if (tx - cx) * can_vec[0] + (ty - cy) * can_vec[1] < 0.10 * size:
+                    continue
+            role_touches.append((tx, ty))
+        if not role_touches:
+            return False
+
+        segs = segs_by_net.get(net) or []
+        has_can = False
+        has_inl = False
+        for tx, ty in role_touches:
+            t_can_proj = (tx - cx) * can_vec[0] + (ty - cy) * can_vec[1]
+            for seg in segs:
+                d = _point_to_seg_dist(tx, ty, seg.x1, seg.y1, seg.x2, seg.y2)
+                if seg.orient == can_orient and d <= d_max_can:
+                    ext_can = max(
+                        (seg.x1 - tx) * can_vec[0] + (seg.y1 - ty) * can_vec[1],
+                        (seg.x2 - tx) * can_vec[0] + (seg.y2 - ty) * can_vec[1],
+                    )
+                    if ext_can >= min_ext_can:
+                        has_can = True
+                elif seg.orient == inl_orient and d <= d_max_inl:
+                    ext_inl = max(
+                        (seg.x1 - tx) * inl_vec[0] + (seg.y1 - ty) * inl_vec[1],
+                        (seg.x2 - tx) * inl_vec[0] + (seg.y2 - ty) * inl_vec[1],
+                    )
+                    # Reject overhead/underneath rails crossing onto the Base side AND
+                    # junction dots sitting near the canonical top/bottom pole (x < 0.45r).
+                    near_proj_from_c = min(
+                        (seg.x1 - cx) * inl_vec[0] + (seg.y1 - cy) * inl_vec[1],
+                        (seg.x2 - cx) * inl_vec[0] + (seg.y2 - cy) * inl_vec[1],
+                    )
+                    # Lateral offset of the inline segment along the canonical axis:
+                    # A true inline lead leaves through the side of the body circle (<= 1.05r),
+                    # whereas a canonical lead turning 90 deg outside the circle has a bend
+                    # beyond the circle pole (> 1.05r) while still within the circle width (< 0.95r).
+                    seg_can_proj = (
+                        (0.5 * (seg.x1 + seg.x2) - cx) * can_vec[0]
+                        + (0.5 * (seg.y1 + seg.y2) - cy) * can_vec[1]
+                    )
+                    min_near_inl = 0.45 * rr if ring is not None else 0.0
+                    in_side_band = (-0.15 * rr <= seg_can_proj <= 1.05 * rr)
+                    diag_rim_exit = (
+                        near_proj_from_c >= 0.95 * rr
+                        and 0.50 * rr <= seg_can_proj <= 1.40 * rr
+                        and t_can_proj <= 1.00 * rr
+                    )
+                    if (
+                        ext_inl >= min_ext_inl
+                        and near_proj_from_c >= min_near_inl
+                        and (in_side_band or diag_rim_exit)
+                    ):
+                        has_inl = True
+
+        if has_can:
+            return False
+        if has_inl:
+            return True
+
+        # Fallback for inline leads that abut an adjacent component directly (no traced
+        # intermediate wire segment, e.g. collector directly into a horizontal resistor):
+        # require a circle-ring outer touch clearly on the -B side (t_inl >= 1.00r and
+        # strictly more inline than canonical by >= 0.25r) with no pole touch on can_vec.
+        if ring is not None and not segs:
+            has_outer_inl_touch = False
+            has_outer_can_touch = False
+            for tx, ty in role_touches:
+                t_inl = (tx - cx) * inl_vec[0] + (ty - cy) * inl_vec[1]
+                t_can = (tx - cx) * can_vec[0] + (ty - cy) * can_vec[1]
+                if t_can >= 1.00 * rr and t_can > t_inl:
+                    has_outer_can_touch = True
+                if t_inl >= 1.00 * rr and 0.10 * rr <= t_can <= 0.85 * rr and t_inl >= t_can + 0.25 * rr:
+                    has_outer_inl_touch = True
+            if has_outer_inl_touch and not has_outer_can_touch:
+                return True
+
+        return False
+
+    return _is_role_inline("C"), _is_role_inline("E")

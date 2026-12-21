@@ -822,17 +822,35 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
       line(27, 20, 31, 26);
     }
   } else if (ct === "npn" || ct === "pnp") {
-    // Classic vintage circled BJT
+    // Classic vintage circled BJT (supports inline-collector / inline-emitter custom_pins)
     circle(48, 48, 28);
     line(0, 48, 36, 48);
     ctx.save();
     ctx.lineWidth = 3.2;
     line(36, 28, 36, 68);
     ctx.restore();
+    const cpMap = new Map(
+      (Array.isArray(comp.custom_pins) ? comp.custom_pins : []).map((cp) => [
+        String(cp.name || ""),
+        [Number(cp.dx) || 0, Number(cp.dy) || 0],
+      ])
+    );
+    const topPt = cpMap.get(ct === "npn" ? "C" : "E") || [64, 0];
+    const botPt = cpMap.get(ct === "npn" ? "E" : "C") || [64, 96];
     line(36, 38, 64, 18);
-    line(64, 18, 64, 0);
+    if (topPt[0] > 64) {
+      line(64, 18, 64, topPt[1]);
+      line(64, topPt[1], topPt[0], topPt[1]);
+    } else {
+      line(64, 18, 64, 0);
+    }
     line(36, 58, 64, 78);
-    line(64, 78, 64, 96);
+    if (botPt[0] > 64) {
+      line(64, 78, 64, botPt[1]);
+      line(64, botPt[1], botPt[0], botPt[1]);
+    } else {
+      line(64, 78, 64, 96);
+    }
     // Emitter arrow
     ctx.fillStyle = strokeColor;
     if (ct === "npn") {
@@ -846,10 +864,28 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     ctx.lineWidth = 3;
     line(30, 24, 30, 72);
     ctx.restore();
+    const cpMap = new Map(
+      (Array.isArray(comp.custom_pins) ? comp.custom_pins : []).map((cp) => [
+        String(cp.name || ""),
+        [Number(cp.dx) || 0, Number(cp.dy) || 0],
+      ])
+    );
+    const topPt = cpMap.get(ct === "njf" ? "D" : "S") || [48, 0];
+    const botPt = cpMap.get(ct === "njf" ? "S" : "D") || [48, 96];
     line(30, 32, 48, 32);
-    line(48, 32, 48, 0);
+    if (topPt[0] > 48) {
+      line(48, 32, 48, topPt[1]);
+      line(48, topPt[1], topPt[0], topPt[1]);
+    } else {
+      line(48, 32, 48, 0);
+    }
     line(30, 64, 48, 64);
-    line(48, 64, 48, 96);
+    if (botPt[0] > 48) {
+      line(48, 64, 48, botPt[1]);
+      line(48, botPt[1], botPt[0], botPt[1]);
+    } else {
+      line(48, 64, 48, 96);
+    }
     line(0, 64, 30, 64);
     ctx.fillStyle = strokeColor;
     if (ct === "njf") {
