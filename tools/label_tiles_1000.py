@@ -98,7 +98,12 @@ def fam(t: str) -> str:
 class GPin(BaseModel):
     name: str = Field(description="Pin name per the PIN NAMES table (e.g. p0, p1, pos, neg, anode, cathode, B, C, E, G, D, S, in_pos, in_neg, out, pri1, gnd, pin) or, for ICs, the printed pin number as a string.")
     yx: List[int] = Field(description="[y, x] in 0..1000: the END of this lead where it joins the wire (for IC pins: where the wire touches the IC body / pin badge center).")
-    role: Optional[Literal["in_pos", "in_neg", "out"]] = Field(default=None, description="opamp only: functional role of a numbered lead.")
+
+
+class ZoomPin(BaseModel):
+    name: str = Field(description="Pin name per the PIN NAMES table or printed pin number.")
+    yx: List[int] = Field(description="[y, x] in 0..1000 IN THIS CROP.")
+    role: Optional[str] = Field(default=None, description="opamp only: functional role 'in_pos', 'in_neg', or 'out' when pin is named by number.")
 
 
 class GComp(BaseModel):
@@ -165,7 +170,7 @@ class ZoomRead(BaseModel):
         "gnd", "voltage", "ext_port", "other", "not_a_component",
     ]
     box_2d: List[int] = Field(description="[ymin, xmin, ymax, xmax] 0..1000 of the target symbol IN THIS CROP.")
-    pins: List[GPin] = Field(default_factory=list, description="Pin points IN THIS CROP (0..1000).")
+    pins: List[ZoomPin] = Field(default_factory=list, description="Pin points IN THIS CROP (0..1000).")
     refdes: Optional[str] = None
     value: Optional[str] = None
     part_number: Optional[str] = None
@@ -187,7 +192,7 @@ PIN_TABLE = """PIN NAMES (use exactly these names):
 - diode, zener: anode (triangle base side), cathode (bar side)
 - npn, pnp: B, C, E   (emitter = the lead with the arrow)
 - njf, pjf, nmos, pmos: G, D, S
-- opamp (ANY triangular amplifier / triangular IC body, even with numbered pins and no +/- marks): name every lead by its printed pin number when printed, else in_pos / in_neg / out / u1...; ALSO give role = in_pos (+ input), in_neg (- input) or out (apex output) for those three leads
+- opamp (ANY triangular amplifier / triangular IC body, even with numbered pins and no +/- marks): name every lead by its printed pin number when printed, else in_pos / in_neg / out / u1...
 - ic (rectangle / hybrid / multi-pin block): every lead by its printed pin number ("1", "2", ...); unnumbered leads "u1", "u2", ...
 - transformer / IF can: pri1, pri2 = the two ends of the primary (input / left / upper) winding, pri1 being the top (or left) end; sec1, sec2 = the ends of the secondary winding, sec1 top (or left); extra taps / center taps / more windings: t1, t2, ...
 - crystal / ceramic filter: p0, p1 (and gnd for 3-terminal filters)
@@ -242,7 +247,7 @@ DISPUTED = {disputed}
 Return JSON matching the schema."""
 
 ZOOM_PROMPT = """This is an enlarged crop from a 1970s {model} service-manual schematic. The TARGET component is approximately inside box_2d {hint} of this crop (0..1000, [ymin, xmin, ymax, xmax]); a previous reader labeled it '{prior_type}'. Neighbouring parts may be visible - describe ONLY the target.
-Look very carefully and report: its exact type (for a bipolar transistor find the small filled arrowhead on the emitter lead: if its pointed TIP points toward the outer end of the lead / away from the vertical base bar it is npn, if the tip points toward the base bar it is pnp; JFET: arrow on the gate; polcap has a '+' mark or curved plate; zener has a bent bar; varres/varcap have an arrow), its tight box_2d in this crop, every pin point in this crop with the PIN NAMES below (IC: every lead by printed pin number), its printed refdes / value / part_number exactly as printed, and the '+' mark position for polcaps. Convention: ANY triangular amplifier / triangular IC body is type opamp (even with numbered pins and no +/- marks); rectangular IC bodies are ic. Use type not_a_component if there is no component symbol at the target.
+Look very carefully and report: its exact type (for a bipolar transistor find the small filled arrowhead on the emitter lead: if its pointed TIP points toward the outer end of the lead / away from the vertical base bar it is npn, if the tip points toward the base bar it is pnp; JFET: arrow on the gate; polcap has a '+' mark or curved plate; zener has a bent bar; varres/varcap have an arrow), its tight box_2d in this crop, every pin point in this crop with the PIN NAMES below (IC: every lead by printed pin number), its printed refdes / value / part_number exactly as printed, and the '+' mark position for polcaps. Convention: ANY triangular amplifier / triangular IC body is type opamp (even with numbered pins and no +/- marks; for numbered opamp leads also set role to 'in_pos', 'in_neg', or 'out'); rectangular IC bodies are ic. Use type not_a_component if there is no component symbol at the target.
 
 {pin_table}
 
@@ -553,6 +558,8 @@ def zoom_crop(img, box: Sequence[float], min_px: int = 110, target: int = 640) -
 
 
 def needs_zoom(c: Dict[str, Any]) -> bool:
+    if not c.get("pins"):
+        return True
     if c["type"] in TX_TYPES + ("polcap", "opamp", "ic", "diode", "zener", "crystal", "varres", "varcap"):
         return True
     return c["confidence"] != "high" or c["agreed_by"] in ("A", "B", "adjudicated")
@@ -579,6 +586,9 @@ def zoom_verify(tile: Dict[str, Any], img, c: Dict[str, Any], k: int, raw: Path,
     thinking = "high" if c["type"] in ("ic", "opamp") else "medium"
     z1 = cached(raw / f"zoom_{k}_{_h(prompt)}.json", ZoomRead, lambda: _ask(prompt, png, ZoomRead, thinking=thinking), force,
                legacy=raw / f"zoom_{k}.json")
+    if z1.type != "not_a_component" and not z1.pins:
+        _stat("zoom_empty_pins_retry")
+        z1 = cached(raw / f"zoom_{k}_{_h(prompt)}_r1.json", ZoomRead, lambda: _ask(prompt, png, ZoomRead, thinking="medium" if thinking == "high" else "low"), force)
     if c["type"] == "opamp" and z1.type == "ic":
         z1.type = "opamp"  # triangle convention: triangular IC bodies are opamp
     reads = [z1]
@@ -630,7 +640,8 @@ def zoom_verify(tile: Dict[str, Any], img, c: Dict[str, Any], k: int, raw: Path,
         pt = pt_from_g(p.yx)
         if pt is not None:
             x, y = from_crop(*pt)
-            zp.append({"name": str(p.name).strip(), "x_norm": round(x, 4), "y_norm": round(y, 4), **({"role": p.role} if p.role else {})})
+            role = p.role if p.role in ROLE_NAMES else None
+            zp.append({"name": str(p.name).strip(), "x_norm": round(x, 4), "y_norm": round(y, 4), **({"role": role} if role else {})})
     if zp and pin_set_ok(c["type"], zp) and (c["type"] not in ("ic", "opamp") or len(zp) >= len(c["pins"])):
         if c["type"] in TX_TYPES:
             old = {p["name"]: p for p in c["pins"]}
@@ -722,6 +733,27 @@ def merge_overlapping(nets: List[List[str]]) -> List[List[str]]:
     return [sorted(s) for s in sets if len(s) >= 2]
 
 
+def _comp_pass_bad(r: CompLabels, tile: Dict[str, Any], n_texts: int) -> Optional[str]:
+    """Detect collapsed / truncated / empty-pin component passes so we retry at medium/low thinking."""
+    cs = r.components
+    n_c = len(cs)
+    n_ep = sum(1 for c in cs if not c.pins)
+    if n_c >= 3 and n_ep > 0.2 * n_c:
+        return f"empty_pins({n_ep}/{n_c})"
+    if n_c >= 1 and n_ep == n_c and not all(c.is_partial_on_border for c in cs):
+        return f"all_empty_pins({n_c})"
+    cc = int(tile.get("comp_count") or 0)
+    if cc >= 6 and n_c < 0.5 * cc:
+        return f"low_comp({n_c}<0.5*{cc})"
+    if n_c < 4 and n_texts >= 15 and not any(c.type in ("ic", "opamp") for c in cs):
+        return f"low_comp_vs_text({n_c},t={n_texts})"
+    if n_c >= 6 and len(r.nets) == 0:
+        return f"zero_nets({n_c})"
+    if any("plus_mark_yx" in (c.value or "") or "box_2d" in (c.value or "") for c in cs):
+        return "schema_leak"
+    return None
+
+
 def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False) -> Dict[str, Any]:
     import cv2
 
@@ -741,7 +773,7 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
     cp = COMP_PROMPT.format(w=w, h=h, model=model, pin_table=PIN_TABLE)
     tp = TEXT_PROMPT.format(w=w, h=h, model=model)
     jobs = {
-        "comp_a": (cp, CompLabels, "high"), "comp_b": (cp, CompLabels, "high"),
+        "comp_a": (cp, CompLabels, "high"), "comp_b": (cp, CompLabels, "medium"),
         "text_a": (tp, TextLabels, "medium"), "text_b": (tp, TextLabels, "medium"),
     }
     res: Dict[str, Any] = {}
@@ -750,16 +782,25 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
                 for k, (p, sch, th) in jobs.items()}
         for f in as_completed(futs):
             res[futs[f]] = f.result()
-    # A degenerate / truncated pass (e.g. 2 parts vs 39) is re-asked instead of being "adjudicated".
+    n_texts = max(len(res["text_a"].texts), len(res["text_b"].texts))
+    # Validate each component pass individually (catches simultaneous A+B collapse and empty-pins collapse).
+    for k in ("comp_a", "comp_b"):
+        for attempt, retry_th in enumerate(("medium", "medium", "low"), start=1):
+            reason = _comp_pass_bad(res[k], tile, n_texts)
+            if reason is None:
+                break
+            _stat("collapse_pass_retry")
+            res[k] = cached(raw / f"{k}_fix{attempt}.json", CompLabels, lambda retry_th=retry_th: _ask(cp, png, CompLabels, thinking=retry_th), force)
+    # A relatively truncated pass (e.g. 2 parts vs 39) is re-asked at medium thinking instead of being adjudicated.
     for pair, cnt in ((("comp_a", "comp_b"), lambda r: len(r.components)), (("text_a", "text_b"), lambda r: len(r.texts))):
         for attempt in range(2):
             na_, nb_ = cnt(res[pair[0]]), cnt(res[pair[1]])
             if max(na_, nb_) < 5 or min(na_, nb_) >= 0.6 * max(na_, nb_):
                 break
             small = pair[0] if na_ < nb_ else pair[1]
-            p, sch, th = jobs[small]
+            p, sch, _ = jobs[small]
             _stat("degenerate_pass_retry")
-            res[small] = cached(raw / f"{small}_r{attempt + 1}.json", sch, lambda p=p, sch=sch, th=th: _ask(p, png, sch, thinking=th), force)
+            res[small] = cached(raw / f"{small}_r{attempt + 1}.json", sch, lambda p=p, sch=sch: _ask(p, png, sch, thinking="medium"), force)
     A: CompLabels = res["comp_a"]
     B: CompLabels = res["comp_b"]
 
@@ -807,11 +848,13 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
                                        agreed=json.dumps(agreed_g, separators=(",", ":")),
                                        disputed=json.dumps(chunk, separators=(",", ":")))
             got: List[AdjItem] = []
-            for attempt in range(2):
+            for attempt, adj_th in enumerate(("high", "medium")):
                 adj: AdjLabels = cached(raw / f"adj_comp_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json", AdjLabels,
-                                        lambda prompt=prompt: _ask(prompt, png, AdjLabels, thinking="high"), force)
+                                        lambda prompt=prompt, adj_th=adj_th: _ask(prompt, png, AdjLabels, thinking=adj_th), force)
                 got = adj.decisions
-                if len(ids & {x.item_id for x in got}) >= 0.8 * len(ids):
+                kept = [x.component for x in got if x.keep and x.component]
+                bad_pins = len(kept) >= 2 and sum(not c.pins for c in kept) > 0.3 * len(kept)
+                if len(ids & {x.item_id for x in got}) >= 0.8 * len(ids) and not bad_pins:
                     break
                 _stat("adj_incomplete_retry")
             decisions += got
@@ -857,7 +900,7 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
     # zoomed verification
     for k, c in enumerate(finals):
         c.setdefault("verify", None)
-    zoom_list = [(k, c) for k, c in enumerate(finals) if needs_zoom(c) and not (c["is_partial_on_border"] and c["type"] not in TX_TYPES)]
+    zoom_list = [(k, c) for k, c in enumerate(finals) if needs_zoom(c) and (not c.get("pins") or not (c["is_partial_on_border"] and c["type"] not in TX_TYPES))]
     if zoom_list:
         with ThreadPoolExecutor(max_workers=4) as ex:
             list(ex.map(lambda kc: zoom_verify(tile, img, kc[1], _zoom_key(kc[1]), raw, force), zoom_list))
@@ -891,7 +934,8 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
     na = map_nets(A.nets, {x["src_id"]: x for x in ca}, map_a, by_id)
     nb = map_nets(B.nets, {x["src_id"]: x for x in cb}, map_b, by_id)
     pa, pb = pin_partition(na), pin_partition(nb)
-    net_agree = pa == pb
+    added_new = len(finals) > max(len(ca), len(cb)) + 1 or any(c.get("agreed_by") == "adjudicator_added" for c in finals)
+    net_agree = (pa == pb) and not (len(pa) == 0 and len(finals) >= 3) and not added_new
     jacc = len(pa & pb) / max(1, len(pa | pb))
     if net_agree:
         nets, net_src = na, "both"
@@ -899,9 +943,15 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
         comps_g = [comp_to_g(c, c["id"]) for c in finals]
         prompt = NET_ADJ_PROMPT.format(w=w, h=h, model=model, comps=json.dumps(comps_g, separators=(",", ":")),
                                        a=json.dumps(na, separators=(",", ":")), b=json.dumps(nb, separators=(",", ":")))
-        no: NetsOut = cached(raw / f"adj_nets_{_h(prompt)}.json", NetsOut, lambda: _ask(prompt, png, NetsOut, thinking="high"), force)
         valid = {f"{c['id']}.{p['name']}" for c in finals for p in c["pins"]}
-        nets = merge_overlapping([sorted({m for m in n.members if m in valid}) for n in no.nets])
+        nets = []
+        for attempt, net_th in enumerate(("high", "medium")):
+            no: NetsOut = cached(raw / f"adj_nets_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json", NetsOut,
+                                 lambda net_th=net_th: _ask(prompt, png, NetsOut, thinking=net_th), force)
+            nets = merge_overlapping([sorted({m for m in n.members if m in valid}) for n in no.nets])
+            if nets or len(finals) < 4:
+                break
+            _stat("adj_nets_empty_retry")
         net_src = "adjudicated"
     nets_out = [{"net_id": f"N{k + 1}", "members": n} for k, n in enumerate(nets)]
 
