@@ -91,11 +91,10 @@ from .ocr_annotator import (
     classify_token_category,
     extract_ocr_tokens,
 )
-from .schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
+from .schema import AnnotatedTextToken, DetectedElement, VecJunction, VecRect, VecSegment, VectorGraph
 from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
-from .vectorizer import vectorize_schematic
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
-from ..common.geometry import iou_xywh
+from ..common.geometry import iou_xywh, stroke_width
 import logging
 
 _log = logging.getLogger(__name__)
@@ -1415,258 +1414,190 @@ def extract_text_layer(
 _BJT_FET_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
 
 
-def _filter_and_rescue_text_removed_vision_dets(
-    vision_res: Any,
-    *,
+def _is_empty_or_erased_bjt_fp(
+    det: Any,
     sym_bin: np.ndarray,
     text_mask: Optional[np.ndarray],
+    has_tm: bool,
+) -> bool:
+    """Return True if a BJT/FET detection looks like an empty/text-erased circled IC pin badge."""
+    h, w = sym_bin.shape[:2]
+    bx, by, bw, bh = det.bbox
+    if bw < 12 or bh < 12:
+        return False
+    conf = float(getattr(det, "confidence", 0.0))
+    x0 = max(0, bx + int(round(bw * 0.27)))
+    x1 = min(w, bx + int(round(bw * 0.73)))
+    y0 = max(0, by + int(round(bh * 0.27)))
+    y1 = min(h, by + int(round(bh * 0.73)))
+    if x1 <= x0 or y1 <= y0:
+        return False
+    area = float((x1 - x0) * (y1 - y0))
+    core_ink = float(np.count_nonzero(sym_bin[y0:y1, x0:x1])) / area
+    core_txt = (
+        float(np.count_nonzero(text_mask[y0:y1, x0:x1])) / area
+        if has_tm
+        else 0.0
+    )
+    touches_edge = (
+        bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2)
+    )
+    is_empty_core = core_ink < 0.04
+    is_erased_badge = (
+        core_txt >= 0.06
+        and core_ink <= 0.30
+        and core_txt >= 0.45 * max(core_ink, 1e-6)
+    )
+    is_edge_hollow = touches_edge and conf < 0.38 and core_ink < 0.28
+    is_stretched_erased_badge = False
+    if (
+        has_tm
+        and not (is_empty_core or is_erased_badge or is_edge_hollow)
+        and max(bw, bh) >= int(round(1.35 * min(bw, bh)))
+    ):
+        sq = min(bw, bh)
+        end_squares = (
+            [(bx, by, sq, sq), (bx, by + bh - sq, sq, sq)]
+            if bh >= bw
+            else [(bx, by, sq, sq), (bx + bw - sq, by, sq, sq)]
+        )
+        for sx, sy, sw, sh in end_squares:
+            ex0 = max(0, sx + int(round(sw * 0.25)))
+            ex1 = min(w, sx + int(round(sw * 0.75)))
+            ey0 = max(0, sy + int(round(sh * 0.25)))
+            ey1 = min(h, sy + int(round(sh * 0.75)))
+            if ex1 > ex0 and ey1 > ey0:
+                e_area = float((ex1 - ex0) * (ey1 - ey0))
+                e_ink = float(np.count_nonzero(sym_bin[ey0:ey1, ex0:ex1])) / e_area
+                e_txt = float(np.count_nonzero(text_mask[ey0:ey1, ex0:ex1])) / e_area
+                if e_txt >= 0.10 and e_ink <= 0.14 and e_txt >= 1.2 * max(e_ink, 1e-6):
+                    is_stretched_erased_badge = True
+                    break
+    return bool(is_empty_core or is_erased_badge or is_edge_hollow or is_stretched_erased_badge)
+
+
+def _trim_cap_junction_overhang(det: Any, sym_bin: np.ndarray, juncs_v: Sequence[Any]) -> None:
+    """Trim junction-dot overhang off a cap/polcap edge when a junction sits within <= 14px outside it."""
+    h, w = sym_bin.shape[:2]
+    bx, by, bw, bh = det.bbox
+    if not juncs_v or bw < 16 or bh < 16:
+        return
+    cx_m0 = max(0, bx + int(round(0.15 * bw)))
+    cx_m1 = min(w, bx + int(round(0.85 * bw)))
+    cy_m0 = max(0, by + int(round(0.15 * bh)))
+    cy_m1 = min(h, by + int(round(0.85 * bh)))
+    pinch_max_w = max(9, int(round(0.35 * bw)))
+    plate_min_w = max(14, int(round(0.55 * bw)))
+    pinch_max_h = max(9, int(round(0.35 * bh)))
+    plate_min_h = max(14, int(round(0.55 * bh)))
+    for jv in juncs_v:
+        jx, jy = float(jv.x), float(jv.y)
+        if bx <= jx <= bx + bw and 0.0 < (float(by) - jy) <= 14.0 and bh >= 24:
+            max_trim = min(10, bh - 20)
+            pinch_y: Optional[int] = None
+            for dy_t in range(max_trim + 1):
+                ry = by + dy_t
+                if 0 <= ry < h:
+                    rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
+                    if rw_ink <= pinch_max_w:
+                        pinch_y = ry
+                    elif pinch_y is not None and rw_ink >= plate_min_w:
+                        break
+            if pinch_y is not None and pinch_y > by:
+                plate_below = any(
+                    int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
+                    for py_c in range(pinch_y + 1, min(h, pinch_y + 7))
+                )
+                if plate_below:
+                    new_bh = (by + bh) - pinch_y
+                    if new_bh >= 20:
+                        det.bbox = (bx, pinch_y, bw, new_bh)
+                        by, bh = pinch_y, new_bh
+                        for kp in det.keypoints[:2]:
+                            if float(kp.y) < float(by) + 1.0:
+                                kp.y = float(by) + 2.0
+        elif bx <= jx <= bx + bw and 0.0 < (jy - float(by + bh)) <= 14.0 and bh >= 24:
+            max_trim = min(10, bh - 20)
+            pinch_y = None
+            for dy_t in range(max_trim + 1):
+                ry = (by + bh - 1) - dy_t
+                if 0 <= ry < h:
+                    rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
+                    if rw_ink <= pinch_max_w:
+                        pinch_y = ry
+                    elif pinch_y is not None and rw_ink >= plate_min_w:
+                        break
+            if pinch_y is not None and pinch_y < (by + bh - 1):
+                plate_above = any(
+                    int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
+                    for py_c in range(max(0, pinch_y - 6), pinch_y)
+                )
+                if plate_above:
+                    new_bh = (pinch_y + 1) - by
+                    if new_bh >= 20:
+                        det.bbox = (bx, by, bw, new_bh)
+                        bh = new_bh
+                        for kp in det.keypoints[:2]:
+                            if float(kp.y) > float(by + bh) - 1.0:
+                                kp.y = float(by + bh) - 2.0
+        elif by <= jy <= by + bh and 0.0 < (float(bx) - jx) <= 14.0 and bw >= 24:
+            max_trim = min(10, bw - 20)
+            pinch_x: Optional[int] = None
+            for dx_t in range(max_trim + 1):
+                rx = bx + dx_t
+                if 0 <= rx < w:
+                    rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
+                    if rh_ink <= pinch_max_h:
+                        pinch_x = rx
+                    elif pinch_x is not None and rh_ink >= plate_min_h:
+                        break
+            if pinch_x is not None and pinch_x > bx:
+                plate_right = any(
+                    int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
+                    for px_c in range(pinch_x + 1, min(w, pinch_x + 7))
+                )
+                if plate_right:
+                    new_bw = (bx + bw) - pinch_x
+                    if new_bw >= 20:
+                        det.bbox = (pinch_x, by, new_bw, bh)
+                        bx, bw = pinch_x, new_bw
+                        for kp in det.keypoints[:2]:
+                            if float(kp.x) < float(bx) + 1.0:
+                                kp.x = float(bx) + 2.0
+        elif by <= jy <= by + bh and 0.0 < (jx - float(bx + bw)) <= 14.0 and bw >= 24:
+            max_trim = min(10, bw - 20)
+            pinch_x = None
+            for dx_t in range(max_trim + 1):
+                rx = (bx + bw - 1) - dx_t
+                if 0 <= rx < w:
+                    rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
+                    if rh_ink <= pinch_max_h:
+                        pinch_x = rx
+                    elif pinch_x is not None and rh_ink >= plate_min_h:
+                        break
+            if pinch_x is not None and pinch_x < (bx + bw - 1):
+                plate_left = any(
+                    int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
+                    for px_c in range(max(0, pinch_x - 6), pinch_x)
+                )
+                if plate_left:
+                    new_bw = (pinch_x + 1) - bx
+                    if new_bw >= 20:
+                        det.bbox = (bx, by, new_bw, bh)
+                        bw = new_bw
+                        for kp in det.keypoints[:2]:
+                            if float(kp.x) > float(bx + bw) - 1.0:
+                                kp.x = float(bx + bw) - 2.0
+
+
+def _rescue_low_conf_diode_dets(
+    low_diode_cands: Sequence[Any],
+    kept: List[Any],
+    sym_bin: np.ndarray,
     no_text_gray: np.ndarray,
     no_text_bgr: Optional[np.ndarray],
-    base_conf: float,
 ) -> None:
-    """
-    Post-filter YOLOv11n-pose detections on the text-free canvas:
-      1. Drop empty/text-erased circled-badge false-positive BJTs/FETs (e.g.
-         circled IC pin badges whose interior pin digits were erased cleanly,
-         leaving a hollow circle that mimics a transistor outline, or low-conf
-         edge-clipped hollow holes).
-      2. Rescue low-confidence (`0.18 <= conf < base_conf`) `diode`/`zener`
-         detections ONLY when strict pixel-profile geometry (`classify_diode_or_polcap`)
-         unambiguously confirms a solid/winged diode with dual leads.
-    """
-    dets = list(getattr(vision_res, "detections", None) or [])
-    if not dets:
-        return
-    h, w = sym_bin.shape[:2]
-    has_tm = (
-        text_mask is not None
-        and isinstance(text_mask, np.ndarray)
-        and text_mask.shape[:2] == (h, w)
-    )
-
-    kept: List[Any] = []
-    low_diode_cands: List[Any] = []
-
-    for det in dets:
-        conf = float(getattr(det, "confidence", 0.0))
-        ctype = str(getattr(det, "comp_type", ""))
-        if conf < base_conf:
-            if ctype in ("diode", "zener") and conf >= 0.18:
-                low_diode_cands.append(det)
-            continue
-
-        if ctype in _BJT_FET_TYPES:
-            bx, by, bw, bh = det.bbox
-            if bw >= 12 and bh >= 12:
-                x0 = max(0, bx + int(round(bw * 0.27)))
-                x1 = min(w, bx + int(round(bw * 0.73)))
-                y0 = max(0, by + int(round(bh * 0.27)))
-                y1 = min(h, by + int(round(bh * 0.73)))
-                if x1 > x0 and y1 > y0:
-                    area = float((x1 - x0) * (y1 - y0))
-                    core_ink = float(np.count_nonzero(sym_bin[y0:y1, x0:x1])) / area
-                    core_txt = (
-                        float(np.count_nonzero(text_mask[y0:y1, x0:x1])) / area
-                        if has_tm
-                        else 0.0
-                    )
-                    touches_edge = (
-                        bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2)
-                    )
-                    is_empty_core = core_ink < 0.04
-                    is_erased_badge = (
-                        core_txt >= 0.06
-                        and core_ink <= 0.30
-                        and core_txt >= 0.45 * max(core_ink, 1e-6)
-                    )
-                    is_edge_hollow = touches_edge and conf < 0.38 and core_ink < 0.28
-                    # Also catch stretched BJT false positives (e.g. a circled IC pin badge
-                    # fused with adjacent hatched IC interior, aspect >= 1.35) where one
-                    # `sq x sq` end-square is an empty text-erased badge circle!
-                    is_stretched_erased_badge = False
-                    if (
-                        has_tm
-                        and not (is_empty_core or is_erased_badge or is_edge_hollow)
-                        and max(bw, bh) >= int(round(1.35 * min(bw, bh)))
-                    ):
-                        sq = min(bw, bh)
-                        end_squares = (
-                            [(bx, by, sq, sq), (bx, by + bh - sq, sq, sq)]
-                            if bh >= bw
-                            else [(bx, by, sq, sq), (bx + bw - sq, by, sq, sq)]
-                        )
-                        for sx, sy, sw, sh in end_squares:
-                            ex0 = max(0, sx + int(round(sw * 0.25)))
-                            ex1 = min(w, sx + int(round(sw * 0.75)))
-                            ey0 = max(0, sy + int(round(sh * 0.25)))
-                            ey1 = min(h, sy + int(round(sh * 0.75)))
-                            if ex1 > ex0 and ey1 > ey0:
-                                e_area = float((ex1 - ex0) * (ey1 - ey0))
-                                e_ink = float(np.count_nonzero(sym_bin[ey0:ey1, ex0:ex1])) / e_area
-                                e_txt = float(np.count_nonzero(text_mask[ey0:ey1, ex0:ex1])) / e_area
-                                if e_txt >= 0.10 and e_ink <= 0.14 and e_txt >= 1.2 * max(e_ink, 1e-6):
-                                    is_stretched_erased_badge = True
-                                    break
-                    if is_empty_core or is_erased_badge or is_edge_hollow or is_stretched_erased_badge:
-                        continue
-        elif ctype in ("cap", "polcap") and len(getattr(det, "keypoints", None) or ()) >= 2:
-            # Guard against collapsed or deeply-recessed YOLO-pose keypoints on near-square
-            # capacitors (e.g. both keypoints clustered inside the plates < 55% of min(bw, bh),
-            # which leaves cap_polarity_detector guessing orientation or strands a port deep
-            # inside the masked body away from its lead wire!): probe the actual wire lead
-            # strips outside the L/R vs T/B bbox edges in `sym_bin` and anchor onto the leads.
-            bx, by, bw, bh = det.bbox
-            k0, k1 = det.keypoints[0], det.keypoints[1]
-            k_dist = math.hypot(float(k0.x) - float(k1.x), float(k0.y) - float(k1.y))
-            if min(bw, bh) >= 14 and k_dist < 0.55 * float(min(bw, bh)):
-                pad_s = max(5, min(12, int(round(0.25 * min(bw, bh)))))
-                mx0 = max(0, bx + int(round(0.25 * bw)))
-                mx1 = min(w, bx + int(round(0.75 * bw)))
-                my0 = max(0, by + int(round(0.25 * bh)))
-                my1 = min(h, by + int(round(0.75 * bh)))
-                l_strip = sym_bin[my0:my1, max(0, bx - pad_s) : max(0, bx)]
-                r_strip = sym_bin[my0:my1, min(w, bx + bw) : min(w, bx + bw + pad_s)]
-                t_strip = sym_bin[max(0, by - pad_s) : max(0, by), mx0:mx1]
-                b_strip = sym_bin[min(h, by + bh) : min(h, by + bh + pad_s), mx0:mx1]
-                l_cov = float((l_strip > 0).any(axis=0).mean()) if l_strip.size > 0 else 0.0
-                r_cov = float((r_strip > 0).any(axis=0).mean()) if r_strip.size > 0 else 0.0
-                t_cov = float((t_strip > 0).any(axis=1).mean()) if t_strip.size > 0 else 0.0
-                b_cov = float((b_strip > 0).any(axis=1).mean()) if b_strip.size > 0 else 0.0
-                cx_b = float(bx) + 0.5 * float(bw)
-                cy_b = float(by) + 0.5 * float(bh)
-                if min(l_cov, r_cov) >= 0.45 and max(t_cov, b_cov) < 0.25:
-                    if float(k0.x) <= float(k1.x):
-                        k0.x, k0.y = float(bx) + 0.12 * float(bw), cy_b
-                        k1.x, k1.y = float(bx) + 0.88 * float(bw), cy_b
-                    else:
-                        k0.x, k0.y = float(bx) + 0.88 * float(bw), cy_b
-                        k1.x, k1.y = float(bx) + 0.12 * float(bw), cy_b
-                elif min(t_cov, b_cov) >= 0.45 and max(l_cov, r_cov) < 0.25:
-                    if float(k0.y) <= float(k1.y):
-                        k0.x, k0.y = cx_b, float(by) + 0.12 * float(bh)
-                        k1.x, k1.y = cx_b, float(by) + 0.88 * float(bh)
-                    else:
-                        k0.x, k0.y = cx_b, float(by) + 0.88 * float(bh)
-                        k1.x, k1.y = cx_b, float(by) + 0.12 * float(bh)
-
-            # Also trim junction-dot overhang off a cap/polcap edge when a confirmed
-            # `vision_res.junction` sits within <= 14px outside the edge and there is a
-            # clear thin lead-wire pinch between the overhang and the wide capacitor plate
-            # (prevents `_expand_plate_edges` from walking up into an adjacent bus junction dot!).
-            juncs_v = list(getattr(vision_res, "junctions", None) or ())
-            if juncs_v and bw >= 16 and bh >= 16:
-                cx_m0 = max(0, bx + int(round(0.15 * bw)))
-                cx_m1 = min(w, bx + int(round(0.85 * bw)))
-                cy_m0 = max(0, by + int(round(0.15 * bh)))
-                cy_m1 = min(h, by + int(round(0.85 * bh)))
-                pinch_max_w = max(9, int(round(0.35 * bw)))
-                plate_min_w = max(14, int(round(0.55 * bw)))
-                pinch_max_h = max(9, int(round(0.35 * bh)))
-                plate_min_h = max(14, int(round(0.55 * bh)))
-                for jv in juncs_v:
-                    jx, jy = float(jv.x), float(jv.y)
-                    # Top edge overhang toward a junction directly above
-                    if bx <= jx <= bx + bw and 0.0 < (float(by) - jy) <= 14.0 and bh >= 24:
-                        max_trim = min(10, bh - 20)
-                        pinch_y: Optional[int] = None
-                        for dy_t in range(max_trim + 1):
-                            ry = by + dy_t
-                            if 0 <= ry < h:
-                                rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
-                                if rw_ink <= pinch_max_w:
-                                    pinch_y = ry
-                                elif pinch_y is not None and rw_ink >= plate_min_w:
-                                    break
-                        if pinch_y is not None and pinch_y > by:
-                            plate_below = any(
-                                int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
-                                for py_c in range(pinch_y + 1, min(h, pinch_y + 7))
-                            )
-                            if plate_below:
-                                new_bh = (by + bh) - pinch_y
-                                if new_bh >= 20:
-                                    det.bbox = (bx, pinch_y, bw, new_bh)
-                                    by, bh = pinch_y, new_bh
-                                    for kp in det.keypoints[:2]:
-                                        if float(kp.y) < float(by) + 1.0:
-                                            kp.y = float(by) + 2.0
-                    # Bottom edge overhang toward a junction directly below
-                    elif bx <= jx <= bx + bw and 0.0 < (jy - float(by + bh)) <= 14.0 and bh >= 24:
-                        max_trim = min(10, bh - 20)
-                        pinch_y = None
-                        for dy_t in range(max_trim + 1):
-                            ry = (by + bh - 1) - dy_t
-                            if 0 <= ry < h:
-                                rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
-                                if rw_ink <= pinch_max_w:
-                                    pinch_y = ry
-                                elif pinch_y is not None and rw_ink >= plate_min_w:
-                                    break
-                        if pinch_y is not None and pinch_y < (by + bh - 1):
-                            plate_above = any(
-                                int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
-                                for py_c in range(max(0, pinch_y - 6), pinch_y)
-                            )
-                            if plate_above:
-                                new_bh = (pinch_y + 1) - by
-                                if new_bh >= 20:
-                                    det.bbox = (bx, by, bw, new_bh)
-                                    bh = new_bh
-                                    for kp in det.keypoints[:2]:
-                                        if float(kp.y) > float(by + bh) - 1.0:
-                                            kp.y = float(by + bh) - 2.0
-                    # Left edge overhang toward a junction directly left
-                    elif by <= jy <= by + bh and 0.0 < (float(bx) - jx) <= 14.0 and bw >= 24:
-                        max_trim = min(10, bw - 20)
-                        pinch_x: Optional[int] = None
-                        for dx_t in range(max_trim + 1):
-                            rx = bx + dx_t
-                            if 0 <= rx < w:
-                                rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
-                                if rh_ink <= pinch_max_h:
-                                    pinch_x = rx
-                                elif pinch_x is not None and rh_ink >= plate_min_h:
-                                    break
-                        if pinch_x is not None and pinch_x > bx:
-                            plate_right = any(
-                                int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
-                                for px_c in range(pinch_x + 1, min(w, pinch_x + 7))
-                            )
-                            if plate_right:
-                                new_bw = (bx + bw) - pinch_x
-                                if new_bw >= 20:
-                                    det.bbox = (pinch_x, by, new_bw, bh)
-                                    bx, bw = pinch_x, new_bw
-                                    for kp in det.keypoints[:2]:
-                                        if float(kp.x) < float(bx) + 1.0:
-                                            kp.x = float(bx) + 2.0
-                    # Right edge overhang toward a junction directly right
-                    elif by <= jy <= by + bh and 0.0 < (jx - float(bx + bw)) <= 14.0 and bw >= 24:
-                        max_trim = min(10, bw - 20)
-                        pinch_x = None
-                        for dx_t in range(max_trim + 1):
-                            rx = (bx + bw - 1) - dx_t
-                            if 0 <= rx < w:
-                                rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
-                                if rh_ink <= pinch_max_h:
-                                    pinch_x = rx
-                                elif pinch_x is not None and rh_ink >= plate_min_h:
-                                    break
-                        if pinch_x is not None and pinch_x < (bx + bw - 1):
-                            plate_left = any(
-                                int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
-                                for px_c in range(max(0, pinch_x - 6), pinch_x)
-                            )
-                            if plate_left:
-                                new_bw = (pinch_x + 1) - bx
-                                if new_bw >= 20:
-                                    det.bbox = (bx, by, new_bw, bh)
-                                    bw = new_bw
-                                    for kp in det.keypoints[:2]:
-                                        if float(kp.x) > float(bx + bw) - 1.0:
-                                            kp.x = float(bx + bw) - 2.0
-        kept.append(det)
-
+    """Rescue low-confidence diode/zener detections when pixel geometry confirms a solid/winged diode."""
     for cand in low_diode_cands:
         cbx, cby, cbw, cbh = cand.bbox
         if cbw < 10 or cbh < 10:
@@ -1705,6 +1636,53 @@ def _filter_and_rescue_text_removed_vision_dets(
             cand.confidence = max(float(cand.confidence), 0.34)
             kept.append(cand)
 
+
+def _filter_and_rescue_text_removed_vision_dets(
+    vision_res: Any,
+    *,
+    sym_bin: np.ndarray,
+    text_mask: Optional[np.ndarray],
+    no_text_gray: np.ndarray,
+    no_text_bgr: Optional[np.ndarray],
+    base_conf: float,
+) -> None:
+    """
+    Post-filter YOLOv11n-pose detections on the text-free canvas:
+      1. Drop empty/text-erased circled-badge false-positive BJTs/FETs.
+      2. Repair collapsed cap/polcap keypoints & trim junction-dot overhang.
+      3. Rescue low-confidence (`0.18 <= conf < base_conf`) `diode`/`zener`
+         detections confirmed by pixel-profile geometry.
+    """
+    dets = list(getattr(vision_res, "detections", None) or [])
+    if not dets:
+        return
+    h, w = sym_bin.shape[:2]
+    has_tm = (
+        text_mask is not None
+        and isinstance(text_mask, np.ndarray)
+        and text_mask.shape[:2] == (h, w)
+    )
+    juncs_v = list(getattr(vision_res, "junctions", None) or ())
+
+    kept: List[Any] = []
+    low_diode_cands: List[Any] = []
+
+    for det in dets:
+        conf = float(getattr(det, "confidence", 0.0))
+        ctype = str(getattr(det, "comp_type", ""))
+        if conf < base_conf:
+            if ctype in ("diode", "zener") and conf >= 0.18:
+                low_diode_cands.append(det)
+            continue
+
+        if ctype in _BJT_FET_TYPES:
+            if _is_empty_or_erased_bjt_fp(det, sym_bin, text_mask, has_tm):
+                continue
+        elif ctype in ("cap", "polcap") and len(getattr(det, "keypoints", None) or ()) >= 2:
+            _trim_cap_junction_overhang(det, sym_bin, juncs_v)
+        kept.append(det)
+
+    _rescue_low_conf_diode_dets(low_diode_cands, kept, sym_bin, no_text_gray, no_text_bgr)
     vision_res.detections = kept
 
 
@@ -1729,21 +1707,16 @@ def extract_components_layer(
     """
     from backend.vision_model.fusion import fuse_vision_and_vector_geometry
 
-    # 1. Vectorize the clean block-outline-free + text-free canvas for symbol recognition
+    # 1. Lightweight VectorGraph (stroke width + Layer-1 borders; NN + graph_tracer drive recognition)
     sym_bin = text_layer.symbol_no_text_binary if text_layer.symbol_no_text_binary is not None else text_layer.no_text_binary
-    vg, _ = vectorize_schematic(
-        text_layer.no_text_gray,
-        sym_bin,
-        min_wire_length=min_wire_length,
-        gap_bridge=gap_bridge,
-        is_dense_sheet=is_dense_sheet,
+    h_sym, w_sym = (sym_bin.shape[:2] if sym_bin is not None and sym_bin.size else text_layer.no_text_gray.shape[:2])
+    vg = VectorGraph(
+        width=int(w_sym),
+        height=int(h_sym),
+        avg_stroke_width=round(float(stroke_width(sym_bin)), 2) if (sym_bin is not None and sym_bin.size) else 1.8,
+        border_segments=list(bg_layer.border_segments or ()),
+        is_dense_sheet=bool(is_dense_sheet),
     )
-    # Preserve Layer 1 border_segments on VectorGraph so border-terminal distractor filtering
-    # and external-port detection retain exact knowledge of module outline borders
-    if bg_layer.border_segments:
-        existing_b = list(getattr(vg, "border_segments", []) or [])
-        if not existing_b:
-            vg.border_segments = list(bg_layer.border_segments)
 
     # 2. YOLOv11n-pose detection strictly on text-free, block-outline-free grayscale!
     vision_res: Optional[Any] = None
@@ -1802,58 +1775,6 @@ def extract_components_layer(
         bgr=bg_layer.orig_bgr,
         vision_ic_pins=vision_ic_pins,
     )
-
-    # Guard against hatched rectangular DIP ICs (e.g. uPC1161 with perimeter pin circles
-    # and 45° diagonal hatching) being falsely converted from YOLO `ic` -> triangular `opamp`
-    # when text removal slightly shifts the IC bbox: a true triangle pointing U/D cannot have
-    # a straight vertical wall covering >= 55% of its L/R bbox side (nor T/B for L/R apex).
-    _orig_b = bg_layer.orig_binary
-    _ob_h, _ob_w = _orig_b.shape[:2]
-    for _el in geom.elements:
-        if (
-            _el.comp_type == "opamp"
-            and (_el.annotations or {}).get("ic_shape") == "triangle"
-            and (_el.vector_evidence or {}).get("vision_class") == "ic"
-        ):
-            _bx, _by, _bw, _bh = _el.bbox
-            _x0 = max(0, int(_bx))
-            _y0 = max(0, int(_by))
-            _x1 = min(_ob_w, int(_bx + _bw))
-            _y1 = min(_ob_h, int(_by + _bh))
-            if (_x1 - _x0) >= 32 and (_y1 - _y0) >= 32:
-                _apex = str((_el.annotations or {}).get("apex_dir") or "")
-                _rect_wall_violation = False
-                if _apex in ("U", "D"):
-                    _l_cov = float(
-                        (_orig_b[_y0:_y1, max(0, _x0 - 5) : min(_ob_w, _x0 + 6)] > 0)
-                        .any(axis=1)
-                        .mean()
-                    )
-                    _r_cov = float(
-                        (_orig_b[_y0:_y1, max(0, _x1 - 6) : min(_ob_w, _x1 + 5)] > 0)
-                        .any(axis=1)
-                        .mean()
-                    )
-                    _rect_wall_violation = max(_l_cov, _r_cov) >= 0.55
-                elif _apex in ("L", "R"):
-                    _t_cov = float(
-                        (_orig_b[max(0, _y0 - 5) : min(_ob_h, _y0 + 6), _x0:_x1] > 0)
-                        .any(axis=0)
-                        .mean()
-                    )
-                    _b_cov = float(
-                        (_orig_b[max(0, _y1 - 6) : min(_ob_h, _y1 + 5), _x0:_x1] > 0)
-                        .any(axis=0)
-                        .mean()
-                    )
-                    _rect_wall_violation = max(_t_cov, _b_cov) >= 0.55
-                if _rect_wall_violation:
-                    _el.comp_type = "ic"
-                    _el.annotations.pop("ic_shape", None)
-                    _el.annotations.pop("apex_dir", None)
-                    if isinstance(_el.vector_evidence, dict):
-                        _el.vector_evidence.pop("ic_shape", None)
-                        _el.vector_evidence.pop("apex_dir", None)
 
     # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
     #    Fuses native YOLOv11n-Pose class-23 `ext_port` detections (with pin keypoint) with
@@ -2004,6 +1925,45 @@ def _build_layer4_rail_and_port_flags(
     return flags
 
 
+def _strip_red_annotation_ink(no_text_binary: np.ndarray, bg_layer: "BackgroundLayer") -> np.ndarray:
+    """On 2-colour red+black sheets (near-zero green/blue ink) all wires are black and chromatic red pixels are
+    annotations (voltage callouts, section bars) that can bridge pins: strip them from the wire mask and heal
+    crossing black wires. B&W scans and multi-colour images are returned unchanged."""
+    wire_no_text_bin = no_text_binary
+    if (
+        bg_layer.orig_bgr is not None
+        and bg_layer.orig_bgr.ndim == 3
+        and bg_layer.orig_bgr.shape[:2] == wire_no_text_bin.shape[:2]
+        and min(wire_no_text_bin.shape[:2]) >= 600
+    ):
+        _obgr = bg_layer.orig_bgr
+        _step = max(1, max(_obgr.shape[:2]) // 600)
+        _sub = _obgr[::_step, ::_step]
+        _sb = _sub[:, :, 0].astype(np.int16)
+        _sg = _sub[:, :, 1].astype(np.int16)
+        _sr = _sub[:, :, 2].astype(np.int16)
+        _rf = float((((_sr - _sg) >= 34) & ((_sr - _sb) >= 28) & (_sr >= 110)).mean())
+        _gf = float((((_sg - _sr) >= 34) & ((_sg - _sb) >= 28) & (_sg >= 110)).mean())
+        _bf = float((((_sb - _sr) >= 34) & ((_sb - _sg) >= 28) & (_sb >= 110)).mean())
+        if _rf >= 0.004 and _gf < 0.001 and _bf < 0.001:
+            _b = _obgr[:, :, 0].astype(np.int16)
+            _g = _obgr[:, :, 1].astype(np.int16)
+            _r = _obgr[:, :, 2].astype(np.int16)
+            _red_ann = ((_r - _g) >= 34) & ((_r - _b) >= 28) & (_r >= 110)
+            _red_mask = ((wire_no_text_bin > 0) & _red_ann).astype(np.uint8) * 255
+            if np.any(_red_mask):
+                _stripped = wire_no_text_bin.copy()
+                _stripped[_red_mask > 0] = 0
+                wire_no_text_bin, _ = heal_wire_intersections_across_mask(
+                    wire_no_text_bin,
+                    _red_mask,
+                    _stripped,
+                    stroke_w=bg_layer.stroke_width,
+                    max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
+                )
+    return wire_no_text_bin
+
+
 def extract_line_layer(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
@@ -2011,6 +1971,7 @@ def extract_line_layer(
     *,
     resize_scale: float = 1.0,
     grid_scale_mult: float = 1.0,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> LineLayer:
     """
     Layer 4 — Line Layer:
@@ -2185,45 +2146,17 @@ def extract_line_layer(
 
     layer4_net_flags = _build_layer4_rail_and_port_flags(text_layer, comp_layer)
 
-    # On 2-color red+black service manuals (e.g. Toshiba SA-725 voltage callout arrows
-    # `[0.03V] -->` and Yamaha CR-620 red section divider bars / signal-path halos),
-    # all real electrical wires are neutral black ink while chromatic red pixels are
-    # non-circuit annotations that can bridge adjacent IC pins (e.g. Q401 pin 8 -> pin 6)
-    # or merge circuits across section dividers! Strip strictly chromatic red pixels from
-    # Layer 4's wire mask (only on large 2-color red+black sheets with near-zero green/blue
-    # ink, never touching multi-color web GIFs or B&W scans) and heal crossing black wires.
-    wire_no_text_bin = text_layer.no_text_binary
-    if (
-        bg_layer.orig_bgr is not None
-        and bg_layer.orig_bgr.ndim == 3
-        and bg_layer.orig_bgr.shape[:2] == wire_no_text_bin.shape[:2]
-        and min(wire_no_text_bin.shape[:2]) >= 600
-    ):
-        _obgr = bg_layer.orig_bgr
-        _step = max(1, max(_obgr.shape[:2]) // 600)
-        _sub = _obgr[::_step, ::_step]
-        _sb = _sub[:, :, 0].astype(np.int16)
-        _sg = _sub[:, :, 1].astype(np.int16)
-        _sr = _sub[:, :, 2].astype(np.int16)
-        _rf = float((((_sr - _sg) >= 34) & ((_sr - _sb) >= 28) & (_sr >= 110)).mean())
-        _gf = float((((_sg - _sr) >= 34) & ((_sg - _sb) >= 28) & (_sg >= 110)).mean())
-        _bf = float((((_sb - _sr) >= 34) & ((_sb - _sg) >= 28) & (_sb >= 110)).mean())
-        if _rf >= 0.004 and _gf < 0.001 and _bf < 0.001:
-            _b = _obgr[:, :, 0].astype(np.int16)
-            _g = _obgr[:, :, 1].astype(np.int16)
-            _r = _obgr[:, :, 2].astype(np.int16)
-            _red_ann = ((_r - _g) >= 34) & ((_r - _b) >= 28) & (_r >= 110)
-            _red_mask = ((wire_no_text_bin > 0) & _red_ann).astype(np.uint8) * 255
-            if np.any(_red_mask):
-                _stripped = wire_no_text_bin.copy()
-                _stripped[_red_mask > 0] = 0
-                wire_no_text_bin, _ = heal_wire_intersections_across_mask(
-                    wire_no_text_bin,
-                    _red_mask,
-                    _stripped,
-                    stroke_w=bg_layer.stroke_width,
-                    max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
-                )
+    wire_no_text_bin = _strip_red_annotation_ink(text_layer.no_text_binary, bg_layer)
+
+    seam_sch_bounds = None
+    if seam_margins_px is not None:
+        ml, mt, mr, mb = seam_margins_px
+        seam_sch_bounds = (
+            px_to_sch(float(ml), 0.0)[0] if ml > 0 else None,
+            px_to_sch(0.0, float(mt))[1] if mt > 0 else None,
+            px_to_sch(float(w - mr), 0.0)[0] if mr > 0 else None,
+            px_to_sch(0.0, float(h - mb))[1] if mb > 0 else None,
+        )
 
     sch_wires, sch_junctions, labels, trace_result = trace_and_project_schematic_topology(
         no_text_bin=wire_no_text_bin,
@@ -2239,6 +2172,8 @@ def extract_line_layer(
         gray=bg_layer.orig_gray,
         bgr=bg_layer.orig_bgr,
         external_ports=comp_layer.external_ports,
+        seam_margins_px=seam_margins_px,
+        seam_sch_bounds=seam_sch_bounds,
     )
 
     # Drop any disconnected orphan `ext_port` component whose pin `"1"` did not connect
@@ -2267,23 +2202,6 @@ def extract_line_layer(
                 n: [idx_remap[i] for i in idxs if i in idx_remap]
                 for n, idxs in (trace_result.net_to_comp_indices or {}).items()
             }
-
-    # Belt-and-suspenders: guarantee zero traced junctions/crossings on capacitor '+' marks
-    if comp_layer.plus_marks:
-        try:
-            from .cap_polarity_detector import suppress_plus_mark_junctions
-
-            tr_j, tr_c, sup_tr = suppress_plus_mark_junctions(
-                comp_layer.plus_marks,
-                junctions=trace_result.traced_junctions,
-                crossings=trace_result.traced_crossings,
-            )
-            trace_result.traced_junctions = tr_j
-            trace_result.traced_crossings = tr_c
-            if sup_tr > 0:
-                comp_layer.plus_junctions_suppressed += int(sup_tr)
-        except ImportError:
-            pass
 
     # Merge Layer 1's dotted-outline suppression counts cleanly into trace_result.dotted_counts
     merged_dotted: Dict[str, int] = dict(bg_layer.counts_by_kind)
@@ -2838,6 +2756,57 @@ def label_circuit_from_layers(
 # End-to-End 5-Stage Orchestrator
 # ---------------------------------------------------------------------------
 
+def _populate_diagnostic_vector_graph(
+    vg: VectorGraph,
+    trace_result: GraphTraceResult,
+    elements: Sequence[DetectedElement],
+) -> None:
+    """Populate `vg` from Layer-4 traced wires/junctions and Layer-3 component boxes for SVG & previews."""
+    wire_segs: List[VecSegment] = []
+    for idx, s in enumerate(trace_result.traced_segments):
+        slen = math.hypot(s.x2 - s.x1, s.y2 - s.y1)
+        wire_segs.append(
+            VecSegment(
+                id=idx,
+                x1=float(s.x1),
+                y1=float(s.y1),
+                x2=float(s.x2),
+                y2=float(s.y2),
+                length=round(slen, 2),
+                angle_deg=0.0 if s.orient == "H" else 90.0,
+                width=round(max(1.2, float(s.hw) * 2.0), 2),
+                orient=str(s.orient),
+                role="wire",
+            )
+        )
+    vg.wire_segments = wire_segs
+    vg.segments = list(wire_segs)
+    vg.junctions = [
+        VecJunction(
+            x=float(j.x),
+            y=float(j.y),
+            degree=int(j.degree),
+            has_dot=(j.source != "tee"),
+            kind=("tee" if j.source == "tee" else "dot"),
+        )
+        for j in trace_result.traced_junctions
+    ]
+    vg.rects = [
+        VecRect(
+            id=idx,
+            x=int(el.bbox[0]),
+            y=int(el.bbox[1]),
+            w=int(el.bbox[2]),
+            h=int(el.bbox[3]),
+            aspect=round(float(max(1, el.bbox[2])) / float(max(1, el.bbox[3])), 2),
+            fill_ratio=0.0,
+            pin_count=len(el.ports),
+            is_dashed=False,
+        )
+        for idx, el in enumerate(elements)
+    ]
+
+
 def run_layered_decomposition(
     gray: np.ndarray,
     binary: np.ndarray,
@@ -2914,6 +2883,11 @@ def _run_layered_decomposition(
         comp_layer,
         resize_scale=resize_scale,
         grid_scale_mult=grid_scale_mult,
+    )
+    _populate_diagnostic_vector_graph(
+        comp_layer.vector_graph,
+        line_layer.trace_result,
+        list(comp_layer.elements) + list(comp_layer.grounds),
     )
 
     # Stage 5: Horizontal & Vertical Proximity Labeling (after all 4 layers are built)

@@ -209,17 +209,6 @@ def _get_or_create_session(
         return _SESSION_CACHE[key]
 
 
-def get_electronics_ocr_meta(
-    weights_path: Optional[Union[str, Path]] = None,
-) -> Optional[Dict[str, Any]]:
-    """Return loaded sidecar metadata (vocab, vocab_size, model_version, etc.) if weights exist."""
-    loaded = _get_or_create_session(weights_path)
-    if loaded is None:
-        return None
-    _sess, meta = loaded
-    return dict(meta)
-
-
 # ---------------------------------------------------------------------------
 # Preprocessing & Batched Dynamic-Width ONNX Inference
 # ---------------------------------------------------------------------------
@@ -689,17 +678,3 @@ def recognize_refdes_crops(
     return out
 
 
-def infer_electronics_ctc_probs(
-    crops_gray: Sequence[np.ndarray],
-    *,
-    weights_path: Optional[Union[str, Path]] = None,
-    batch_size: int = 32,
-    strip_borders: bool = False,
-) -> Tuple[List[Optional[np.ndarray]], Optional[Dict[str, Any]]]:
-    """Public batched CTC probability extractor aligned 1-to-1 with `crops_gray`."""
-    return _infer_probs_batched(
-        crops_gray,
-        weights_path=weights_path,
-        batch_size=batch_size,
-        strip_borders=strip_borders,
-    )

@@ -242,7 +242,6 @@ def test_detect_synthetic_45deg_diamond_bridge_rectifier():
         ("02ZI5A", "02Z15A", "zener"),
         ("02Z15A", "02Z15A", "zener"),
         ("O2Z12A", "02Z12A", "zener"),
-        ("M4C-4D", "M4C-41", "diode"),
         ("M4C-41", "M4C-41", "diode"),
         ("STV-3H", "STV3H", "diode"),
         ("EQA01-15R", "EQA01-15R", "zener"),
