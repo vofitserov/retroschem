@@ -70,7 +70,7 @@ def _el(ctype, arrow=None, votes=None):
     return DetectedElement(id="q", comp_type=ctype, bbox=(0, 0, 10, 10), cx=5.0, cy=5.0, annotations=ann)
 
 
-def test_part_number_never_overrides_a_pixel_read_polarity():
+def test_part_number_polarity_weighed_against_pixel_evidence():
     el = _el("npn")
     _refine_comp_type_from_evidence(el, "pnp", source="part_number")
     assert el.comp_type == "pnp"
@@ -80,9 +80,12 @@ def test_part_number_never_overrides_a_pixel_read_polarity():
     el = _el("npn", arrow="pnp")
     _refine_comp_type_from_evidence(el, "pnp", source="part_number")
     assert el.comp_type == "pnp"
-    el = _el("npn", votes={"npn": 2.0, "pnp": 1.5})
+    el = _el("npn", votes={"npn": 5.0, "pnp": 0.5})  # near-unanimous pixel views keep the polarity
     _refine_comp_type_from_evidence(el, "pnp", source="part_number")
     assert el.comp_type == "npn"
+    el = _el("npn", votes={"npn": 3.0, "pnp": 0.5})  # weaker views: the part number wins
+    _refine_comp_type_from_evidence(el, "pnp", source="part_number")
+    assert el.comp_type == "pnp"
     el = _el("npn")
     _refine_comp_type_from_evidence(el, "njf", source="part_number")
     assert el.comp_type == "njf"

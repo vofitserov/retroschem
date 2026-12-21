@@ -21,6 +21,17 @@ _BJT = ("npn", "pnp")
 _CANVAS = 640
 _SCALES = (48, 64)
 _CONTEXT = 1.5
+_PART_NUMBER_VOTE = 4.0  # a polarity-bearing part number (2SA/2SB vs 2SC/2SD) ~ four detector views
+
+
+def part_number_overrides_polarity(annotations: Dict[str, Any], old: str, hint: str) -> bool:
+    """May a part-number polarity (often bound to a neighbouring device) replace the polarity read
+    from the symbol pixels? Only if it outweighs the multi-view votes; without votes, unless the
+    arrowhead check confirms the current polarity."""
+    votes = annotations.get("polarity_votes")
+    if votes:
+        return float(votes.get(hint, 0.0)) + _PART_NUMBER_VOTE > float(votes.get(old, 0.0))
+    return annotations.get("arrow_polarity") != old
 
 
 def _views(image: np.ndarray, el: Any, size: int) -> List[Tuple[np.ndarray, Tuple[float, float]]]:

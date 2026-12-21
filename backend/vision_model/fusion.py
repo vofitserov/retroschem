@@ -35,6 +35,7 @@ from backend.vector_decomp.schema import (
     DetectedElement,
     VectorGraph,
 )
+from backend.vision_model.polarity_tta import part_number_overrides_polarity
 from backend.vision_model.schema import VisionDetection, VisionResult
 import logging
 
@@ -401,9 +402,8 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
             pn_hint = pn_info.get("comp_hint")
             if pn_hint and pn_hint != el.comp_type:
                 same_fam = _family_of(pn_hint) == _family_of(el.comp_type)
-                # a part number never overrides a polarity read from the symbol pixels
-                blocked = {pn_hint, el.comp_type} == {"npn", "pnp"} and (
-                    bool(ann.get("polarity_votes")) or ann.get("arrow_polarity") == el.comp_type
+                blocked = {pn_hint, el.comp_type} == {"npn", "pnp"} and not part_number_overrides_polarity(
+                    ann, el.comp_type, pn_hint
                 )
                 if not blocked and (same_fam or (alt_cls == pn_hint) or vis_conf < 0.62):
                     ann.setdefault("type_refined_from", el.comp_type)
