@@ -1,0 +1,310 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx626_tr_099",
+ "image_path": "training/tiles_1000/images/pioneer_sx626_tr_099.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx626",
+ "model_name": "Pioneer SX-626",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.6395,
+    0.0,
+    0.9045,
+    0.214
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.7085,
+     "y_norm": 0.2125
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.8325,
+     "y_norm": 0.2125
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "bbox_norm": [
+    0.057,
+    0.215,
+    0.1365,
+    0.2955
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.0575,
+     "y_norm": 0.244
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.0585,
+     "y_norm": 0.267
+    }
+   ],
+   "refdes": null,
+   "value": "60Hz 120V",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "gnd",
+   "bbox_norm": [
+    0.738,
+    0.3235,
+    0.791,
+    0.3545
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.7665,
+     "y_norm": 0.3245
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "other",
+   "bbox_norm": [
+    0.636,
+    0.64,
+    0.9,
+    0.902
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.703,
+     "y_norm": 0.6425
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.8315,
+     "y_norm": 0.6425
+    },
+    {
+     "name": "t3",
+     "x_norm": 0.704,
+     "y_norm": 0.8995
+    },
+    {
+     "name": "t4",
+     "x_norm": 0.832,
+     "y_norm": 0.8995
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "L",
+   "bbox_norm": [
+    0.689,
+    0.0425,
+    0.716,
+    0.079
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "R",
+   "bbox_norm": [
+    0.8245,
+    0.044,
+    0.85,
+    0.081
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "60 Hz",
+   "bbox_norm": [
+    0.0715,
+    0.108,
+    0.197,
+    0.158
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "120 V",
+   "bbox_norm": [
+    0.0755,
+    0.1605,
+    0.186,
+    0.2
+   ],
+   "orientation": "H",
+   "category": "voltage",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "SPEAKERS B",
+   "bbox_norm": [
+    0.6265,
+    0.3625,
+    0.947,
+    0.406
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "L",
+   "bbox_norm": [
+    0.69,
+    0.7435,
+    0.715,
+    0.7785
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "R",
+   "bbox_norm": [
+    0.819,
+    0.74,
+    0.846,
+    0.7785
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.7665,
+   "y_norm": 0.26,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.766,
+   "y_norm": 0.956,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.832,
+   "y_norm": 0.5945,
+   "agreed_by": "both"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t1",
+    "E1.t2",
+    "E3.gnd"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E4.t3",
+    "E4.t4"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 4,
+  "n_comp_b": 4,
+  "n_comp_agreed": 4,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 7,
+  "n_text_b": 7,
+  "n_text_agreed": 7,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 111.9
+ },
+ "split": "train",
+ "held_out_reason": null
+}

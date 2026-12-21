@@ -1,0 +1,24 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "other",
+   "refdes": "V1",
+   "value": null,
+   "part_number": "AAV-009",
+   "cx_norm": 0.268,
+   "cy_norm": 0.493,
+   "bbox_norm": [
+    0.15,
+    0.11,
+    0.386,
+    0.876
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": []
+}

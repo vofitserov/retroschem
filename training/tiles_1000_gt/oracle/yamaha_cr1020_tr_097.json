@@ -1,0 +1,150 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "cap",
+   "refdes": "C810",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1555,
+   "cy_norm": 0.0115,
+   "bbox_norm": [
+    0.141,
+    0.0,
+    0.17,
+    0.023
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "cap",
+   "refdes": "C802",
+   "value": "0.01/500",
+   "part_number": null,
+   "cx_norm": 0.8733,
+   "cy_norm": 0.079,
+   "bbox_norm": [
+    0.8595,
+    0.062,
+    0.887,
+    0.096
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "cap",
+   "refdes": null,
+   "value": "0.01/500",
+   "part_number": null,
+   "cx_norm": 0.013,
+   "cy_norm": 0.1735,
+   "bbox_norm": [
+    0.0,
+    0.157,
+    0.026,
+    0.19
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "diode",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.014,
+   "cy_norm": 0.2572,
+   "bbox_norm": [
+    0.0,
+    0.241,
+    0.028,
+    0.2735
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "polcap",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0043,
+   "cy_norm": 0.3538,
+   "bbox_norm": [
+    0.0,
+    0.336,
+    0.0085,
+    0.3715
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "res",
+   "refdes": "FR 803",
+   "value": "220mA 10",
+   "part_number": null,
+   "cx_norm": 0.139,
+   "cy_norm": 0.354,
+   "bbox_norm": [
+    0.0855,
+    0.3435,
+    0.1925,
+    0.3645
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2",
+    "E6"
+   ],
+   "pin_details": [
+    "E1.p1",
+    "E2.p0",
+    "E6.p1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3",
+    "E4"
+   ],
+   "pin_details": [
+    "E3.p1",
+    "E4.cathode"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E5",
+    "E6"
+   ],
+   "pin_details": [
+    "E5.pos",
+    "E6.p0"
+   ]
+  }
+ ]
+}

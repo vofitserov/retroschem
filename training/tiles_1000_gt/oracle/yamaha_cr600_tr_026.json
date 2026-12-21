@@ -1,0 +1,101 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4957,
+   "cy_norm": 0.9407,
+   "bbox_norm": [
+    0.487,
+    0.9315,
+    0.5045,
+    0.95
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "npn",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9922,
+   "cy_norm": 0.9717,
+   "bbox_norm": [
+    0.9844,
+    0.9434,
+    1.0,
+    1.0
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "E3",
+   "type": "polcap",
+   "refdes": "C501",
+   "value": "1/35",
+   "part_number": null,
+   "cx_norm": 0.8976,
+   "cy_norm": 0.982,
+   "bbox_norm": [
+    0.8852,
+    0.9653,
+    0.9099,
+    0.9986
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9385,
+   "cy_norm": 0.9799,
+   "bbox_norm": [
+    0.9225,
+    0.9716,
+    0.9544,
+    0.9883
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "medium"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E3",
+    "E4"
+   ],
+   "pin_details": [
+    "E3.pos",
+    "E4.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2",
+    "E4"
+   ],
+   "pin_details": [
+    "E2.B",
+    "E4.p1"
+   ]
+  }
+ ]
+}

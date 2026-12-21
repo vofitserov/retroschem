@@ -1,0 +1,485 @@
+{
+ "label_version": "1.0",
+ "tile_id": "toshiba_sa400_tr_010",
+ "image_path": "training/tiles_1000/images/toshiba_sa400_tr_010.png",
+ "image_w": 1024,
+ "image_h": 1024,
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa400",
+ "model_name": "Toshiba SA-400",
+ "components": [
+  {
+   "id": "E1",
+   "type": "diode",
+   "bbox_norm": [
+    0.072,
+    0.0,
+    0.1225,
+    0.027
+   ],
+   "pins": [
+    {
+     "name": "anode",
+     "x_norm": 0.095,
+     "y_norm": 0.0245
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "diode",
+   "bbox_norm": [
+    0.1764,
+    0.0354,
+    0.2248,
+    0.0859
+   ],
+   "pins": [
+    {
+     "name": "anode",
+     "x_norm": 0.1998,
+     "y_norm": 0.0354
+    },
+    {
+     "name": "cathode",
+     "x_norm": 0.1987,
+     "y_norm": 0.0859
+    }
+   ],
+   "refdes": "D251",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "diode",
+      "obs": "Vertical diode symbol with a filled triangle pointing downward to a straight horizontal cathode bar."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E3",
+   "type": "gnd",
+   "bbox_norm": [
+    0.0745,
+    0.1435,
+    0.1125,
+    0.1645
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.095,
+     "y_norm": 0.1445
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.249,
+    0.3635,
+    0.2805,
+    0.3955
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.25,
+     "y_norm": 0.3795
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "cap",
+   "bbox_norm": [
+    0.1765,
+    0.449,
+    0.217,
+    0.475
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.198,
+     "y_norm": 0.4525
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.198,
+     "y_norm": 0.472
+    }
+   ],
+   "refdes": "C255",
+   "value": "0.02",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E6",
+   "type": "other",
+   "bbox_norm": [
+    0.321,
+    0.4365,
+    0.4375,
+    0.553
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.381,
+     "y_norm": 0.4375
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.381,
+     "y_norm": 0.552
+    }
+   ],
+   "refdes": "M701",
+   "value": "TUNING METER",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E7",
+   "type": "gnd",
+   "bbox_norm": [
+    0.1755,
+    0.5435,
+    0.215,
+    0.5665
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.198,
+     "y_norm": 0.545
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E8",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.249,
+    0.5945,
+    0.2805,
+    0.6265
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.25,
+     "y_norm": 0.6105
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E9",
+   "type": "gnd",
+   "bbox_norm": [
+    0.0,
+    0.831,
+    0.019,
+    0.853
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.003,
+     "y_norm": 0.8325
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E10",
+   "type": "gnd",
+   "bbox_norm": [
+    0.1775,
+    0.8325,
+    0.216,
+    0.8545
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.1965,
+     "y_norm": 0.8335
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "D251",
+   "bbox_norm": [
+    0.1185,
+    0.097,
+    0.186,
+    0.128
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "C255",
+   "bbox_norm": [
+    0.078,
+    0.4265,
+    0.161,
+    0.4565
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E5",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "M701",
+   "bbox_norm": [
+    0.4735,
+    0.4345,
+    0.5565,
+    0.4645
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E6",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "0.02",
+   "bbox_norm": [
+    0.0805,
+    0.461,
+    0.151,
+    0.4935
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E5",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "TUNING",
+   "bbox_norm": [
+    0.454,
+    0.476,
+    0.575,
+    0.506
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "METER",
+   "bbox_norm": [
+    0.457,
+    0.5135,
+    0.567,
+    0.5435
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "7",
+   "bbox_norm": [
+    0.0025,
+    0.888,
+    0.018,
+    0.916
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "2",
+   "bbox_norm": [
+    0.0,
+    0.9265,
+    0.012,
+    0.954
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.198,
+   "y_norm": 0.3795,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.anode",
+    "E3.gnd"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2.cathode",
+    "E4.pin",
+    "E5.p0",
+    "E6.t1"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E5.p1",
+    "E7.gnd"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E10.gnd",
+    "E6.t2",
+    "E8.pin"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 10,
+  "n_comp_b": 10,
+  "n_comp_agreed": 10,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 1,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 8,
+  "n_text_b": 8,
+  "n_text_agreed": 8,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 107.4
+ },
+ "split": "train",
+ "held_out_reason": null
+}

@@ -1,0 +1,1073 @@
+{
+ "label_version": "1.0",
+ "tile_id": "toshiba_sa400_tr_026",
+ "image_path": "training/tiles_1000/images/toshiba_sa400_tr_026.png",
+ "image_w": 1007,
+ "image_h": 1024,
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa400",
+ "model_name": "Toshiba SA-400",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.4545,
+    0.0,
+    0.714,
+    0.2215
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.708,
+     "y_norm": 0.0385
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.708,
+     "y_norm": 0.154
+    },
+    {
+     "name": "t3",
+     "x_norm": 0.708,
+     "y_norm": 0.2085
+    }
+   ],
+   "refdes": "S102-e",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "cap",
+   "bbox_norm": [
+    0.9105,
+    0.1335,
+    0.9375,
+    0.177
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9105,
+     "y_norm": 0.155
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9375,
+     "y_norm": 0.155
+    }
+   ],
+   "refdes": "C409",
+   "value": "0.0047",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.1214,
+    0.3113,
+    0.152,
+    0.3409
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.152,
+     "y_norm": 0.3258
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "A hollow circular board terminal post with wires connecting from all four directions."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E4",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.1193,
+    0.3694,
+    0.151,
+    0.3989
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.1193,
+     "y_norm": 0.3841
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Hollow circular board terminal post sitting on a thick vertical PCB boundary line with a horizontal circuit wire passing through it."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E5",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.1199,
+    0.426,
+    0.151,
+    0.4556
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.1199,
+     "y_norm": 0.4389
+    },
+    {
+     "name": "pin",
+     "x_norm": 0.151,
+     "y_norm": 0.44
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Open circular board terminal post on a vertical PCB boundary line with horizontal circuit wires meeting its left and right edges."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E6",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.1204,
+    0.4827,
+    0.1521,
+    0.5138
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.1521,
+     "y_norm": 0.4985
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "A hollow circular terminal post on a thick vertical line with a horizontal wire passing through it."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E7",
+   "type": "res",
+   "bbox_norm": [
+    0.5065,
+    0.541,
+    0.5725,
+    0.5725
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5065,
+     "y_norm": 0.557
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5725,
+     "y_norm": 0.557
+    }
+   ],
+   "refdes": "R404",
+   "value": "8.2k",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E8",
+   "type": "gnd",
+   "bbox_norm": [
+    0.73,
+    0.612,
+    0.773,
+    0.635
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.752,
+     "y_norm": 0.614
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E9",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.1193,
+    0.6579,
+    0.1504,
+    0.6875
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.1193,
+     "y_norm": 0.6719
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Hollow circle board terminal post on a thick vertical boundary line crossed by a horizontal circuit wire."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E10",
+   "type": "res",
+   "bbox_norm": [
+    0.327,
+    0.6565,
+    0.389,
+    0.688
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.327,
+     "y_norm": 0.6725
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.389,
+     "y_norm": 0.6725
+    }
+   ],
+   "refdes": "R402",
+   "value": "100k",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E11",
+   "type": "gnd",
+   "bbox_norm": [
+    0.9085,
+    0.671,
+    0.951,
+    0.6945
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.9265,
+     "y_norm": 0.673
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E12",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.1215,
+    0.7257,
+    0.1537,
+    0.7563
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.1215,
+     "y_norm": 0.7397
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Hollow circular board terminal post on a thick vertical board-edge line with a horizontal circuit wire meeting its left and right edges."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E13",
+   "type": "other",
+   "bbox_norm": [
+    0.4425,
+    0.661,
+    0.7135,
+    0.9165
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.448,
+     "y_norm": 0.673
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.448,
+     "y_norm": 0.7415
+    },
+    {
+     "name": "t3",
+     "x_norm": 0.448,
+     "y_norm": 0.8385
+    },
+    {
+     "name": "t4",
+     "x_norm": 0.448,
+     "y_norm": 0.9045
+    },
+    {
+     "name": "t5",
+     "x_norm": 0.7075,
+     "y_norm": 0.7895
+    }
+   ],
+   "refdes": "S702-b",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E14",
+   "type": "res",
+   "bbox_norm": [
+    0.747,
+    0.7745,
+    0.81,
+    0.8055
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.747,
+     "y_norm": 0.7895
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.81,
+     "y_norm": 0.7895
+    }
+   ],
+   "refdes": "R416",
+   "value": "2.2k",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E15",
+   "type": "polcap",
+   "bbox_norm": [
+    0.9201,
+    0.7758,
+    0.9425,
+    0.8145
+   ],
+   "pins": [
+    {
+     "name": "neg",
+     "x_norm": 0.9207,
+     "y_norm": 0.7924
+    },
+    {
+     "name": "pos",
+     "x_norm": 0.942,
+     "y_norm": 0.793
+    }
+   ],
+   "refdes": "C402",
+   "value": "1/50",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": {
+    "x_norm": 0.9485,
+    "y_norm": 0.7645
+   },
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "polcap",
+      "obs": "Horizontal polarized capacitor symbol with two closely spaced vertical plates and a '+' mark on the upper right side, labeled C402 below."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E16",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.286,
+    0.8094,
+    0.3916,
+    0.8668
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.3916,
+     "y_norm": 0.8379
+    }
+   ],
+   "refdes": "B",
+   "value": null,
+   "part_number": null,
+   "label": "B",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "A",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Filled black circle with white letter B and an arrowhead pointing to it from a wire on the right, forming an external port connector."
+     }
+    ],
+    "result": "zoom_confirmed"
+   },
+   "adjudication": {
+    "why": [
+     "only A"
+    ]
+   }
+  },
+  {
+   "id": "E17",
+   "type": "res",
+   "bbox_norm": [
+    0.854,
+    0.9035,
+    0.8865,
+    0.966
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.8695,
+     "y_norm": 0.9035
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8695,
+     "y_norm": 0.966
+    }
+   ],
+   "refdes": "R418",
+   "value": "220k",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "C409",
+   "bbox_norm": [
+    0.8895,
+    0.068,
+    0.975,
+    0.0985
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "0.0047",
+   "bbox_norm": [
+    0.881,
+    0.1025,
+    0.9935,
+    0.134
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "S102 - e",
+   "bbox_norm": [
+    0.4855,
+    0.232,
+    0.634,
+    0.262
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "R404",
+   "bbox_norm": [
+    0.462,
+    0.5075,
+    0.547,
+    0.5365
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E7",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "8.2k",
+   "bbox_norm": [
+    0.5865,
+    0.507,
+    0.6625,
+    0.538
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E7",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "C404",
+   "bbox_norm": [
+    0.9035,
+    0.5185,
+    0.9845,
+    0.5495
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "R402",
+   "bbox_norm": [
+    0.3055,
+    0.5905,
+    0.3895,
+    0.62
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E10",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "100k",
+   "bbox_norm": [
+    0.31,
+    0.624,
+    0.3805,
+    0.6535
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E10",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "R416",
+   "bbox_norm": [
+    0.7485,
+    0.704,
+    0.826,
+    0.7335
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E14",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "2.2k",
+   "bbox_norm": [
+    0.7505,
+    0.738,
+    0.8235,
+    0.7675
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E14",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "1",
+   "bbox_norm": [
+    0.989,
+    0.752,
+    0.9975,
+    0.7785
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  },
+  {
+   "text": "B",
+   "bbox_norm": [
+    0.3005,
+    0.818,
+    0.3315,
+    0.8555
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E16",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T12"
+  },
+  {
+   "text": "C402",
+   "bbox_norm": [
+    0.8895,
+    0.82,
+    0.973,
+    0.8505
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E15",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T13"
+  },
+  {
+   "text": "1/50",
+   "bbox_norm": [
+    0.899,
+    0.8555,
+    0.9745,
+    0.887
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E15",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T14"
+  },
+  {
+   "text": "R418",
+   "bbox_norm": [
+    0.7545,
+    0.885,
+    0.8355,
+    0.9135
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E17",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T15"
+  },
+  {
+   "text": "220k",
+   "bbox_norm": [
+    0.758,
+    0.9175,
+    0.8405,
+    0.9465
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E17",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T16"
+  },
+  {
+   "text": "S702 - b",
+   "bbox_norm": [
+    0.494,
+    0.9355,
+    0.63,
+    0.967
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E13",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T17"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.089,
+   "y_norm": 0.1525,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.043,
+   "y_norm": 0.383,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.0895,
+   "y_norm": 0.4395,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.0425,
+   "y_norm": 0.557,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.462,
+   "y_norm": 0.0385,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.462,
+   "y_norm": 0.0855,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.63,
+   "y_norm": 0.2085,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.408,
+   "y_norm": 0.6725,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.513,
+   "y_norm": 0.8385,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.868,
+   "y_norm": 0.7905,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.512,
+   "y_norm": 0.039,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.512,
+   "y_norm": 0.085,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.043,
+   "y_norm": 0.151,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.63,
+   "y_norm": 0.154,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.22,
+   "y_norm": 0.325,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.22,
+   "y_norm": 0.384,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.22,
+   "y_norm": 0.44,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.09,
+   "y_norm": 0.497,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.22,
+   "y_norm": 0.497,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.043,
+   "y_norm": 0.672,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.09,
+   "y_norm": 0.672,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.22,
+   "y_norm": 0.672,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.043,
+   "y_norm": 0.741,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.09,
+   "y_norm": 0.741,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.22,
+   "y_norm": 0.741,
+   "agreed_by": "B"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t2",
+    "E2.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E10.p0",
+    "E9.pin"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E10.p1",
+    "E13.t1",
+    "E7.p0"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E7.p1",
+    "E8.gnd"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E12.pin",
+    "E13.t2"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E13.t3",
+    "E16.pin"
+   ]
+  },
+  {
+   "net_id": "N7",
+   "members": [
+    "E13.t5",
+    "E14.p0"
+   ]
+  },
+  {
+   "net_id": "N8",
+   "members": [
+    "E14.p1",
+    "E15.neg",
+    "E17.p0"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 17,
+  "n_comp_b": 16,
+  "n_comp_agreed": 16,
+  "n_comp_disputed": 1,
+  "comp_adjudicated": true,
+  "n_zoom": 8,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 17,
+  "n_text_b": 17,
+  "n_text_agreed": 17,
+  "n_text_disputed": 0,
+  "net_source": "adjudicated",
+  "net_pair_jaccard_ab": 0.917,
+  "seconds": 371.4
+ },
+ "split": "train",
+ "held_out_reason": null
+}

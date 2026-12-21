@@ -1,0 +1,72 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "transformer",
+   "refdes": "L2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.148,
+   "cy_norm": 0.7263,
+   "bbox_norm": [
+    0.092,
+    0.609,
+    0.204,
+    0.8435
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4985,
+   "cy_norm": 0.9067,
+   "bbox_norm": [
+    0.4775,
+    0.844,
+    0.5195,
+    0.9695
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.891,
+   "cy_norm": 0.966,
+   "bbox_norm": [
+    0.876,
+    0.951,
+    0.906,
+    0.981
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N2",
+   "members": [
+    "E1",
+    "E2"
+   ],
+   "pin_details": [
+    "E1.t1",
+    "E2.p0"
+   ]
+  }
+ ]
+}

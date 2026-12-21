@@ -1,0 +1,282 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx626_tr_002_ic",
+ "image_path": "training/tiles_1000/images/pioneer_sx626_tr_002_ic.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx626",
+ "model_name": "Pioneer SX-626",
+ "components": [
+  {
+   "id": "E1",
+   "type": "transformer",
+   "bbox_norm": [
+    0.092,
+    0.609,
+    0.204,
+    0.8435
+   ],
+   "pins": [
+    {
+     "name": "pri1",
+     "x_norm": 0.1,
+     "y_norm": 0.6125
+    },
+    {
+     "name": "pri2",
+     "x_norm": 0.1065,
+     "y_norm": 0.694
+    },
+    {
+     "name": "sec1",
+     "x_norm": 0.1955,
+     "y_norm": 0.614
+    },
+    {
+     "name": "sec2",
+     "x_norm": 0.1955,
+     "y_norm": 0.7155
+    },
+    {
+     "name": "t1",
+     "x_norm": 0.1955,
+     "y_norm": 0.7525
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.183,
+     "y_norm": 0.8335
+    }
+   ],
+   "refdes": "L2",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.4775,
+    0.844,
+    0.5195,
+    0.9695
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.502,
+     "y_norm": 0.846
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.501,
+     "y_norm": 0.9675
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.876,
+    0.951,
+    0.906,
+    0.981
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.8915,
+     "y_norm": 0.9665
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "FM ANT",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "L2",
+   "bbox_norm": [
+    0.1225,
+    0.5065,
+    0.179,
+    0.56
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "YELLOW",
+   "bbox_norm": [
+    0.3,
+    0.562,
+    0.5015,
+    0.604
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "WHITE",
+   "bbox_norm": [
+    0.3025,
+    0.667,
+    0.475,
+    0.7085
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "RED",
+   "bbox_norm": [
+    0.301,
+    0.764,
+    0.399,
+    0.806
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "BLACK",
+   "bbox_norm": [
+    0.2955,
+    0.8335,
+    0.458,
+    0.878
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "FM",
+   "bbox_norm": [
+    0.779,
+    0.836,
+    0.848,
+    0.875
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "ANT",
+   "bbox_norm": [
+    0.7625,
+    0.89,
+    0.8675,
+    0.9295
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.1825,
+   "y_norm": 0.886,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.2115,
+   "y_norm": 0.9775,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.pri2",
+    "E1.t2"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1.t1",
+    "E2.p0"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 3,
+  "n_comp_b": 3,
+  "n_comp_agreed": 3,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 7,
+  "n_text_b": 7,
+  "n_text_agreed": 7,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 145.4
+ },
+ "split": "train",
+ "held_out_reason": null
+}

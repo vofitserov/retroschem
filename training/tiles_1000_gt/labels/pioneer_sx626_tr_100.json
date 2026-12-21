@@ -1,0 +1,247 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx626_tr_100",
+ "image_path": "training/tiles_1000/images/pioneer_sx626_tr_100.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx626",
+ "model_name": "Pioneer SX-626",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.0,
+    0.2335,
+    0.2125
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.038,
+     "y_norm": 0.211
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.1625,
+     "y_norm": 0.211
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "gnd",
+   "bbox_norm": [
+    0.0675,
+    0.3235,
+    0.121,
+    0.355
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.0965,
+     "y_norm": 0.3265
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.642,
+    0.229,
+    0.8995
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.033,
+     "y_norm": 0.6435
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.161,
+     "y_norm": 0.6435
+    },
+    {
+     "name": "t3",
+     "x_norm": 0.0345,
+     "y_norm": 0.8975
+    },
+    {
+     "name": "t4",
+     "x_norm": 0.161,
+     "y_norm": 0.8975
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "L",
+   "bbox_norm": [
+    0.019,
+    0.043,
+    0.046,
+    0.0785
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "R",
+   "bbox_norm": [
+    0.1545,
+    0.043,
+    0.181,
+    0.0805
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "PEAKERS B",
+   "bbox_norm": [
+    0.0,
+    0.3615,
+    0.279,
+    0.4055
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "L",
+   "bbox_norm": [
+    0.02,
+    0.7425,
+    0.045,
+    0.779
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "R",
+   "bbox_norm": [
+    0.149,
+    0.7395,
+    0.1755,
+    0.7785
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.0965,
+   "y_norm": 0.2605,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.0965,
+   "y_norm": 0.956,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.161,
+   "y_norm": 0.595,
+   "agreed_by": "both"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t1",
+    "E1.t2",
+    "E2.gnd"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3.t3",
+    "E3.t4"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 3,
+  "n_comp_b": 3,
+  "n_comp_agreed": 3,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 5,
+  "n_text_b": 5,
+  "n_text_agreed": 5,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 129.2
+ },
+ "split": "train",
+ "held_out_reason": null
+}

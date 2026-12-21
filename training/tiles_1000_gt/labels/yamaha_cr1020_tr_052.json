@@ -1,0 +1,138 @@
+{
+ "label_version": "1.0",
+ "tile_id": "yamaha_cr1020_tr_052",
+ "image_path": "training/tiles_1000/images/yamaha_cr1020_tr_052.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr1020",
+ "model_name": "Yamaha CR-1020",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.1545,
+    0.1195,
+    0.246
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.088,
+     "y_norm": 0.244
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.0,
+     "y_norm": 0.199
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.397,
+    0.119,
+    0.4895
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.088,
+     "y_norm": 0.399
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.0,
+     "y_norm": 0.444
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "OARD-1",
+   "bbox_norm": [
+    0.001,
+    0.0045,
+    0.217,
+    0.049
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "HEAD PHONES",
+   "bbox_norm": [
+    0.22,
+    0.288,
+    0.486,
+    0.32
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  }
+ ],
+ "junctions": [],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t1",
+    "E2.t1"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 2,
+  "n_comp_b": 2,
+  "n_comp_agreed": 2,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 2,
+  "n_text_b": 2,
+  "n_text_agreed": 2,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 82.2
+ },
+ "split": "train",
+ "held_out_reason": null
+}

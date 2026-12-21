@@ -1,0 +1,130 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "pnp",
+   "refdes": "TR18",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0387,
+   "cy_norm": 0.041,
+   "bbox_norm": [
+    0.0,
+    0.0,
+    0.0775,
+    0.082
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "E2",
+   "type": "res",
+   "refdes": "R05",
+   "value": "220Ω(2)",
+   "part_number": null,
+   "cx_norm": 0.6445,
+   "cy_norm": 0.056,
+   "bbox_norm": [
+    0.608,
+    0.039,
+    0.681,
+    0.073
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "other",
+   "refdes": "J05",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.891,
+   "cy_norm": 0.0605,
+   "bbox_norm": [
+    0.782,
+    0.0,
+    1.0,
+    0.121
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "refdes": "R06",
+   "value": "220Ω(2)",
+   "part_number": null,
+   "cx_norm": 0.6445,
+   "cy_norm": 0.114,
+   "bbox_norm": [
+    0.609,
+    0.096,
+    0.68,
+    0.132
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.126,
+   "cy_norm": 0.293,
+   "bbox_norm": [
+    0.105,
+    0.2715,
+    0.147,
+    0.3145
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E5"
+   ],
+   "pin_details": [
+    "E1.C",
+    "E5.pin"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "E2.p1",
+    "E3.t2"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3",
+    "E4"
+   ],
+   "pin_details": [
+    "E3.t3",
+    "E4.p1"
+   ]
+  }
+ ]
+}

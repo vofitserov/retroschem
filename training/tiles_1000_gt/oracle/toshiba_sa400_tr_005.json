@@ -1,0 +1,103 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "cap",
+   "refdes": "C254",
+   "value": "0.02",
+   "part_number": null,
+   "cx_norm": 0.034,
+   "cy_norm": 0.562,
+   "bbox_norm": [
+    0.019,
+    0.543,
+    0.049,
+    0.581
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "diode",
+   "refdes": "D250",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0973,
+   "cy_norm": 0.6681,
+   "bbox_norm": [
+    0.0732,
+    0.6422,
+    0.1215,
+    0.6939
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "diode",
+   "refdes": "D251",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.2005,
+   "cy_norm": 0.7301,
+   "bbox_norm": [
+    0.1765,
+    0.705,
+    0.2245,
+    0.7553
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.093,
+   "cy_norm": 0.8237,
+   "bbox_norm": [
+    0.074,
+    0.812,
+    0.112,
+    0.8355
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "E1.p1",
+    "E2.cathode",
+    "E3.anode"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2",
+    "E4"
+   ],
+   "pin_details": [
+    "E2.anode",
+    "E4.gnd"
+   ]
+  }
+ ]
+}

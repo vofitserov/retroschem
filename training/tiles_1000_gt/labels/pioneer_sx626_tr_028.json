@@ -1,0 +1,392 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx626_tr_028",
+ "image_path": "training/tiles_1000/images/pioneer_sx626_tr_028.png",
+ "image_w": 852,
+ "image_h": 1088,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx626",
+ "model_name": "Pioneer SX-626",
+ "components": [
+  {
+   "id": "E1",
+   "type": "ind",
+   "bbox_norm": [
+    0.757,
+    0.0975,
+    0.8925,
+    0.133
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7595,
+     "y_norm": 0.1225
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8905,
+     "y_norm": 0.1225
+    }
+   ],
+   "refdes": "T11",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "polcap",
+   "bbox_norm": [
+    0.4674,
+    0.1634,
+    0.5038,
+    0.2011
+   ],
+   "pins": [
+    {
+     "name": "pos",
+     "x_norm": 0.4674,
+     "y_norm": 0.1824
+    },
+    {
+     "name": "neg",
+     "x_norm": 0.5038,
+     "y_norm": 0.1824
+    }
+   ],
+   "refdes": "C32",
+   "value": "0.47",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": {
+    "x_norm": 0.4483,
+    "y_norm": 0.1618
+   },
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "polcap",
+      "obs": "Horizontal polarized capacitor symbol with hatched plates and a plus mark on the upper-left side."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E3",
+   "type": "cap",
+   "bbox_norm": [
+    0.8075,
+    0.2215,
+    0.853,
+    0.261
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.809,
+     "y_norm": 0.241
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8515,
+     "y_norm": 0.241
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "bbox_norm": [
+    0.7505,
+    0.4,
+    0.8865,
+    0.4365
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.753,
+     "y_norm": 0.423
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8845,
+     "y_norm": 0.423
+    }
+   ],
+   "refdes": "T12",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "polcap",
+   "bbox_norm": [
+    0.4625,
+    0.4602,
+    0.5025,
+    0.4979
+   ],
+   "pins": [
+    {
+     "name": "pos",
+     "x_norm": 0.4631,
+     "y_norm": 0.4789
+    },
+    {
+     "name": "neg",
+     "x_norm": 0.5012,
+     "y_norm": 0.4794
+    }
+   ],
+   "refdes": "C33",
+   "value": "0.47",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": {
+    "x_norm": 0.4386,
+    "y_norm": 0.4561
+   },
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "polcap",
+      "obs": "Horizontal polarized capacitor symbol with two vertical plates, diagonal hatching between them, and a plus mark on the upper-left side."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E6",
+   "type": "cap",
+   "bbox_norm": [
+    0.808,
+    0.5225,
+    0.8535,
+    0.5615
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.8095,
+     "y_norm": 0.542
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.852,
+     "y_norm": 0.542
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "T11",
+   "bbox_norm": [
+    0.7765,
+    0.0085,
+    0.8535,
+    0.048
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "C32",
+   "bbox_norm": [
+    0.451,
+    0.107,
+    0.5385,
+    0.156
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "0.47",
+   "bbox_norm": [
+    0.4275,
+    0.21,
+    0.5445,
+    0.2495
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "T12",
+   "bbox_norm": [
+    0.767,
+    0.3115,
+    0.8475,
+    0.3505
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E4",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "C33",
+   "bbox_norm": [
+    0.336,
+    0.4985,
+    0.4205,
+    0.551
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E5",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "0.47",
+   "bbox_norm": [
+    0.434,
+    0.506,
+    0.5545,
+    0.5445
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E5",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.7595,
+   "y_norm": 0.1825,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.892,
+   "y_norm": 0.1835,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.753,
+   "y_norm": 0.4815,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.8845,
+   "y_norm": 0.4845,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.p0",
+    "E2.neg",
+    "E3.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1.p1",
+    "E3.p1"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E4.p0",
+    "E5.neg",
+    "E6.p0"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E4.p1",
+    "E6.p1"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 6,
+  "n_comp_b": 6,
+  "n_comp_agreed": 6,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 2,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 6,
+  "n_text_b": 6,
+  "n_text_agreed": 6,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 133.4
+ },
+ "split": "train",
+ "held_out_reason": null
+}

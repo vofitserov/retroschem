@@ -1,0 +1,127 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "other",
+   "refdes": "S1-b",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.585,
+   "cy_norm": 0.3485,
+   "bbox_norm": [
+    0.521,
+    0.319,
+    0.649,
+    0.378
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "refdes": "PL1",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0195,
+   "cy_norm": 0.6215,
+   "bbox_norm": [
+    0.0,
+    0.589,
+    0.039,
+    0.654
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "other",
+   "refdes": "PL2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1247,
+   "cy_norm": 0.621,
+   "bbox_norm": [
+    0.082,
+    0.5885,
+    0.1675,
+    0.6535
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "other",
+   "refdes": "PL3",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.251,
+   "cy_norm": 0.6213,
+   "bbox_norm": [
+    0.2085,
+    0.5885,
+    0.2935,
+    0.654
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "other",
+   "refdes": "PL4",
+   "value": "8V 50mA",
+   "part_number": null,
+   "cx_norm": 0.4995,
+   "cy_norm": 0.6195,
+   "bbox_norm": [
+    0.4575,
+    0.587,
+    0.5415,
+    0.652
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2",
+    "E3",
+    "E4",
+    "E5"
+   ],
+   "pin_details": [
+    "E2.t1",
+    "E3.t1",
+    "E4.t1",
+    "E5.t1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2",
+    "E3",
+    "E4",
+    "E5"
+   ],
+   "pin_details": [
+    "E2.t2",
+    "E3.t2",
+    "E4.t2",
+    "E5.t2"
+   ]
+  }
+ ]
+}

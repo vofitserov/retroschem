@@ -1,0 +1,184 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "res",
+   "refdes": "R214",
+   "value": "33K",
+   "part_number": null,
+   "cx_norm": 0.941,
+   "cy_norm": 0.0785,
+   "bbox_norm": [
+    0.917,
+    0.0635,
+    0.965,
+    0.0935
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "res",
+   "refdes": "R204",
+   "value": "220K",
+   "part_number": null,
+   "cx_norm": 0.548,
+   "cy_norm": 0.2008,
+   "bbox_norm": [
+    0.536,
+    0.169,
+    0.56,
+    0.2325
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "polcap",
+   "refdes": "C203",
+   "value": "100/16",
+   "part_number": null,
+   "cx_norm": 0.7933,
+   "cy_norm": 0.2192,
+   "bbox_norm": [
+    0.7747,
+    0.1975,
+    0.8118,
+    0.2409
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "diode",
+   "refdes": "D201",
+   "value": null,
+   "part_number": "1S1555 or 1S2473",
+   "cx_norm": 0.8881,
+   "cy_norm": 0.1901,
+   "bbox_norm": [
+    0.8706,
+    0.1632,
+    0.9055,
+    0.2171
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7937,
+   "cy_norm": 0.3525,
+   "bbox_norm": [
+    0.775,
+    0.339,
+    0.8125,
+    0.366
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5482,
+   "cy_norm": 0.3765,
+   "bbox_norm": [
+    0.5305,
+    0.3635,
+    0.566,
+    0.3895
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "res",
+   "refdes": "R215",
+   "value": "68K",
+   "part_number": null,
+   "cx_norm": 0.6935,
+   "cy_norm": 0.599,
+   "bbox_norm": [
+    0.681,
+    0.568,
+    0.706,
+    0.63
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "diode",
+   "refdes": "D202",
+   "value": null,
+   "part_number": "1S1555",
+   "cx_norm": 0.8199,
+   "cy_norm": 0.9203,
+   "bbox_norm": [
+    0.7995,
+    0.8967,
+    0.8403,
+    0.9439
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2",
+    "E6"
+   ],
+   "pin_details": [
+    "E2.p1",
+    "E6.gnd"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3",
+    "E5"
+   ],
+   "pin_details": [
+    "E3.neg",
+    "E5.gnd"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E1",
+    "E4"
+   ],
+   "pin_details": [
+    "E1.p0",
+    "E4.cathode"
+   ]
+  }
+ ]
+}

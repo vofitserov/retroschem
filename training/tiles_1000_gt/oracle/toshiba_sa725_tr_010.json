@@ -1,0 +1,255 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "npn",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5179,
+   "cy_norm": 0.0318,
+   "bbox_norm": [
+    0.4391,
+    0.0,
+    0.5966,
+    0.0635
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1265,
+   "cy_norm": 0.1487,
+   "bbox_norm": [
+    0.102,
+    0.083,
+    0.151,
+    0.2145
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R114",
+   "value": "47",
+   "part_number": null,
+   "cx_norm": 0.5615,
+   "cy_norm": 0.1472,
+   "bbox_norm": [
+    0.54,
+    0.0835,
+    0.583,
+    0.211
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "transformer",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8425,
+   "cy_norm": 0.1647,
+   "bbox_norm": [
+    0.78,
+    0.0395,
+    0.905,
+    0.29
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": "R112",
+   "value": "68K",
+   "part_number": null,
+   "cx_norm": 0.4078,
+   "cy_norm": 0.2298,
+   "bbox_norm": [
+    0.388,
+    0.155,
+    0.4275,
+    0.3045
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "cap",
+   "refdes": "C116",
+   "value": "0.022",
+   "part_number": null,
+   "cx_norm": 0.488,
+   "cy_norm": 0.3598,
+   "bbox_norm": [
+    0.4685,
+    0.332,
+    0.5075,
+    0.3875
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "res",
+   "refdes": "R115",
+   "value": "820",
+   "part_number": null,
+   "cx_norm": 0.5617,
+   "cy_norm": 0.3512,
+   "bbox_norm": [
+    0.5405,
+    0.283,
+    0.583,
+    0.4195
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0217,
+   "cy_norm": 0.375,
+   "bbox_norm": [
+    0.0,
+    0.2875,
+    0.0435,
+    0.4625
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.484,
+   "cy_norm": 0.488,
+   "bbox_norm": [
+    0.456,
+    0.465,
+    0.512,
+    0.511
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5593,
+   "cy_norm": 0.4875,
+   "bbox_norm": [
+    0.532,
+    0.465,
+    0.5865,
+    0.51
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2",
+    "E8"
+   ],
+   "pin_details": [
+    "E2.p1",
+    "E8.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E4",
+    "E8"
+   ],
+   "pin_details": [
+    "E4.t1",
+    "E8.p1"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E1",
+    "E3"
+   ],
+   "pin_details": [
+    "E1.E",
+    "E3.p0"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E3",
+    "E6",
+    "E7"
+   ],
+   "pin_details": [
+    "E3.p1",
+    "E6.p0",
+    "E7.p0"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E6",
+    "E9"
+   ],
+   "pin_details": [
+    "E6.p1",
+    "E9.gnd"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E10",
+    "E7"
+   ],
+   "pin_details": [
+    "E10.gnd",
+    "E7.p1"
+   ]
+  }
+ ]
+}

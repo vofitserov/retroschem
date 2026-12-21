@@ -1,0 +1,72 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "res",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6858,
+   "cy_norm": 0.0205,
+   "bbox_norm": [
+    0.675,
+    0.0,
+    0.6965,
+    0.041
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "cap",
+   "refdes": "C424",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5877,
+   "cy_norm": 0.0715,
+   "bbox_norm": [
+    0.5715,
+    0.055,
+    0.604,
+    0.088
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R436",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4935,
+   "cy_norm": 0.1207,
+   "bbox_norm": [
+    0.4665,
+    0.109,
+    0.5205,
+    0.1325
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "E2.p1",
+    "E3.p1"
+   ]
+  }
+ ]
+}

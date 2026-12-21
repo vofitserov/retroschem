@@ -1,0 +1,148 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "res",
+   "refdes": "R82",
+   "value": "27k",
+   "part_number": null,
+   "cx_norm": 0.5645,
+   "cy_norm": 0.0457,
+   "bbox_norm": [
+    0.5525,
+    0.022,
+    0.5765,
+    0.0695
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "pnp",
+   "refdes": "Q28",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9646,
+   "cy_norm": 0.169,
+   "bbox_norm": [
+    0.9291,
+    0.1296,
+    1.0,
+    0.2085
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R97",
+   "value": "100k",
+   "part_number": null,
+   "cx_norm": 0.889,
+   "cy_norm": 0.2195,
+   "bbox_norm": [
+    0.8765,
+    0.196,
+    0.9015,
+    0.243
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9915,
+   "cy_norm": 0.2558,
+   "bbox_norm": [
+    0.983,
+    0.231,
+    1.0,
+    0.2805
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.889,
+   "cy_norm": 0.2752,
+   "bbox_norm": [
+    0.8695,
+    0.2645,
+    0.9085,
+    0.286
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "other",
+   "refdes": "V1",
+   "value": null,
+   "part_number": "AAV-007",
+   "cx_norm": 0.1345,
+   "cy_norm": 0.7788,
+   "bbox_norm": [
+    0.0,
+    0.7035,
+    0.269,
+    0.854
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "E2.B",
+    "E3.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2",
+    "E4"
+   ],
+   "pin_details": [
+    "E2.C",
+    "E4.p0"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3",
+    "E5"
+   ],
+   "pin_details": [
+    "E3.p1",
+    "E5.gnd"
+   ]
+  }
+ ]
+}

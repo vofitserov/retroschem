@@ -1,0 +1,261 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "res",
+   "refdes": "R64",
+   "value": "100k",
+   "part_number": null,
+   "cx_norm": 0.139,
+   "cy_norm": 0.131,
+   "bbox_norm": [
+    0.1115,
+    0.119,
+    0.1665,
+    0.143
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "res",
+   "refdes": "R65",
+   "value": "100k",
+   "part_number": null,
+   "cx_norm": 0.264,
+   "cy_norm": 0.2283,
+   "bbox_norm": [
+    0.237,
+    0.216,
+    0.291,
+    0.2405
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R68",
+   "value": "100k",
+   "part_number": null,
+   "cx_norm": 0.0198,
+   "cy_norm": 0.2775,
+   "bbox_norm": [
+    0.008,
+    0.25,
+    0.0315,
+    0.305
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "refdes": "R67",
+   "value": "100k",
+   "part_number": null,
+   "cx_norm": 0.1087,
+   "cy_norm": 0.2775,
+   "bbox_norm": [
+    0.097,
+    0.25,
+    0.1205,
+    0.305
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.198,
+   "cy_norm": 0.2775,
+   "bbox_norm": [
+    0.186,
+    0.25,
+    0.21,
+    0.305
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "diode",
+   "refdes": "D5",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3495,
+   "cy_norm": 0.5007,
+   "bbox_norm": [
+    0.3336,
+    0.4807,
+    0.3654,
+    0.5206
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "diode",
+   "refdes": "D6",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5336,
+   "cy_norm": 0.5721,
+   "bbox_norm": [
+    0.5174,
+    0.5524,
+    0.5498,
+    0.5918
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.444,
+   "cy_norm": 0.7802,
+   "bbox_norm": [
+    0.0,
+    0.7035,
+    0.888,
+    0.857
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ext_port",
+   "refdes": "G6",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9595,
+   "cy_norm": 0.7923,
+   "bbox_norm": [
+    0.9493,
+    0.7824,
+    0.9696,
+    0.8023
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "medium"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2",
+    "E3",
+    "E4",
+    "E5"
+   ],
+   "pin_details": [
+    "E1.p0",
+    "E2.p0",
+    "E3.p0",
+    "E4.p0",
+    "E5.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1",
+    "E7",
+    "E8"
+   ],
+   "pin_details": [
+    "E1.p1",
+    "E7.anode",
+    "E8.t7",
+    "E8.t8",
+    "E8.t9"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3",
+    "E8"
+   ],
+   "pin_details": [
+    "E3.p1",
+    "E8.t1"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E4",
+    "E8"
+   ],
+   "pin_details": [
+    "E4.p1",
+    "E8.t2"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E5",
+    "E8"
+   ],
+   "pin_details": [
+    "E5.p1",
+    "E8.t3"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E2",
+    "E6",
+    "E7",
+    "E8"
+   ],
+   "pin_details": [
+    "E2.p1",
+    "E6.cathode",
+    "E7.cathode",
+    "E8.t4"
+   ]
+  },
+  {
+   "net_id": "N7",
+   "members": [
+    "E6",
+    "E8"
+   ],
+   "pin_details": [
+    "E6.anode",
+    "E8.t5",
+    "E8.t6"
+   ]
+  }
+ ]
+}

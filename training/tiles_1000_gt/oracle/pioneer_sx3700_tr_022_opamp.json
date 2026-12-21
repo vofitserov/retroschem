@@ -1,0 +1,768 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "cap",
+   "refdes": null,
+   "value": "0.047",
+   "part_number": null,
+   "cx_norm": 0.437,
+   "cy_norm": 0.0053,
+   "bbox_norm": [
+    0.4215,
+    0.0,
+    0.4525,
+    0.0105
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "cap",
+   "refdes": "C12",
+   "value": "0.047",
+   "part_number": null,
+   "cx_norm": 0.5813,
+   "cy_norm": 0.0142,
+   "bbox_norm": [
+    0.566,
+    0.007,
+    0.5965,
+    0.0215
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R83",
+   "value": "47",
+   "part_number": null,
+   "cx_norm": 0.6785,
+   "cy_norm": 0.0255,
+   "bbox_norm": [
+    0.6665,
+    0.0,
+    0.6905,
+    0.051
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7752,
+   "cy_norm": 0.2988,
+   "bbox_norm": [
+    0.7505,
+    0.274,
+    0.8,
+    0.3235
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": "R57",
+   "value": "33k",
+   "part_number": null,
+   "cx_norm": 0.402,
+   "cy_norm": 0.368,
+   "bbox_norm": [
+    0.39,
+    0.3405,
+    0.414,
+    0.3955
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "res",
+   "refdes": "R61",
+   "value": "10k",
+   "part_number": null,
+   "cx_norm": 0.7127,
+   "cy_norm": 0.3498,
+   "bbox_norm": [
+    0.686,
+    0.338,
+    0.7395,
+    0.3615
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7757,
+   "cy_norm": 0.3511,
+   "bbox_norm": [
+    0.7657,
+    0.3414,
+    0.7857,
+    0.3609
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "E8",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8642,
+   "cy_norm": 0.3498,
+   "bbox_norm": [
+    0.8395,
+    0.325,
+    0.889,
+    0.3745
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "polcap",
+   "refdes": "C56",
+   "value": "47/25",
+   "part_number": null,
+   "cx_norm": 0.0148,
+   "cy_norm": 0.4069,
+   "bbox_norm": [
+    0.0,
+    0.394,
+    0.0296,
+    0.4197
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "njf",
+   "refdes": "Q9",
+   "value": null,
+   "part_number": "2SK34",
+   "cx_norm": 0.1995,
+   "cy_norm": 0.3967,
+   "bbox_norm": [
+    0.1595,
+    0.3571,
+    0.2395,
+    0.4364
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E11",
+   "type": "res",
+   "refdes": "R56",
+   "value": "100k",
+   "part_number": null,
+   "cx_norm": 0.1018,
+   "cy_norm": 0.4263,
+   "bbox_norm": [
+    0.0905,
+    0.3985,
+    0.113,
+    0.454
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7755,
+   "cy_norm": 0.4393,
+   "bbox_norm": [
+    0.751,
+    0.4145,
+    0.8,
+    0.464
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "res",
+   "refdes": "R59",
+   "value": "750k",
+   "part_number": null,
+   "cx_norm": 0.2592,
+   "cy_norm": 0.494,
+   "bbox_norm": [
+    0.2475,
+    0.467,
+    0.271,
+    0.521
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "res",
+   "refdes": "R58",
+   "value": "2.2M",
+   "part_number": null,
+   "cx_norm": 0.3478,
+   "cy_norm": 0.494,
+   "bbox_norm": [
+    0.336,
+    0.467,
+    0.3595,
+    0.521
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "opamp",
+   "refdes": "Q10",
+   "value": "(1/2)",
+   "part_number": null,
+   "cx_norm": 0.514,
+   "cy_norm": 0.4831,
+   "bbox_norm": [
+    0.4442,
+    0.4105,
+    0.5838,
+    0.5558
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E16",
+   "type": "res",
+   "refdes": "R201",
+   "value": "100k",
+   "part_number": null,
+   "cx_norm": 0.9247,
+   "cy_norm": 0.5025,
+   "bbox_norm": [
+    0.913,
+    0.475,
+    0.9365,
+    0.53
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E17",
+   "type": "res",
+   "refdes": "R62",
+   "value": "10k",
+   "part_number": null,
+   "cx_norm": 0.6945,
+   "cy_norm": 0.5268,
+   "bbox_norm": [
+    0.668,
+    0.515,
+    0.721,
+    0.5385
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E18",
+   "type": "res",
+   "refdes": "R60",
+   "value": "4.7M",
+   "part_number": null,
+   "cx_norm": 0.4652,
+   "cy_norm": 0.5993,
+   "bbox_norm": [
+    0.4385,
+    0.5875,
+    0.492,
+    0.611
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E19",
+   "type": "ext_port",
+   "refdes": "51",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7732,
+   "cy_norm": 0.6594,
+   "bbox_norm": [
+    0.7629,
+    0.6491,
+    0.7836,
+    0.6698
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "E20",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8642,
+   "cy_norm": 0.6587,
+   "bbox_norm": [
+    0.8395,
+    0.634,
+    0.889,
+    0.6835
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E21",
+   "type": "zener",
+   "refdes": "D2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4521,
+   "cy_norm": 0.679,
+   "bbox_norm": [
+    0.4315,
+    0.652,
+    0.4727,
+    0.7061
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E22",
+   "type": "zener",
+   "refdes": "D3",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5743,
+   "cy_norm": 0.6784,
+   "bbox_norm": [
+    0.5531,
+    0.6498,
+    0.5955,
+    0.7071
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E23",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7757,
+   "cy_norm": 0.7035,
+   "bbox_norm": [
+    0.751,
+    0.679,
+    0.8005,
+    0.728
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E24",
+   "type": "polcap",
+   "refdes": "C6",
+   "value": "10/50",
+   "part_number": null,
+   "cx_norm": 0.1357,
+   "cy_norm": 0.7494,
+   "bbox_norm": [
+    0.1233,
+    0.7336,
+    0.1481,
+    0.7652
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E25",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7757,
+   "cy_norm": 0.756,
+   "bbox_norm": [
+    0.751,
+    0.7315,
+    0.8005,
+    0.7805
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E26",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.195,
+   "cy_norm": 0.803,
+   "bbox_norm": [
+    0.176,
+    0.793,
+    0.214,
+    0.813
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E27",
+   "type": "other",
+   "refdes": "S3-1",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6375,
+   "cy_norm": 0.7917,
+   "bbox_norm": [
+    0.6205,
+    0.745,
+    0.6545,
+    0.8385
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "cap",
+   "refdes": "C58",
+   "value": "0.047",
+   "part_number": null,
+   "cx_norm": 0.4095,
+   "cy_norm": 0.8375,
+   "bbox_norm": [
+    0.394,
+    0.822,
+    0.425,
+    0.853
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E29",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7757,
+   "cy_norm": 0.8355,
+   "bbox_norm": [
+    0.751,
+    0.811,
+    0.8005,
+    0.86
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E30",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.409,
+   "cy_norm": 0.8895,
+   "bbox_norm": [
+    0.39,
+    0.8775,
+    0.428,
+    0.9015
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E31",
+   "type": "ind",
+   "refdes": "L10",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.595,
+   "cy_norm": 0.924,
+   "bbox_norm": [
+    0.559,
+    0.908,
+    0.631,
+    0.94
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2"
+   ],
+   "pin_details": [
+    "E1.p1",
+    "E2.p1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E15",
+    "E23",
+    "E25",
+    "E27",
+    "E3"
+   ],
+   "pin_details": [
+    "E15.8",
+    "E23.pin",
+    "E25.pin",
+    "E27.t1",
+    "E3.p1"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E10",
+    "E11",
+    "E4",
+    "E5",
+    "E9"
+   ],
+   "pin_details": [
+    "E10.D",
+    "E11.p0",
+    "E4.pin",
+    "E5.p0",
+    "E9.pos"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E10",
+    "E11",
+    "E9"
+   ],
+   "pin_details": [
+    "E10.S",
+    "E11.p1",
+    "E9.neg"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E10",
+    "E13",
+    "E14"
+   ],
+   "pin_details": [
+    "E10.G",
+    "E13.p0",
+    "E14.p0"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E14",
+    "E15",
+    "E28",
+    "E31"
+   ],
+   "pin_details": [
+    "E14.p1",
+    "E15.4",
+    "E28.p0",
+    "E31.p0"
+   ]
+  },
+  {
+   "net_id": "N7",
+   "members": [
+    "E28",
+    "E30"
+   ],
+   "pin_details": [
+    "E28.p1",
+    "E30.gnd"
+   ]
+  },
+  {
+   "net_id": "N8",
+   "members": [
+    "E24",
+    "E26"
+   ],
+   "pin_details": [
+    "E24.neg",
+    "E26.gnd"
+   ]
+  },
+  {
+   "net_id": "N9",
+   "members": [
+    "E15",
+    "E18",
+    "E21",
+    "E5"
+   ],
+   "pin_details": [
+    "E15.1",
+    "E18.p0",
+    "E21.cathode",
+    "E5.p1"
+   ]
+  },
+  {
+   "net_id": "N10",
+   "members": [
+    "E21",
+    "E22"
+   ],
+   "pin_details": [
+    "E21.anode",
+    "E22.anode"
+   ]
+  },
+  {
+   "net_id": "N11",
+   "members": [
+    "E15",
+    "E17",
+    "E18",
+    "E22"
+   ],
+   "pin_details": [
+    "E15.2",
+    "E17.p0",
+    "E18.p1",
+    "E22.cathode"
+   ]
+  },
+  {
+   "net_id": "N12",
+   "members": [
+    "E12",
+    "E15",
+    "E6"
+   ],
+   "pin_details": [
+    "E12.pin",
+    "E15.3",
+    "E6.p0"
+   ]
+  },
+  {
+   "net_id": "N13",
+   "members": [
+    "E16",
+    "E6",
+    "E7",
+    "E8"
+   ],
+   "pin_details": [
+    "E16.p0",
+    "E6.p1",
+    "E7.pin",
+    "E8.pin"
+   ]
+  },
+  {
+   "net_id": "N14",
+   "members": [
+    "E16",
+    "E17",
+    "E19",
+    "E20"
+   ],
+   "pin_details": [
+    "E16.p1",
+    "E17.p1",
+    "E19.pin",
+    "E20.pin"
+   ]
+  },
+  {
+   "net_id": "N15",
+   "members": [
+    "E27",
+    "E29"
+   ],
+   "pin_details": [
+    "E27.t2",
+    "E29.pin"
+   ]
+  }
+ ]
+}

@@ -422,6 +422,14 @@ def norm_txt(s: Optional[str]) -> str:
 # Internal component representation
 # ---------------------------------------------------------------------------
 
+def _clean_str(s: Optional[str]) -> Optional[str]:
+    if not s:
+        return None
+    s = re.split(r"(?:','|\",\"|part_number_placeholder|plus_mark_yx)", s, maxsplit=1)[0]
+    s = s.strip().strip("'\"")
+    return s or None
+
+
 def comp_from_g(c: GComp, src: str) -> Optional[Dict[str, Any]]:
     b = box_from_g(c.box_2d)
     if b is None:
@@ -438,8 +446,8 @@ def comp_from_g(c: GComp, src: str) -> Optional[Dict[str, Any]]:
     pm = pt_from_g(c.plus_mark_yx) if c.type == "polcap" else None
     return {
         "src_id": c.id, "type": c.type, "bbox_norm": [round(v, 4) for v in b], "pins": pins,
-        "refdes": (c.refdes or "").strip() or None, "value": (c.value or "").strip() or None,
-        "part_number": (c.part_number or "").strip() or None, "label": (c.label or "").strip() or None,
+        "refdes": _clean_str(c.refdes), "value": _clean_str(c.value),
+        "part_number": _clean_str(c.part_number), "label": _clean_str(c.label),
         "plus_mark": {"x_norm": round(pm[0], 4), "y_norm": round(pm[1], 4)} if pm else None,
         "is_partial_on_border": bool(c.is_partial_on_border), "confidence": c.confidence, "src": src,
     }

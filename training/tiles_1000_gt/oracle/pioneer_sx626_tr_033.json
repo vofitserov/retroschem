@@ -1,0 +1,132 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "npn",
+   "refdes": "Q3",
+   "value": null,
+   "part_number": "SD313",
+   "cx_norm": 0.2495,
+   "cy_norm": 0.0618,
+   "bbox_norm": [
+    0.1793,
+    0.0,
+    0.3196,
+    0.1236
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "res",
+   "refdes": "R7",
+   "value": "5.6",
+   "part_number": null,
+   "cx_norm": 0.4567,
+   "cy_norm": 0.1197,
+   "bbox_norm": [
+    0.413,
+    0.102,
+    0.5005,
+    0.1375
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R6",
+   "value": "22",
+   "part_number": null,
+   "cx_norm": 0.6165,
+   "cy_norm": 0.122,
+   "bbox_norm": [
+    0.5715,
+    0.104,
+    0.6615,
+    0.14
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "diode",
+   "refdes": null,
+   "value": null,
+   "part_number": "SIB",
+   "cx_norm": 0.9845,
+   "cy_norm": 0.1245,
+   "bbox_norm": [
+    0.969,
+    0.1035,
+    1.0,
+    0.1455
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": "R8",
+   "value": "390",
+   "part_number": null,
+   "cx_norm": 0.308,
+   "cy_norm": 0.3035,
+   "bbox_norm": [
+    0.246,
+    0.286,
+    0.37,
+    0.321
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2"
+   ],
+   "pin_details": [
+    "E1.C",
+    "E2.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "E2.p1",
+    "E3.p0"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3",
+    "E4",
+    "E5"
+   ],
+   "pin_details": [
+    "E3.p1",
+    "E4.cathode",
+    "E5.p1"
+   ]
+  }
+ ]
+}

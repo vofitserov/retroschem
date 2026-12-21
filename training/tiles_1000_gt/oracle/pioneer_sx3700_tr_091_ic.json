@@ -1,0 +1,42 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "other",
+   "refdes": "S6",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9746,
+   "cy_norm": 0.1371,
+   "bbox_norm": [
+    0.9492,
+    0.0687,
+    1.0,
+    0.2055
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4435,
+   "cy_norm": 0.1821,
+   "bbox_norm": [
+    0.0,
+    0.106,
+    0.887,
+    0.2582
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": []
+}

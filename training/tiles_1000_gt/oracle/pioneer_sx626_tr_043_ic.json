@@ -1,0 +1,24 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "other",
+   "refdes": "S1 3/6-R",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5493,
+   "cy_norm": 0.714,
+   "bbox_norm": [
+    0.355,
+    0.5205,
+    0.7435,
+    0.9075
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": []
+}

@@ -1,0 +1,330 @@
+{
+ "label_version": "1.0",
+ "tile_id": "toshiba_sa304_tr_035",
+ "image_path": "training/tiles_1000/images/toshiba_sa304_tr_035.png",
+ "image_w": 1024,
+ "image_h": 1024,
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa304",
+ "model_name": "Toshiba SA-304",
+ "components": [
+  {
+   "id": "E1",
+   "type": "ind",
+   "bbox_norm": [
+    0.622,
+    0.0,
+    0.652,
+    0.0565
+   ],
+   "pins": [
+    {
+     "name": "p1",
+     "x_norm": 0.636,
+     "y_norm": 0.056
+    }
+   ],
+   "refdes": "L002",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "varcap",
+   "bbox_norm": [
+    0.8899,
+    0.028,
+    0.9349,
+    0.1009
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9068,
+     "y_norm": 0.055
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9068,
+     "y_norm": 0.0781
+    }
+   ],
+   "refdes": "VC01-4",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "varcap",
+      "obs": "Vertical capacitor symbol with two parallel horizontal plates and a diagonal arrow pointing up-right through the plates."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E3",
+   "type": "varcap",
+   "bbox_norm": [
+    0.9364,
+    0.0327,
+    0.9809,
+    0.112
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9593,
+     "y_norm": 0.054
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9584,
+     "y_norm": 0.0775
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "varcap",
+      "obs": "Vertical trimmer capacitor with two parallel horizontal plates and a diagonal adjustment shaft ending in a T-bar at the upper right."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E4",
+   "type": "transformer",
+   "bbox_norm": [
+    0.4745,
+    0.0,
+    0.582,
+    0.376
+   ],
+   "pins": [
+    {
+     "name": "pri1",
+     "x_norm": 0.577,
+     "y_norm": 0.0425
+    },
+    {
+     "name": "pri2",
+     "x_norm": 0.5775,
+     "y_norm": 0.1885
+    },
+    {
+     "name": "sec1",
+     "x_norm": 0.578,
+     "y_norm": 0.242
+    },
+    {
+     "name": "sec2",
+     "x_norm": 0.5785,
+     "y_norm": 0.312
+    },
+    {
+     "name": "t1",
+     "x_norm": 0.4775,
+     "y_norm": 0.0265
+    }
+   ],
+   "refdes": "L001",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "gnd",
+   "bbox_norm": [
+    0.884,
+    0.2345,
+    0.9275,
+    0.262
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.906,
+     "y_norm": 0.235
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "L002",
+   "bbox_norm": [
+    0.5765,
+    0.06,
+    0.6365,
+    0.085
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "AM",
+   "bbox_norm": [
+    0.4045,
+    0.1325,
+    0.453,
+    0.158
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "ANT",
+   "bbox_norm": [
+    0.405,
+    0.1835,
+    0.466,
+    0.209
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "COIL",
+   "bbox_norm": [
+    0.4065,
+    0.232,
+    0.4725,
+    0.258
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "VC01-4",
+   "bbox_norm": [
+    0.818,
+    0.2865,
+    0.939,
+    0.3125
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "L001",
+   "bbox_norm": [
+    0.4895,
+    0.3895,
+    0.562,
+    0.415
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E4",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.9065,
+   "y_norm": 0.145,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.p1",
+    "E4.pri2"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2.p1",
+    "E3.p1",
+    "E5.gnd"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 5,
+  "n_comp_b": 5,
+  "n_comp_agreed": 5,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 2,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 6,
+  "n_text_b": 6,
+  "n_text_agreed": 6,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 345.4
+ },
+ "split": "train",
+ "held_out_reason": null
+}

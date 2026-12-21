@@ -1,0 +1,639 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx3700_tr_091_ic",
+ "image_path": "training/tiles_1000/images/pioneer_sx3700_tr_091_ic.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx3700",
+ "model_name": "Pioneer SX-3700",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.9492,
+    0.0687,
+    1.0,
+    0.2055
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.9613,
+     "y_norm": 0.1843
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.9874,
+     "y_norm": 0.1572
+    }
+   ],
+   "refdes": "S6",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "B",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "other",
+      "obs": "Vacuum fluorescent display grid terminal G6 (dashed line to dot and open circle) alongside partial display segment/electrode S6."
+     }
+    ],
+    "result": "zoom_confirmed"
+   },
+   "adjudication": {
+    "why": [
+     "only B"
+    ]
+   }
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.106,
+    0.887,
+    0.2582
+   ],
+   "pins": [
+    {
+     "name": "3",
+     "x_norm": 0.021,
+     "y_norm": 0.109
+    },
+    {
+     "name": "5",
+     "x_norm": 0.112,
+     "y_norm": 0.109
+    },
+    {
+     "name": "6",
+     "x_norm": 0.198,
+     "y_norm": 0.109
+    },
+    {
+     "name": "7",
+     "x_norm": 0.312,
+     "y_norm": 0.109
+    },
+    {
+     "name": "31",
+     "x_norm": 0.398,
+     "y_norm": 0.109
+    },
+    {
+     "name": "17",
+     "x_norm": 0.487,
+     "y_norm": 0.109
+    },
+    {
+     "name": "15",
+     "x_norm": 0.575,
+     "y_norm": 0.109
+    },
+    {
+     "name": "32",
+     "x_norm": 0.663,
+     "y_norm": 0.109
+    },
+    {
+     "name": "2",
+     "x_norm": 0.75,
+     "y_norm": 0.109
+    },
+    {
+     "name": "33",
+     "x_norm": 0.794,
+     "y_norm": 0.2542
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "other",
+      "obs": "Rounded vacuum fluorescent display (VFD) indicator tube showing SIGNAL, kHz, AM, FM, MHz, TUNING and tuning arrows with numbered anode/grid leads."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  }
+ ],
+ "texts": [
+  {
+   "text": "e",
+   "bbox_norm": [
+    0.771,
+    0.014,
+    0.788,
+    0.0345
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "c",
+   "bbox_norm": [
+    0.8885,
+    0.024,
+    0.905,
+    0.045
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "3",
+   "bbox_norm": [
+    0.0285,
+    0.0495,
+    0.044,
+    0.0705
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "5",
+   "bbox_norm": [
+    0.118,
+    0.0495,
+    0.134,
+    0.07
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "6",
+   "bbox_norm": [
+    0.202,
+    0.049,
+    0.218,
+    0.07
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "7",
+   "bbox_norm": [
+    0.319,
+    0.051,
+    0.334,
+    0.0715
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "31",
+   "bbox_norm": [
+    0.404,
+    0.0515,
+    0.4295,
+    0.0725
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "17",
+   "bbox_norm": [
+    0.4935,
+    0.0515,
+    0.5195,
+    0.0725
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "15",
+   "bbox_norm": [
+    0.58,
+    0.051,
+    0.603,
+    0.0715
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "32",
+   "bbox_norm": [
+    0.668,
+    0.0505,
+    0.697,
+    0.071
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "2",
+   "bbox_norm": [
+    0.756,
+    0.051,
+    0.772,
+    0.071
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  },
+  {
+   "text": "d",
+   "bbox_norm": [
+    0.829,
+    0.07,
+    0.846,
+    0.095
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T12"
+  },
+  {
+   "text": "(S2)",
+   "bbox_norm": [
+    0.025,
+    0.075,
+    0.079,
+    0.0975
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T13"
+  },
+  {
+   "text": "(S3)",
+   "bbox_norm": [
+    0.1165,
+    0.0745,
+    0.166,
+    0.0965
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T14"
+  },
+  {
+   "text": "(S4)",
+   "bbox_norm": [
+    0.204,
+    0.0735,
+    0.2515,
+    0.096
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T15"
+  },
+  {
+   "text": "(S5)",
+   "bbox_norm": [
+    0.3155,
+    0.076,
+    0.3635,
+    0.098
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T16"
+  },
+  {
+   "text": "(W)",
+   "bbox_norm": [
+    0.4025,
+    0.076,
+    0.444,
+    0.099
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T17"
+  },
+  {
+   "text": "(Y)",
+   "bbox_norm": [
+    0.494,
+    0.076,
+    0.529,
+    0.097
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T18"
+  },
+  {
+   "text": "(X)",
+   "bbox_norm": [
+    0.583,
+    0.075,
+    0.6195,
+    0.0965
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T19"
+  },
+  {
+   "text": "(V)",
+   "bbox_norm": [
+    0.668,
+    0.074,
+    0.7085,
+    0.0955
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T20"
+  },
+  {
+   "text": "(S1)",
+   "bbox_norm": [
+    0.7555,
+    0.073,
+    0.8,
+    0.0945
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T21"
+  },
+  {
+   "text": "SIGNAL",
+   "bbox_norm": [
+    0.271,
+    0.17,
+    0.3555,
+    0.191
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T22"
+  },
+  {
+   "text": "kHz",
+   "bbox_norm": [
+    0.374,
+    0.171,
+    0.4135,
+    0.1925
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T23"
+  },
+  {
+   "text": "AM",
+   "bbox_norm": [
+    0.463,
+    0.1705,
+    0.503,
+    0.1915
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T24"
+  },
+  {
+   "text": "FM",
+   "bbox_norm": [
+    0.555,
+    0.17,
+    0.5945,
+    0.191
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T25"
+  },
+  {
+   "text": "MHz",
+   "bbox_norm": [
+    0.6335,
+    0.169,
+    0.681,
+    0.191
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T26"
+  },
+  {
+   "text": "TUNING",
+   "bbox_norm": [
+    0.714,
+    0.169,
+    0.8075,
+    0.1905
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T27"
+  },
+  {
+   "text": "S6",
+   "bbox_norm": [
+    0.9715,
+    0.1605,
+    1.0,
+    0.1815
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T28"
+  },
+  {
+   "text": "G6",
+   "bbox_norm": [
+    0.934,
+    0.211,
+    0.967,
+    0.233
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T29"
+  },
+  {
+   "text": "33",
+   "bbox_norm": [
+    0.7465,
+    0.268,
+    0.778,
+    0.2895
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T30"
+  }
+ ],
+ "junctions": [],
+ "crossings": [],
+ "nets": [],
+ "audit": {
+  "n_comp_a": 1,
+  "n_comp_b": 2,
+  "n_comp_agreed": 1,
+  "n_comp_disputed": 1,
+  "comp_adjudicated": true,
+  "n_zoom": 2,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 30,
+  "n_text_b": 30,
+  "n_text_agreed": 30,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 0.0,
+  "seconds": 719.6
+ },
+ "split": "train",
+ "held_out_reason": null
+}

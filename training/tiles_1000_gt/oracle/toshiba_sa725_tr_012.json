@@ -1,0 +1,148 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "diode",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8923,
+   "cy_norm": 0.0485,
+   "bbox_norm": [
+    0.8666,
+    0.0186,
+    0.918,
+    0.0785
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "polcap",
+   "refdes": "C911",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9727,
+   "cy_norm": 0.1742,
+   "bbox_norm": [
+    0.9543,
+    0.1478,
+    0.991,
+    0.2007
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "polcap",
+   "refdes": "C511",
+   "value": "100/35",
+   "part_number": null,
+   "cx_norm": 0.5884,
+   "cy_norm": 0.68,
+   "bbox_norm": [
+    0.57,
+    0.6547,
+    0.6069,
+    0.7052
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "refdes": "R517",
+   "value": "S100(1)",
+   "part_number": null,
+   "cx_norm": 0.7398,
+   "cy_norm": 0.6787,
+   "bbox_norm": [
+    0.687,
+    0.6555,
+    0.7925,
+    0.702
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5088,
+   "cy_norm": 0.7552,
+   "bbox_norm": [
+    0.48,
+    0.7365,
+    0.5375,
+    0.774
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "polcap",
+   "refdes": "C501",
+   "value": "4.7/35",
+   "part_number": null,
+   "cx_norm": 0.5177,
+   "cy_norm": 0.9123,
+   "bbox_norm": [
+    0.501,
+    0.8858,
+    0.5344,
+    0.9388
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2"
+   ],
+   "pin_details": [
+    "E1.cathode",
+    "E2.pos"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3",
+    "E5"
+   ],
+   "pin_details": [
+    "E3.neg",
+    "E5.gnd"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3",
+    "E4"
+   ],
+   "pin_details": [
+    "E3.pos",
+    "E4.p0"
+   ]
+  }
+ ]
+}

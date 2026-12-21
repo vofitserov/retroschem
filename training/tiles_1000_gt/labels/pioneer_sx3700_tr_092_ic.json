@@ -1,0 +1,823 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx3700_tr_092_ic",
+ "image_path": "training/tiles_1000/images/pioneer_sx3700_tr_092_ic.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx3700",
+ "model_name": "Pioneer SX-3700",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.254,
+    0.0,
+    1.0,
+    0.111
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.3485,
+     "y_norm": 0.105
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.3705,
+     "y_norm": 0.1285
+    },
+    {
+     "name": "t3",
+     "x_norm": 0.42,
+     "y_norm": 0.1285
+    },
+    {
+     "name": "t4",
+     "x_norm": 0.4635,
+     "y_norm": 0.1285
+    },
+    {
+     "name": "t5",
+     "x_norm": 0.5085,
+     "y_norm": 0.1285
+    },
+    {
+     "name": "t6",
+     "x_norm": 0.556,
+     "y_norm": 0.1285
+    },
+    {
+     "name": "t7",
+     "x_norm": 0.619,
+     "y_norm": 0.1055
+    },
+    {
+     "name": "t8",
+     "x_norm": 0.665,
+     "y_norm": 0.1275
+    },
+    {
+     "name": "t9",
+     "x_norm": 0.7325,
+     "y_norm": 0.106
+    },
+    {
+     "name": "t10",
+     "x_norm": 0.824,
+     "y_norm": 0.106
+    },
+    {
+     "name": "t11",
+     "x_norm": 0.917,
+     "y_norm": 0.106
+    },
+    {
+     "name": "t12",
+     "x_norm": 0.9955,
+     "y_norm": 0.106
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.6108,
+    0.1492,
+    0.6304,
+    0.1687
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.6177,
+     "y_norm": 0.1495
+    }
+   ],
+   "refdes": "G5",
+   "value": null,
+   "part_number": null,
+   "label": "G5",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "An open circle terminal post labeled G5 with a vertical wire attached to its top."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E3",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7289,
+    0.1508,
+    0.7501,
+    0.171
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.7329,
+     "y_norm": 0.1518
+    }
+   ],
+   "refdes": "G4",
+   "value": null,
+   "part_number": null,
+   "label": "G4",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Open circular board terminal post labeled G4 with a vertical wire connecting to its top-left edge."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E4",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.8161,
+    0.1503,
+    0.8375,
+    0.171
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.8259,
+     "y_norm": 0.1503
+    }
+   ],
+   "refdes": "G3",
+   "value": null,
+   "part_number": null,
+   "label": "G3",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Open circular terminal post with a vertical wire attached at the top and labeled G3 below."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E5",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.9035,
+    0.1481,
+    0.9233,
+    0.1681
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.9162,
+     "y_norm": 0.1483
+    }
+   ],
+   "refdes": "G2",
+   "value": null,
+   "part_number": null,
+   "label": "G2",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "Open circular board terminal post labeled G2 with a vertical wire meeting its top edge."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E6",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.9875,
+    0.1485,
+    1.0,
+    0.168
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.995,
+     "y_norm": 0.1485
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "G1",
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E7",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.105,
+    0.2695,
+    0.258
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.0435,
+     "y_norm": 0.107
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.1315,
+     "y_norm": 0.107
+    },
+    {
+     "name": "t3",
+     "x_norm": 0.1755,
+     "y_norm": 0.2555
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E8",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.3308,
+    0.1852,
+    0.3507,
+    0.2048
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.3426,
+     "y_norm": 0.1855
+    }
+   ],
+   "refdes": "G6",
+   "value": null,
+   "part_number": null,
+   "label": "G6",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "ext_port",
+      "obs": "A circular board terminal post labeled G6 with a vertical wire attached at its top."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  }
+ ],
+ "texts": [
+  {
+   "text": "SIGNAL",
+   "bbox_norm": [
+    0.431,
+    0.0035,
+    0.5355,
+    0.025
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "e",
+   "bbox_norm": [
+    0.153,
+    0.015,
+    0.17,
+    0.035
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "c",
+   "bbox_norm": [
+    0.2705,
+    0.025,
+    0.2865,
+    0.0445
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "32",
+   "bbox_norm": [
+    0.05,
+    0.051,
+    0.0805,
+    0.072
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "2",
+   "bbox_norm": [
+    0.137,
+    0.051,
+    0.1525,
+    0.0715
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "d",
+   "bbox_norm": [
+    0.211,
+    0.071,
+    0.2275,
+    0.0955
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "AM",
+   "bbox_norm": [
+    0.617,
+    0.068,
+    0.654,
+    0.0885
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "(V)",
+   "bbox_norm": [
+    0.0495,
+    0.074,
+    0.09,
+    0.096
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "(S1)",
+   "bbox_norm": [
+    0.137,
+    0.0735,
+    0.1815,
+    0.095
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "MHz",
+   "bbox_norm": [
+    0.0145,
+    0.17,
+    0.063,
+    0.191
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "TUNING",
+   "bbox_norm": [
+    0.0955,
+    0.1695,
+    0.189,
+    0.191
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  },
+  {
+   "text": "S6",
+   "bbox_norm": [
+    0.3535,
+    0.16,
+    0.3855,
+    0.1815
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T12"
+  },
+  {
+   "text": "S7",
+   "bbox_norm": [
+    0.403,
+    0.16,
+    0.4355,
+    0.181
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T13"
+  },
+  {
+   "text": "S8",
+   "bbox_norm": [
+    0.4515,
+    0.1595,
+    0.485,
+    0.181
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T14"
+  },
+  {
+   "text": "S9",
+   "bbox_norm": [
+    0.498,
+    0.1595,
+    0.531,
+    0.181
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T15"
+  },
+  {
+   "text": "S10",
+   "bbox_norm": [
+    0.546,
+    0.1585,
+    0.59,
+    0.181
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T16"
+  },
+  {
+   "text": "Y",
+   "bbox_norm": [
+    0.6675,
+    0.1565,
+    0.684,
+    0.1765
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T17"
+  },
+  {
+   "text": "G5",
+   "bbox_norm": [
+    0.608,
+    0.1745,
+    0.6395,
+    0.196
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T18"
+  },
+  {
+   "text": "G4",
+   "bbox_norm": [
+    0.7175,
+    0.174,
+    0.753,
+    0.195
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T19"
+  },
+  {
+   "text": "G3",
+   "bbox_norm": [
+    0.8065,
+    0.173,
+    0.8415,
+    0.1945
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E4",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T20"
+  },
+  {
+   "text": "G2",
+   "bbox_norm": [
+    0.899,
+    0.173,
+    0.9305,
+    0.1945
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E5",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T21"
+  },
+  {
+   "text": "G1",
+   "bbox_norm": [
+    0.979,
+    0.173,
+    1.0,
+    0.194
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E6",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T22"
+  },
+  {
+   "text": "G6",
+   "bbox_norm": [
+    0.316,
+    0.2115,
+    0.349,
+    0.233
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E8",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T23"
+  },
+  {
+   "text": "33",
+   "bbox_norm": [
+    0.128,
+    0.269,
+    0.16,
+    0.2895
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T24"
+  },
+  {
+   "text": "6",
+   "bbox_norm": [
+    0.5545,
+    0.5165,
+    0.607,
+    0.586
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T25"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.348,
+   "y_norm": 0.105,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.619,
+   "y_norm": 0.105,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.732,
+   "y_norm": 0.106,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.824,
+   "y_norm": 0.106,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.916,
+   "y_norm": 0.106,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.995,
+   "y_norm": 0.106,
+   "agreed_by": "B"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t1",
+    "E8.pin"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1.t7",
+    "E2.pin"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E1.t9",
+    "E3.pin"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E1.t10",
+    "E4.pin"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E1.t11",
+    "E5.pin"
+   ]
+  },
+  {
+   "net_id": "N6",
+   "members": [
+    "E1.t12",
+    "E6.pin"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 9,
+  "n_comp_b": 8,
+  "n_comp_agreed": 8,
+  "n_comp_disputed": 1,
+  "comp_adjudicated": true,
+  "n_zoom": 5,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 25,
+  "n_text_b": 25,
+  "n_text_agreed": 25,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 326.7
+ },
+ "split": "train",
+ "held_out_reason": null
+}

@@ -1,0 +1,267 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx727_tr_024",
+ "image_path": "training/tiles_1000/images/pioneer_sx727_tr_024.png",
+ "image_w": 1024,
+ "image_h": 1024,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx727",
+ "model_name": "Pioneer SX-727",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.2405,
+    0.0,
+    0.521,
+    0.178
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.314,
+     "y_norm": 0.178
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.45,
+     "y_norm": 0.178
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "gnd",
+   "bbox_norm": [
+    0.352,
+    0.245,
+    0.406,
+    0.2765
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.3765,
+     "y_norm": 0.2475
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "other",
+   "bbox_norm": [
+    0.242,
+    0.4295,
+    0.5205,
+    0.7085
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.314,
+     "y_norm": 0.4305
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.449,
+     "y_norm": 0.4305
+    },
+    {
+     "name": "t3",
+     "x_norm": 0.314,
+     "y_norm": 0.707
+    },
+    {
+     "name": "t4",
+     "x_norm": 0.449,
+     "y_norm": 0.707
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "gnd",
+   "bbox_norm": [
+    0.3565,
+    0.7735,
+    0.409,
+    0.804
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.3835,
+     "y_norm": 0.776
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "other",
+   "bbox_norm": [
+    0.2425,
+    0.968,
+    0.522,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.3145,
+     "y_norm": 0.9695
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.448,
+     "y_norm": 0.9695
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "SPEAKER B",
+   "bbox_norm": [
+    0.4835,
+    0.336,
+    0.7185,
+    0.381
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "SPEAKER C",
+   "bbox_norm": [
+    0.468,
+    0.821,
+    0.7105,
+    0.867
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.3765,
+   "y_norm": 0.201,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.3835,
+   "y_norm": 0.739,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.1775,
+   "y_norm": 0.369,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.314,
+   "y_norm": 0.369,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.3145,
+   "y_norm": 0.904,
+   "agreed_by": "both"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t1",
+    "E1.t2",
+    "E2.gnd"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3.t3",
+    "E3.t4",
+    "E4.gnd"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 5,
+  "n_comp_b": 5,
+  "n_comp_agreed": 5,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 2,
+  "n_text_b": 2,
+  "n_text_agreed": 2,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 80.2
+ },
+ "split": "train",
+ "held_out_reason": null
+}

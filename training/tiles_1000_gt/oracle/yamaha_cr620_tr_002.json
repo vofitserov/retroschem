@@ -1,0 +1,168 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "res",
+   "refdes": "R224",
+   "value": "10K",
+   "part_number": null,
+   "cx_norm": 0.6398,
+   "cy_norm": 0.4447,
+   "bbox_norm": [
+    0.6045,
+    0.4325,
+    0.675,
+    0.457
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0398,
+   "cy_norm": 0.827,
+   "bbox_norm": [
+    0.013,
+    0.8165,
+    0.0665,
+    0.8375
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R231",
+   "value": "3.3K",
+   "part_number": null,
+   "cx_norm": 0.0467,
+   "cy_norm": 0.8902,
+   "bbox_norm": [
+    0.0155,
+    0.8775,
+    0.078,
+    0.903
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "crystal",
+   "refdes": "T201",
+   "value": "FILTER",
+   "part_number": "GE20021",
+   "cx_norm": 0.3097,
+   "cy_norm": 0.8898,
+   "bbox_norm": [
+    0.2395,
+    0.8422,
+    0.38,
+    0.9373
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": "R235",
+   "value": "2.2K",
+   "part_number": null,
+   "cx_norm": 0.572,
+   "cy_norm": 0.8902,
+   "bbox_norm": [
+    0.54,
+    0.8775,
+    0.604,
+    0.903
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "res",
+   "refdes": "R233",
+   "value": "3.3K",
+   "part_number": null,
+   "cx_norm": 0.4555,
+   "cy_norm": 0.9485,
+   "bbox_norm": [
+    0.438,
+    0.9245,
+    0.473,
+    0.9725
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "npn",
+   "refdes": "TR202",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7233,
+   "cy_norm": 0.9545,
+   "bbox_norm": [
+    0.659,
+    0.912,
+    0.7876,
+    0.9969
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E3",
+    "E4"
+   ],
+   "pin_details": [
+    "E3.p1",
+    "E4.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E4",
+    "E5",
+    "E6"
+   ],
+   "pin_details": [
+    "E4.p1",
+    "E5.p0",
+    "E6.p0"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E5",
+    "E7"
+   ],
+   "pin_details": [
+    "E5.p1",
+    "E7.C"
+   ]
+  }
+ ]
+}

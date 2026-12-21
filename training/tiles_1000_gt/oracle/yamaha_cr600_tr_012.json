@@ -1,0 +1,123 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.879,
+   "cy_norm": 0.4822,
+   "bbox_norm": [
+    0.8685,
+    0.471,
+    0.8895,
+    0.4935
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "polcap",
+   "refdes": "C401",
+   "value": "4.7/16",
+   "part_number": null,
+   "cx_norm": 0.9748,
+   "cy_norm": 0.4855,
+   "bbox_norm": [
+    0.9608,
+    0.4683,
+    0.9889,
+    0.5026
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "refdes": "R401",
+   "value": "68K",
+   "part_number": null,
+   "cx_norm": 0.9395,
+   "cy_norm": 0.6358,
+   "bbox_norm": [
+    0.932,
+    0.6155,
+    0.947,
+    0.656
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8745,
+   "cy_norm": 0.7933,
+   "bbox_norm": [
+    0.8635,
+    0.782,
+    0.8855,
+    0.8045
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": "R402",
+   "value": "68K",
+   "part_number": null,
+   "cx_norm": 0.9385,
+   "cy_norm": 0.9507,
+   "bbox_norm": [
+    0.931,
+    0.9305,
+    0.946,
+    0.971
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E2",
+    "E3"
+   ],
+   "pin_details": [
+    "E1.pin",
+    "E2.neg",
+    "E3.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3",
+    "E4",
+    "E5"
+   ],
+   "pin_details": [
+    "E3.p1",
+    "E4.pin",
+    "E5.p0"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,90 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "other",
+   "refdes": "N202",
+   "value": "SIG METER",
+   "part_number": null,
+   "cx_norm": 0.6878,
+   "cy_norm": 0.0278,
+   "bbox_norm": [
+    0.5328,
+    0.0,
+    0.8427,
+    0.0557
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "cap",
+   "refdes": "C130",
+   "value": "0.0047",
+   "part_number": null,
+   "cx_norm": 0.0145,
+   "cy_norm": 0.3828,
+   "bbox_norm": [
+    0.0,
+    0.365,
+    0.029,
+    0.4005
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "diode",
+   "refdes": "D107",
+   "value": null,
+   "part_number": "1S1555",
+   "cx_norm": 0.7129,
+   "cy_norm": 0.3977,
+   "bbox_norm": [
+    0.6868,
+    0.3708,
+    0.739,
+    0.4246
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.016,
+   "cy_norm": 0.473,
+   "bbox_norm": [
+    0.0,
+    0.458,
+    0.032,
+    0.488
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2",
+    "E4"
+   ],
+   "pin_details": [
+    "E2.p1",
+    "E4.gnd"
+   ]
+  }
+ ]
+}

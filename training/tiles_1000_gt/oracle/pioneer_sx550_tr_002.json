@@ -1,0 +1,159 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1105,
+   "cy_norm": 0.606,
+   "bbox_norm": [
+    0.098,
+    0.593,
+    0.123,
+    0.619
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1645,
+   "cy_norm": 0.6065,
+   "bbox_norm": [
+    0.152,
+    0.5935,
+    0.177,
+    0.6195
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "npn",
+   "refdes": "Q9",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0142,
+   "cy_norm": 0.8394,
+   "bbox_norm": [
+    0.0,
+    0.8,
+    0.0284,
+    0.8787
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "refdes": "R43",
+   "value": "150(2W)",
+   "part_number": null,
+   "cx_norm": 0.8365,
+   "cy_norm": 0.8377,
+   "bbox_norm": [
+    0.803,
+    0.8235,
+    0.87,
+    0.852
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "res",
+   "refdes": null,
+   "value": ".5(2W)",
+   "part_number": null,
+   "cx_norm": 0.0243,
+   "cy_norm": 0.965,
+   "bbox_norm": [
+    0.0115,
+    0.9335,
+    0.037,
+    0.9965
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "other",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6322,
+   "cy_norm": 0.9452,
+   "bbox_norm": [
+    0.4995,
+    0.8905,
+    0.765,
+    1.0
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "res",
+   "refdes": "R41",
+   "value": "10(1/2W)",
+   "part_number": null,
+   "cx_norm": 0.3902,
+   "cy_norm": 0.985,
+   "bbox_norm": [
+    0.3575,
+    0.9715,
+    0.423,
+    0.9985
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1",
+    "E3",
+    "E5"
+   ],
+   "pin_details": [
+    "E1.pin",
+    "E3.E",
+    "E5.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E4",
+    "E6",
+    "E7"
+   ],
+   "pin_details": [
+    "E4.p0",
+    "E6.t3",
+    "E7.p1"
+   ]
+  }
+ ]
+}

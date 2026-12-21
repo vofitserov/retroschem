@@ -1,0 +1,130 @@
+{
+ "tile_summary": "tiles_1000 Gemini audited label v1.0",
+ "elements": [
+  {
+   "id": "E1",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3685,
+   "cy_norm": 0.0097,
+   "bbox_norm": [
+    0.349,
+    0.0,
+    0.388,
+    0.0195
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8033,
+   "cy_norm": 0.0092,
+   "bbox_norm": [
+    0.789,
+    0.0,
+    0.8175,
+    0.0185
+   ],
+   "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ext_port",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8053,
+   "cy_norm": 0.0703,
+   "bbox_norm": [
+    0.7905,
+    0.0555,
+    0.82,
+    0.085
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "other",
+   "refdes": "J 701-b",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5417,
+   "cy_norm": 0.3483,
+   "bbox_norm": [
+    0.4735,
+    0.09,
+    0.61,
+    0.6065
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "gnd",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5422,
+   "cy_norm": 0.7025,
+   "bbox_norm": [
+    0.5215,
+    0.6915,
+    0.563,
+    0.7135
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  }
+ ],
+ "connections": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2",
+    "E4"
+   ],
+   "pin_details": [
+    "E2.pin",
+    "E4.t1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3",
+    "E4"
+   ],
+   "pin_details": [
+    "E3.pin",
+    "E4.t2"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E4",
+    "E5"
+   ],
+   "pin_details": [
+    "E4.t5",
+    "E5.gnd"
+   ]
+  }
+ ]
+}
