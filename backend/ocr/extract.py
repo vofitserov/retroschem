@@ -1972,6 +1972,127 @@ def _rescue_border_clipped_part_numbers(tokens: List[AnnotatedTextToken], w: int
                 tok.category = classify_token_category(tok)
 
 
+def _rescue_left_clipped_part_numbers(
+    gray: np.ndarray,
+    tokens: List[AnnotatedTextToken],
+    *,
+    removal_boxes: Optional[List[Any]] = None,
+) -> None:
+    """Rescue horizontal semiconductor part numbers whose prefix was clipped off by
+    YOLOv11n-Text because it touched a stacked RefDes above/below (e.g. 'Q16' touching
+    the 'S' of '2SA816', leaving only bare '816' as role='other').
+
+    Strictly pixel-verified by batched `electronics_ocr` on the left-extended crop,
+    requiring `conf >= 0.80` and a `part_number` whose suffix matches the bare digits.
+    """
+    if gray is None or gray.size == 0 or not tokens:
+        return
+    semi_refs = [
+        tk
+        for tk in tokens
+        if tk.role == "refdes"
+        and tk.direction == "H"
+        and re.match(r"^(?:Q|TR|D|IC)\d", (tk.text or "").strip().upper())
+    ]
+    if not semi_refs:
+        return
+
+    h, w = gray.shape[:2]
+    cands: List[Tuple[AnnotatedTextToken, str, Tuple[int, int, int, int], np.ndarray]] = []
+    for tok in tokens:
+        if tok.role != "other" or tok.direction != "H":
+            continue
+        t_up = (tok.text or tok.raw_text or "").strip().upper()
+        if not re.fullmatch(r"\d{3,4}[A-Z]?", t_up):
+            continue
+        tx, ty, tw, th = tok.bbox
+        if th < 18 or tw < 18:
+            continue
+        best_rf: Optional[AnnotatedTextToken] = None
+        best_gap = 1e9
+        for rf in semi_refs:
+            rx, ry, rw, rh = rf.bbox
+            vgap = max(ty - (ry + rh), ry - (ty + th))
+            if not (-int(0.45 * th) <= vgap <= int(1.4 * th)):
+                continue
+            if not (tx - int(3.2 * th) <= rx < tx - int(0.4 * th)):
+                continue
+            if abs(vgap) < best_gap:
+                best_gap = abs(vgap)
+                best_rf = rf
+        if best_rf is None:
+            continue
+        rx, _, _, _ = best_rf.bbox
+        ex0 = max(0, rx - 4)
+        ey0 = max(0, ty - 3)
+        ex1 = min(w, tx + tw + 4)
+        ey1 = min(h, ty + th + 3)
+        if ex1 - ex0 <= tw + 6 or ey1 <= ey0 + 4:
+            continue
+        # Skip if another horizontal token already occupies the left-prefix span
+        if any(
+            other is not tok
+            and other is not best_rf
+            and other.bbox[0] < tx
+            and (other.bbox[0] + other.bbox[2]) > ex0 + 4
+            and min(other.bbox[1] + other.bbox[3], ey1) - max(other.bbox[1], ey0) >= int(0.45 * th)
+            for other in tokens
+        ):
+            continue
+        sub = gray[ey0:ey1, ex0:ex1]
+        if sub.size > 0:
+            cands.append((tok, t_up, (ex0, ey0, ex1, ey1), sub))
+
+    if not cands:
+        return
+
+    try:
+        from ..vector_decomp.electronics_ocr import recognize_general_ocr_crops
+
+        preds = recognize_general_ocr_crops([c[3] for c in cands])
+    except Exception:
+        return
+
+    from ..vector_decomp.text_remover import TextRemovalBox
+
+    for (tok, t_up, (ex0, ey0, ex1, ey1), _sub), (pred, conf) in zip(cands, preds):
+        if float(conf) < 0.80 or not pred:
+            continue
+        info = classify_text_token(pred)
+        if info.get("role") != "part_number":
+            continue
+        pn_txt = str(info.get("text") or "").strip()
+        if len(pn_txt) <= len(t_up) or not pn_txt.upper().endswith(t_up):
+            continue
+        tok.text = pn_txt
+        tok.raw_text = pred
+        tok.role = "part_number"
+        tok.comp_hint = info.get("comp_hint")
+        tok.category = classify_token_category(tok)
+        tok.bbox = (ex0, ey0, ex1 - ex0, ey1 - ey0)
+        tok.cx = 0.5 * (ex0 + ex1)
+        tok.cy = 0.5 * (ey0 + ey1)
+        tok.score = max(float(tok.score), float(conf))
+        if removal_boxes is not None:
+            removal_boxes.append(
+                TextRemovalBox(
+                    x0=ex0,
+                    y0=ey0,
+                    x1=ex1,
+                    y1=ey1,
+                    raw_text=pn_txt,
+                    score=float(conf),
+                    det_conf=float(conf),
+                    direction="H",
+                    source="left_prefix_rescue",
+                    is_prose=False,
+                    is_red_ink=False,
+                    has_domain_token=True,
+                    domain_roles=("part_number",),
+                )
+            )
+
+
 def _append_upgraded_probe_removal_boxes(
     probe_box_meta: List[Tuple[AnnotatedTextToken, int, int, int, int, str, float, float, str, str]],
     removal_boxes: List[Any],
@@ -2106,7 +2227,7 @@ def extract_ocr_tokens(
         return tokens, no_text_bin
 
     def _finalize_items(
-        items: List[_RawOcrItem], *, collect_removal: bool
+        items: List[_RawOcrItem], *, collect_removal: bool, need_tokens: bool = True
     ) -> Tuple[List[AnnotatedTextToken], List[Any]]:
         res_boxes = _dedup_raw_ocr_boxes(items, return_meta=True)
         if cfg.enable_merged_box_split:
@@ -2115,26 +2236,31 @@ def extract_ocr_tokens(
         ctx = _TokenEmitContext(binary=binary, color_bgr=color_bgr, cfg=cfg, w=w, h=h, tokens=out_toks)
         for box, raw_txt, score, tdir, meta in res_boxes:
             _emit_raw_box(ctx, box, raw_txt, score, tdir, meta)
-        _rescue_subscript_refdes(gray, out_toks, color_bgr)
+        if need_tokens:
+            _rescue_subscript_refdes(gray, out_toks, color_bgr)
         # Rescue single-letter RefDes subscript stubs ('C' -> 'C111') and prune un-upgraded probes
         out_toks = _rescue_single_letter_subscript_probes(src_g_prb, out_toks)
-        out_toks = _merge_split_tokens(out_toks)
-        _rescue_border_clipped_part_numbers(out_toks, w)
         rem: List[Any] = []
         if collect_removal:
             rem = ctx.removal_boxes
             _append_upgraded_probe_removal_boxes(ctx.probe_box_meta, rem)
             _forward_suppressed_raw_boxes_for_erasure(items, rem, color_bgr, w, h)
-        # Link stacked standalone 'multi_refdes' / single 'refdes' legends with adjacent 'part_number'
-        _link_stacked_multi_refdes(out_toks)
+        if need_tokens:
+            out_toks = _merge_split_tokens(out_toks)
+            _rescue_border_clipped_part_numbers(out_toks, w)
+            _rescue_left_clipped_part_numbers(src_g_prb, out_toks, removal_boxes=(rem if collect_removal else None))
+            # Link stacked standalone 'multi_refdes' / single 'refdes' legends with adjacent 'part_number'
+            _link_stacked_multi_refdes(out_toks)
         return out_toks, rem
 
     from ..vector_decomp.text_remover import remove_text_from_schematic
 
     src_g_prb = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
-    tokens, removal_boxes = _finalize_items(raw_ocr_items, collect_removal=True)
+    tokens, removal_boxes = _finalize_items(
+        raw_ocr_items, collect_removal=True, need_tokens=not bool(norm_raw_items)
+    )
     if norm_raw_items:
-        tokens, _ = _finalize_items(norm_raw_items, collect_removal=False)
+        tokens, _ = _finalize_items(norm_raw_items, collect_removal=False, need_tokens=True)
 
     # Wire-safe & symbol-safe schematic text removal on `binary` (plus faint-gray / red-ink mask)
     rem_res = remove_text_from_schematic(

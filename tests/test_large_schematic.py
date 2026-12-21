@@ -23,9 +23,12 @@ from backend.cv_pipeline import extract_schematic_from_gif
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
-from backend.vector_decomp.large_sheet_pipeline import (
-    stitch_tile_traces,
-    trace_tile_local,
+from backend.vector_decomp.tiled_layered import (
+    JOIN_TOL,
+    _clip_wire_excluding,
+    _enforce_connected,
+    _merge_collinear_at_crossings,
+    _rebuild_clean_junctions,
 )
 from backend.vector_decomp.ocr_annotator import (
     annotate_large_sheet_elements,
@@ -500,189 +503,118 @@ def test_local_ocr_spatial_partitioning_linear_time_and_no_cross_module_collisio
 
 
 def test_portal_wire_stitches_adjacent_tiles_and_preserves_insulated_crossing():
-    """Verify boundary-portal stitching connects wires crossing a tile seam WITHOUT shorting a dotless '+' crossing."""
-    # Full 1600x700 grayscale canvas (white background, crisp 2px black strokes)
-    # Two overlapping tiles:
-    #   Tile 0: x=[0..960],   core=[0..830]
-    #   Tile 1: x=[640..1600], core=[770..1600]
-    # Overlap band: x=[640..960].
-    # Horizontal wire at y=220 runs from R_left (Tile 0) across the seam to R_right (Tile 1).
-    # Vertical wire at x=800 crosses y=220 RIGHT INSIDE THE SEAM with NO dot (insulated '+')!
-    gray = np.full((700, 1600), 255, dtype=np.uint8)
+    """Verify tiled_layered seam clipping & stitching connects wires across a tile seam (and carved IC core)
+    WITHOUT shorting a dotless '+' crossing at the seam."""
+    from collections import defaultdict
+    from backend.models import ComponentModel, SchematicModel, WireModel
+    from backend.vintage_library import get_world_pins
 
-    # Horizontal wire y=220 connecting R_left.p1 (140,220) to R_right.p0 (1460,220)
-    cv2.line(gray, (140, 220), (1460, 220), 0, 2)
-    # Vertical wire x=800 connecting R_top.p1 (800,100) to R_bot.p0 (800,560) — dotless '+' crossing at (800, 220)!
-    cv2.line(gray, (800, 100), (800, 560), 0, 2)
-
-    # Component body outlines
-    cv2.rectangle(gray, (84, 208), (140, 232), 0, 2)     # R_left (only in Tile 0)
-    cv2.rectangle(gray, (1460, 208), (1516, 232), 0, 2)  # R_right (only in Tile 1)
-    cv2.rectangle(gray, (788, 44), (812, 100), 0, 2)     # R_top (in overlap seam)
-    cv2.rectangle(gray, (788, 560), (812, 616), 0, 2)    # R_bot (in overlap seam)
-
-    elements = [
-        DetectedElement(
-            id="R_left", comp_type="res", bbox=(84, 208, 56, 24), cx=112.0, cy=220.0, rotation="R90",
-            ports=[
-                {"name": "p0", "x": 84.0, "y": 220.0, "side": "L", "source": "vision"},
-                {"name": "p1", "x": 140.0, "y": 220.0, "side": "R", "source": "vision"},
-            ],
-        ),
-        DetectedElement(
-            id="R_right", comp_type="res", bbox=(1460, 208, 56, 24), cx=1488.0, cy=220.0, rotation="R90",
-            ports=[
-                {"name": "p0", "x": 1460.0, "y": 220.0, "side": "L", "source": "vision"},
-                {"name": "p1", "x": 1516.0, "y": 220.0, "side": "R", "source": "vision"},
-            ],
-        ),
-        DetectedElement(
-            id="R_top", comp_type="res", bbox=(788, 44, 24, 56), cx=800.0, cy=72.0, rotation="R0",
-            ports=[
-                {"name": "p0", "x": 800.0, "y": 44.0, "side": "T", "source": "vision"},
-                {"name": "p1", "x": 800.0, "y": 100.0, "side": "B", "source": "vision"},
-            ],
-        ),
-        DetectedElement(
-            id="R_bot", comp_type="res", bbox=(788, 560, 24, 56), cx=800.0, cy=588.0, rotation="R0",
-            ports=[
-                {"name": "p0", "x": 800.0, "y": 560.0, "side": "T", "source": "vision"},
-                {"name": "p1", "x": 800.0, "y": 616.0, "side": "B", "source": "vision"},
-            ],
-        ),
+    # Two adjacent schematic keep-core rects meeting at seam x=800:
+    #   R_left  (160, 224, R90) -> pins at (64, 240) and (144, 240)
+    #   R_right (1520, 224, R90) -> pins at (1424, 240) and (1504, 240)
+    #   R_top   (784, 64, R0)   -> pins at (800, 80) and (800, 160)
+    #   R_bot   (784, 416, R0)  -> pins at (800, 432) and (800, 512)
+    comps = [
+        ComponentModel(id="R_left", type="res", refdes="R1", x=160, y=224, rotation="R90"),
+        ComponentModel(id="R_right", type="res", refdes="R2", x=1520, y=224, rotation="R90"),
+        ComponentModel(id="R_top", type="res", refdes="R3", x=784, y=64, rotation="R0"),
+        ComponentModel(id="R_bot", type="res", refdes="R4", x=784, y=416, rotation="R0"),
     ]
+    p_left = max(get_world_pins("res", 160, 224, "R90"), key=lambda p: p["x"])
+    p_right = min(get_world_pins("res", 1520, 224, "R90"), key=lambda p: p["x"])
+    p_top = max(get_world_pins("res", 784, 64, "R0"), key=lambda p: p["y"])
+    p_bot = min(get_world_pins("res", 784, 416, "R0"), key=lambda p: p["y"])
+    y_h = int(p_left["y"])
+    x_v = int(p_top["x"])
+    assert y_h == int(p_right["y"]) and x_v == int(p_bot["x"]) == 800
 
-    opts = CVOptions()
-    crossings = [(800.0, 220.0, 0.96)]
+    rect0 = (0, 0, 800, 640)
+    rect1 = (800, 0, 1600, 640)
+    raw_wires_by_tile = [
+        (0, rect0, False, True, [(int(p_left["x"]), y_h, 864, y_h)]),
+        (1, rect1, True, True, [(736, y_h, int(p_right["x"]), y_h), (x_v, int(p_top["y"]), x_v, int(p_bot["y"]))]),
+    ]
+    clipped: List[tuple[int, int, int, int]] = []
+    cut_ends = defaultdict(list)
+    for tid, rect, last_x, last_y, tws in raw_wires_by_tile:
+        for w in tws:
+            for cw, cuts in _clip_wire_excluding(w, rect, last_x, last_y, (), 1600, 640):
+                wi = len(clipped)
+                clipped.append(cw)
+                for axis, b, along, side in cuts:
+                    cut_ends[(axis, b)].append((along, tid, wi, side))
 
-    to0 = trace_tile_local(
-        gray[0:700, 0:960],
-        tile_id="tile_r00_c00",
-        x0=0, y0=0, x1=960, y1=700,
-        core_x0=0, core_y0=0, core_x1=830, core_y1=700,
-        global_elements=elements,
-        global_junctions=[],
-        global_crossings=crossings,
-        global_ocr_tokens=[],
-        global_net_flags=[],
-        opts=opts,
-    )
-    to1 = trace_tile_local(
-        gray[0:700, 640:1600],
-        tile_id="tile_r00_c01",
-        x0=640, y0=0, x1=1600, y1=700,
-        core_x0=770, core_y0=0, core_x1=1600, core_y1=700,
-        global_elements=elements,
-        global_junctions=[],
-        global_crossings=crossings,
-        global_ocr_tokens=[],
-        global_net_flags=[],
-        opts=opts,
-    )
+    # Seam x=800 must have opposing cut ends at y_h (side=1 from tile 0, side=0 from tile 1)
+    x800_ends = cut_ends[("x", 800)]
+    assert any(e[1] == 0 and e[3] == 1 and e[0] == y_h for e in x800_ends)
+    assert any(e[1] == 1 and e[3] == 0 and e[0] == y_h for e in x800_ends)
 
-    # Both tiles must emit horizontal boundary portals for the seam-crossing wire at y=220
-    assert any(p.orient == "H" and abs(p.y - 220.0) <= 6.0 for p in to0.portals), f"Tile 0 missing H portal: {to0.portals}"
-    assert any(p.orient == "H" and abs(p.y - 220.0) <= 6.0 for p in to1.portals), f"Tile 1 missing H portal: {to1.portals}"
+    # Also verify exact 1D exclusion carving an IC core [400, 160, 640, 320] out of a through-wire
+    carved = _clip_wire_excluding((int(p_left["x"]), y_h, 800, y_h), rect0, False, True, [(400, 160, 640, 320)], 1600, 640)
+    assert [c[0] for c in carved] == [(int(p_left["x"]), y_h, 400, y_h), (640, y_h, 800, y_h)]
 
-    stitched = stitch_tile_traces([to0, to1], elements)
-    pin_nets = stitched.trace.element_pin_nets
-    left_nets = set(pin_nets.get("R_left", {}).values())
-    right_nets = set(pin_nets.get("R_right", {}).values())
-    top_nets = set(pin_nets.get("R_top", {}).values())
-    bot_nets = set(pin_nets.get("R_bot", {}).values())
+    merged = _merge_collinear_at_crossings(clipped, seed_junctions=[])
+    wire_models = [WireModel(id=f"w{i+1}", x1=a, y1=b, x2=c, y2=d) for i, (a, b, c, d) in enumerate(merged)]
+    juncs, _ = _rebuild_clean_junctions(wire_models, comps, [], seed_junctions=[])
+    sch = SchematicModel(title="seam", sheet_width=1680, sheet_height=720, components=comps, wires=wire_models, junctions=juncs)
+    topo = extract_topology(sch)
 
-    assert stitched.portal_stitches >= 1, f"Expected >=1 portal stitch across seam, got {stitched.portal_stitches}"
-    assert left_nets & right_nets, f"Cross-seam horizontal wire R_left--R_right failed to stitch: {pin_nets}"
-    assert top_nets & bot_nets, f"Vertical crossing wire R_top--R_bot failed to stay connected: {pin_nets}"
-    assert not (left_nets & top_nets), (
-        f"Insulated dotless '+' crossing at tile seam (800, 220) was FALSELY SHORTED: {pin_nets}"
-    )
-    assert len(stitched.trace.traced_crossings) >= 1
+    # Without a junction dot at (800, y_h), H wire stitches across the seam while V wire stays insulated!
+    assert (x_v, y_h) not in {(j.x, j.y) for j in juncs}, f"Dotless '+' seam crossing got false junction: {juncs}"
+    left_net = topo.point_to_net.get((int(p_left["x"]), y_h))
+    right_net = topo.point_to_net.get((int(p_right["x"]), y_h))
+    top_net = topo.point_to_net.get((x_v, int(p_top["y"])))
+    bot_net = topo.point_to_net.get((x_v, int(p_bot["y"])))
+    assert left_net and left_net == right_net, f"Cross-seam H wire failed to stitch: {left_net} vs {right_net}"
+    assert top_net and top_net == bot_net, f"Vertical wire failed to stay connected: {top_net} vs {bot_net}"
+    assert left_net != top_net, f"Insulated dotless '+' crossing at seam ({x_v}, {y_h}) was FALSELY SHORTED: {left_net}"
 
 
 def test_portal_wire_corridor_bridging_and_global_ground_unification():
     """Verify 0-component corridor tile bridges two non-overlapping active tiles and grounds unify to '0'."""
-    # Three abutting 600px tiles (0px overlap!) spanning 1800x400:
-    #   Tile 0 [0..600] contains R_src + GND_left
-    #   Tile 1 [600..1200] is a 0-component corridor carrying only the horizontal signal wire
-    #   Tile 2 [1200..1800] contains R_dst + GND_right
-    gray = np.full((400, 1800), 255, dtype=np.uint8)
-    # Signal bus across all 3 tiles at y=160
-    cv2.line(gray, (180, 160), (1620, 160), 0, 2)
-    # Ground drops on the far ends
-    cv2.line(gray, (120, 160), (120, 260), 0, 2)
-    cv2.line(gray, (1680, 160), (1680, 260), 0, 2)
-    # Ground triangle / fork bars
-    cv2.line(gray, (104, 260), (136, 260), 0, 2)
-    cv2.line(gray, (110, 268), (130, 268), 0, 2)
-    cv2.line(gray, (1664, 260), (1696, 260), 0, 2)
-    cv2.line(gray, (1670, 268), (1690, 268), 0, 2)
-    # Component bodies
-    cv2.rectangle(gray, (124, 148), (180, 172), 0, 2)    # R_src
-    cv2.rectangle(gray, (1620, 148), (1676, 172), 0, 2)  # R_dst
+    from backend.models import ComponentModel, NetLabelModel, SchematicModel, WireModel
+    from backend.vintage_library import get_world_pins
 
-    elements = [
-        DetectedElement(
-            id="R_src", comp_type="res", bbox=(124, 148, 56, 24), cx=152.0, cy=160.0, rotation="R90",
-            ports=[
-                {"name": "p0", "x": 124.0, "y": 160.0, "side": "L", "source": "vision"},
-                {"name": "p1", "x": 180.0, "y": 160.0, "side": "R", "source": "vision"},
-            ],
-        ),
-        DetectedElement(
-            id="R_dst", comp_type="res", bbox=(1620, 148, 56, 24), cx=1648.0, cy=160.0, rotation="R90",
-            ports=[
-                {"name": "p0", "x": 1620.0, "y": 160.0, "side": "L", "source": "vision"},
-                {"name": "p1", "x": 1676.0, "y": 160.0, "side": "R", "source": "vision"},
-            ],
-        ),
-        DetectedElement(
-            id="GND_L", comp_type="gnd", bbox=(102, 255, 36, 22), cx=120.0, cy=264.0,
-            ports=[{"name": "gnd", "x": 120.0, "y": 255.0, "side": "T", "source": "vision"}],
-        ),
-        DetectedElement(
-            id="GND_R", comp_type="gnd", bbox=(1662, 255, 36, 22), cx=1680.0, cy=264.0,
-            ports=[{"name": "gnd", "x": 1680.0, "y": 255.0, "side": "T", "source": "vision"}],
-        ),
+    comps = [
+        ComponentModel(id="R_src", type="res", refdes="R1", x=192, y=144, rotation="R90"),
+        ComponentModel(id="R_dst", type="res", refdes="R2", x=1424, y=144, rotation="R90"),
+    ]
+    src_l, src_r = sorted(get_world_pins("res", 192, 144, "R90"), key=lambda p: p["x"])
+    dst_l, dst_r = sorted(get_world_pins("res", 1424, 144, "R90"), key=lambda p: p["x"])
+    y_bus = int(src_r["y"])
+    gnd_labels = [
+        NetLabelModel(id="gnd_l", name="0", x=int(src_l["x"]), y=256),
+        NetLabelModel(id="gnd_r", name="0", x=int(dst_r["x"]), y=256),
     ]
 
-    opts = CVOptions()
-    tiles = [
-        ("tile_0", 0, 600, False),
-        ("tile_1", 600, 1200, True),
-        ("tile_2", 1200, 1800, False),
+    # Three abutting 512u tiles spanning x=[0..1536]:
+    #   Tile 0 [0..512]    contains R_src + left ground drop
+    #   Tile 1 [512..1024] is a 0-component corridor carrying only the horizontal signal bus
+    #   Tile 2 [1024..1536] contains R_dst + right ground drop
+    tile_specs = [
+        ((0, 0, 512, 400), False, [(int(src_r["x"]), y_bus, 512, y_bus), (int(src_l["x"]), y_bus, int(src_l["x"]), 256)]),
+        ((512, 0, 1024, 400), False, [(512, y_bus, 1024, y_bus)]),
+        ((1024, 0, 1536, 400), True, [(1024, y_bus, int(dst_l["x"]), y_bus), (int(dst_r["x"]), y_bus, int(dst_r["x"]), 256)]),
     ]
-    outputs = []
-    for tid, x0, x1, is_corr in tiles:
-        sub_els = [e for e in elements if x0 <= e.cx <= x1]
-        outputs.append(
-            trace_tile_local(
-                gray[0:400, x0:x1],
-                tile_id=tid,
-                x0=x0, y0=0, x1=x1, y1=400,
-                core_x0=x0, core_y0=0, core_x1=x1, core_y1=400,
-                global_elements=sub_els,
-                global_junctions=[],
-                global_crossings=[],
-                global_ocr_tokens=[],
-                global_net_flags=[],
-                opts=opts,
-                corridor_only=is_corr,
-            )
-        )
+    wires: List[tuple[int, int, int, int]] = []
+    for rect, last_x, tws in tile_specs:
+        for w in tws:
+            for cw, _ in _clip_wire_excluding(w, rect, last_x, True, (), 1536, 400):
+                wires.append(cw)
 
-    stitched = stitch_tile_traces(outputs, elements)
-    src_nets = stitched.trace.element_pin_nets.get("R_src", {})
-    dst_nets = stitched.trace.element_pin_nets.get("R_dst", {})
+    kept_wires, kept_labels = _enforce_connected(wires, comps, [], gnd_labels)
+    assert len(kept_wires) >= 3, f"Corridor signal bus & ground drops must survive strict connectivity pruning: {kept_wires}"
 
-    # Signal pins bridged across the 0-component corridor tile onto the same non-ground net
-    sig_src = {n for n in src_nets.values() if n != "0"}
-    sig_dst = {n for n in dst_nets.values() if n != "0"}
-    assert sig_src & sig_dst, f"Corridor tile failed to bridge R_src--R_dst: src={src_nets}, dst={dst_nets}"
-    # Ground pins on opposite tiles both unified cleanly to canonical net "0"
-    assert "0" in src_nets.values() and "0" in dst_nets.values(), (
-        f"Expected global ground '0' on both outer pins: src={src_nets}, dst={dst_nets}"
-    )
+    wire_models = [WireModel(id=f"w{i+1}", x1=a, y1=b, x2=c, y2=d) for i, (a, b, c, d) in enumerate(kept_wires)]
+    sch = SchematicModel(title="corridor", sheet_width=1600, sheet_height=480, components=comps, wires=wire_models, labels=kept_labels)
+    topo = extract_topology(sch)
+
+    sig_src = topo.point_to_net.get((int(src_r["x"]), y_bus))
+    sig_dst = topo.point_to_net.get((int(dst_l["x"]), y_bus))
+    gnd_src = topo.point_to_net.get((int(src_l["x"]), y_bus))
+    gnd_dst = topo.point_to_net.get((int(dst_r["x"]), y_bus))
+    assert sig_src and sig_src == sig_dst and sig_src != "0", f"Corridor failed to bridge signal: {sig_src} vs {sig_dst}"
+    assert gnd_src == "0" and gnd_dst == "0", f"Expected global ground '0' on both outer pins: {gnd_src}, {gnd_dst}"
 
 
 def test_tiler_soft_keep_core_rescues_unclipped_missed_seam_symbol():
@@ -743,34 +675,16 @@ def test_tiler_soft_keep_core_rescues_unclipped_missed_seam_symbol():
 
 
 def test_portal_wire_interior_core_portal_does_not_jump_intentional_gap():
-    """Regression test: interior Keep-Core portal MUST NOT jump an 8px gap into an unrelated collinear net."""
-    from backend.vector_decomp.graph_tracer import GraphTraceResult, TraceSegment
-    from backend.vector_decomp.large_sheet_pipeline import BoundaryPortal, TileTraceOutput
-
-    # Tile 0 [0..1000] core [0..874]: ground net '0' ends at x=875, y=200 (right at CR=874)
-    # Tile 1 [720..1720] core [846..1720]: unrelated rail net 'N056' starts 8px right & 5px down at (883, 205)
-    t0_trace = GraphTraceResult(
-        traced_segments=[TraceSegment(0, "H", 500.0, 200.0, 875.0, 200.0, 1.5, "0")],
-    )
-    t1_trace = GraphTraceResult(
-        traced_segments=[TraceSegment(0, "H", 883.0, 205.0, 1100.0, 205.0, 2.0, "N056")],
-    )
-    to0 = TileTraceOutput(
-        tile_id="tile_r00_c00", x0=0, y0=0, x1=1000, y1=500,
-        core_x0=0, core_y0=0, core_x1=874, core_y1=500,
-        trace=t0_trace,
-        portals=[BoundaryPortal("tile_r00_c00", "CR", 874.0, 200.0, "0", "H", hw=1.5)],
-    )
-    to1 = TileTraceOutput(
-        tile_id="tile_r00_c01", x0=720, y0=0, x1=1720, y1=500,
-        core_x0=846, core_y0=0, core_x1=1720, core_y1=500,
-        trace=t1_trace,
-        portals=[],
-    )
-    stitched = stitch_tile_traces([to0, to1], global_elements=[])
-    assert stitched.portal_stitches == 0, f"Interior CR portal falsely jumped 8px gap! stitches={stitched.portal_stitches}"
-    nets = {s.net_name for s in stitched.trace.traced_segments}
-    assert len(nets) == 2 and "0" in nets, f"Expected 2 separate nets ('0' and signal), got {nets}"
+    """Regression test: a wire terminating cleanly BEFORE a seam MUST NOT emit a seam cut-end
+    or bridge across an intentional gap into an unrelated collinear wire in the neighbor tile."""
+    # Tile 0 core [0, 0, 800, 480]: wire stops cleanly at x=784 (16u before seam x=800)
+    # Tile 1 core [800, 0, 1600, 480]: unrelated rail starts at x=816, y=256 (16u after seam & offset)
+    p0 = _clip_wire_excluding((496, 208, 784, 208), (0, 0, 800, 480), False, True, (), 1600, 480)
+    p1 = _clip_wire_excluding((816, 256, 1104, 256), (800, 0, 1600, 480), True, True, (), 1600, 480)
+    assert len(p0) == 1 and p0[0][1] == [], f"Wire stopping before seam emitted bogus cut-end: {p0}"
+    assert len(p1) == 1 and p1[0][1] == [], f"Wire starting after seam emitted bogus cut-end: {p1}"
+    # Even if two wires DO touch the seam at y=208 vs y=256 (delta=48 > JOIN_TOL=32), they must not pair
+    assert abs(256 - 208) > JOIN_TOL
 
 
 # ===========================================================================

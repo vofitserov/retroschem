@@ -624,13 +624,17 @@ def _preprocess_vintage_image(
     # Stroke-preserving despeckle: remove isolated tiny noise specks without breaking 1px lines
     if opts.denoise_strength > 0:
         max_speck_area = opts.denoise_strength * 2
+        max_speck_dim = opts.denoise_strength + 2
         n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
-        for lbl_id in range(1, n_lbl):
-            area = int(stats[lbl_id, cv2.CC_STAT_AREA])
-            bw = int(stats[lbl_id, cv2.CC_STAT_WIDTH])
-            bh = int(stats[lbl_id, cv2.CC_STAT_HEIGHT])
-            if area <= max_speck_area and max(bw, bh) <= opts.denoise_strength + 2:
-                binary[labels == lbl_id] = 0
+        if n_lbl > 1:
+            drop_lut = np.zeros(n_lbl, dtype=np.bool_)
+            drop_lut[1:] = (
+                (stats[1:, cv2.CC_STAT_AREA] <= max_speck_area)
+                & (stats[1:, cv2.CC_STAT_WIDTH] <= max_speck_dim)
+                & (stats[1:, cv2.CC_STAT_HEIGHT] <= max_speck_dim)
+            )
+            if np.any(drop_lut):
+                binary[drop_lut[labels]] = 0
 
     # Auto-deskew via Hough lines near 0° / 90°
     skew_deg = 0.0
@@ -948,26 +952,10 @@ def _extract_schematic_from_gif(
             img_meta["orig_height"] = int(ih_cur)
     img_meta["page_rotation_deg"] = int(page_rotation_deg)
 
-    if max(ih_cur, iw_cur) > LARGE_SHEET_MIN_PX and opts.unified_tiling:
+    if max(ih_cur, iw_cur) > LARGE_SHEET_MIN_PX:
         from .vector_decomp.tiled_layered import extract_tiled_layered
 
         return extract_tiled_layered(bgr=bgr, img_meta=img_meta, filename=filename, opts=opts)
-
-    if max(ih_cur, iw_cur) > LARGE_SHEET_MIN_PX and opts.use_vision_model and _get_vision_detector is not None:
-        try:
-            detector = _get_vision_detector()
-        except Exception:
-            detector = None
-        if detector is not None and detector.is_available:
-            from .vector_decomp.large_sheet_pipeline import extract_large_schematic
-
-            return extract_large_schematic(
-                bgr=bgr,
-                img_meta=img_meta,
-                filename=filename,
-                opts=opts,
-                detector=detector,
-            )
 
     sym_norm = _symbol_normalization(bgr, opts)
     if sym_norm is not None:

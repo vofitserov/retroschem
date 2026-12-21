@@ -126,17 +126,60 @@ for _p in _KNOWN_PART_HINTS:
     _BY_LEN.setdefault(len(_p), []).append(_p)
 
 
+def _build_confusable_class_map() -> Dict[str, str]:
+    parent: Dict[str, str] = {}
+
+    def _find(ch: str) -> str:
+        while parent.get(ch, ch) != ch:
+            ch = parent[ch]
+        return ch
+
+    for grp in _CONFUSABLE_GROUPS:
+        root = _find(grp[0])
+        for ch in grp[1:]:
+            parent[_find(ch)] = root
+    return {ch: _find(ch) for grp in _CONFUSABLE_GROUPS for ch in grp}
+
+
+_CONF_CLASS: Dict[str, str] = _build_confusable_class_map()
+_PART_PREFILTER: Dict[str, Tuple[Tuple[str, ...], int]] = {}
+for _p in _KNOWN_PART_HINTS:
+    _np_cls = tuple(_CONF_CLASS.get(c, c) for c in _p if c not in _PUNCT)
+    _PART_PREFILTER[_p] = (_np_cls, len(_np_cls))
+
+
 @lru_cache(maxsize=8192)
 def fuzzy_known_part_scored(cand: str, mode: str = FREE) -> Tuple[Optional[str], float]:
     """Best unique known part within bound and its cost, or (None, best_cost)."""
     if cand in _KNOWN_PART_HINTS:
         return cand, 0.0
     n = len(cand)
+    cand_np = tuple(_CONF_CLASS.get(c, c) for c in cand if c not in _PUNCT)
+    cand_set = frozenset(cand_np)
+    cand_npl = len(cand_np)
     scored: List[Tuple[float, str]] = []
     for ln in range(max(3, n - 3), n + 4):
         for p in _BY_LEN.get(ln, ()):
             if mode == PREFIX and not p.startswith("1S"):
                 continue  # short bare numbers only recover clipped '1S' JIS diode prefixes ('2473' -> '1S2473')
+            p_cls, p_npl = _PART_PREFILTER[p]
+            if mode == STRICT:
+                if not (cand_npl == p_npl or (cand_npl == p_npl + 1 and cand[-1] in ("1", "I"))):
+                    continue
+                if cand_np and p_cls and cand_np[0] != p_cls[0]:
+                    continue
+            elif mode == PREFIX:
+                if cand_npl > p_npl + 1:
+                    continue
+            elif p_npl > 3:
+                miss = 0
+                for ch in p_cls[3:]:
+                    if ch not in cand_set:
+                        miss += 1
+                        if miss >= 2:
+                            break
+                if miss >= 2:
+                    continue
             d = ocr_edit_distance(cand, p, cap=1.6, mode=mode)
             if d <= 1.6:
                 scored.append((d, p))

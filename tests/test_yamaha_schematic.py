@@ -250,10 +250,16 @@ def test_full_sheet_yamaha_cr620_end_to_end():
     ig02920_pins = (ig02920.annotations or {}).get("ic_pins") or []
     assert len(ig02920_pins) >= 16, f"Expected >=16 extracted pins on IG02920 (20-pin DIP), got {len(ig02920_pins)}"
 
-    # Core Yamaha CR-620 transistors & diodes
+    # Core Yamaha CR-620 transistors & diodes (including stacked printed alternate equivalents
+    # like D803/D804 "W03B or 1S1885" and D902 "W06C or 1S1885" recorded in alt_part_numbers)
+    all_pn_counts = Counter(pn_counts)
+    for c in comps:
+        for alt in (c.annotations or {}).get("alt_part_numbers") or ():
+            if alt:
+                all_pn_counts[str(alt).upper()] += 1
     for semi_pn in ("2SC1815", "2SC2320", "2SC2240", "2SA999", "2SD669", "1S1555", "1S1885", "W06C", "W03B"):
-        assert pn_counts[semi_pn] >= 1, f"Missing expected Yamaha semiconductor {semi_pn}: {dict(pn_counts)}"
-    assert (pn_counts["HZ6C"] + pn_counts["HZ12C"] + pn_counts["HZ6B"]) >= 1
+        assert all_pn_counts[semi_pn] >= 1, f"Missing expected Yamaha semiconductor {semi_pn}: {dict(all_pn_counts)}"
+    assert (all_pn_counts["HZ6C"] + all_pn_counts["HZ12C"] + all_pn_counts["HZ6B"]) >= 1
 
     # 4. Fast O(W) topology extraction, SPICE .cir, and LTspice .asc export
     t_topo = time.perf_counter()

@@ -742,6 +742,62 @@ class LayeredDecomposition:
 # Solid Wire Intersection Healing & Grayscale Painting Helpers
 # ---------------------------------------------------------------------------
 
+def _build_thin_masks(bin_arr: np.ndarray, max_half_thick: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Precompute per-pixel thinness masks matching `_measure_h_arm` and `_measure_v_arm` exactly."""
+    h, w = bin_arr.shape[:2]
+    k = max(1, int(max_half_thick))
+    zero = (bin_arr == 0).astype(np.int32)
+
+    cs_v = np.cumsum(zero, axis=0)
+    top_clear = np.ones((h, w), dtype=np.bool_)
+    if h > 1:
+        up_cnt = cs_v[:-1].copy()
+        if h - 1 > k:
+            up_cnt[k:] -= cs_v[: h - 1 - k]
+        top_clear[1:] = up_cnt > 0
+    bot_clear = np.ones((h, w), dtype=np.bool_)
+    if h > 1:
+        idx_dn = np.minimum(h - 1, np.arange(h - 1) + k)
+        bot_clear[:-1] = (cs_v[idx_dn] - cs_v[:-1]) > 0
+    h_thin = top_clear & bot_clear
+
+    cs_h = np.cumsum(zero, axis=1)
+    lt_clear = np.ones((h, w), dtype=np.bool_)
+    if w > 1:
+        lt_cnt = cs_h[:, :-1].copy()
+        if w - 1 > k:
+            lt_cnt[:, k:] -= cs_h[:, : w - 1 - k]
+        lt_clear[:, 1:] = lt_cnt > 0
+    rt_clear = np.ones((h, w), dtype=np.bool_)
+    if w > 1:
+        idx_rt = np.minimum(w - 1, np.arange(w - 1) + k)
+        rt_clear[:, :-1] = (cs_h[:, idx_rt] - cs_h[:, :-1]) > 0
+    v_thin = lt_clear & rt_clear
+    return h_thin, v_thin
+
+
+def _refresh_thin_masks_patch(
+    bin_arr: np.ndarray,
+    h_thin: np.ndarray,
+    v_thin: np.ndarray,
+    max_half_thick: int,
+    y0: int,
+    y1: int,
+    x0: int,
+    x1: int,
+) -> None:
+    """Update `h_thin` and `v_thin` locally after mutating `bin_arr[y0:y1, x0:x1]`."""
+    h, w = bin_arr.shape[:2]
+    k = max(1, int(max_half_thick))
+    py0, py1 = max(0, y0 - 2 * k), min(h, y1 + 2 * k)
+    px0, px1 = max(0, x0 - 2 * k), min(w, x1 + 2 * k)
+    sub_h, sub_v = _build_thin_masks(bin_arr[py0:py1, px0:px1], k)
+    ay0, ay1 = max(0, y0 - k), min(h, y1 + k)
+    ax0, ax1 = max(0, x0 - k), min(w, x1 + k)
+    h_thin[ay0:ay1, x0:x1] = sub_h[ay0 - py0 : ay1 - py0, x0 - px0 : x1 - px0]
+    v_thin[y0:y1, ax0:ax1] = sub_v[y0 - py0 : y1 - py0, ax0 - px0 : ax1 - px0]
+
+
 def _measure_h_arm(
     bin_arr: np.ndarray,
     y: int,
@@ -749,6 +805,7 @@ def _measure_h_arm(
     step: int,
     max_len: int,
     max_half_thick: int = 4,
+    h_thin: Optional[np.ndarray] = None,
 ) -> int:
     """
     Measure a thin solid horizontal wire arm extending from `(x_start, y)` in `step` (-1 or +1)
@@ -771,13 +828,17 @@ def _measure_h_arm(
         else:
             break
         run += 1
-        # Check wire is bounded vertically (paper above and below within ±max_half_thick)
-        y_up = max(0, cy - max_half_thick)
-        y_dn = min(h, cy + max_half_thick + 1)
-        has_top_clear = (cy == 0) or bool(np.any(bin_arr[y_up:cy, x] == 0))
-        has_bot_clear = (cy + 1 >= h) or bool(np.any(bin_arr[cy + 1 : y_dn, x] == 0))
-        if has_top_clear and has_bot_clear:
-            thin_steps += 1
+        if h_thin is not None:
+            if h_thin[cy, x]:
+                thin_steps += 1
+        else:
+            # Check wire is bounded vertically (paper above and below within ±max_half_thick)
+            y_up = max(0, cy - max_half_thick)
+            y_dn = min(h, cy + max_half_thick + 1)
+            has_top_clear = (cy == 0) or bool(np.any(bin_arr[y_up:cy, x] == 0))
+            has_bot_clear = (cy + 1 >= h) or bool(np.any(bin_arr[cy + 1 : y_dn, x] == 0))
+            if has_top_clear and has_bot_clear:
+                thin_steps += 1
         x += step
     if run > 0 and (thin_steps / float(run)) < 0.60:
         return 0
@@ -791,6 +852,7 @@ def _measure_v_arm(
     step: int,
     max_len: int,
     max_half_thick: int = 4,
+    v_thin: Optional[np.ndarray] = None,
 ) -> int:
     """
     Measure a thin solid vertical wire arm extending from `(x, y_start)` in `step` (-1 or +1)
@@ -813,12 +875,16 @@ def _measure_v_arm(
         else:
             break
         run += 1
-        x_lt = max(0, cx - max_half_thick)
-        x_rt = min(w, cx + max_half_thick + 1)
-        has_lt_clear = (cx == 0) or bool(np.any(bin_arr[y, x_lt:cx] == 0))
-        has_rt_clear = (cx + 1 >= w) or bool(np.any(bin_arr[y, cx + 1 : x_rt] == 0))
-        if has_lt_clear and has_rt_clear:
-            thin_steps += 1
+        if v_thin is not None:
+            if v_thin[y, cx]:
+                thin_steps += 1
+        else:
+            x_lt = max(0, cx - max_half_thick)
+            x_rt = min(w, cx + max_half_thick + 1)
+            has_lt_clear = (cx == 0) or bool(np.any(bin_arr[y, x_lt:cx] == 0))
+            has_rt_clear = (cx + 1 >= w) or bool(np.any(bin_arr[y, cx + 1 : x_rt] == 0))
+            if has_lt_clear and has_rt_clear:
+                thin_steps += 1
         y += step
     if run > 0 and (thin_steps / float(run)) < 0.60:
         return 0
@@ -926,6 +992,7 @@ def heal_wire_intersections_across_mask(
     if n_cc <= 1:
         return healed, 0
 
+    h_thin, v_thin = _build_thin_masks(healed, max_half_t)
     healed_count = 0
 
     for cid in range(1, n_cc):
@@ -965,8 +1032,8 @@ def heal_wire_intersections_across_mask(
             if healed[y, lx] == 0 or healed[y, rx] == 0:
                 continue
 
-            l_arm = _measure_h_arm(healed, y, lx, -1, arm_check, max_half_thick=max_half_t)
-            r_arm = _measure_h_arm(healed, y, rx, +1, arm_check, max_half_thick=max_half_t)
+            l_arm = _measure_h_arm(healed, y, lx, -1, arm_check, max_half_thick=max_half_t, h_thin=h_thin)
+            r_arm = _measure_h_arm(healed, y, rx, +1, arm_check, max_half_thick=max_half_t, h_thin=h_thin)
             if l_arm < arm_req or r_arm < arm_req:
                 continue
 
@@ -975,11 +1042,9 @@ def heal_wire_intersections_across_mask(
             y_hi = min(h, y + 2)
             orig_span = np.any(orig_ink[y_lo:y_hi, lx : rx + 1], axis=0)
             orig_cov = float(np.mean(orig_span)) if orig_span.size > 0 else 0.0
-            if gap_w <= gap_cap and orig_cov >= 0.72:
+            if (gap_w <= gap_cap and orig_cov >= 0.72) or (gap_w <= gap_cap * 2 and orig_cov >= 0.92):
                 healed[y, lx : rx + 1] = 255
-                bridged_rows.append(y)
-            elif gap_w <= gap_cap * 2 and orig_cov >= 0.92:
-                healed[y, lx : rx + 1] = 255
+                _refresh_thin_masks_patch(healed, h_thin, v_thin, max_half_t, y, y + 1, lx, rx + 1)
                 bridged_rows.append(y)
 
         if bridged_rows:
@@ -1011,8 +1076,8 @@ def heal_wire_intersections_across_mask(
             if healed[ty, x] == 0 or healed[by_p, x] == 0:
                 continue
 
-            t_arm = _measure_v_arm(healed, x, ty, -1, arm_check, max_half_thick=max_half_t)
-            b_arm = _measure_v_arm(healed, x, by_p, +1, arm_check, max_half_thick=max_half_t)
+            t_arm = _measure_v_arm(healed, x, ty, -1, arm_check, max_half_thick=max_half_t, v_thin=v_thin)
+            b_arm = _measure_v_arm(healed, x, by_p, +1, arm_check, max_half_thick=max_half_t, v_thin=v_thin)
             if t_arm < arm_req or b_arm < arm_req:
                 continue
 
@@ -1020,11 +1085,9 @@ def heal_wire_intersections_across_mask(
             x_hi = min(w, x + 2)
             orig_span = np.any(orig_ink[ty : by_p + 1, x_lo:x_hi], axis=1)
             orig_cov = float(np.mean(orig_span)) if orig_span.size > 0 else 0.0
-            if gap_h <= gap_cap and orig_cov >= 0.72:
+            if (gap_h <= gap_cap and orig_cov >= 0.72) or (gap_h <= gap_cap * 2 and orig_cov >= 0.92):
                 healed[ty : by_p + 1, x] = 255
-                bridged_cols.append(x)
-            elif gap_h <= gap_cap * 2 and orig_cov >= 0.92:
-                healed[ty : by_p + 1, x] = 255
+                _refresh_thin_masks_patch(healed, h_thin, v_thin, max_half_t, ty, by_p + 1, x, x + 1)
                 bridged_cols.append(x)
 
         if bridged_cols:
@@ -1036,15 +1099,15 @@ def heal_wire_intersections_across_mask(
             # Find strong V-wires touching top/bottom of erased box
             v_cols: List[int] = []
             for x in range(max(0, ex - 1), min(w, ex + ew + 1)):
-                t_ok = ey > 0 and healed[ey - 1, x] > 0 and _measure_v_arm(healed, x, ey - 1, -1, arm_check, max_half_thick=max_half_t) >= arm_req
-                b_ok = (ey + eh) < h and healed[ey + eh, x] > 0 and _measure_v_arm(healed, x, ey + eh, +1, arm_check, max_half_thick=max_half_t) >= arm_req
+                t_ok = ey > 0 and healed[ey - 1, x] > 0 and _measure_v_arm(healed, x, ey - 1, -1, arm_check, max_half_thick=max_half_t, v_thin=v_thin) >= arm_req
+                b_ok = (ey + eh) < h and healed[ey + eh, x] > 0 and _measure_v_arm(healed, x, ey + eh, +1, arm_check, max_half_thick=max_half_t, v_thin=v_thin) >= arm_req
                 if t_ok or b_ok:
                     v_cols.append(x)
             # Find strong H-wires touching left/right of erased box
             h_rows: List[int] = []
             for y in range(max(0, ey - 1), min(h, ey + eh + 1)):
-                l_ok = ex > 0 and healed[y, ex - 1] > 0 and _measure_h_arm(healed, y, ex - 1, -1, arm_check, max_half_thick=max_half_t) >= arm_req
-                r_ok = (ex + ew) < w and healed[y, ex + ew] > 0 and _measure_h_arm(healed, y, ex + ew, +1, arm_check, max_half_thick=max_half_t) >= arm_req
+                l_ok = ex > 0 and healed[y, ex - 1] > 0 and _measure_h_arm(healed, y, ex - 1, -1, arm_check, max_half_thick=max_half_t, h_thin=h_thin) >= arm_req
+                r_ok = (ex + ew) < w and healed[y, ex + ew] > 0 and _measure_h_arm(healed, y, ex + ew, +1, arm_check, max_half_thick=max_half_t, h_thin=h_thin) >= arm_req
                 if l_ok or r_ok:
                     h_rows.append(y)
 
@@ -1069,8 +1132,19 @@ def heal_wire_intersections_across_mask(
                     and float(np.mean(h_orig)) >= 0.85
                 ):
                     rad = max(0, int(round(0.5 * sw - 0.5)))
-                    cv2.line(healed, (vx, v_y0), (vx, v_y1), 255, thickness=max(1, 2 * rad + 1))
-                    cv2.line(healed, (h_x0, hy), (h_x1, hy), 255, thickness=max(1, 2 * rad + 1))
+                    t_draw = max(1, 2 * rad + 1)
+                    cv2.line(healed, (vx, v_y0), (vx, v_y1), 255, thickness=t_draw)
+                    cv2.line(healed, (h_x0, hy), (h_x1, hy), 255, thickness=t_draw)
+                    _refresh_thin_masks_patch(
+                        healed,
+                        h_thin,
+                        v_thin,
+                        max_half_t,
+                        max(0, min(v_y0, hy - rad)),
+                        min(h, max(v_y1, hy + rad) + 1),
+                        max(0, min(h_x0, vx - rad)),
+                        min(w, max(h_x1, vx + rad) + 1),
+                    )
                     healed_count += 1
 
     return healed, healed_count
@@ -1695,6 +1769,8 @@ def extract_components_layer(
     is_dense_sheet: bool = False,
     use_vision_model: bool = True,
     enable_local_ocr: bool = True,
+    is_tiled_crop: bool = False,
+    seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
 ) -> ComponentsLayer:
     """
     Layer 3 — Components Layer:
@@ -1729,6 +1805,13 @@ def extract_components_layer(
 
                 def _run_detector(img: np.ndarray) -> Any:
                     im_h, im_w = img.shape[:2]
+                    if is_tiled_crop:
+                        # Already a symbol-calibrated tile crop: never trigger redundant inner YOLO sub-tiling.
+                        if base_conf > 0.18:
+                            return detector.detect(
+                                img, conf_threshold=0.18, force_tiling=False, auto_scale_tiling=False
+                            )
+                        return detector.detect(img, force_tiling=False, auto_scale_tiling=False)
                     if max(im_h, im_w) <= t_trig and base_conf > 0.18:
                         return detector.detect(img, conf_threshold=0.18)
                     return detector.detect(img)
@@ -1796,6 +1879,7 @@ def extract_components_layer(
         border_tracks=bg_layer.dotted_tracks,
         vision_ext_ports=vision_ext_ports,
         enable_local_ocr=enable_local_ocr,
+        seam_edges=seam_edges,
     )
 
     non_gnd: List[DetectedElement] = []
@@ -2446,6 +2530,76 @@ def _update_component_type_preserving_pins(
             wires.append(WireModel(id=wid, x1=p_a[0], y1=p_a[1], x2=p_b[0], y2=p_b[1]))
 
 
+def ocr_oversized_ic_tokens(
+    gray: np.ndarray,
+    bgr: Optional[np.ndarray],
+    ic_bboxes: Sequence[Tuple[int, int, int, int]],
+    existing_tokens: Sequence[AnnotatedTextToken],
+) -> List[AnnotatedTextToken]:
+    """
+    Downscaled interior OCR for huge shaded ICs/op-amps (`max(bw, bh) >= 350`) whose
+    display part numbers (e.g. `HA11211`, `uPC1161`, `RC4558P-L`, `STK-463`) are
+    100+ px tall and exceed native single-scale YOLO-Text receptive fields.
+    Uses the red channel when BGR is available so pink halftone shading drops cleanly.
+    """
+    if not ic_bboxes:
+        return []
+    from .ocr_annotator import _extract_tokens_from_raw_box, _get_ocr_engine
+
+    eng = _get_ocr_engine()
+    if eng is None:
+        return []
+    h, w = gray.shape[:2]
+    added: List[AnnotatedTextToken] = []
+    for bx, by, bw, bh in ic_bboxes:
+        if max(bw, bh) < 350 or min(bw, bh) < 80:
+            continue
+        x0, y0 = max(0, int(bx)), max(0, int(by))
+        x1, y1 = min(w, int(bx + bw)), min(h, int(by + bh))
+        if x1 - x0 < 80 or y1 - y0 < 80:
+            continue
+        # Skip only if an interior known part_number token with good confidence already exists
+        from ..ocr.parts import _KNOWN_PART_HINTS
+
+        has_interior_pn = any(
+            t.role == "part_number"
+            and t.score >= 0.70
+            and t.text.strip().upper() in _KNOWN_PART_HINTS
+            and x0 - 16 <= t.cx <= x1 + 16
+            and y0 - 16 <= t.cy <= y1 + 16
+            for t in existing_tokens
+        )
+        if has_interior_pn:
+            continue
+        inner_ch = bgr[y0:y1, x0:x1, 2] if (bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w)) else gray[y0:y1, x0:x1]
+        if inner_ch.size == 0:
+            continue
+        sc_ic = min(0.50, 480.0 / float(max(x1 - x0, y1 - y0)))
+        sm_ch = cv2.resize(inner_ch, (0, 0), fx=sc_ic, fy=sc_ic, interpolation=cv2.INTER_AREA)
+        try:
+            raw_res, _ = eng(cv2.cvtColor(sm_ch, cv2.COLOR_GRAY2BGR))
+        except Exception:
+            continue
+        for item in raw_res or []:
+            if len(item) < 3:
+                continue
+            poly_i, txt_i, sc_raw = item[0], str(item[1] or ""), float(item[2] or 0.0)
+            if not txt_i.strip() or sc_raw < 0.40:
+                continue
+            xs_p = [float(pt[0]) / sc_ic for pt in poly_i]
+            ys_p = [float(pt[1]) / sc_ic for pt in poly_i]
+            tx0 = int(round(x0 + min(xs_p)))
+            ty0 = int(round(y0 + min(ys_p)))
+            tw_i = max(4, int(round(max(xs_p) - min(xs_p))))
+            th_i = max(4, int(round(max(ys_p) - min(ys_p))))
+            for sub_t in _extract_tokens_from_raw_box(txt_i, tx0, ty0, tw_i, th_i, sc_raw):
+                if sub_t.role in ("part_number", "refdes", "multi_refdes"):
+                    if not sub_t.category:
+                        sub_t.category = classify_token_category(sub_t)
+                    added.append(sub_t)
+    return added
+
+
 def label_circuit_from_layers(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
@@ -2455,6 +2609,8 @@ def label_circuit_from_layers(
     enable_ocr: bool = True,
     is_dense_sheet: bool = False,
     search_radius: float = 95.0,
+    core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
+    skip_global_assign: bool = False,
 ) -> Tuple[List[ComponentModel], List[NetLabelModel], List[TextNoteModel], Dict[str, Any]]:
     """
     Stage 5 — Proximity Circuit Labeling (strictly AFTER Layers 1-4):
@@ -2476,17 +2632,41 @@ def label_circuit_from_layers(
     vision_active = bool(comp_layer.fusion_stats.get("vision_active", False))
 
     if enable_ocr and circuit_elements:
+        # When running inside a tiled large-sheet worker, only run expensive per-component
+        # OCR rescues on components inside this tile's keep-core (+ small pad).
+        if core_bbox_px is not None:
+            cx0_p, cy0_p, cx1_p, cy1_p = core_bbox_px
+            rescue_elements = [
+                el for el in circuit_elements
+                if (cx0_p - 24) <= el.cx <= (cx1_p + 24) and (cy0_p - 24) <= el.cy <= (cy1_p + 24)
+            ]
+        else:
+            rescue_elements = circuit_elements
+
         # 5a. Pixel + OCR diode/polcap context refinement
         reconcile_diodes_and_polcaps_pixel(
             text_layer.no_text_binary,
-            circuit_elements,
+            rescue_elements,
             gray=text_layer.no_text_gray,
             bgr=text_layer.no_text_bgr,
             ocr_tokens=tokens_work,
         )
 
+        # 5a2. Downscaled interior display OCR for oversized shaded ICs / op-amps (>=350px)
+        big_ic_boxes = [
+            el.bbox for el in rescue_elements
+            if el.comp_type in ("ic", "opamp", "opamp2") and max(el.bbox[2], el.bbox[3]) >= 350
+        ]
+        if big_ic_boxes:
+            try:
+                ic_toks = ocr_oversized_ic_tokens(bg_layer.orig_gray, bg_layer.orig_bgr, big_ic_boxes, tokens_work)
+                if ic_toks:
+                    tokens_work.extend(ic_toks)
+            except Exception:
+                _log.warning("layers.label_circuit_from_layers: oversized IC OCR failed", exc_info=True)
+
         # 5b. Component-anchored vertical flanking-strip OCR rescue on crisp bg_layer.orig_gray
-        if vision_active and not is_dense_sheet and tokens_work:
+        if vision_active and not is_dense_sheet and tokens_work and rescue_elements:
             try:
                 from .ocr_annotator import _get_ocr_engine
                 from .vertical_ocr import extract_component_anchored_vertical_tokens
@@ -2499,7 +2679,7 @@ def label_circuit_from_layers(
                 rescued_v = extract_component_anchored_vertical_tokens(
                     src_rgb,
                     bg_layer.orig_binary,
-                    circuit_elements,
+                    rescue_elements,
                     tokens_work,
                     bgr=bg_layer.orig_bgr,
                     eng=_get_ocr_engine(),
@@ -2553,7 +2733,7 @@ def label_circuit_from_layers(
                 rescued_ref_toks = rescue_missing_component_refdes(
                     bg_layer.orig_gray,
                     bg_layer.orig_binary,
-                    circuit_elements,
+                    rescue_elements,
                     tokens_work,
                     bgr=bg_layer.orig_bgr,
                     eng=_get_ocr_engine(),
@@ -2592,6 +2772,43 @@ def label_circuit_from_layers(
                         rescued_vertical_count += 1
             except Exception:
                 _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
+
+        if skip_global_assign:
+            # Tiled sheet mode: sheet-level OCR association runs globally after stitching.
+            # Persist rescued vertical/subscript/IC tokens onto text_layer, preserve ext_port
+            # OCR labels, and apply pixel-verified diode/polcap type updates (preserving Layer 4 pins).
+            text_layer.tokens = tokens_work
+            for comp, el in zip(components, comp_elements):
+                if comp.type == "ext_port":
+                    ann_ep = _merge_element_annotations(el)
+                    ref_ep = (el.refdes or "").strip()
+                    if ref_ep and ann_ep.get("refdes_source") == "ocr":
+                        comp.refdes = ref_ep
+                        ann_ep["refdes_source"] = "ocr"
+                    else:
+                        comp.refdes = ""
+                        ann_ep["refdes_source"] = "none"
+                    comp.value = (el.value or ann_ep.get("pin_number") or ann_ep.get("port_label") or "").strip()
+                    comp.annotations = ann_ep
+                    continue
+                if el.comp_type != comp.type or el.rotation != comp.rotation:
+                    new_rot = el.rotation
+                    if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and not comp.custom_pins:
+                        new_rot = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
+                    _update_component_type_preserving_pins(comp, el.comp_type, new_rot, wires=line_layer.wires)
+            bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
+            return components, line_layer.labels, [], {
+                "refdes_assigned": 0,
+                "labeled_refdes": 0,
+                "unlabeled_refdes": len(components),
+                "values_assigned": 0,
+                "part_numbers_assigned": 0,
+                "types_refined": 0,
+                "vertical_tokens_rescued": rescued_vertical_count,
+                "tokens_used": 0,
+                "tokens_total": len(tokens_work),
+                "notes_emitted": 0,
+            }
 
         # 5d. Joint weighted horizontal + vertical proximity OCR assignment
         annotated_elements, tokens_out, _ = annotate_elements_with_ocr(

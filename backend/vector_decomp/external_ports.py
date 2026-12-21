@@ -1178,13 +1178,20 @@ def _detect_boundary_wire_ports(
     ocr_budget: List[int],
     ic_boxes: Sequence[Tuple[int, int, int, int]] = (),
     gnd_boxes: Sequence[Tuple[int, int, int, int]] = (),
+    seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
 ) -> List[ExternalPort]:
     """
     Detect wires running straight to the outer edge margin (within ~5% of tile
     border) on partial schematics / cropped tiles that carry an adjacent OCR
     pin number (`1..99`, `N901..N999`) or port/rail label (`IN`, `OUT`, `+B`,
     `+BR`, `GND`, `300Ω`, `L CH`, `R CH`).
+    Edges marked True in `seam_edges = (L, T, R, B)` are interior tile seams
+    on a tiled sheet and are skipped so seam-crossing wires are not misclassified
+    as external ports or burned on local OCR crops.
     """
+    seam_l, seam_t, seam_r, seam_b = seam_edges if seam_edges is not None else (False, False, False, False)
+    if seam_l and seam_t and seam_r and seam_b:
+        return []
     h, w = bin_u8.shape[:2]
     margin_x = max(14, min(64, int(round(w * 0.05))))
     margin_y = max(14, min(64, int(round(h * 0.05))))
@@ -1200,49 +1207,50 @@ def _detect_boundary_wire_ports(
                 x_lo, x_hi = min(float(seg.x1), float(seg.x2)), max(float(seg.x1), float(seg.x2))
                 yc = 0.5 * (float(seg.y1) + float(seg.y2))
                 if x_hi - x_lo >= min_run:
-                    if x_lo <= margin_x:
+                    if not seam_l and x_lo <= margin_x:
                         boundary_tips.append((x_lo, yc, "L", "R"))
-                    if x_hi >= w - margin_x:
+                    if not seam_r and x_hi >= w - margin_x:
                         boundary_tips.append((x_hi, yc, "R", "L"))
             else:
                 y_lo, y_hi = min(float(seg.y1), float(seg.y2)), max(float(seg.y1), float(seg.y2))
                 xc = 0.5 * (float(seg.x1) + float(seg.x2))
                 if y_hi - y_lo >= min_run:
-                    if y_lo <= margin_y:
+                    if not seam_t and y_lo <= margin_y:
                         boundary_tips.append((xc, y_lo, "T", "B"))
-                    if y_hi >= h - margin_y:
+                    if not seam_b and y_hi >= h - margin_y:
                         boundary_tips.append((xc, y_hi, "B", "T"))
 
     # 2. Direct directional open on wire_bin (always catches boundary wires even when traced_segments is None!)
-    h_open = cv2.morphologyEx(wire_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (min_run, 1)))
-    v_open = cv2.morphologyEx(wire_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, min_run)))
     max_wire_t = max(12, int(round(stroke_w * 3.8)))
+    if not (seam_l and seam_r):
+        h_open = cv2.morphologyEx(wire_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (min_run, 1)))
+        nh, _, sh, ch = cv2.connectedComponentsWithStats(h_open, connectivity=8)
+        for i in range(1, nh):
+            bx = int(sh[i, cv2.CC_STAT_LEFT])
+            bw = int(sh[i, cv2.CC_STAT_WIDTH])
+            bh = int(sh[i, cv2.CC_STAT_HEIGHT])
+            yc = float(ch[i][1])
+            if bw < min_run or bh > max_wire_t:
+                continue
+            if not seam_l and bx <= margin_x:
+                boundary_tips.append((float(bx), yc, "L", "R"))
+            if not seam_r and bx + bw >= w - margin_x:
+                boundary_tips.append((float(bx + bw), yc, "R", "L"))
 
-    nh, _, sh, ch = cv2.connectedComponentsWithStats(h_open, connectivity=8)
-    for i in range(1, nh):
-        bx = int(sh[i, cv2.CC_STAT_LEFT])
-        bw = int(sh[i, cv2.CC_STAT_WIDTH])
-        bh = int(sh[i, cv2.CC_STAT_HEIGHT])
-        yc = float(ch[i][1])
-        if bw < min_run or bh > max_wire_t:
-            continue
-        if bx <= margin_x:
-            boundary_tips.append((float(bx), yc, "L", "R"))
-        if bx + bw >= w - margin_x:
-            boundary_tips.append((float(bx + bw), yc, "R", "L"))
-
-    nv, _, sv, cv_c = cv2.connectedComponentsWithStats(v_open, connectivity=8)
-    for i in range(1, nv):
-        by = int(sv[i, cv2.CC_STAT_TOP])
-        bw = int(sv[i, cv2.CC_STAT_WIDTH])
-        bh = int(sv[i, cv2.CC_STAT_HEIGHT])
-        xc = float(cv_c[i][0])
-        if bh < min_run or bw > max_wire_t:
-            continue
-        if by <= margin_y:
-            boundary_tips.append((xc, float(by), "T", "B"))
-        if by + bh >= h - margin_y:
-            boundary_tips.append((xc, float(by + bh), "B", "T"))
+    if not (seam_t and seam_b):
+        v_open = cv2.morphologyEx(wire_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, min_run)))
+        nv, _, sv, cv_c = cv2.connectedComponentsWithStats(v_open, connectivity=8)
+        for i in range(1, nv):
+            by = int(sv[i, cv2.CC_STAT_TOP])
+            bw = int(sv[i, cv2.CC_STAT_WIDTH])
+            bh = int(sv[i, cv2.CC_STAT_HEIGHT])
+            xc = float(cv_c[i][0])
+            if bh < min_run or bw > max_wire_t:
+                continue
+            if not seam_t and by <= margin_y:
+                boundary_tips.append((xc, float(by), "T", "B"))
+            if not seam_b and by + bh >= h - margin_y:
+                boundary_tips.append((xc, float(by + bh), "B", "T"))
 
     # Deduplicate boundary tips within 14px
     dedup_tips: List[Tuple[float, float, str, str]] = []
@@ -1398,6 +1406,7 @@ def detect_external_edge_ports(
     vision_ext_ports: Optional[Sequence[Any]] = None,
     enable_local_ocr: bool = True,
     max_local_ocr_crops: int = 32,
+    seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
 ) -> List[ExternalPort]:
     """
     Detect external edge-pin / board-terminal posts (`○` / `□`) and labeled
@@ -1853,6 +1862,7 @@ def detect_external_edge_ports(
         ocr_budget=ocr_budget,
         ic_boxes=ic_boxes,
         gnd_boxes=gnd_boxes,
+        seam_edges=seam_edges,
     )
     ports.extend(boundary_ports)
 

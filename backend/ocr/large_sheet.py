@@ -633,6 +633,37 @@ def _solve_global_part_number_callouts(el_list: List[DetectedElement], tok_list:
     # Second pass: complete mirror stereo-channel pairs (e.g. left/right channel D3/D4 STV3H, D5/D6 W06A)
     _run_global_pn_hungarian(el_list, all_pn_toks, el_by_id_all, pr, allow_stereo_reach=True)
     _propagate_dual_transistor_packages(el_list)
+    _record_alternate_part_numbers(el_list, all_pn_toks)
+
+
+def _record_alternate_part_numbers(
+    el_list: Sequence[DetectedElement], all_pn_toks: Sequence[AnnotatedTextToken]
+) -> None:
+    """Attach stacked/adjacent alternate equivalent part numbers (e.g. 'W03B / or 1S1885',
+    'W06C / or 1S1886') onto their nearby primary-labeled semiconductor in `annotations['alt_part_numbers']`."""
+    for tok in all_pn_toks:
+        if tok.assigned_element_id is not None:
+            continue
+        t_up = (tok.text or "").strip().upper()
+        if not t_up:
+            continue
+        best_el: Optional[DetectedElement] = None
+        best_d = 125.0
+        for el in el_list:
+            if not el.part_number or el.part_number.upper() == t_up:
+                continue
+            if _compatibility_weight(tok, el) is None:
+                continue
+            d, _, _ = _token_element_distance(tok, el)
+            if d < best_d:
+                best_d = d
+                best_el = el
+        if best_el is not None:
+            alts = list(best_el.annotations.get("alt_part_numbers") or [])
+            if t_up not in {a.upper() for a in alts}:
+                alts.append(tok.text.strip())
+                best_el.annotations["alt_part_numbers"] = alts
+            tok.assigned_element_id = best_el.id
 
 
 def annotate_large_sheet_elements(
@@ -670,3 +701,108 @@ def annotate_large_sheet_elements(
     _annotate_local_clusters(comp_els, comp_toks, tok_list, radii.eff)
     _solve_global_part_number_callouts(el_list, tok_list, radii.eff)
     return el_list, tok_list, _unassigned_net_flags(tok_list)
+
+
+def reconcile_polcap_diode_spatial(
+    elements: List[DetectedElement],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+) -> None:
+    """
+    Spatially indexed O(N) disambiguation between compact hatched polcaps and solid
+    diodes using nearby OCR tokens (e.g. electrolytic 'uF/V' vs diode '1S...'/D-RefDes).
+    """
+    if not elements or not ocr_tokens:
+        return
+    from .classify import classify_text_token
+
+    def _el_tok_dist(el: DetectedElement, tok: AnnotatedTextToken) -> float:
+        ex, ey, ew, eh = el.bbox
+        tx, ty, tw, th = tok.bbox
+        dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
+        dy = max(0.0, ey - (ty + th), ty - (ey + eh))
+        return math.hypot(dx, dy)
+
+    cell = 128
+    polcap_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
+    diode_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
+
+    for tok in ocr_tokens:
+        if tok.score < 0.45:
+            continue
+        info = classify_text_token(tok.raw_text or tok.text)
+        extra = info.get("extra") or {}
+        key = (int(tok.cx // cell), int(tok.cy // cell))
+        if (tok.role == "value" and (tok.comp_hint == "polcap" or extra.get("voltage_rating") or extra.get("recovered_micro_unit"))) or (
+            tok.role == "refdes" and tok.comp_hint == "cap"
+        ):
+            polcap_grid[key].append(tok)
+        elif tok.comp_hint in ("diode", "zener") and tok.role in ("refdes", "part_number"):
+            diode_grid[key].append(tok)
+
+    cap_grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    dio_el_grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    for idx, el in enumerate(elements):
+        k = (int(el.cx // cell), int(el.cy // cell))
+        if el.comp_type in ("cap", "polcap"):
+            cap_grid[k].append(idx)
+        elif el.comp_type in ("diode", "zener"):
+            dio_el_grid[k].append(idx)
+
+    def _nearby(grid: Dict[Tuple[int, int], List[Any]], x: float, y: float) -> List[Any]:
+        gx, gy = int(x // cell), int(y // cell)
+        res: List[Any] = []
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                res.extend(grid.get((gx + dx, gy + dy), ()))
+        return res
+
+    for idx, el in enumerate(elements):
+        vis_conf = float(el.annotations.get("vision_conf", el.confidence))
+        if vis_conf >= 0.90:
+            continue
+        if el.comp_type in ("diode", "zener"):
+            if el.annotations.get("pixel_verified_diode"):
+                continue
+            near_d_toks = _nearby(diode_grid, el.cx, el.cy)
+            if min((_el_tok_dist(el, t) for t in near_d_toks), default=1e9) <= 52.0:
+                continue
+            near_p_toks = _nearby(polcap_grid, el.cx, el.cy)
+            near_caps = [ci for ci in _nearby(cap_grid, el.cx, el.cy) if ci != idx]
+            best_pol = None
+            best_d = 64.0
+            for t in near_p_toks:
+                d = _el_tok_dist(el, t)
+                if d >= best_d:
+                    continue
+                other_cap_d = min((_el_tok_dist(elements[ci], t) for ci in near_caps), default=1e9)
+                if d + 6.0 < other_cap_d:
+                    best_d = d
+                    best_pol = t
+            if best_pol is not None:
+                el.annotations.setdefault("type_refined_from", el.comp_type)
+                el.comp_type = "polcap"
+                cap_grid[(int(el.cx // cell), int(el.cy // cell))].append(idx)
+        elif el.comp_type == "polcap":
+            if el.annotations.get("pixel_diode_verdict") == "polcap":
+                continue
+            near_p_toks = _nearby(polcap_grid, el.cx, el.cy)
+            if min((_el_tok_dist(el, t) for t in near_p_toks), default=1e9) <= 48.0:
+                continue
+            near_d_toks = _nearby(diode_grid, el.cx, el.cy)
+            near_dios = [di for di in _nearby(dio_el_grid, el.cx, el.cy) if di != idx]
+            best_dt = None
+            best_d = 95.0 if vis_conf < 0.72 else 88.0
+            for t in near_d_toks:
+                if t.role != "part_number" and _el_tok_dist(el, t) >= 72.0:
+                    continue
+                d = _el_tok_dist(el, t)
+                if d >= best_d:
+                    continue
+                other_d_d = min((_el_tok_dist(elements[di], t) for di in near_dios), default=1e9)
+                if d + 6.0 < other_d_d:
+                    best_d = d
+                    best_dt = t
+            if best_dt is not None:
+                el.annotations.setdefault("type_refined_from", el.comp_type)
+                el.comp_type = "zener" if best_dt.comp_hint == "zener" else "diode"
+                dio_el_grid[(int(el.cx // cell), int(el.cy // cell))].append(idx)

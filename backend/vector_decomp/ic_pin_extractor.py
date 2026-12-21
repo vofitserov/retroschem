@@ -2020,12 +2020,15 @@ def _find_white_circle_badges(
     rh, rw = roi_bin.shape[:2]
     n_b, b_lbl, b_st, _ = cv2.connectedComponentsWithStats(roi_bin, connectivity=8)
     struct_ink = roi_bin.copy()
-    for lid in range(1, n_b):
-        cw = int(b_st[lid, cv2.CC_STAT_WIDTH])
-        ch = int(b_st[lid, cv2.CC_STAT_HEIGHT])
-        area = int(b_st[lid, cv2.CC_STAT_AREA])
-        if cw <= max_digit_dim and ch <= max_digit_dim and area <= max_digit_area:
-            struct_ink[b_lbl == lid] = 0
+    if n_b > 1:
+        drop_lut = np.zeros(n_b, dtype=np.bool_)
+        drop_lut[1:] = (
+            (b_st[1:, cv2.CC_STAT_WIDTH] <= max_digit_dim)
+            & (b_st[1:, cv2.CC_STAT_HEIGHT] <= max_digit_dim)
+            & (b_st[1:, cv2.CC_STAT_AREA] <= max_digit_area)
+        )
+        if np.any(drop_lut):
+            struct_ink[drop_lut[b_lbl]] = 0
 
     ring_bin = cv2.morphologyEx(struct_ink, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     white = (ring_bin == 0).astype(np.uint8) * 255

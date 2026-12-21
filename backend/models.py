@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
@@ -81,9 +80,9 @@ class CVOptions(BaseModel):
     # Resize layered-path (<=2200px) inputs so the NN-probed median symbol span matches
     # `symbol_norm_target_px` before preprocessing. None -> ScaleParams `symbol_norm_enabled`.
     normalize_symbol_scale: Optional[bool] = None
-    # Experimental: route > LARGE_SHEET_MIN_PX sheets through the layered pipeline on overlapping
-    # tiles + stitch (vector_decomp/tiled_layered.py) instead of large_sheet/. Env RETROSCHEM_UNIFIED_TILING=1.
-    unified_tiling: bool = Field(default_factory=lambda: os.environ.get("RETROSCHEM_UNIFIED_TILING", "0") == "1")
+    # Deprecated compatibility flag: large schematics (> LARGE_SHEET_MIN_PX) always run the
+    # unified tiled-layered pipeline (vector_decomp/tiled_layered.py).
+    unified_tiling: bool = True
 
 
 class ERCIssue(BaseModel):

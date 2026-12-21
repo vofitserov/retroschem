@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from typing import List, Optional, Tuple
 
@@ -38,9 +39,10 @@ def _pn_strip_suffixes(up: str) -> str:
     )
     if m_jis_rank_list:
         up = m_jis_rank_list.group(1)
-    # Strip stray trailing hyphen or lone 'X' multiplicity fragment (e.g. 'STV3HX' -> 'STV3H', 'AHA56W-' -> 'AHA56W')
+    # Strip stray trailing hyphen or lone 'X'/'K'/'V' multiplicity fragment (e.g. 'STV3HX' -> 'STV3H',
+    # '2SC1438K' -> '2SC1438', '1S1886V' -> '1S1886' where '×2'/'×4' lost its digit)
     up = up.rstrip("-")
-    if len(up) >= 5 and up.endswith("X") and up[:-1] in _KNOWN_PART_HINTS:
+    if len(up) >= 5 and up not in _KNOWN_PART_HINTS and up[-1] in ("X", "K", "V") and up[:-1] in _KNOWN_PART_HINTS:
         up = up[:-1]
     # Strip OCR-confused '×N' multiplicity suffix ('V4'/'K4'/'Y2') ONLY when exact base is in _KNOWN_PART_HINTS
     # (e.g. '1S1886K4' / '1S1886V4' -> '1S1886')
@@ -130,6 +132,7 @@ _PART_NUMBER_REPAIR_STEPS = (
 )
 
 
+@lru_cache(maxsize=8192)
 def _repair_part_number_ocr(cand: str) -> str:
     """
     Repair low-DPI OCR confusions in semiconductor/IC part numbers:

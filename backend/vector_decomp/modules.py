@@ -9,8 +9,32 @@ from typing import Any, Dict, List, Sequence, Tuple
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..schema import DetectedElement
-from .common import _UnionFind
+from .schema import DetectedElement
+
+
+class _UnionFind:
+    def __init__(self) -> None:
+        self.parent: Dict[int, int] = {}
+
+    def add(self, x: int) -> None:
+        if x not in self.parent:
+            self.parent[x] = x
+
+    def find(self, x: int) -> int:
+        root = x
+        while self.parent.get(root, root) != root:
+            root = self.parent[root]
+        cur = x
+        while self.parent.get(cur, cur) != root:
+            nxt = self.parent[cur]
+            self.parent[cur] = root
+            cur = nxt
+        return root
+
+    def union(self, a: int, b: int) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.parent[rb] = ra
 
 
 def cluster_detected_modules(
@@ -29,7 +53,6 @@ def cluster_detected_modules(
         return []
 
     pts = np.array([[el.cx, el.cy] for el in comps], dtype=np.float32)
-    # Adaptive neighborhood radius scaled to native symbol size (~4.5x symbol span)
     cluster_r = float(np.clip(estimated_symbol_px * 4.5, 220.0, 540.0))
     tree = cKDTree(pts)
     nbrs = tree.query_ball_point(pts, r=cluster_r)
@@ -70,7 +93,6 @@ def cluster_detected_modules(
     if not valid_clusters:
         valid_clusters = list(groups.values())
 
-    # Deterministic reading order (top-to-bottom bands, left-to-right)
     def _cluster_sort_key(idxs: List[int]) -> Tuple[int, float]:
         cy = float(np.mean([comps[i].cy for i in idxs]))
         cx = float(np.mean([comps[i].cx for i in idxs]))
@@ -91,7 +113,6 @@ def cluster_detected_modules(
         types = [el.comp_type for el in cl_els]
         unique_pns = list(dict.fromkeys(pns))
 
-        # Smart semantic subcircuit naming from recognized ICs / semiconductors
         if any("TA7136" in p for p in unique_pns):
             name = "Phono EQ / Op-Amp Stage (TA7136P)"
         elif any("HA1137" in p for p in unique_pns):
@@ -132,7 +153,6 @@ def cluster_detected_modules(
             }
         )
 
-    # Deduplicate any identical fallback module names cleanly
     name_counts: Dict[str, int] = defaultdict(int)
     for mod in modules:
         name_counts[mod["name"]] += 1

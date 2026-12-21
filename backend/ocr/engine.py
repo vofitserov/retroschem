@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import threading
-from typing import Any, List
+from typing import Any, Iterator, List, Optional
 
 import cv2
 import numpy as np
@@ -17,6 +19,17 @@ _OCR_ENGINE = None
 
 
 _OCR_POOL_LOCK = threading.Lock()
+_SCOPED_OCR_ENGINE: ContextVar[Optional[Any]] = ContextVar("retroschem_scoped_ocr_engine", default=None)
+
+
+@contextmanager
+def use_ocr_engine(engine: Any) -> Iterator[Any]:
+    """Bind a specific OCR engine (e.g., from `_get_ocr_worker_engines`) for the current task/thread."""
+    tok = _SCOPED_OCR_ENGINE.set(engine)
+    try:
+        yield engine
+    finally:
+        _SCOPED_OCR_ENGINE.reset(tok)
 
 
 def _pad_crop_for_native_ocr(
@@ -45,7 +58,10 @@ def _pad_crop_for_native_ocr(
 
 
 def _get_ocr_engine():
-    """Return the singleton pure-ONNX `SchematicOCREngine` (`YOLOv11n-Text` + `electronics_ocr`)."""
+    """Return the active pure-ONNX `SchematicOCREngine` (scoped worker if bound, else singleton)."""
+    scoped = _SCOPED_OCR_ENGINE.get()
+    if scoped is not None:
+        return scoped
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
         from ..vector_decomp.schematic_ocr_engine import get_schematic_ocr_engine
