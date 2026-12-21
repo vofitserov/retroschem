@@ -80,3 +80,10 @@ training/check_set_v1/resampled/x*/
 # Transistor bench: regenerable overlays and full-sheet grid tile crops (GT json stays tracked)
 training/transistor_bench/overlays/
 training/transistor_bench/sheet_tiles/
+# tiles_1000_gt: images/overlays/crops/raw Gemini cache are regenerable
+training/tiles_1000_gt/raw/
+training/tiles_1000_gt/overlays/
+training/tiles_1000_gt/ocr/crops/
+training/tiles_1000_gt/yolo/*/images/
+training/tiles_1000_gt/progress.json
+training/tiles_1000_gt/run_log.jsonl
