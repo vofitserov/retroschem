@@ -63,7 +63,7 @@ from .vector_decomp.ic_pin_extractor import (
 from .vector_decomp.layers import render_layer_previews, run_layered_decomposition
 from .vector_decomp.ocr_annotator import extract_ocr_tokens
 from .vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from .vector_decomp.vectorizer import render_vector_preview, vectorize_schematic
+from .vector_decomp.vectorizer import render_vector_preview
 from .vintage_library import (
     SYMBOL_LIBRARY,
     VINTAGE_MODELS,

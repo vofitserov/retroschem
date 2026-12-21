@@ -34,40 +34,8 @@ OUT = REPO / "tools/ablation_results/simplify"
 IC = "backend.vector_decomp.ic_pin_extractor"
 FUS = "backend.vision_model.fusion"
 LAY = "backend.vector_decomp.layers"
-VEC = "backend.vector_decomp.vectorizer"
 
 Spec = List[Tuple[str, str, Callable]]
-
-
-def _stub_vectorize(gray: Any, binary: Any, *, min_wire_length: int = 24, gap_bridge: int = 6, is_dense_sheet: bool = False):
-    import numpy as np
-    from backend.common.geometry import stroke_width
-    from backend.vector_decomp.schema import VectorGraph
-
-    h, w = (binary.shape[:2] if binary is not None and binary.size else (0, 0))
-    sw = float(stroke_width(binary)) if binary is not None and binary.size else 1.8
-    return VectorGraph(width=w, height=h, avg_stroke_width=round(sw, 2), is_dense_sheet=bool(is_dense_sheet)), np.zeros((h, w), dtype=np.uint8)
-
-
-def _stub_vectorize_skel(gray: Any, binary: Any, *, min_wire_length: int = 24, gap_bridge: int = 6, is_dense_sheet: bool = False):
-    import cv2
-    import numpy as np
-    from backend.vector_decomp.schema import VectorGraph
-    from backend.vector_decomp.vectorizer import _strip_halftone_stipple, skeletonize_binary
-
-    if binary is None or binary.size == 0:
-        h, w = (0, 0) if gray is None else gray.shape[:2]
-        return VectorGraph(width=w, height=h, is_dense_sheet=bool(is_dense_sheet)), np.zeros((h, w), dtype=np.uint8)
-    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
-    h, w = bin_u8.shape
-    if not np.any(bin_u8):
-        return VectorGraph(width=w, height=h, is_dense_sheet=bool(is_dense_sheet)), np.zeros((h, w), dtype=np.uint8)
-    bin_u8 = _strip_halftone_stipple(bin_u8)
-    dist = cv2.distanceTransform(bin_u8, cv2.DIST_L2, 5)
-    skel = skeletonize_binary(bin_u8)
-    sd = dist[skel > 0]
-    sw = max(1.0, min(5.0, 2.0 * (0.5 * float(np.median(sd)) + 0.5 * float(np.percentile(sd, 40))) - 0.8)) if sd.size else 1.8
-    return VectorGraph(width=w, height=h, avg_stroke_width=round(sw, 2), is_dense_sheet=bool(is_dense_sheet)), np.zeros((h, w), dtype=np.uint8)
 
 
 def _noop_text_pass2(no_text_gray: Any, no_text_binary: Any, **_k: Any):
@@ -86,18 +54,7 @@ CANDIDATES.update(GREEDY)
 CANDIDATES.update({
     "borderline_ocr_reclass": [(FUS, "_reconcile_borderline_classes_with_ocr", _noop)],
     "infer_struct_meta": [(FUS, "_infer_missing_structural_metadata", _noop)],
-    "switch_hole_ind_filter": [(FUS, "_is_switch_hole_ind_fp", lambda *a, **k: False)],
-    "walled_triangle_guard": [(LAY, "_revert_walled_triangles_to_ic", _noop)],
     "red_ink_strip": [(LAY, "_strip_red_annotation_ink", lambda b, bg: b)],
-    "plus_mark_junction_suppress": [(
-        "backend.vector_decomp.cap_polarity_detector", "suppress_plus_mark_junctions",
-        lambda pm, *, junctions, crossings, radius_px=16.0: (list(junctions), list(crossings), 0))],
-    "skip_vectorizer": [(LAY, "vectorize_schematic", _stub_vectorize)],
-    "skip_vectorizer_skel": [(LAY, "vectorize_schematic", _stub_vectorize_skel)],
-    "slim_vectorizer": [
-        (VEC, "_extract_polylines_arcs_and_skel_segs", lambda *a, **k: ([], [], [])),
-        (VEC, "_extract_symbol_segments", _empty),
-    ],
     "vertical_ocr_rescue": [("backend.vector_decomp.vertical_ocr", "extract_component_anchored_vertical_tokens", _empty)],
     "subscript_refdes_tokens": [("backend.vector_decomp.subscript_refdes", "rescue_subscript_refdes_tokens", _noop)],
     "diode_polcap_stage5a": [(LAY, "reconcile_diodes_and_polcaps_pixel", _noop)],
@@ -109,7 +66,6 @@ CANDIDATES.update({
     ],
     "text_remover_pass2": [("backend.vector_decomp.text_remover", "verify_and_clean_residual_text_pass2", _noop_text_pass2)],
     "bjt_erased_badge_fp": [(LAY, "_is_empty_or_erased_bjt_fp", lambda *a, **k: False)],
-    "cap_collapsed_kp": [(LAY, "_repair_collapsed_cap_keypoints", _noop)],
     "cap_junction_overhang": [(LAY, "_trim_cap_junction_overhang", _noop)],
     "low_conf_diode_rescue": [(LAY, "_rescue_low_conf_diode_dets", _noop)],
 })

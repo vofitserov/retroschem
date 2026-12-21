@@ -91,11 +91,10 @@ from .ocr_annotator import (
     classify_token_category,
     extract_ocr_tokens,
 )
-from .schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
+from .schema import AnnotatedTextToken, DetectedElement, VecJunction, VecRect, VecSegment, VectorGraph
 from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
-from .vectorizer import vectorize_schematic
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
-from ..common.geometry import iou_xywh
+from ..common.geometry import iou_xywh, stroke_width
 import logging
 
 _log = logging.getLogger(__name__)
@@ -1708,21 +1707,16 @@ def extract_components_layer(
     """
     from backend.vision_model.fusion import fuse_vision_and_vector_geometry
 
-    # 1. Vectorize the clean block-outline-free + text-free canvas for symbol recognition
+    # 1. Lightweight VectorGraph (stroke width + Layer-1 borders; NN + graph_tracer drive recognition)
     sym_bin = text_layer.symbol_no_text_binary if text_layer.symbol_no_text_binary is not None else text_layer.no_text_binary
-    vg, _ = vectorize_schematic(
-        text_layer.no_text_gray,
-        sym_bin,
-        min_wire_length=min_wire_length,
-        gap_bridge=gap_bridge,
-        is_dense_sheet=is_dense_sheet,
+    h_sym, w_sym = (sym_bin.shape[:2] if sym_bin is not None and sym_bin.size else text_layer.no_text_gray.shape[:2])
+    vg = VectorGraph(
+        width=int(w_sym),
+        height=int(h_sym),
+        avg_stroke_width=round(float(stroke_width(sym_bin)), 2) if (sym_bin is not None and sym_bin.size) else 1.8,
+        border_segments=list(bg_layer.border_segments or ()),
+        is_dense_sheet=bool(is_dense_sheet),
     )
-    # Preserve Layer 1 border_segments on VectorGraph so border-terminal distractor filtering
-    # and external-port detection retain exact knowledge of module outline borders
-    if bg_layer.border_segments:
-        existing_b = list(getattr(vg, "border_segments", []) or [])
-        if not existing_b:
-            vg.border_segments = list(bg_layer.border_segments)
 
     # 2. YOLOv11n-pose detection strictly on text-free, block-outline-free grayscale!
     vision_res: Optional[Any] = None
@@ -2762,6 +2756,57 @@ def label_circuit_from_layers(
 # End-to-End 5-Stage Orchestrator
 # ---------------------------------------------------------------------------
 
+def _populate_diagnostic_vector_graph(
+    vg: VectorGraph,
+    trace_result: GraphTraceResult,
+    elements: Sequence[DetectedElement],
+) -> None:
+    """Populate `vg` from Layer-4 traced wires/junctions and Layer-3 component boxes for SVG & previews."""
+    wire_segs: List[VecSegment] = []
+    for idx, s in enumerate(trace_result.traced_segments):
+        slen = math.hypot(s.x2 - s.x1, s.y2 - s.y1)
+        wire_segs.append(
+            VecSegment(
+                id=idx,
+                x1=float(s.x1),
+                y1=float(s.y1),
+                x2=float(s.x2),
+                y2=float(s.y2),
+                length=round(slen, 2),
+                angle_deg=0.0 if s.orient == "H" else 90.0,
+                width=round(max(1.2, float(s.hw) * 2.0), 2),
+                orient=str(s.orient),
+                role="wire",
+            )
+        )
+    vg.wire_segments = wire_segs
+    vg.segments = list(wire_segs)
+    vg.junctions = [
+        VecJunction(
+            x=float(j.x),
+            y=float(j.y),
+            degree=int(j.degree),
+            has_dot=(j.source != "tee"),
+            kind=("tee" if j.source == "tee" else "dot"),
+        )
+        for j in trace_result.traced_junctions
+    ]
+    vg.rects = [
+        VecRect(
+            id=idx,
+            x=int(el.bbox[0]),
+            y=int(el.bbox[1]),
+            w=int(el.bbox[2]),
+            h=int(el.bbox[3]),
+            aspect=round(float(max(1, el.bbox[2])) / float(max(1, el.bbox[3])), 2),
+            fill_ratio=0.0,
+            pin_count=len(el.ports),
+            is_dashed=False,
+        )
+        for idx, el in enumerate(elements)
+    ]
+
+
 def run_layered_decomposition(
     gray: np.ndarray,
     binary: np.ndarray,
@@ -2838,6 +2883,11 @@ def _run_layered_decomposition(
         comp_layer,
         resize_scale=resize_scale,
         grid_scale_mult=grid_scale_mult,
+    )
+    _populate_diagnostic_vector_graph(
+        comp_layer.vector_graph,
+        line_layer.trace_result,
+        list(comp_layer.elements) + list(comp_layer.grounds),
     )
 
     # Stage 5: Horizontal & Vertical Proximity Labeling (after all 4 layers are built)
