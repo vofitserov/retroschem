@@ -12,7 +12,6 @@ large-sheet pipeline.
 
 from __future__ import annotations
 
-import copy
 import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -23,7 +22,6 @@ from backend.vector_decomp.cap_polarity_detector import (
     PLUS_SIDE_TO_POLCAP_ROT,
     _order_and_set_polcap_ports,
 )
-from backend.vector_decomp.variable_passive_detector import detect_variable_passives
 from backend.vector_decomp.diode_verifier import (
     detect_diagonal_bridge_diodes,
     reconcile_diodes_and_polcaps_pixel,
@@ -526,80 +524,6 @@ def _classify_junction_dot_vs_tee(
     return "dot" if arms >= 4 or disk_fill >= 0.80 else "tee"
 
 
-def _reconcile_vision_variable_passives_pixel(
-    elements: List[DetectedElement],
-    *,
-    binary: Optional[np.ndarray],
-    gray: Optional[np.ndarray] = None,
-    bgr: Optional[np.ndarray] = None,
-) -> Dict[str, int]:
-    """
-    Cross-verify native YOLO `varres` / `varcap` predictions against the actual
-    binary ink image using `detect_variable_passives` (analogous to
-    `reconcile_diodes_and_polcaps_pixel` for diodes/polcaps).
-
-    - Keeps native YOLO `varres` immediately if it carries a confident wiper
-      keypoint `W` (`conf >= 0.25`) OR is pixel-verified by `detect_variable_passives`
-      (perpendicular wiper shaft or bilateral diagonal arrow). Otherwise demotes
-      the plain resistor back to `res` (preserving `vision_alt_class = "varres"`
-      so OCR `VR*`/`RV*` can still promote it cleanly).
-    - Keeps native YOLO `varcap` if it is pixel-verified (diagonal shaft crossing
-      the inter-plate dielectric gap) OR has very high confidence (`>= 0.88`).
-      Otherwise demotes plain empty-gap caps back to `cap` (`vision_alt_class = "varcap"`).
-    """
-    if binary is None or binary.size == 0 or not elements:
-        return {"demoted_varres": 0, "demoted_varcap": 0}
-
-    demoted_vr = 0
-    demoted_vc = 0
-
-    for el in elements:
-        if el.comp_type == "varres":
-            w_port = next(
-                (p for p in (el.ports or ()) if str(p.get("name", "")).upper() == "W"),
-                None,
-            )
-            if w_port is not None and float(w_port.get("conf", 1.0)) >= 0.25:
-                continue
-            probe = copy.deepcopy(el)
-            probe.comp_type = "res"
-            probe.ports = [p for p in (probe.ports or ()) if str(p.get("name", "")).upper() != "W"]
-            vp = detect_variable_passives(binary, [probe], gray=gray, bgr=bgr)
-            if vp.get("promoted_varres", 0) > 0:
-                el.rotation = probe.rotation
-                el.ports = probe.ports
-                if "variable_symbol" in probe.annotations:
-                    el.annotations["variable_symbol"] = probe.annotations["variable_symbol"]
-                    el.vector_evidence["variable_symbol"] = probe.annotations["variable_symbol"]
-            else:
-                el.comp_type = "res"
-                el.annotations["vision_alt_class"] = "varres"
-                el.annotations.pop("variable_symbol", None)
-                el.vector_evidence.pop("variable_symbol", None)
-                el.ports = [p for p in (el.ports or ()) if str(p.get("name", "")).upper() != "W"]
-                demoted_vr += 1
-
-        elif el.comp_type == "varcap":
-            vis_conf = float(el.annotations.get("vision_conf", el.confidence))
-            if vis_conf >= 0.88:
-                continue
-            probe = copy.deepcopy(el)
-            probe.comp_type = "cap"
-            vp = detect_variable_passives(binary, [probe], gray=gray, bgr=bgr)
-            if vp.get("promoted_varcap", 0) > 0:
-                if "variable_symbol" in probe.annotations:
-                    el.annotations["variable_symbol"] = probe.annotations["variable_symbol"]
-                    el.vector_evidence["variable_symbol"] = probe.annotations["variable_symbol"]
-            else:
-                el.comp_type = "cap"
-                el.annotations["vision_alt_class"] = "varcap"
-                el.annotations.pop("variable_symbol", None)
-                el.vector_evidence.pop("variable_symbol", None)
-                demoted_vc += 1
-
-    return {"demoted_varres": demoted_vr, "demoted_varcap": demoted_vc}
-
-
 def _attach_vision_cap_plus_marks(
     vision_res: Optional[VisionResult],
     elements: List[DetectedElement],
@@ -902,39 +826,6 @@ def _fuse_junctions_and_crossings_typed(
 # Public Entry Point
 # ---------------------------------------------------------------------------
 
-def _is_switch_hole_ind_fp(vd: DetectedElement, vg: VectorGraph, binary: np.ndarray) -> bool:
-    """Vision-only `ind` with 0-1 coil arcs enclosing >= 2 closed circular holes (slide switch / pin header)."""
-    if vd.comp_type != "ind" or vd.annotations.get("source") != "vision":
-        return False
-    import cv2 as _cv2_sw
-
-    ex_s, ey_s, ew_s, eh_s = vd.bbox
-    arc_h = sum(
-        1
-        for a in vg.arcs
-        if (ex_s - 6) <= a.cx <= (ex_s + ew_s + 6) and (ey_s - 6) <= a.cy <= (ey_s + eh_s + 6)
-    )
-    if arc_h > 1 or min(ew_s, eh_s) > 28:
-        return False
-    hb, wb = binary.shape[:2]
-    rx0, ry0 = max(0, ex_s - 2), max(0, ey_s - 2)
-    rx1, ry1 = min(wb, ex_s + ew_s + 2), min(hb, ey_s + eh_s + 2)
-    sub_sw = binary[ry0:ry1, rx0:rx1]
-    if sub_sw.size == 0:
-        return False
-    cnts_sw, hier_sw = _cv2_sw.findContours(sub_sw, _cv2_sw.RETR_CCOMP, _cv2_sw.CHAIN_APPROX_SIMPLE)
-    hollow_holes = 0
-    if hier_sw is not None and len(hier_sw) > 0:
-        for ci_s, cnt_s in enumerate(cnts_sw):
-            if hier_sw[0][ci_s][3] >= 0:  # interior hole
-                ha = _cv2_sw.contourArea(cnt_s)
-                hp = _cv2_sw.arcLength(cnt_s, True)
-                if 5.0 <= ha <= 140.0 and hp > 1e-3:
-                    if 4.0 * math.pi * ha / (hp * hp) >= 0.50:
-                        hollow_holes += 1
-    return hollow_holes >= 2
-
-
 def fuse_vision_and_vector_geometry(
     vision_res: Optional[VisionResult],
     vg: VectorGraph,
@@ -1017,18 +908,7 @@ def fuse_vision_and_vector_geometry(
     if gray is not None:
         refine_bjt_polarity(gray, vis_elements, get_detector())
 
-    # 2. Suppress vision-only `ind` FPs fired on multi-circle mechanical switches (e.g. 3-circle SPDT slide switch)
-    text_ghosts_suppressed = 0
-    if vis_elements and binary is not None:
-        clean_vis: List[DetectedElement] = []
-        for vd in vis_elements:
-            if _is_switch_hole_ind_fp(vd, vg, binary):
-                text_ghosts_suppressed += 1
-                continue
-            clean_vis.append(vd)
-        vis_elements = clean_vis
-
-    # 3. Infer missing structural metadata (`circled`, `pin_count`, `winding_count`)
+    # 2. Infer missing structural metadata (`circled`, `pin_count`, `winding_count`)
     for vd in vis_elements:
         _infer_missing_structural_metadata(vd, vg)
 
@@ -1077,7 +957,7 @@ def fuse_vision_and_vector_geometry(
                 bd.id = f"diag_{idx_d}"
                 fused_elements.append(bd)
 
-    # 4c. Pure pixel-level diode/zener/polcap and variable-passive verification
+    # 4c. Pure pixel-level diode/zener/polcap verification
     if binary is not None:
         reconcile_diodes_and_polcaps_pixel(
             binary,
@@ -1085,12 +965,6 @@ def fuse_vision_and_vector_geometry(
             gray=gray,
             bgr=bgr,
             ocr_tokens=None,
-        )
-        _reconcile_vision_variable_passives_pixel(
-            fused_elements,
-            binary=binary,
-            gray=gray,
-            bgr=bgr,
         )
 
     # 4d. Attach confident native YOLO `cap_plus` polarity marks to adjacent caps/polcaps
@@ -1122,7 +996,7 @@ def fuse_vision_and_vector_geometry(
             "vision_model": vision_res.model_name,
             "vision_inference_ms": round(float(vision_res.inference_ms), 2),
             "vision_accepted": len(vis_elements),
-            "text_ghosts_suppressed": text_ghosts_suppressed,
+            "text_ghosts_suppressed": 0,
             "junctions_fused": len(all_j),
             "dot_junctions_fused": len(dot_j),
             "t_junctions_fused": len(tee_j),

@@ -1477,45 +1477,6 @@ def _is_empty_or_erased_bjt_fp(
     return bool(is_empty_core or is_erased_badge or is_edge_hollow or is_stretched_erased_badge)
 
 
-def _repair_collapsed_cap_keypoints(det: Any, sym_bin: np.ndarray) -> None:
-    """Repair collapsed YOLO-pose keypoints on near-square capacitors by probing outside lead strips."""
-    h, w = sym_bin.shape[:2]
-    bx, by, bw, bh = det.bbox
-    k0, k1 = det.keypoints[0], det.keypoints[1]
-    k_dist = math.hypot(float(k0.x) - float(k1.x), float(k0.y) - float(k1.y))
-    if min(bw, bh) < 14 or k_dist >= 0.55 * float(min(bw, bh)):
-        return
-    pad_s = max(5, min(12, int(round(0.25 * min(bw, bh)))))
-    mx0 = max(0, bx + int(round(0.25 * bw)))
-    mx1 = min(w, bx + int(round(0.75 * bw)))
-    my0 = max(0, by + int(round(0.25 * bh)))
-    my1 = min(h, by + int(round(0.75 * bh)))
-    l_strip = sym_bin[my0:my1, max(0, bx - pad_s) : max(0, bx)]
-    r_strip = sym_bin[my0:my1, min(w, bx + bw) : min(w, bx + bw + pad_s)]
-    t_strip = sym_bin[max(0, by - pad_s) : max(0, by), mx0:mx1]
-    b_strip = sym_bin[min(h, by + bh) : min(h, by + bh + pad_s), mx0:mx1]
-    l_cov = float((l_strip > 0).any(axis=0).mean()) if l_strip.size > 0 else 0.0
-    r_cov = float((r_strip > 0).any(axis=0).mean()) if r_strip.size > 0 else 0.0
-    t_cov = float((t_strip > 0).any(axis=1).mean()) if t_strip.size > 0 else 0.0
-    b_cov = float((b_strip > 0).any(axis=1).mean()) if b_strip.size > 0 else 0.0
-    cx_b = float(bx) + 0.5 * float(bw)
-    cy_b = float(by) + 0.5 * float(bh)
-    if min(l_cov, r_cov) >= 0.45 and max(t_cov, b_cov) < 0.25:
-        if float(k0.x) <= float(k1.x):
-            k0.x, k0.y = float(bx) + 0.12 * float(bw), cy_b
-            k1.x, k1.y = float(bx) + 0.88 * float(bw), cy_b
-        else:
-            k0.x, k0.y = float(bx) + 0.88 * float(bw), cy_b
-            k1.x, k1.y = float(bx) + 0.12 * float(bw), cy_b
-    elif min(t_cov, b_cov) >= 0.45 and max(l_cov, r_cov) < 0.25:
-        if float(k0.y) <= float(k1.y):
-            k0.x, k0.y = cx_b, float(by) + 0.12 * float(bh)
-            k1.x, k1.y = cx_b, float(by) + 0.88 * float(bh)
-        else:
-            k0.x, k0.y = cx_b, float(by) + 0.88 * float(bh)
-            k1.x, k1.y = cx_b, float(by) + 0.12 * float(bh)
-
-
 def _trim_cap_junction_overhang(det: Any, sym_bin: np.ndarray, juncs_v: Sequence[Any]) -> None:
     """Trim junction-dot overhang off a cap/polcap edge when a junction sits within <= 14px outside it."""
     h, w = sym_bin.shape[:2]
@@ -1719,65 +1680,11 @@ def _filter_and_rescue_text_removed_vision_dets(
             if _is_empty_or_erased_bjt_fp(det, sym_bin, text_mask, has_tm):
                 continue
         elif ctype in ("cap", "polcap") and len(getattr(det, "keypoints", None) or ()) >= 2:
-            _repair_collapsed_cap_keypoints(det, sym_bin)
             _trim_cap_junction_overhang(det, sym_bin, juncs_v)
         kept.append(det)
 
     _rescue_low_conf_diode_dets(low_diode_cands, kept, sym_bin, no_text_gray, no_text_bgr)
     vision_res.detections = kept
-
-
-def _revert_walled_triangles_to_ic(elements: List[DetectedElement], orig_binary: np.ndarray) -> None:
-    """Guard against hatched rectangular DIP ICs (e.g. uPC1161 with perimeter pin circles and 45-degree
-    hatching) re-typed from NN `ic` to triangular `opamp`: a true triangle pointing U/D cannot have a straight
-    vertical wall covering >= 55% of its L/R bbox side (nor T/B for an L/R apex)."""
-    _orig_b = orig_binary
-    _ob_h, _ob_w = _orig_b.shape[:2]
-    for _el in elements:
-        if (
-            _el.comp_type == "opamp"
-            and (_el.annotations or {}).get("ic_shape") == "triangle"
-            and (_el.vector_evidence or {}).get("vision_class") == "ic"
-        ):
-            _bx, _by, _bw, _bh = _el.bbox
-            _x0 = max(0, int(_bx))
-            _y0 = max(0, int(_by))
-            _x1 = min(_ob_w, int(_bx + _bw))
-            _y1 = min(_ob_h, int(_by + _bh))
-            if (_x1 - _x0) >= 32 and (_y1 - _y0) >= 32:
-                _apex = str((_el.annotations or {}).get("apex_dir") or "")
-                _rect_wall_violation = False
-                if _apex in ("U", "D"):
-                    _l_cov = float(
-                        (_orig_b[_y0:_y1, max(0, _x0 - 5) : min(_ob_w, _x0 + 6)] > 0)
-                        .any(axis=1)
-                        .mean()
-                    )
-                    _r_cov = float(
-                        (_orig_b[_y0:_y1, max(0, _x1 - 6) : min(_ob_w, _x1 + 5)] > 0)
-                        .any(axis=1)
-                        .mean()
-                    )
-                    _rect_wall_violation = max(_l_cov, _r_cov) >= 0.55
-                elif _apex in ("L", "R"):
-                    _t_cov = float(
-                        (_orig_b[max(0, _y0 - 5) : min(_ob_h, _y0 + 6), _x0:_x1] > 0)
-                        .any(axis=0)
-                        .mean()
-                    )
-                    _b_cov = float(
-                        (_orig_b[max(0, _y1 - 6) : min(_ob_h, _y1 + 5), _x0:_x1] > 0)
-                        .any(axis=0)
-                        .mean()
-                    )
-                    _rect_wall_violation = max(_t_cov, _b_cov) >= 0.55
-                if _rect_wall_violation:
-                    _el.comp_type = "ic"
-                    _el.annotations.pop("ic_shape", None)
-                    _el.annotations.pop("apex_dir", None)
-                    if isinstance(_el.vector_evidence, dict):
-                        _el.vector_evidence.pop("ic_shape", None)
-                        _el.vector_evidence.pop("apex_dir", None)
 
 
 def extract_components_layer(
@@ -1874,8 +1781,6 @@ def extract_components_layer(
         bgr=bg_layer.orig_bgr,
         vision_ic_pins=vision_ic_pins,
     )
-
-    _revert_walled_triangles_to_ic(geom.elements, bg_layer.orig_binary)
 
     # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
     #    Fuses native YOLOv11n-Pose class-23 `ext_port` detections (with pin keypoint) with
@@ -2303,23 +2208,6 @@ def extract_line_layer(
                 n: [idx_remap[i] for i in idxs if i in idx_remap]
                 for n, idxs in (trace_result.net_to_comp_indices or {}).items()
             }
-
-    # Belt-and-suspenders: guarantee zero traced junctions/crossings on capacitor '+' marks
-    if comp_layer.plus_marks:
-        try:
-            from .cap_polarity_detector import suppress_plus_mark_junctions
-
-            tr_j, tr_c, sup_tr = suppress_plus_mark_junctions(
-                comp_layer.plus_marks,
-                junctions=trace_result.traced_junctions,
-                crossings=trace_result.traced_crossings,
-            )
-            trace_result.traced_junctions = tr_j
-            trace_result.traced_crossings = tr_c
-            if sup_tr > 0:
-                comp_layer.plus_junctions_suppressed += int(sup_tr)
-        except ImportError:
-            pass
 
     # Merge Layer 1's dotted-outline suppression counts cleanly into trace_result.dotted_counts
     merged_dotted: Dict[str, int] = dict(bg_layer.counts_by_kind)
