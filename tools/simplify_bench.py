@@ -6,7 +6,7 @@ scored on:
   * golden composite + check set (tools/ablate.py score),
   * transistor tile bench (tools/transistor_bench.py tile mode; TOTAL row),
   * external-port bench (training/external_port_examples; same matching as tools/port_bench.py),
-  * the 1000-tile eval (tools/eval_tiles1000.py) when it exists and --tiles1000 is given.
+  * the 1000-tile eval is run separately (spawn workers): see setup_from_env().
 Each result is written to tools/ablation_results/simplify/<name>.json.
 
 Usage:
@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, Tuple
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from tools.ablate import ABLATIONS, _empty, _noop, patched, score  # noqa: E402
+from tools.ablate import ABLATIONS, _noop, patched, score  # noqa: E402
 from tools.greedy_ablate import CANDIDATES as GREEDY  # noqa: E402
 
 OUT = REPO / "tools/ablation_results/simplify"
@@ -114,14 +114,25 @@ def transistor_bench() -> Dict[str, Any]:
     }
 
 
-def tiles1000() -> Dict[str, Any]:
-    import subprocess  # noqa: F401  (the harness is imported, not shelled out, so patches apply)
-    from tools import eval_tiles1000 as ev  # type: ignore
+def setup_from_env() -> None:
+    """tools/eval_tiles1000.py --setup hook: apply the patches of candidate $SB_CANDIDATE ('+'-joined) for good.
 
-    return ev.run_eval()  # summary dict
+    Usage: SB_CANDIDATE=diag_bridge_diodes .venv/bin/python tools/eval_tiles1000.py \\
+               --setup tools.simplify_bench:setup_from_env --name diag_bridge_diodes
+    """
+    import importlib
+    import os
+
+    name = os.environ.get("SB_CANDIDATE", "baseline")
+    for n in name.split("+"):
+        for mod, attr, repl in CANDIDATES[n]:
+            m = importlib.import_module(mod)
+            if not hasattr(m, attr):
+                raise AttributeError(f"{mod}.{attr} not found")
+            setattr(m, attr, repl)
 
 
-def run(name: str, skip: List[str], with_tiles: bool) -> Dict[str, Any]:
+def run(name: str, skip: List[str]) -> Dict[str, Any]:
     parts = name.split("+")
     spec: Spec = [p for n in parts for p in CANDIDATES[n]]
     t0 = time.time()
@@ -135,8 +146,6 @@ def run(name: str, skip: List[str], with_tiles: bool) -> Dict[str, Any]:
             res["ports"] = port_bench()
         if "transistor" not in skip:
             res["transistor"] = transistor_bench()
-        if with_tiles:
-            res["tiles1000"] = tiles1000()
     res["runtime_s"] = round(time.time() - t0, 1)
     return res
 
@@ -155,7 +164,6 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("names", nargs="*")
     ap.add_argument("--skip", nargs="*", default=[], choices=["golden", "ports", "transistor"])
-    ap.add_argument("--tiles1000", action="store_true")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
     if a.list:
@@ -164,7 +172,7 @@ def main() -> int:
         return 0
     OUT.mkdir(parents=True, exist_ok=True)
     for name in a.names:
-        r = run(name, a.skip, a.tiles1000)
+        r = run(name, a.skip)
         (OUT / f"{name}.json").write_text(json.dumps(r, indent=1, default=str))
         print(fmt(r), flush=True)
     return 0
