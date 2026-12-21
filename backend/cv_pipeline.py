@@ -43,6 +43,7 @@ if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
     Image.MAX_IMAGE_PIXELS = 300_000_000
 
 from .common.scale import param as _sp, use_scale
+from .vision_model.scale_norm import detector_input_rescale
 from .models import (
     CVOptions,
     JunctionModel,
@@ -499,7 +500,11 @@ def _symbol_normalization(bgr: np.ndarray, opts: CVOptions) -> Optional[Dict[str
 
 
 def _preprocess_vintage_image(
-    bgr: np.ndarray, opts: CVOptions, *, scale_override: Optional[float] = None
+    bgr: np.ndarray,
+    opts: CVOptions,
+    *,
+    scale_override: Optional[float] = None,
+    info_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, float, float, bool]:
     """
     Resize to optimal working resolution (up to 3.5x on small subcircuit crops),
@@ -534,6 +539,8 @@ def _preprocess_vintage_image(
         # Dense service manual foldout (e.g. 1024x644 Pioneer SX-550): upscale 1.8x so tiny symbols separate
         scale = min(1.85, 1850.0 / max(h, w))
     # Never downscale large schematics (< 1.0x destroys thin wires, pin numbers, and fine part labels).
+    if info_out is not None:
+        info_out["policy_scale"] = float(scale)
     if scale_override is not None:
         scale = float(scale_override)
 
@@ -965,9 +972,20 @@ def _extract_schematic_from_gif(
     sym_norm = _symbol_normalization(bgr, opts)
     if sym_norm is not None:
         img_meta["symbol_normalization"] = sym_norm
+    pre_info: Dict[str, Any] = {}
     gray, binary, resize_scale, skew_deg, is_dense_sheet = _preprocess_vintage_image(
-        bgr, opts, scale_override=(sym_norm["factor"] if (sym_norm and sym_norm["applied"]) else None)
+        bgr,
+        opts,
+        scale_override=(sym_norm["factor"] if (sym_norm and sym_norm["applied"]) else None),
+        info_out=pre_info,
     )
+    # Separate detector scale: with symbol_norm_nn_native the component detector keeps seeing
+    # the image at the size-policy scale (as without normalization) while the pixel stages
+    # (text removal, vectorizer, tracing, OCR) run on the symbol-normalized working image.
+    nn_rescale = 1.0
+    if sym_norm and sym_norm["applied"] and bool(_sp("symbol_norm_nn_native")):
+        nn_rescale = float(pre_info.get("policy_scale", 1.0)) / max(1e-6, float(resize_scale))
+        sym_norm["nn_rescale"] = round(nn_rescale, 4)
     h, w = binary.shape
 
     # Align BGR color image with working `binary` grid when unskewed (for Yamaha/Toshiba red highlight stripping)
@@ -985,18 +1003,19 @@ def _extract_schematic_from_gif(
     #   Layer 3: ComponentsLayer (components, ports, dot/T junctions, crossings & external ports on text-free canvas)
     #   Layer 4: LineLayer (strictly connected wire graph between ports, junctions, crossings & external ports)
     #   Stage 5: Horizontal & vertical proximity labeling (after all 4 layers are built)
-    decomp = run_layered_decomposition(
-        gray,
-        binary,
-        bgr=bgr_work,
-        enable_ocr=bool(opts.enable_ocr),
-        use_vision_model=bool(opts.use_vision_model),
-        is_dense_sheet=is_dense_sheet,
-        min_wire_length=opts.min_wire_length,
-        gap_bridge=opts.gap_bridge,
-        resize_scale=resize_scale,
-        grid_scale_mult=float(opts.grid_scale),
-    )
+    with detector_input_rescale(nn_rescale):
+        decomp = run_layered_decomposition(
+            gray,
+            binary,
+            bgr=bgr_work,
+            enable_ocr=bool(opts.enable_ocr),
+            use_vision_model=bool(opts.use_vision_model),
+            is_dense_sheet=is_dense_sheet,
+            min_wire_length=opts.min_wire_length,
+            gap_bridge=opts.gap_bridge,
+            resize_scale=resize_scale,
+            grid_scale_mult=float(opts.grid_scale),
+        )
 
     bg_layer = decomp.background
     text_layer = decomp.text

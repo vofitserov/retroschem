@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from ..common.color import chromatic_mask
+from ..common.scale import param as _sp
 from ..vector_decomp.ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from ..vector_decomp.schema import AnnotatedTextToken
 from .engine import _get_ocr_engine
@@ -1398,10 +1399,12 @@ def _apply_tiny_font_upscale_pass(
     """Adaptive 2.0x upscale pass ONLY for tiny-font low-DPI GIFs & compressed overviews
     (never fires on 600-DPI schematic tiles where median text height is 22-45px)."""
     med_bh = _median_horizontal_box_height(raw_ocr_items)
-    bh_limit = 14.5 if (not is_dense_sheet and max(w, h) <= 950) else 14.2
-    if med_bh >= bh_limit:
-        return raw_ocr_items
-    up_scale = 2.0
+    up_scale = _text_norm_scale(med_bh) if _sp("ocr_norm_enabled") else None
+    if up_scale is None:
+        bh_limit = 14.5 if (not is_dense_sheet and max(w, h) <= 950) else 14.2
+        if med_bh >= bh_limit or _sp("ocr_norm_enabled"):
+            return raw_ocr_items
+        up_scale = 2.0
     # Prefer un-denoised `color_bgr` when available so median denoise never blurs 6-12px text
     up_src = (
         color_bgr
@@ -1411,10 +1414,23 @@ def _apply_tiny_font_upscale_pass(
     up_rgb = cv2.resize(
         up_src,
         (int(round(w * up_scale)), int(round(h * up_scale))),
-        interpolation=cv2.INTER_CUBIC,
+        interpolation=cv2.INTER_CUBIC if up_scale > 1.0 else cv2.INTER_AREA,
     )
     up_items = _run_native_schematic_ocr_pass(ocr, up_rgb, cfg)
     return _merge_upscale_items(raw_ocr_items, up_items, up_scale)
+
+
+def _text_norm_scale(med_bh: float) -> Optional[float]:
+    """Text-height normalization factor for the second OCR pass: bring the median horizontal
+    text-box height to `ocr_norm_target_px` (the text detector's training scale) when it lies
+    outside [lo_ratio, hi_ratio] * target. None = no second pass."""
+    if med_bh <= 0:
+        return None
+    tgt = float(_sp("ocr_norm_target_px"))
+    if float(_sp("ocr_norm_lo_ratio")) * tgt <= med_bh <= float(_sp("ocr_norm_hi_ratio")) * tgt:
+        return None
+    f = tgt / med_bh
+    return float(min(float(_sp("ocr_norm_max_factor")), max(float(_sp("ocr_norm_min_factor")), f)))
 
 
 def _collect_raw_ocr_items(

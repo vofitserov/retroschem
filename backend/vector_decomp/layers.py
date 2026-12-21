@@ -1726,14 +1726,16 @@ def extract_components_layer(
             if detector is not None and detector.is_available:
                 base_conf = float(getattr(detector, "conf_threshold", 0.25))
                 t_trig = int(getattr(detector, "tile_trigger_px", 1100))
-                im_h, im_w = text_layer.no_text_gray.shape[:2]
-                if max(im_h, im_w) <= t_trig and base_conf > 0.18:
-                    vision_res = detector.detect(
-                        text_layer.no_text_gray,
-                        conf_threshold=0.18,
-                    )
-                else:
-                    vision_res = detector.detect(text_layer.no_text_gray)
+
+                def _run_detector(img: np.ndarray) -> Any:
+                    im_h, im_w = img.shape[:2]
+                    if max(im_h, im_w) <= t_trig and base_conf > 0.18:
+                        return detector.detect(img, conf_threshold=0.18)
+                    return detector.detect(img)
+
+                from backend.vision_model.scale_norm import detect_scale_normalized
+
+                vision_res = detect_scale_normalized(text_layer.no_text_gray, _run_detector)
                 if vision_res is not None and getattr(vision_res, "detections", None):
                     _filter_and_rescue_text_removed_vision_dets(
                         vision_res,
