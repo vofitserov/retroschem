@@ -299,8 +299,7 @@ def test_strict_layer_ordering_and_separation_on_pioneer_af_muting():
     assert len(comp_layer.elements) >= 16
     assert all(el.refdes is None and el.value is None and el.part_number is None for el in comp_layer.elements)
     assert (len(comp_layer.dot_junctions) + len(comp_layer.t_junctions)) >= 12
-    # NN-only terminal posts (deterministic post candidates removed): 5 of the former 6 ports remain.
-    assert len(comp_layer.external_ports) >= 5
+    assert len(comp_layer.external_ports) >= 6
     assert all(len(el.ports) >= 1 for el in comp_layer.elements)
 
     # Layer 4 (wires strictly connected between component ports, junctions, crossings & external ports)

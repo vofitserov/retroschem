@@ -10,6 +10,8 @@ Comprehensive unit and real-tile tests for:
 
 from __future__ import annotations
 
+import json
+import math
 from pathlib import Path
 from typing import List, Tuple
 
@@ -37,6 +39,7 @@ REAL_DIR = ROOT / "schematics"
 PIONEER_HIRES_DIR = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires"
 PIONEER_ICS_DIR = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_ics"
 MULTI_BRAND_DIR = ROOT / "training" / "multi_brand_tiles" / "images"
+EXT_PORT_DIR = ROOT / "training" / "external_port_examples"
 
 
 # ---------------------------------------------------------------------------
@@ -156,6 +159,18 @@ def _draw_capacitor_h(img: np.ndarray, cx: int, cy: int, gap: int = 8, plate_h: 
     x_r = cx + gap // 2
     cv2.line(img, (x_l, cy - plate_h // 2), (x_l, cy + plate_h // 2), 0, thickness)
     cv2.line(img, (x_r, cy - plate_h // 2), (x_r, cy + plate_h // 2), 0, thickness)
+
+
+def _draw_bjt_symbol(img: np.ndarray, cx: int, cy: int, r: int = 18, thickness: int = 2) -> None:
+    cv2.circle(img, (cx, cy), r, 0, thickness)
+    # Internal vertical base bar + collector/emitter diagonals + leads
+    cv2.line(img, (cx - 6, cy - 10), (cx - 6, cy + 10), 0, thickness + 1)
+    cv2.line(img, (cx - r - 25, cy), (cx - 6, cy), 0, thickness)
+    cv2.line(img, (cx - 6, cy - 4), (cx + 8, cy - 13), 0, thickness)
+    cv2.line(img, (cx + 8, cy - 13), (cx + 8, cy - r - 22), 0, thickness)
+    cv2.line(img, (cx - 6, cy + 4), (cx + 8, cy + 13), 0, thickness)
+    cv2.line(img, (cx + 8, cy + 13), (cx + 8, cy + r + 22), 0, thickness)
+    cv2.arrowedLine(img, (cx - 2, cy + 7), (cx + 8, cy + 13), 0, thickness, tipLength=0.55)
 
 
 # ===========================================================================
@@ -321,6 +336,64 @@ def test_real_tiles_dotted_dashed_suppression_across_three_brands():
 # PART 2: External Edge-Pin / Board-Terminal Detection & Pin-Number OCR
 # ===========================================================================
 
+def test_synthetic_terminal_posts_square_pad_and_transistor_rejection():
+    """
+    Synthetic partial schematic with:
+      - 3 hollow circular edge terminal posts (`○`) on a left dash-dot PCB border
+        labeled `14`, `25`, `37`,
+      - 1 hollow square terminal pad (`□`) labeled `N901`,
+      - 1 circled NPN transistor inside (must NOT be mistaken for a terminal post!).
+    Verify all 4 external ports are detected, accurately OCR'd, have unique
+    LTspice-safe `to_net_flag_dict()` entries, and the transistor circle is rejected!
+    """
+    gray = _blank_canvas(680, 480)
+    # Left dash-dot PCB border at x=120
+    _draw_dash_dot_line(gray, (120, 20), (120, 460), long_dash=34, dot_len=4, gap=8, thickness=2)
+
+    # 3 hollow circular terminal posts (`○`, r=10) at y=95, 195, 295 with inward horizontal wires
+    posts_gt = [(120, 95, "14"), (120, 195, "25"), (120, 295, "37")]
+    for px, py, num_txt in posts_gt:
+        cv2.circle(gray, (px, py), 10, 255, -1)
+        cv2.circle(gray, (px, py), 10, 0, 2)
+        cv2.line(gray, (px + 10, py), (px + 180, py), 0, 2)
+        cv2.putText(gray, num_txt, (px - 52, py + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.80, 0, 2, cv2.LINE_AA)
+
+    # 1 hollow square terminal pad (`□`) at (120, 395) labeled "N901"
+    cv2.rectangle(gray, (110, 385), (130, 405), 255, -1)
+    cv2.rectangle(gray, (110, 385), (130, 405), 0, 2)
+    cv2.line(gray, (130, 395), (300, 395), 0, 2)
+    cv2.putText(gray, "N901", (28, 403), cv2.FONT_HERSHEY_SIMPLEX, 0.72, 0, 2, cv2.LINE_AA)
+
+    # Real NPN transistor circle inside the schematic at (430, 210) — MUST NOT be detected as terminal post!
+    _draw_bjt_symbol(gray, 430, 210, r=20, thickness=2)
+
+    binary = _binarize_clean(gray)
+    # Pass NO pre-existing ocr_tokens so local padded RapidOCR micro-crop is exercised!
+    ports = detect_external_edge_ports(gray, binary, elements=[], ocr_tokens=[], enable_local_ocr=True)
+
+    # Transistor circle must NEVER appear in ports
+    for p in ports:
+        assert math.hypot(p.center_x - 430.0, p.center_y - 210.0) > 30.0, (
+            f"Transistor circle falsely detected as external port: {p}"
+        )
+
+    # All 3 circular terminal posts + square pad N901 must be detected & OCR'd accurately!
+    for gx, gy, expected_num in posts_gt:
+        matches = [p for p in ports if math.hypot(p.center_x - gx, p.center_y - gy) <= 12.0]
+        assert len(matches) == 1, f"Missing terminal post {expected_num} at ({gx},{gy}); got {ports}"
+        p = matches[0]
+        assert p.kind == "terminal_post"
+        assert p.pin_number == expected_num, f"Expected pin_number={expected_num}, got {p}"
+        assert p.label_name == f"PIN_{expected_num}"
+        nf = p.to_net_flag_dict()
+        assert nf["name"] == f"PIN_{expected_num}" and nf["is_external_port"] is True and nf["is_ground"] is False
+
+    sq_matches = [p for p in ports if math.hypot(p.center_x - 120.0, p.center_y - 395.0) <= 14.0]
+    assert len(sq_matches) == 1, f"Missing square pad N901; got {ports}"
+    assert sq_matches[0].kind == "square_pad"
+    assert sq_matches[0].pin_number == "N901" and sq_matches[0].label_name == "N901"
+
+
 def test_synthetic_boundary_exiting_wires_with_ocr_port_labels():
     """
     Partial schematic / cropped tile where wires run straight to outer left/right
@@ -381,9 +454,35 @@ def test_real_pioneer_yamaha_toshiba_external_edge_ports():
     toks3, _ = extract_ocr_tokens(gray3, bin3, is_dense_sheet=False)
     ports3 = detect_external_edge_ports(gray3, bin3, [], toks3, enable_local_ocr=True, max_local_ocr_crops=12)
     pnums3 = {p.pin_number for p in ports3 if p.pin_number}
-    # Pin 20 is a hollow terminal post: without NN `ext_port` detections (none passed here) only the
-    # boundary-wire ports 31 / 28 are found (deterministic post detection was removed).
-    assert {"31", "28"}.issubset(pnums3), f"Expected pins 31, 28 on HA1156W tile, got {ports3}"
+    assert {"20", "31", "28"}.issubset(pnums3), f"Expected pins 20, 31, 28 on HA1156W tile, got {ports3}"
+
+    # 2. Curated multi-brand external-port fixtures (if present on disk)
+    man_path = EXT_PORT_DIR / "manifest.json"
+    if man_path.exists():
+        man = json.loads(man_path.read_text())
+        for ex_id, min_hits, expected_sub in [
+            ("pioneer_mut_pins_20_26", 6, {"25", "26", "27", "34", "20", "31"}),
+            ("toshiba_ant_j001_300_75_g", 4, {"G", "AM_EXT"}),
+            ("yamaha_main_right_edge_posts", 4, {"AL", "AR"}),
+        ]:
+            ex = next((e for e in man["examples"] if e["id"] == ex_id), None)
+            if ex is None:
+                continue
+            bgr = cv2.imread(str(EXT_PORT_DIR / ex["image"]))
+            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+            binary = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 14)
+            toks, _ = extract_ocr_tokens(gray, binary, is_dense_sheet=False)
+            ports = detect_external_edge_ports(gray, binary, [], toks, enable_local_ocr=True, max_local_ocr_crops=18)
+
+            hits = 0
+            for gt in ex["ports"]:
+                if any(math.hypot(p.center_x - gt["x"], p.center_y - gt["y"]) <= max(36.0, float(gt.get("radius", 10)) * 2.5) for p in ports):
+                    hits += 1
+            assert hits >= min_hits, f"{ex_id}: expected >= {min_hits} hits, got {hits} ({ports})"
+
+            found_tokens = {p.pin_number for p in ports if p.pin_number} | {p.label_name for p in ports}
+            for req in expected_sub:
+                assert any(req in ft for ft in found_tokens), f"{ex_id}: missing {req} in {found_tokens}"
 
 
 # ===========================================================================
