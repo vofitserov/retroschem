@@ -34,6 +34,7 @@ from ..common.scale import param as _sp, px as _spx
 from ..netlist import point_on_segment
 from ..vintage_library import get_world_pins, snap_to_grid, transform_point
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from .transistor_pins import resolve_transistor_pins
 from .wire_repair import (
     detect_dotted_dashed_outlines,
     repair_disconnected_wires_and_pins,
@@ -159,7 +160,6 @@ _VISION_PIN_TO_LTSPICE: Dict[str, Dict[str, str]] = {
 _TRANSISTOR_TYPES: frozenset[str] = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
 _SYMMETRIC_2PIN_TYPES: frozenset[str] = frozenset({"cap", "varcap", "res", "ind", "crystal"})
 _POLARIZED_2PIN_TYPES: frozenset[str] = frozenset({"polcap", "diode", "zener", "voltage", "current"})
-_ALL_8_ROTS: Tuple[str, ...] = ("R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270")
 _DIR_VECS: Dict[str, Tuple[float, float]] = {
     "L": (-1.0, 0.0),
     "R": (1.0, 0.0),
@@ -4264,15 +4264,6 @@ def _is_anchored_net(net_name: str, c_idx: int, net_to_comp_set: Dict[str, Set[i
     return not bool(re.fullmatch(r"N\d{3,}", net_name))
 
 
-def _norm_pin_map(pts: Dict[str, Tuple[float, float]]) -> Dict[str, Tuple[float, float]]:
-    """Center and unit-scale a dict of 2D pin positions for rotation-invariant comparison."""
-    n = float(len(pts))
-    mx = sum(p[0] for p in pts.values()) / n
-    my = sum(p[1] for p in pts.values()) / n
-    rad = max(1e-6, max(math.hypot(p[0] - mx, p[1] - my) for p in pts.values()))
-    return {k: ((p[0] - mx) / rad, (p[1] - my) / rad) for k, p in pts.items()}
-
-
 _FLIP_180: Dict[str, str] = {
     "R0": "R180",
     "R180": "R0",
@@ -4282,10 +4273,6 @@ _FLIP_180: Dict[str, str] = {
     "M180": "M0",
     "M90": "M270",
     "M270": "M90",
-}
-_MIRROR_PREF: Dict[str, str] = {
-    "R0": "M0", "M0": "R0", "R90": "M270", "M270": "R90",
-    "R180": "M180", "M180": "R180", "R270": "M90", "M90": "R270",
 }
 
 
@@ -4357,180 +4344,32 @@ def _align_two_pin_orientation(
                 )
 
 
-def _transistor_pin_image_points(
+def _bind_transistor_pins(
     c_idx: int,
     el: DetectedElement,
     comp: ComponentModel,
     touches: Sequence[PinTouch],
-    pin_names_set: Set[str],
     trace: GraphTraceResult,
-) -> Tuple[Dict[str, Tuple[float, float]], Set[str], Dict[str, str]]:
-    """
-    Image position per LTspice pin name from traced touches (net centroid, so inward
-    keypoints still reflect the wire exit side), then vision ports.
-    Returns (img_pts, names traced on anchored nets, keypoint net per name).
-    """
-    name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
-    touches_by_net: Dict[str, List[Tuple[float, float]]] = defaultdict(list)
-    for t in touches:
-        touches_by_net[t.net_name].append((t.x, t.y))
-
-    def _net_centroid(net_nm: str, fallback: Tuple[float, float]) -> Tuple[float, float]:
-        pts_n = touches_by_net.get(net_nm)
-        if not pts_n:
-            return fallback
-        return (
-            sum(p[0] for p in pts_n) / float(len(pts_n)),
-            sum(p[1] for p in pts_n) / float(len(pts_n)),
-        )
-
-    img_pts: Dict[str, Tuple[float, float]] = {}
-    traced_named: Set[str] = set()
-    traced_kp_nets: Dict[str, str] = {}
-    for t in touches:
-        if t.port_name:
-            lt = name_map.get(t.port_name, t.port_name)
-            if lt in pin_names_set:
-                if t.from_keypoint and lt not in traced_kp_nets:
-                    traced_kp_nets[lt] = t.net_name
-                if lt not in img_pts and _is_anchored_net(t.net_name, c_idx, trace.net_to_comp_indices):
-                    img_pts[lt] = _net_centroid(t.net_name, (t.x, t.y))
-                    traced_named.add(lt)
-    # Also accept traced keypoint hits when all 3 keypoints hit 3 distinct real wires
-    if len(set(traced_kp_nets.values())) == 3:
-        for t in touches:
-            if t.from_keypoint and t.port_name:
-                lt = name_map.get(t.port_name, t.port_name)
-                if lt in pin_names_set and lt not in img_pts:
-                    img_pts[lt] = _net_centroid(t.net_name, (t.x, t.y))
-    for p in el.ports:
-        if "x" not in p or "y" not in p or float(p.get("conf", 1.0)) < 0.25:
-            continue
-        lt = name_map.get(str(p.get("name") or ""), str(p.get("name") or ""))
-        if lt in pin_names_set and lt not in img_pts:
-            img_pts[lt] = (float(p["x"]), float(p["y"]))
-    return img_pts, traced_named, traced_kp_nets
-
-
-def _best_named_pin_rotation(
-    comp: ComponentModel, img_pts: Dict[str, Tuple[float, float]], cur_rot: str
-) -> Optional[str]:
-    """Orientation (of all 8) best matching the named pin positions, if clearly better than current."""
-    img_norm = _norm_pin_map(img_pts)
-    best_rot = cur_rot
-    best_err = 1e9
-    cur_err = 1e9
-    for cand_rot in _ALL_8_ROTS:
-        c_pins = get_world_pins(comp.type, 0, 0, cand_rot)
-        lt_norm = _norm_pin_map({wp["name"]: (float(wp["x"]), float(wp["y"])) for wp in c_pins})
-        err = sum(
-            math.hypot(img_norm[k][0] - lt_norm[k][0], img_norm[k][1] - lt_norm[k][1])
-            for k in img_norm
-        )
-        if cand_rot == cur_rot:
-            cur_err = err
-        if err < best_err - 1e-6:
-            best_err = err
-            best_rot = cand_rot
-    if best_rot != cur_rot and best_err + 0.35 < cur_err:
-        return best_rot
-    return None
-
-
-def _best_rim_net_rotation(
-    comp: ComponentModel, net_cents: List[Tuple[float, float]], cur_rot: str
-) -> Optional[str]:
-    """Orientation best matching 3 unnamed rim-net centroids (optimal assignment), mirror flip first."""
-    cx_n = sum(p[0] for p in net_cents) / 3.0
-    cy_n = sum(p[1] for p in net_cents) / 3.0
-    rad_n = max(1e-6, max(math.hypot(p[0] - cx_n, p[1] - cy_n) for p in net_cents))
-    norm_cents = [((p[0] - cx_n) / rad_n, (p[1] - cy_n) / rad_n) for p in net_cents]
-
-    def _rot_perm_err(cand_rot: str) -> float:
-        c_pins = get_world_pins(comp.type, 0, 0, cand_rot)
-        lt_n = _norm_pin_map({wp["name"]: (float(wp["x"]), float(wp["y"])) for wp in c_pins})
-        lt_list = list(lt_n.values())
-        cmat = np.array(
-            [[math.hypot(a[0] - b[0], a[1] - b[1]) for b in lt_list] for a in norm_cents],
-            dtype=np.float64,
-        )
-        ri, ci = linear_sum_assignment(cmat)
-        return float(cmat[ri, ci].sum())
-
-    cur_perm_err = _rot_perm_err(cur_rot)
-    best_rot = cur_rot
-    best_err = cur_perm_err
-    # Prefer the mirror flip of cur_rot (keeps C/E polarity) before full rotations
-    ordered_cands = [_MIRROR_PREF.get(cur_rot, cur_rot)] + [r for r in _ALL_8_ROTS if r != cur_rot]
-    for cand_rot in dict.fromkeys(ordered_cands):
-        e_r = _rot_perm_err(cand_rot)
-        if e_r < best_err - 0.05:
-            best_err = e_r
-            best_rot = cand_rot
-    if best_rot != cur_rot and best_err + 0.45 < cur_perm_err:
-        return best_rot
-    return None
-
-
-def _min_pair_separation(pts: Sequence[Tuple[float, float]]) -> float:
-    return min(
-        math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])
-        for i in range(3)
-        for j in range(i + 1, 3)
+) -> Dict[str, str]:
+    """Identity-based traced net per transistor pin + chirality-matched orientation (all 8 transforms)."""
+    pin_nets, rot = resolve_transistor_pins(
+        comp.type,
+        (float(el.cx), float(el.cy)),
+        float(max(1, min(el.bbox[2], el.bbox[3]))),
+        touches,
+        el.ports or (),
+        lambda n: _is_anchored_net(n, c_idx, trace.net_to_comp_indices),
+        (comp.rotation or "R0").upper(),
     )
-
-
-def _align_transistor_chirality(
-    c_idx: int,
-    el: DetectedElement,
-    comp: ComponentModel,
-    touches: Sequence[PinTouch],
-    wpins: List[Dict[str, Any]],
-    trace: GraphTraceResult,
-) -> None:
-    """Pick the chirality-matched orientation (R0..R270, M0..M270) from named pins, else rim nets."""
-    ctrl_pin = "B" if comp.type in ("npn", "pnp") else "G"
-    pin_names_set = {wp["name"] for wp in wpins}
-    img_pts, traced_named, traced_kp_nets = _transistor_pin_image_points(
-        c_idx, el, comp, touches, pin_names_set, trace
-    )
-    min_dim = float(max(1, min(el.bbox[2], el.bbox[3])))
-    cur_rot = (comp.rotation or "R0").upper()
-
-    if len(img_pts) == 3 and (
-        ctrl_pin in traced_named
-        or len(traced_named) >= 2
-        or len(set(traced_kp_nets.values())) == 3
-    ):
-        if _min_pair_separation(list(img_pts.values())) >= max(8.0, 0.20 * min_dim):
-            new_rot = _best_named_pin_rotation(comp, img_pts, cur_rot)
-            if new_rot is not None:
-                _set_rotation_preserving_pin_midpoint(comp, el, new_rot)
-                return
-
-    # Fallback for missing/corrupted keypoints: match the 3 distinct anchored rim-wire centroids
-    by_real_net: Dict[str, List[Tuple[float, float]]] = defaultdict(list)
-    for t in touches:
-        if _is_anchored_net(t.net_name, c_idx, trace.net_to_comp_indices):
-            by_real_net[t.net_name].append((t.x, t.y))
-    if len(by_real_net) != 3:
-        return
-    net_cents = [
-        (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
-        for pts in by_real_net.values()
-    ]
-    if _min_pair_separation(net_cents) < max(8.0, 0.20 * min_dim):
-        return
-    new_rot = _best_rim_net_rotation(comp, net_cents, cur_rot)
-    if new_rot is not None:
-        _set_rotation_preserving_pin_midpoint(comp, el, new_rot)
+    _set_rotation_preserving_pin_midpoint(comp, el, rot)
+    return pin_nets
 
 
 def _align_component_orientations_to_trace(
     trace: GraphTraceResult,
     comp_elements: List[DetectedElement],
     components: List[ComponentModel],
-) -> None:
+) -> Dict[int, Dict[str, str]]:
     """
     Reconcile placed schematic orientations against traced image-space wire entries BEFORE
     pin assignment so:
@@ -4538,9 +4377,11 @@ def _align_component_orientations_to_trace(
          (`phys_is_horiz`) snap to the physical axis (never 90 degrees off their wires).
       2. Unverified `polcap` components whose traced `+` side opposes placed `rotation`
          flip 180 degrees so symbol polarity and wire sides agree without crossing.
-      3. 3-pin transistors select the chirality-matched LTspice orientation across all
-         8 transforms so `B`/`C`/`E` (`G`/`D`/`S`) sit on the side of each traced wire.
+      3. 3-pin transistors bind traced nets to pins by identity (named keypoints, then lead
+         direction) and select the matching LTspice orientation across all 8 transforms.
+    Returns the transistor pin bindings {c_idx: {pin name: traced net}}.
     """
+    tr_pins: Dict[int, Dict[str, str]] = {}
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if getattr(comp, "custom_pins", None):
             continue
@@ -4551,7 +4392,8 @@ def _align_component_orientations_to_trace(
         if len(wpins) == 2 and comp.type in (_SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES):
             _align_two_pin_orientation(c_idx, el, comp, touches, wpins, trace)
         elif comp.type in _TRANSISTOR_TYPES and len(wpins) == 3:
-            _align_transistor_chirality(c_idx, el, comp, touches, wpins, trace)
+            tr_pins[c_idx] = _bind_transistor_pins(c_idx, el, comp, touches, trace)
+    return tr_pins
 
 
 def _assign_2pin_along_world_axis(
@@ -4906,11 +4748,9 @@ def _assign_named_keypoint_touches(
     wpin_dir: Dict[str, Tuple[float, float]],
     connected_touch_nets: Set[str],
 ) -> Dict[str, str]:
-    """Bind named vision keypoint touches, rejecting dead-end specks and inverted transistor keypoints."""
+    """Bind named vision keypoint touches, rejecting dead-end specks."""
     pin_assign: Dict[str, str] = {}
     valid_pin_names = {wp["name"] for wp in wpins}
-    el_rx = max(1.0, 0.5 * el.bbox[2])
-    el_ry = max(1.0, 0.5 * el.bbox[3])
     near_real_rad = max(32.0, 0.42 * float(max(el.bbox[2], el.bbox[3])))
     used_kp_nets: Set[str] = set()
     for t in touches:
@@ -4931,16 +4771,7 @@ def _assign_named_keypoint_touches(
                     )
                     if has_nearby_real:
                         continue
-                # Transistors: guard against an inverted/hallucinated keypoint
-                if comp.type in _TRANSISTOR_TYPES and len(connected_touch_nets) >= len(wpins):
-                    vx, vy = (t.x - el.cx) / el_rx, (t.y - el.cy) / el_ry
-                    vlen = math.hypot(vx, vy)
-                    wx_d, wy_d = wpin_dir[lt_name]
-                    wlen_d = math.hypot(wx_d, wy_d)
-                    if vlen > 0.25 and wlen_d > 0.25:
-                        cos_sim = (vx * wx_d + vy * wy_d) / (vlen * wlen_d)
-                        if cos_sim < -0.55:
-                            continue
+                # Transistors never reach here (identity binding in `_bind_transistor_pins`)
                 pin_assign[lt_name] = t.net_name
                 used_kp_nets.add(t.net_name)
     return pin_assign
@@ -6578,14 +6409,20 @@ class _WireTrackAligner:
         want_v: bool,
         max_img_d: float = 48.0,
         max_grid_shift: int = 48,
+        max_perp: Optional[float] = None,
     ) -> Optional[Tuple[int, float]]:
-        """Best unified grid track (`gx` if want_v else `gy`) for a pin touch, with its score."""
+        """Best unified grid track (`gx` if want_v else `gy`) for a pin touch, with its score.
+        `max_perp` bounds the image offset between the touch and the wire's axis coordinate."""
         pool = self.net_v_segs.get(net_nm, ()) if want_v else self.net_h_segs.get(net_nm, ())
         if not pool:
             return None
         best_g: Optional[int] = None
         best_score = 1e9
         for s, (g0, g1, g2, g3) in pool:
+            if max_perp is not None:
+                coord = 0.5 * (s.x1 + s.x2) if want_v else 0.5 * (s.y1 + s.y2)
+                if abs(coord - (img_x if want_v else img_y)) > max_perp:
+                    continue
             track = g0 if want_v else g1
             g_shift = abs(track - cur_g_coord)
             if g_shift > max_grid_shift:
@@ -6696,6 +6533,7 @@ class _WireTrackAligner:
         want_v: bool,
         max_img_d: float,
         max_grid_shift: int,
+        max_perp: Optional[float] = None,
     ) -> Optional[int]:
         """Lowest-score track among the named pins' tracks (all compared against `cur_coord`)."""
         votes: List[Tuple[float, int]] = []
@@ -6704,7 +6542,8 @@ class _WireTrackAligner:
             if tn:
                 ix, iy = self.pin_img_pos(c_idx, el, comp, pnm, tn)
                 hit = self.best_track_for_pin(
-                    tn, ix, iy, cur_coord, want_v=want_v, max_img_d=max_img_d, max_grid_shift=max_grid_shift
+                    tn, ix, iy, cur_coord, want_v=want_v, max_img_d=max_img_d, max_grid_shift=max_grid_shift,
+                    max_perp=max_perp,
                 )
                 if hit is not None:
                     votes.append((hit[1], hit[0]))
@@ -6788,8 +6627,12 @@ def _transistor_track_shift(
     ctrl_ax = 1 - lock_ax
     d_lock = 0
     d_ctrl = 0
+    # A wire the symbol snaps to must continue straight out of the lead touch: a lead that leaves
+    # the body sideways (e.g. collector exiting right from the top-right) must not drag the body along.
+    max_perp = max(8.0, 0.12 * max(el.bbox[2], el.bbox[3]))
     g_lock = al.best_vote(
-        c_idx, el, comp, pa, pair_nms, p_a[lock_ax], want_v=(lock_ax == 0), max_img_d=52.0, max_grid_shift=48
+        c_idx, el, comp, pa, pair_nms, p_a[lock_ax], want_v=(lock_ax == 0), max_img_d=52.0, max_grid_shift=48,
+        max_perp=max_perp,
     )
     if g_lock is not None:
         d_lock = g_lock - p_a[lock_ax]
@@ -6799,7 +6642,8 @@ def _transistor_track_shift(
     if b_tn:
         ix, iy = al.pin_img_pos(c_idx, el, comp, ctrl_nm, b_tn)
         b_hit = al.best_track_for_pin(
-            b_tn, ix, iy, p_ctrl[ctrl_ax], want_v=(ctrl_ax == 0), max_img_d=52.0, max_grid_shift=48
+            b_tn, ix, iy, p_ctrl[ctrl_ax], want_v=(ctrl_ax == 0), max_img_d=52.0, max_grid_shift=48,
+            max_perp=max_perp,
         )
     if b_hit is not None:
         d_ctrl = b_hit[0] - p_ctrl[ctrl_ax]
@@ -7494,10 +7338,14 @@ def _assign_component_pin_nets(
     trace: GraphTraceResult,
     comp_elements: Sequence[DetectedElement],
     components: Sequence[ComponentModel],
+    tr_pins: Optional[Dict[int, Dict[str, str]]] = None,
 ) -> Dict[str, Dict[str, str]]:
-    """Traced net per LTspice / custom pin name for every component."""
+    """Traced net per LTspice / custom pin name for every component (transistors: identity binding)."""
     comp_pin_tnet: Dict[str, Dict[str, str]] = {}
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
+        if tr_pins is not None and c_idx in tr_pins:
+            comp_pin_tnet[comp.id] = dict(tr_pins[c_idx])
+            continue
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
         comp_pin_tnet[comp.id] = _assign_touches_to_world_pins(
             c_idx,
@@ -7932,10 +7780,10 @@ def project_trace_to_schematic_grid(
     for el, comp in zip(comp_elements, components):
         if not comp.custom_pins:
             _build_grid_aligned_ic_geometry(el, comp, px_to_sch)
-    _align_component_orientations_to_trace(trace, comp_elements, components)
+    tr_pins = _align_component_orientations_to_trace(trace, comp_elements, components)
 
     # 1. Traced nets per pin, wire-track-first placement, pin collision resolution
-    comp_pin_tnet = _assign_component_pin_nets(trace, comp_elements, components)
+    comp_pin_tnet = _assign_component_pin_nets(trace, comp_elements, components, tr_pins)
     seg_grid_map = _build_snapped_wire_tracks(trace.traced_segments, px_to_sch)
     _align_components_to_wire_tracks(trace, comp_elements, components, comp_pin_tnet, seg_grid_map, px_to_sch)
     _resolve_grid_pin_collisions(components, comp_pin_tnet)

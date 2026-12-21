@@ -85,71 +85,132 @@ def rotation_preserving_roles(old_type: str, old_rot: str, new_type: str) -> str
     return best_rotation(new_type, old, prefer=(old_rot,))[0]
 
 
+def _assign_by_direction(
+    roles: Sequence[str], nets: Sequence[str], net_dir: Dict[str, Tuple[float, float]], comp_type: str, rot: str
+) -> Tuple[Dict[str, str], float]:
+    """Optimal role -> net assignment by lead direction for one orientation, with its cost."""
+    sd = stock_role_dirs(comp_type, rot)
+    cost = np.zeros((len(nets), len(roles)))
+    for i, n in enumerate(nets):
+        dx, dy = net_dir[n]
+        dl = math.hypot(dx, dy) or 1.0
+        for j, r in enumerate(roles):
+            cost[i, j] = (dx / dl - sd[r][0]) ** 2 + (dy / dl - sd[r][1]) ** 2
+    ri, ci = linear_sum_assignment(cost)
+    return {roles[j]: nets[i] for i, j in zip(ri, ci)}, float(cost[ri, ci].sum())
+
+
 def resolve_transistor_pins(
     comp_type: str,
     center: Tuple[float, float],
     size: float,
     touches: Sequence,
-    kp_conf: Dict[str, float],
+    ports: Sequence[dict],
     is_anchored: Callable[[str], bool],
     cur_rot: str,
 ) -> Tuple[Dict[str, str], str]:
     """Bind traced nets to transistor pins by identity and pick the matching orientation.
 
-    `touches` carry (x, y, net_name, port_name, from_keypoint). Named keypoint touches bind their
-    role directly; roles without one take the remaining lead nets by direction, relative to the
-    orientation implied by the named roles (or `cur_rot` when nothing is named). The orientation
-    (all 8 transforms) best matching the bound leads' directions is returned with the binding
-    {pin name: net}.
+    `touches` carry (x, y, net_name, port_name, from_keypoint); `ports` are the vision keypoints
+    (name, x, y, conf). A role is NAMED by its keypoint touch, else by the lead touch nearest to its
+    keypoint. Unnamed roles take the remaining lead nets by direction relative to the orientation
+    implied by the named roles (with nothing named: the orientation + assignment fitting the leads
+    best, ties keeping `cur_rot`). Returns ({pin name: net}, orientation of all 8 best matching the
+    bound leads' directions).
     """
     cx, cy = center
     by_net: Dict[str, List[Tuple[float, float]]] = {}
     for t in touches:
         by_net.setdefault(t.net_name, []).append((float(t.x), float(t.y)))
     anchored = [n for n in by_net if is_anchored(n)]
-    cands = anchored if len(anchored) >= 3 else list(by_net)
+    cands = list(anchored) if len(anchored) >= 3 else list(by_net)
     net_dir = {
         n: (sum(p[0] for p in pts) / len(pts) - cx, sum(p[1] for p in pts) / len(pts) - cy)
         for n, pts in by_net.items()
     }
+    kp = {}
+    for p in ports:
+        r = role_of(p.get("name"))
+        if r and "x" in p and "y" in p and float(p.get("conf", 1.0)) >= 0.25 and r not in kp:
+            kp[r] = (float(p["x"]), float(p["y"]), float(p.get("conf", 1.0)))
 
-    # 1. Named keypoint touches (highest keypoint confidence wins a contested net unless the two
-    #    keypoints sit on clearly separate leads of the same net, e.g. a diode-connected transistor)
+    # 1. Named roles: keypoint touches first (a dead-end lead counts unless it is a speck next to an
+    #    anchored lead), then the lead touch nearest to a keypoint whose own probe missed
     named: Dict[str, Tuple[str, float, Tuple[float, float]]] = {}
     for t in touches:
         r = role_of(t.port_name) if t.from_keypoint else None
-        if r and r not in named and t.net_name in cands:
-            named[r] = (t.net_name, float(kp_conf.get(r, 0.5)), (float(t.x), float(t.y)))
-    for r1 in list(named):
-        for r2 in list(named):
+        if not r or r in named:
+            continue
+        if t.net_name not in cands:
+            if any(o.net_name in cands and math.hypot(o.x - t.x, o.y - t.y) < 0.3 * size for o in touches):
+                continue
+            cands.append(t.net_name)
+        named[r] = (t.net_name, kp.get(r, (0, 0, 0.5))[2], (float(t.x), float(t.y)))
+    for r, (kx, ky, kc) in kp.items():
+        if r in named:
+            continue
+        used = {v[0] for v in named.values()}
+        near = [(math.hypot(t.x - kx, t.y - ky), t.net_name) for t in touches if t.net_name in cands and t.net_name not in used]
+        if near and min(near)[0] <= 0.5 * size:
+            named[r] = (min(near)[1], 0.8 * kc, (kx, ky))
+    # two roles on one net only if their keypoints sit on clearly separate leads (colliding keypoints
+    # on one lead are unreliable: both roles fall back to lead directions)
+    collide = set()
+    for r1 in ROLES:
+        for r2 in ROLES:
             if r1 >= r2 or r1 not in named or r2 not in named or named[r1][0] != named[r2][0]:
                 continue
             p1, p2 = named[r1][2], named[r2][2]
             if math.hypot(p1[0] - p2[0], p1[1] - p2[1]) < 0.35 * size:
-                del named[r1 if named[r1][1] < named[r2][1] else r2]
+                collide |= {r1, r2}
+    for r in collide:
+        del named[r]
     role_net: Dict[str, str] = {r: v[0] for r, v in named.items()}
+    role_dir: Dict[str, Tuple[float, float]] = {r: (v[2][0] - cx, v[2][1] - cy) for r, v in named.items()}
 
-    # 2. Reference orientation from the named roles, then the remaining roles take the remaining
-    #    lead nets by direction (optimal assignment)
-    ref_rot = cur_rot
-    if role_net:
-        ref_rot = best_rotation(comp_type, {r: net_dir[n] for r, n in role_net.items()}, prefer=(cur_rot,))[0]
+    # 2. Unnamed roles take the remaining lead nets by direction
     rem_roles = [r for r in ROLES if r not in role_net]
     rem_nets = [n for n in cands if n not in role_net.values()]
+    ref_rot = cur_rot
+    if named:
+        ref_rot = best_rotation(comp_type, role_dir, prefer=(cur_rot,))[0]
     if rem_roles and rem_nets:
-        sd = stock_role_dirs(comp_type, ref_rot)
-        cost = np.zeros((len(rem_nets), len(rem_roles)))
-        for i, n in enumerate(rem_nets):
-            dx, dy = net_dir[n]
-            dl = math.hypot(dx, dy) or 1.0
-            for j, r in enumerate(rem_roles):
-                cost[i, j] = (dx / dl - sd[r][0]) ** 2 + (dy / dl - sd[r][1]) ** 2
-        for i, j in zip(*linear_sum_assignment(cost)):
-            role_net[rem_roles[j]] = rem_nets[i]
+        if named:
+            assign, _ = _assign_by_direction(rem_roles, rem_nets, net_dir, comp_type, ref_rot)
+        else:
+            best = None
+            for rot in dict.fromkeys((cur_rot,) + ALL_ROTATIONS):
+                a, c = _assign_by_direction(rem_roles, rem_nets, net_dir, comp_type, rot)
+                if best is None or c < best[1] - 1e-6:
+                    best = (a, c, rot)
+            assign, ref_rot = best[0], best[2]
+        for r, n in assign.items():
+            role_net[r] = n
+            role_dir[r] = net_dir[n]
+    # a role left without a lead of its own shares the net of a touch lying in its direction
+    # (leads merged by the trace, e.g. a collector-emitter short)
+    sd_ref = stock_role_dirs(comp_type, ref_rot)
+    for r in ROLES:
+        if r in role_net:
+            continue
+        best_t = None
+        for t in touches:
+            if t.net_name not in cands:
+                continue
+            dx, dy = float(t.x) - cx, float(t.y) - cy
+            dl = math.hypot(dx, dy)
+            if dl < 0.2 * size:
+                continue
+            cos = (dx * sd_ref[r][0] + dy * sd_ref[r][1]) / dl
+            if cos > 0.7 and (best_t is None or cos > best_t[0]):
+                best_t = (cos, t.net_name, (dx, dy))
+        if best_t is not None:
+            role_net[r] = best_t[1]
+            role_dir[r] = best_t[2]
 
     # 3. Orientation best matching every bound lead (named leads weigh more)
-    rot = cur_rot
-    if role_net:
-        weights = {r: (1.0 if r in named else 0.5) for r in role_net}
-        rot = best_rotation(comp_type, {r: net_dir[n] for r, n in role_net.items()}, weights, prefer=(ref_rot, cur_rot))[0]
+    rot = ref_rot
+    if role_dir:
+        weights = {r: (1.0 if r in named else 0.5) for r in role_dir}
+        rot = best_rotation(comp_type, role_dir, weights, prefer=(ref_rot, cur_rot))[0]
     return {pin_name(comp_type, r): n for r, n in role_net.items()}, rot
