@@ -3047,12 +3047,23 @@ def _attach_net_flags(
 
 
 def _component_net_roots(comp_elements: Sequence[DetectedElement], state: _TraceState) -> Set[int]:
-    """Roots of nets touched by a real circuit component (ext_ports only count if nothing else exists)."""
+    """Roots of nets touched by a real circuit component OR a confirmed terminal-post ext_port."""
     has_non_port_comps = any(el.comp_type != "ext_port" for el in comp_elements)
+
+    def _is_anchor_comp(c_idx: int) -> bool:
+        if not has_non_port_comps:
+            return True
+        if c_idx >= len(comp_elements):
+            return False
+        el = comp_elements[c_idx]
+        if el.comp_type != "ext_port":
+            return True
+        return str((el.annotations or {}).get("port_kind") or "") in ("terminal_post", "square_pad")
+
     return {
         state.uf.find(nid)
         for c_idx, tlist in state.raw_touches.items()
-        if (not has_non_port_comps) or (c_idx < len(comp_elements) and comp_elements[c_idx].comp_type != "ext_port")
+        if _is_anchor_comp(c_idx)
         for _, _, nid, *_ in tlist
     }
 
@@ -6994,6 +7005,9 @@ class _ElbowStraightener:
     ) -> None:
         self.ic_world_boxes = ic_world_boxes
         self.pin_coord_to_tnet = pin_coord_to_tnet
+        self.components = components
+        self.labels = labels
+        self.two_pin_bodies = two_pin_bodies
         (
             self.comp_by_pin,
             self.pin_out_axis,
@@ -7209,6 +7223,34 @@ class _ElbowStraightener:
         q_nbrs = adj.get(q_pt, set())
         q_has_perp = any(_axis_of(nb, q_pt) == ax_pk for nb in q_nbrs if nb != k_pt)
         if not q_has_perp:
+            # Pattern A2: Q is a pure degree-1 NetLabelModel (e.g. GND '0' or 'EXT_*') with
+            # no component pin — slide Q onto P's natural outward axis (e.g. R103 -> GND!)
+            if (
+                len(q_nbrs) == 1
+                and q_pt in self.label_pts
+                and q_pt not in self.all_pin_pts
+            ):
+                q_prime = (q_pt[0], p_pt[1]) if ax_kq == "H" else (p_pt[0], q_pt[1])
+                if (
+                    q_prime != p_pt
+                    and q_prime != q_pt
+                    and q_prime not in self.all_pin_pts
+                    and q_prime not in self.label_pts
+                    and not _pt_in_ic_interior(q_prime[0], q_prime[1], self.ic_world_boxes)
+                    and not _pt_on_same_net_adj(q_prime, adj)
+                    and not self.seg_conflicts_strict(p_pt, q_prime, net_nm)
+                ):
+                    self.remove_edge(adj, p_pt, k_pt)
+                    self.remove_edge(adj, k_pt, q_pt)
+                    self.add_edge(adj, p_pt, q_prime, net_nm)
+                    for lbl in self.labels:
+                        if (int(lbl.x), int(lbl.y)) == q_pt:
+                            lbl.x, lbl.y = int(q_prime[0]), int(q_prime[1])
+                    self.label_pts.discard(q_pt)
+                    self.label_pts.add(q_prime)
+                    self.special_by_y[q_prime[1]].append(q_prime[0])
+                    self.special_by_x[q_prime[0]].append(q_prime[1])
+                    return True
             return False
         q_prime = (q_pt[0], p_pt[1]) if ax_kq == "H" else (p_pt[0], q_pt[1])
         if q_prime == p_pt or q_prime == q_pt or self.seg_conflicts_strict(p_pt, q_prime, net_nm):
@@ -7295,6 +7337,217 @@ class _ElbowStraightener:
                     break
         return changed
 
+    def _two_pin_body_span_clear(
+        self,
+        p0_new: Tuple[int, int],
+        p1_new: Tuple[int, int],
+        p0_old: Tuple[int, int],
+        p1_old: Tuple[int, int],
+    ) -> bool:
+        """True if shifting a 2-pin body to (p0_new..p1_new) avoids ICs, other bodies, pins, labels, and wires."""
+        x1, y1 = p0_new
+        x2, y2 = p1_new
+        if _seg_hits_ic_interior(x1, y1, x2, y2, self.ic_world_boxes):
+            return False
+        old_lo_x, old_hi_x = min(p0_old[0], p1_old[0]), max(p0_old[0], p1_old[0])
+        old_lo_y, old_hi_y = min(p0_old[1], p1_old[1]), max(p0_old[1], p1_old[1])
+        if y1 == y2:
+            lo, hi = min(x1, x2), max(x1, x2)
+            for blo, bhi in self.h_bodies_by_y.get(y1, ()):
+                if y1 == p0_old[1] and blo == old_lo_x and bhi == old_hi_x:
+                    continue
+                if lo <= bhi and hi >= blo:
+                    return False
+            for px in self.special_by_y.get(y1, ()):
+                if lo < px < hi:
+                    return False
+            for flo, fhi, _fnet in self.fh_y.get(y1, ()):
+                if lo < fhi and hi > flo:
+                    return False
+            return True
+        if x1 == x2:
+            lo, hi = min(y1, y2), max(y1, y2)
+            for blo, bhi in self.v_bodies_by_x.get(x1, ()):
+                if x1 == p0_old[0] and blo == old_lo_y and bhi == old_hi_y:
+                    continue
+                if lo <= bhi and hi >= blo:
+                    return False
+            for py in self.special_by_x.get(x1, ()):
+                if lo < py < hi:
+                    return False
+            for flo, fhi, _fnet in self.fv_x.get(x1, ()):
+                if lo < fhi and hi > flo:
+                    return False
+            return True
+        return False
+
+    def shift_two_pin_off_axis_bodies(
+        self,
+        comp_pin_tnet: Dict[str, Dict[str, str]],
+        tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]],
+    ) -> bool:
+        """
+        Pass 3: Shift a 2-pin passive transversely by +-16u when one pin leaves via a
+        1-step (16u) off-axis micro-elbow and the other pin either has a matching +-16u
+        elbow, slides cleanly along a perpendicular rail, or is unconnected — strictly
+        conflict-free and zero-dangling!
+        """
+        two_pin_types = _SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES
+        changed = False
+        for comp in self.components:
+            if comp.custom_pins or comp.type not in two_pin_types:
+                continue
+            wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+            if len(wpins) != 2:
+                continue
+            pa = comp_pin_tnet.get(comp.id, {})
+            pts = [(int(wpins[0]["x"]), int(wpins[0]["y"])), (int(wpins[1]["x"]), int(wpins[1]["y"]))]
+            pnms = [str(wpins[0]["name"]), str(wpins[1]["name"])]
+            if pts[0][0] == pts[1][0]:
+                ax = "V"
+            elif pts[0][1] == pts[1][1]:
+                ax = "H"
+            else:
+                continue
+
+            applied = False
+            for i_lead in (0, 1):
+                i_other = 1 - i_lead
+                p0, p1 = pts[i_lead], pts[i_other]
+                nm0, nm1 = pnms[i_lead], pnms[i_other]
+                net0 = pa.get(nm0)
+                if not net0 or net0 not in self.net_adjs:
+                    continue
+                if len(self.comp_by_pin.get(p0, ())) != 1 or p0 in self.label_pts:
+                    continue
+                if len(self.comp_by_pin.get(p1, ())) != 1 or p1 in self.label_pts:
+                    continue
+                adj0 = self.net_adjs[net0]
+                nbrs0 = adj0.get(p0)
+                if not nbrs0 or len(nbrs0) != 1:
+                    continue
+                k0 = next(iter(nbrs0))
+                if _axis_of(k0, p0) == ax:
+                    continue
+                dx, dy = k0[0] - p0[0], k0[1] - p0[1]
+                if abs(dx) + abs(dy) != 16:
+                    continue
+                # K0 must continue axially (genuinely a 1-step micro-elbow onto an axial wire)
+                k0_nbrs = adj0.get(k0, set())
+                if not any(_axis_of(nb, k0) == ax for nb in k0_nbrs if nb != p0):
+                    continue
+                if (
+                    k0 in self.all_pin_pts
+                    or k0 in self.label_pts
+                    or _pt_in_ic_interior(k0[0], k0[1], self.ic_world_boxes)
+                    or self.point_has_foreign_wire(k0, net0)
+                ):
+                    continue
+
+                p1_new = (p1[0] + dx, p1[1] + dy)
+                if (
+                    p1_new in self.all_pin_pts
+                    or p1_new in self.label_pts
+                    or _pt_in_ic_interior(p1_new[0], p1_new[1], self.ic_world_boxes)
+                ):
+                    continue
+                if not self._two_pin_body_span_clear(k0, p1_new, p0, p1):
+                    continue
+
+                net1 = pa.get(nm1)
+                adj1 = self.net_adjs.get(net1) if net1 else None
+                p1_mode = None
+                p1_edge_nb: Optional[Tuple[int, int]] = None
+                if not net1 or adj1 is None or p1 not in adj1:
+                    if not self.point_has_foreign_wire(p1_new, net1 or f"__NC_{comp.id}_{nm1}"):
+                        p1_mode = "unconnected"
+                else:
+                    if self.point_has_foreign_wire(p1_new, net1):
+                        continue
+                    nbrs1 = adj1.get(p1, set())
+                    if len(nbrs1) == 1 and p1_new in nbrs1:
+                        # Double micro-elbow: P1 also steps by the exact same (dx, dy) onto P1_new!
+                        if len(adj1.get(p1_new, set())) >= 2:
+                            p1_mode = "double_elbow"
+                    elif nbrs1 and all(_axis_of(nb, p1) != ax for nb in nbrs1):
+                        # P1 sits purely on a perpendicular rail; check if P1_new lies on an incident rail edge
+                        for nb in nbrs1:
+                            if ax == "V":
+                                if nb[1] == p1[1] and min(p1[0], nb[0]) <= p1_new[0] <= max(p1[0], nb[0]) and p1_new != p1:
+                                    p1_edge_nb = nb
+                                    break
+                            else:
+                                if nb[0] == p1[0] and min(p1[1], nb[1]) <= p1_new[1] <= max(p1[1], nb[1]) and p1_new != p1:
+                                    p1_edge_nb = nb
+                                    break
+                        if p1_edge_nb is not None:
+                            if len(nbrs1) == 1:
+                                p1_mode = "rail_trim"
+                            elif len(nbrs1) == 2:
+                                p1_mode = "rail_slide"
+
+                if p1_mode is None:
+                    continue
+
+                # Commit the conflict-free +-16u transverse shift!
+                self.remove_edge(adj0, p0, k0)
+                if p1_mode == "double_elbow" and adj1 is not None:
+                    self.remove_edge(adj1, p1, p1_new)
+                elif p1_mode == "rail_trim" and adj1 is not None and p1_edge_nb is not None:
+                    self.remove_edge(adj1, p1, p1_edge_nb)
+                    if p1_new != p1_edge_nb:
+                        self.add_edge(adj1, p1_new, p1_edge_nb, net1)  # type: ignore[arg-type]
+                elif p1_mode == "rail_slide" and adj1 is not None and p1_edge_nb is not None:
+                    if p1_new != p1_edge_nb:
+                        self.remove_edge(adj1, p1, p1_edge_nb)
+                        self.add_edge(adj1, p1, p1_new, net1)  # type: ignore[arg-type]
+                        self.add_edge(adj1, p1_new, p1_edge_nb, net1)  # type: ignore[arg-type]
+
+                # Update component position, pin maps, and body span index
+                old_lo_x, old_hi_x = min(p0[0], p1[0]), max(p0[0], p1[0])
+                old_lo_y, old_hi_y = min(p0[1], p1[1]), max(p0[1], p1[1])
+                if ax == "H":
+                    self.h_bodies_by_y[p0[1]] = [
+                        b for b in self.h_bodies_by_y.get(p0[1], []) if b != (old_lo_x, old_hi_x)
+                    ]
+                    self.h_bodies_by_y[k0[1]].append((min(k0[0], p1_new[0]), max(k0[0], p1_new[0])))
+                else:
+                    self.v_bodies_by_x[p0[0]] = [
+                        b for b in self.v_bodies_by_x.get(p0[0], []) if b != (old_lo_y, old_hi_y)
+                    ]
+                    self.v_bodies_by_x[k0[0]].append((min(k0[1], p1_new[1]), max(k0[1], p1_new[1])))
+                if isinstance(self.two_pin_bodies, list):
+                    for bi, (ba, bb) in enumerate(self.two_pin_bodies):
+                        if (ba == p0 and bb == p1) or (ba == p1 and bb == p0):
+                            self.two_pin_bodies[bi] = (k0, p1_new)
+                            break
+
+                comp.x = int(comp.x + dx)
+                comp.y = int(comp.y + dy)
+                for old_p, new_p, tn in ((p0, k0, net0), (p1, p1_new, net1)):
+                    self.all_pin_pts.discard(old_p)
+                    self.all_pin_pts.add(new_p)
+                    self.comp_by_pin[old_p] = [c for c in self.comp_by_pin.get(old_p, []) if c is not comp]
+                    self.comp_by_pin[new_p].append(comp)
+                    if old_p in self.pin_out_axis:
+                        self.pin_out_axis[new_p] = self.pin_out_axis.pop(old_p)
+                    if old_p in self.pin_coord_to_tnet and not self.comp_by_pin[old_p]:
+                        del self.pin_coord_to_tnet[old_p]
+                    if tn:
+                        self.pin_coord_to_tnet[new_p] = tn
+                        if tn in tnet_to_pin_coords:
+                            tnet_to_pin_coords[tn] = [new_p if p == old_p else p for p in tnet_to_pin_coords[tn]]
+                    self.special_by_y[new_p[1]].append(new_p[0])
+                    self.special_by_x[new_p[0]].append(new_p[1])
+
+                self._build_foreign_index()
+                changed = True
+                applied = True
+                break
+            if applied:
+                continue
+        return changed
+
     def rebuild_wires(self) -> List[Tuple[int, int, int, int, str]]:
         """Maximal collinear wires per net, re-planarized at any newly created T-intersections."""
         rebuilt: List[Tuple[int, int, int, int, str]] = []
@@ -7335,6 +7588,9 @@ def _straighten_pin_micro_elbows(
     )
     changed = st.snap_ext_ports_to_corners(comp_pin_tnet, tnet_to_pin_coords, labels)
     changed = st.collapse_pin_elbows() or changed
+    if st.shift_two_pin_off_axis_bodies(comp_pin_tnet, tnet_to_pin_coords):
+        changed = True
+        st.collapse_pin_elbows()
     if not changed:
         return accepted_wires
     return st.rebuild_wires()

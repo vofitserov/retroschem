@@ -1255,7 +1255,7 @@ def _opamp_leads_horizontal(
 
     # 3. Top and Bottom slanted edges -> vertical entering wires
     x_min_s = int(round(min(base_x, ax) + max(8.0, tri_w * 0.08)))
-    x_max_s = int(round(max(base_x, ax) - max(12.0, tri_w * 0.12)))
+    x_max_s = int(round(max(base_x, ax) - max(8.0, tri_w * 0.05)))
     if x_max_s > x_min_s + 4:
         for side, v_start, direction in (
             ("T", v_top, -1),
@@ -1265,17 +1265,21 @@ def _opamp_leads_horizontal(
             for x in range(max(0, x_min_s), min(iw, x_max_s + 1)):
                 denom_x = ax - v_start[0]
                 t = (x - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
-                if t < 0.04 or t > 0.92:
+                if t < 0.04 or t > 0.95:
                     continue
                 y_edge = v_start[1] + t * (ay - v_start[1])
                 if direction < 0:
                     ya = max(0, int(round(y_edge)) - 26)
                     yb = max(0, int(round(y_edge)) - 3)
                     gap_a, gap_b = max(0, int(round(y_edge)) - 8), max(0, int(round(y_edge)) - 2)
+                    out_a, out_b = max(0, int(round(y_edge)) - 30), max(0, int(round(y_edge)) - 10)
+                    rim_a, rim_b = max(0, int(round(y_edge)) - 14), min(ih, int(round(y_edge)) + 2)
                 else:
                     ya = min(ih, int(round(y_edge)) + 3)
                     yb = min(ih, int(round(y_edge)) + 26)
                     gap_a, gap_b = min(ih, int(round(y_edge)) + 2), min(ih, int(round(y_edge)) + 8)
+                    out_a, out_b = min(ih, int(round(y_edge)) + 10), min(ih, int(round(y_edge)) + 30)
+                    rim_a, rim_b = max(0, int(round(y_edge)) - 2), min(ih, int(round(y_edge)) + 14)
                 if yb - ya < 12 or gap_b - gap_a < 4:
                     continue
                 col_raw = float(ink[ya:yb, x].mean())
@@ -1283,6 +1287,29 @@ def _opamp_leads_horizontal(
                 gap_touch = float(ink[gap_a:gap_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
                 if 0.65 * col_raw + 0.35 * col_3 >= 0.82 and gap_touch >= 0.85:
                     xs_hits.append(x)
+                elif (
+                    (out_b - out_a) >= 14
+                    and (rim_b - rim_a) >= 6
+                    and int(round(y_edge)) - 38 >= 0
+                    and int(round(y_edge)) + 38 < ih
+                ):
+                    # Hollow-circle terminal sitting directly on the sloped wall leaves a bright
+                    # hole at 3..8px while a LONG continuous wire (>=26px, taller than any digit)
+                    # exits cleanly beyond the circle rim!
+                    long_a, long_b = (
+                        (int(round(y_edge)) - 38, int(round(y_edge)) - 10)
+                        if direction < 0
+                        else (int(round(y_edge)) + 10, int(round(y_edge)) + 38)
+                    )
+                    out_raw = float(ink[long_a:long_b, x].mean())
+                    out_3 = float(ink[long_a:long_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
+                    rim_ink = float(ink[rim_a:rim_b, max(0, x - 2) : min(iw, x + 3)].max(axis=1).mean())
+                    # Verify hollow ring flanks left/right of x near y_edge (a standalone digit has no symmetric circle flanks!)
+                    ry_c = max(2, min(ih - 3, int(round(y_edge + direction * 4))))
+                    flank_l = float(ink[ry_c - 2 : ry_c + 3, max(0, x - 13) : max(0, x - 4)].max()) if x >= 13 else 0.0
+                    flank_r = float(ink[ry_c - 2 : ry_c + 3, min(iw, x + 5) : min(iw, x + 14)].max()) if x + 14 <= iw else 0.0
+                    if 0.65 * out_raw + 0.35 * out_3 >= 0.90 and 0.15 <= rim_ink <= 0.80 and flank_l > 0 and flank_r > 0:
+                        xs_hits.append(x)
 
             for cx in _cluster_lead_indices(np.array(xs_hits, dtype=np.int32), min_gap=8):
                 denom_x = ax - v_start[0]
@@ -1366,7 +1393,7 @@ def _opamp_leads_vertical(
 
     # 3. Left and Right slanted edges -> horizontal entering wires
     y_min_s = int(round(min(base_y, ay) + max(8.0, tri_h * 0.08)))
-    y_max_s = int(round(max(base_y, ay) - max(12.0, tri_h * 0.12)))
+    y_max_s = int(round(max(base_y, ay) - max(8.0, tri_h * 0.05)))
     if y_max_s > y_min_s + 4:
         for side, v_start, direction in (
             ("L", v_left, -1),
@@ -1376,17 +1403,21 @@ def _opamp_leads_vertical(
             for y in range(max(0, y_min_s), min(ih, y_max_s + 1)):
                 denom_y = ay - v_start[1]
                 t = (y - v_start[1]) / denom_y if abs(denom_y) > 1e-6 else 0.0
-                if t < 0.04 or t > 0.92:
+                if t < 0.04 or t > 0.95:
                     continue
                 x_edge = v_start[0] + t * (ax - v_start[0])
                 if direction < 0:
                     xa = max(0, int(round(x_edge)) - 26)
                     xb = max(0, int(round(x_edge)) - 3)
                     gap_a, gap_b = max(0, int(round(x_edge)) - 8), max(0, int(round(x_edge)) - 2)
+                    out_a, out_b = max(0, int(round(x_edge)) - 30), max(0, int(round(x_edge)) - 10)
+                    rim_a, rim_b = max(0, int(round(x_edge)) - 14), min(iw, int(round(x_edge)) + 2)
                 else:
                     xa = min(iw, int(round(x_edge)) + 3)
                     xb = min(iw, int(round(x_edge)) + 26)
                     gap_a, gap_b = min(iw, int(round(x_edge)) + 2), min(iw, int(round(x_edge)) + 8)
+                    out_a, out_b = min(iw, int(round(x_edge)) + 10), min(iw, int(round(x_edge)) + 30)
+                    rim_a, rim_b = max(0, int(round(x_edge)) - 2), min(iw, int(round(x_edge)) + 14)
                 if xb - xa < 12 or gap_b - gap_a < 4:
                     continue
                 row_raw = float(ink[y, xa:xb].mean())
@@ -1394,6 +1425,25 @@ def _opamp_leads_vertical(
                 gap_touch = float(ink[max(0, y - 1) : min(ih, y + 2), gap_a:gap_b].max(axis=0).mean())
                 if 0.65 * row_raw + 0.35 * row_3 >= 0.82 and gap_touch >= 0.85:
                     ys_hits.append(y)
+                elif (
+                    (out_b - out_a) >= 14
+                    and (rim_b - rim_a) >= 6
+                    and int(round(x_edge)) - 38 >= 0
+                    and int(round(x_edge)) + 38 < iw
+                ):
+                    long_a, long_b = (
+                        (int(round(x_edge)) - 38, int(round(x_edge)) - 10)
+                        if direction < 0
+                        else (int(round(x_edge)) + 10, int(round(x_edge)) + 38)
+                    )
+                    out_raw = float(ink[y, long_a:long_b].mean())
+                    out_3 = float(ink[max(0, y - 1) : min(ih, y + 2), long_a:long_b].max(axis=0).mean())
+                    rim_ink = float(ink[max(0, y - 2) : min(ih, y + 3), rim_a:rim_b].max(axis=0).mean())
+                    rx_c = max(2, min(iw - 3, int(round(x_edge + direction * 4))))
+                    flank_t = float(ink[max(0, y - 13) : max(0, y - 4), rx_c - 2 : rx_c + 3].max()) if y >= 13 else 0.0
+                    flank_b = float(ink[min(ih, y + 5) : min(ih, y + 14), rx_c - 2 : rx_c + 3].max()) if y + 14 <= ih else 0.0
+                    if 0.65 * out_raw + 0.35 * out_3 >= 0.90 and 0.15 <= rim_ink <= 0.80 and flank_t > 0 and flank_b > 0:
+                        ys_hits.append(y)
 
             for cy in _cluster_lead_indices(np.array(ys_hits, dtype=np.int32), min_gap=8):
                 denom_y = ay - v_start[1]
@@ -1525,7 +1575,7 @@ def _discover_opamp_exterior_digit_cands(
             continue
         all_cands_raw.append((rx0 + float(cents[lid][0]), ry0 + float(cents[lid][1]), cw, ch))
 
-    filtered_blobs: List[Tuple[float, float, np.ndarray]] = []
+    kept_single: List[Tuple[float, float, int, int, int, int]] = []
     for gx, gy, lx, ly, cw, ch in blob_list:
         h_nbrs = sum(
             1
@@ -1540,15 +1590,71 @@ def _discover_opamp_exterior_digit_cands(
         # Single-digit pin has 0 close word neighbors; 2-digit pin has at most 1 horizontal neighbor
         if h_nbrs >= 2 or v_nbrs >= 2:
             continue
-        crop = gray[max(0, ly - 3) : min(ih, ly + ch + 3), max(0, lx - 3) : min(iw, lx + cw + 3)]
-        filtered_blobs.append((gx, gy, crop))
+        kept_single.append((gx, gy, lx, ly, cw, ch))
+
+    if not kept_single:
+        return []
+
+    # Group horizontally adjacent 2-digit pin pairs (e.g. '1'+'3' -> '13', '1'+'4' -> '14')
+    # so 10..14 exterior numbers are recognized as one 2-digit crop instead of split digits!
+    kept_single.sort(key=lambda b: (b[2], b[3]))
+    used_b: Set[int] = set()
+    filtered_blobs: List[Tuple[float, float, np.ndarray]] = []
+    for bi, (gx1, gy1, lx1, ly1, cw1, ch1) in enumerate(kept_single):
+        if bi in used_b:
+            continue
+        pair_j: Optional[int] = None
+        best_gap = 1e9
+        for bj in range(bi + 1, len(kept_single)):
+            if bj in used_b:
+                continue
+            gx2, gy2, lx2, ly2, cw2, ch2 = kept_single[bj]
+            max_ch = float(max(ch1, ch2))
+            if abs(gy1 - gy2) > max(6.0, 0.35 * max_ch):
+                continue
+            if min(ch1, ch2) < 0.55 * max_ch:
+                continue
+            gap_x = lx2 - (lx1 + cw1)
+            if -2 <= gap_x <= max(8.0, 0.65 * max_ch):
+                comb_w = (lx2 + cw2) - lx1
+                if comb_w <= max(36.0, 2.2 * max_ch) and gap_x < best_gap:
+                    best_gap = gap_x
+                    pair_j = bj
+        if pair_j is not None:
+            used_b.add(bi)
+            used_b.add(pair_j)
+            gx2, gy2, lx2, ly2, cw2, ch2 = kept_single[pair_j]
+            ux0, uy0 = min(lx1, lx2), min(ly1, ly2)
+            ux1, uy1 = max(lx1 + cw1, lx2 + cw2), max(ly1 + ch1, ly2 + ch2)
+            crop = gray[max(0, uy0 - 3) : min(ih, uy1 + 3), max(0, ux0 - 3) : min(iw, ux1 + 3)]
+            # Pad with white border and disable strip_borders so thin leading '1' in '10'..'16' is never clipped!
+            if crop.size > 0:
+                bg_v = int(np.percentile(crop, 88))
+                crop = cv2.copyMakeBorder(crop, 4, 4, 6, 6, cv2.BORDER_CONSTANT, value=bg_v)
+            filtered_blobs.append((0.5 * (ux0 + ux1), 0.5 * (uy0 + uy1), crop, True))
+        else:
+            used_b.add(bi)
+            crop = gray[max(0, ly1 - 3) : min(ih, ly1 + ch1 + 3), max(0, lx1 - 3) : min(iw, lx1 + cw1 + 3)]
+            filtered_blobs.append((gx1, gy1, crop, False))
 
     if not filtered_blobs:
         return []
 
-    rec_pins = _recognize_isolated_pin_crops([b[2] for b in filtered_blobs], max_pin=max_pin)
+    single_idxs = [i for i, b in enumerate(filtered_blobs) if not b[3]]
+    pair_idxs = [i for i, b in enumerate(filtered_blobs) if b[3]]
+    rec_pins: List[Optional[int]] = [None] * len(filtered_blobs)
+    if single_idxs:
+        s_res = _recognize_isolated_pin_crops([filtered_blobs[i][2] for i in single_idxs], max_pin=max_pin)
+        for i, pv in zip(single_idxs, s_res):
+            rec_pins[i] = pv
+    if pair_idxs:
+        p_res = _recognize_isolated_pin_crops(
+            [filtered_blobs[i][2] for i in pair_idxs], max_pin=max_pin, strip_borders=False
+        )
+        for i, pv in zip(pair_idxs, p_res):
+            rec_pins[i] = pv
     out: List[Tuple[int, float, float]] = []
-    for (gx, gy, _), pval in zip(filtered_blobs, rec_pins):
+    for (gx, gy, _, _), pval in zip(filtered_blobs, rec_pins):
         if pval is not None:
             out.append((int(pval), gx, gy))
     return out
@@ -1795,7 +1901,22 @@ def _fit_dip_pin_sequence(
         return best_hits, best_seq
 
     # Case 1: Standard dual-row DIP (both opposing sides have leads)
-    if na >= 2 and nb >= 2:
+    # Guard against missing NC pin slots (pitch gap >= 1.65x median pitch) so we NEVER
+    # shift an OCR-confirmed pin (e.g. pin 16 on HA1137) into a missing slot's number!
+    def _has_pitch_gap(side_leads: List[Dict[str, Any]], key: str) -> Tuple[bool, float]:
+        if len(side_leads) < 3:
+            return False, 0.0
+        diffs = [float(side_leads[i + 1][key]) - float(side_leads[i][key]) for i in range(len(side_leads) - 1)]
+        pos_diffs = [d for d in diffs if d > 10.0]
+        if len(pos_diffs) < 2:
+            return False, 0.0
+        med_p = float(np.median(pos_diffs))
+        return (max(pos_diffs) >= 1.65 * med_p), med_p
+
+    axis_k = "x" if horiz else "y"
+    gap_a, pitch_a = _has_pitch_gap(side_a, axis_k)
+    gap_b, pitch_b = _has_pitch_gap(side_b, axis_k)
+    if na >= 2 and nb >= 2 and not (gap_a or gap_b):
         total = na + nb
         pair_candidates = [
             (list(range(1, na + 1)), list(range(total, na, -1))),
@@ -1827,7 +1948,10 @@ def _fit_dip_pin_sequence(
                 ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
             return
 
-    # Case 2: Single-row SIP or asymmetric DIP (fit each side independently if >= 2 leads)
+    # Case 2: Single-row SIP, asymmetric DIP, or row with missing NC pitch slot(s)
+    # Use pitch-normalized integer slots so a 2x gap skips the missing pin cleanly!
+    shared_pitches = [p for p in (pitch_a, pitch_b) if p > 12.0]
+    fallback_pitch = float(np.median(shared_pitches)) if shared_pitches else 0.0
     for side_leads in (side_a, side_b):
         n = len(side_leads)
         if n < 2:
@@ -1835,16 +1959,32 @@ def _fit_dip_pin_sequence(
         obs = [(i, ld["ocr_pin"]) for i, ld in enumerate(side_leads) if ld.get("ocr_pin") is not None]
         if len(obs) < 2:
             continue
-        cands: List[List[int]] = []
-        for idx, val in obs:
-            for step in (1, -1):
-                start = val - step * idx
-                seq = [start + step * k for k in range(n)]
-                if all(1 <= p <= 40 for p in seq):
-                    cands.append(seq)
+        has_gap, row_p = _has_pitch_gap(side_leads, axis_k)
+        eff_p = row_p if row_p > 12.0 else fallback_pitch
+        if has_gap and eff_p > 12.0:
+            x0_s = float(side_leads[0][axis_k])
+            slots = [int(round((float(ld[axis_k]) - x0_s) / eff_p)) for ld in side_leads]
+            cands = []
+            for idx, val in obs:
+                for step in (1, -1):
+                    start = val - step * slots[idx]
+                    seq = [start + step * sl for sl in slots]
+                    if all(1 <= p <= 40 for p in seq) and len(set(seq)) == len(seq):
+                        cands.append(seq)
+        else:
+            cands = []
+            for idx, val in obs:
+                for step in (1, -1):
+                    start = val - step * idx
+                    seq = [start + step * k for k in range(n)]
+                    if all(1 <= p <= 40 for p in seq):
+                        cands.append(seq)
         hits, seq = _best_seq(side_leads, cands)
         if seq is not None and hits >= 2:
             for ld, p in zip(side_leads, seq):
+                # Never overwrite a side's OCR-confirmed pin on a gapped row unless sequence matches majority
+                if has_gap and ld.get("ocr_pin") is not None and ld.get("ocr_pin") != p and hits < max(3, len(obs) - 1):
+                    continue
                 ld["pin"] = str(p)
                 ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
 
@@ -3683,6 +3823,34 @@ def _complete_nn_rect_ic_leads(
         _reverify_dip_unconnected_leads(clean_bin, leg_leads)
         if leg_leads:
             _merge_hybrid_rect_leads(leads, leg_leads, frame)
+        # On wide horizontal/vertical DIPs with >= 4 regular-pitch leads on a side, drop
+        # an un-OCR'd corner-grazing stray (e.g. '1.9V' voltage text stem hugging x0+14px!).
+        fx_t, fy_t, fw_t, fh_t = frame
+        horiz_t = fw_t >= fh_t
+        if float(max(fw_t, fh_t)) / float(max(1, min(fw_t, fh_t))) >= 2.0:
+            dom_sides = ("T", "B") if horiz_t else ("L", "R")
+            dom_k = "x" if horiz_t else "y"
+            lo_w = float(fx_t if horiz_t else fy_t)
+            hi_w = float((fx_t + fw_t) if horiz_t else (fy_t + fh_t))
+            drop_corner: Set[int] = set()
+            for sd_c in dom_sides:
+                s_lds = sorted([ld for ld in leads if ld["side"] == sd_c], key=lambda d: float(d[dom_k]))
+                if len(s_lds) < 5:
+                    continue
+                ds_c = [float(s_lds[i + 1][dom_k]) - float(s_lds[i][dom_k]) for i in range(len(s_lds) - 1)]
+                pos_c = [d for d in ds_c if d > 14.0]
+                if not pos_c:
+                    continue
+                med_c = float(np.median(pos_c))
+                for end_ld in (s_lds[0], s_lds[-1]):
+                    if end_ld.get("ocr_pin") is not None or end_ld.get("source") == "nn":
+                        continue
+                    c_val = float(end_ld[dom_k])
+                    d_wall = min(abs(c_val - lo_w), abs(hi_w - c_val))
+                    if d_wall < max(20.0, 0.35 * med_c):
+                        drop_corner.add(id(end_ld))
+            if drop_corner:
+                leads[:] = [ld for ld in leads if id(ld) not in drop_corner]
 
 
 def _complete_nn_opamp_leads(
@@ -4114,6 +4282,50 @@ def _assign_ordinal_pins(leads: List[Dict[str, Any]]) -> None:
         ld.pop("ocr_pin", None)
 
 
+def _extrapolate_tri_edge_sequence(leads: List[Dict[str, Any]]) -> None:
+    """
+    On multi-pin triangular ICs (e.g. TR-7046P with sloped-edge pins 14..8), fill ONLY
+    unlabeled leads along a sloped side when >= 3 OCR-confirmed pins on that side already
+    form an exact step +/-1 arithmetic progression aligned with regular physical pitch.
+    Never overwrites any OCR-confirmed pin.
+    """
+    used_nums = {int(ld["pin"]) for ld in leads if ld.get("pin") and str(ld["pin"]).isdigit()}
+    for sd in ("T", "B", "L", "R"):
+        ax_k = "x" if sd in ("T", "B") else "y"
+        s_lds = sorted([ld for ld in leads if ld["side"] == sd], key=lambda d: float(d[ax_k]))
+        if len(s_lds) < 4:
+            continue
+        obs = [(i, int(ld["ocr_pin"]), float(ld[ax_k])) for i, ld in enumerate(s_lds) if ld.get("ocr_pin") is not None]
+        if len(obs) < 3 or len(obs) == len(s_lds):
+            continue
+        diffs = [float(s_lds[i + 1][ax_k]) - float(s_lds[i][ax_k]) for i in range(len(s_lds) - 1)]
+        pos_d = [d for d in diffs if d > 10.0]
+        if not pos_d:
+            continue
+        med_p = float(np.median(pos_d))
+        x0 = float(s_lds[0][ax_k])
+        slots = [int(round((float(ld[ax_k]) - x0) / med_p)) for ld in s_lds]
+        # Verify exact +/-1 slope across all observed OCR pins on this side
+        best_step: Optional[int] = None
+        best_start: Optional[int] = None
+        for step in (1, -1):
+            starts = [val - step * slots[idx] for idx, val, _ in obs]
+            if len(set(starts)) == 1:
+                best_step = step
+                best_start = starts[0]
+                break
+        if best_step is None or best_start is None:
+            continue
+        for idx, ld in enumerate(s_lds):
+            if ld.get("pin"):
+                continue
+            cand_p = best_start + best_step * slots[idx]
+            if 1 <= cand_p <= 40 and cand_p not in used_nums:
+                ld["pin"] = str(cand_p)
+                ld["source"] = "tri_seq"
+                used_nums.add(cand_p)
+
+
 def _number_ic_leads(
     gray: np.ndarray,
     clean_bin: np.ndarray,
@@ -4128,35 +4340,54 @@ def _number_ic_leads(
     """Assign pin numbers (OCR, sequence fitting, inference, ordinals) and voltages to `leads`."""
     ctype = element.comp_type
     fbw, fbh = frame[2], frame[3]
-    max_p_tok = 14 if ctype in ("opamp", "opamp2") else 40
+    is_tri_ic = (
+        ctype in ("opamp", "opamp2")
+        or (element.annotations or {}).get("ic_shape") == "triangle"
+        or tri_info is not None
+    )
+    max_p_tok = 16 if is_tri_ic else 40
     pin_cands, volt_cands = _collect_pin_and_voltage_cands(gray, tokens, frame, len(leads), max_p_tok)
 
     missing_ocr = any(ld.get("ocr_pin") is None for ld in leads)
     if missing_ocr and not used_circled_badges:
-        pin_cands.extend(_ocr_missing_pin_cands(gray, clean_bin, element, leads, frame, tri_info, max_p_tok))
+        extra_pin_cands = _ocr_missing_pin_cands(gray, clean_bin, element, leads, frame, tri_info, max_p_tok)
+        # Skip exterior CC single-digit fragments overlapping an already-recognized global OCR
+        # multi-digit token (e.g. '1' or '2' split out of global token '12' / '11'!)
+        multi_tok_pts = [(tx, ty) for pv, tx, ty in pin_cands if pv >= 10]
+        if is_tri_ic and multi_tok_pts:
+            extra_pin_cands = [
+                (pv, cx_e, cy_e)
+                for pv, cx_e, cy_e in extra_pin_cands
+                if pv >= 10 or not any(math.hypot(cx_e - tx, cy_e - ty) <= 24.0 for tx, ty in multi_tok_pts)
+            ]
+        pin_cands.extend(extra_pin_cands)
 
     side_pitches = _estimate_side_pitches(leads)
-    if ctype == "ic":
+    if is_tri_ic:
+        if not used_circled_badges:
+            _match_opamp_pin_cands(leads, pin_cands, frame)
+    elif ctype == "ic":
         _match_rect_ic_pin_cands(leads, pin_cands, side_pitches, frame)
-    elif not used_circled_badges:
-        _match_opamp_pin_cands(leads, pin_cands, frame)
 
     _attach_voltage_callouts(leads, volt_cands)
 
     # Prune un-wired & unnumbered phantom NN pins on plain rectangular ICs
-    if used_nn_pins and ctype == "ic" and not used_circled_badges:
+    if used_nn_pins and ctype == "ic" and not is_tri_ic and not used_circled_badges:
         real_ic_pins = [ld for ld in leads if ld.get("connected") or ld.get("ocr_pin") is not None or bool(ld.get("pin"))]
         if len(real_ic_pins) >= 3 and len(real_ic_pins) < len(leads):
             leads = real_ic_pins
 
-    # DIP sequence fitting (skipped on circled-badge ICs, whose numbering is functional
-    # rather than monotone).
-    if ctype == "ic" and not used_circled_badges:
+    # DIP sequence fitting (skipped on circled-badge & triangular ICs, whose numbering is
+    # functional or gapped rather than rectangular 1..N).
+    if ctype == "ic" and not is_tri_ic and not used_circled_badges:
         _fit_dip_pin_sequence(leads, frame)
+    elif is_tri_ic and not used_circled_badges:
+        _extrapolate_tri_edge_sequence(leads)
+        _infer_single_missing_opamp_pin(leads)
     elif ctype in ("opamp", "opamp2"):
         _infer_single_missing_opamp_pin(leads)
 
-    is_wide_dip_box = (ctype == "ic" and fbw > 2.2 * max(1, fbh) and not used_circled_badges)
+    is_wide_dip_box = (ctype == "ic" and not is_tri_ic and fbw > 2.2 * max(1, fbh) and not used_circled_badges)
     leads = _dedup_pin_numbers(leads, is_wide_dip_box)
     _assign_ordinal_pins(leads)
 
