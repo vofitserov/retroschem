@@ -1708,6 +1708,59 @@ def _filter_and_rescue_text_removed_vision_dets(
     vision_res.detections = kept
 
 
+def _revert_walled_triangles_to_ic(elements: List[DetectedElement], orig_binary: np.ndarray) -> None:
+    """Guard against hatched rectangular DIP ICs (e.g. uPC1161 with perimeter pin circles and 45-degree
+    hatching) re-typed from NN `ic` to triangular `opamp`: a true triangle pointing U/D cannot have a straight
+    vertical wall covering >= 55% of its L/R bbox side (nor T/B for an L/R apex)."""
+    _orig_b = orig_binary
+    _ob_h, _ob_w = _orig_b.shape[:2]
+    for _el in elements:
+        if (
+            _el.comp_type == "opamp"
+            and (_el.annotations or {}).get("ic_shape") == "triangle"
+            and (_el.vector_evidence or {}).get("vision_class") == "ic"
+        ):
+            _bx, _by, _bw, _bh = _el.bbox
+            _x0 = max(0, int(_bx))
+            _y0 = max(0, int(_by))
+            _x1 = min(_ob_w, int(_bx + _bw))
+            _y1 = min(_ob_h, int(_by + _bh))
+            if (_x1 - _x0) >= 32 and (_y1 - _y0) >= 32:
+                _apex = str((_el.annotations or {}).get("apex_dir") or "")
+                _rect_wall_violation = False
+                if _apex in ("U", "D"):
+                    _l_cov = float(
+                        (_orig_b[_y0:_y1, max(0, _x0 - 5) : min(_ob_w, _x0 + 6)] > 0)
+                        .any(axis=1)
+                        .mean()
+                    )
+                    _r_cov = float(
+                        (_orig_b[_y0:_y1, max(0, _x1 - 6) : min(_ob_w, _x1 + 5)] > 0)
+                        .any(axis=1)
+                        .mean()
+                    )
+                    _rect_wall_violation = max(_l_cov, _r_cov) >= 0.55
+                elif _apex in ("L", "R"):
+                    _t_cov = float(
+                        (_orig_b[max(0, _y0 - 5) : min(_ob_h, _y0 + 6), _x0:_x1] > 0)
+                        .any(axis=0)
+                        .mean()
+                    )
+                    _b_cov = float(
+                        (_orig_b[max(0, _y1 - 6) : min(_ob_h, _y1 + 5), _x0:_x1] > 0)
+                        .any(axis=0)
+                        .mean()
+                    )
+                    _rect_wall_violation = max(_t_cov, _b_cov) >= 0.55
+                if _rect_wall_violation:
+                    _el.comp_type = "ic"
+                    _el.annotations.pop("ic_shape", None)
+                    _el.annotations.pop("apex_dir", None)
+                    if isinstance(_el.vector_evidence, dict):
+                        _el.vector_evidence.pop("ic_shape", None)
+                        _el.vector_evidence.pop("apex_dir", None)
+
+
 def extract_components_layer(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
@@ -1803,57 +1856,7 @@ def extract_components_layer(
         vision_ic_pins=vision_ic_pins,
     )
 
-    # Guard against hatched rectangular DIP ICs (e.g. uPC1161 with perimeter pin circles
-    # and 45° diagonal hatching) being falsely converted from YOLO `ic` -> triangular `opamp`
-    # when text removal slightly shifts the IC bbox: a true triangle pointing U/D cannot have
-    # a straight vertical wall covering >= 55% of its L/R bbox side (nor T/B for L/R apex).
-    _orig_b = bg_layer.orig_binary
-    _ob_h, _ob_w = _orig_b.shape[:2]
-    for _el in geom.elements:
-        if (
-            _el.comp_type == "opamp"
-            and (_el.annotations or {}).get("ic_shape") == "triangle"
-            and (_el.vector_evidence or {}).get("vision_class") == "ic"
-        ):
-            _bx, _by, _bw, _bh = _el.bbox
-            _x0 = max(0, int(_bx))
-            _y0 = max(0, int(_by))
-            _x1 = min(_ob_w, int(_bx + _bw))
-            _y1 = min(_ob_h, int(_by + _bh))
-            if (_x1 - _x0) >= 32 and (_y1 - _y0) >= 32:
-                _apex = str((_el.annotations or {}).get("apex_dir") or "")
-                _rect_wall_violation = False
-                if _apex in ("U", "D"):
-                    _l_cov = float(
-                        (_orig_b[_y0:_y1, max(0, _x0 - 5) : min(_ob_w, _x0 + 6)] > 0)
-                        .any(axis=1)
-                        .mean()
-                    )
-                    _r_cov = float(
-                        (_orig_b[_y0:_y1, max(0, _x1 - 6) : min(_ob_w, _x1 + 5)] > 0)
-                        .any(axis=1)
-                        .mean()
-                    )
-                    _rect_wall_violation = max(_l_cov, _r_cov) >= 0.55
-                elif _apex in ("L", "R"):
-                    _t_cov = float(
-                        (_orig_b[max(0, _y0 - 5) : min(_ob_h, _y0 + 6), _x0:_x1] > 0)
-                        .any(axis=0)
-                        .mean()
-                    )
-                    _b_cov = float(
-                        (_orig_b[max(0, _y1 - 6) : min(_ob_h, _y1 + 5), _x0:_x1] > 0)
-                        .any(axis=0)
-                        .mean()
-                    )
-                    _rect_wall_violation = max(_t_cov, _b_cov) >= 0.55
-                if _rect_wall_violation:
-                    _el.comp_type = "ic"
-                    _el.annotations.pop("ic_shape", None)
-                    _el.annotations.pop("apex_dir", None)
-                    if isinstance(_el.vector_evidence, dict):
-                        _el.vector_evidence.pop("ic_shape", None)
-                        _el.vector_evidence.pop("apex_dir", None)
+    _revert_walled_triangles_to_ic(geom.elements, bg_layer.orig_binary)
 
     # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
     #    Fuses native YOLOv11n-Pose class-23 `ext_port` detections (with pin keypoint) with
@@ -2002,6 +2005,45 @@ def _build_layer4_rail_and_port_flags(
         return merged
 
     return flags
+
+
+def _strip_red_annotation_ink(no_text_binary: np.ndarray, bg_layer: "BackgroundLayer") -> np.ndarray:
+    """On 2-colour red+black sheets (near-zero green/blue ink) all wires are black and chromatic red pixels are
+    annotations (voltage callouts, section bars) that can bridge pins: strip them from the wire mask and heal
+    crossing black wires. B&W scans and multi-colour images are returned unchanged."""
+    wire_no_text_bin = no_text_binary
+    if (
+        bg_layer.orig_bgr is not None
+        and bg_layer.orig_bgr.ndim == 3
+        and bg_layer.orig_bgr.shape[:2] == wire_no_text_bin.shape[:2]
+        and min(wire_no_text_bin.shape[:2]) >= 600
+    ):
+        _obgr = bg_layer.orig_bgr
+        _step = max(1, max(_obgr.shape[:2]) // 600)
+        _sub = _obgr[::_step, ::_step]
+        _sb = _sub[:, :, 0].astype(np.int16)
+        _sg = _sub[:, :, 1].astype(np.int16)
+        _sr = _sub[:, :, 2].astype(np.int16)
+        _rf = float((((_sr - _sg) >= 34) & ((_sr - _sb) >= 28) & (_sr >= 110)).mean())
+        _gf = float((((_sg - _sr) >= 34) & ((_sg - _sb) >= 28) & (_sg >= 110)).mean())
+        _bf = float((((_sb - _sr) >= 34) & ((_sb - _sg) >= 28) & (_sb >= 110)).mean())
+        if _rf >= 0.004 and _gf < 0.001 and _bf < 0.001:
+            _b = _obgr[:, :, 0].astype(np.int16)
+            _g = _obgr[:, :, 1].astype(np.int16)
+            _r = _obgr[:, :, 2].astype(np.int16)
+            _red_ann = ((_r - _g) >= 34) & ((_r - _b) >= 28) & (_r >= 110)
+            _red_mask = ((wire_no_text_bin > 0) & _red_ann).astype(np.uint8) * 255
+            if np.any(_red_mask):
+                _stripped = wire_no_text_bin.copy()
+                _stripped[_red_mask > 0] = 0
+                wire_no_text_bin, _ = heal_wire_intersections_across_mask(
+                    wire_no_text_bin,
+                    _red_mask,
+                    _stripped,
+                    stroke_w=bg_layer.stroke_width,
+                    max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
+                )
+    return wire_no_text_bin
 
 
 def extract_line_layer(
@@ -2185,45 +2227,7 @@ def extract_line_layer(
 
     layer4_net_flags = _build_layer4_rail_and_port_flags(text_layer, comp_layer)
 
-    # On 2-color red+black service manuals (e.g. Toshiba SA-725 voltage callout arrows
-    # `[0.03V] -->` and Yamaha CR-620 red section divider bars / signal-path halos),
-    # all real electrical wires are neutral black ink while chromatic red pixels are
-    # non-circuit annotations that can bridge adjacent IC pins (e.g. Q401 pin 8 -> pin 6)
-    # or merge circuits across section dividers! Strip strictly chromatic red pixels from
-    # Layer 4's wire mask (only on large 2-color red+black sheets with near-zero green/blue
-    # ink, never touching multi-color web GIFs or B&W scans) and heal crossing black wires.
-    wire_no_text_bin = text_layer.no_text_binary
-    if (
-        bg_layer.orig_bgr is not None
-        and bg_layer.orig_bgr.ndim == 3
-        and bg_layer.orig_bgr.shape[:2] == wire_no_text_bin.shape[:2]
-        and min(wire_no_text_bin.shape[:2]) >= 600
-    ):
-        _obgr = bg_layer.orig_bgr
-        _step = max(1, max(_obgr.shape[:2]) // 600)
-        _sub = _obgr[::_step, ::_step]
-        _sb = _sub[:, :, 0].astype(np.int16)
-        _sg = _sub[:, :, 1].astype(np.int16)
-        _sr = _sub[:, :, 2].astype(np.int16)
-        _rf = float((((_sr - _sg) >= 34) & ((_sr - _sb) >= 28) & (_sr >= 110)).mean())
-        _gf = float((((_sg - _sr) >= 34) & ((_sg - _sb) >= 28) & (_sg >= 110)).mean())
-        _bf = float((((_sb - _sr) >= 34) & ((_sb - _sg) >= 28) & (_sb >= 110)).mean())
-        if _rf >= 0.004 and _gf < 0.001 and _bf < 0.001:
-            _b = _obgr[:, :, 0].astype(np.int16)
-            _g = _obgr[:, :, 1].astype(np.int16)
-            _r = _obgr[:, :, 2].astype(np.int16)
-            _red_ann = ((_r - _g) >= 34) & ((_r - _b) >= 28) & (_r >= 110)
-            _red_mask = ((wire_no_text_bin > 0) & _red_ann).astype(np.uint8) * 255
-            if np.any(_red_mask):
-                _stripped = wire_no_text_bin.copy()
-                _stripped[_red_mask > 0] = 0
-                wire_no_text_bin, _ = heal_wire_intersections_across_mask(
-                    wire_no_text_bin,
-                    _red_mask,
-                    _stripped,
-                    stroke_w=bg_layer.stroke_width,
-                    max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
-                )
+    wire_no_text_bin = _strip_red_annotation_ink(text_layer.no_text_binary, bg_layer)
 
     sch_wires, sch_junctions, labels, trace_result = trace_and_project_schematic_topology(
         no_text_bin=wire_no_text_bin,

@@ -902,6 +902,39 @@ def _fuse_junctions_and_crossings_typed(
 # Public Entry Point
 # ---------------------------------------------------------------------------
 
+def _is_switch_hole_ind_fp(vd: DetectedElement, vg: VectorGraph, binary: np.ndarray) -> bool:
+    """Vision-only `ind` with 0-1 coil arcs enclosing >= 2 closed circular holes (slide switch / pin header)."""
+    if vd.comp_type != "ind" or vd.annotations.get("source") != "vision":
+        return False
+    import cv2 as _cv2_sw
+
+    ex_s, ey_s, ew_s, eh_s = vd.bbox
+    arc_h = sum(
+        1
+        for a in vg.arcs
+        if (ex_s - 6) <= a.cx <= (ex_s + ew_s + 6) and (ey_s - 6) <= a.cy <= (ey_s + eh_s + 6)
+    )
+    if arc_h > 1 or min(ew_s, eh_s) > 28:
+        return False
+    hb, wb = binary.shape[:2]
+    rx0, ry0 = max(0, ex_s - 2), max(0, ey_s - 2)
+    rx1, ry1 = min(wb, ex_s + ew_s + 2), min(hb, ey_s + eh_s + 2)
+    sub_sw = binary[ry0:ry1, rx0:rx1]
+    if sub_sw.size == 0:
+        return False
+    cnts_sw, hier_sw = _cv2_sw.findContours(sub_sw, _cv2_sw.RETR_CCOMP, _cv2_sw.CHAIN_APPROX_SIMPLE)
+    hollow_holes = 0
+    if hier_sw is not None and len(hier_sw) > 0:
+        for ci_s, cnt_s in enumerate(cnts_sw):
+            if hier_sw[0][ci_s][3] >= 0:  # interior hole
+                ha = _cv2_sw.contourArea(cnt_s)
+                hp = _cv2_sw.arcLength(cnt_s, True)
+                if 5.0 <= ha <= 140.0 and hp > 1e-3:
+                    if 4.0 * math.pi * ha / (hp * hp) >= 0.50:
+                        hollow_holes += 1
+    return hollow_holes >= 2
+
+
 def fuse_vision_and_vector_geometry(
     vision_res: Optional[VisionResult],
     vg: VectorGraph,
@@ -986,43 +1019,12 @@ def fuse_vision_and_vector_geometry(
 
     # 2. Suppress vision-only `ind` FPs fired on multi-circle mechanical switches (e.g. 3-circle SPDT slide switch)
     text_ghosts_suppressed = 0
-    if vis_elements:
-        import cv2 as _cv2_sw
-
+    if vis_elements and binary is not None:
         clean_vis: List[DetectedElement] = []
         for vd in vis_elements:
-            # Reject vision-only `ind` with 0-1 coil arcs that encloses >=2 closed circular holes (slide switch / pin header)
-            if (
-                binary is not None
-                and vd.comp_type == "ind"
-                and vd.annotations.get("source") == "vision"
-            ):
-                ex_s, ey_s, ew_s, eh_s = vd.bbox
-                arc_h = sum(
-                    1
-                    for a in vg.arcs
-                    if (ex_s - 6) <= a.cx <= (ex_s + ew_s + 6) and (ey_s - 6) <= a.cy <= (ey_s + eh_s + 6)
-                )
-                if arc_h <= 1 and min(ew_s, eh_s) <= 28:
-                    hb, wb = binary.shape[:2]
-                    rx0, ry0 = max(0, ex_s - 2), max(0, ey_s - 2)
-                    rx1, ry1 = min(wb, ex_s + ew_s + 2), min(hb, ey_s + eh_s + 2)
-                    sub_sw = binary[ry0:ry1, rx0:rx1]
-                    if sub_sw.size > 0:
-                        cnts_sw, hier_sw = _cv2_sw.findContours(sub_sw, _cv2_sw.RETR_CCOMP, _cv2_sw.CHAIN_APPROX_SIMPLE)
-                        hollow_holes = 0
-                        if hier_sw is not None and len(hier_sw) > 0:
-                            for ci_s, cnt_s in enumerate(cnts_sw):
-                                if hier_sw[0][ci_s][3] >= 0:  # interior hole
-                                    ha = _cv2_sw.contourArea(cnt_s)
-                                    hp = _cv2_sw.arcLength(cnt_s, True)
-                                    if 5.0 <= ha <= 140.0 and hp > 1e-3:
-                                        circ_h = 4.0 * math.pi * ha / (hp * hp)
-                                        if circ_h >= 0.50:
-                                            hollow_holes += 1
-                        if hollow_holes >= 2:
-                            text_ghosts_suppressed += 1
-                            continue
+            if _is_switch_hole_ind_fp(vd, vg, binary):
+                text_ghosts_suppressed += 1
+                continue
             clean_vis.append(vd)
         vis_elements = clean_vis
 
