@@ -45,12 +45,10 @@ if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
 from .common.scale import param as _sp, use_scale
 from .models import (
     CVOptions,
-    ComponentModel,
     JunctionModel,
     NetLabelModel,
     SchematicModel,
     TextNoteModel,
-    WireModel,
 )
 from .vector_decomp.external_ports import detect_external_edge_ports
 from .vector_decomp.graph_tracer import (
@@ -665,111 +663,6 @@ def _place_component_for_center(comp_type: str, rotation: str, cx: float, cy: fl
     mid_x = (min(xs) + max(xs)) / 2.0
     mid_y = (min(ys) + max(ys)) / 2.0
     return snap_to_grid(cx - mid_x), snap_to_grid(cy - mid_y)
-
-
-def _snap_wires_to_components(
-    wires: List[WireModel],
-    components: List[ComponentModel],
-    snap_tol: int = 44,
-) -> List[WireModel]:
-    """
-    Cleanly connect wire endpoints to nearby component pins and trim any wire
-    segment that passes straight through a 2-terminal component's body.
-    """
-    all_pins: List[Tuple[int, int]] = []
-    two_pin_bodies: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
-    for comp in components:
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
-        for p in wpins:
-            all_pins.append((p["x"], p["y"]))
-        if len(wpins) == 2:
-            two_pin_bodies.append(((wpins[0]["x"], wpins[0]["y"]), (wpins[1]["x"], wpins[1]["y"])))
-
-    split_wires: List[Tuple[int, int, int, int]] = []
-    for w in wires:
-        segs = [(w.x1, w.y1, w.x2, w.y2)]
-        for (px1, py1), (px2, py2) in two_pin_bodies:
-            next_segs = []
-            for x1, y1, x2, y2 in segs:
-                if y1 == y2 and py1 == py2 and abs(y1 - py1) <= 16:
-                    lo, hi = min(px1, px2), max(px1, px2)
-                    wx0, wx1 = min(x1, x2), max(x1, x2)
-                    if wx0 < lo and wx1 > hi:
-                        next_segs.append((wx0, py1, lo, py1))
-                        next_segs.append((hi, py1, wx1, py1))
-                        continue
-                elif x1 == x2 and px1 == px2 and abs(x1 - px1) <= 16:
-                    lo, hi = min(py1, py2), max(py1, py2)
-                    wy0, wy1 = min(y1, y2), max(y1, y2)
-                    if wy0 < lo and wy1 > hi:
-                        next_segs.append((px1, wy0, px1, lo))
-                        next_segs.append((px1, hi, px1, wy1))
-                        continue
-                next_segs.append((x1, y1, x2, y2))
-            segs = next_segs
-        split_wires.extend(segs)
-
-    final_segs: List[Tuple[int, int, int, int]] = []
-    for x1, y1, x2, y2 in split_wires:
-        if x1 == x2 and y1 == y2:
-            continue
-        is_horiz = y1 == y2
-        p1_snapped = (x1, y1)
-        p2_snapped = (x2, y2)
-        extra_stubs: List[Tuple[int, int, int, int]] = []
-
-        for end_idx, (ex, ey) in enumerate([(x1, y1), (x2, y2)]):
-            best_pin = None
-            best_d = float(snap_tol)
-            for px, py in all_pins:
-                d = math.hypot(px - ex, py - ey)
-                if d < best_d:
-                    best_d = d
-                    best_pin = (px, py)
-            if best_pin is not None and best_d > 0:
-                px, py = best_pin
-                if is_horiz:
-                    if abs(py - ey) <= 16:
-                        if end_idx == 0:
-                            p1_snapped = (px, ey)
-                        else:
-                            p2_snapped = (px, ey)
-                        if py != ey:
-                            extra_stubs.append((px, ey, px, py))
-                    else:
-                        extra_stubs.append((ex, ey, px, ey))
-                        extra_stubs.append((px, ey, px, py))
-                else:
-                    if abs(px - ex) <= 16:
-                        if end_idx == 0:
-                            p1_snapped = (ex, py)
-                        else:
-                            p2_snapped = (ex, py)
-                        if px != ex:
-                            extra_stubs.append((ex, py, px, py))
-                    else:
-                        extra_stubs.append((ex, ey, ex, py))
-                        extra_stubs.append((ex, py, px, py))
-
-        if p1_snapped != p2_snapped:
-            final_segs.append((p1_snapped[0], p1_snapped[1], p2_snapped[0], p2_snapped[1]))
-        for sx1, sy1, sx2, sy2 in extra_stubs:
-            if not (sx1 == sx2 and sy1 == sy2):
-                final_segs.append((sx1, sy1, sx2, sy2))
-
-    seen = set()
-    result: List[WireModel] = []
-    idx = 1
-    for x1, y1, x2, y2 in final_segs:
-        a, b = (snap_to_grid(x1), snap_to_grid(y1)), (snap_to_grid(x2), snap_to_grid(y2))
-        if a == b:
-            continue
-        key = (a, b) if a <= b else (b, a)
-        if key not in seen:
-            seen.add(key)
-            result.append(WireModel(id=f"w{idx}", x1=a[0], y1=a[1], x2=b[0], y2=b[1]))
-            idx += 1
-    return result
 
 
 def _merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
