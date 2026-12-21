@@ -24,6 +24,9 @@ def _load_part_tables() -> Tuple[Dict[str, str], Set[str], Dict[str, str]]:
         hints.update(group["parts"])
     for name, info in VINTAGE_MODELS.items():
         hints.setdefault(name.upper(), info["kind"])
+    # Drop OCR-misread aliases ('WO6A' next to 'W06A'): the fuzzy matcher maps them to the canonical entry
+    for alias in [k for k in hints if "O" in k and k.replace("O", "0") != k and hints.get(k.replace("O", "0")) == hints[k]]:
+        del hints[alias]
     return hints, set(data["dual_transistor_parts"]), dict(data["display_case_parts"])
 
 
