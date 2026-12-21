@@ -1328,19 +1328,28 @@ def _median_horizontal_box_height(raw_ocr_items: List[_RawOcrItem]) -> float:
 
 
 def _merge_upscale_items(
-    raw_ocr_items: List[_RawOcrItem], up_items: List[_RawOcrItem], up_scale: float
+    raw_ocr_items: List[_RawOcrItem],
+    up_items: List[_RawOcrItem],
+    up_scale: float,
+    *,
+    skip_coil_native: bool = False,
+    domain_new_only: bool = False,
 ) -> List[_RawOcrItem]:
     """Merge upscale-pass reads into the native reads: a crisp upscale read REPLACES the
     overlapping native reads whenever it upgrades non-domain -> domain ('BC559'/'HA1137'/'GND'),
     or achieves higher confidence (+0.04) / higher bonus across valid domain tokens; otherwise
-    it is dropped."""
-    native_boxes: List[Tuple[int, float, float, float, float, float, float, bool]] = []
+    it is dropped. When `domain_new_only=True`, non-overlapping scaled-pass boxes are admitted
+    only if they are confident non-prose domain tokens (avoids hatching/stipple hallucinations).
+    When `skip_coil_native=True`, never replace a native box already flagged as coil-loop gibberish."""
+    native_boxes: List[Tuple[int, float, float, float, float, float, float, bool, bool]] = []
     for ni, (nb, ntxt, nsc, _, nmeta) in enumerate(raw_ocr_items):
         nxs = [float(p[0]) for p in nb]
         nys = [float(p[1]) for p in nb]
-        n_role = classify_text_token(ntxt).get("role", "other") if not nmeta.get("is_prose") else "prose"
+        n_prose = bool(nmeta.get("is_prose") or nmeta.get("class_name") == "text_prose")
+        n_role = classify_text_token(ntxt).get("role", "other") if not n_prose else "prose"
         n_valid = n_role in ("part_number", "refdes", "value", "net")
-        native_boxes.append((ni, min(nxs), min(nys), max(nxs), max(nys), float(nsc), _quick_domain_bonus(ntxt), n_valid))
+        n_coil = _is_coil_loop_gibberish(ntxt)
+        native_boxes.append((ni, min(nxs), min(nys), max(nxs), max(nys), float(nsc), _quick_domain_bonus(ntxt), n_valid, n_coil))
     drop_native_idxs: Set[int] = set()
     added_up_items: List[_RawOcrItem] = []
     for box, txt, sc, tdir, meta in up_items:
@@ -1349,12 +1358,14 @@ def _merge_upscale_items(
         uys = [float(p[1]) for p in unscaled]
         ux0, ux1, uy0, uy1 = min(uxs), max(uxs), min(uys), max(uys)
         uarea = max(1.0, (ux1 - ux0) * (uy1 - uy0))
-        u_role = classify_text_token(txt).get("role", "other") if not meta.get("is_prose") else "prose"
+        u_prose = bool(meta.get("is_prose") or meta.get("class_name") == "text_prose")
+        u_role = classify_text_token(txt).get("role", "other") if not u_prose else "prose"
         u_valid = u_role in ("part_number", "refdes", "value", "net")
         ub = max(_quick_domain_bonus(txt), 0.30 if u_valid else 0.0)
         blocked = False
         ov_natives: List[Tuple[int, float, float, bool]] = []
-        for ni, nx0, ny0, nx1, ny1, nsc, nbonus, nvalid in native_boxes:
+        any_coil = False
+        for ni, nx0, ny0, nx1, ny1, nsc, nbonus, nvalid, ncoil in native_boxes:
             iw = max(0.0, min(ux1, nx1) - max(ux0, nx0))
             ih = max(0.0, min(uy1, ny1) - max(uy0, ny0))
             if iw <= 0.0 or ih <= 0.0:
@@ -1363,6 +1374,10 @@ def _merge_upscale_items(
             narea = max(1.0, (nx1 - nx0) * (ny1 - ny0))
             if (inter / max(1.0, uarea + narea - inter) >= 0.25) or (inter / max(1.0, min(uarea, narea)) >= 0.50):
                 ov_natives.append((ni, nsc, nbonus, nvalid))
+                if ncoil:
+                    any_coil = True
+        if skip_coil_native and any_coil:
+            continue
         if ov_natives:
             best_nb = max(x[2] for x in ov_natives)
             best_nsc = max(x[1] for x in ov_natives)
@@ -1376,14 +1391,75 @@ def _merge_upscale_items(
                     drop_native_idxs.add(ni)
             else:
                 blocked = True
+        elif domain_new_only:
+            dconf = float(meta.get("det_conf", sc))
+            if u_prose or not u_valid or float(sc) < 0.72 or dconf < 0.42:
+                blocked = True
         if not blocked:
             m_up = dict(meta)
             m_up["source"] = "upscale"
             added_up_items.append((unscaled, txt, sc, tdir, m_up))
     if drop_native_idxs:
         raw_ocr_items = [it for ni, it in enumerate(raw_ocr_items) if ni not in drop_native_idxs]
+    else:
+        raw_ocr_items = list(raw_ocr_items)
     raw_ocr_items.extend(added_up_items)
     return raw_ocr_items
+
+
+def _domain_median_box_height(raw_ocr_items: List[_RawOcrItem], min_count: int = 8) -> Optional[float]:
+    """Median short-side height (px) of confident non-prose domain text boxes (both H and V).
+    Returns None when fewer than `min_count` boxes qualify so noisy non-text/hatching regions
+    (e.g. switch tables or chassis drawings with many 1-char false boxes) do not trigger scaling."""
+    hs: List[float] = []
+    for box, txt, sc, _, meta in raw_ocr_items:
+        if meta.get("is_prose") or meta.get("class_name") == "text_prose":
+            continue
+        if not (txt or "").strip() or float(sc) < 0.65:
+            continue
+        role = classify_text_token(txt).get("role", "other")
+        if role not in ("refdes", "value", "part_number", "net", "voltage"):
+            continue
+        bw = max(pt[0] for pt in box) - min(pt[0] for pt in box)
+        bh = max(pt[1] for pt in box) - min(pt[1] for pt in box)
+        short = float(min(bw, bh))
+        if short >= 6.0:
+            hs.append(short)
+    return float(np.median(hs)) if len(hs) >= min_count else None
+
+
+def _text_norm_scale(med_bh: float) -> Optional[float]:
+    """Text-height normalization factor for the second OCR pass: bring the median domain
+    text-box height to `ocr_norm_target_px` when it lies outside [lo_ratio, hi_ratio] * target."""
+    if med_bh <= 0:
+        return None
+    tgt = float(_sp("ocr_norm_target_px"))
+    if float(_sp("ocr_norm_lo_ratio")) * tgt <= med_bh <= float(_sp("ocr_norm_hi_ratio")) * tgt:
+        return None
+    f = tgt / med_bh
+    f = float(min(float(_sp("ocr_norm_max_factor")), max(float(_sp("ocr_norm_min_factor")), f)))
+    return None if abs(f - 1.0) <= 0.05 else f
+
+
+def _run_scaled_ocr_pass(
+    ocr: Any,
+    ocr_rgb: np.ndarray,
+    color_bgr: Optional[np.ndarray],
+    cfg: OCRRecallConfig,
+    w: int,
+    h: int,
+    up_scale: float,
+) -> List[_RawOcrItem]:
+    """Run one native schematic OCR pass on the image resized by `up_scale`."""
+    # Prefer un-denoised `color_bgr` when available so median denoise never blurs small text
+    up_src = (
+        color_bgr
+        if (color_bgr is not None and color_bgr.ndim == 3 and color_bgr.shape[:2] == (h, w))
+        else ocr_rgb
+    )
+    interp = cv2.INTER_CUBIC if up_scale > 1.0 else cv2.INTER_AREA
+    up_rgb = cv2.resize(up_src, (int(round(w * up_scale)), int(round(h * up_scale))), interpolation=interp)
+    return _run_native_schematic_ocr_pass(ocr, up_rgb, cfg)
 
 
 def _apply_tiny_font_upscale_pass(
@@ -1395,42 +1471,16 @@ def _apply_tiny_font_upscale_pass(
     w: int,
     h: int,
     is_dense_sheet: bool,
-) -> List[_RawOcrItem]:
+) -> Tuple[List[_RawOcrItem], bool]:
     """Adaptive 2.0x upscale pass ONLY for tiny-font low-DPI GIFs & compressed overviews
-    (never fires on 600-DPI schematic tiles where median text height is 22-45px)."""
+    (never fires on 600-DPI schematic tiles where median text height is 22-45px).
+    Returns `(items, fired)`."""
     med_bh = _median_horizontal_box_height(raw_ocr_items)
-    up_scale = _text_norm_scale(med_bh) if _sp("ocr_norm_enabled") else None
-    if up_scale is None:
-        bh_limit = 14.5 if (not is_dense_sheet and max(w, h) <= 950) else 14.2
-        if med_bh >= bh_limit or _sp("ocr_norm_enabled"):
-            return raw_ocr_items
-        up_scale = 2.0
-    # Prefer un-denoised `color_bgr` when available so median denoise never blurs 6-12px text
-    up_src = (
-        color_bgr
-        if (color_bgr is not None and color_bgr.ndim == 3 and color_bgr.shape[:2] == (h, w))
-        else ocr_rgb
-    )
-    up_rgb = cv2.resize(
-        up_src,
-        (int(round(w * up_scale)), int(round(h * up_scale))),
-        interpolation=cv2.INTER_CUBIC if up_scale > 1.0 else cv2.INTER_AREA,
-    )
-    up_items = _run_native_schematic_ocr_pass(ocr, up_rgb, cfg)
-    return _merge_upscale_items(raw_ocr_items, up_items, up_scale)
-
-
-def _text_norm_scale(med_bh: float) -> Optional[float]:
-    """Text-height normalization factor for the second OCR pass: bring the median horizontal
-    text-box height to `ocr_norm_target_px` (the text detector's training scale) when it lies
-    outside [lo_ratio, hi_ratio] * target. None = no second pass."""
-    if med_bh <= 0:
-        return None
-    tgt = float(_sp("ocr_norm_target_px"))
-    if float(_sp("ocr_norm_lo_ratio")) * tgt <= med_bh <= float(_sp("ocr_norm_hi_ratio")) * tgt:
-        return None
-    f = tgt / med_bh
-    return float(min(float(_sp("ocr_norm_max_factor")), max(float(_sp("ocr_norm_min_factor")), f)))
+    bh_limit = 14.5 if (not is_dense_sheet and max(w, h) <= 950) else 14.2
+    if med_bh >= bh_limit:
+        return raw_ocr_items, False
+    up_items = _run_scaled_ocr_pass(ocr, ocr_rgb, color_bgr, cfg, w, h, 2.0)
+    return _merge_upscale_items(raw_ocr_items, up_items, 2.0), True
 
 
 def _collect_raw_ocr_items(
@@ -1441,8 +1491,17 @@ def _collect_raw_ocr_items(
     w: int,
     h: int,
     is_dense_sheet: bool,
+    *,
+    norm_out: Optional[List[_RawOcrItem]] = None,
 ) -> List[_RawOcrItem]:
-    """Native pass + optional tiny-font upscale pass + CC residual pass; [] on any failure."""
+    """Native pass + optional tiny-font upscale pass + CC residual pass; [] on any failure.
+
+    When `ocr_norm_enabled` is true and `norm_out` is supplied (and the legacy 2x tiny-font
+    pass did not already fire), appends the text-height-normalized merged raw items to
+    `norm_out` so the caller can emit normalized label tokens while keeping the Layer-2
+    text-erasure mask strictly from the baseline native items (avoiding symbol/wire
+    erasure shifts in Layers 3-4).
+    """
     raw_ocr_items: List[_RawOcrItem] = []
     try:
         ocr = _get_ocr_engine()
@@ -1451,12 +1510,14 @@ def _collect_raw_ocr_items(
         primary_items = _run_native_schematic_ocr_pass(ocr, ocr_rgb, cfg)
         raw_ocr_items.extend(primary_items)
 
+        tiny_fired = False
         if max(w, h) <= 2000 and raw_ocr_items:
-            raw_ocr_items = _apply_tiny_font_upscale_pass(
+            raw_ocr_items, tiny_fired = _apply_tiny_font_upscale_pass(
                 ocr, raw_ocr_items, ocr_rgb, color_bgr, cfg, w, h, is_dense_sheet
             )
 
         # Wire-erased connected-component residual text proposal pass (left-behind numbers/pins/subscripts)
+        cc_items: List[_RawOcrItem] = []
         if cfg.enable_cc_residual_pass and not (is_dense_sheet and max(w, h) > 2600):
             cc_items = _extract_cc_residual_raw_items(
                 ocr_rgb,
@@ -1467,8 +1528,22 @@ def _collect_raw_ocr_items(
                 eng=ocr,
             )
             raw_ocr_items.extend(cc_items)
+
+        # Optional text-height-normalized second OCR pass (token-only, isolated from text removal)
+        if norm_out is not None and _sp("ocr_norm_enabled") and not tiny_fired and max(w, h) <= 2000 and primary_items:
+            dom_bh = _domain_median_box_height(primary_items)
+            up_scale = _text_norm_scale(dom_bh) if dom_bh is not None else None
+            if up_scale is not None:
+                up_items = _run_scaled_ocr_pass(ocr, ocr_rgb, color_bgr, cfg, w, h, up_scale)
+                merged = _merge_upscale_items(
+                    primary_items, up_items, up_scale, skip_coil_native=True, domain_new_only=True
+                )
+                norm_out.extend(merged)
+                norm_out.extend(cc_items)
     except Exception:
         raw_ocr_items = []
+        if norm_out is not None:
+            norm_out.clear()
     return raw_ocr_items
 
 
@@ -2023,34 +2098,43 @@ def extract_ocr_tokens(
     # on low-DPI full-chassis dense scans, tiny text glyph fragments have area<=14px.
     ocr_rgb = rgb if is_dense_sheet else _clean_stipple_for_ocr(rgb, binary)
 
-    raw_ocr_items = _collect_raw_ocr_items(ocr_rgb, binary, color_bgr, cfg, w, h, is_dense_sheet)
+    norm_raw_items: List[_RawOcrItem] = []
+    raw_ocr_items = _collect_raw_ocr_items(
+        ocr_rgb, binary, color_bgr, cfg, w, h, is_dense_sheet, norm_out=norm_raw_items
+    )
     if not raw_ocr_items:
         return tokens, no_text_bin
 
-    results = _dedup_raw_ocr_boxes(raw_ocr_items, return_meta=True)
-    if cfg.enable_merged_box_split:
-        results = _split_merged_raw_boxes_with_eocr(ocr_rgb, results, cfg)
+    def _finalize_items(
+        items: List[_RawOcrItem], *, collect_removal: bool
+    ) -> Tuple[List[AnnotatedTextToken], List[Any]]:
+        res_boxes = _dedup_raw_ocr_boxes(items, return_meta=True)
+        if cfg.enable_merged_box_split:
+            res_boxes = _split_merged_raw_boxes_with_eocr(ocr_rgb, res_boxes, cfg)
+        out_toks: List[AnnotatedTextToken] = []
+        ctx = _TokenEmitContext(binary=binary, color_bgr=color_bgr, cfg=cfg, w=w, h=h, tokens=out_toks)
+        for box, raw_txt, score, tdir, meta in res_boxes:
+            _emit_raw_box(ctx, box, raw_txt, score, tdir, meta)
+        _rescue_subscript_refdes(gray, out_toks, color_bgr)
+        # Rescue single-letter RefDes subscript stubs ('C' -> 'C111') and prune un-upgraded probes
+        out_toks = _rescue_single_letter_subscript_probes(src_g_prb, out_toks)
+        out_toks = _merge_split_tokens(out_toks)
+        _rescue_border_clipped_part_numbers(out_toks, w)
+        rem: List[Any] = []
+        if collect_removal:
+            rem = ctx.removal_boxes
+            _append_upgraded_probe_removal_boxes(ctx.probe_box_meta, rem)
+            _forward_suppressed_raw_boxes_for_erasure(items, rem, color_bgr, w, h)
+        # Link stacked standalone 'multi_refdes' / single 'refdes' legends with adjacent 'part_number'
+        _link_stacked_multi_refdes(out_toks)
+        return out_toks, rem
 
     from ..vector_decomp.text_remover import remove_text_from_schematic
 
-    ctx = _TokenEmitContext(binary=binary, color_bgr=color_bgr, cfg=cfg, w=w, h=h, tokens=tokens)
-    for box, raw_txt, score, tdir, meta in results:
-        _emit_raw_box(ctx, box, raw_txt, score, tdir, meta)
-    removal_boxes = ctx.removal_boxes
-
-    _rescue_subscript_refdes(gray, tokens, color_bgr)
-
-    # Rescue single-letter RefDes subscript stubs ('C' -> 'C111') and prune un-upgraded probes
     src_g_prb = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
-    tokens = _rescue_single_letter_subscript_probes(src_g_prb, tokens)
-    tokens = _merge_split_tokens(tokens)
-    _rescue_border_clipped_part_numbers(tokens, w)
-
-    _append_upgraded_probe_removal_boxes(ctx.probe_box_meta, removal_boxes)
-    _forward_suppressed_raw_boxes_for_erasure(raw_ocr_items, removal_boxes, color_bgr, w, h)
-
-    # Link stacked standalone 'multi_refdes' / single 'refdes' legends with adjacent 'part_number'
-    _link_stacked_multi_refdes(tokens)
+    tokens, removal_boxes = _finalize_items(raw_ocr_items, collect_removal=True)
+    if norm_raw_items:
+        tokens, _ = _finalize_items(norm_raw_items, collect_removal=False)
 
     # Wire-safe & symbol-safe schematic text removal on `binary` (plus faint-gray / red-ink mask)
     rem_res = remove_text_from_schematic(
