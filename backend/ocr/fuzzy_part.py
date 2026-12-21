@@ -69,6 +69,10 @@ def ocr_edit_distance(src: str, dst: str, cap: float = 9.0, mode: str = FREE) ->
         if c in _PUNCT:
             return PUNCT_INDEL
         if i == n - 1 and c in _TRAIL_NOISE:
+            # In STRICT mode (already matches a part family, e.g. 'HA12010'), only strip a stray
+            # trailing '1'/'I' line-graze artifact ('TA7136P1' -> 'TA7136P', '2SD7341' -> '2SD734').
+            if mode == STRICT and c not in ("1", "I"):
+                return _INF
             return EDGE_INDEL
         return EDGE_INDEL if (i == 0 and mode == FREE) else other
 
@@ -111,7 +115,8 @@ def _compatible(best: str, other: str, d_best: float, d_other: float) -> bool:
     and the earlier (curated, more common) lexicon entry is kept ('A1201' -> HA1201 over LA1201)."""
     if _KNOWN_PART_HINTS.get(best) != _KNOWN_PART_HINTS.get(other):
         return False
-    short, long_ = sorted((best, other), key=len)
+    a, b = best.replace("-", ""), other.replace("-", "")
+    short, long_ = sorted((a, b), key=len)
     return long_.startswith(short) or d_other == d_best
 
 
@@ -130,6 +135,8 @@ def fuzzy_known_part_scored(cand: str, mode: str = FREE) -> Tuple[Optional[str],
     scored: List[Tuple[float, str]] = []
     for ln in range(max(3, n - 3), n + 4):
         for p in _BY_LEN.get(ln, ()):
+            if mode == PREFIX and not p.startswith("1S"):
+                continue  # short bare numbers only recover clipped '1S' JIS diode prefixes ('2473' -> '1S2473')
             d = ocr_edit_distance(cand, p, cap=1.6, mode=mode)
             if d <= 1.6:
                 scored.append((d, p))

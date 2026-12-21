@@ -96,6 +96,9 @@ REPAIR_CASES = [
     ("1N4148", "1N4148"),
     ("NE5532", "NE5532"),
     ("TA7136P", "TA7136P"),
+    ("HA12010", "HA12010"),  # valid 5-digit IC must not be truncated to HA1201
+    ("A-7054P", "TA-7054P"),  # hyphen variants TA-7054P / TA7054P in lexicon must not self-cancel
+    ("1235", "1235"),  # bare 4-digit number must not hallucinate IC LA1235
 ]
 
 # Tokens that must NOT classify as a part number (values, refdes, clipped fragments)
