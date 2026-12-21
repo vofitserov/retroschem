@@ -11,7 +11,7 @@ import numpy as np
 from ...common.scale import ensure_scale, median_text_height, sheet_stroke_width, update_scale
 from ...models import CVOptions
 from ...vision_model.polarity_tta import refine_bjt_polarity
-from ..transistor_arrow import annotate_bjt_arrows
+from ..transistor_arrow import annotate_transistor_pixels
 from .annotate_stage import annotate_with_ocr
 from .context import LargeSheetContext, renumber_elements
 from .detect_stage import (
@@ -88,7 +88,7 @@ def _extract_large_schematic(
     )
     detect_missed_bridge_diodes(ctx)
     verify_diode_polarity(ctx)
-    annotate_bjt_arrows(ctx.elements, ctx.gray)
+    annotate_transistor_pixels(ctx.elements, ctx.gray)
     refine_bjt_polarity(ctx.bgr_work, ctx.elements, detector)
 
     # Step B: OCR annotation, then IC frame cleanup and pin extraction

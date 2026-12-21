@@ -144,13 +144,8 @@ def _arrow_on_profile(p: np.ndarray, r: float, s_in: int, stroke: float) -> Tupl
     return (1 if drop > rise else -1), mass, margin
 
 
-def bjt_arrow_verdict(
-    gray: np.ndarray,
-    bbox: Tuple[int, int, int, int],
-    c_pt: Pt,
-    e_pt: Pt,
-) -> ArrowVerdict:
-    """Arrow check for one BJT given the grayscale image (dark ink) and its C/E anchor points."""
+def _crop_ink(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
+    """(ink mask of the bbox + half a symbol of margin, crop x0, crop y0), Otsu-thresholded locally."""
     import cv2
 
     bx, by, bw, bh = bbox
@@ -160,11 +155,34 @@ def bjt_arrow_verdict(
     x1, y1 = min(W, bx + bw + pad), min(H, by + bh + pad)
     crop = gray[y0:y1, x0:x1]
     if crop.size == 0 or min(crop.shape[:2]) < 8:
-        return ArrowVerdict(None, None, 0.0, (0.0, 0.0))
+        return None, x0, y0
     if crop.ndim == 3:
         crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     _, binv = cv2.threshold(crop.astype(np.uint8), 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    ink = binv > 0
+    return binv > 0, x0, y0
+
+
+def body_ring(gray: np.ndarray, bbox: Tuple[int, int, int, int]) -> Optional[Tuple[float, float, float, float]]:
+    """(cx, cy, R, half-width) of a transistor's body circle in image coordinates, None if uncircled."""
+    ink, x0, y0 = _crop_ink(gray, bbox)
+    if ink is None:
+        return None
+    bx, by, bw, bh = bbox
+    ring = _fit_ring(ink, bx - x0 + 0.5 * bw, by - y0 + 0.5 * bh, 0.5 * float(max(8, min(bw, bh))))
+    return None if ring is None else (ring[0] + x0, ring[1] + y0, ring[2], ring[3])
+
+
+def bjt_arrow_verdict(
+    gray: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    c_pt: Pt,
+    e_pt: Pt,
+) -> ArrowVerdict:
+    """Arrow check for one BJT given the grayscale image (dark ink) and its C/E anchor points."""
+    ink, x0, y0 = _crop_ink(gray, bbox)
+    if ink is None:
+        return ArrowVerdict(None, None, 0.0, (0.0, 0.0))
+    bx, by, bw, bh = bbox
     bx, by = bx - x0, by - y0
     c_pt = (c_pt[0] - x0, c_pt[1] - y0)
     e_pt = (e_pt[0] - x0, e_pt[1] - y0)
@@ -210,17 +228,24 @@ def anchor_points(ports: Sequence[dict], min_conf: float = 0.25) -> Tuple[Option
     return c, e
 
 
-def annotate_bjt_arrows(elements: Sequence, gray: Optional[np.ndarray]) -> None:
-    """Record the arrow verdict on every npn/pnp element with C and E anchors (annotation only)."""
+def annotate_transistor_pixels(elements: Sequence, gray: Optional[np.ndarray]) -> None:
+    """Record pixel evidence on transistor elements: the fitted body circle (`body_ring`, all
+    transistors) and, for npn/pnp with C and E anchors, the arrowhead verdict."""
     if gray is None:
         return
     for el in elements:
+        if el.comp_type not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+            continue
+        bbox = tuple(int(v) for v in el.bbox)
+        ring = body_ring(gray, bbox)
+        if ring is not None:
+            el.annotations["body_ring"] = [round(v, 1) for v in ring]
         if el.comp_type not in ("npn", "pnp"):
             continue
         c_pt, e_pt = anchor_points(el.ports or ())
         if c_pt is None or e_pt is None:
             continue
-        v = bjt_arrow_verdict(gray, tuple(int(v) for v in el.bbox), c_pt, e_pt)
+        v = bjt_arrow_verdict(gray, bbox, c_pt, e_pt)
         el.annotations["arrow_polarity"] = v.polarity
         el.annotations["arrow_emitter"] = v.emitter
         el.annotations["arrow_margin"] = round(v.margin, 2)

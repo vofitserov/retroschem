@@ -976,11 +976,11 @@ def fuse_vision_and_vector_geometry(
     vis_elements: List[DetectedElement] = [
         _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
     ]
-    from ..vector_decomp.transistor_arrow import annotate_bjt_arrows
+    from ..vector_decomp.transistor_arrow import annotate_transistor_pixels
     from .detector import get_detector
     from .polarity_tta import refine_bjt_polarity
 
-    annotate_bjt_arrows(vis_elements, gray)
+    annotate_transistor_pixels(vis_elements, gray)
     if gray is not None:
         refine_bjt_polarity(gray, vis_elements, get_detector())
 

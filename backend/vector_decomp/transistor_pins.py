@@ -77,6 +77,20 @@ def best_rotation(
     return best_rot, best_cost
 
 
+def conventional_rotations(comp_type: str) -> Tuple[str, ...]:
+    """All 8 orientations, those drawing the emitter/source on the conventional side first (below
+    the collector for npn / n-channel, above it for pnp / p-channel). Only breaks exact ties, e.g.
+    two unnamed leads that fit C/E either way."""
+    want_e_below = comp_type in ("npn", "njf", "nmos")
+
+    def penalty(rot: str) -> int:
+        sd = stock_role_dirs(comp_type, rot)
+        e_below = sd["E"][1] > sd["C"][1] + 1e-6
+        return 0 if e_below == want_e_below else 1
+
+    return tuple(sorted(ALL_ROTATIONS, key=penalty))
+
+
 def rotation_preserving_roles(old_type: str, old_rot: str, new_type: str) -> str:
     """Orientation of `new_type` that keeps every role's pin on the side it had in (old_type, old_rot),
     e.g. npn R0 (C top) -> pnp M180 (C still top): a polarity change never swaps C and E nets."""
@@ -87,7 +101,12 @@ def rotation_preserving_roles(old_type: str, old_rot: str, new_type: str) -> str
 
 
 def _assign_by_direction(
-    roles: Sequence[str], nets: Sequence[str], net_dir: Dict[str, Tuple[float, float]], comp_type: str, rot: str
+    roles: Sequence[str],
+    nets: Sequence[str],
+    net_dir: Dict[str, Tuple[float, float]],
+    comp_type: str,
+    rot: str,
+    net_penalty: Optional[Dict[str, float]] = None,
 ) -> Tuple[Dict[str, str], float]:
     """Optimal role -> net assignment by lead direction for one orientation, with its cost."""
     sd = stock_role_dirs(comp_type, rot)
@@ -96,7 +115,7 @@ def _assign_by_direction(
         dx, dy = net_dir[n]
         dl = math.hypot(dx, dy) or 1.0
         for j, r in enumerate(roles):
-            cost[i, j] = (dx / dl - sd[r][0]) ** 2 + (dy / dl - sd[r][1]) ** 2
+            cost[i, j] = (dx / dl - sd[r][0]) ** 2 + (dy / dl - sd[r][1]) ** 2 + (net_penalty or {}).get(n, 0.0)
     ri, ci = linear_sum_assignment(cost)
     return {roles[j]: nets[i] for i, j in zip(ri, ci)}, float(cost[ri, ci].sum())
 
@@ -109,6 +128,7 @@ def resolve_transistor_pins(
     ports: Sequence[dict],
     is_anchored: Callable[[str], bool],
     cur_rot: str,
+    ring: Optional[Sequence[float]] = None,
 ) -> Tuple[Dict[str, str], str]:
     """Bind traced nets to transistor pins by identity and pick the matching orientation.
 
@@ -116,18 +136,41 @@ def resolve_transistor_pins(
     (name, x, y, conf). A role is NAMED by its keypoint touch, else by the lead touch nearest to its
     keypoint. Unnamed roles take the remaining lead nets by direction relative to the orientation
     implied by the named roles (with nothing named: the orientation + assignment fitting the leads
-    best, ties keeping `cur_rot`). Returns ({pin name: net}, orientation of all 8 best matching the
-    bound leads' directions).
+    best, ties keeping `cur_rot`). With a fitted body circle `ring` (cx, cy, R, ...), unnamed leads
+    must cross that circle: touches away from it (wires grazing the bbox corners) are ignored.
+    Returns ({pin name: net}, orientation of all 8 best matching the bound leads' directions).
     """
-    cx, cy = center
+    cx, cy = (float(ring[0]), float(ring[1])) if ring else center
+
+    def on_circle(t) -> bool:
+        d = math.hypot(float(t.x) - cx, float(t.y) - cy)
+        # rim touches sit just outside the drawn circle / the painted body mask
+        return not ring or 0.75 * ring[2] <= d <= max(1.15 * (ring[2] + ring[3]), 0.5 * size + 14.0)
+
     by_net: Dict[str, List[Tuple[float, float]]] = {}
+    lead_pts: Dict[str, List[Tuple[float, float]]] = {}
     for t in touches:
         by_net.setdefault(t.net_name, []).append((float(t.x), float(t.y)))
-    anchored = [n for n in by_net if is_anchored(n)]
-    cands = list(anchored) if len(anchored) >= 3 else list(by_net)
+        if on_circle(t):
+            lead_pts.setdefault(t.net_name, []).append((float(t.x), float(t.y)))
+    anchored = {n for n in by_net if is_anchored(n)}
+    penalty: Dict[str, float] = {}
+    # dead-end specks: a keypoint touch on an unanchored fragment right next to an anchored lead
+    specks = {
+        t.net_name
+        for t in touches
+        if t.from_keypoint and t.net_name not in anchored
+        and any(o.net_name in anchored and math.hypot(o.x - t.x, o.y - t.y) < 0.3 * size for o in touches)
+    }
+    if ring and lead_pts:
+        # with a fitted body circle every lead crossing it is a candidate; dead ends are less likely
+        cands = [n for n in lead_pts if n not in specks]
+        penalty = {n: 0.6 for n in cands if n not in anchored}
+    else:
+        cands = [n for n in by_net if n in anchored] if len(anchored) >= 3 else list(by_net)
     net_dir = {
         n: (sum(p[0] for p in pts) / len(pts) - cx, sum(p[1] for p in pts) / len(pts) - cy)
-        for n, pts in by_net.items()
+        for n, pts in {**by_net, **lead_pts}.items()
     }
     kp = {}
     for p in ports:
@@ -142,18 +185,24 @@ def resolve_transistor_pins(
         r = role_of(t.port_name) if t.from_keypoint else None
         if not r or r in named or r not in kp:
             continue
+        if t.net_name in specks:
+            continue
         if t.net_name not in cands:
-            if any(o.net_name in cands and math.hypot(o.x - t.x, o.y - t.y) < 0.3 * size for o in touches):
-                continue
             cands.append(t.net_name)
         named[r] = (t.net_name, kp[r][2], (float(t.x), float(t.y)))
     for r, (kx, ky, kc) in kp.items():
         if r in named:
             continue
         used = {v[0] for v in named.values()}
-        near = [(math.hypot(t.x - kx, t.y - ky), t.net_name) for t in touches if t.net_name in cands and t.net_name not in used]
-        if near and min(near)[0] <= 0.5 * size:
-            named[r] = (min(near)[1], 0.8 * kc, (kx, ky))
+        near = [(math.hypot(t.x - kx, t.y - ky), t) for t in touches if t.net_name in cands and t.net_name not in used]
+        if not near:
+            continue
+        d, t = min(near, key=lambda it: it[0])
+        # the lead touch must lie near the keypoint AND on the same side of the body
+        kdx, kdy, tdx, tdy = kx - cx, ky - cy, float(t.x) - cx, float(t.y) - cy
+        cos = (kdx * tdx + kdy * tdy) / ((math.hypot(kdx, kdy) * math.hypot(tdx, tdy)) or 1.0)
+        if d <= 0.5 * size and cos >= 0.8:
+            named[r] = (t.net_name, 0.8 * kc, (kx, ky))
     # two roles on one net only if their keypoints sit on clearly separate leads (colliding keypoints
     # on one lead are unreliable: both roles fall back to lead directions)
     collide = set()
@@ -177,11 +226,11 @@ def resolve_transistor_pins(
         ref_rot = best_rotation(comp_type, role_dir, prefer=(cur_rot,))[0]
     if rem_roles and rem_nets:
         if named:
-            assign, _ = _assign_by_direction(rem_roles, rem_nets, net_dir, comp_type, ref_rot)
+            assign, _ = _assign_by_direction(rem_roles, rem_nets, net_dir, comp_type, ref_rot, penalty)
         else:
             best = None
-            for rot in dict.fromkeys((cur_rot,) + ALL_ROTATIONS):
-                a, c = _assign_by_direction(rem_roles, rem_nets, net_dir, comp_type, rot)
+            for rot in dict.fromkeys((cur_rot,) + conventional_rotations(comp_type)):
+                a, c = _assign_by_direction(rem_roles, rem_nets, net_dir, comp_type, rot, penalty)
                 if best is None or c < best[1] - 1e-6:
                     best = (a, c, rot)
             assign, ref_rot = best[0], best[2]
@@ -196,7 +245,7 @@ def resolve_transistor_pins(
             continue
         best_t = None
         for t in touches:
-            if t.net_name not in cands:
+            if t.net_name not in cands or not on_circle(t):
                 continue
             dx, dy = float(t.x) - cx, float(t.y) - cy
             dl = math.hypot(dx, dy)

@@ -387,6 +387,8 @@ def tile_mode(args) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     yaxis = []
     tiles = load_gt()
+    if args.tiles:
+        tiles = [g for g in tiles if g["tile_id"] in set(args.tiles)]
     if args.limit:
         tiles = tiles[: args.limit]
     for i, g in enumerate(tiles):
@@ -493,6 +495,7 @@ def main() -> int:
     ap.add_argument("--full", action="store_true")
     ap.add_argument("--sheets", nargs="*", default=list(FULL_SHEETS))
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--tiles", nargs="*", default=None, help="only these tile ids (tile mode)")
     args = ap.parse_args()
     mode = "full" if args.full else "tiles"
     rows, meta = full_mode(args) if args.full else tile_mode(args)

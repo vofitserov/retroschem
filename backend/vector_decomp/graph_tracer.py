@@ -4360,6 +4360,7 @@ def _bind_transistor_pins(
         el.ports or (),
         lambda n: _is_anchored_net(n, c_idx, trace.net_to_comp_indices),
         (comp.rotation or "R0").upper(),
+        ring=(el.annotations or {}).get("body_ring"),
     )
     _set_rotation_preserving_pin_midpoint(comp, el, rot)
     return pin_nets

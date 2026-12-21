@@ -89,3 +89,34 @@ def test_part_number_polarity_weighed_against_pixel_evidence():
     el = _el("npn")
     _refine_comp_type_from_evidence(el, "njf", source="part_number")
     assert el.comp_type == "njf"
+
+
+def test_body_circle_ignores_wires_grazing_the_bbox_corner():
+    # SA-725 Q101-like: big circled npn, no keypoints; B left, C leaves right from the top-right,
+    # E down, plus a wire touching the top-left bbox corner (outside the circle)
+    ring = (5179.0, 1722.0, 123.0, 6.0)
+    touches = [
+        _t(5266, 1628, "N120"), _t(5279, 1641, "N120"),
+        _t(5051, 1716, "N133"), _t(5051, 1727, "N133"),
+        _t(5197, 1838, "N147"),
+        _t(5082, 1598, "N109"), _t(5052, 1602, "N109"),
+        _t(5180, 1846, "N146"), _t(5235, 1846, "N146"),
+    ]
+    pins, rot = resolve_transistor_pins("npn", (5179, 1722), 246, touches, [], lambda n: True, "R0", ring=ring)
+    assert pins["B"] == "N133" and pins["C"] == "N120" and pins["E"] in ("N146", "N147")
+    assert rot == "R0"
+
+
+def test_weak_keypoints_and_corner_touches_left_to_circle_leads():
+    # SA-725 Q901-like: keypoints below 0.5 conf, corner touches on the C net; B right, C up, E down
+    ring = (10258.0, 2615.0, 112.0, 6.0)
+    touches = [
+        _t(10190, 2673, "N107", "C"), _t(10322, 2592, "N187", "E"),
+        _t(10222, 2507, "N187"), _t(10204, 2515, "N187"), _t(10159, 2504, "N187"), _t(10146, 2516, "N187"),
+        _t(10372, 2623, "N251"), _t(10210, 2718, "N107"),
+    ]
+    ports = [{"name": "B", "x": 10219, "y": 2612, "conf": 0.42}, {"name": "C", "x": 10190, "y": 2673, "conf": 0.30},
+             {"name": "E", "x": 10322, "y": 2592, "conf": 0.42}]
+    pins, rot = resolve_transistor_pins("npn", (10258, 2615), 219, touches, ports, lambda n: True, "R0", ring=ring)
+    assert pins == {"B": "N251", "C": "N187", "E": "N107"}
+    assert rot == "M0"
