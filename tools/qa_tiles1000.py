@@ -275,8 +275,10 @@ def agree(tids: List[str]) -> Dict[str, Any]:
         if not (raw / "comp_a.json").exists() or not (raw / "comp_b.json").exists() or not lp.exists():
             continue
         n += 1
-        A = raw_comps(json.loads((raw / "comp_a.json").read_text()))
-        B = raw_comps(json.loads((raw / "comp_b.json").read_text()))
+        pa = raw / "comp_a_r1.json" if (raw / "comp_a_r1.json").exists() else raw / "comp_a.json"
+        pb = raw / "comp_b_r1.json" if (raw / "comp_b_r1.json").exists() else raw / "comp_b.json"
+        A = raw_comps(json.loads(pa.read_text()))
+        B = raw_comps(json.loads(pb.read_text()))
         lab = json.loads(lp.read_text())
         F = final_comps(lab)
         compare_sets(A, B, ab)

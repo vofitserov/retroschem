@@ -748,13 +748,22 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
     rep["pin_nets"] = {"oracle": o, "ext": e, "matched": both, "pins": len(keys)}
 
     # ---------------------------------------------------------------- ext ports
+    meta = cv_res.get("meta") or {}
+    work_w = float(meta.get("work_width") or w)
+    work_h = float(meta.get("work_height") or h)
+    sx = w / work_w if work_w > 0 else 1.0
+    sy = h / work_h if work_h > 0 else 1.0
+
     ports: List[Tuple[float, float, str]] = []
     for c in all_comps:
         if c.type == "ext_port" and c.source_bbox:
             x, y, bw, bh = c.source_bbox
             ports.append((x + bw / 2, y + bh / 2, c.refdes or c.value or ""))
-    for p in (cv_res.get("meta") or {}).get("external_ports") or []:
-        ports.append((float(p.get("x", -1e6)), float(p.get("y", -1e6)), str(p.get("name") or "")))
+    for p in meta.get("external_ports") or []:
+        px = p.get("x")
+        py = p.get("y")
+        if px is not None and py is not None:
+            ports.append((float(px) * sx, float(py) * sy, str(p.get("name") or "")))
     for lb in getattr(pred.sch, "labels", None) or []:
         x, y = pred.to_img(float(lb.x), float(lb.y))
         ports.append((x, y, str(lb.name or "")))
@@ -779,7 +788,7 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
         if not bb or len(bb) != 4 or not str(t.get("text") or "").strip():
             continue
         x, y, bw, bh = [float(v) for v in bb]
-        toks.append({"text": str(t["text"]), "bbox": (x, y, x + bw, y + bh), "dir": t.get("direction")})
+        toks.append({"text": str(t["text"]), "bbox": (x * sx, y * sy, (x + bw) * sx, (y + bh) * sy), "dir": t.get("direction")})
     tx_rep = defaultdict(lambda: {"gt": 0, "det": 0, "exact": 0})
     used = set()
     for gtxt in gt["texts"]:
