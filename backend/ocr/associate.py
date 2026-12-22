@@ -1083,7 +1083,7 @@ def _auto_scale_search_radius(
         if len(_non_ic_spans) >= 4:
             _med_span = float(np.median(_non_ic_spans))
             if _med_span > 58.0:
-                search_radius = max(search_radius, min(340.0, 2.65 * _med_span))
+                search_radius = max(search_radius, min(340.0, 2.80 * _med_span))
     return search_radius
 
 

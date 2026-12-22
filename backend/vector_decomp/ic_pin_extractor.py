@@ -1949,13 +1949,22 @@ def _fit_dip_pin_sequence(
         for i in range(1, len(s_list) - 1):
             ld = s_list[i]
             nnc = ld.get("nn_conf")
-            if nnc is None or float(nnc) >= 0.40 or ld.get("ocr_pin") is not None:
+            if nnc is None or ld.get("ocr_pin") is not None:
                 continue
             prev_ld, next_ld = s_list[i - 1], s_list[i + 1]
-            if float(prev_ld.get("nn_conf") or 0.0) >= 0.55 and float(next_ld.get("nn_conf") or 0.0) >= 0.55:
+            prev_nnc = float(prev_ld.get("nn_conf") or 0.0)
+            next_nnc = float(next_ld.get("nn_conf") or 0.0)
+            if prev_nnc >= 0.55 and next_nnc >= 0.55:
                 span = float(next_ld[axis_k]) - float(prev_ld[axis_k])
                 if span <= 1.35 * reg_pitch:
-                    drop_ids.add(id(ld))
+                    prev_ocr, next_ocr = prev_ld.get("ocr_pin"), next_ld.get("ocr_pin")
+                    consec_ocr = (
+                        prev_ocr is not None
+                        and next_ocr is not None
+                        and abs(int(next_ocr) - int(prev_ocr)) == 1
+                    )
+                    if float(nnc) < 0.40 or (consec_ocr and float(nnc) < min(prev_nnc, next_nnc)):
+                        drop_ids.add(id(ld))
     if drop_ids:
         leads[:] = [ld for ld in leads if id(ld) not in drop_ids]
         side_a = [ld for ld in side_a if id(ld) not in drop_ids]

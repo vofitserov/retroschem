@@ -161,35 +161,34 @@ def test_vector_decomp_esp_p37_uncircled_bjts_and_triangle_grounds():
     assert len(gnd_labels) >= 3
 
 
-def test_vector_decomp_blocking_oscillator_unified_transformer():
-    """te_BlockingOscillator.gif: unified multi-coil transformer (winding_count>=2), NOT split."""
+def test_vector_decomp_blocking_oscillator_coupled_windings():
+    """te_BlockingOscillator.gif: 2 coupled ind windings sharing a magnetic_group_id (iron core)."""
     body = _extract_real_via_api("te_BlockingOscillator.gif")
     comps = body["schematic"]["components"]
 
-    txs = [c for c in comps if c["type"] == "transformer"]
-    assert len(txs) == 1, f"Expected 1 unified transformer, got {txs}"
-    tx = txs[0]
-    assert tx["annotations"].get("winding_count", 0) >= 2
+    # Class-4 monolithic transformer is retired; coupled windings are independent `ind` components
+    assert not [c for c in comps if c["type"] == "transformer"]
 
-    # Confirm no separate inductor overlaps the unified transformer bbox in schematic area
-    tx_box = tx["source_bbox"]
-    assert tx_box is not None
-    tx_x0, tx_y0, tx_w, tx_h = tx_box
-    for c in comps:
-        if c["type"] == "ind" and c.get("source_bbox"):
-            ix, iy, iw, ih = c["source_bbox"]
-            overlaps_tx = not (ix + iw < tx_x0 or ix > tx_x0 + tx_w or iy + ih < tx_y0 or iy > tx_y0 + tx_h)
-            assert not overlaps_tx, f"Transformer was split into overlapping inductor {c}"
+    coupled_inds = [
+        c for c in comps
+        if c["type"] == "ind" and (c.get("annotations") or {}).get("magnetic_group_id")
+    ]
+    assert len(coupled_inds) >= 2, f"Expected >=2 coupled ind windings, got {coupled_inds}"
+    group_ids = {c["annotations"]["magnetic_group_id"] for c in coupled_inds}
+    assert len(group_ids) == 1, f"Expected windings in one magnetic group, got {group_ids}"
+    gid = next(iter(group_ids))
+    assert all(c["annotations"].get("core_type") == "iron" for c in coupled_inds)
+    rots = {c.get("rotation") for c in coupled_inds}
+    assert rots in ({"R90", "R270"}, {"R0", "R180"}), f"Expected facing winding orientations, got {rots}"
 
-    # Verify BC338 NPN transistor and LTspice transformer export directives/comments
+    # Verify BC338 NPN transistor and unified LTspice mutual-coupling K_<group> directive
     bc338s = [c for c in comps if c.get("part_number") == "BC338"]
     assert len(bc338s) >= 1
     assert bc338s[0]["type"] == "npn" and bc338s[0]["model"] == "BC338"
 
     asc = body["asc"]
-    tx_inst = (tx.get("refdes") or "").strip() or f"T_{tx['id']}"
-    assert f"K_{tx_inst} " in asc
-    assert f";Transformer {tx_inst} (" in asc
+    assert f"!K_{gid} " in asc
+    assert f";MagneticGroup {gid} (" in asc
     assert ".model BC338 NPN(" in asc
 
 
