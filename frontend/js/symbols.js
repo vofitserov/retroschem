@@ -167,25 +167,49 @@ export function getWorldPins(comp, symbolLib) {
 }
 
 function getCustomBBoxLocal(comp) {
+  const isInd = comp?.type === "ind" || comp?.type === "ind_tapped";
+  let box = null;
   if (Array.isArray(comp?.custom_bbox) && comp.custom_bbox.length === 4) {
-    return [
+    box = [
       Number(comp.custom_bbox[0]),
       Number(comp.custom_bbox[1]),
       Number(comp.custom_bbox[2]),
       Number(comp.custom_bbox[3]),
     ];
+    if (!isInd) return box;
   }
   if (Array.isArray(comp?.custom_pins) && comp.custom_pins.length > 0) {
-    const dxs = comp.custom_pins.map((p) => Number(p.dx) || 0);
-    const dys = comp.custom_pins.map((p) => Number(p.dy) || 0);
+    const dxs = comp.custom_pins.map((p) =>
+      p?.dx != null && Number.isFinite(Number(p.dx)) ? Number(p.dx) : 0
+    );
+    const dys = comp.custom_pins.map((p) =>
+      p?.dy != null && Number.isFinite(Number(p.dy)) ? Number(p.dy) : 0
+    );
     let x0 = Math.min(...dxs);
     let x1 = Math.max(...dxs);
     let y0 = Math.min(...dys);
     let y1 = Math.max(...dys);
-    if (x1 - x0 < 32) { x0 -= 16; x1 += 16; }
-    if (y1 - y0 < 32) { y0 -= 16; y1 += 16; }
+    if (isInd) {
+      // Encompass canonical R0 winding body [0, 16, 32, 96] plus taps on either side (dx < 0 or dx > 32)
+      x0 = Math.min(0, x0);
+      x1 = Math.max(32, x1);
+      y0 = Math.min(16, y0);
+      y1 = Math.max(96, y1);
+    } else {
+      if (x1 - x0 < 32) { x0 -= 16; x1 += 16; }
+      if (y1 - y0 < 32) { y0 -= 16; y1 += 16; }
+    }
+    if (box) {
+      return [
+        Math.min(box[0], x0),
+        Math.min(box[1], y0),
+        Math.max(box[2], x1),
+        Math.max(box[3], y1),
+      ];
+    }
     return [x0, y0, x1, y1];
   }
+  if (box) return box;
   if (isThreePinCrystal(comp)) {
     return [0, 0, 64, 64];
   }
@@ -764,15 +788,30 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
       poly(pts);
     }
     line(16, 88, 16, 96);
-    // Draw perpendicular center-tap / multi-tap lead(s) + crisp contact dot when tapped!
+    // Draw perpendicular center-tap / multi-tap lead(s) on EITHER side + crisp contact dot(s)
     const customTapPins = Array.isArray(comp.custom_pins)
-      ? comp.custom_pins.filter((cp) => String(cp?.name || "").toUpperCase().startsWith("TAP"))
+      ? comp.custom_pins.filter((cp) => {
+          const nm = String(cp?.name || "").toUpperCase();
+          return nm.startsWith("TAP") || nm === "CT";
+        })
       : [];
     const tapCoords = customTapPins.length > 0
-      ? customTapPins.map((cp) => [Number(cp.dx) || 48, Number(cp.dy) || 48])
+      ? customTapPins.map((cp) => [
+          cp?.dx != null && Number.isFinite(Number(cp.dx)) ? Number(cp.dx) : 48,
+          cp?.dy != null && Number.isFinite(Number(cp.dy)) ? Number(cp.dy) : 48,
+        ])
       : (ct === "ind_tapped" || comp.annotations?.is_tapped_coil ? [[48, 48]] : []);
+    ctx.fillStyle = strokeColor;
     for (const [tdx, tdy] of tapCoords) {
-      const bodyX = tdx >= 16 ? 26 : 16;
+      let bodyX = 16;
+      if (tdx >= 16) {
+        if (tdy >= 24 && tdy <= 88) {
+          const phase = (((tdy - 24) % 16) + 16) % 16;
+          bodyX = 16 + 10 * Math.sin((Math.PI * phase) / 16);
+        } else {
+          bodyX = 26;
+        }
+      }
       line(bodyX, tdy, tdx, tdy);
       const [dxDot, dyDot] = p(bodyX, tdy);
       ctx.beginPath();
@@ -1274,5 +1313,206 @@ export function drawNetLabel(ctx, lbl, { selected = false, lightMode = false } =
     ctx.textAlign = "center";
     ctx.fillText(lbl.name, lbl.x, lbl.y - 11);
   }
+  ctx.restore();
+}
+
+function getInductorWindingBodyWorld(comp) {
+  // Canonical R0 coil body (excluding end lead stubs & taps): spine x=16, bulge x=26, y=24..88
+  const corners = [
+    transformPoint(16, 24, comp.rotation),
+    transformPoint(26, 24, comp.rotation),
+    transformPoint(16, 88, comp.rotation),
+    transformPoint(26, 88, comp.rotation),
+  ];
+  const xs = corners.map((c) => comp.x + c[0]);
+  const ys = corners.map((c) => comp.y + c[1]);
+  return {
+    x0: Math.min(...xs),
+    y0: Math.min(...ys),
+    x1: Math.max(...xs),
+    y1: Math.max(...ys),
+  };
+}
+
+/**
+ * Draw magnetic core bars between coupled `ind` / `ind_tapped` windings that share
+ * `comp.annotations.magnetic_group_id`:
+ *   - "iron" (default): twin parallel solid lines (gap ~6 units)
+ *   - "ferrite": dashed parallel line(s)
+ *   - "tuning_slug": dashed core bar + classic vintage diagonal tuning arrow across core
+ *   - "air": no bar drawn
+ */
+export function drawMagneticCores(ctx, schematic, opts = {}) {
+  const comps = schematic?.components;
+  if (!Array.isArray(comps) || comps.length < 2) return;
+
+  const { lightMode = false } = opts;
+  const groups = new Map();
+  for (const comp of comps) {
+    if (comp?.type !== "ind" && comp?.type !== "ind_tapped") continue;
+    const rawGid = comp?.annotations?.magnetic_group_id;
+    const gid = rawGid != null ? String(rawGid).trim() : "";
+    if (!gid) continue;
+    if (!groups.has(gid)) groups.set(gid, []);
+    groups.get(gid).push(comp);
+  }
+  if (groups.size === 0) return;
+
+  const strokeColor = lightMode ? "#143d73" : "#f2c166";
+  const validCoreTypes = new Set(["iron", "ferrite", "tuning_slug", "air"]);
+
+  ctx.save();
+  ctx.strokeStyle = strokeColor;
+  ctx.fillStyle = strokeColor;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+
+    let coreType = "iron";
+    for (const c of members) {
+      const ct = String(c?.annotations?.core_type || "").trim().toLowerCase();
+      if (validCoreTypes.has(ct)) {
+        coreType = ct;
+        break;
+      }
+    }
+    if (coreType === "air") continue;
+
+    let axis = "";
+    for (const c of members) {
+      const ax = String(c?.annotations?.magnetic_axis || "").trim().toUpperCase();
+      if (ax === "V" || ax === "H") {
+        axis = ax;
+        break;
+      }
+    }
+    if (!axis) {
+      let horizCount = 0;
+      for (const c of members) {
+        const rot = String(c?.rotation || "R0").toUpperCase();
+        if (rot === "R90" || rot === "R270" || rot === "M90" || rot === "M270") {
+          horizCount += 1;
+        }
+      }
+      axis = horizCount * 2 > members.length ? "H" : "V";
+    }
+
+    const items = members.map((comp) => {
+      const b = getInductorWindingBodyWorld(comp);
+      if (axis === "V") {
+        return {
+          perp0: b.x0,
+          perp1: b.x1,
+          perpMid: (b.x0 + b.x1) / 2,
+          ax0: b.y0,
+          ax1: b.y1,
+        };
+      }
+      return {
+        perp0: b.y0,
+        perp1: b.y1,
+        perpMid: (b.y0 + b.y1) / 2,
+        ax0: b.x0,
+        ax1: b.x1,
+      };
+    });
+    items.sort((a, b) => a.perpMid - b.perpMid);
+
+    // Group coaxial stacked windings (within 12 units along perpendicular axis) into columns
+    const columns = [];
+    for (const it of items) {
+      const last = columns[columns.length - 1];
+      if (last && Math.abs(it.perpMid - last.perpMid) <= 12) {
+        last.perp0 = Math.min(last.perp0, it.perp0);
+        last.perp1 = Math.max(last.perp1, it.perp1);
+        last.perpMid = (last.perp0 + last.perp1) / 2;
+        last.ax0 = Math.min(last.ax0, it.ax0);
+        last.ax1 = Math.max(last.ax1, it.ax1);
+      } else {
+        columns.push({ ...it });
+      }
+    }
+
+    const strokeAxialLine = (perpPos, a0, a1) => {
+      ctx.beginPath();
+      if (axis === "V") {
+        ctx.moveTo(perpPos, a0);
+        ctx.lineTo(perpPos, a1);
+      } else {
+        ctx.moveTo(a0, perpPos);
+        ctx.lineTo(a1, perpPos);
+      }
+      ctx.stroke();
+    };
+
+    for (let i = 0; i < columns.length - 1; i++) {
+      const colA = columns[i];
+      const colB = columns[i + 1];
+      const ov0 = Math.max(colA.ax0, colB.ax0);
+      const ov1 = Math.min(colA.ax1, colB.ax1);
+      if (ov1 - ov0 < 8) continue;
+
+      const gapWidth = colB.perp0 - colA.perp1;
+      const midPerp = (colA.perp1 + colB.perp0) / 2;
+      const sep = Math.min(6, Math.max(3, Math.abs(gapWidth) * 0.35));
+
+      if (coreType === "iron") {
+        ctx.setLineDash([]);
+        ctx.lineWidth = 2.0;
+        strokeAxialLine(midPerp - sep / 2, ov0, ov1);
+        strokeAxialLine(midPerp + sep / 2, ov0, ov1);
+      } else if (coreType === "ferrite") {
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 2.0;
+        if (Math.abs(gapWidth) >= 12) {
+          strokeAxialLine(midPerp - sep / 2, ov0, ov1);
+          strokeAxialLine(midPerp + sep / 2, ov0, ov1);
+        } else {
+          strokeAxialLine(midPerp, ov0, ov1);
+        }
+      } else if (coreType === "tuning_slug") {
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 2.0;
+        if (Math.abs(gapWidth) >= 12) {
+          strokeAxialLine(midPerp - sep / 2, ov0, ov1);
+          strokeAxialLine(midPerp + sep / 2, ov0, ov1);
+        } else {
+          strokeAxialLine(midPerp, ov0, ov1);
+        }
+
+        // Classic vintage solid diagonal tuning arrow crossing through the core center
+        const mx = axis === "V" ? midPerp : (ov0 + ov1) / 2;
+        const my = axis === "V" ? (ov0 + ov1) / 2 : midPerp;
+        const ar = Math.min(18, Math.max(10, (ov1 - ov0) * 0.28));
+        const xStart = mx - ar;
+        const yStart = my + ar;
+        const xTip = mx + ar;
+        const yTip = my - ar;
+
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.moveTo(xStart, yStart);
+        ctx.lineTo(xTip, yTip);
+        ctx.stroke();
+
+        const invSqrt2 = Math.SQRT1_2;
+        const headLen = 7.5;
+        const headHalfW = 3.8;
+        const bx = xTip - headLen * invSqrt2;
+        const by = yTip + headLen * invSqrt2;
+        ctx.beginPath();
+        ctx.moveTo(xTip, yTip);
+        ctx.lineTo(bx + headHalfW * invSqrt2, by + headHalfW * invSqrt2);
+        ctx.lineTo(bx - headHalfW * invSqrt2, by - headHalfW * invSqrt2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  }
+
   ctx.restore();
 }
