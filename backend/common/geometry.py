@@ -1,26 +1,136 @@
-"""Shared low-level geometry & raster helpers.
+"""Shared low-level geometry, graph, & raster helpers.
 
 Single home for small utilities that were previously copy-pasted across modules
-(stroke-width estimators, IoU variants). Behaviour of each former copy is preserved
-exactly through explicit parameters at the call site.
+(stroke-width estimators, IoU variants, disjoint-set Union-Find, point-to-segment
+distance, 1D interval subtraction, auto grid scale, and base64 PNG encoding).
+Heavy dependencies (`cv2`, `numpy`) are imported lazily inside raster helpers so
+cold-startup callers such as `backend.netlist` stay pure-stdlib at import time.
 """
 from __future__ import annotations
 
-from typing import Optional, Sequence, Tuple
+import base64
+import math
+import statistics
+from typing import TYPE_CHECKING, Any, Dict, Generic, List, Optional, Sequence, Tuple, TypeVar
 
-import cv2
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 BBoxXYWH = Tuple[int, int, int, int]
+T = TypeVar("T")
+
+_AUTO_GRID_SCALE_TYPES = frozenset({"res", "varres", "ind", "npn", "pnp", "voltage"})
 
 
 # ---------------------------------------------------------------------------
-# Stroke width
+# Disjoint-set Union-Find
+# ---------------------------------------------------------------------------
+
+
+class UnionFind(Generic[T]):
+    """Path-compressing disjoint-set (Union-Find) for arbitrary hashable elements.
+
+    When `prefer_min=True`, `union(a, b)` attaches the larger root under the
+    smaller root (requires comparable keys such as ints or coordinate tuples)
+    for deterministic canonical root selection.
+    """
+
+    def __init__(self, *, prefer_min: bool = False) -> None:
+        self.parent: Dict[T, T] = {}
+        self._prefer_min = prefer_min
+
+    def add(self, x: T) -> None:
+        if x not in self.parent:
+            self.parent[x] = x
+
+    def find(self, x: T) -> T:
+        if x not in self.parent:
+            self.parent[x] = x
+            return x
+        root = x
+        while self.parent[root] != root:
+            root = self.parent[root]
+        curr = x
+        while curr != root:
+            nxt = self.parent[curr]
+            self.parent[curr] = root
+            curr = nxt
+        return root
+
+    def union(self, a: T, b: T) -> T:
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return ra
+        if self._prefer_min and rb < ra:  # type: ignore[operator]
+            ra, rb = rb, ra
+        self.parent[rb] = ra
+        return ra
+
+
+# ---------------------------------------------------------------------------
+# Segment distance, 1D intervals & schematic grid scale
+# ---------------------------------------------------------------------------
+
+
+def point_to_segment_dist(
+    px: float,
+    py: float,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+) -> float:
+    """Euclidean distance from point `(px, py)` to closed line segment `(x1, y1)-(x2, y2)`."""
+    dx = x2 - x1
+    dy = y2 - y1
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-6:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def subtract_open_intervals(
+    lo: int, hi: int, blockers: Sequence[Tuple[int, int]]
+) -> List[Tuple[int, int]]:
+    """Subtract open intervals `(b0, b1)` from `[lo, hi]`, returning remaining spans `[a, b]` with `b > a`."""
+    pieces: List[Tuple[int, int]] = [(lo, hi)]
+    for b0, b1 in blockers:
+        nxt: List[Tuple[int, int]] = []
+        for a, b in pieces:
+            if b <= b0 or a >= b1:
+                nxt.append((a, b))
+            else:
+                if a < b0:
+                    nxt.append((a, b0))
+                if b > b1:
+                    nxt.append((b1, b))
+        pieces = nxt
+        if not pieces:
+            break
+    return [(a, b) for a, b in pieces if b > a]
+
+
+def auto_grid_scale(elements: Sequence[Any], width: int) -> float:
+    """Default image-px -> schematic-grid scale from median passive/BJT span (shared by layers & tiled_layered)."""
+    spans = [
+        max(el.bbox[2], el.bbox[3])
+        for el in elements
+        if el.comp_type in _AUTO_GRID_SCALE_TYPES
+    ]
+    if spans:
+        med_span = float(statistics.median(spans))
+        return float(min(2.2, max(0.75, 80.0 / max(24.0, med_span))))
+    return float(min(2.0, max(0.75, 800.0 / max(320.0, float(width)))))
+
+
+# ---------------------------------------------------------------------------
+# Stroke width & raster encoding (lazy cv2/numpy imports)
 # ---------------------------------------------------------------------------
 
 
 def stroke_width(
-    binary: Optional[np.ndarray],
+    binary: Optional["np.ndarray"],
     *,
     percentile: Optional[float] = None,
     offset: float = -0.15,
@@ -34,6 +144,9 @@ def stroke_width(
 
     `percentile=None` uses the median; result is `clamp(2 * stat + offset, lo, hi)`.
     """
+    import cv2
+    import numpy as np
+
     if binary is None or binary.size == 0 or not np.any(binary > 0):
         return default
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
@@ -46,13 +159,16 @@ def stroke_width(
 
 
 def local_stroke_width(
-    ink: np.ndarray,
+    ink: "np.ndarray",
     bbox: BBoxXYWH,
     *,
     default: float = 2.5,
     round_pad: bool = False,
 ) -> float:
     """Stroke width (75th pct of distance transform) in a padded window around `bbox`."""
+    import cv2
+    import numpy as np
+
     h, w = ink.shape[:2]
     bx, by, bw, bh = bbox
     raw_pad = 0.35 * max(bw, bh)
@@ -67,6 +183,16 @@ def local_stroke_width(
     if nz.size < 10:
         return default
     return max(1.5, min(6.5, float(np.percentile(nz, 75)) * 2.0))
+
+
+def encode_png_b64(img: "np.ndarray") -> str:
+    """Encode an image array as a `data:image/png;base64,...` URI (empty string on failure)."""
+    import cv2
+
+    ok, buf = cv2.imencode(".png", img)
+    if not ok:
+        return ""
+    return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
 
 
 # ---------------------------------------------------------------------------

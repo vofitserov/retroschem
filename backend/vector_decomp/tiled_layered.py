@@ -35,7 +35,6 @@ Per sheet:
 
 from __future__ import annotations
 
-import base64
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -49,6 +48,13 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from ..common.geometry import (
+    UnionFind,
+    auto_grid_scale,
+    encode_png_b64,
+    iou_cover_xywh,
+    subtract_open_intervals,
+)
 from ..models import (
     CVOptions,
     ComponentModel,
@@ -104,14 +110,7 @@ class _TileJob:
 # --------------------------------------------------------------------------- per-tile worker
 def _auto_grid_scale(comp_layer: Any, w: int) -> float:
     """Same formula as layers.extract_line_layer (so `grid_scale_mult` can pin grid_scale to S)."""
-    spans = [
-        max(el.bbox[2], el.bbox[3])
-        for el in comp_layer.elements
-        if el.comp_type in ("res", "varres", "ind", "npn", "pnp", "voltage")
-    ]
-    if spans:
-        return float(np.clip(80.0 / max(24.0, float(np.median(spans))), 0.75, 2.2))
-    return float(np.clip(800.0 / max(320.0, float(w)), 0.75, 2.0))
+    return auto_grid_scale(comp_layer.elements, w)
 
 
 def _run_one_tile(
@@ -416,80 +415,37 @@ def _clip_wire_excluding(
     cw, base_cuts = base
     x1, y1, x2, y2 = cw
 
-    if y1 == y2 and x1 != x2:
-        y = y1
-        lo, hi = min(x1, x2), max(x1, x2)
-        has_lo_cut = any(c[0] == "x" and c[1] == lo and c[3] == 0 for c in base_cuts)
-        has_hi_cut = any(c[0] == "x" and c[1] == hi and c[3] == 1 for c in base_cuts)
-        holes = sorted(
-            (r[0], r[2])
-            for r in excl_rects
-            if _in_half_open(y, r[1], r[3], r[3] >= sheet_y_max) and r[0] < hi and r[2] > lo
-        )
+    is_h = y1 == y2 and x1 != x2
+    is_v = x1 == x2 and y1 != y2
+    if is_h or is_v:
+        axis = "x" if is_h else "y"
+        const = y1 if is_h else x1
+        lo, hi = (min(x1, x2), max(x1, x2)) if is_h else (min(y1, y2), max(y1, y2))
+        has_lo_cut = any(c[0] == axis and c[1] == lo and c[3] == 0 for c in base_cuts)
+        has_hi_cut = any(c[0] == axis and c[1] == hi and c[3] == 1 for c in base_cuts)
+        if is_h:
+            holes = [
+                (r[0], r[2])
+                for r in excl_rects
+                if _in_half_open(const, r[1], r[3], r[3] >= sheet_y_max) and r[0] < hi and r[2] > lo
+            ]
+        else:
+            holes = [
+                (r[1], r[3])
+                for r in excl_rects
+                if _in_half_open(const, r[0], r[2], r[2] >= sheet_x_max) and r[1] < hi and r[3] > lo
+            ]
         if not holes:
             return [base]
         out: List[Tuple[Tuple[int, int, int, int], List[Tuple[str, int, int, int]]]] = []
-        cur = lo
-        cur_from_hole = False
-        for a, b in holes:
-            if a > cur:
-                cuts: List[Tuple[str, int, int, int]] = []
-                if cur_from_hole:
-                    cuts.append(("x", cur, y, 0))
-                elif cur == lo and has_lo_cut:
-                    cuts.append(("x", lo, y, 0))
-                cuts.append(("x", a, y, 1))
-                out.append(((cur, y, a, y), cuts))
-            if b > cur:
-                cur = b
-                cur_from_hole = True
-        if cur < hi:
-            cuts = []
-            if cur_from_hole:
-                cuts.append(("x", cur, y, 0))
-            elif cur == lo and has_lo_cut:
-                cuts.append(("x", lo, y, 0))
-            if has_hi_cut:
-                cuts.append(("x", hi, y, 1))
-            out.append(((cur, y, hi, y), cuts))
-        return out
-
-    if x1 == x2 and y1 != y2:
-        x = x1
-        lo, hi = min(y1, y2), max(y1, y2)
-        has_lo_cut = any(c[0] == "y" and c[1] == lo and c[3] == 0 for c in base_cuts)
-        has_hi_cut = any(c[0] == "y" and c[1] == hi and c[3] == 1 for c in base_cuts)
-        holes = sorted(
-            (r[1], r[3])
-            for r in excl_rects
-            if _in_half_open(x, r[0], r[2], r[2] >= sheet_x_max) and r[1] < hi and r[3] > lo
-        )
-        if not holes:
-            return [base]
-        out = []
-        cur = lo
-        cur_from_hole = False
-        for a, b in holes:
-            if a > cur:
-                cuts = []
-                if cur_from_hole:
-                    cuts.append(("y", cur, x, 0))
-                elif cur == lo and has_lo_cut:
-                    cuts.append(("y", lo, x, 0))
-                cuts.append(("y", a, x, 1))
-                out.append(((x, cur, x, a), cuts))
-            if b > cur:
-                cur = b
-                cur_from_hole = True
-        if cur < hi:
-            cuts = []
-            if cur_from_hole:
-                cuts.append(("y", cur, x, 0))
-            elif cur == lo and has_lo_cut:
-                cuts.append(("y", lo, x, 0))
-            if has_hi_cut:
-                cuts.append(("y", hi, x, 1))
-            out.append(((x, cur, x, hi), cuts))
+        for a, b in subtract_open_intervals(lo, hi, holes):
+            cuts: List[Tuple[str, int, int, int]] = []
+            if a > lo or has_lo_cut:
+                cuts.append((axis, a, const, 0))
+            if b < hi or has_hi_cut:
+                cuts.append((axis, b, const, 1))
+            seg = (a, const, b, const) if is_h else (const, a, const, b)
+            out.append((seg, cuts))
         return out
 
     mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
@@ -607,9 +563,10 @@ class _SeamWireGuard:
         labels: Sequence[Tuple[int, int]] = (),
     ) -> None:
         from ..vintage_library import get_component_world_pins
-        from .graph_tracer import _GridWireIndex, _get_ic_world_boxes
+        from .grid_layout import _GridWireIndex
+        from .ic_geometry import _get_ic_world_boxes
 
-        self._parent: Dict[Tuple[int, int], Tuple[int, int]] = {}
+        self._uf: UnionFind[Tuple[int, int]] = UnionFind(prefer_min=True)
         self._group_members: Dict[Tuple[int, int], Set[str]] = {}
         self._groups_ready: bool = False
 
@@ -682,7 +639,7 @@ class _SeamWireGuard:
                         self._union_pts(pt, wp1)
 
         # 4. Snapshot initial net ids and populate _GridWireIndex
-        for pt in list(self._parent.keys()):
+        for pt in list(self._uf.parent.keys()):
             r = self._find(pt)
             self._group_members.setdefault(r, {self._net_id(r)})
         self._groups_ready = True
@@ -714,33 +671,22 @@ class _SeamWireGuard:
         return f"S{root[0]}_{root[1]}"
 
     def _ensure(self, pt: Tuple[int, int]) -> None:
-        if pt not in self._parent:
-            self._parent[pt] = pt
+        self._uf.add(pt)
 
     def _find(self, pt: Tuple[int, int]) -> Tuple[int, int]:
-        self._ensure(pt)
-        root = pt
-        while self._parent[root] != root:
-            root = self._parent[root]
-        cur = pt
-        while self._parent[cur] != root:
-            nxt = self._parent[cur]
-            self._parent[cur] = root
-            cur = nxt
-        return root
+        return self._uf.find(pt)
 
     def _union_pts(self, a: Tuple[int, int], b: Tuple[int, int]) -> Tuple[int, int]:
-        ra, rb = self._find(a), self._find(b)
+        ra, rb = self._uf.find(a), self._uf.find(b)
         if ra == rb:
             return ra
-        if rb < ra:
-            ra, rb = rb, ra
-        self._parent[rb] = ra
+        new_root = self._uf.union(ra, rb)
+        other_root = rb if new_root == ra else ra
         if self._groups_ready:
-            ma = self._group_members.get(ra, {self._net_id(ra)})
-            mb = self._group_members.pop(rb, {self._net_id(rb)})
-            self._group_members[ra] = ma | mb
-        return ra
+            ma = self._group_members.get(new_root, {self._net_id(new_root)})
+            mb = self._group_members.pop(other_root, {self._net_id(other_root)})
+            self._group_members[new_root] = ma | mb
+        return new_root
 
     def try_bridge(
         self,
@@ -962,29 +908,66 @@ def _straighten_seam_jogs(
     stitching whenever one attached seam-crossing segment ends in a pure degree-1
     NetLabelModel (e.g. GND '0') OR turns cleanly into a perpendicular wire at a
     plain corner — strictly verifying zero conflicts with all other wires, pins,
-    junctions, labels, and IC bodies!
+    junctions, labels, and IC/op-amp/core obstacles in O(1) via `_GridWireIndex`!
     """
     if not jog_specs or not wires:
         return wires, 0
+    from .grid_layout import _GridWireIndex
+    from .ic_geometry import _get_ic_world_boxes
+
     pins = set(_pin_points(comps))
     jset = {(int(x), int(y)) for x, y in junctions}
     lbl_by_pt: Dict[Tuple[int, int], List[NetLabelModel]] = defaultdict(list)
     for lb in labels:
         lbl_by_pt[(int(lb.x), int(lb.y))].append(lb)
 
-    # Build quick IC world boxes so shifted segments never cross an IC interior
-    ic_boxes: List[Tuple[int, int, int, int]] = []
-    for c in comps:
-        if c.type in ("ic", "opamp", "opamp2") and c.custom_bbox and len(c.custom_bbox) == 4:
-            bx0, by0, bx1, by1 = c.custom_bbox
-            ic_boxes.append((int(c.x + bx0), int(c.y + by0), int(c.x + bx1), int(c.y + by1)))
+    ic_world_boxes = _get_ic_world_boxes(comps)
+    wire_idx = _GridWireIndex(ic_world_boxes=ic_world_boxes, track_accepted=False)
+    for pt in pins:
+        wire_idx.add_pin(pt, "__pin__")
+    for pt, lbs in lbl_by_pt.items():
+        if lbs:
+            wire_idx.add_pin(pt, "__lbl__")
+
+    juncs_by_y: Dict[int, List[int]] = defaultdict(list)
+    juncs_by_x: Dict[int, List[int]] = defaultdict(list)
+    for jx, jy in jset:
+        juncs_by_y[jy].append(jx)
+        juncs_by_x[jx].append(jy)
 
     # Normalize wire list into mutable list of canonical (x1, y1, x2, y2) with p1 <= p2
     cur: List[Optional[Tuple[int, int, int, int]]] = []
+    incident_by_pt: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
+    diag_endpoints: List[Tuple[int, int, int]] = []  # (x, y, wi) for any rare non-orthogonal wires
     for x1, y1, x2, y2 in wires:
         if (x1, y1) == (x2, y2):
             continue
-        cur.append((x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1))
+        nw = (x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1)
+        wi = len(cur)
+        cur.append(nw)
+        incident_by_pt[(nw[0], nw[1])].add(wi)
+        incident_by_pt[(nw[2], nw[3])].add(wi)
+        if nw[0] == nw[2] or nw[1] == nw[3]:
+            wire_idx.index_existing(nw[0], nw[1], nw[2], nw[3], f"w{wi}")
+        else:
+            diag_endpoints.append((nw[0], nw[1], wi))
+            diag_endpoints.append((nw[2], nw[3], wi))
+
+    def _drop_wire(wi: int) -> None:
+        old_w = cur[wi]
+        if old_w is not None:
+            wire_idx.unindex(old_w[0], old_w[1], old_w[2], old_w[3], f"w{wi}")
+            incident_by_pt[(old_w[0], old_w[1])].discard(wi)
+            incident_by_pt[(old_w[2], old_w[3])].discard(wi)
+            cur[wi] = None
+
+    def _set_wire(wi: int, p_a: Tuple[int, int], p_b: Tuple[int, int]) -> None:
+        _drop_wire(wi)
+        nw = (p_a[0], p_a[1], p_b[0], p_b[1]) if p_a <= p_b else (p_b[0], p_b[1], p_a[0], p_a[1])
+        cur[wi] = nw
+        wire_idx.index_existing(nw[0], nw[1], nw[2], nw[3], f"w{wi}")
+        incident_by_pt[(nw[0], nw[1])].add(wi)
+        incident_by_pt[(nw[2], nw[3])].add(wi)
 
     def _seg_conflicts(
         a: Tuple[int, int],
@@ -992,96 +975,62 @@ def _straighten_seam_jogs(
         ignore_idxs: set[int],
         allow_end: Optional[Tuple[int, int]] = None,
     ) -> bool:
-        x1, y1 = a
-        x2, y2 = b
-        if a == b or (x1 != x2 and y1 != y2):
-            return True
-        lo_x, hi_x = min(x1, x2), max(x1, x2)
-        lo_y, hi_y = min(y1, y2), max(y1, y2)
-        for ix0, iy0, ix1, iy1 in ic_boxes:
-            if y1 == y2 and iy0 < y1 < iy1 and lo_x < ix1 and hi_x > ix0:
-                return True
-            if x1 == x2 and ix0 < x1 < ix1 and lo_y < iy1 and hi_y > iy0:
-                return True
-        for pt in pins:
-            if pt == allow_end:
-                continue
-            if y1 == y2 and pt[1] == y1 and lo_x <= pt[0] <= hi_x:
-                return True
-            if x1 == x2 and pt[0] == x1 and lo_y <= pt[1] <= hi_y:
-                return True
-        for pt, lbs in lbl_by_pt.items():
-            if not lbs or pt == allow_end:
-                continue
-            if y1 == y2 and pt[1] == y1 and lo_x <= pt[0] <= hi_x:
-                return True
-            if x1 == x2 and pt[0] == x1 and lo_y <= pt[1] <= hi_y:
-                return True
-        for wi, w in enumerate(cur):
-            if w is None or wi in ignore_idxs:
-                continue
-            wx1, wy1, wx2, wy2 = w
-            if y1 == y2:
-                if wy1 == wy2 == y1:
-                    ov_lo, ov_hi = max(lo_x, wx1), min(hi_x, wx2)
-                    if ov_hi > ov_lo:
-                        return True
-                    if ov_hi == ov_lo and (ov_lo, y1) != allow_end:
-                        return True
-                if wx1 == wx2 and lo_x <= wx1 <= hi_x and wy1 <= y1 <= wy2:
-                    # Reject landing an endpoint directly on a foreign perpendicular wire
-                    if (wx1, y1) in (a, b) and (wx1, y1) != allow_end:
-                        return True
-                    # Reject hitting an endpoint of a perpendicular wire along our span
-                    if y1 in (wy1, wy2) and (wx1, y1) != allow_end:
-                        return True
-            else:
-                if wx1 == wx2 == x1:
-                    ov_lo, ov_hi = max(lo_y, wy1), min(hi_y, wy2)
-                    if ov_hi > ov_lo:
-                        return True
-                    if ov_hi == ov_lo and (x1, ov_lo) != allow_end:
-                        return True
-                if wy1 == wy2 and lo_y <= wy1 <= hi_y and wx1 <= x1 <= wx2:
-                    if (x1, wy1) in (a, b) and (x1, wy1) != allow_end:
-                        return True
-                    if x1 in (wx1, wx2) and (x1, wy1) != allow_end:
-                        return True
-        return False
+        ignore_tags = {f"w{i}" for i in ignore_idxs}
+        return wire_idx.conflicts(
+            a[0], a[1], b[0], b[1], "__cand__", allowed_nets=ignore_tags, allow_end=allow_end
+        )
 
     def _find_incident(pt: Tuple[int, int]) -> List[int]:
-        out = []
-        for wi, w in enumerate(cur):
-            if w is not None and ((w[0], w[1]) == pt or (w[2], w[3]) == pt):
-                out.append(wi)
-        return out
+        return [wi for wi in incident_by_pt.get(pt, ()) if cur[wi] is not None]
 
     def _has_interior_touch(w_idx: int) -> bool:
         w = cur[w_idx]
         if w is None:
             return True
         wx1, wy1, wx2, wy2 = w
-        for pt in pins | jset:
-            if wy1 == wy2 and pt[1] == wy1 and wx1 < pt[0] < wx2:
+        self_tag = f"w{w_idx}"
+        if wy1 == wy2:
+            if any(wx1 < px < wx2 for px, _ in wire_idx.pins_by_y.get(wy1, ())):
                 return True
-            if wx1 == wx2 and pt[0] == wx1 and wy1 < pt[1] < wy2:
+            if any(wx1 < jx < wx2 for jx in juncs_by_y.get(wy1, ())):
                 return True
-        for pt, lbs in lbl_by_pt.items():
-            if not lbs:
-                continue
-            if wy1 == wy2 and pt[1] == wy1 and wx1 < pt[0] < wx2:
+            if any(
+                tag != self_tag and (wx1 < lo < wx2 or wx1 < hi < wx2)
+                for lo, hi, tag in wire_idx.h_wires_by_y.get(wy1, ())
+            ):
                 return True
-            if wx1 == wx2 and pt[0] == wx1 and wy1 < pt[1] < wy2:
+            if any(
+                tag != self_tag and wx1 < vx < wx2
+                for vx, tag in wire_idx.v_endpoints_by_y.get(wy1, ())
+            ):
                 return True
-        for oi, ow in enumerate(cur):
-            if ow is None or oi == w_idx:
-                continue
-            ox1, oy1, ox2, oy2 = ow
-            for ep in ((ox1, oy1), (ox2, oy2)):
-                if wy1 == wy2 and ep[1] == wy1 and wx1 < ep[0] < wx2:
-                    return True
-                if wx1 == wx2 and ep[0] == wx1 and wy1 < ep[1] < wy2:
-                    return True
+            if diag_endpoints and any(
+                oi != w_idx and cur[oi] is not None and dy == wy1 and wx1 < dx < wx2
+                for dx, dy, oi in diag_endpoints
+            ):
+                return True
+            return False
+        if wx1 == wx2:
+            if any(wy1 < py < wy2 for py, _ in wire_idx.pins_by_x.get(wx1, ())):
+                return True
+            if any(wy1 < jy < wy2 for jy in juncs_by_x.get(wx1, ())):
+                return True
+            if any(
+                tag != self_tag and (wy1 < lo < wy2 or wy1 < hi < wy2)
+                for lo, hi, tag in wire_idx.v_wires_by_x.get(wx1, ())
+            ):
+                return True
+            if any(
+                tag != self_tag and wy1 < hy < wy2
+                for hy, tag in wire_idx.h_endpoints_by_x.get(wx1, ())
+            ):
+                return True
+            if diag_endpoints and any(
+                oi != w_idx and cur[oi] is not None and dx == wx1 and wy1 < dy < wy2
+                for dx, dy, oi in diag_endpoints
+            ):
+                return True
+            return False
         return False
 
     fixed = 0
@@ -1091,7 +1040,7 @@ def _straighten_seam_jogs(
         p0 = (b, a0) if axis == "x" else (a0, b)
         p1 = (b, a1) if axis == "x" else (a1, b)
         jog_key = (p0[0], p0[1], p1[0], p1[1]) if p0 <= p1 else (p1[0], p1[1], p0[0], p0[1])
-        jog_idx = next((wi for wi, w in enumerate(cur) if w == jog_key), None)
+        jog_idx = next((wi for wi in incident_by_pt.get(p0, ()) if cur[wi] == jog_key), None)
         if jog_idx is None:
             continue
 
@@ -1123,12 +1072,14 @@ def _straighten_seam_jogs(
                     continue
                 if _seg_conflicts(dst_p, far_new, {jog_idx, seg_idx}, allow_end=dst_p):
                     continue
-                cur[jog_idx] = None
-                cur[seg_idx] = (dst_p[0], dst_p[1], far_new[0], far_new[1]) if dst_p <= far_new else (far_new[0], far_new[1], dst_p[0], dst_p[1])
+                _drop_wire(jog_idx)
+                _set_wire(seg_idx, dst_p, far_new)
                 moved_lbs = lbl_by_pt.pop(far_p, [])
+                wire_idx.remove_pin(far_p, "__lbl__")
                 for lb in moved_lbs:
                     lb.x, lb.y = int(far_new[0]), int(far_new[1])
                 lbl_by_pt[far_new].extend(moved_lbs)
+                wire_idx.add_pin(far_new, "__lbl__")
                 fixed += 1
                 break
 
@@ -1153,13 +1104,33 @@ def _straighten_seam_jogs(
                     continue
                 if _seg_conflicts(other_p, far_new, {jog_idx, seg_idx, perp_idx}, allow_end=other_p):
                     continue
-                cur[jog_idx] = None
-                cur[seg_idx] = (dst_p[0], dst_p[1], far_new[0], far_new[1]) if dst_p <= far_new else (far_new[0], far_new[1], dst_p[0], dst_p[1])
-                cur[perp_idx] = (other_p[0], other_p[1], far_new[0], far_new[1]) if other_p <= far_new else (far_new[0], far_new[1], other_p[0], other_p[1])
+                _drop_wire(jog_idx)
+                _set_wire(seg_idx, dst_p, far_new)
+                _set_wire(perp_idx, other_p, far_new)
                 fixed += 1
                 break
 
     return [w for w in cur if w is not None], fixed
+
+
+def _enforce_connected_with_nets(
+    wires: List[Tuple[int, int, int, int]],
+    comps: Sequence[ComponentModel],
+    junctions: Sequence[Tuple[int, int]],
+    labels: List[NetLabelModel],
+) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel], Dict[Tuple[int, int], str]]:
+    """Enforce zero-dangling / component-anchored wires using lightweight `extract_point_to_net`
+    and return surviving `(x1, y1, x2, y2, net_name)` tuples + `point_to_net` for junction reuse."""
+    from ..netlist import extract_point_to_net
+    from .grid_layout import enforce_strictly_connected_wires
+
+    w_models = [WireModel(id=f"w{i}", x1=a, y1=b, x2=c, y2=d) for i, (a, b, c, d) in enumerate(wires)]
+    j_models = [JunctionModel(x=x, y=y) for x, y in junctions]
+    point_to_net = extract_point_to_net(comps, w_models, j_models, labels, include_nc_pins=True)
+    w5 = [(a, b, c, d, point_to_net.get((a, b), f"_n{i}")) for i, (a, b, c, d) in enumerate(wires)]
+    pins = set(_pin_points(comps))
+    kept, kept_labels = enforce_strictly_connected_wires(w5, comp_pin_points=pins, labels=labels)
+    return list(kept), list(kept_labels), point_to_net
 
 
 def _enforce_connected(
@@ -1169,20 +1140,8 @@ def _enforce_connected(
     labels: List[NetLabelModel],
 ) -> Tuple[List[Tuple[int, int, int, int]], List[NetLabelModel]]:
     """Re-apply the layered path's zero-dangling / component-anchored wire invariant on the stitched sheet."""
-    from ..netlist import extract_topology
-    from .graph_tracer import enforce_strictly_connected_wires
-
-    tmp = SchematicModel(
-        components=list(comps),
-        wires=[WireModel(id=f"w{i}", x1=a, y1=b, x2=c, y2=d) for i, (a, b, c, d) in enumerate(wires)],
-        junctions=[JunctionModel(x=x, y=y) for x, y in junctions],
-        labels=list(labels),
-    )
-    topo = extract_topology(tmp)
-    w5 = [(a, b, c, d, topo.point_to_net.get((a, b), f"_n{i}")) for i, (a, b, c, d) in enumerate(wires)]
-    pins = set(_pin_points(comps))
-    kept, kept_labels = enforce_strictly_connected_wires(w5, comp_pin_points=pins, labels=labels)
-    return [(int(a), int(b), int(c), int(d)) for a, b, c, d, _n in kept], list(kept_labels)
+    kept, kept_labels, _ = _enforce_connected_with_nets(wires, comps, junctions, labels)
+    return [(int(a), int(b), int(c), int(d)) for a, b, c, d, _n in kept], kept_labels
 
 
 def _rebuild_clean_junctions(
@@ -1190,26 +1149,39 @@ def _rebuild_clean_junctions(
     comps: Sequence[ComponentModel],
     labels: Sequence[NetLabelModel],
     seed_junctions: Sequence[Tuple[int, int]] = (),
+    *,
+    precomputed_point_to_net: Optional[Dict[Tuple[int, int], str]] = None,
+    wire_nets: Optional[Sequence[Tuple[int, int, int, int, str]]] = None,
 ) -> Tuple[List[JunctionModel], Any]:
-    """Emit junctions strictly at degree >= 3 same-net intersections while preserving 4-way dot junctions."""
-    from ..netlist import extract_topology
-    from ..vintage_library import get_component_world_pins
-    from .graph_tracer import _emit_clean_same_net_junctions
+    """Emit junctions strictly at degree >= 3 same-net intersections while preserving 4-way dot junctions.
 
-    seed_j = [JunctionModel(x=x, y=y) for x, y in sorted(set(seed_junctions))]
-    tmp = SchematicModel(components=list(comps), wires=list(wire_models), junctions=seed_j, labels=list(labels))
-    topo = extract_topology(tmp)
-    accepted = [
-        (int(w.x1), int(w.y1), int(w.x2), int(w.y2), topo.point_to_net.get((int(w.x1), int(w.y1)), f"_w{i}"))
-        for i, w in enumerate(wire_models)
-    ]
+    When `precomputed_point_to_net` (and optional `wire_nets`) is supplied from the
+    preceding connectivity pass, skips redundant full-sheet `extract_topology` completely.
+    """
+    from ..netlist import extract_point_to_net
+    from ..vintage_library import get_component_world_pins
+    from .grid_layout import _emit_clean_same_net_junctions
+
+    if precomputed_point_to_net is None:
+        seed_j = [JunctionModel(x=x, y=y) for x, y in sorted(set(seed_junctions))]
+        point_to_net = extract_point_to_net(comps, wire_models, seed_j, labels, include_nc_pins=True)
+    else:
+        point_to_net = precomputed_point_to_net
+
+    if wire_nets is not None:
+        accepted = list(wire_nets)
+    else:
+        accepted = [
+            (int(w.x1), int(w.y1), int(w.x2), int(w.y2), point_to_net.get((int(w.x1), int(w.y1)), f"_w{i}"))
+            for i, w in enumerate(wire_models)
+        ]
+
     pin_coord_to_tnet: Dict[Tuple[int, int], str] = {}
     for c in comps:
-        pnets = topo.component_pin_nets.get(c.id, {})
         try:
             for p in get_component_world_pins(c):
                 pt = (int(p["x"]), int(p["y"]))
-                tn = pnets.get(p["name"])
+                tn = point_to_net.get(pt)
                 if tn:
                     pin_coord_to_tnet[pt] = tn
         except Exception:
@@ -1220,7 +1192,7 @@ def _rebuild_clean_junctions(
             )
             continue
     juncs = _emit_clean_same_net_junctions(accepted, pin_coord_to_tnet)
-    return juncs, topo
+    return juncs, None
 
 
 # --------------------------------------------------------------------------- sheet-level OCR & metadata
@@ -1333,7 +1305,6 @@ def _dedupe_sheet_tokens(
     for _, tok in cands:
         x0, y0, bw, bh = tok.bbox
         x1, y1 = x0 + bw, y0 + bh
-        a1 = float(max(1, bw * bh))
         gx0, gx1 = x0 // cell - 1, x1 // cell + 1
         gy0, gy1 = y0 // cell - 1, y1 // cell + 1
         dup = False
@@ -1342,18 +1313,10 @@ def _dedupe_sheet_tokens(
             for gx in range(gx0, gx1 + 1):
                 for ki in grid.get((gx, gy), ()):
                     ot = kept[ki]
-                    ox0, oy0, obw, obh = ot.bbox
-                    ox1, oy1 = ox0 + obw, oy0 + obh
-                    ix0, iy0 = max(x0, ox0), max(y0, oy0)
-                    ix1, iy1 = min(x1, ox1), min(y1, oy1)
-                    if ix1 > ix0 and iy1 > iy0:
-                        inter = float((ix1 - ix0) * (iy1 - iy0))
-                        a2 = float(max(1, obw * obh))
-                        iou = inter / max(1.0, a1 + a2 - inter)
-                        cov = inter / max(1.0, min(a1, a2))
-                        if iou >= 0.38 or cov >= 0.62:
-                            dup = True
-                            break
+                    iou, cov_a, cov_b = iou_cover_xywh(tok.bbox, ot.bbox)
+                    if iou >= 0.38 or max(cov_a, cov_b) >= 0.62:
+                        dup = True
+                        break
                     if math.hypot(tok.cx - ot.cx, tok.cy - ot.cy) <= 18.0:
                         o_up = ot.text.strip().upper()
                         if t_up == o_up or (t_up and o_up and (t_up in o_up or o_up in t_up)):
@@ -1514,11 +1477,7 @@ def _sync_ic_pin_nets(components: Sequence[ComponentModel], topo: Any) -> None:
                 ip["net"] = net_val
 
 
-def _encode_png_b64(img: np.ndarray) -> str:
-    ok, buf = cv2.imencode(".png", img)
-    if not ok:
-        return ""
-    return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+_encode_png_b64 = encode_png_b64
 
 
 def _build_compact_vector_svg(
@@ -1689,9 +1648,9 @@ def _build_layers_meta(
 ) -> Dict[str, Any]:
     """Build exact 5-stage `meta['layers']` catalog matching single-tile `layers.py`."""
     from .external_ports import ExternalPort
-    from .graph_tracer import GraphTraceResult, TraceSegment, TracedJunction
     from .layers import build_layers_catalog
     from .ocr_annotator import classify_token_category
+    from .wire_mask import GraphTraceResult, TraceSegment, TracedJunction
 
     cat_counts: Counter = Counter()
     dir_counts: Counter = Counter()
@@ -2251,20 +2210,40 @@ def extract_tiled_layered(
     wires = _merge_collinear_at_crossings(wires, seed_junctions=junctions, protected_pts=prot_pts)
 
     pruned = 0
+    pre_p2n: Optional[Dict[Tuple[int, int], str]] = None
+    kept_w5: Optional[List[Tuple[int, int, int, int, str]]] = None
     if enforce_conn:
         n0 = len(wires)
-        wires, labels = _enforce_connected(wires, components, junctions, labels)
-        pruned = n0 - len(wires)
+        kept_w5, labels, pre_p2n = _enforce_connected_with_nets(wires, components, junctions, labels)
+        pruned = n0 - len(kept_w5)
 
     seen = set()
     wire_models: List[WireModel] = []
-    for x1, y1, x2, y2 in wires:
-        key = (x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1)
-        if key in seen or (x1 == x2 and y1 == y2):
-            continue
-        seen.add(key)
-        wire_models.append(WireModel(id=f"w{len(wire_models) + 1}", x1=key[0], y1=key[1], x2=key[2], y2=key[3]))
-    junction_models, _topo_pre = _rebuild_clean_junctions(wire_models, components, labels, seed_junctions=junctions)
+    deduped_w5: Optional[List[Tuple[int, int, int, int, str]]] = [] if kept_w5 is not None else None
+    if kept_w5 is not None:
+        for x1, y1, x2, y2, wnet in kept_w5:
+            a, b, c, d = int(x1), int(y1), int(x2), int(y2)
+            key = (a, b, c, d) if (a, b) <= (c, d) else (c, d, a, b)
+            if key in seen or (a == c and b == d):
+                continue
+            seen.add(key)
+            wire_models.append(WireModel(id=f"w{len(wire_models) + 1}", x1=key[0], y1=key[1], x2=key[2], y2=key[3]))
+            deduped_w5.append((key[0], key[1], key[2], key[3], wnet))
+    else:
+        for x1, y1, x2, y2 in wires:
+            key = (x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1)
+            if key in seen or (x1 == x2 and y1 == y2):
+                continue
+            seen.add(key)
+            wire_models.append(WireModel(id=f"w{len(wire_models) + 1}", x1=key[0], y1=key[1], x2=key[2], y2=key[3]))
+    junction_models, _ = _rebuild_clean_junctions(
+        wire_models,
+        components,
+        labels,
+        seed_junctions=junctions,
+        precomputed_point_to_net=pre_p2n,
+        wire_nets=deduped_w5,
+    )
     t_stitch = time.perf_counter() - t2
 
     # ------------------------------------------------------------------ sheet-level OCR & reporting

@@ -40,7 +40,6 @@ outlines never confuse component recognition or wire tracing:
 
 from __future__ import annotations
 
-import base64
 import copy
 import math
 import re
@@ -93,7 +92,8 @@ from .ocr_annotator import (
 from .schema import AnnotatedTextToken, DetectedElement, VecJunction, VecRect, VecSegment, VectorGraph
 from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
-from ..common.geometry import iou_xywh, stroke_width
+from ..common.color import non_neutral_ink_mask
+from ..common.geometry import auto_grid_scale, encode_png_b64, iou_cover_xywh, iou_xywh, stroke_width
 import logging
 
 _log = logging.getLogger(__name__)
@@ -1554,112 +1554,63 @@ def _trim_cap_junction_overhang(det: Any, sym_bin: np.ndarray, juncs_v: Sequence
     bx, by, bw, bh = det.bbox
     if not juncs_v or bw < 16 or bh < 16:
         return
-    cx_m0 = max(0, bx + int(round(0.15 * bw)))
-    cx_m1 = min(w, bx + int(round(0.85 * bw)))
-    cy_m0 = max(0, by + int(round(0.15 * bh)))
-    cy_m1 = min(h, by + int(round(0.85 * bh)))
-    pinch_max_w = max(9, int(round(0.35 * bw)))
-    plate_min_w = max(14, int(round(0.55 * bw)))
-    pinch_max_h = max(9, int(round(0.35 * bh)))
-    plate_min_h = max(14, int(round(0.55 * bh)))
+    cx_m0, cx_m1 = max(0, bx + int(round(0.15 * bw))), min(w, bx + int(round(0.85 * bw)))
+    cy_m0, cy_m1 = max(0, by + int(round(0.15 * bh))), min(h, by + int(round(0.85 * bh)))
+    pinch_max_w, plate_min_w = max(9, int(round(0.35 * bw))), max(14, int(round(0.55 * bw)))
+    pinch_max_h, plate_min_h = max(9, int(round(0.35 * bh))), max(14, int(round(0.55 * bh)))
+
     for jv in juncs_v:
         jx, jy = float(jv.x), float(jv.y)
-        if bx <= jx <= bx + bw and 0.0 < (float(by) - jy) <= 14.0 and bh >= 24:
-            max_trim = min(10, bh - 20)
-            pinch_y: Optional[int] = None
-            for dy_t in range(max_trim + 1):
-                ry = by + dy_t
-                if 0 <= ry < h:
-                    rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
-                    if rw_ink <= pinch_max_w:
-                        pinch_y = ry
-                    elif pinch_y is not None and rw_ink >= plate_min_w:
+        sides = (
+            (True, False, bx <= jx <= bx + bw and 0.0 < (float(by) - jy) <= 14.0 and bh >= 24),
+            (True, True, bx <= jx <= bx + bw and 0.0 < (jy - float(by + bh)) <= 14.0 and bh >= 24),
+            (False, False, by <= jy <= by + bh and 0.0 < (float(bx) - jx) <= 14.0 and bw >= 24),
+            (False, True, by <= jy <= by + bh and 0.0 < (jx - float(bx + bw)) <= 14.0 and bw >= 24),
+        )
+        for is_y, is_hi, matched in sides:
+            if not matched:
+                continue
+            b0, span, limit = (by, bh, h) if is_y else (bx, bw, w)
+            pinch_max, plate_min = (pinch_max_w, plate_min_w) if is_y else (pinch_max_h, plate_min_h)
+            step = -1 if is_hi else 1
+            edge = (b0 + span - 1) if is_hi else b0
+            line_ink = (
+                (lambda c: int(np.count_nonzero(sym_bin[c, cx_m0:cx_m1])))
+                if is_y
+                else (lambda c: int(np.count_nonzero(sym_bin[cy_m0:cy_m1, c])))
+            )
+            pinch: Optional[int] = None
+            for dt in range(min(10, span - 20) + 1):
+                c = edge + step * dt
+                if 0 <= c < limit:
+                    ink = line_ink(c)
+                    if ink <= pinch_max:
+                        pinch = c
+                    elif pinch is not None and ink >= plate_min:
                         break
-            if pinch_y is not None and pinch_y > by:
-                plate_below = any(
-                    int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
-                    for py_c in range(pinch_y + 1, min(h, pinch_y + 7))
-                )
-                if plate_below:
-                    new_bh = (by + bh) - pinch_y
-                    if new_bh >= 20:
-                        det.bbox = (bx, pinch_y, bw, new_bh)
-                        by, bh = pinch_y, new_bh
-                        for kp in det.keypoints[:2]:
-                            if float(kp.y) < float(by) + 1.0:
-                                kp.y = float(by) + 2.0
-        elif bx <= jx <= bx + bw and 0.0 < (jy - float(by + bh)) <= 14.0 and bh >= 24:
-            max_trim = min(10, bh - 20)
-            pinch_y = None
-            for dy_t in range(max_trim + 1):
-                ry = (by + bh - 1) - dy_t
-                if 0 <= ry < h:
-                    rw_ink = int(np.count_nonzero(sym_bin[ry, cx_m0:cx_m1]))
-                    if rw_ink <= pinch_max_w:
-                        pinch_y = ry
-                    elif pinch_y is not None and rw_ink >= plate_min_w:
-                        break
-            if pinch_y is not None and pinch_y < (by + bh - 1):
-                plate_above = any(
-                    int(np.count_nonzero(sym_bin[py_c, cx_m0:cx_m1])) >= plate_min_w
-                    for py_c in range(max(0, pinch_y - 6), pinch_y)
-                )
-                if plate_above:
-                    new_bh = (pinch_y + 1) - by
-                    if new_bh >= 20:
-                        det.bbox = (bx, by, bw, new_bh)
-                        bh = new_bh
-                        for kp in det.keypoints[:2]:
-                            if float(kp.y) > float(by + bh) - 1.0:
-                                kp.y = float(by + bh) - 2.0
-        elif by <= jy <= by + bh and 0.0 < (float(bx) - jx) <= 14.0 and bw >= 24:
-            max_trim = min(10, bw - 20)
-            pinch_x: Optional[int] = None
-            for dx_t in range(max_trim + 1):
-                rx = bx + dx_t
-                if 0 <= rx < w:
-                    rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
-                    if rh_ink <= pinch_max_h:
-                        pinch_x = rx
-                    elif pinch_x is not None and rh_ink >= plate_min_h:
-                        break
-            if pinch_x is not None and pinch_x > bx:
-                plate_right = any(
-                    int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
-                    for px_c in range(pinch_x + 1, min(w, pinch_x + 7))
-                )
-                if plate_right:
-                    new_bw = (bx + bw) - pinch_x
-                    if new_bw >= 20:
-                        det.bbox = (pinch_x, by, new_bw, bh)
-                        bx, bw = pinch_x, new_bw
-                        for kp in det.keypoints[:2]:
-                            if float(kp.x) < float(bx) + 1.0:
-                                kp.x = float(bx) + 2.0
-        elif by <= jy <= by + bh and 0.0 < (jx - float(bx + bw)) <= 14.0 and bw >= 24:
-            max_trim = min(10, bw - 20)
-            pinch_x = None
-            for dx_t in range(max_trim + 1):
-                rx = (bx + bw - 1) - dx_t
-                if 0 <= rx < w:
-                    rh_ink = int(np.count_nonzero(sym_bin[cy_m0:cy_m1, rx]))
-                    if rh_ink <= pinch_max_h:
-                        pinch_x = rx
-                    elif pinch_x is not None and rh_ink >= plate_min_h:
-                        break
-            if pinch_x is not None and pinch_x < (bx + bw - 1):
-                plate_left = any(
-                    int(np.count_nonzero(sym_bin[cy_m0:cy_m1, px_c])) >= plate_min_h
-                    for px_c in range(max(0, pinch_x - 6), pinch_x)
-                )
-                if plate_left:
-                    new_bw = (pinch_x + 1) - bx
-                    if new_bw >= 20:
-                        det.bbox = (bx, by, new_bw, bh)
-                        bw = new_bw
-                        for kp in det.keypoints[:2]:
-                            if float(kp.x) > float(bx + bw) - 1.0:
-                                kp.x = float(bx + bw) - 2.0
+            if pinch is None or pinch == edge:
+                break
+            plate_rng = range(max(0, pinch - 6), pinch) if is_hi else range(pinch + 1, min(limit, pinch + 7))
+            if not any(line_ink(pc) >= plate_min for pc in plate_rng):
+                break
+            new_span = ((pinch + 1) - b0) if is_hi else ((b0 + span) - pinch)
+            if new_span < 20:
+                break
+            new_b0 = b0 if is_hi else pinch
+            if is_y:
+                by, bh = new_b0, new_span
+            else:
+                bx, bw = new_b0, new_span
+            det.bbox = (bx, by, bw, bh)
+            attr = "y" if is_y else "x"
+            lo_f, hi_f = (float(by), float(by + bh)) if is_y else (float(bx), float(bx + bw))
+            for kp in det.keypoints[:2]:
+                val = float(getattr(kp, attr))
+                if is_hi and val > hi_f - 1.0:
+                    setattr(kp, attr, hi_f - 2.0)
+                elif not is_hi and val < lo_f + 1.0:
+                    setattr(kp, attr, lo_f + 2.0)
+            break
 
 
 def _rescue_low_conf_diode_dets(
@@ -2020,7 +1971,7 @@ def _build_layer4_rail_and_port_flags(
 
 
 def _strip_red_annotation_ink(no_text_binary: np.ndarray, bg_layer: "BackgroundLayer") -> np.ndarray:
-    """On 2-colour red+black sheets (near-zero green/blue ink) all wires are black and chromatic red pixels are
+    """On 2-colour (single-hue-annotated + black) sheets all wires are black and chromatic pixels are
     annotations (voltage callouts, section bars) that can bridge pins: strip them from the wire mask and heal
     crossing black wires. B&W scans and multi-colour images are returned unchanged."""
     wire_no_text_bin = no_text_binary
@@ -2033,28 +1984,27 @@ def _strip_red_annotation_ink(no_text_binary: np.ndarray, bg_layer: "BackgroundL
         _obgr = bg_layer.orig_bgr
         _step = max(1, max(_obgr.shape[:2]) // 600)
         _sub = _obgr[::_step, ::_step]
-        _sb = _sub[:, :, 0].astype(np.int16)
-        _sg = _sub[:, :, 1].astype(np.int16)
-        _sr = _sub[:, :, 2].astype(np.int16)
-        _rf = float((((_sr - _sg) >= 34) & ((_sr - _sb) >= 28) & (_sr >= 110)).mean())
-        _gf = float((((_sg - _sr) >= 34) & ((_sg - _sb) >= 28) & (_sg >= 110)).mean())
-        _bf = float((((_sb - _sr) >= 34) & ((_sb - _sg) >= 28) & (_sb >= 110)).mean())
-        if _rf >= 0.004 and _gf < 0.001 and _bf < 0.001:
-            _b = _obgr[:, :, 0].astype(np.int16)
-            _g = _obgr[:, :, 1].astype(np.int16)
-            _r = _obgr[:, :, 2].astype(np.int16)
-            _red_ann = ((_r - _g) >= 34) & ((_r - _b) >= 28) & (_r >= 110)
-            _red_mask = ((wire_no_text_bin > 0) & _red_ann).astype(np.uint8) * 255
-            if np.any(_red_mask):
-                _stripped = wire_no_text_bin.copy()
-                _stripped[_red_mask > 0] = 0
-                wire_no_text_bin, _ = heal_wire_intersections_across_mask(
-                    wire_no_text_bin,
-                    _red_mask,
-                    _stripped,
-                    stroke_w=bg_layer.stroke_width,
-                    max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
-                )
+        _sub_chr = non_neutral_ink_mask(_sub, sensitivity="default")
+        if float(_sub_chr.mean()) >= 0.004:
+            # Verify single-hue annotation (not a multi-colour schematic with e.g. green wires + red symbols)
+            _dom = np.argmax(_sub[_sub_chr], axis=1)
+            _total = max(1, int(_sub.shape[0] * _sub.shape[1]))
+            _dom_counts = np.bincount(_dom, minlength=3)
+            _top_ch = int(np.argmax(_dom_counts))
+            _other_frac = float((int(_dom_counts.sum()) - int(_dom_counts[_top_ch])) / _total)
+            if float(_dom_counts[_top_ch] / _total) >= 0.004 and _other_frac < 0.001:
+                _chr_ann = non_neutral_ink_mask(_obgr, sensitivity="default")
+                _chr_mask = ((wire_no_text_bin > 0) & _chr_ann).astype(np.uint8) * 255
+                if np.any(_chr_mask):
+                    _stripped = wire_no_text_bin.copy()
+                    _stripped[_chr_mask > 0] = 0
+                    wire_no_text_bin, _ = heal_wire_intersections_across_mask(
+                        wire_no_text_bin,
+                        _chr_mask,
+                        _stripped,
+                        stroke_w=bg_layer.stroke_width,
+                        max_bridge_gap=max(14, int(round(bg_layer.stroke_width * 5.0))),
+                    )
     return wire_no_text_bin
 
 
@@ -2077,16 +2027,7 @@ def extract_line_layer(
     """
     h, w = text_layer.no_text_binary.shape[:2]
 
-    spans = [
-        max(el.bbox[2], el.bbox[3])
-        for el in comp_layer.elements
-        if el.comp_type in ("res", "varres", "ind", "npn", "pnp", "voltage")
-    ]
-    if spans:
-        med_span = float(np.median(spans))
-        auto_scale = float(np.clip(80.0 / max(24.0, med_span), 0.75, 2.2))
-    else:
-        auto_scale = float(np.clip(800.0 / max(320.0, float(w)), 0.75, 2.0))
+    auto_scale = auto_grid_scale(comp_layer.elements, w)
     grid_scale = auto_scale * float(grid_scale_mult)
     offset_x = 48.0 + float(grid_phase_offset[0])
     offset_y = 48.0 + float(grid_phase_offset[1])
@@ -2780,17 +2721,12 @@ def label_circuit_from_layers(
                     for rtok in rescued_v:
                         if not rtok.category:
                             rtok.category = classify_token_category(rtok)
-                        rx, ry, rw, rh = rtok.bbox
-                        ra = float(max(1, rw * rh))
                         skip_new = False
                         filtered_toks: List[AnnotatedTextToken] = []
                         for ot in tokens_work:
-                            ox, oy, ow, oh = ot.bbox
-                            ix0, iy0 = max(rx, ox), max(ry, oy)
-                            ix1, iy1 = min(rx + rw, ox + ow), min(ry + rh, oy + oh)
-                            if ix1 > ix0 and iy1 > iy0:
-                                inter = float((ix1 - ix0) * (iy1 - iy0))
-                                cov = inter / float(max(1.0, min(ra, float(max(1, ow * oh)))))
+                            _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
+                            cov = max(cov_r, cov_o)
+                            if cov > 0.0:
                                 if cov >= 0.40 and ot.role == rtok.role:
                                     if (
                                         (len(ot.text) > len(rtok.text) and ot.text.upper().startswith(rtok.text.upper()))
@@ -2833,17 +2769,12 @@ def label_circuit_from_layers(
                 for rtok in rescued_ref_toks:
                     if not rtok.category:
                         rtok.category = classify_token_category(rtok)
-                    rx, ry, rw, rh = rtok.bbox
-                    ra = float(max(1, rw * rh))
                     skip_new = False
                     filtered_toks_r: List[AnnotatedTextToken] = []
                     for ot in tokens_work:
-                        ox, oy, ow, oh = ot.bbox
-                        ix0, iy0 = max(rx, ox), max(ry, oy)
-                        ix1, iy1 = min(rx + rw, ox + ow), min(ry + rh, oy + oh)
-                        if ix1 > ix0 and iy1 > iy0:
-                            inter = float((ix1 - ix0) * (iy1 - iy0))
-                            cov = inter / float(max(1.0, min(ra, float(max(1, ow * oh)))))
+                        _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
+                        cov = max(cov_r, cov_o)
+                        if cov > 0.0:
                             if cov >= 0.45 and ot.role == "refdes":
                                 if ot.score >= rtok.score - 0.04:
                                     skip_new = True
@@ -3226,11 +3157,7 @@ def _run_layered_decomposition(
 # Diagnostic Layer Previews
 # ---------------------------------------------------------------------------
 
-def _encode_png_b64(img: np.ndarray) -> str:
-    ok, buf = cv2.imencode(".png", img)
-    if not ok:
-        return ""
-    return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+_encode_png_b64 = encode_png_b64
 
 
 def render_layer_previews(decomp: LayeredDecomposition) -> Dict[str, str]:
