@@ -344,6 +344,7 @@ def load_all_exclusions(training_root: Optional[Path] = None) -> Dict[str, Any]:
       1. `training/golden_eval/manifest.json` (frozen 15-tile golden benchmark)
       2. `training/tiles_1000_gt/manifest.json` (`split == 'eval'` 20 held-out tiles)
       3. `training/gemini_ocr_dataset/manifest.json` (`split == 'val'` 10 frozen OCR tiles)
+      4. `training/coil_bench/manifest.json` (frozen held-out coil-winding benchmark)
     """
     troot = Path(training_root) if training_root is not None else TRAINING_ROOT
     tile_ids: Set[str] = set()
@@ -392,6 +393,43 @@ def load_all_exclusions(training_root: Optional[Path] = None) -> Dict[str, Any]:
                 sha = str(t.get("image_sha256") or "").strip()
                 if sha:
                     sha256s.add(sha)
+
+    # 4. Frozen coil_bench
+    cp = troot / "coil_bench" / "manifest.json"
+    if cp.is_file():
+        cm = json.loads(cp.read_text(encoding="utf-8"))
+        excl = cm.get("exclusions") or {}
+        tile_ids.update(
+            str(tid).strip() for tid in (excl.get("all_excluded_tile_ids") or ()) if str(tid).strip()
+        )
+        excl_shas = excl.get("excluded_image_sha256s") or {}
+        if isinstance(excl_shas, dict):
+            sha256s.update(str(s).strip() for s in excl_shas.keys() if str(s).strip())
+        elif isinstance(excl_shas, list):
+            sha256s.update(str(s).strip() for s in excl_shas if str(s).strip())
+        for sid, rects in (excl.get("exclusion_rects_by_schematic") or {}).items():
+            for r in rects or ():
+                if isinstance(r, list) and len(r) == 4:
+                    rect = tuple(int(v) for v in r)
+                    bucket = rects_by_schematic.setdefault(str(sid), [])
+                    if rect not in bucket:
+                        bucket.append(rect)
+        for t in cm.get("tiles") or ():
+            for k in ("tile_id", "source_tile_id"):
+                tid = str(t.get(k) or "").strip()
+                if tid:
+                    tile_ids.add(tid)
+            sha = str(t.get("image_sha256") or "").strip()
+            if sha:
+                sha256s.add(sha)
+            xyxy = t.get("native_xyxy")
+            sid = str(t.get("schematic_id") or "").strip()
+            if sid and isinstance(xyxy, list) and len(xyxy) == 4:
+                x0, y0, x1, y1 = (int(v) for v in xyxy)
+                rect = (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+                bucket = rects_by_schematic.setdefault(sid, [])
+                if rect not in bucket:
+                    bucket.append(rect)
 
     return {
         "excluded_tile_ids": tile_ids,
