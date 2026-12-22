@@ -278,8 +278,8 @@ def test_enrich_ic_elements_caches_associate_vision_ic_pins_and_frame_snap(monke
     assert enriched == 3
     for el_id in ("ic_rect", "ic_badge", "op_tri"):
         assert assoc_calls[el_id] == 1, f"Expected _associate_vision_ic_pins once for {el_id}, got {assoc_calls}"
-    # Each element snapped at most once (ic_rect, ic_badge, and op_tri in _maybe_reclassify_boxed_opamp_as_ic)
-    assert snap_calls <= 3, f"Expected <= 3 snap_ic_bbox_to_frame calls (1 per IC/opamp), got {snap_calls}"
+    # Each unique bbox snapped at most once (ic_rect pre- & post-snap, ic_badge, and op_tri)
+    assert snap_calls <= 4, f"Expected <= 4 snap_ic_bbox_to_frame calls (1 per unique bbox), got {snap_calls}"
     assert ic_rect.annotations.get("ic_pin_source") == "nn"
     assert len(ic_rect.annotations.get("ic_pins") or []) == 8
     assert ic_badge.annotations.get("ic_pin_source") == "nn"

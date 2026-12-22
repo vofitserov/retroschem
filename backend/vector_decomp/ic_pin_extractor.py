@@ -455,8 +455,6 @@ def _snap_ic_frame_cached(
     res = (snapped, valid)
     if snap_cache is not None:
         snap_cache[key] = res
-        if valid and snapped != key and snapped not in snap_cache:
-            snap_cache[snapped] = (snapped, True)
     return res
 
 
@@ -4677,7 +4675,7 @@ def _screen_ic_element(
     ic_pool_all: List[DetectedElement],
     *,
     snap_cache: Optional[_SnapCache] = None,
-    assoc_cache: Optional[Dict[int, List[Any]]] = None,
+    assoc_cache: Optional[Dict[Tuple[int, str, Tuple[int, int, int, int], int], List[Any]]] = None,
 ) -> bool:
     """Validate / snap one `ic` element in-place. Returns True when it should be dropped."""
     cache = assoc_cache if assoc_cache is not None else {}
@@ -4685,7 +4683,7 @@ def _screen_ic_element(
     def _has_nn_ic_pins() -> bool:
         if not vision_ic_pins:
             return False
-        key = id(el)
+        key = (id(el), el.comp_type, tuple(int(v) for v in el.bbox), len(ic_pool_all))
         if key not in cache:
             cache[key] = _associate_vision_ic_pins(
                 el, el.bbox, vision_ic_pins, ic_pool_all, clean_bin=clean_bin, _snap_cache=snap_cache
@@ -4739,7 +4737,7 @@ def _prefilter_and_snap_ic_elements(
     vision_ic_pins: Optional[Sequence[Any]],
     *,
     snap_cache: Optional[_SnapCache] = None,
-    assoc_cache: Optional[Dict[int, List[Any]]] = None,
+    assoc_cache: Optional[Dict[Tuple[int, str, Tuple[int, int, int, int], int], List[Any]]] = None,
 ) -> None:
     """Reclassify boxed op-amps, drop false-positive ICs and snap IC frames."""
     drop_indices: List[int] = []
@@ -4822,7 +4820,7 @@ def enrich_ic_elements_with_pins(
     """
     clean_bin = _strip_chromatic_red_pink(binary, bgr)
     snap_cache: _SnapCache = {}
-    assoc_cache: Dict[int, List[Any]] = {}
+    assoc_cache: Dict[Tuple[int, str, Tuple[int, int, int, int], int], List[Any]] = {}
     if isinstance(elements, list):
         _prefilter_and_snap_ic_elements(
             gray,
@@ -4841,7 +4839,7 @@ def enrich_ic_elements_with_pins(
         if el.comp_type not in ("ic", "opamp", "opamp2"):
             continue
         if vision_ic_pins:
-            el_key = id(el)
+            el_key = (id(el), el.comp_type, tuple(int(v) for v in el.bbox), len(ic_pool_post))
             if el_key in assoc_cache:
                 el_nn_pins = assoc_cache[el_key]
             else:
