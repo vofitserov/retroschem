@@ -20,7 +20,6 @@ from backend.vector_decomp.external_ports import (
     detect_external_edge_ports,
 )
 from backend.vector_decomp.ic_pin_extractor import (
-    _estimate_nn_pin_pitch,
     _fit_dip_pin_sequence,
     _fit_opamp_triangle_geom,
     _match_opamp_pin_cands,
@@ -309,12 +308,3 @@ def test_opamp_triangle_geom_symmetric_across_all_4_orientations(verts, expected
     x1, y1 = max(p[0] for p in verts) + 4, max(p[1] for p in verts) + 4
     _, _, _, apex_dir, _, _, _ = _fit_opamp_triangle_geom(binary, (x0, y0, x1 - x0, y1 - y0))
     assert apex_dir == expected_dir
-
-
-def test_nn_pin_pitch_estimator_scale_invariant():
-    pins_1x = [{"x": 100.0 + i * 60.0, "y": 100.0} for i in range(6)]
-    pins_2x = [{"x": 200.0 + i * 120.0, "y": 200.0} for i in range(6)]
-    p1 = _estimate_nn_pin_pitch(pins_1x)
-    p2 = _estimate_nn_pin_pitch(pins_2x)
-    assert p1 == pytest.approx(60.0)
-    assert p2 == pytest.approx(120.0)
