@@ -2058,6 +2058,7 @@ def extract_line_layer(
     resize_scale: float = 1.0,
     grid_scale_mult: float = 1.0,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
+    grid_phase_offset: Tuple[float, float] = (0.0, 0.0),
 ) -> LineLayer:
     """
     Layer 4 — Line Layer:
@@ -2079,8 +2080,8 @@ def extract_line_layer(
     else:
         auto_scale = float(np.clip(800.0 / max(320.0, float(w)), 0.75, 2.0))
     grid_scale = auto_scale * float(grid_scale_mult)
-    offset_x = 48.0
-    offset_y = 48.0
+    offset_x = 48.0 + float(grid_phase_offset[0])
+    offset_y = 48.0 + float(grid_phase_offset[1])
 
     def px_to_sch(px: float, py: float) -> Tuple[int, int]:
         return snap_to_grid(px * grid_scale + offset_x), snap_to_grid(py * grid_scale + offset_y)
@@ -2198,9 +2199,13 @@ def extract_line_layer(
     # Materialize every detected ExternalPort as a unified 1-pin `ext_port` component
     # (pin `"1"` placed directly at `px_to_sch(ep.x, ep.y)`) so wires route cleanly to
     # AND from the port's pin during Layer 4 line layout!
-    # Skip on 0-component non-circuit hard-negative tiles (title banners / ratings tables).
+    # Skip on 0-component non-circuit hard-negative tiles (title banners / ratings tables),
+    # while allowing pure terminal-strip / board-edge crops containing >=2 terminal posts!
     ext_port_start_idx = len(components)
-    if ext_port_start_idx > 0:
+    n_terminal_posts = sum(
+        1 for ep in comp_layer.external_ports if ep.kind in ("terminal_post", "square_pad")
+    )
+    if ext_port_start_idx > 0 or n_terminal_posts >= 2:
         for ep_idx, ep in enumerate(comp_layer.external_ports, start=1):
             ep_el = ep.to_detected_element(idx=ep_idx)
             ep_sx, ep_sy = px_to_sch(float(ep.x), float(ep.y))

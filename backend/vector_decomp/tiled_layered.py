@@ -158,6 +158,8 @@ def _run_one_tile(
             seam_edges=job.seam_edges,
         )
         auto = _auto_grid_scale(comp, w)
+        RS = R * S
+        Tx_tile, Ty_tile = _snap(job.x0 * RS), _snap(job.y0 * RS)
         line = L.extract_line_layer(
             bg,
             text,
@@ -165,6 +167,7 @@ def _run_one_tile(
             resize_scale=rs,
             grid_scale_mult=S / auto,
             seam_margins_px=job.seam_margins_px,
+            grid_phase_offset=(float(job.x0 * RS - Tx_tile), float(job.y0 * RS - Ty_tile)),
         )
         cx0_l = max(0, int(round((job.core_px[0] - job.x0) * rs)))
         cy0_l = max(0, int(round((job.core_px[1] - job.y0) * rs)))
@@ -691,14 +694,18 @@ def _join_unmatched_cut_ends(
 def _merge_collinear_at_crossings(
     wires: Sequence[Tuple[int, int, int, int]],
     seed_junctions: Sequence[Tuple[int, int]] = (),
+    protected_pts: Sequence[Tuple[int, int]] = (),
 ) -> List[Tuple[int, int, int, int]]:
-    """Merge touching collinear wire segments at non-junction points crossed by a
-    perpendicular wire's interior so a tile seam sitting on a dotless '+' crossing
-    never leaves two collinear endpoints on the crossing wire (which would falsely
-    short the insulated crossing in topology extraction)."""
+    """Merge touching collinear wire segments at non-junction points that are either:
+      1. crossed by a perpendicular wire's interior (so a tile seam sitting on a dotless '+'
+         crossing never leaves two collinear endpoints on the crossing wire, which would falsely
+         short the insulated crossing in topology extraction), OR
+      2. pure degree-2 collinear seam splits with no perpendicular wire endpoint, pin, or label
+         at the shared point (eliminating fragmented collinear seam segments cleanly)."""
     if not wires:
         return []
     jset = {(int(x), int(y)) for x, y in seed_junctions}
+    pset = {(int(x), int(y)) for x, y in protected_pts}
     h_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     v_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     other: List[Tuple[int, int, int, int]] = []
@@ -721,16 +728,232 @@ def _merge_collinear_at_crossings(
             cur_a, cur_b = segs[0]
             for a, b in segs[1:]:
                 pt = (cur_b, coord) if horiz else (coord, cur_b)
-                if a == cur_b and pt not in jset and any(p0 < coord < p1 for p0, p1 in perp_by_coord.get(cur_b, ())):
-                    cur_b = max(cur_b, b)
-                else:
-                    out.append((cur_a, coord, cur_b, coord) if horiz else (coord, cur_a, coord, cur_b))
-                    cur_a, cur_b = a, b
+                if a == cur_b and pt not in jset:
+                    perp_segs = perp_by_coord.get(cur_b, ())
+                    crossed_interior = any(p0 < coord < p1 for p0, p1 in perp_segs)
+                    has_perp_end = any(p0 == coord or p1 == coord for p0, p1 in perp_segs)
+                    if crossed_interior or (pt not in pset and not has_perp_end):
+                        cur_b = max(cur_b, b)
+                        continue
+                out.append((cur_a, coord, cur_b, coord) if horiz else (coord, cur_a, coord, cur_b))
+                cur_a, cur_b = a, b
             out.append((cur_a, coord, cur_b, coord) if horiz else (coord, cur_a, coord, cur_b))
         return out
 
     merged = _merge_axis(h_by_y, v_by_x, True) + _merge_axis(v_by_x, h_by_y, False) + other
     return merged
+
+
+def _straighten_seam_jogs(
+    wires: List[Tuple[int, int, int, int]],
+    jog_specs: Sequence[Tuple[str, int, int, int]],
+    comps: Sequence[ComponentModel],
+    junctions: Sequence[Tuple[int, int]],
+    labels: List[NetLabelModel],
+) -> Tuple[List[Tuple[int, int, int, int]], int]:
+    """
+    Straighten unnecessary 1-2 grid step (<=32u) seam jog wires added during boundary
+    stitching whenever one attached seam-crossing segment ends in a pure degree-1
+    NetLabelModel (e.g. GND '0') OR turns cleanly into a perpendicular wire at a
+    plain corner — strictly verifying zero conflicts with all other wires, pins,
+    junctions, labels, and IC bodies!
+    """
+    if not jog_specs or not wires:
+        return wires, 0
+    pins = set(_pin_points(comps))
+    jset = {(int(x), int(y)) for x, y in junctions}
+    lbl_by_pt: Dict[Tuple[int, int], List[NetLabelModel]] = defaultdict(list)
+    for lb in labels:
+        lbl_by_pt[(int(lb.x), int(lb.y))].append(lb)
+
+    # Build quick IC world boxes so shifted segments never cross an IC interior
+    ic_boxes: List[Tuple[int, int, int, int]] = []
+    for c in comps:
+        if c.type in ("ic", "opamp", "opamp2") and c.custom_bbox and len(c.custom_bbox) == 4:
+            bx0, by0, bx1, by1 = c.custom_bbox
+            ic_boxes.append((int(c.x + bx0), int(c.y + by0), int(c.x + bx1), int(c.y + by1)))
+
+    # Normalize wire list into mutable list of canonical (x1, y1, x2, y2) with p1 <= p2
+    cur: List[Optional[Tuple[int, int, int, int]]] = []
+    for x1, y1, x2, y2 in wires:
+        if (x1, y1) == (x2, y2):
+            continue
+        cur.append((x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1))
+
+    def _seg_conflicts(
+        a: Tuple[int, int],
+        b: Tuple[int, int],
+        ignore_idxs: set[int],
+        allow_end: Optional[Tuple[int, int]] = None,
+    ) -> bool:
+        x1, y1 = a
+        x2, y2 = b
+        if a == b or (x1 != x2 and y1 != y2):
+            return True
+        lo_x, hi_x = min(x1, x2), max(x1, x2)
+        lo_y, hi_y = min(y1, y2), max(y1, y2)
+        for ix0, iy0, ix1, iy1 in ic_boxes:
+            if y1 == y2 and iy0 < y1 < iy1 and lo_x < ix1 and hi_x > ix0:
+                return True
+            if x1 == x2 and ix0 < x1 < ix1 and lo_y < iy1 and hi_y > iy0:
+                return True
+        for pt in pins:
+            if pt == allow_end:
+                continue
+            if y1 == y2 and pt[1] == y1 and lo_x <= pt[0] <= hi_x:
+                return True
+            if x1 == x2 and pt[0] == x1 and lo_y <= pt[1] <= hi_y:
+                return True
+        for pt, lbs in lbl_by_pt.items():
+            if not lbs or pt == allow_end:
+                continue
+            if y1 == y2 and pt[1] == y1 and lo_x <= pt[0] <= hi_x:
+                return True
+            if x1 == x2 and pt[0] == x1 and lo_y <= pt[1] <= hi_y:
+                return True
+        for wi, w in enumerate(cur):
+            if w is None or wi in ignore_idxs:
+                continue
+            wx1, wy1, wx2, wy2 = w
+            if y1 == y2:
+                if wy1 == wy2 == y1:
+                    ov_lo, ov_hi = max(lo_x, wx1), min(hi_x, wx2)
+                    if ov_hi > ov_lo:
+                        return True
+                    if ov_hi == ov_lo and (ov_lo, y1) != allow_end:
+                        return True
+                if wx1 == wx2 and lo_x <= wx1 <= hi_x and wy1 <= y1 <= wy2:
+                    # Reject landing an endpoint directly on a foreign perpendicular wire
+                    if (wx1, y1) in (a, b) and (wx1, y1) != allow_end:
+                        return True
+                    # Reject hitting an endpoint of a perpendicular wire along our span
+                    if y1 in (wy1, wy2) and (wx1, y1) != allow_end:
+                        return True
+            else:
+                if wx1 == wx2 == x1:
+                    ov_lo, ov_hi = max(lo_y, wy1), min(hi_y, wy2)
+                    if ov_hi > ov_lo:
+                        return True
+                    if ov_hi == ov_lo and (x1, ov_lo) != allow_end:
+                        return True
+                if wy1 == wy2 and lo_y <= wy1 <= hi_y and wx1 <= x1 <= wx2:
+                    if (x1, wy1) in (a, b) and (x1, wy1) != allow_end:
+                        return True
+                    if x1 in (wx1, wx2) and (x1, wy1) != allow_end:
+                        return True
+        return False
+
+    def _find_incident(pt: Tuple[int, int]) -> List[int]:
+        out = []
+        for wi, w in enumerate(cur):
+            if w is not None and ((w[0], w[1]) == pt or (w[2], w[3]) == pt):
+                out.append(wi)
+        return out
+
+    def _has_interior_touch(w_idx: int) -> bool:
+        w = cur[w_idx]
+        if w is None:
+            return True
+        wx1, wy1, wx2, wy2 = w
+        for pt in pins | jset:
+            if wy1 == wy2 and pt[1] == wy1 and wx1 < pt[0] < wx2:
+                return True
+            if wx1 == wx2 and pt[0] == wx1 and wy1 < pt[1] < wy2:
+                return True
+        for pt, lbs in lbl_by_pt.items():
+            if not lbs:
+                continue
+            if wy1 == wy2 and pt[1] == wy1 and wx1 < pt[0] < wx2:
+                return True
+            if wx1 == wx2 and pt[0] == wx1 and wy1 < pt[1] < wy2:
+                return True
+        for oi, ow in enumerate(cur):
+            if ow is None or oi == w_idx:
+                continue
+            ox1, oy1, ox2, oy2 = ow
+            for ep in ((ox1, oy1), (ox2, oy2)):
+                if wy1 == wy2 and ep[1] == wy1 and wx1 < ep[0] < wx2:
+                    return True
+                if wx1 == wx2 and ep[0] == wx1 and wy1 < ep[1] < wy2:
+                    return True
+        return False
+
+    fixed = 0
+    for axis, b, a0, a1 in jog_specs:
+        if abs(a1 - a0) > 32 or a0 == a1:
+            continue
+        p0 = (b, a0) if axis == "x" else (a0, b)
+        p1 = (b, a1) if axis == "x" else (a1, b)
+        jog_key = (p0[0], p0[1], p1[0], p1[1]) if p0 <= p1 else (p1[0], p1[1], p0[0], p0[1])
+        jog_idx = next((wi for wi, w in enumerate(cur) if w == jog_key), None)
+        if jog_idx is None:
+            continue
+
+        # Try shifting either side (p0 -> p1 or p1 -> p0) onto the opposite side's track!
+        for src_p, dst_p in ((p0, p1), (p1, p0)):
+            if src_p in pins or src_p in jset or lbl_by_pt.get(src_p):
+                continue
+            inc = [wi for wi in _find_incident(src_p) if wi != jog_idx]
+            if len(inc) != 1:
+                continue
+            seg_idx = inc[0]
+            sw = cur[seg_idx]
+            if sw is None:
+                continue
+            # Must be perpendicular to the jog (i.e. crossing the seam)
+            if axis == "x" and sw[1] != sw[3]:
+                continue
+            if axis == "y" and sw[0] != sw[2]:
+                continue
+            if _has_interior_touch(seg_idx):
+                continue
+            far_p = (sw[2], sw[3]) if (sw[0], sw[1]) == src_p else (sw[0], sw[1])
+            far_new = (far_p[0], dst_p[1]) if axis == "x" else (dst_p[0], far_p[1])
+            far_inc = [wi for wi in _find_incident(far_p) if wi != seg_idx]
+
+            # Case 1: far_p is a pure degree-1 NetLabelModel (e.g. GND '0'!)
+            if not far_inc and far_p not in pins and far_p not in jset and lbl_by_pt.get(far_p):
+                if far_new in pins or far_new in jset or lbl_by_pt.get(far_new):
+                    continue
+                if _seg_conflicts(dst_p, far_new, {jog_idx, seg_idx}, allow_end=dst_p):
+                    continue
+                cur[jog_idx] = None
+                cur[seg_idx] = (dst_p[0], dst_p[1], far_new[0], far_new[1]) if dst_p <= far_new else (far_new[0], far_new[1], dst_p[0], dst_p[1])
+                moved_lbs = lbl_by_pt.pop(far_p, [])
+                for lb in moved_lbs:
+                    lb.x, lb.y = int(far_new[0]), int(far_new[1])
+                lbl_by_pt[far_new].extend(moved_lbs)
+                fixed += 1
+                break
+
+            # Case 2: far_p is a plain 90° L-corner meeting ONE perpendicular segment -> adjust corner to far_new
+            if len(far_inc) == 1 and far_p not in pins and far_p not in jset and not lbl_by_pt.get(far_p):
+                perp_idx = far_inc[0]
+                pw = cur[perp_idx]
+                if pw is None:
+                    continue
+                # pw must run along the jog axis (perpendicular to seg_idx)
+                if axis == "x" and pw[0] != pw[2]:
+                    continue
+                if axis == "y" and pw[1] != pw[3]:
+                    continue
+                other_p = (pw[2], pw[3]) if (pw[0], pw[1]) == far_p else (pw[0], pw[1])
+                if other_p == far_new:
+                    continue
+                # Don't shrink pw across any pin/label/endpoint sitting between far_p and far_new
+                if _has_interior_touch(perp_idx):
+                    continue
+                if _seg_conflicts(dst_p, far_new, {jog_idx, seg_idx, perp_idx}, allow_end=dst_p):
+                    continue
+                if _seg_conflicts(other_p, far_new, {jog_idx, seg_idx, perp_idx}, allow_end=other_p):
+                    continue
+                cur[jog_idx] = None
+                cur[seg_idx] = (dst_p[0], dst_p[1], far_new[0], far_new[1]) if dst_p <= far_new else (far_new[0], far_new[1], dst_p[0], dst_p[1])
+                cur[perp_idx] = (other_p[0], other_p[1], far_new[0], far_new[1]) if other_p <= far_new else (far_new[0], far_new[1], other_p[0], other_p[1])
+                fixed += 1
+                break
+
+    return [w for w in cur if w is not None], fixed
 
 
 def _enforce_connected(
@@ -1671,7 +1894,7 @@ def extract_tiled_layered(
             if sb and len(sb) == 4:
                 gx, gy = job.x0 + sb[0] + sb[2] / 2.0, job.y0 + sb[1] + sb[3] / 2.0
             else:
-                gx, gy = ((comp.x - OFFSET) / RS + job.x0, (comp.y - OFFSET) / RS + job.y0)
+                gx, gy = ((comp.x + Tx - OFFSET) / RS, (comp.y + Ty - OFFSET) / RS)
             if not (_in_half_open(gx, cx0, cx1, last_x) and _in_half_open(gy, cy0, cy1, last_y)):
                 continue
             if excl_px and any(_pt_in_rect(gx, gy, r, W, H) for r in excl_px):
@@ -1759,6 +1982,7 @@ def extract_tiled_layered(
 
     # Pair cut ends across every shared boundary (regular grid seams AND IC-core edges)
     joined = jogs = 0
+    jog_specs: List[Tuple[str, int, int, int]] = []
     unmatched: List[Tuple[str, int, int, int, int, Optional[int]]] = []
     for (axis, b), ends in cut_ends.items():
         before = sorted((e for e in ends if e[3] == 1), key=lambda e: e[0])
@@ -1781,6 +2005,7 @@ def extract_tiled_layered(
             if best[0] != 0:
                 a0, a1 = e[0], best[2][0]
                 wires.append((b, a0, b, a1) if axis == "x" else (a0, b, a1, b))
+                jog_specs.append((axis, b, a0, a1))
                 jogs += 1
         for k, f in enumerate(after):
             if k not in used:
@@ -1790,8 +2015,10 @@ def extract_tiled_layered(
     near_joined = _join_unmatched_cut_ends(unmatched, wires, wire_tile, components) if NEAR_JOIN else 0
     band = 0.5 * OVERLAP * plan.tile_size * RS
     healed = _heal_dangling_tips(wires, components, junctions, [(lb.x, lb.y) for lb in labels], inner_bx, inner_by, band)
+    wires, jogs_straightened = _straighten_seam_jogs(wires, jog_specs, components, junctions, labels)
 
-    wires = _merge_collinear_at_crossings(wires, seed_junctions=junctions)
+    prot_pts = list(_pin_points(components)) + [(int(lb.x), int(lb.y)) for lb in labels]
+    wires = _merge_collinear_at_crossings(wires, seed_junctions=junctions, protected_pts=prot_pts)
 
     pruned = 0
     if enforce_conn:
@@ -1943,6 +2170,7 @@ def extract_tiled_layered(
         "unpaired_cut_ends": unmatched if os.environ.get("RETROSCHEM_TILED_DEBUG") else n_final_unpaired,
         "unpaired_cut_pct": round(100.0 * n_final_unpaired / max(1, n_cut_ends), 1),
         "jog_wires": jogs,
+        "jogs_straightened": jogs_straightened,
         "healed_tips": healed,
         "pruned_wires": pruned,
         "elapsed_ms": round(runtime * 1000.0, 1),

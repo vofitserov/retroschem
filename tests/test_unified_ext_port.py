@@ -307,3 +307,59 @@ def test_training_explorer_unified_ext_port_color_and_api():
     assert classes[23]["id"] == 23
     assert classes[23]["name"] == "ext_port"
     assert classes[23]["pin_names"] == ["pin"]
+
+
+def test_circled_number_post_rotary_guard_and_base_label_disambiguation():
+    """
+    Verify:
+      1. Real circled-number terminal posts (r~14px) are detected & labeled with their interior digit.
+      2. Oversized rotary-switch position circles (r~28px) are strictly rejected.
+      3. Duplicate printed labels (e.g. two 'E' posts) keep unique SPICE `label_name`s
+         (`E_1`, `E_2`) while preserving clean printed `base_label` (`refdes='E'`)!
+    """
+    h, w = 420, 640
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    # 1. Two real circled-number posts at x=120 (y=110 '7', y=210 '8'), r=15px, with right wires
+    for py, num in ((110, "7"), (210, "8")):
+        cv2.circle(gray, (120, py), 15, 0, 2)
+        cv2.putText(gray, num, (112, py + 7), cv2.FONT_HERSHEY_SIMPLEX, 0.65, 0, 2, cv2.LINE_AA)
+        cv2.line(gray, (135, py), (260, py), 0, 2)
+
+    # 2. Oversized rotary-switch contact circle (r=28px) at (470, 150) with '4' inside -> MUST be rejected!
+    cv2.circle(gray, (470, 150), 28, 0, 2)
+    cv2.putText(gray, "4", (460, 160), cv2.FONT_HERSHEY_SIMPLEX, 0.95, 0, 2, cv2.LINE_AA)
+    cv2.line(gray, (498, 150), (590, 150), 0, 2)
+
+    # 3. Two hollow circular posts on right column x=340 both labeled 'E'
+    for py in (290, 360):
+        cv2.circle(gray, (340, py), 10, 0, 2)
+        cv2.line(gray, (350, py), (470, py), 0, 2)
+
+    binary = np.where(gray < 180, 255, 0).astype(np.uint8)
+    toks = [
+        AnnotatedTextToken("7", "7", 120.0, 110.0, (111, 100, 18, 20), 0.95, "other"),
+        AnnotatedTextToken("8", "8", 120.0, 210.0, (111, 200, 18, 20), 0.95, "other"),
+        AnnotatedTextToken("4", "4", 470.0, 150.0, (457, 134, 26, 32), 0.95, "other"),
+        AnnotatedTextToken("E", "E", 312.0, 290.0, (304, 281, 16, 18), 0.96, "other"),
+        AnnotatedTextToken("E", "E", 312.0, 360.0, (304, 351, 16, 18), 0.96, "other"),
+    ]
+    ports = detect_external_edge_ports(gray, binary, elements=[], ocr_tokens=toks, enable_local_ocr=False)
+
+    # Circled posts 7 & 8 detected
+    for py, num in ((110, "7"), (210, "8")):
+        m = [p for p in ports if math.hypot(p.center_x - 120.0, p.center_y - py) <= 14.0]
+        assert len(m) == 1 and m[0].pin_number == num, f"Missing circled post {num}: {ports}"
+
+    # Oversized r=28 rotary-switch circle rejected
+    assert not any(math.hypot(p.center_x - 470.0, p.center_y - 150.0) <= 32.0 for p in ports), (
+        f"Rotary switch circle (r=28) falsely accepted as ext_port: {ports}"
+    )
+
+    # Duplicate 'E' posts keep unique SPICE label_names ('E_1', 'E_2') + clean base_label ('E')
+    e_ports = sorted([p for p in ports if math.hypot(p.center_x - 340.0, p.center_y - 325.0) <= 50.0], key=lambda p: p.center_y)
+    assert len(e_ports) == 2, f"Expected 2 'E' posts, got {e_ports}"
+    assert [p.label_name for p in e_ports] == ["E_1", "E_2"]
+    assert all(p.base_label == "E" for p in e_ports)
+    assert all(p.to_detected_element(i).refdes == "E" for i, p in enumerate(e_ports, start=1))
+    assert [p.to_net_flag_dict()["name"] for p in e_ports] == ["E_1", "E_2"]

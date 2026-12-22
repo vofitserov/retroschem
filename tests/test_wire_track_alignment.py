@@ -278,3 +278,125 @@ def test_real_pioneer_and_yamaha_routing_quality_audit():
     assert rq3["ext_port_straight_rate"] == 1.0
     assert rq3["off_axis_elbows_by_family"]["ic"] == 0
     assert rq3["ic_pin_wired_rate"] >= 0.75
+
+
+def test_two_pin_micro_elbow_to_gnd_label_and_body_shift_straightening():
+    """
+    Verify post-projection micro-elbow straightener fixes:
+      1. A 2-pin resistor with a 1-step (16u) horizontal micro-elbow into a degree-1 GND ('0')
+         label (the R103 pattern) -> collapses to one straight vertical wire and shifts GND cleanly.
+      2. A 2-pin capacitor sitting 16u off its bottom vertical wire with its top pin on a
+         horizontal rail -> shifts the 2-pin body cleanly +16u onto the wire track with 0 elbows.
+    """
+    from backend.models import NetLabelModel
+    from backend.vector_decomp.graph_tracer import _straighten_pin_micro_elbows
+
+    # Case 1: Vertical R103 at x=352 (pins at (368, 864) and (368, 944)), bottom pin has 16u elbow to GND at (384, 992)
+    r103 = ComponentModel(id="c1", refdes="R103", type="res", value="6.8k", x=352, y=848, rotation="R0")
+    wires1 = [
+        (368, 816, 368, 864, "N1"),
+        (368, 944, 384, 944, "0"),
+        (384, 944, 384, 992, "0"),
+    ]
+    labels1 = [NetLabelModel(id="l1", name="0", x=384, y=992)]
+    pin_tnet1 = {(368, 864): "N1", (368, 944): "0"}
+    tnet_pins1 = {"N1": [(368, 864)], "0": [(368, 944)]}
+    bodies1 = [((368, 864), (368, 944))]
+    out1 = _straighten_pin_micro_elbows(
+        wires1,
+        components=[r103],
+        comp_pin_tnet={"c1": {"1": "N1", "2": "0"}},
+        labels=labels1,
+        ic_world_boxes=[],
+        two_pin_bodies=bodies1,
+        pin_coord_to_tnet=pin_tnet1,
+        tnet_to_pin_coords=tnet_pins1,
+    )
+    assert (labels1[0].x, labels1[0].y) == (368, 992), f"GND label did not align onto R103 axis: {labels1}"
+    assert any((x1, y1, x2, y2) in ((368, 944, 368, 992), (368, 992, 368, 944)) for x1, y1, x2, y2, _ in out1)
+    assert not any(y1 == y2 == 944 for _, y1, _, y2, _ in out1), f"Micro-elbow remained: {out1}"
+
+    # Case 2: Vertical C1 at x=144 (pins (160, 160) & (160, 224)): top pin sits on rail (160,160)->(320,160),
+    # bottom pin steps 16u right to (176, 224) -> fixed resistor R2 top pin at (176, 320).
+    # Shifting C1 +16u aligns C1 directly with R2 with 0 elbows!
+    c1 = ComponentModel(id="c2", refdes="C1", type="cap", value="10n", x=144, y=160, rotation="R0")
+    r2 = ComponentModel(id="c3", refdes="R2", type="res", value="10k", x=160, y=304, rotation="R0")  # pins (176,320) & (176,400)
+    wires2 = [
+        (160, 160, 320, 160, "N1"),
+        (160, 224, 176, 224, "N2"),
+        (176, 224, 176, 320, "N2"),
+    ]
+    labels2: list[NetLabelModel] = []
+    pin_tnet2 = {(160, 160): "N1", (160, 224): "N2", (176, 320): "N2", (176, 400): "0"}
+    tnet_pins2 = {"N1": [(160, 160)], "N2": [(160, 224), (176, 320)], "0": [(176, 400)]}
+    bodies2 = [((160, 160), (160, 224)), ((176, 320), (176, 400))]
+    out2 = _straighten_pin_micro_elbows(
+        wires2,
+        components=[c1, r2],
+        comp_pin_tnet={"c2": {"1": "N1", "2": "N2"}, "c3": {"1": "N2", "2": "0"}},
+        labels=labels2,
+        ic_world_boxes=[],
+        two_pin_bodies=bodies2,
+        pin_coord_to_tnet=pin_tnet2,
+        tnet_to_pin_coords=tnet_pins2,
+    )
+    c1_pins = [(int(p["x"]), int(p["y"])) for p in get_world_pins(c1.type, c1.x, c1.y, c1.rotation)]
+    assert c1_pins == [(176, 160), (176, 224)], f"Expected C1 shifted +16u onto track x=176, got {c1_pins}"
+    sch2 = SchematicModel(
+        components=[c1, r2],
+        wires=[WireModel(id=f"w{i}", x1=a, y1=b, x2=c, y2=d) for i, (a, b, c, d, _) in enumerate(out2, 1)],
+        labels=labels2,
+    )
+    rq2 = audit_schematic_routing_quality(sch2, extract_topology(sch2))
+    assert rq2["off_axis_elbows_by_family"]["passive"] == 0, f"Unexpected 2-pin elbow after shift: {out2}"
+
+
+def test_tiled_layered_seam_jog_straightening_and_collinear_merge():
+    """Verify seam jog straightening, degree-2 collinear seam merging, and global grid-phase alignment."""
+    from backend.models import NetLabelModel
+    from backend.vector_decomp.tiled_layered import (
+        OFFSET,
+        _merge_collinear_at_crossings,
+        _snap,
+        _straighten_seam_jogs,
+    )
+
+    # 1. Global grid phase identity across arbitrary tile origins:
+    # snap_to_grid((gx - x0)*RS + OFFSET + (x0*RS - Tx)) + Tx == _snap(gx*RS + OFFSET)
+    RS = 0.82568
+    for gx in (4120.4, 4920.0, 5028.7, 7811.2):
+        ref = _snap(gx * RS + OFFSET)
+        for x0 in (0, 968, 1936, 3872, 4061):
+            Tx = _snap(x0 * RS)
+            phase = float(x0 * RS - Tx)
+            got = snap_to_grid((gx - x0) * RS + OFFSET + phase) + Tx
+            assert got == ref, f"Grid phase mismatch for gx={gx}, x0={x0}: {got} != {ref}"
+
+    # 2. Seam jog straightening: horizontal seam y=208 with 16u jog (160,208)->(176,208) into degree-1 GND
+    r_top = ComponentModel(id="c1", refdes="R1", type="res", value="1k", x=144, y=96, rotation="R0")  # bottom pin (160, 192)
+    lbl_gnd = NetLabelModel(id="l1", name="0", x=176, y=256)
+    wires = [
+        (160, 192, 160, 208),
+        (160, 208, 176, 208),  # 16u seam jog on y=208
+        (176, 208, 176, 256),  # stub into GND
+    ]
+    out_w, n_fixed = _straighten_seam_jogs(wires, [("y", 208, 160, 176)], [r_top], [], [lbl_gnd])
+    assert n_fixed == 1
+    assert (lbl_gnd.x, lbl_gnd.y) == (160, 256)
+    assert not any(y1 == y2 == 208 for _, y1, _, y2 in out_w)
+
+    # 3. Collinear merge combines BOTH dotless '+' crossings AND pure degree-2 seam splits,
+    #    while keeping protected pin/label/junction splits intact!
+    merged = _merge_collinear_at_crossings(
+        [
+            (160, 192, 160, 208),
+            (160, 208, 160, 256),  # pure deg-2 seam split at (160, 208)
+            (100, 320, 208, 320),
+            (208, 320, 320, 320),  # dotless '+' crossing at (208, 320)
+            (208, 256, 208, 384),  # crossing vertical wire
+        ],
+        seed_junctions=[],
+        protected_pts=[(160, 192), (160, 256)],
+    )
+    assert (160, 192, 160, 256) in merged, f"Pure deg-2 seam split was not merged: {merged}"
+    assert (100, 320, 320, 320) in merged, f"Dotless '+' crossing split was not merged: {merged}"

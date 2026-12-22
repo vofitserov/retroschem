@@ -155,3 +155,47 @@ def test_toshiba_q201_upc1161_all_16_circled_pins_exact_ocr() -> None:
     q201 = max(ics, key=lambda c: len(c.get("custom_pins") or []))
     cpins = q201.get("custom_pins") or []
     assert [p["name"] for p in cpins] == [str(i) for i in range(1, 17)]
+
+
+def test_pitch_gapped_dip_sequence_and_tri_edge_extrapolation() -> None:
+    """Verify pitch-gap-aware DIP sequence fitting (missing NC pin 15 on HA1137) and
+    conservative sloped-edge triangular IC pin extrapolation."""
+    from backend.vector_decomp.ic_pin_extractor import (
+        _extrapolate_tri_edge_sequence,
+        _fit_dip_pin_sequence,
+    )
+
+    # 1. Wide horizontal 16-pin DIP missing NC pin 15 on top row (pins 16, _, 14..9 left-to-right)
+    frame = (100, 100, 320, 90)
+    leads = [
+        {"side": "T", "x": 120.0, "y": 100.0, "pin": "16", "ocr_pin": 16, "source": "ocr", "score": 0.95},
+        # Gap of 2x pitch (80px instead of 40px) where NC pin 15 is absent!
+        {"side": "T", "x": 200.0, "y": 100.0, "pin": "14", "ocr_pin": 14, "source": "ocr", "score": 0.96},
+        {"side": "T", "x": 240.0, "y": 100.0, "pin": "13", "ocr_pin": 13, "source": "ocr", "score": 0.96},
+        {"side": "T", "x": 280.0, "y": 100.0, "pin": None, "ocr_pin": None, "source": None, "score": 0.0},
+        {"side": "T", "x": 320.0, "y": 100.0, "pin": "11", "ocr_pin": 11, "source": "ocr", "score": 0.95},
+        {"side": "T", "x": 360.0, "y": 100.0, "pin": "10", "ocr_pin": 10, "source": "ocr", "score": 0.94},
+        {"side": "T", "x": 400.0, "y": 100.0, "pin": "9", "ocr_pin": 9, "source": "ocr", "score": 0.95},
+        # Bottom row 1..8 (regular 40px pitch)
+        *[
+            {"side": "B", "x": 120.0 + i * 40.0, "y": 190.0, "pin": str(i + 1), "ocr_pin": i + 1, "source": "ocr", "score": 0.95}
+            for i in range(8)
+        ],
+    ]
+    _fit_dip_pin_sequence(leads, frame)
+    top_pins = [ld["pin"] for ld in sorted((l for l in leads if l["side"] == "T"), key=lambda d: d["x"])]
+    assert top_pins == ["16", "14", "13", "12", "11", "10", "9"], (
+        f"Pitch-gap DIP fitting shifted across missing NC slot: {top_pins}"
+    )
+
+    # 2. Triangular multi-pin IC sloped top edge: 14, 13, 12, 11 (OCR) + 10, 9 (unlabeled)
+    tri_leads = [
+        {"side": "T", "x": 100.0, "y": 100.0, "pin": "14", "ocr_pin": 14, "source": "ocr", "score": 0.95},
+        {"side": "T", "x": 140.0, "y": 115.0, "pin": "13", "ocr_pin": 13, "source": "ocr", "score": 0.95},
+        {"side": "T", "x": 180.0, "y": 130.0, "pin": "12", "ocr_pin": 12, "source": "ocr", "score": 0.95},
+        {"side": "T", "x": 220.0, "y": 145.0, "pin": "11", "ocr_pin": 11, "source": "ocr", "score": 0.95},
+        {"side": "T", "x": 260.0, "y": 160.0, "pin": None, "ocr_pin": None, "source": None, "score": 0.0},
+        {"side": "T", "x": 300.0, "y": 175.0, "pin": None, "ocr_pin": None, "source": None, "score": 0.0},
+    ]
+    _extrapolate_tri_edge_sequence(tri_leads)
+    assert [ld["pin"] for ld in tri_leads] == ["14", "13", "12", "11", "10", "9"]
