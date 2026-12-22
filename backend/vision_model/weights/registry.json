@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "initialized_at": "2026-12-14T23:38:03Z",
-  "updated_at": "2026-12-19T06:28:40Z",
+  "updated_at": "2026-12-22T03:35:17Z",
   "promotion_gates": {
     "min_connection_f1": 0.945,
     "max_connection_f1_drop": 0.005,
@@ -15,7 +15,7 @@
   "models": {
     "yolo_pose": {
       "active_filename": "yolov11n_pose_circuit.onnx",
-      "active_version": "v6_08_20261219_062840",
+      "active_version": "v8_01_tiles1000",
       "baseline_version": "v5_baseline",
       "versions": {
         "v5_baseline": {
@@ -745,7 +745,7 @@
         },
         "v6_08_20261219_062840": {
           "version": "v6_08_20261219_062840",
-          "status": "active",
+          "status": "archived",
           "created_at": "2026-12-19T06:28:40Z",
           "snapshot_relpath": "versions/yolo_pose_v6_08_20261219_062840.onnx",
           "sidecar_relpath": null,
@@ -778,6 +778,140 @@
             ],
             "crystal_benchmark_recall": 1.0,
             "nn_ic_pin_fire_rate": 1.0
+          }
+        },
+        "v8_01_tiles1000": {
+          "version": "v8_01_tiles1000",
+          "status": "active",
+          "created_at": "2026-12-22T03:35:17Z",
+          "snapshot_relpath": "versions/yolo_pose_v8_01_tiles1000.onnx",
+          "sidecar_relpath": null,
+          "sha256": "b0f29fd61d54b8c08219af2cee84cbb8925bee1c94abebca8cb5edf6ad1f8ce2",
+          "size_bytes": 5736098,
+          "eval_metrics": {
+            "component_f1": 0.998,
+            "component_precision": 1.0,
+            "component_recall": 0.9959,
+            "rare_class_f1": 0.9863,
+            "connection_f1": 0.9943,
+            "connection_f1_micro": 0.9916,
+            "refdes_recall": 0.916,
+            "refdes_exact_match": 0.8866,
+            "value_accuracy": 0.9121,
+            "cap_plus_detected": 0,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 1966.83,
+            "total_wall_ms": 29533.76,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 1,
+                "fn": 0,
+                "f1": 0.8571
+              },
+              "varcap": {
+                "tp": 5,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 2,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              }
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.9196,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9937,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 1.0,
+                "refdes_exact_match": 0.8542,
+                "hard_negative_fps": 0
+              }
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9602
+          },
+          "metadata": {
+            "source": "training/train_yolo_v8_tiles1000.py",
+            "dataset": "training/build_dataset_v8_tiles1000.py (tiles_1000_gt 900 train / 80 val, 0 leakage)",
+            "architecture": "unified single-head 26-class YOLOv11n-Pose FP16 [1, 42, 8400]",
+            "soup_recipe": "same-basin WiSE-FT: backbone/cls/pose (0.15*iter2 + 0.10*iter3 + 0.75*iter4), cv2 (0.25*iter2 + 0.25*iter3 + 0.50*iter4)",
+            "eval20_summary": {
+              "c_f1": 0.9581,
+              "rare_f1": 0.8293,
+              "n_f1": 0.7917,
+              "pin_net_f1": 0.6836,
+              "tx_net": 0.9773,
+              "tx_all3": 0.9286,
+              "ic_pin_r": 0.7805,
+              "ic_net": 0.6598,
+              "polar_role_acc": 0.6471,
+              "refdes_em": 0.5597,
+              "value_acc": 0.5441
+            },
+            "default100_summary": {
+              "c_f1": 0.9723,
+              "rare_f1": 0.8541,
+              "n_f1": 0.7873,
+              "pin_net_f1": 0.5945,
+              "tx_net": 0.9588,
+              "tx_all3": 0.8791,
+              "ic_pin_r": 0.7236,
+              "ic_net": 0.6617,
+              "polar_role_acc": 0.505,
+              "ext_r": 0.4897,
+              "refdes_em": 0.6155,
+              "value_acc": 0.6308
+            },
+            "port_bench": "26/50 (26/31)"
           }
         }
       },
