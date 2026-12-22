@@ -28,7 +28,7 @@ from .associate import (
     _refine_comp_type_from_evidence,
     annotate_elements_with_ocr,
 )
-from .associate_res import _guard_adjacent_cap_voltage_tokens
+from .associate_res import _guard_adjacent_cap_voltage_tokens, _res_series_neighborhood_radius
 
 
 def _bisect_large_cluster(
@@ -126,6 +126,7 @@ class _SheetRadii:
     eff: float
     legend_link: float
     pn_link: float
+    med_span: float
 
 
 def _large_sheet_radii(el_list: Sequence[DetectedElement], search_radius: Optional[float]) -> _SheetRadii:
@@ -138,14 +139,14 @@ def _large_sheet_radii(el_list: Sequence[DetectedElement], search_radius: Option
     legend_link_radius = (
         eff_radius * 2.2
         if search_radius is not None
-        else max(eff_radius * 3.0, 400.0)
+        else max(eff_radius * 3.0, 9.5 * med_span)
     )
     pn_link_radius = (
         eff_radius * 1.15
         if search_radius is not None
-        else max(eff_radius * 1.85, 240.0)
+        else max(eff_radius * 1.85, 5.7 * med_span)
     )
-    return _SheetRadii(eff_radius, legend_link_radius, pn_link_radius)
+    return _SheetRadii(eff_radius, legend_link_radius, pn_link_radius, med_span)
 
 
 def _binding_token_indices(tok_list: Sequence[AnnotatedTextToken]) -> List[int]:
@@ -300,9 +301,13 @@ def _sheet_res_refdes_records(tok_list: Sequence[AnnotatedTextToken]) -> Tuple[L
 
 
 def _stage_res_refdes_context(
-    sub_e: Sequence[DetectedElement], sheet_res_refs: List[_ResRef], sheet_res_ref_tree: Optional[cKDTree]
+    sub_e: Sequence[DetectedElement],
+    sheet_res_refs: List[_ResRef],
+    sheet_res_ref_tree: Optional[cKDTree],
+    *,
+    med_span: Optional[float] = None,
 ) -> Optional[List[_ResRef]]:
-    """Resistor RefDes records within reach of a sub-cluster containing resistors (else None)."""
+    """Resistor RefDes records within scale-relative reach of a sub-cluster containing resistors."""
     if sheet_res_ref_tree is None or not any(e.comp_type in ("res", "varres") for e in sub_e):
         return None
     min_x = min(e.cx for e in sub_e)
@@ -311,7 +316,8 @@ def _stage_res_refdes_context(
     max_y = max(e.cy for e in sub_e)
     mid_x = 0.5 * (min_x + max_x)
     mid_y = 0.5 * (min_y + max_y)
-    span_r = 0.5 * math.hypot(max_x - min_x, max_y - min_y) + 650.0
+    series_r = _res_series_neighborhood_radius(sub_e, med_span=med_span)
+    span_r = 0.5 * math.hypot(max_x - min_x, max_y - min_y) + series_r
     idxs = sheet_res_ref_tree.query_ball_point([mid_x, mid_y], r=span_r)
     if idxs:
         return [sheet_res_refs[int(k)] for k in idxs]
@@ -322,7 +328,7 @@ def _annotate_local_clusters(
     comp_els: Dict[int, List[DetectedElement]],
     comp_toks: Dict[int, List[AnnotatedTextToken]],
     tok_list: Sequence[AnnotatedTextToken],
-    eff_radius: float,
+    radii: _SheetRadii,
 ) -> None:
     """Run `annotate_elements_with_ocr` independently per bounded local cluster."""
     sheet_res_refs, sheet_res_ref_tree = _sheet_res_refdes_records(tok_list)
@@ -333,11 +339,13 @@ def _annotate_local_clusters(
         sub_clusters = _bisect_large_cluster(c_els, c_toks, max_cluster_elements=45)
         for sub_e, sub_t in sub_clusters:
             if sub_e and sub_t:
-                stage_ctx = _stage_res_refdes_context(sub_e, sheet_res_refs, sheet_res_ref_tree)
+                stage_ctx = _stage_res_refdes_context(
+                    sub_e, sheet_res_refs, sheet_res_ref_tree, med_span=radii.med_span
+                )
                 annotate_elements_with_ocr(
                     sub_e,
                     sub_t,
-                    search_radius=eff_radius,
+                    search_radius=radii.eff,
                     _is_large_sheet_cluster=True,
                     _stage_res_refdes_context=stage_ctx,
                 )
@@ -349,15 +357,25 @@ def _pn_target_count(pn_tok: AnnotatedTextToken) -> int:
     return max(1, mult_n, len(pn_tok.refdes_list))
 
 
-def _propagate_dual_transistor_packages(el_list: Sequence[DetectedElement]) -> None:
-    """Propagate dual matched transistor packages (e.g. 2SA798) to their side-by-side twin."""
+def _propagate_dual_transistor_packages(
+    el_list: Sequence[DetectedElement],
+    *,
+    med_span: Optional[float] = None,
+) -> None:
+    """Propagate dual matched transistor packages (e.g. 2SA798) to their side-by-side twin
+    using scale-relative geometry derived from `med_span` and symbol span."""
+    span_ref = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(el_list)
     for el in el_list:
         if not el.part_number or el.part_number.upper() not in _DUAL_TRANSISTOR_PARTS:
             continue
         if el.comp_type not in _TRANSISTOR_TYPES:
             continue
+        el_span = float(max(el.bbox[2], el.bbox[3]))
+        max_dy = max(0.60 * span_ref, 0.28 * el_span)
+        min_dx = max(0.95 * span_ref, 0.48 * el_span)
+        max_dx = max(3.25 * span_ref, 1.60 * el_span)
         best_twin: Optional[DetectedElement] = None
-        best_td = 145.0
+        best_td = max_dx
         for cand in el_list:
             if cand is el or cand.part_number is not None:
                 continue
@@ -365,7 +383,7 @@ def _propagate_dual_transistor_packages(el_list: Sequence[DetectedElement]) -> N
                 continue
             dy = abs(cand.cy - el.cy)
             dx = abs(cand.cx - el.cx)
-            if dy <= 26.0 and 45.0 <= dx <= best_td:
+            if dy <= max_dy and min_dx <= dx <= best_td:
                 best_td = dx
                 best_twin = cand
         if best_twin is not None:
@@ -393,10 +411,13 @@ def _best_refdes_callout_element(
     el_list: Sequence[DetectedElement],
     all_pn_toks: List[AnnotatedTextToken],
     eff_radius: float,
+    med_span: float,
 ) -> Optional[DetectedElement]:
     """Nearest unfilled element named `r_up` for callout `pn_tok` (not closer to another local callout)."""
     best_el: Optional[DetectedElement] = None
-    best_d = max(eff_radius * 6.5, 920.0)
+    best_d = max(eff_radius * 6.5, 21.5 * med_span)
+    local_pn_guard_r = max(eff_radius * 1.45, 4.3 * med_span)
+    local_pn_margin = 0.80 * med_span
     for el in el_list:
         if el.part_number is not None or not el.refdes:
             continue
@@ -408,16 +429,14 @@ def _best_refdes_callout_element(
         if d_ce > best_d:
             continue
         # Guard: do not steal from a genuinely LOCAL dedicated part_number token
-        # (never let a distant top-of-stage header legend like 'STV3H' 360px away block
-        # an explicit RefDes header match like 'D5, D6 W06A'!)
-        local_pn_guard_r = max(eff_radius * 1.45, 185.0)
+        # (never let a distant stage header legend block an explicit RefDes header match!)
         has_closer_other = any(
             op is not pn_tok
             and op.text.upper() != pn_tok.text.upper()
             and _compatibility_weight(op, el) is not None
             and (not op.refdes_list or r_up in {r.upper() for r in op.refdes_list})
             and _token_element_distance(op, el)[0] <= local_pn_guard_r
-            and _token_element_distance(op, el)[0] + 35.0 < d_ce
+            and _token_element_distance(op, el)[0] + local_pn_margin < d_ce
             for op in all_pn_toks
         )
         if has_closer_other:
@@ -428,14 +447,19 @@ def _best_refdes_callout_element(
 
 
 def _bind_refdes_matched_callouts(
-    el_list: Sequence[DetectedElement], all_pn_toks: List[AnnotatedTextToken], eff_radius: float
+    el_list: Sequence[DetectedElement],
+    all_pn_toks: List[AnnotatedTextToken],
+    eff_radius: float,
+    med_span: float,
 ) -> None:
     """P1: exact RefDes-matched callout legends (both single & shared RefDes headers)."""
     for pn_tok in all_pn_toks:
         if not pn_tok.refdes_list:
             continue
         for r_name in pn_tok.refdes_list:
-            best_el = _best_refdes_callout_element(pn_tok, r_name.upper(), el_list, all_pn_toks, eff_radius)
+            best_el = _best_refdes_callout_element(
+                pn_tok, r_name.upper(), el_list, all_pn_toks, eff_radius, med_span
+            )
             if best_el is not None:
                 _bind_part_number(best_el, pn_tok)
 
@@ -446,14 +470,27 @@ class _PnRadii:
     stereo_multi: float
     single_ref: float
     single: float
+    med_span: float
+    stereo_sib_tol: float
+    stereo_hdr_tol: float
+    sym_align_tol: float
+    sym_max_dist: float
+    fallback_already: float
 
     @classmethod
-    def from_eff(cls, eff_radius: float) -> "_PnRadii":
+    def from_scale(cls, eff_radius: float, med_span: float) -> "_PnRadii":
+        span = max(16.0, float(med_span))
         return cls(
-            multi=max(eff_radius * 6.8, 960.0),
-            stereo_multi=max(eff_radius * 10.5, 1480.0),
-            single_ref=max(eff_radius * 3.8, 520.0),
-            single=max(eff_radius * 2.8, 380.0),
+            multi=max(eff_radius * 6.8, 22.5 * span),
+            stereo_multi=max(eff_radius * 10.5, 35.5 * span),
+            single_ref=max(eff_radius * 3.8, 12.2 * span),
+            single=max(eff_radius * 2.8, 9.0 * span),
+            med_span=span,
+            stereo_sib_tol=1.30 * span,
+            stereo_hdr_tol=6.50 * span,
+            sym_align_tol=1.05 * span,
+            sym_max_dist=27.0 * span,
+            fallback_already=10.0 * span,
         )
 
 
@@ -491,7 +528,7 @@ def _pn_slot_specs(
                 el for el in el_list
                 if el.part_number
                 and el.part_number.upper() == pn_tok.text.upper()
-                and _token_element_distance(pn_tok, el)[0] <= min(max_r, 420.0)
+                and _token_element_distance(pn_tok, el)[0] <= min(max_r, pr.fallback_already)
                 and not any(
                     op is not pn_tok and el.id in (op.assigned_element_id or "").split(",")
                     for op in all_pn_toks
@@ -516,7 +553,7 @@ def _pn_slot_cost(
     pn_tok: AnnotatedTextToken,
     max_r: float,
     already_sibs: List[DetectedElement],
-    multi_radius: float,
+    pr: _PnRadii,
 ) -> Optional[float]:
     """Assignment cost of filling a callout slot with `el`, or None when infeasible."""
     compat = _compatibility_weight(pn_tok, el)
@@ -528,14 +565,14 @@ def _pn_slot_cost(
 
     # Beyond multi_radius, strictly require column/row stereo alignment either with
     # an already-assigned sibling OR directly below/beside the callout header itself
-    # (prevents diagonal cross-board jumps like PSU ERC01-02 -> Power Amp!).
-    if d_ce > multi_radius:
+    # (prevents diagonal cross-board jumps).
+    if d_ce > pr.multi:
         aligned_sib = any(
-            (abs(el.cx - sib.cx) <= 55.0 or abs(el.cy - sib.cy) <= 55.0)
+            (abs(el.cx - sib.cx) <= pr.stereo_sib_tol or abs(el.cy - sib.cy) <= pr.stereo_sib_tol)
             for sib in already_sibs
         )
         aligned_hdr = (
-            abs(el.cx - pn_tok.cx) <= 280.0 or abs(el.cy - pn_tok.cy) <= 280.0
+            abs(el.cx - pn_tok.cx) <= pr.stereo_hdr_tol or abs(el.cy - pn_tok.cy) <= pr.stereo_hdr_tol
         )
         if not aligned_sib and not aligned_hdr:
             return None
@@ -547,8 +584,8 @@ def _pn_slot_cost(
     sym_mult = 1.0
     if already_sibs:
         for sib in already_sibs:
-            if abs(el.cx - sib.cx) <= 45.0 or abs(el.cy - sib.cy) <= 45.0:
-                if math.hypot(el.cx - sib.cx, el.cy - sib.cy) <= 1150.0:
+            if abs(el.cx - sib.cx) <= pr.sym_align_tol or abs(el.cy - sib.cy) <= pr.sym_align_tol:
+                if math.hypot(el.cx - sib.cx, el.cy - sib.cy) <= pr.sym_max_dist:
                     sym_mult = 0.80
                     break
 
@@ -560,7 +597,8 @@ def _pn_slot_cost(
         else:
             ref_mult = 1.22
 
-    return math.log1p(max(0.0, geom_d) / 25.0) * 100.0 * compat * type_mult * sym_mult * ref_mult
+    dist_scale = max(10.0, 0.60 * pr.med_span)
+    return math.log1p(max(0.0, geom_d) / dist_scale) * 100.0 * compat * type_mult * sym_mult * ref_mult
 
 
 def _run_global_pn_hungarian(
@@ -582,7 +620,7 @@ def _run_global_pn_hungarian(
     n_rows = len(unassigned_semi)
     n_cols = len(slot_specs)
     big_m = 1e6
-    # Concave log-distance cost scale: log1p(1480/25)*100 ≈ 410, so unmatch_cost=650
+    # Scale-invariant concave log-distance cost: log1p(35.5 / 0.60)*100 ≈ 409, so unmatch_cost=650
     # prefers matching valid pairs while making close dedicated callouts strongly beat
     # distant multi-device headers (preventing triangle-inequality swaps!).
     unmatch_cost = 650.0
@@ -593,7 +631,7 @@ def _run_global_pn_hungarian(
     feasible_any = False
     for r_i, el in enumerate(unassigned_semi):
         for c_j, (pn_tok, max_r, already_sibs) in enumerate(slot_specs):
-            c_val = _pn_slot_cost(el, pn_tok, max_r, already_sibs, pr.multi)
+            c_val = _pn_slot_cost(el, pn_tok, max_r, already_sibs, pr)
             if c_val is not None and c_val < unmatch_cost:
                 cost[r_i, c_j] = c_val
                 feasible_any = True
@@ -607,7 +645,11 @@ def _run_global_pn_hungarian(
                 _bind_part_number(el, pn_tok)
 
 
-def _solve_global_part_number_callouts(el_list: List[DetectedElement], tok_list: List[AnnotatedTextToken], eff_radius: float) -> None:
+def _solve_global_part_number_callouts(
+    el_list: List[DetectedElement],
+    tok_list: List[AnnotatedTextToken],
+    radii: _SheetRadii,
+) -> None:
     """Global post-cluster callout & multi-instance part-number solver.
 
     Resolves stage-wide single callouts ('Q1 2SK55', 'Q3 2SC461'), shared RefDes headers
@@ -616,31 +658,35 @@ def _solve_global_part_number_callouts(el_list: List[DetectedElement], tok_list:
     closer local callout.
     """
     all_pn_toks = [t for t in tok_list if t.role == "part_number"]
+    med_span = radii.med_span
 
     # P0: Pair locally-assigned dual matched transistor packages (e.g. Q1/Q2 2SA798) BEFORE
     #     multi-device legends run so distant legends never steal the second half of a dual pair!
-    _propagate_dual_transistor_packages(el_list)
+    _propagate_dual_transistor_packages(el_list, med_span=med_span)
 
-    _bind_refdes_matched_callouts(el_list, all_pn_toks, eff_radius)
+    _bind_refdes_matched_callouts(el_list, all_pn_toks, radii.eff, med_span)
     # Pair any dual matched packages bound in P1 (e.g. Q1 2SA798 matched via refdes)
-    _propagate_dual_transistor_packages(el_list)
+    _propagate_dual_transistor_packages(el_list, med_span=med_span)
 
-    pr = _PnRadii.from_eff(eff_radius)
+    pr = _PnRadii.from_scale(radii.eff, med_span)
     el_by_id_all: Dict[str, DetectedElement] = {el.id: el for el in el_list}
-    # First bind single callouts + tight dual-package parts (so Q1/Q2 2SA798 pair up before multi-device legends!)
+    # First bind single callouts + tight dual-package parts (so dual packages pair up before multi-device legends!)
     _run_global_pn_hungarian(el_list, all_pn_toks, el_by_id_all, pr, allow_stereo_reach=False)
-    _propagate_dual_transistor_packages(el_list)
-    # Second pass: complete mirror stereo-channel pairs (e.g. left/right channel D3/D4 STV3H, D5/D6 W06A)
+    _propagate_dual_transistor_packages(el_list, med_span=med_span)
+    # Second pass: complete mirror stereo-channel pairs
     _run_global_pn_hungarian(el_list, all_pn_toks, el_by_id_all, pr, allow_stereo_reach=True)
-    _propagate_dual_transistor_packages(el_list)
-    _record_alternate_part_numbers(el_list, all_pn_toks)
+    _propagate_dual_transistor_packages(el_list, med_span=med_span)
+    _record_alternate_part_numbers(el_list, all_pn_toks, radii)
 
 
 def _record_alternate_part_numbers(
-    el_list: Sequence[DetectedElement], all_pn_toks: Sequence[AnnotatedTextToken]
+    el_list: Sequence[DetectedElement],
+    all_pn_toks: Sequence[AnnotatedTextToken],
+    radii: Optional[_SheetRadii] = None,
 ) -> None:
     """Attach stacked/adjacent alternate equivalent part numbers (e.g. 'W03B / or 1S1885',
     'W06C / or 1S1886') onto their nearby primary-labeled semiconductor in `annotations['alt_part_numbers']`."""
+    alt_max_d = max(radii.eff * 1.15, 3.0 * radii.med_span) if radii is not None else 125.0
     for tok in all_pn_toks:
         if tok.assigned_element_id is not None:
             continue
@@ -648,7 +694,7 @@ def _record_alternate_part_numbers(
         if not t_up:
             continue
         best_el: Optional[DetectedElement] = None
-        best_d = 125.0
+        best_d = alt_max_d
         for el in el_list:
             if not el.part_number or el.part_number.upper() == t_up:
                 continue
@@ -698,8 +744,8 @@ def annotate_large_sheet_elements(
 
     radii = _large_sheet_radii(el_list, search_radius)
     comp_els, comp_toks = _partition_large_sheet(el_list, tok_list, radii)
-    _annotate_local_clusters(comp_els, comp_toks, tok_list, radii.eff)
-    _solve_global_part_number_callouts(el_list, tok_list, radii.eff)
+    _annotate_local_clusters(comp_els, comp_toks, tok_list, radii)
+    _solve_global_part_number_callouts(el_list, tok_list, radii)
     return el_list, tok_list, _unassigned_net_flags(tok_list)
 
 

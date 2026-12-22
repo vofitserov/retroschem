@@ -70,6 +70,10 @@ DEFAULT_TILE_SIZE: int = 640
 DEFAULT_TILE_OVERLAP: int = 192
 DEFAULT_CONF_THRESH: float = 0.25
 DEFAULT_IOU_THRESH: float = 0.45
+DEFAULT_COARSE_MIN_IMAGE_RATIO: float = 2.0
+DEFAULT_COARSE_MAX_IMAGE_RATIO: float = 5.0
+DEFAULT_COARSE_MIN_BOX_RATIO: float = 0.21
+DEFAULT_COARSE_MIN_DIM_RATIO: float = 0.0375
 
 _RE_CLEAN_REFDES = re.compile(
     r"^(?:VR|RV|TC|VC|IC|ZD|TR|CR|[RCQLDTUJXZS])[1-9]\d{0,3}[A-DLR]?$",
@@ -839,8 +843,8 @@ class YoloTextDetector:
 
     Runs native `1.0x` pixel-scale overlapping tiles (`tile_size=640`, `overlap=192`)
     with zero downscaling on all standard crops & schematic tiles, plus an optional
-    1-tile coarse large-text rescue pass on large/high-DPI tiles (`max(w, h) >= 1280`)
-    to capture oversized unclipped headers/part-numbers (e.g. Toshiba 350-510px labels).
+    1-tile coarse large-text rescue pass on large/high-DPI tiles (`max(w, h) >= 2.0 * tile_sz`)
+    to capture oversized unclipped headers/part-numbers spanning a large fraction of a tile.
     """
 
     def __init__(
@@ -852,8 +856,11 @@ class YoloTextDetector:
         conf_thresh: float = DEFAULT_CONF_THRESH,
         iou_thresh: float = DEFAULT_IOU_THRESH,
         enable_coarse_large_text_pass: bool = True,
-        coarse_min_image_dim: int = 1280,
-        coarse_min_box_span: int = 135,
+        coarse_min_image_ratio: float = DEFAULT_COARSE_MIN_IMAGE_RATIO,
+        coarse_max_image_ratio: float = DEFAULT_COARSE_MAX_IMAGE_RATIO,
+        coarse_min_box_ratio: float = DEFAULT_COARSE_MIN_BOX_RATIO,
+        coarse_min_image_dim: Optional[int] = None,
+        coarse_min_box_span: Optional[int] = None,
         batch_size: int = 8,
         intra_threads: int = 4,
     ) -> None:
@@ -863,8 +870,11 @@ class YoloTextDetector:
         self.conf_thresh = float(conf_thresh)
         self.iou_thresh = float(iou_thresh)
         self.enable_coarse_large_text_pass = bool(enable_coarse_large_text_pass)
-        self.coarse_min_image_dim = int(coarse_min_image_dim)
-        self.coarse_min_box_span = int(coarse_min_box_span)
+        self.coarse_min_image_ratio = float(coarse_min_image_ratio)
+        self.coarse_max_image_ratio = float(coarse_max_image_ratio)
+        self.coarse_min_box_ratio = float(coarse_min_box_ratio)
+        self.coarse_min_image_dim = int(coarse_min_image_dim) if coarse_min_image_dim is not None else None
+        self.coarse_min_box_span = int(coarse_min_box_span) if coarse_min_box_span is not None else None
         self.batch_size = max(1, int(batch_size))
         self.intra_threads = max(1, int(intra_threads))
         self.no_downscale = True
@@ -967,12 +977,24 @@ class YoloTextDetector:
                 padded = _pad_tile_to_square(crop_rgb, imgsz_h, imgsz_w, pad_color=pad_color)
                 jobs.append((padded, x0, y0, x1 - x0, y1 - y0, 1.0, 1.0, 0, 0, False))
 
-        # Optional 1-tile coarse overview ONLY for large/high-DPI tiles (e.g. Toshiba 1600x1500
-        # where giant part numbers like `RC4558P` / `HA11211` are 350-510px wide!)
+        # Optional 1-tile coarse overview for large/high-DPI tiles where oversized
+        # headers/part-numbers span a substantial fraction of a single native tile.
+        coarse_min_dim = (
+            self.coarse_min_image_dim
+            if self.coarse_min_image_dim is not None
+            else int(round(self.coarse_min_image_ratio * tile_sz))
+        )
+        coarse_max_dim = int(round(self.coarse_max_image_ratio * tile_sz))
+        coarse_min_span = (
+            float(self.coarse_min_box_span)
+            if self.coarse_min_box_span is not None
+            else float(round(self.coarse_min_box_ratio * tile_sz))
+        )
+        coarse_min_short = max(12.0, DEFAULT_COARSE_MIN_DIM_RATIO * tile_sz)
         if (
             self.enable_coarse_large_text_pass
-            and max(img_h, img_w) >= self.coarse_min_image_dim
-            and max(img_h, img_w) <= 3200
+            and max(img_h, img_w) >= coarse_min_dim
+            and max(img_h, img_w) <= coarse_max_dim
         ):
             lb_rgb, sx, sy, pl, pt = _letterbox_rgb(rgb, imgsz_h, imgsz_w, pad_color=pad_color)
             jobs.append((lb_rgb, 0, 0, img_w, img_h, sx, sy, pl, pt, True))
@@ -1000,7 +1022,7 @@ class YoloTextDetector:
                 # Keep only genuinely large text labels from coarse pass (native tiles handle normal/small text!)
                 spans = np.maximum(gx1 - gx0, gy1 - gy0)
                 min_dims = np.minimum(gx1 - gx0, gy1 - gy0)
-                keep_large = (spans >= float(self.coarse_min_box_span)) & (min_dims >= 24.0)
+                keep_large = (spans >= coarse_min_span) & (min_dims >= coarse_min_short)
                 if not np.any(keep_large):
                     continue
                 gx0, gy0, gx1, gy1 = gx0[keep_large], gy0[keep_large], gx1[keep_large], gy1[keep_large]

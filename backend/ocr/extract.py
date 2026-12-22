@@ -33,6 +33,7 @@ from .classify import (
     classify_token_category,
     parse_shared_legend,
 )
+from .repair import _repair_part_number_ocr
 from .raw_box import (
     _dedup_raw_ocr_boxes,
     _extract_tokens_from_raw_box,
@@ -64,11 +65,52 @@ _RE_SHORT_PORT_PROSE_KEEP = re.compile(
 
 _NativeRec = Tuple[Any, str, float, str]
 
-_NATIVE_SEMI_PREFIXES = (
-    "2S", "1S", "HA", "TA", "LA", "BA", "KA", "AN",
-    "UP", "PC", "M4", "RC", "WZ", "BZ", "ST", "ER",
-    "MC", "LM", "NE", "TL", "SN", "CD", "TC", "HD", "IG",
+# Derive 2-char semiconductor/IC prefixes directly from _KNOWN_PART_HINTS (plus 'PC' for stripped 'μPC')
+_NATIVE_SEMI_PREFIXES: Tuple[str, ...] = tuple(
+    sorted({k[:2] for k in _KNOWN_PART_HINTS if len(k) >= 4} | {"PC"})
 )
+
+
+def _build_clipped_pn_indexes() -> Tuple[
+    Dict[str, List[str]],
+    Dict[str, List[str]],
+    frozenset[str],
+    frozenset[str],
+]:
+    """Precompute generic prefix/suffix lookup tables from `_KNOWN_PART_HINTS` for clipped-part rescue."""
+    edge_suffix_to_parts: Dict[str, List[str]] = {}
+    edge_prefix_to_parts: Dict[str, List[str]] = {}
+    interior_suffixes: Set[str] = set()
+    interior_prefixes: Set[str] = set()
+    for part in _KNOWN_PART_HINTS:
+        n = len(part)
+        for drop in (1, 2):
+            if n - drop >= 4:
+                suf = part[drop:]
+                if any(c.isalpha() for c in suf) and sum(c.isdigit() for c in suf) >= 3:
+                    edge_suffix_to_parts.setdefault(suf, []).append(part)
+        for drop in (1, 2, 3):
+            if n - drop >= 4:
+                pref = part[: n - drop]
+                if any(c.isalpha() for c in pref) and any(c.isdigit() for c in pref):
+                    edge_prefix_to_parts.setdefault(pref, []).append(part)
+        for k in range(1, n - 2):
+            suf = part[k:]
+            if len(suf) >= 3:
+                interior_suffixes.add(suf)
+        for k in range(4, n):
+            pref = part[:k]
+            if any(c.isalpha() for c in pref) and any(c.isdigit() for c in pref):
+                interior_prefixes.add(pref)
+    return edge_suffix_to_parts, edge_prefix_to_parts, frozenset(interior_suffixes), frozenset(interior_prefixes)
+
+
+(
+    _EDGE_PN_SUFFIX_MAP,
+    _EDGE_PN_PREFIX_MAP,
+    _INTERIOR_PN_SUFFIXES,
+    _INTERIOR_PN_PREFIXES,
+) = _build_clipped_pn_indexes()
 
 
 def _native_norm_semi_prefix(s: str) -> str:
@@ -1860,38 +1902,69 @@ def _merge_split_inductor_value(
     return nt
 
 
-def _merge_stacked_upc(
+def _is_known_part_or_grade(repaired: str) -> bool:
+    if repaired in _KNOWN_PART_HINTS:
+        return True
+    if len(repaired) >= 5 and repaired[-1].isalpha() and repaired[:-1] in _KNOWN_PART_HINTS:
+        return True
+    return False
+
+
+def _merge_stacked_part_numbers(
     tokens: List[AnnotatedTextToken], ia: int, ta: AnnotatedTextToken, ta_txt: str, consumed: Set[int]
 ) -> Optional[AnnotatedTextToken]:
-    """Vertically stacked NEC uPC split ('PC' / 'uPC' directly above '16C' / known suffix)."""
-    ta_up = ta_txt.upper().replace("Μ", "U").replace("Μ", "U")
-    if not (ta_up in ("PC", "UPC", "μPC".upper(), "µPC".upper()) and ta.role == "other"):
+    """Generic stacked two-line part-number merge backed by `_KNOWN_PART_HINTS`
+    (e.g. 'PC'/'uPC' above '16C' -> 'uPC16C', 'HA' above '1137' -> 'HA1137', 'STK' above '463' -> 'STK-463')."""
+    if ta.role != "other" or ta.direction != "H":
+        return None
+    ta_up = _strip_edge_noise(_native_norm_semi_prefix(ta_txt))
+    if len(ta_up) < 2 or not any(ch.isalpha() for ch in ta_up):
         return None
     ax, ay, aw, ah = ta.bbox
+    best_match: Optional[Tuple[float, int, AnnotatedTextToken, Tuple[str, str, Optional[str]]]] = None
     for ib, tb in enumerate(tokens):
-        if ib == ia or ib in consumed:
+        if ib == ia or ib in consumed or tb.role != "other" or tb.direction != "H":
             continue
-        tb_up = (tb.text or tb.raw_text or "").strip().upper()
-        if not re.fullmatch(r"\d{2,4}[A-Z]{1,2}", tb_up):
-            continue
-        cand_upc = "UPC" + tb_up
-        if cand_upc not in _KNOWN_PART_HINTS:
+        tb_up = _strip_edge_noise((tb.text or tb.raw_text or "").strip().upper())
+        if len(tb_up) < 2 or not any(ch.isdigit() for ch in tb_up):
             continue
         bx, by, bw, bh = tb.bbox
+        max_h = max(ah, bh, 1)
+        if bh < 0.40 * ah or bh > 2.40 * ah:
+            continue
         ygap = by - (ay + ah)
-        if abs(ta.cx - tb.cx) <= max(45.0, 0.65 * max(aw, bw)) and -12 <= ygap <= max(28, int(0.8 * max(ah, bh))):
-            pn_m = _match_part_number(cand_upc)
+        if abs(ta.cx - tb.cx) > max(1.5 * max_h, 0.65 * max(aw, bw)):
+            continue
+        if not (-int(round(0.45 * max_h)) <= ygap <= max(24, int(round(0.85 * max_h)))):
+            continue
+        cands_str = [ta_up + tb_up]
+        if "-" not in ta_up and "-" not in tb_up:
+            cands_str.append(f"{ta_up}-{tb_up}")
+        for cand in cands_str:
+            rep = _repair_part_number_ocr(cand)
+            if not _is_known_part_or_grade(rep):
+                continue
+            # Ensure upper prefix genuinely contributed (lower line alone wouldn't resolve to the same part)
+            if _repair_part_number_ocr(tb_up) == rep:
+                continue
+            pn_m = _match_part_number(cand)
             if pn_m is not None:
-                nt = _merged_bbox_token(ta, tb, pn_m[0], "part_number", pn_m[1])
-                consumed.add(ia)
-                consumed.add(ib)
-                return nt
-    return None
+                rank = abs(ygap) + 0.35 * abs(ta.cx - tb.cx)
+                if best_match is None or rank < best_match[0]:
+                    best_match = (rank, ib, tb, pn_m)
+                break
+    if best_match is None:
+        return None
+    _, best_ib, tb, pn_m = best_match
+    nt = _merged_bbox_token(ta, tb, pn_m[0], "part_number", pn_m[1])
+    consumed.add(ia)
+    consumed.add(best_ib)
+    return nt
 
 
 def _merge_split_tokens(tokens: List[AnnotatedTextToken]) -> List[AnnotatedTextToken]:
     """Merge adjacent split inductor values ('2.2' + 'H' -> '2.2uH') and vertically stacked
-    NEC IC split tokens ('PC' above '16C' -> 'uPC16C')."""
+    two-line part numbers backed by `_KNOWN_PART_HINTS`."""
     consumed: Set[int] = set()
     merged_extra: List[AnnotatedTextToken] = []
     for ia, ta in enumerate(tokens):
@@ -1900,7 +1973,7 @@ def _merge_split_tokens(tokens: List[AnnotatedTextToken]) -> List[AnnotatedTextT
         ta_txt = (ta.text or ta.raw_text or "").strip()
         nt = _merge_split_inductor_value(tokens, ia, ta, ta_txt, consumed)
         if nt is None:
-            nt = _merge_stacked_upc(tokens, ia, ta, ta_txt, consumed)
+            nt = _merge_stacked_part_numbers(tokens, ia, ta, ta_txt, consumed)
         if nt is not None:
             merged_extra.append(nt)
     if consumed:
@@ -1908,63 +1981,95 @@ def _merge_split_tokens(tokens: List[AnnotatedTextToken]) -> List[AnnotatedTextT
     return tokens
 
 
-def _rescue_border_clipped_part_numbers(tokens: List[AnnotatedTextToken], w: int) -> None:
-    """Border-clipped semiconductor / IC rescue (strictly touching image edge), in place:
-    'C380A' at x<=4 -> '2SC380A'; 'HA120' at the right border -> part_number."""
-    for tok in tokens:
-        tx, ty, tw, th = tok.bbox
-        t_up = (tok.text or tok.raw_text or "").strip().upper()
-        if tx <= 4 and re.fullmatch(r"[ABCDKJ]\d{3,4}[A-Z]?", t_up):
-            cand_2s = "2S" + t_up
-            if cand_2s in _KNOWN_PART_HINTS or (len(cand_2s) >= 6 and cand_2s[:-1] in _KNOWN_PART_HINTS):
-                pn_2s = _match_part_number(cand_2s)
-                if pn_2s is not None:
-                    tok.text = pn_2s[0]
-                    tok.role = "part_number"
-                    tok.comp_hint = pn_2s[1]
-                    tok.category = classify_token_category(tok)
-        elif (tx + tw) >= (w - 4) and tok.role == "other" and re.fullmatch(r"(?:HA|TA|LA)\d{3}", t_up):
-            if any(k.startswith(t_up) and v == "ic" for k, v in _KNOWN_PART_HINTS.items()):
+def _complete_edge_clipped_part(tok: AnnotatedTextToken, t_up: str, w: int) -> bool:
+    """Complete/classify a token touching the left or right image edge via `_KNOWN_PART_HINTS`."""
+    tx, _ty, tw, _th = tok.bbox
+    if len(t_up) < 4:
+        return False
+
+    # Left image edge: recover unique 1..2-char clipped prefix (e.g. 'C380A' -> '2SC380A', 'S2473' -> '1S2473').
+    # Never overwrite a plain numeric RefDes ('C307', 'C547', 'D135') at the left border (which collides with BC307/BC547/BD135!).
+    is_plain_numeric_refdes = (tok.role == "refdes" and t_up[-1].isdigit())
+    if tx <= 4 and tok.role != "part_number" and not is_plain_numeric_refdes and not t_up.isdigit():
+        matches = _EDGE_PN_SUFFIX_MAP.get(t_up)
+        grade_sfx = ""
+        if not matches and len(t_up) >= 5 and t_up[-1].isalpha():
+            matches = _EDGE_PN_SUFFIX_MAP.get(t_up[:-1])
+            grade_sfx = t_up[-1]
+        if matches:
+            hints = {_KNOWN_PART_HINTS[p] for p in matches}
+            if len(hints) == 1:
+                min_drop = min(len(p) for p in matches)
+                best_parts = [p for p in matches if len(p) == min_drop]
+                if len(best_parts) == 1:
+                    pn_m = _match_part_number(best_parts[0] + grade_sfx)
+                    if pn_m is not None:
+                        tok.text = pn_m[0]
+                        tok.role = "part_number"
+                        tok.comp_hint = pn_m[1]
+                        tok.category = classify_token_category(tok)
+                        return True
+
+    # Right image edge: classify unique-kind right-clipped known prefix (e.g. 'HA120' -> ic, '2SC181' -> npn)
+    if (tx + tw) >= (w - 4) and tok.role == "other":
+        matches = _EDGE_PN_PREFIX_MAP.get(t_up)
+        if matches:
+            hints = {_KNOWN_PART_HINTS[p] for p in matches}
+            if len(hints) == 1:
                 tok.text = t_up
                 tok.role = "part_number"
-                tok.comp_hint = "ic"
+                tok.comp_hint = next(iter(hints))
                 tok.category = classify_token_category(tok)
+                return True
+    return False
 
 
-def _rescue_left_clipped_part_numbers(
-    gray: np.ndarray,
+def _rescue_clipped_part_numbers(
+    gray: Optional[np.ndarray],
     tokens: List[AnnotatedTextToken],
+    w: int,
     *,
     removal_boxes: Optional[List[Any]] = None,
 ) -> None:
-    """Rescue horizontal semiconductor part numbers whose prefix or trailing glyph was clipped
-    off by YOLOv11n-Text because it touched a stacked RefDes or diagonal symbol stroke
-    (e.g. '2SA816' clipped to '816', or 'M4C-41' clipped to 'M4C-4' next to a bridge diode arm).
+    """Unified generic clipped part-number completion pass backed by `_KNOWN_PART_HINTS`.
 
-    Strictly pixel-verified by batched `electronics_ocr` on the extended crop, requiring
-    `conf >= 0.80` (0.85 for right-clipped hyphenated parts) and a matching `part_number`.
+    1. Image-edge clipped tokens (`tx <= 4` or `tx + tw >= w - 4`): complete or classify any unique
+       known-part suffix/prefix directly from `_KNOWN_PART_HINTS`.
+    2. Interior clipped tokens (`role == 'other'`): when a known-part suffix sits beside a
+       semiconductor RefDes (expand left) or a known-part prefix is right-clipped (expand right),
+       pixel-verify the expanded crop via batched `electronics_ocr`.
     """
-    if gray is None or gray.size == 0 or not tokens:
+    if not tokens:
         return
+
+    # Stage 1: Image-edge clipped prefix/suffix completion
+    for tok in tokens:
+        t_up = (tok.text or tok.raw_text or "").strip().upper()
+        _complete_edge_clipped_part(tok, t_up, w)
+
+    # Stage 2: Interior pixel-verified prefix/suffix expansion
+    if gray is None or gray.size == 0:
+        return
+    h, gw = gray.shape[:2]
     semi_refs = [
         tk
         for tk in tokens
         if tk.role == "refdes"
         and tk.direction == "H"
-        and re.match(r"^(?:Q|TR|D|IC)\d", (tk.text or "").strip().upper())
+        and re.match(r"^(?:Q|TR|D|IC|ZD|CR)\d", (tk.text or "").strip().upper())
     ]
 
-    h, w = gray.shape[:2]
     cands: List[Tuple[AnnotatedTextToken, str, str, Tuple[int, int, int, int], np.ndarray]] = []
     for tok in tokens:
         if tok.role != "other" or tok.direction != "H":
             continue
         t_up = (tok.text or tok.raw_text or "").strip().upper()
         tx, ty, tw, th = tok.bbox
-        if th < 18 or tw < 18:
+        if th < 16 or tw < 16:
             continue
-        # Case A: left-clipped bare digits next to a stacked semiconductor RefDes ('816' -> '2SA816')
-        if semi_refs and re.fullmatch(r"\d{3,4}[A-Z]?", t_up):
+
+        # Left-clipped suffix adjacent to a semiconductor RefDes
+        if semi_refs and (t_up in _INTERIOR_PN_SUFFIXES or bool(re.fullmatch(r"\d{3,4}[A-Z]?", t_up))):
             best_rf: Optional[AnnotatedTextToken] = None
             best_gap = 1e9
             for rf in semi_refs:
@@ -1981,7 +2086,7 @@ def _rescue_left_clipped_part_numbers(
                 rx, _, _, _ = best_rf.bbox
                 ex0 = max(0, rx - 4)
                 ey0 = max(0, ty - 3)
-                ex1 = min(w, tx + tw + 4)
+                ex1 = min(gw, tx + tw + 4)
                 ey1 = min(h, ty + th + 3)
                 if (
                     ex1 - ex0 > tw + 6
@@ -1999,18 +2104,24 @@ def _rescue_left_clipped_part_numbers(
                     if sub.size > 0:
                         cands.append((tok, t_up, "left", (ex0, ey0, ex1, ey1), sub))
                         continue
-        # Case B: right-clipped hyphenated known part prefix ('M4C-4' -> pixel-verified 'M4C-41')
-        if (
-            len(t_up) >= 4
-            and "-" in t_up
-            and re.fullmatch(r"[A-Z0-9]+-[A-Z0-9]+", t_up)
-            and any(k.startswith(t_up) and len(k) > len(t_up) for k in _KNOWN_PART_HINTS)
-        ):
+
+        # Right-clipped known-part prefix (hyphenated or unhyphenated)
+        if t_up in _INTERIOR_PN_PREFIXES:
             ex0 = max(0, tx - 3)
             ey0 = max(0, ty - 3)
-            ex1 = min(w, tx + tw + int(round(0.55 * th)))
+            ex1 = min(gw, tx + tw + int(round(0.55 * th)))
             ey1 = min(h, ty + th + 3)
-            if ex1 - ex0 > tw + 6 and ey1 > ey0 + 4:
+            if (
+                ex1 - ex0 > tw + 6
+                and ey1 > ey0 + 4
+                and not any(
+                    other is not tok
+                    and other.bbox[0] >= tx + tw - 2
+                    and other.bbox[0] < ex1 - 2
+                    and min(other.bbox[1] + other.bbox[3], ey1) - max(other.bbox[1], ey0) >= int(0.45 * th)
+                    for other in tokens
+                )
+            ):
                 sub = gray[ey0:ey1, ex0:ex1]
                 if sub.size > 0:
                     cands.append((tok, t_up, "right", (ex0, ey0, ex1, ey1), sub))
@@ -2061,7 +2172,7 @@ def _rescue_left_clipped_part_numbers(
                     score=float(conf),
                     det_conf=float(conf),
                     direction="H",
-                    source=f"{side}_prefix_rescue",
+                    source=f"{side}_clipped_pn_rescue",
                     is_prose=False,
                     is_red_ink=False,
                     has_domain_token=True,
@@ -2224,8 +2335,7 @@ def extract_ocr_tokens(
             _forward_suppressed_raw_boxes_for_erasure(items, rem, color_bgr, w, h)
         if need_tokens:
             out_toks = _merge_split_tokens(out_toks)
-            _rescue_border_clipped_part_numbers(out_toks, w)
-            _rescue_left_clipped_part_numbers(src_g_prb, out_toks, removal_boxes=(rem if collect_removal else None))
+            _rescue_clipped_part_numbers(src_g_prb, out_toks, w, removal_boxes=(rem if collect_removal else None))
             # Link stacked standalone 'multi_refdes' / single 'refdes' legends with adjacent 'part_number'
             _link_stacked_multi_refdes(out_toks)
         return out_toks, rem

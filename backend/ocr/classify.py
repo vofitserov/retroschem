@@ -13,6 +13,7 @@ from .parts import _DISPLAY_CASE_PARTS, _KNOWN_PART_HINTS, _PART_FAMILY_RULES
 from .common import (
     _CAP_VOLT_RATINGS,
     _E24_BARE_RES_VALS,
+    _E24_BASE_MANTISSAS,
     _PROSE_STOPWORDS,
     _RE_ANT_BARE,
     _RE_NET_LABEL,
@@ -21,9 +22,36 @@ from .common import (
     _VALID_SINGLE_SCHEMATIC_LETTERS,
     _canonicalize_refdes,
     _has_ascii_alnum,
+    _load_ocr_normalizations,
     _strip_edge_noise,
 )
 from .repair import _parse_refdes_sequence, _repair_noisy_refdes_pair, _repair_part_number_ocr
+
+
+def _build_e24_confusion_map() -> Dict[int, int]:
+    """Precompute unique single-digit OCR-confusion repairs from non-E24 mantissas into IEC E24."""
+    norm = _load_ocr_normalizations()
+    conf: Dict[str, Any] = norm.get("e24_digit_confusions", {})
+    protected = {int(v) for v in norm.get("e24_protected_mantissas", ())}
+    unique_map: Dict[int, int] = {}
+    for m in range(10, 100):
+        if m in _E24_BASE_MANTISSAS or m in protected:
+            continue
+        s = str(m)
+        hits = set()
+        for i, ch in enumerate(s):
+            for rep in conf.get(ch, ()):
+                cand = int(s[:i] + rep + s[i + 1 :])
+                if cand in _E24_BASE_MANTISSAS:
+                    hits.add(cand)
+        if len(hits) == 1:
+            unique_map[m] = next(iter(hits))
+    return unique_map
+
+
+_E24_UNIQUE_OCR_MAP: Dict[int, int] = _build_e24_confusion_map()
+_REFDES_PREFIX_CONFUSIONS: Dict[str, str] = dict(_load_ocr_normalizations().get("refdes_prefix_confusions", {}))
+_REFDES_TAIL_DIGIT_MAP: Dict[str, str] = dict(_load_ocr_normalizations().get("refdes_tail_digit_map", {}))
 
 
 def _match_part_number(token_str: str) -> Optional[Tuple[str, str, Optional[str]]]:
@@ -42,22 +70,12 @@ def _match_part_number(token_str: str) -> Optional[Tuple[str, str, Optional[str]
     lookup_key = _m_jis_sfx.group(1) if _m_jis_sfx else repaired
     hint: Optional[str] = _KNOWN_PART_HINTS.get(repaired) or _KNOWN_PART_HINTS.get(lookup_key)
     if hint is None:
-        # Try stripping 1-char grade suffix (e.g. BC547B -> BC547, 2SK30AW -> 2SK30A, 1N4148W -> 1N4148)
+        # Try stripping 1-2 char alphabetic/package grade suffix (e.g. BC547B -> BC547, 2SK30AW -> 2SK30A)
         for trim in (1, 2):
             if len(lookup_key) - trim >= 4 and lookup_key[:-trim] in _KNOWN_PART_HINTS:
-                # Only inherit if suffix is alphabetic or package suffix like -P, W, A, B, C, GR, BL
                 suf = lookup_key[-trim:]
                 if re.fullmatch(r"[A-Z-]{1,2}", suf):
                     hint = _KNOWN_PART_HINTS[lookup_key[:-trim]]
-                    break
-        # Also recover exact hyphenated known parts with 1-2 trailing grazed-junction noise digits
-        # (e.g. Toshiba bridge rectifier 'M4C-41' touching a junction dot read as 'M4C-415' / 'M4C-4159')
-        if hint is None and "-" in repaired and not _m_jis_sfx:
-            for trim in (1, 2):
-                cand_base = repaired[:-trim]
-                if len(cand_base) >= 6 and "-" in cand_base and cand_base in _KNOWN_PART_HINTS:
-                    repaired = cand_base
-                    hint = _KNOWN_PART_HINTS[cand_base]
                     break
 
     # 2. Regex family rules
@@ -211,11 +229,7 @@ def _rule_zener_keyword(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 def _rule_part_number(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
     """Semiconductor / IC / op-amp / diode part number (before refdes so J201/BC109/LM358/UF4004 win)."""
-    t_norm = ctx.t_norm
-    pn_match = _match_part_number(t_norm)
-    if pn_match is None and len(t_norm) >= 6 and t_norm.endswith("or"):
-        # Vintage schematic alternative-part suffix glued onto part number (e.g. 'WZ130or' -> 'WZ-130')
-        pn_match = _match_part_number(t_norm[:-2])
+    pn_match = _match_part_number(ctx.t_norm)
     if pn_match is not None:
         pn_text, pn_hint, spice_model = pn_match
         return _token_result(
@@ -259,22 +273,13 @@ def _rule_i_volt(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
     return None
 
 
-_REFDES_TAIL_DIGIT_MAP = {
-    "S": "5", "s": "5",
-    "O": "0", "o": "0",
-    "T": "7", "t": "7",
-    "I": "1", "i": "1",
-    "Z": "2", "z": "2",
-    "g": "9", "q": "9",
-}
-
-
 def _repair_refdes_candidate(t_norm: str) -> Tuple[str, Optional[str]]:
-    """Repair targeted RefDes OCR glitches. Returns (ref_cand, repaired_from).
+    """Repair targeted RefDes OCR glitches using declarative normalization tables.
 
-    RSL->R5L, CSL->C5L, EC4L->C4L, 2C5->C5; 1<->I/l after a single-letter prefix (CI06->C106);
-    trailing digit-alias letters (R6S->R65, C1o->C10, R5T->R57, R6g->R69); and Toshiba zero-padded
-    'O'->'0' (TRO9->TR09, ICO1->IC01).
+    Returns (ref_cand, repaired_from): RSL->R5L, CSL->C5L, EC4L->C4L, 2C5->C5; 1<->I/l after
+    a single-letter prefix (CI06->C106); trailing digit-alias letters (R6S->R65, C1o->C10,
+    R5T->R57, R6g->R69); zero-padded 'O'->'0' (TRO9->TR09, ICO1->IC01); and declarative
+    multi-letter prefix OCR confusions (e.g. 'GF'->'CF').
     """
     ref_cand = t_norm
     repaired_from: Optional[str] = None
@@ -295,10 +300,10 @@ def _repair_refdes_candidate(t_norm: str) -> Tuple[str, Optional[str]]:
             else:
                 # Repair trailing digit-lookalike letter on passive/discrete RefDes (preserve A/B/C/D/L/R/K/M/P/N/U/V!)
                 m_tail_alias = re.fullmatch(
-                    r"(VR|RV|VC|TC|TR|ZD|CR|R|C|L|T|D|Q|J)([1-9]\d?)([SsOoTtIiZz]|g|q)",
+                    r"(VR|RV|VC|TC|TR|ZD|CR|R|C|L|T|D|Q|J)([1-9]\d?)([A-Za-z])",
                     ref_cand,
                 )
-                if m_tail_alias:
+                if m_tail_alias and m_tail_alias.group(3) in _REFDES_TAIL_DIGIT_MAP:
                     repaired_from = ref_cand
                     ref_cand = f"{m_tail_alias.group(1)}{m_tail_alias.group(2)}{_REFDES_TAIL_DIGIT_MAP[m_tail_alias.group(3)]}"
 
@@ -306,11 +311,11 @@ def _repair_refdes_candidate(t_norm: str) -> Tuple[str, Optional[str]]:
     if m_zpad_o:
         repaired_from = repaired_from or ref_cand
         ref_cand = f"{m_zpad_o.group(1).upper()}0{m_zpad_o.group(2).upper()}"
-    # Repair vintage-scan C->G confusion on ceramic filter RefDes ('GF104' -> 'CF104', 'GF02' -> 'CF02')
-    m_gf = re.fullmatch(r"GF([1-9]\d{0,2}|0[1-9])", ref_cand)
-    if m_gf:
+    # Declarative 2-letter RefDes prefix OCR confusion map (from ocr_normalizations.json)
+    m_pref_conf = re.fullmatch(r"([A-Z]{2})([1-9]\d{0,2}|0[1-9])", ref_cand)
+    if m_pref_conf and m_pref_conf.group(1) in _REFDES_PREFIX_CONFUSIONS:
         repaired_from = repaired_from or ref_cand
-        ref_cand = f"CF{m_gf.group(1)}"
+        ref_cand = f"{_REFDES_PREFIX_CONFUSIONS[m_pref_conf.group(1)]}{m_pref_conf.group(2)}"
     # Strip isolated OCR speck dot after single-letter RefDes prefix ('R.225' -> 'R225')
     m_dot_ref = re.fullmatch(r"([RCLQDTZ])\.([1-9]\d{1,3}[A-Z]?)", ref_cand)
     if m_dot_ref:
@@ -546,7 +551,7 @@ def _strip_pot_taper_or_tolerance(st: _ValueState) -> None:
 
 
 def _strip_paren_wattage(st: _ValueState, t_paren_cand: str) -> None:
-    """Parenthetical wattage ('150(5W)', '12(1/2W)', '1.5M(1/2)') and Toshiba fusible 'S100(1)' / 'SI00(I)'."""
+    """Parenthetical wattage ('150(5W)', '12(1/2W)', '1.5M(1/2)') and fusible shorthand 'S100(1)' / 'SI00(I)'."""
     m_watt = re.fullmatch(
         r"(\d+(?:\.\d+)?(?:[KkMmRrΩ])?)\((\d+/\d+[Ww]?|\d+[Ww])\)",
         t_paren_cand,
@@ -558,13 +563,13 @@ def _strip_paren_wattage(st: _ValueState, t_paren_cand: str) -> None:
         st.extra["wattage"] = f"{w_raw}W"
         st.extra["explicit_unit"] = True
         return
-    m_tosh_s = re.fullmatch(
+    m_fus_s = re.fullmatch(
         r"S([0-9Il]+(?:\.[0-9Il]+)?(?:[KkMmRrΩ])?)\(([0-9Il]+(?:/[0-9Il]+)?)[Ww]?\)",
         t_paren_cand,
     )
-    if m_tosh_s:
-        stem_s = m_tosh_s.group(1).replace("I", "1").replace("l", "1")
-        w_s = m_tosh_s.group(2).replace("I", "1").replace("l", "1")
+    if m_fus_s:
+        stem_s = m_fus_s.group(1).replace("I", "1").replace("l", "1")
+        w_s = m_fus_s.group(2).replace("I", "1").replace("l", "1")
         if re.fullmatch(r"\d+(?:\.\d+)?(?:[KkMmRrΩ])?", stem_s):
             st.val_cand = stem_s
             st.is_power_res = True
@@ -573,11 +578,11 @@ def _strip_paren_wattage(st: _ValueState, t_paren_cand: str) -> None:
             st.extra["explicit_unit"] = True
 
 
-def _strip_toshiba_fusible_bare(st: _ValueState, t_norm: str) -> None:
-    """Toshiba fusible shorthand with OCR-clipped '(1)' (strict: 'S1K'/'SIK' or 3-digit E24 like 'S330')."""
-    m_tosh_bare = re.fullmatch(r"S([0-9Il]+(?:\.[0-9Il]+)?[KkMm]|\d{3})", t_norm)
-    if m_tosh_bare:
-        stem_b = m_tosh_bare.group(1).replace("I", "1").replace("l", "1")
+def _strip_fusible_resistor_bare(st: _ValueState, t_norm: str) -> None:
+    """Fusible/solid resistor shorthand with OCR-clipped wattage (strict: 'S1K'/'SIK' or 3-digit E24 like 'S330')."""
+    m_fus_bare = re.fullmatch(r"S([0-9Il]+(?:\.[0-9Il]+)?[KkMm]|\d{3})", t_norm)
+    if m_fus_bare:
+        stem_b = m_fus_bare.group(1).replace("I", "1").replace("l", "1")
         if stem_b.isdigit():
             if int(stem_b) in _E24_BARE_RES_VALS:
                 st.val_cand = stem_b
@@ -631,7 +636,7 @@ def _strip_power_resistor_notation(st: _ValueState, ctx: _TokenCtx) -> Optional[
     _strip_paren_wattage(st, ctx.t_paren_cand)
     if st.is_power_res:
         return None
-    _strip_toshiba_fusible_bare(st, ctx.t_norm)
+    _strip_fusible_resistor_bare(st, ctx.t_norm)
     if st.is_power_res:
         return None
     return _strip_jp_wattage_prefix(st)
@@ -804,6 +809,22 @@ def _infer_value_unit(st: _ValueState, val: float, low_v: str, has_ohm_sym: bool
     return raw_unit, hint, val
 
 
+def _repair_e24_digit_confusion(val_cand: str) -> str:
+    """Snap non-E24 k/M resistor values whose single-digit OCR confusion neighbors uniquely hit an E24 mantissa."""
+    m = re.fullmatch(r"([1-9])(\.?)([0-9])(0?)([KkMm])", val_cand)
+    if not m:
+        return val_cand
+    d0, dot, d1, trail_zero, unit = m.groups()
+    if dot and trail_zero:
+        return val_cand
+    mant = int(d0 + d1)
+    repaired = _E24_UNIQUE_OCR_MAP.get(mant)
+    if repaired is None:
+        return val_cand
+    rs = str(repaired)
+    return f"{rs[0]}{dot}{rs[1]}{trail_zero}{unit}"
+
+
 def _rule_component_value(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
     """Standard & RKM component values (100k, 4K7, 2u2, 47uF, 10n, 1Meg, 10mH, 12V, 300Ω, 100R, 47)."""
     st = _init_value_state(ctx.t_norm)
@@ -812,17 +833,19 @@ def _rule_component_value(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
     for stage_result in (
         lambda: _strip_power_resistor_notation(st, ctx),
         lambda: _classify_decimal_uf_cap(st, ctx),
-        lambda: _classify_turns_meg_inductor(st),
     ):
         res = stage_result()
         if res is not None:
             return res
 
+    if not st.is_pot_taper:
+        st.val_cand = _repair_e24_digit_confusion(st.val_cand)
+
+    res_tmi = _classify_turns_meg_inductor(st)
+    if res_tmi is not None:
+        return res_tmi
+
     has_ohm_sym = ("Ω" in st.val_cand) or ("ohm" in st.val_cand.lower())
-    # Repair non-E24 '55k'/'5.5k' OCR digit confusion ('6' misread as '5' on vintage 56K/5.6K resistors)
-    m_55k = re.fullmatch(r"(5\.?5)([Kk])", st.val_cand)
-    if m_55k:
-        st.val_cand = ("5.6" if "." in m_55k.group(1) else "56") + m_55k.group(2)
     low_v = st.val_cand.lower()
 
     rejected = _reject_fused_rkm(st.val_cand)
@@ -930,26 +953,43 @@ def parse_shared_legend(raw_text: str) -> Optional[Dict[str, Any]]:
                     "multiplicity": max(mult, len(ref_list)),
                 }
 
-    # Case B: No space between comma list and part number (common on Pioneer SX-550 OCR!)
-    # e.g., 'Q3,4,2SA725', '0.4,25A725', '6,2SA735', 'Q1,Q2,2SK30AW', 'Ds, DeW06A'
-    m_glued_pn = re.match(
-        r"^(.+?)[\s,]+([QD][0-9A-Za-z]{1,2})(W[O0]6[A-C]|1[S5]\d{4}|STV\d[A-Z]|2[S5][ABCDKJ]\d{2,4}[A-Z]{0,2})$",
-        s,
-        re.IGNORECASE,
-    )
-    if m_glued_pn:
-        head_g = f"{m_glued_pn.group(1).strip()}, {m_glued_pn.group(2).strip()}"
-        pn_g = _match_part_number(m_glued_pn.group(3))
-        if pn_g is not None:
-            ref_list, ref_hint = _repair_noisy_refdes_pair(head_g)
-            if len(ref_list) >= 2:
-                return {
-                    "refdes_list": ref_list,
-                    "part_number": pn_g[0],
-                    "comp_hint": pn_g[1] or ref_hint,
-                    "spice_model": pn_g[2],
-                    "multiplicity": max(mult, len(ref_list)),
-                }
+    # Case B: No space between comma-separated RefDes pair and glued part number
+    # (e.g. 'Ds, DeW06A', 'Q1, Q22SC1815', 'Q101, Q102BC547', 'D1, D21N4148')
+    m_glued_tok = re.match(r"^(.+?)[\s,]+([A-Za-z0-9-]{6,})$", s)
+    if m_glued_tok:
+        prefix_head, glued_tail = m_glued_tok.group(1).strip(), m_glued_tok.group(2).strip()
+        best_glued: Optional[Tuple[Tuple[int, int, int], Dict[str, Any]]] = None
+        for split_k in (2, 3, 4, 5):
+            if len(glued_tail) - split_k < 4:
+                continue
+            ref_part, pn_part = glued_tail[:split_k], glued_tail[split_k:]
+            if not re.fullmatch(r"(?:TR|ZD|CR|[QD])[0-9A-Za-z]{1,3}", ref_part, re.IGNORECASE):
+                continue
+            pn_clean = _strip_edge_noise(pn_part)
+            pn_g = _match_part_number(pn_clean)
+            if pn_g is None:
+                continue
+            ref_list, ref_hint = _repair_noisy_refdes_pair(f"{prefix_head}, {ref_part}")
+            if len(ref_list) < 2:
+                continue
+            # Prefer consecutive ascending RefDes pairs and exact (un-repaired) part-number boundaries
+            nums = [int(m_n.group(1)) for r in ref_list if (m_n := re.search(r"(\d+)$", r))]
+            is_consec = int(len(nums) >= 2 and 1 <= nums[-1] - nums[0] <= 2)
+            is_exact_pn = int(pn_clean.upper() == pn_g[0].upper())
+            rank = (is_consec, is_exact_pn, split_k)
+            if best_glued is None or rank > best_glued[0]:
+                best_glued = (
+                    rank,
+                    {
+                        "refdes_list": ref_list,
+                        "part_number": pn_g[0],
+                        "comp_hint": pn_g[1] or ref_hint,
+                        "spice_model": pn_g[2],
+                        "multiplicity": max(mult, len(ref_list)),
+                    },
+                )
+        if best_glued is not None:
+            return best_glued[1]
 
     m_comma_pn = re.match(r"^(.+?),([A-Za-z0-9\-]+)$", s.replace(" ", ""))
     if m_comma_pn:

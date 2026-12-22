@@ -14,10 +14,21 @@ from .common import (
     _SUBOHM_RKM_VALS,
     _extract_clipped_refdes_candidate_int,
     _extract_res_refdes_num,
+    _median_element_span,
     _set_token_extra,
     _token_element_distance,
     _tokens_bbox_overlap_ratio,
 )
+
+
+def _res_series_neighborhood_radius(
+    elements: Sequence[DetectedElement],
+    *,
+    med_span: Optional[float] = None,
+) -> float:
+    """Scale-relative stage neighborhood radius for resistor RefDes series consistency (~14.5x symbol span)."""
+    span = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(elements)
+    return max(360.0, 14.5 * span)
 
 
 def _build_res_series_bands(
@@ -263,6 +274,7 @@ def _resolve_contextual_rkm_subohm(
     search_radius: float,
     stage_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
     after_pass1: bool = False,
+    med_span: Optional[float] = None,
 ) -> None:
     """
     Context-aware European RKM sub-ohm resistor disambiguation (`R47` -> `0.47`, `R22` -> `0.22`,
@@ -274,6 +286,8 @@ def _resolve_contextual_rkm_subohm(
     res_els = [el for el in elements if el.comp_type in ("res", "varres")]
     if not res_els:
         return
+    series_radius = _res_series_neighborhood_radius(elements, med_span=med_span)
+    pair_radius = max(85.0, 0.90 * search_radius)
 
     # Collect all local resistor RefDes numbers (excluding candidate 2-digit sub-ohm tokens themselves when checking bands)
     all_res_refs: List[Tuple[float, float, int, AnnotatedTextToken]] = []
@@ -302,14 +316,14 @@ def _resolve_contextual_rkm_subohm(
         if sub_int not in _SUBOHM_RKM_VALS:
             continue
 
-        # Check whether sub_int is part of any nearby low-numbered R series (e.g. R1..R99 on SX-550)
+        # Check whether sub_int is part of any nearby low-numbered R series (e.g. R1..R99)
         other_nums = [
             rn for x, y, rn, t in all_res_refs
-            if t is not tok and math.hypot(x - tok.cx, y - tok.cy) <= 650.0
+            if t is not tok and math.hypot(x - tok.cx, y - tok.cy) <= series_radius
         ]
         if stage_context:
             for cx_s, cy_s, cn, _ in stage_context:
-                if cn != sub_int and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= 650.0:
+                if cn != sub_int and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= series_radius:
                     other_nums.append(cn)
         for el in res_els:
             en = _extract_res_refdes_num(el.refdes)
@@ -328,7 +342,7 @@ def _resolve_contextual_rkm_subohm(
             for ox, oy, on, ot in all_res_refs:
                 if ot is tok or on < 100 or abs(on - sub_int) < 40:
                     continue
-                if math.hypot(tok.cx - ox, tok.cy - oy) > 85.0:
+                if math.hypot(tok.cx - ox, tok.cy - oy) > pair_radius:
                     continue
                 for el in res_els:
                     d_sub, _, _ = _token_element_distance(tok, el)
@@ -370,6 +384,7 @@ def _recover_clipped_resistor_refdes(
     stage_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
     blocked_token_ids: Optional[Set[int]] = None,
     blocked_element_ids: Optional[Set[str]] = None,
+    med_span: Optional[float] = None,
 ) -> None:
     """
     Stage-Local / Sheet-Wide RefDes Numbering Series Consistency:
@@ -422,7 +437,9 @@ def _recover_clipped_resistor_refdes(
 
     # Collect candidate promotions: (priority_tier, d_ce, el, tok, n_val)
     cands: List[Tuple[int, float, DetectedElement, AnnotatedTextToken, int]] = []
-    max_d = min(search_radius, 95.0)
+    span = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(elements)
+    series_radius = _res_series_neighborhood_radius(elements, med_span=span)
+    max_d = min(search_radius, max(95.0, 2.0 * span))
 
     for tok in tokens:
         if tok.assigned_element_id is not None or id(tok) in blk_toks:
@@ -441,14 +458,14 @@ def _recover_clipped_resistor_refdes(
         if has_left_non_r_pref:
             continue
 
-        # Build local stage bands within 650px of this token (or all records in single-stage)
+        # Build local stage bands within scale-relative neighborhood of this token (or all records in single-stage)
         near_nums = [
             rn for rx, ry, rn in local_ref_records
-            if (not stage_context) or math.hypot(rx - tok.cx, ry - tok.cy) <= 650.0
+            if (not stage_context) or math.hypot(rx - tok.cx, ry - tok.cy) <= series_radius
         ]
-        # Also block reusing any R{n_val} already observed within this 650px stage neighborhood
+        # Also block reusing any R{n_val} already observed within this stage neighborhood
         if stage_context and any(
-            cn == n_val and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= 650.0
+            cn == n_val and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= series_radius
             for cx_s, cy_s, cn, _ in stage_context
         ):
             continue

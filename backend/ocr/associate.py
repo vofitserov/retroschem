@@ -19,11 +19,44 @@ from .common import (
     _family_of,
     _get_token_extra,
     _hints_same_family,
+    _load_ocr_normalizations,
+    _median_element_span,
     _set_token_extra,
     _strip_edge_noise,
     _token_element_distance,
     _tokens_bbox_overlap_ratio,
 )
+
+
+def _load_cross_family_tables() -> Tuple[
+    Dict[Tuple[str, str, str], float],
+    Dict[Tuple[str, str], float],
+    Dict[Tuple[str, str, str], float],
+    Tuple[str, ...],
+]:
+    norm = _load_ocr_normalizations()
+    type_aff = {
+        (str(e["role"]), str(e["token_hint"]), str(e["element_type"])): float(e["weight"])
+        for e in norm.get("cross_family_type_affinity", ())
+    }
+    pref_aff = {
+        (str(e["prefix"]).upper(), str(e["element_family"])): float(e["weight"])
+        for e in norm.get("cross_family_refdes_prefix_affinity", ())
+    }
+    fam_aff = {
+        (str(e["role"]), str(e["token_family"]), str(e["element_family"])): float(e["weight"])
+        for e in norm.get("cross_family_family_affinity", ())
+    }
+    diode_lead = tuple(str(ch).upper() for ch in norm.get("diode_refdes_leading_confusions", ("0", "O")))
+    return type_aff, pref_aff, fam_aff, diode_lead
+
+
+(
+    _CROSS_FAMILY_TYPE_AFFINITY,
+    _CROSS_FAMILY_REFDES_PREFIX_AFFINITY,
+    _CROSS_FAMILY_FAMILY_AFFINITY,
+    _DIODE_REFDES_LEADING_CONFUSIONS,
+) = _load_cross_family_tables()
 from .repair import _repair_noisy_refdes_pair
 from .classify import _format_normalized_value, _match_part_number, classify_text_token
 from .associate_res import (
@@ -474,49 +507,26 @@ def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optio
                 return 0.95
         return 0.62
 
-    # Special cross-family domain affinities:
-    # 1. '300Ω' / '75Ω' (hint='antenna'): strongly prefers antenna (0.48 above), also fits res if no antenna
-    if hint == "antenna" and tok.role == "value" and ctype == "res":
-        return 0.92
-    # 2. 'ANT' refdes can bind to an antenna (0.48 above) or a ferrite-bar coil (ind)
-    if hint == "antenna" and tok.role == "refdes" and ctype == "ind":
-        return 1.35
-    # 3. Op-amp <-> IC cross-compatibility (IC1 on an op-amp triangle, or TA7136P/LM386/NE5532 on an IC box)
-    if {t_fam, e_fam} == {"opamp", "ic"}:
-        if tok.role == "refdes" and tok.text.upper().startswith("IC"):
-            return 0.72
-        if tok.role == "part_number" and hint == "ic":
-            return 0.85
-        return 0.80
-    # 4. Zener voltage value ('5v6' -> '5.6V') can fallback to a voltage source if no diode/zener exists
-    if hint == "zener" and tok.role == "value" and ctype == "voltage":
-        return 1.25
-    # 5. Battery/supply voltage value ('12V', '5V') can bind to a zener diode only weakly
-    if hint == "voltage" and tok.role == "value" and ctype == "zener":
-        return 1.20
-    # 6. Vintage Japanese schematics (Pioneer, Toshiba, Sony, Kenwood) label ICs & op-amps
-    #    with 'Q' prefix (e.g. Q1 HA1137, Q2 HA1138, Q3 HA1156W-P, Q9/Q10 TA7136P, Q103 HA11211).
-    #    Allow Q* RefDes on ic/opamp/opamp2 with softer weight (0.78) than transistors (0.52)
-    #    so discrete transistors still win any nearby Q* first while IC/op-amp Q* labels bind cleanly!
-    if (
-        tok.role == "refdes"
-        and tok.text.upper().startswith("Q")
-        and e_fam in ("ic", "opamp")
-    ):
-        return 0.78
-    # 7. Vintage Japanese RF/IF sections sometimes designate 2-pin quartz/ceramic resonators with
-    #    'T*' (e.g. 'T103' in Toshiba SA-725): allow 'T*' RefDes on `crystal` with softer weight
-    #    (0.78) than transformers (0.52) so real transformers still win nearby 'T*' first!
-    if (
-        tok.role == "refdes"
-        and tok.text.upper().startswith("T")
-        and ctype == "crystal"
-    ):
-        return 0.78
-    # 8. Shorthand crystal/ceramic filter frequencies without 'Hz' ('10.7M', '455K', '3.58M', '19K', '4.5M')
-    #    parse as generic k/M values (`hint='res'`); allow them on `crystal` with softer weight (0.74)
-    #    ONLY when frequency >= 15kHz so resistor/misread DC-voltage values like '1.5K' (from '1.5V'!),
-    #    '2.2K', '3.3K', '5.6K', '10K' NEVER bind to a crystal as '1.5kHz'!
+    # Declarative cross-family domain affinities (loaded from ocr_normalizations.json):
+    # covers standard vintage conventions (Q* for ICs/op-amps, T* for 2-pin resonators/crystals,
+    # IC* <-> op-amp triangles, antenna impedance on res/ind, zener <-> voltage fallback).
+    type_w = _CROSS_FAMILY_TYPE_AFFINITY.get((tok.role, hint, ctype))
+    if type_w is not None:
+        return type_w
+    if tok.role == "refdes" and e_fam is not None:
+        m_pref = re.match(r"^([A-Z]+)", (tok.text or "").strip().upper())
+        if m_pref:
+            pref_w = _CROSS_FAMILY_REFDES_PREFIX_AFFINITY.get((m_pref.group(1), e_fam))
+            if pref_w is not None:
+                return pref_w
+    if t_fam is not None and e_fam is not None:
+        fam_w = _CROSS_FAMILY_FAMILY_AFFINITY.get((tok.role, t_fam, e_fam))
+        if fam_w is not None:
+            return fam_w
+    # Shorthand crystal/ceramic filter frequencies without 'Hz' ('10.7M', '455K', '3.58M', '19K', '4.5M')
+    # parse as generic k/M values (`hint='res'`); allow them on `crystal` with softer weight (0.74)
+    # ONLY when frequency >= 15kHz so resistor/misread DC-voltage values like '1.5K' (from '1.5V'!),
+    # '2.2K', '3.3K', '5.6K', '10K' NEVER bind to a crystal as '1.5kHz'!
     if (
         tok.role == "value"
         and ctype == "crystal"
@@ -1050,6 +1060,7 @@ class _AnnotateCtx:
     elements: List[DetectedElement]
     tokens: List[AnnotatedTextToken]
     search_radius: float
+    med_span: float
     is_large_sheet_cluster: bool
     stage_res_refdes_context: Optional[Sequence[Tuple[float, float, int, str]]]
     vec_ghost_ids: Set[str]
@@ -1072,18 +1083,17 @@ def _add_token_role(el: DetectedElement, role: str) -> None:
 def _auto_scale_search_radius(
     elements: List[DetectedElement], search_radius: float, is_large_sheet_cluster: bool
 ) -> float:
-    """Auto-scale search_radius on ultra-high-DPI scans (e.g. Toshiba 85px symbols) while leaving
-    Pioneer (~42px), Yamaha (~48px), and vintage GIFs (~25px) untouched at 95.0."""
+    """Continuous scale-relative search radius with zero step-function discontinuities."""
     if not is_large_sheet_cluster and elements and search_radius <= 100.0:
-        _non_ic_spans = [
-            max(el.bbox[2], el.bbox[3])
+        non_ic_spans = [
+            float(max(el.bbox[2], el.bbox[3]))
             for el in elements
             if el.comp_type not in ("ic", "transformer", "gnd", "opamp", "opamp2")
+            and max(el.bbox[2], el.bbox[3]) > 0
         ]
-        if len(_non_ic_spans) >= 4:
-            _med_span = float(np.median(_non_ic_spans))
-            if _med_span > 58.0:
-                search_radius = max(search_radius, min(340.0, 2.80 * _med_span))
+        if len(non_ic_spans) >= 4:
+            med_span = float(np.median(non_ic_spans))
+            search_radius = max(search_radius, min(340.0, 2.80 * med_span))
     return search_radius
 
 
@@ -1162,7 +1172,7 @@ def _pass1_assign_refdes(ctx: _AnnotateCtx) -> None:
 
 
 def _pass1b_recover_refdes(ctx: _AnnotateCtx) -> None:
-    """Pass 1b: stage-local clipped resistor RefDes recovery & post-Pass-1 sub-ohm RKM."""
+    """Pass 1b: stage-local clipped resistor RefDes recovery, post-Pass-1 sub-ohm RKM, and confused diode RefDes."""
     _recover_clipped_resistor_refdes(
         ctx.elements,
         ctx.tokens,
@@ -1172,6 +1182,7 @@ def _pass1b_recover_refdes(ctx: _AnnotateCtx) -> None:
         stage_context=ctx.stage_res_refdes_context,
         blocked_token_ids=ctx.val_excluded_tok_ids,
         blocked_element_ids=ctx.vec_ghost_ids,
+        med_span=ctx.med_span,
     )
     _resolve_contextual_rkm_subohm(
         ctx.elements,
@@ -1179,41 +1190,64 @@ def _pass1b_recover_refdes(ctx: _AnnotateCtx) -> None:
         search_radius=ctx.search_radius,
         stage_context=ctx.stage_res_refdes_context,
         after_pass1=True,
+        med_span=ctx.med_span,
     )
-    _recover_zero_misread_diode_refdes(ctx)
+    _recover_confused_diode_refdes(ctx)
 
 
-def _recover_zero_misread_diode_refdes(ctx: _AnnotateCtx) -> None:
-    """Recover vertical/low-DPI diode/zener RefDes where leading 'D' was misread as '0'
-    (e.g. Yamaha '0807' directly flanking Zener D807)."""
+def _recover_confused_diode_refdes(ctx: _AnnotateCtx) -> None:
+    """Recover diode/zener RefDes where leading 'D' suffered OCR glyph confusion ('0'/'O' -> 'D'),
+    across standard numeric diode RefDes (e.g. '0807' -> 'D807', 'O12' -> 'D12', 'O5' -> 'D5')."""
     elements, tokens = ctx.elements, ctx.tokens
-    _used_refs_upper = {e.refdes.upper() for e in elements if e.refdes}
+    used_refs_upper = {e.refdes.upper() for e in elements if e.refdes}
+    has_zero_padded_refs = any(
+        bool(re.fullmatch(r"[A-Z]{1,2}0[1-9][A-Z]?", (e.refdes or "").upper())) for e in elements if e.refdes
+    )
+    other_els = [e for e in elements if e.comp_type not in _DIODE_TYPES and e.comp_type != "gnd"]
+    max_dist = ctx.search_radius * 0.80
     for el in elements:
-        if el.comp_type not in _DIODE_TYPES or el.refdes is not None:
+        if el.id in ctx.vec_ghost_ids or el.comp_type not in _DIODE_TYPES or el.refdes is not None:
             continue
-        best_d0_tok = None
-        best_d0_dist = min(76.0, ctx.search_radius * 0.85)
+        best_tok: Optional[AnnotatedTextToken] = None
+        best_ref: Optional[str] = None
+        best_dist = max_dist
         for tok in tokens:
             if tok.assigned_element_id is not None or tok.role != "other" or tok.score < 0.50:
                 continue
-            m_d0 = re.fullmatch(r"0([1-9]\d{1,2})", (tok.text or "").strip())
-            if not m_d0:
+            ext = _get_token_extra(tok)
+            if ext.get("dc_voltage_note") or ext.get("is_red_ink") or ext.get("cap_voltage_rating_fragment"):
                 continue
-            cand_ref = f"D{m_d0.group(1)}"
-            if cand_ref in _used_refs_upper:
+            t_up = (tok.text or "").strip().upper()
+            if len(t_up) < 2 or t_up[0] not in _DIODE_REFDES_LEADING_CONFUSIONS:
+                continue
+            body = t_up[1:]
+            # Avoid turning 2-digit dropped-decimal diode voltage drops ('06'/'07') into D6/D7 when leading char is '0'
+            if t_up[0] == "0":
+                valid_body = bool(re.fullmatch(r"[1-9]\d{1,2}[A-Z]?", body)) or (
+                    has_zero_padded_refs and bool(re.fullmatch(r"0[1-9][A-Z]?", body))
+                )
+            else:
+                valid_body = bool(re.fullmatch(r"[1-9]\d{0,2}[A-Z]?", body))
+            if not valid_body:
+                continue
+            cand_ref = f"D{body}"
+            if cand_ref in used_refs_upper:
                 continue
             d_ce, _, _ = _token_element_distance(tok, el)
-            if d_ce < best_d0_dist:
-                best_d0_dist = d_ce
-                best_d0_tok = tok
-        if best_d0_tok is not None:
-            repaired_ref = "D" + best_d0_tok.text.strip()[1:]
-            el.refdes = repaired_ref
-            el.annotations["orig_refdes"] = best_d0_tok.raw_text
-            best_d0_tok.assigned_element_id = el.id
-            ctx.refdes_anchor[el.id] = best_d0_tok
-            ctx.assigned_scores[el.id].append(best_d0_tok.score)
-            _used_refs_upper.add(repaired_ref.upper())
+            if d_ce >= best_dist:
+                continue
+            if any(_token_element_distance(tok, oe)[0] < 0.70 * d_ce for oe in other_els):
+                continue
+            best_dist = d_ce
+            best_tok = tok
+            best_ref = cand_ref
+        if best_tok is not None and best_ref is not None:
+            el.refdes = best_ref
+            el.annotations["orig_refdes"] = best_tok.raw_text
+            best_tok.assigned_element_id = el.id
+            ctx.refdes_anchor[el.id] = best_tok
+            ctx.assigned_scores[el.id].append(best_tok.score)
+            used_refs_upper.add(best_ref.upper())
 
 
 def _bind_named_legend_refs(
@@ -1503,12 +1537,12 @@ def _pass3_assign_part_numbers(
 
 
 def _pass3_margin_bjt_part_numbers(ctx: _AnnotateCtx) -> List[Tuple[float, float]]:
-    """High-DPI margin-callout BJT part-number fallback (strictly after the Pass-3 solve).
+    """Margin-callout BJT/FET part-number fallback (strictly after the Pass-3 solve).
 
-    On 600-DPI service manuals draftsmen often place a transistor's part number along the bottom
-    power rail 3.0-4.4x span below the symbol (e.g. Yamaha TR804 '2SA999(E,F)'). Bind any still
-    unassigned BJT part_number (skipping 'or <alt>' lines beneath an already-assigned PN) to the
-    closest unassigned high-DPI BJT in the same column. Returns the assigned PN locations.
+    On high-DPI service manuals draftsmen often place a transistor's part number along a rail
+    3.0-4.4x symbol span below the device. Bind any still unassigned BJT/FET part_number
+    (skipping 'or <alt>' lines beneath an already-assigned PN) to the closest unassigned
+    resolved BJT/FET in the same column. All tolerances scale relative to `med_span` and `search_radius`.
     """
     tokens = ctx.tokens
     assigned_pn_locs = [
@@ -1516,6 +1550,14 @@ def _pass3_margin_bjt_part_numbers(ctx: _AnnotateCtx) -> List[Tuple[float, float
         for t in tokens
         if t.role == "part_number" and t.assigned_element_id is not None
     ]
+    alt_dx = max(0.78 * ctx.search_radius, 1.50 * ctx.med_span)
+    alt_dy = max(0.74 * ctx.search_radius, 1.45 * ctx.med_span)
+    min_espan = max(0.55 * ctx.search_radius, 1.25 * ctx.med_span)
+    # If schematic contains almost exclusively transistors, avoid self-gating via med_span
+    passive_cnt = sum(1 for e in ctx.elements if e.comp_type in ("res", "varres", "cap", "polcap", "varcap", "diode", "zener"))
+    if passive_cnt < 3:
+        min_espan = 0.55 * ctx.search_radius
+
     for pn_tok in tokens:
         if (
             pn_tok.role != "part_number"
@@ -1524,7 +1566,12 @@ def _pass3_margin_bjt_part_numbers(ctx: _AnnotateCtx) -> List[Tuple[float, float
             or pn_tok.score < 0.85
         ):
             continue
-        if any(abs(pn_tok.cx - ax) <= 75.0 and 0.0 < (pn_tok.cy - ay) <= 70.0 for ax, ay in assigned_pn_locs):
+        if ctx.is_large_sheet_cluster and (
+            len(pn_tok.refdes_list) >= 2
+            or bool(re.search(_RE_MULT_SUFFIX, (pn_tok.raw_text or "").strip()))
+        ):
+            continue
+        if any(abs(pn_tok.cx - ax) <= alt_dx and 0.0 < (pn_tok.cy - ay) <= alt_dy for ax, ay in assigned_pn_locs):
             continue
         best_bjt: Optional[DetectedElement] = None
         best_d = 1e9
@@ -1535,12 +1582,12 @@ def _pass3_margin_bjt_part_numbers(ctx: _AnnotateCtx) -> List[Tuple[float, float
                 or el.comp_type not in _BJT_FET_TYPES
             ):
                 continue
-            espan = max(el.bbox[2], el.bbox[3])
-            if espan < 72:
+            espan = float(max(el.bbox[2], el.bbox[3]))
+            if espan < min_espan:
                 continue
             if _compatibility_weight(pn_tok, el) is None:
                 continue
-            max_r = min(390.0, 4.4 * espan)
+            max_r = min(4.2 * ctx.search_radius, 4.4 * espan)
             d_ce, _, _ = _token_element_distance(pn_tok, el)
             if d_ce > max_r or abs(el.cx - pn_tok.cx) > 1.85 * espan:
                 continue
@@ -2147,6 +2194,7 @@ def annotate_elements_with_ocr(
       - annotations (structured provenance & refinement metadata)
     Returns (elements, tokens, net_flags).
     """
+    med_span = _median_element_span(elements)
     search_radius = _auto_scale_search_radius(elements, search_radius, _is_large_sheet_cluster)
 
     # --- Token pre-conditioning ---
@@ -2160,6 +2208,7 @@ def annotate_elements_with_ocr(
         search_radius=search_radius,
         stage_context=_stage_res_refdes_context,
         after_pass1=False,
+        med_span=med_span,
     )
     # Ensure stacked multi_refdes + part_number pairs are linked even for manually built tokens
     _link_stacked_multi_refdes(tokens)
@@ -2173,6 +2222,7 @@ def annotate_elements_with_ocr(
         elements=elements,
         tokens=tokens,
         search_radius=search_radius,
+        med_span=med_span,
         is_large_sheet_cluster=_is_large_sheet_cluster,
         stage_res_refdes_context=_stage_res_refdes_context,
         vec_ghost_ids=vec_ghost_ids,
