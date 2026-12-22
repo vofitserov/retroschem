@@ -6,6 +6,7 @@ and authentic vintage SPICE device models (BJTs, JFETs, MOSFETs, diodes, op-amps
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from dataclasses import dataclass
@@ -842,10 +843,26 @@ def get_component_world_pins(comp: Any) -> List[Dict[str, Any]]:
 
 
 def get_component_world_bbox(comp: Any) -> Optional[Tuple[int, int, int, int]]:
-    """Return world `(x0, y0, x1, y1)` bounding box for a `ComponentModel` (honoring `custom_bbox`)."""
+    """Return world `(x0, y0, x1, y1)` bounding box for a `ComponentModel` (honoring `custom_bbox` and `custom_pins`)."""
     cb = getattr(comp, "custom_bbox", None)
+    ctype = getattr(comp, "type", None) or getattr(comp, "comp_type", "")
+    cpins = getattr(comp, "custom_pins", None) or ()
     if cb and len(cb) == 4:
         bx0, by0, bx1, by1 = int(cb[0]), int(cb[1]), int(cb[2]), int(cb[3])
+        if ctype in ("ind", "ind_tapped") and cpins:
+            dxs = [int(p.get("dx", 0)) for p in cpins]
+            dys = [int(p.get("dy", 0)) for p in cpins]
+            bx0 = min(bx0, 0, *dxs)
+            by0 = min(by0, 16, *dys)
+            bx1 = max(bx1, 32, *dxs)
+            by1 = max(by1, 96, *dys)
+    elif ctype in ("ind", "ind_tapped") and cpins:
+        dxs = [int(p.get("dx", 0)) for p in cpins]
+        dys = [int(p.get("dy", 0)) for p in cpins]
+        bx0 = min(0, *dxs)
+        by0 = min(16, *dys)
+        bx1 = max(32, *dxs)
+        by1 = max(96, *dys)
     elif is_3pin_crystal(comp):
         _, cb3 = build_crystal_3pin_custom_pins()
         bx0, by0, bx1, by1 = cb3
@@ -1020,36 +1037,118 @@ def format_frequency_hz(freq_hz: float) -> str:
     return f"{freq_hz:.3g}Hz"
 
 
+_TAPPED_IND_DY_SLOTS: Tuple[int, ...] = (32, 48, 64, 80)
+
+
+def _assign_tap_dys_for_side(fractions: Sequence[float]) -> List[int]:
+    """
+    Assign strictly increasing 16-unit grid `dy` slots in `[32, 48, 64, 80]` for
+    taps on the same side sorted by fractional axial position `t in [0.1, 0.9]`.
+    Avoids duplicate `dy` on the same side while minimizing snapping error
+    (tie-breaking toward `dy=48` so `t=0.5` maps to canonical `48`).
+    """
+    m = len(fractions)
+    if m == 0:
+        return []
+    raw_dys = [16.0 + 80.0 * float(t) for t in fractions]
+    slots = _TAPPED_IND_DY_SLOTS
+    if m <= len(slots):
+        best_comb = min(
+            itertools.combinations(slots, m),
+            key=lambda comb: (
+                sum(abs(d - r) for d, r in zip(comb, raw_dys)),
+                sum(abs(d - 48) for d in comb),
+                comb,
+            ),
+        )
+        return list(best_comb)
+    # Rare >4 taps on one side: spread across the 4 interior slots monotonically
+    out: List[int] = []
+    for r in raw_dys:
+        out.append(min(slots, key=lambda d: (abs(d - r), abs(d - 48), d)))
+    return out
+
+
 def build_tapped_ind_custom_pins(
     coil_taps: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[int]]:
     """
     Build canonical 16-unit LTspice grid `(custom_pins, custom_bbox)` for a tapped
-    inductor (`comp.type == "ind"` with 1+ verified middle taps), matching `varres`
-    rotation conventions (`R0`=tap R, `R180`=tap L, `R90`=tap B, `R270`=tap T):
-      - Pin "1"   at (16, 16)  (TOP in R0)
-      - Pin "2"   at (16, 96)  (BOTTOM in R0)
-      - Pin "TAP" at (48, 48)  (RIGHT in R0) for 1 tap, or "TAP1"=(48,48), "TAP2"=(48,64) for 2+ taps.
+    inductor (`comp.type == "ind"` with 1+ verified middle taps):
+      - Pin "1" at (16, 16) (TOP in R0)
+      - Pin "2" at (16, 96) (BOTTOM in R0)
+      - Each middle tap supports local `side` (`"L"` -> `dx=-16` spine side,
+        `"R"` -> `dx=48` bulge side, default `"R"` for backwards compatibility)
+        and fractional position `t` (`"t"` or `"tap_fraction"`, `dy` snapped to
+        `[32, 48, 64, 80]` without duplicates on the same side).
+      - Pin names: `"TAP"` for 1 tap; `"TAP1"`, `"TAP2"`, ... in axial order for 2+ taps.
+      - Dynamic `custom_bbox`: `[-16, 16, 48, 96]` if any left tap, else `[0, 16, 48, 96]`.
     """
-    n_taps = max(1, len(coil_taps) if coil_taps else 1)
+    raw_taps: List[Dict[str, Any]] = list(coil_taps) if coil_taps else [{"t": 0.5, "side": "R"}]
+    n_taps = len(raw_taps)
+    parsed: List[Dict[str, Any]] = []
+    for orig_idx, item in enumerate(raw_taps):
+        tap = item if isinstance(item, dict) else {"t": item}
+        t_val: Optional[float] = None
+        for key in ("t", "tap_fraction"):
+            if key in tap and tap[key] is not None:
+                try:
+                    t_val = float(tap[key])
+                    break
+                except (TypeError, ValueError):
+                    pass
+        if t_val is None:
+            t_val = 0.5 if n_taps == 1 else float(orig_idx + 1) / float(n_taps + 1)
+        t_clamped = max(0.1, min(0.9, t_val))
+
+        raw_side = str(tap.get("local_side") or tap.get("side") or "").strip().upper()
+        if raw_side == "L":
+            side = "L"
+            dx = -16
+        elif raw_side == "R":
+            side = "R"
+            dx = 48
+        else:
+            side = "R"
+            dx = 48
+            if "dx" in tap and tap["dx"] is not None:
+                try:
+                    if float(tap["dx"]) < 16.0:
+                        side = "L"
+                        dx = -16
+                except (TypeError, ValueError):
+                    pass
+
+        parsed.append({"t": t_clamped, "side": side, "dx": dx, "orig_idx": orig_idx})
+
+    # Canonical axial order from Pin "1" (t=0) toward Pin "2" (t=1)
+    parsed.sort(key=lambda entry: (entry["t"], entry["orig_idx"]))
+
+    for side_key in ("L", "R"):
+        side_entries = [entry for entry in parsed if entry["side"] == side_key]
+        if side_entries:
+            assigned_dys = _assign_tap_dys_for_side([entry["t"] for entry in side_entries])
+            for entry, dy_val in zip(side_entries, assigned_dys):
+                entry["dy"] = dy_val
+
     pins: List[Dict[str, Any]] = [
         {"name": "1", "dx": 16, "dy": 16, "order": 1, "side": "T", "connected": True},
         {"name": "2", "dx": 16, "dy": 96, "order": 2, "side": "B", "connected": True},
     ]
-    if n_taps == 1:
-        pins.append({"name": "TAP", "dx": 48, "dy": 48, "order": 3, "side": "R", "connected": True})
-    else:
-        tap_dys = (48, 64, 32, 80)
-        for idx in range(min(n_taps, len(tap_dys))):
-            pins.append({
-                "name": f"TAP{idx + 1}",
-                "dx": 48,
-                "dy": tap_dys[idx],
-                "order": 3 + idx,
-                "side": "R",
-                "connected": True,
-            })
-    return pins, [0, 16, 48, 96]
+    for idx, entry in enumerate(parsed):
+        pin_name = "TAP" if len(parsed) == 1 else f"TAP{idx + 1}"
+        pins.append({
+            "name": pin_name,
+            "dx": int(entry["dx"]),
+            "dy": int(entry["dy"]),
+            "order": 3 + idx,
+            "side": entry["side"],
+            "connected": True,
+        })
+
+    has_left = any(int(p["dx"]) < 0 for p in pins)
+    bbox = [-16, 16, 48, 96] if has_left else [0, 16, 48, 96]
+    return pins, bbox
 
 
 def is_tapped_inductor(comp: Any) -> bool:
@@ -1060,28 +1159,148 @@ def is_tapped_inductor(comp: Any) -> bool:
     if ctype != "ind":
         return False
     cpins = getattr(comp, "custom_pins", None) or ()
-    if any(str(p.get("name", "")).upper().startswith("TAP") for p in cpins):
+    if any(
+        str(p.get("name", "")).upper().startswith("TAP") or str(p.get("name", "")).upper() == "CT"
+        for p in cpins
+    ):
         return True
     ann = getattr(comp, "annotations", None) or {}
     return bool(ann.get("is_tapped_coil"))
 
 
+def get_tapped_ind_ordered_tap_pins(comp: Any) -> List[Dict[str, Any]]:
+    """
+    Return the middle-tap pin definitions for a tapped inductor ordered axially
+    from Pin `"1"` (`dy=16`) toward Pin `"2"` (`dy=96`).
+    """
+    cpins = getattr(comp, "custom_pins", None) or ()
+    tap_pins = [
+        dict(p)
+        for p in cpins
+        if isinstance(p, dict)
+        and (
+            str(p.get("name", "")).upper().startswith("TAP")
+            or str(p.get("name", "")).upper() == "CT"
+        )
+    ]
+    if tap_pins:
+        tap_pins.sort(
+            key=lambda p: (
+                float(p.get("dy", 48)),
+                int(p.get("order", 999)),
+                str(p.get("name", "")),
+            )
+        )
+        return tap_pins
+    if is_tapped_inductor(comp):
+        return [{"name": "TAP", "dx": 48, "dy": 48, "order": 3, "side": "R", "connected": True}]
+    return []
+
+
+def _clean_sorted_tap_fractions(raw_values: Sequence[Any]) -> List[float]:
+    """Clamp valid numeric tap fractions into `[0.1, 0.9]`, sort ascending, and deduplicate."""
+    vals: List[float] = []
+    for item in raw_values:
+        try:
+            v = float(item)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(v):
+            continue
+        vals.append(max(0.1, min(0.9, v)))
+    vals.sort()
+    unique: List[float] = []
+    for v in vals:
+        if not unique or abs(v - unique[-1]) > 1e-4:
+            unique.append(v)
+    return unique
+
+
+def get_tapped_ind_tap_fractions(comp: Any) -> List[float]:
+    """
+    Return sorted unique fractional tap positions in `[0.1, 0.9]` from pin 1 toward pin 2.
+    Checks (in priority order):
+      1. `comp.params["tap_fractions"]`
+      2. `comp.annotations["coil_taps"]` (when 2+ taps, or when `params["tap_fraction"]` is unset)
+      3. `comp.params["tap_fraction"]` (legacy single-tap scalar)
+      4. `comp.custom_pins` middle-tap `dy` coordinates (`(dy - 16) / 80`, with single `dy=48` -> `0.5`)
+    """
+    params = getattr(comp, "params", None) or {}
+    if isinstance(params.get("tap_fractions"), (list, tuple)) and params["tap_fractions"]:
+        cleaned = _clean_sorted_tap_fractions(params["tap_fractions"])
+        if cleaned:
+            return cleaned
+
+    ann = getattr(comp, "annotations", None) or {}
+    raw_taps = ann.get("coil_taps") or []
+    ann_vals: List[Any] = []
+    if isinstance(raw_taps, (list, tuple)):
+        for entry in raw_taps:
+            if isinstance(entry, dict):
+                if "t" in entry and entry["t"] is not None:
+                    ann_vals.append(entry["t"])
+                elif "tap_fraction" in entry and entry["tap_fraction"] is not None:
+                    ann_vals.append(entry["tap_fraction"])
+            else:
+                ann_vals.append(entry)
+    ann_cleaned = _clean_sorted_tap_fractions(ann_vals)
+
+    has_scalar = "tap_fraction" in params and params["tap_fraction"] is not None
+    if len(ann_cleaned) >= 2:
+        return ann_cleaned
+    if has_scalar:
+        scalar_cleaned = _clean_sorted_tap_fractions([params["tap_fraction"]])
+        if scalar_cleaned:
+            return scalar_cleaned
+    if ann_cleaned:
+        return ann_cleaned
+
+    tap_pins = get_tapped_ind_ordered_tap_pins(comp)
+    if tap_pins:
+        if len(tap_pins) == 1 and int(round(float(tap_pins[0].get("dy", 48)))) == 48:
+            return [0.5]
+        derived = [(float(p.get("dy", 48)) - 16.0) / 80.0 for p in tap_pins]
+        cleaned_pins = _clean_sorted_tap_fractions(derived)
+        if cleaned_pins:
+            return cleaned_pins
+
+    return [0.5] if is_tapped_inductor(comp) else []
+
+
 def get_tapped_ind_tap_fraction(comp: Any) -> float:
     """Return fractional tap position `t in [0.1, 0.9]` from pin 1 toward pin 2 (default 0.5)."""
     params = getattr(comp, "params", None) or {}
-    if "tap_fraction" in params:
+    if "tap_fraction" in params and params["tap_fraction"] is not None:
         try:
             return max(0.1, min(0.9, float(params["tap_fraction"])))
         except (TypeError, ValueError):
             pass
-    ann = getattr(comp, "annotations", None) or {}
-    taps = ann.get("coil_taps") or []
-    if isinstance(taps, list) and taps and isinstance(taps[0], dict) and "t" in taps[0]:
-        try:
-            return max(0.1, min(0.9, float(taps[0]["t"])))
-        except (TypeError, ValueError):
-            pass
-    return 0.5
+    fracs = get_tapped_ind_tap_fractions(comp)
+    return fracs[0] if fracs else 0.5
+
+
+def split_multi_tapped_inductance(
+    total_l: float,
+    tap_fractions: Sequence[float],
+    k: float = 0.99,
+) -> Tuple[List[float], float]:
+    """
+    Split total inductance `total_l` across `N` sorted unique taps in `[0.1, 0.9]`
+    into `N + 1` mutually coupled sub-inductors with turns fractions `dt_i`
+    (`sum(dt_i) == 1.0`, `L_i = dt_i^2 * total_l`), satisfying:
+        `sum(L_i) + 2*k*sum_{i<j} sqrt(L_i * L_j) ≈ total_l`.
+    """
+    ltot = max(1e-12, float(total_l))
+    k_clamped = max(0.0, min(0.999, float(k)))
+    cleaned = _clean_sorted_tap_fractions(tap_fractions)
+    if not cleaned:
+        return [ltot], k_clamped
+    pts = [0.0, *cleaned, 1.0]
+    seg_ls: List[float] = []
+    for idx in range(len(pts) - 1):
+        dt = pts[idx + 1] - pts[idx]
+        seg_ls.append(max(1e-12, ltot * (dt * dt)))
+    return seg_ls, k_clamped
 
 
 def split_tapped_inductance(
@@ -1100,6 +1319,46 @@ def split_tapped_inductance(
     l1 = max(1e-12, ltot * (t * t))
     l2 = max(1e-12, ltot * ((1.0 - t) * (1.0 - t)))
     return l1, l2, k_clamped
+
+
+def get_magnetic_group_id(comp: Any) -> Optional[str]:
+    """Return stripped `magnetic_group_id` annotation if present on `comp`, else `None`."""
+    ann = getattr(comp, "annotations", None) or {}
+    raw = ann.get("magnetic_group_id")
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    return s if s else None
+
+
+def get_magnetic_group_core_type(comps: Sequence[Any]) -> str:
+    """Return canonical magnetic core style (`iron`/`ferrite`/`tuning_slug`/`air`, default `iron`)."""
+    valid = {"iron", "ferrite", "tuning_slug", "air"}
+    for c in comps:
+        ann = getattr(c, "annotations", None) or {}
+        ct = str(ann.get("core_type") or "").strip().lower()
+        if ct in valid:
+            return ct
+    return "iron"
+
+
+def get_magnetic_group_coupling_k(comps: Sequence[Any]) -> float:
+    """
+    Return mutual coupling coefficient `k` for a coupled magnetic group:
+      - Uses explicit `annotations["coupling_k"]` if present on any member (clamped to `(0, 0.9999]`),
+      - Otherwise defaults to `0.95` for `air` cores and `0.99` for `iron`/`ferrite`/`tuning_slug`.
+    """
+    for c in comps:
+        ann = getattr(c, "annotations", None) or {}
+        if "coupling_k" in ann and ann["coupling_k"] is not None:
+            try:
+                kv = float(ann["coupling_k"])
+                if math.isfinite(kv) and kv > 0.0:
+                    return max(0.0, min(0.9999, kv))
+            except (TypeError, ValueError):
+                pass
+    core_type = get_magnetic_group_core_type(comps)
+    return 0.95 if core_type == "air" else 0.99
 
 
 def snap_to_grid(val: float, grid: int = GRID_SIZE) -> int:

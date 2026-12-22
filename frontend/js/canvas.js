@@ -11,6 +11,7 @@
 import {
   GRID_SIZE,
   drawComponent,
+  drawMagneticCores,
   drawNetLabel,
   getWorldBBox,
   getWorldPins,
@@ -886,6 +887,9 @@ export class SchematicEditor {
         connectedPinSet: connectedPins,
       });
     }
+
+    // 4b. Coupled Magnetic Core Bars (iron / ferrite / tuning_slug between grouped windings)
+    drawMagneticCores(ctx, this.schematic, { lightMode: this.lightMode });
 
     // 5. Net & Ground Labels
     for (const lbl of this.schematic.labels) {

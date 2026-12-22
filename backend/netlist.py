@@ -17,12 +17,18 @@ from .vintage_library import (
     SymbolDef,
     format_si_value,
     get_component_world_pins,
+    get_magnetic_group_core_type,
+    get_magnetic_group_coupling_k,
+    get_magnetic_group_id,
+    get_tapped_ind_ordered_tap_pins,
     get_tapped_ind_tap_fraction,
+    get_tapped_ind_tap_fractions,
     get_world_pins,
     is_3pin_crystal,
     is_tapped_inductor,
     parse_spice_value,
     parse_transformer_value,
+    split_multi_tapped_inductance,
     split_tapped_inductance,
 )
 
@@ -323,10 +329,22 @@ def generate_spice_netlist(
 
     used_models: Set[str] = set()
     used_upper: Set[str] = set()
+    used_k_upper: Set[str] = set()
+    magnetic_groups: Dict[str, List[Tuple[ComponentModel, List[str]]]] = defaultdict(list)
     unconnected_keys: Set[Tuple[str, str]] = {
         (c.id, pname) for c, pname, _ in topo.unconnected_pins
     }
     needs_opamp_sub = False
+
+    def _unique_k_name(base_tag: str) -> str:
+        safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(base_tag).strip()).strip("_") or "MG"
+        cand = f"K_{safe}"
+        idx_k = 2
+        while cand.upper() in used_k_upper:
+            cand = f"K_{safe}_{idx_k}"
+            idx_k += 1
+        used_k_upper.add(cand.upper())
+        return cand
 
     for comp in schematic.components:
         sym = SYMBOL_LIBRARY.get(comp.type)
@@ -367,29 +385,84 @@ def generate_spice_netlist(
             lines.append(f"* Variable Capacitor {inst} ({val})")
             lines.append(f"{c_name} {nodes[0]} {nodes[1]} {val}")
         elif comp.type in ("ind", "ind_tapped"):
+            mag_gid = get_magnetic_group_id(comp)
+            l_base = inst if inst.upper().startswith("L") else f"L_{inst}"
             if is_tapped_inductor(comp):
-                tap_key = next(
-                    (k for k in ("TAP", "TAP1", "CT") if k in pin_map),
-                    "TAP",
-                )
-                ntap = pin_map.get(tap_key, "NC")
-                tap_connected = ((comp.id, tap_key) not in unconnected_keys) and (
-                    ntap not in ("", "NC", nodes[0], nodes[1])
-                )
-                l_base = inst if inst.upper().startswith("L") else f"L_{inst}"
-                tap_f = get_tapped_ind_tap_fraction(comp)
-                if tap_connected:
+                ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
+                raw_fracs = get_tapped_ind_tap_fractions(comp)
+                n_ord = len(ordered_taps)
+                if len(raw_fracs) >= n_ord and n_ord > 0:
+                    paired_fracs = list(raw_fracs[:n_ord])
+                elif n_ord == 1:
+                    paired_fracs = [raw_fracs[0] if raw_fracs else get_tapped_ind_tap_fraction(comp)]
+                else:
+                    paired_fracs = [
+                        max(0.1, min(0.9, float(i + 1) / float(n_ord + 1)))
+                        for i in range(n_ord)
+                    ]
+
+                n_start, n_end = nodes[0], nodes[1]
+                active_taps: List[Tuple[str, str, float]] = []
+                prev_net = n_start
+                for tp, tf in zip(ordered_taps, paired_fracs):
+                    tname = str(tp.get("name", "TAP"))
+                    if tname not in pin_map and tname == "TAP" and "CT" in pin_map:
+                        tname = "CT"
+                    ntap = pin_map.get(tname, "NC")
+                    tap_connected = (
+                        (comp.id, tname) not in unconnected_keys
+                        and ntap not in ("", "NC", n_start, n_end, prev_net)
+                    )
+                    if tap_connected:
+                        active_taps.append((tname, ntap, tf))
+                        prev_net = ntap
+
+                if active_taps:
                     l_tot = parse_spice_value(val)
                     l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
-                    l1_val, l2_val, k_val = split_tapped_inductance(l_tot, tap_f, k=0.99)
-                    lines.append(f"* Tapped Inductor {inst} ({val}, tap={tap_f:.2f})")
-                    lines.append(f"{l_base}_1 {nodes[0]} {ntap} {format_si_value(l1_val)}")
-                    lines.append(f"{l_base}_2 {ntap} {nodes[1]} {format_si_value(l2_val)}")
-                    lines.append(f"K_{l_base} {l_base}_1 {l_base}_2 {k_val:.4g}")
+                    k_self = 0.99
+                    raw_ck = (comp.annotations or {}).get("coupling_k")
+                    if raw_ck is not None:
+                        try:
+                            kv = float(raw_ck)
+                            if 0.0 < kv < 1.0:
+                                k_self = kv
+                        except (TypeError, ValueError):
+                            pass
+                    active_fracs = [f for _, _, f in active_taps]
+                    seg_ls, k_val = split_multi_tapped_inductance(l_tot, active_fracs, k=k_self)
+                    if len(seg_ls) != len(active_taps) + 1:
+                        even_fracs = [
+                            max(0.1, min(0.9, float(i + 1) / float(len(active_taps) + 1)))
+                            for i in range(len(active_taps))
+                        ]
+                        seg_ls, k_val = split_multi_tapped_inductance(l_tot, even_fracs, k=k_self)
+                        active_fracs = even_fracs
+                    if len(active_taps) == 1:
+                        lines.append(f"* Tapped Inductor {inst} ({val}, tap={active_fracs[0]:.2f})")
+                    else:
+                        taps_str = ",".join(f"{f:.2f}" for f in active_fracs)
+                        lines.append(f"* Tapped Inductor {inst} ({val}, taps=[{taps_str}])")
+                    chain = [n_start, *[nt for _, nt, _ in active_taps], n_end]
+                    seg_names: List[str] = []
+                    for seg_idx, seg_l in enumerate(seg_ls, start=1):
+                        sname = f"{l_base}_{seg_idx}"
+                        lines.append(f"{sname} {chain[seg_idx - 1]} {chain[seg_idx]} {format_si_value(seg_l)}")
+                        seg_names.append(sname)
+                    if mag_gid:
+                        magnetic_groups[mag_gid].append((comp, seg_names))
+                    else:
+                        k_name = _unique_k_name(l_base)
+                        lines.append(f"{k_name} {' '.join(seg_names)} {k_val:.4g}")
                 else:
                     lines.append(f"{l_base} {nodes[0]} {nodes[1]} {val}")
+                    if mag_gid:
+                        magnetic_groups[mag_gid].append((comp, [l_base]))
             else:
-                lines.append(f"{inst} {nodes[0]} {nodes[1]} {val}")
+                emitted_l = l_base if mag_gid else inst
+                lines.append(f"{emitted_l} {nodes[0]} {nodes[1]} {val}")
+                if mag_gid:
+                    magnetic_groups[mag_gid].append((comp, [emitted_l]))
         elif comp.type == "transformer":
             lp, ls, k = parse_transformer_value(val)
             lp_name = f"L_{inst}_P"
@@ -405,7 +478,8 @@ def generate_spice_netlist(
                 lines.append(f"* Transformer {inst} ({', '.join(desc_bits)})")
             lines.append(f"{lp_name} {nodes[0]} {nodes[1]} {format_si_value(lp)}")
             lines.append(f"{ls_name} {nodes[2]} {nodes[3]} {format_si_value(ls)}")
-            lines.append(f"K_{inst} {lp_name} {ls_name} {k:.4g}")
+            k_tx = _unique_k_name(inst)
+            lines.append(f"{k_tx} {lp_name} {ls_name} {k:.4g}")
         elif comp.type == "crystal":
             if is_3pin_crystal(comp):
                 n1 = pin_map.get("1", nodes[0] if len(nodes) > 0 else "NC")
@@ -517,6 +591,20 @@ def generate_spice_netlist(
             used_models.add(ic_name)
         elif comp.type in ("voltage", "current"):
             lines.append(f"{inst} {nodes[0]} {nodes[1]} {val}")
+
+    # Emit unified SPICE mutual coupling directives across coupled magnetic groups
+    for gid, entries in magnetic_groups.items():
+        all_inductors = [lname for _, names in entries for lname in names]
+        if len(all_inductors) < 2:
+            continue
+        grp_comps = [c for c, _ in entries]
+        core_t = get_magnetic_group_core_type(grp_comps)
+        k_grp = get_magnetic_group_coupling_k(grp_comps)
+        k_name = _unique_k_name(gid)
+        lines.append(
+            f"* Coupled Magnetic Group {gid} ({core_t}-core, {len(grp_comps)} windings, k={k_grp:.4g})"
+        )
+        lines.append(f"{k_name} {' '.join(all_inductors)} {k_grp:.4g}")
 
     # Add custom SPICE notes if present
     for note in schematic.notes:

@@ -364,26 +364,36 @@ def _get_comp_world_pins_safe(comp: ComponentModel) -> List[Dict[str, Any]]:
 
 
 def _get_custom_bbox_local(comp: ComponentModel) -> Optional[Tuple[float, float, float, float]]:
+    is_ind = comp.type in ("ind", "ind_tapped")
+    box: Optional[Tuple[float, float, float, float]] = None
     if comp.custom_bbox and len(comp.custom_bbox) == 4:
-        return (
+        box = (
             float(comp.custom_bbox[0]),
             float(comp.custom_bbox[1]),
             float(comp.custom_bbox[2]),
             float(comp.custom_bbox[3]),
         )
+        if not is_ind:
+            return box
     if comp.custom_pins:
         dxs = [float(p.get("dx", 0)) for p in comp.custom_pins]
         dys = [float(p.get("dy", 0)) for p in comp.custom_pins]
         x0, x1 = min(dxs), max(dxs)
         y0, y1 = min(dys), max(dys)
-        if x1 - x0 < 32:
-            x0 -= 16
-            x1 += 16
-        if y1 - y0 < 32:
-            y0 -= 16
-            y1 += 16
+        if is_ind:
+            x0, x1 = min(0.0, x0), max(32.0, x1)
+            y0, y1 = min(16.0, y0), max(96.0, y1)
+        else:
+            if x1 - x0 < 32:
+                x0 -= 16
+                x1 += 16
+            if y1 - y0 < 32:
+                y0 -= 16
+                y1 += 16
+        if box is not None:
+            return (min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1))
         return (x0, y0, x1, y1)
-    return None
+    return box
 
 
 def _get_dynamic_ic_dims(comp: ComponentModel) -> Optional[Dict[str, Any]]:
@@ -644,6 +654,40 @@ class _VectorCanvas:
             cv2.LINE_AA,
             shift=shift,
         )
+
+    def dashed_line(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        color_rgb: Tuple[int, int, int],
+        width_world: float = 2.0,
+        *,
+        dash_world: float = 6.0,
+        gap_world: float = 4.0,
+        min_px: int = 1,
+    ) -> None:
+        dx = x2 - x1
+        dy = y2 - y1
+        dist = math.hypot(dx, dy)
+        if dist < 1e-6:
+            return
+        ux, uy = dx / dist, dy / dist
+        step = max(1.0, dash_world + gap_world)
+        pos = 0.0
+        while pos < dist:
+            end = min(dist, pos + dash_world)
+            self.line(
+                x1 + ux * pos,
+                y1 + uy * pos,
+                x1 + ux * end,
+                y1 + uy * end,
+                color_rgb,
+                width_world,
+                min_px=min_px,
+            )
+            pos += step
 
     def polyline(
         self,
@@ -1255,14 +1299,25 @@ def _draw_component_on_canvas(
             poly(pts)
         line(16, 88, 16, 96)
         custom_taps = [
-            (float(cp.get("dx", 48)), float(cp.get("dy", 48)))
+            (
+                float(cp["dx"]) if cp.get("dx") is not None else 48.0,
+                float(cp["dy"]) if cp.get("dy") is not None else 48.0,
+            )
             for cp in (comp.custom_pins or [])
             if str(cp.get("name") or "").upper().startswith("TAP")
+            or str(cp.get("name") or "").upper() == "CT"
         ]
         if not custom_taps and (ct == "ind_tapped" or bool((comp.annotations or {}).get("is_tapped_coil"))):
             custom_taps = [(48.0, 48.0)]
         for tdx, tdy in custom_taps:
-            body_x = 26.0 if tdx >= 16.0 else 16.0
+            if tdx >= 16.0:
+                if 24.0 <= tdy <= 88.0:
+                    phase = ((tdy - 24.0) % 16.0 + 16.0) % 16.0
+                    body_x = 16.0 + 10.0 * math.sin((math.pi * phase) / 16.0)
+                else:
+                    body_x = 26.0
+            else:
+                body_x = 16.0
             line(body_x, tdy, tdx, tdy)
             circle(body_x, tdy, 2.5, w=0, fill=stroke)
 
@@ -1610,6 +1665,144 @@ def _collect_bottom_ic_pin_points(schematic: SchematicModel) -> Set[Tuple[int, i
     return pts
 
 
+def _draw_magnetic_cores_on_canvas(canvas: _VectorCanvas, sch: SchematicModel) -> None:
+    """
+    Draw magnetic core bars (`iron`, `ferrite`, `tuning_slug`, `air`) between coupled
+    `ind`/`ind_tapped` windings sharing `annotations["magnetic_group_id"]`, mirroring
+    `drawMagneticCores()` in `frontend/js/symbols.js`.
+    """
+    groups: Dict[str, List[ComponentModel]] = {}
+    for comp in sch.components:
+        if comp.type not in ("ind", "ind_tapped"):
+            continue
+        raw_gid = (comp.annotations or {}).get("magnetic_group_id")
+        gid = str(raw_gid).strip() if raw_gid is not None else ""
+        if gid:
+            groups.setdefault(gid, []).append(comp)
+    if not groups:
+        return
+
+    stroke = canvas.theme["symbol"]
+    valid_cores = {"iron", "ferrite", "tuning_slug", "air"}
+
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+
+        core_type = "iron"
+        for c in members:
+            ct = str((c.annotations or {}).get("core_type") or "").strip().lower()
+            if ct in valid_cores:
+                core_type = ct
+                break
+        if core_type == "air":
+            continue
+
+        axis = ""
+        for c in members:
+            ax = str((c.annotations or {}).get("magnetic_axis") or "").strip().upper()
+            if ax in ("V", "H"):
+                axis = ax
+                break
+        if not axis:
+            horiz_cnt = sum(
+                1
+                for c in members
+                if str(c.rotation or "R0").upper() in ("R90", "R270", "M90", "M270")
+            )
+            axis = "H" if horiz_cnt * 2 > len(members) else "V"
+
+        items: List[Dict[str, float]] = []
+        for c in members:
+            corners = [
+                transform_point(16, 24, c.rotation),
+                transform_point(26, 24, c.rotation),
+                transform_point(16, 88, c.rotation),
+                transform_point(26, 88, c.rotation),
+            ]
+            xs = [float(c.x) + pt[0] for pt in corners]
+            ys = [float(c.y) + pt[1] for pt in corners]
+            wx0, wx1, wy0, wy1 = min(xs), max(xs), min(ys), max(ys)
+            if axis == "V":
+                items.append({
+                    "perp0": wx0, "perp1": wx1, "perp_mid": 0.5 * (wx0 + wx1),
+                    "ax0": wy0, "ax1": wy1,
+                })
+            else:
+                items.append({
+                    "perp0": wy0, "perp1": wy1, "perp_mid": 0.5 * (wy0 + wy1),
+                    "ax0": wx0, "ax1": wx1,
+                })
+        items.sort(key=lambda it: it["perp_mid"])
+
+        columns: List[Dict[str, float]] = []
+        for it in items:
+            if columns and abs(it["perp_mid"] - columns[-1]["perp_mid"]) <= 12.0:
+                last = columns[-1]
+                last["perp0"] = min(last["perp0"], it["perp0"])
+                last["perp1"] = max(last["perp1"], it["perp1"])
+                last["perp_mid"] = 0.5 * (last["perp0"] + last["perp1"])
+                last["ax0"] = min(last["ax0"], it["ax0"])
+                last["ax1"] = max(last["ax1"], it["ax1"])
+            else:
+                columns.append(dict(it))
+
+        def _draw_axial(perp_pos: float, a0: float, a1: float, *, dashed: bool) -> None:
+            x1, y1, x2, y2 = (perp_pos, a0, perp_pos, a1) if axis == "V" else (a0, perp_pos, a1, perp_pos)
+            if dashed:
+                canvas.dashed_line(x1, y1, x2, y2, stroke, 2.0, dash_world=6.0, gap_world=4.0)
+            else:
+                canvas.line(x1, y1, x2, y2, stroke, 2.0)
+
+        for idx in range(len(columns) - 1):
+            col_a, col_b = columns[idx], columns[idx + 1]
+            ov0 = max(col_a["ax0"], col_b["ax0"])
+            ov1 = min(col_a["ax1"], col_b["ax1"])
+            if ov1 - ov0 < 8.0:
+                continue
+            gap_w = col_b["perp0"] - col_a["perp1"]
+            mid_p = 0.5 * (col_a["perp1"] + col_b["perp0"])
+            sep = min(6.0, max(3.0, abs(gap_w) * 0.35))
+
+            if core_type == "iron":
+                _draw_axial(mid_p - 0.5 * sep, ov0, ov1, dashed=False)
+                _draw_axial(mid_p + 0.5 * sep, ov0, ov1, dashed=False)
+            elif core_type == "ferrite":
+                if abs(gap_w) >= 12.0:
+                    _draw_axial(mid_p - 0.5 * sep, ov0, ov1, dashed=True)
+                    _draw_axial(mid_p + 0.5 * sep, ov0, ov1, dashed=True)
+                else:
+                    _draw_axial(mid_p, ov0, ov1, dashed=True)
+            elif core_type == "tuning_slug":
+                if abs(gap_w) >= 12.0:
+                    _draw_axial(mid_p - 0.5 * sep, ov0, ov1, dashed=True)
+                    _draw_axial(mid_p + 0.5 * sep, ov0, ov1, dashed=True)
+                else:
+                    _draw_axial(mid_p, ov0, ov1, dashed=True)
+                mx = mid_p if axis == "V" else 0.5 * (ov0 + ov1)
+                my = 0.5 * (ov0 + ov1) if axis == "V" else mid_p
+                ar = min(18.0, max(10.0, (ov1 - ov0) * 0.28))
+                x_start, y_start = mx - ar, my + ar
+                x_tip, y_tip = mx + ar, my - ar
+                canvas.line(x_start, y_start, x_tip, y_tip, stroke, 1.8)
+                inv_s2 = math.sqrt(0.5)
+                head_len = 7.5
+                head_hw = 3.8
+                bx = x_tip - head_len * inv_s2
+                by = y_tip + head_len * inv_s2
+                canvas.polyline(
+                    [
+                        (x_tip, y_tip),
+                        (bx + head_hw * inv_s2, by + head_hw * inv_s2),
+                        (bx - head_hw * inv_s2, by - head_hw * inv_s2),
+                    ],
+                    stroke,
+                    1.5,
+                    closed=True,
+                    fill_rgb=stroke,
+                )
+
+
 def render_schematic_panel(
     schematic: Union[SchematicModel, Dict[str, Any]],
     width: int,
@@ -1654,6 +1847,9 @@ def render_schematic_panel(
     connected_pins = _build_connected_pin_set(sch)
     for comp in sch.components:
         _draw_component_on_canvas(canvas, comp, connected_pins)
+
+    # 3b. Coupled magnetic core bars (iron / ferrite / tuning_slug between grouped windings)
+    _draw_magnetic_cores_on_canvas(canvas, sch)
 
     # 4. Net & ground labels (place pills below bottom-side IC pins so pin numbers stay 100% legible)
     bot_ic_pins = _collect_bottom_ic_pin_points(sch)

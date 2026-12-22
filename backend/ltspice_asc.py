@@ -26,7 +26,7 @@ from .models import (
     TextNoteModel,
     WireModel,
 )
-from .netlist import point_on_segment
+from .netlist import ExtractedTopology, extract_topology, point_on_segment
 from .vintage_library import (
     GRID_SIZE,
     SYMBOL_LIBRARY,
@@ -34,13 +34,19 @@ from .vintage_library import (
     SymbolDef,
     format_si_value,
     get_component_world_pins,
+    get_magnetic_group_core_type,
+    get_magnetic_group_coupling_k,
+    get_magnetic_group_id,
+    get_tapped_ind_ordered_tap_pins,
     get_tapped_ind_tap_fraction,
+    get_tapped_ind_tap_fractions,
     get_world_pins,
     is_3pin_crystal,
     is_tapped_inductor,
     parse_spice_value,
     parse_transformer_value,
     snap_to_grid,
+    split_multi_tapped_inductance,
     split_tapped_inductance,
     transform_point,
 )
@@ -444,24 +450,135 @@ def _ind_origin_and_rot_for_pins(
 
 
 def _tapped_ind_ltspice_geometry(
-    cx: int, cy: int, rot: str
+    cx: int,
+    cy: int,
+    rot: str,
+    tap_local: Tuple[int, int] = (48, 48),
 ) -> Dict[str, Tuple[int, int]]:
     """
-    Map local R0 tapped-inductor anchor points through `rot` onto the 16-unit LTspice grid:
-      W1=(16,16), W2=(16,96), WT=(48,48), M1=(96,16), M2=(96,96), MT=(96,48).
+    Map local R0 single-tap inductor anchor points through `rot` onto the 16-unit LTspice grid:
+      - Right/bulge tap (`tdx >= 16`): W1=(16,16), W2=(16,96), WT=(tdx,tdy), M1=(96,16), M2=(96,96), MT=(96,tdy).
+      - Left/spine tap (`tdx < 16`):  W1=(16,16), W2=(16,96), WT=(tdx,tdy), M1=(-64,16), M2=(-64,96), MT=(-64,tdy).
     """
+    tdx, tdy = snap_to_grid(tap_local[0]), snap_to_grid(tap_local[1])
+    mx = 96 if tdx >= 16 else -64
     pts: Dict[str, Tuple[int, int]] = {}
     for key, (lx, ly) in (
         ("W1", (16, 16)),
         ("W2", (16, 96)),
-        ("WT", (48, 48)),
-        ("M1", (96, 16)),
-        ("M2", (96, 96)),
-        ("MT", (96, 48)),
+        ("WT", (tdx, tdy)),
+        ("M1", (mx, 16)),
+        ("M2", (mx, 96)),
+        ("MT", (mx, tdy)),
     ):
         tx, ty = transform_point(lx, ly, rot)
         pts[key] = (snap_to_grid(cx + tx), snap_to_grid(cy + ty))
     return pts
+
+
+def _build_local_tapped_ind_plan(
+    cx: int,
+    cy: int,
+    rot: str,
+    ordered_taps: List[Dict[str, Any]],
+) -> Tuple[List[Tuple[Tuple[int, int], Tuple[int, int]]], List[Tuple[int, int, int, int]]]:
+    """
+    Build local-to-world `(inductor_pin_pairs, wire_segments)` for a 1-tap or multi-tap
+    inductor with `M = len(ordered_taps)` middle taps in canonical axial order:
+      - `M == 1`: compact 2-half horizontal split on the tap's side (`R` or `L`).
+      - `M >= 2`: non-colliding vertical ladder of `M + 1` series-aiding 80-unit `ind`
+        symbols with private per-tap routing tracks for both left and right taps.
+    """
+    def _tw(lx: int, ly: int) -> Tuple[int, int]:
+        tx, ty = transform_point(lx, ly, rot)
+        return (snap_to_grid(cx + tx), snap_to_grid(cy + ty))
+
+    m_taps = len(ordered_taps)
+    if m_taps == 1:
+        tdx = snap_to_grid(int(ordered_taps[0].get("dx", 48)))
+        tdy = snap_to_grid(int(ordered_taps[0].get("dy", 48)))
+        g = _tapped_ind_ltspice_geometry(cx, cy, rot, (tdx, tdy))
+        ind_pairs = [(g["W1"], g["M1"]), (g["M2"], g["W2"])]
+        wires = [
+            (g["M1"][0], g["M1"][1], g["MT"][0], g["MT"][1]),
+            (g["MT"][0], g["MT"][1], g["M2"][0], g["M2"][1]),
+            (g["WT"][0], g["WT"][1], g["MT"][0], g["MT"][1]),
+        ]
+        return ind_pairs, wires
+
+    x_col = 64 + 16 * (m_taps + 1)
+    y_base = 112
+    c_nodes = [(x_col, y_base + 80 * j) for j in range(m_taps + 2)]
+    local_inds = [(c_nodes[j], c_nodes[j + 1]) for j in range(m_taps + 1)]
+    local_wires: List[Tuple[Tuple[int, int], Tuple[int, int]]] = [
+        # Pin 1 (16, 16) -> top of L_1
+        ((16, 16), (x_col, 16)),
+        ((x_col, 16), c_nodes[0]),
+        # Pin 2 (16, 96) -> bottom of L_{M+1} on outer right track (x_col + 16)
+        ((16, 96), (x_col + 16, 96)),
+        ((x_col + 16, 96), (x_col + 16, c_nodes[-1][1])),
+        ((x_col + 16, c_nodes[-1][1]), c_nodes[-1]),
+    ]
+    for k_idx, tp in enumerate(ordered_taps, start=1):
+        tdx = snap_to_grid(int(tp.get("dx", 48)))
+        tdy = snap_to_grid(int(tp.get("dy", 48)))
+        ck = c_nodes[k_idx]
+        x_track = (48 + 16 * k_idx) if tdx >= 16 else (-16 - 16 * k_idx)
+        local_wires.extend([
+            ((tdx, tdy), (x_track, tdy)),
+            ((x_track, tdy), (x_track, ck[1])),
+            ((x_track, ck[1]), ck),
+        ])
+
+    world_inds = [(_tw(a[0], a[1]), _tw(b[0], b[1])) for a, b in local_inds]
+    world_wires: List[Tuple[int, int, int, int]] = []
+    for a, b in local_wires:
+        wa, wb = _tw(a[0], a[1]), _tw(b[0], b[1])
+        if wa != wb:
+            world_wires.append((wa[0], wa[1], wb[0], wb[1]))
+    return world_inds, world_wires
+
+
+def _local_tapped_plan_collides(
+    own_orig_pins: Set[Tuple[int, int]],
+    ind_pairs: List[Tuple[Tuple[int, int], Tuple[int, int]]],
+    cand_wires: List[Tuple[int, int, int, int]],
+    other_pts: Set[Tuple[int, int]],
+    other_wires: List[Tuple[int, int, int, int]],
+) -> bool:
+    """Return True if a local tapped-inductor split would collide with any external pin or wire."""
+    all_segs: List[Tuple[int, int, int, int]] = list(cand_wires)
+    new_pts: Set[Tuple[int, int]] = set()
+    for pa, pb in ind_pairs:
+        all_segs.append((pa[0], pa[1], pb[0], pb[1]))
+        if pa not in own_orig_pins:
+            new_pts.add(pa)
+        if pb not in own_orig_pins:
+            new_pts.add(pb)
+    for x1, y1, x2, y2 in cand_wires:
+        if (x1, y1) not in own_orig_pins:
+            new_pts.add((x1, y1))
+        if (x2, y2) not in own_orig_pins:
+            new_pts.add((x2, y2))
+
+    # 1. No external pin / label / wire endpoint may touch any candidate inductor or wire
+    for pt in other_pts:
+        if pt in own_orig_pins:
+            continue
+        if pt in new_pts:
+            return True
+        px, py = pt
+        for x1, y1, x2, y2 in all_segs:
+            if _point_on_seg_coords(px, py, x1, y1, x2, y2, tol=2):
+                return True
+
+    # 2. No newly created candidate endpoint may land on an existing schematic wire
+    for px, py in new_pts:
+        for wx1, wy1, wx2, wy2 in other_wires:
+            if _point_on_seg_coords(px, py, wx1, wy1, wx2, wy2, tol=2):
+                return True
+
+    return False
 
 
 def export_ltspice_asc(
@@ -474,13 +591,199 @@ def export_ltspice_asc(
     height = max(680, snap_to_grid(schematic.sheet_height))
     comp_id_to_sym, sym_specs = _resolve_custom_symbol_specs(schematic)
 
+    # Pre-assign deterministic unique SPICE instance names so tapped-coil plans, wires,
+    # flags, symbols, and unified magnetic-group K directives stay 100% consistent.
+    used_upper: Set[str] = set()
+    comp_inst_names: Dict[str, str] = {}
+    for comp in schematic.components:
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if not sym:
+            continue
+        comp_inst_names[comp.id] = _spice_inst_name(comp, used_upper, sym)
+
+    base_wires = _split_wires_at_junctions(schematic.wires, schematic.junctions)
+
+    # Collect existing flags (deduplicated) and world coordinate extents for collision checks
+    emitted_flags: Set[Tuple[int, int, str]] = set()
+    base_flag_lines: List[str] = []
+    label_pts: Set[Tuple[int, int]] = set()
+    sheet_max_y = 64
+    for lbl in schematic.labels:
+        lx = snap_to_grid(lbl.x)
+        ly = snap_to_grid(lbl.y)
+        name = "0" if lbl.name.strip().upper() in {"0", "GND", "AGND", "EARTH"} else lbl.name.strip()
+        emitted_flags.add((lx, ly, name.upper()))
+        base_flag_lines.append(f"FLAG {lx} {ly} {name}")
+        label_pts.add((lx, ly))
+        sheet_max_y = max(sheet_max_y, ly + 64)
+
+    comp_world_pins_map: Dict[str, List[Dict[str, Any]]] = {}
+    for comp in schematic.components:
+        wps = get_component_world_pins(comp)
+        comp_world_pins_map[comp.id] = wps
+        sheet_max_y = max(sheet_max_y, snap_to_grid(comp.y) + 128)
+        for p in wps:
+            sheet_max_y = max(sheet_max_y, snap_to_grid(p["y"]) + 64)
+    for x1, y1, x2, y2 in base_wires:
+        sheet_max_y = max(sheet_max_y, y1 + 64, y2 + 64)
+
+    # Pre-plan all tapped inductors (generalized to 1, 2, 3+ taps on either side, with
+    # automatic collision-free auxiliary-strip fallback when tightly packed inside IF cans).
+    tapped_plans: Dict[str, Dict[str, Any]] = {}
+    tapped_wires: List[Tuple[int, int, int, int]] = []
+    extra_flag_lines: List[str] = []
+    claimed_local_pts: Set[Tuple[int, int]] = set()
+    claimed_local_wires: List[Tuple[int, int, int, int]] = []
+    cached_topo: Optional[ExtractedTopology] = None
+    aux_x = 64
+    aux_y = snap_to_grid(sheet_max_y + 64)
+
+    for comp in schematic.components:
+        if not is_tapped_inductor(comp) or comp.id not in comp_inst_names:
+            continue
+        sym = SYMBOL_LIBRARY[comp.type]
+        inst = comp_inst_names[comp.id]
+        l_base = inst if inst.upper().startswith("L") else f"L_{inst}"
+        cx = snap_to_grid(comp.x)
+        cy = snap_to_grid(comp.y)
+        rot = (comp.rotation or "R0").upper()
+        val = (comp.value or sym.default_value).strip()
+        l_tot = parse_spice_value(val)
+        l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
+
+        ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
+        if not ordered_taps:
+            ordered_taps = [{"name": "TAP", "dx": 48, "dy": 48, "order": 3, "side": "R", "connected": True}]
+        m_taps = len(ordered_taps)
+        raw_fracs = get_tapped_ind_tap_fractions(comp)
+        if len(raw_fracs) >= m_taps:
+            tap_fracs = list(raw_fracs[:m_taps])
+        elif m_taps == 1:
+            tap_fracs = [raw_fracs[0] if raw_fracs else get_tapped_ind_tap_fraction(comp)]
+        else:
+            tap_fracs = [max(0.1, min(0.9, float(i + 1) / float(m_taps + 1))) for i in range(m_taps)]
+
+        k_self = 0.99
+        raw_ck = (comp.annotations or {}).get("coupling_k")
+        if raw_ck is not None:
+            try:
+                kv = float(raw_ck)
+                if 0.0 < kv < 1.0:
+                    k_self = kv
+            except (TypeError, ValueError):
+                pass
+        seg_ls, k_val = split_multi_tapped_inductance(l_tot, tap_fracs, k=k_self)
+        if len(seg_ls) != m_taps + 1:
+            tap_fracs = [max(0.1, min(0.9, float(i + 1) / float(m_taps + 1))) for i in range(m_taps)]
+            seg_ls, k_val = split_multi_tapped_inductance(l_tot, tap_fracs, k=k_self)
+
+        own_wps = comp_world_pins_map.get(comp.id, [])
+        own_orig_pins = {(snap_to_grid(p["x"]), snap_to_grid(p["y"])) for p in own_wps}
+        other_pts: Set[Tuple[int, int]] = set(claimed_local_pts)
+        for other_id, wps in comp_world_pins_map.items():
+            if other_id == comp.id:
+                continue
+            for p in wps:
+                other_pts.add((snap_to_grid(p["x"]), snap_to_grid(p["y"])))
+        for lpt in label_pts:
+            if lpt not in own_orig_pins:
+                other_pts.add(lpt)
+        other_wires = list(base_wires) + list(claimed_local_wires)
+        for wx1, wy1, wx2, wy2 in base_wires:
+            if (wx1, wy1) not in own_orig_pins:
+                other_pts.add((wx1, wy1))
+            if (wx2, wy2) not in own_orig_pins:
+                other_pts.add((wx2, wy2))
+
+        cand_inds, cand_wires = _build_local_tapped_ind_plan(cx, cy, rot, ordered_taps)
+        collides = _local_tapped_plan_collides(
+            own_orig_pins, cand_inds, cand_wires, other_pts, other_wires
+        )
+
+        sub_symbols: List[Tuple[int, int, str, str, float]] = []
+        seg_names: List[str] = []
+        plan_max_y = cy + 128
+
+        if not collides:
+            tapped_wires.extend(cand_wires)
+            claimed_local_wires.extend(cand_wires)
+            for idx_s, ((pa, pb), seg_l) in enumerate(zip(cand_inds, seg_ls), start=1):
+                ox, oy, srot = _ind_origin_and_rot_for_pins(pa[0], pa[1], pb[0], pb[1])
+                sname = f"{l_base}_{idx_s}"
+                sub_symbols.append((ox, oy, srot, sname, seg_l))
+                seg_names.append(sname)
+                claimed_local_pts.add(pa)
+                claimed_local_pts.add(pb)
+                plan_max_y = max(plan_max_y, pa[1] + 48, pb[1] + 48)
+            for x1, y1, x2, y2 in cand_wires:
+                claimed_local_pts.add((x1, y1))
+                claimed_local_pts.add((x2, y2))
+                plan_max_y = max(plan_max_y, y1 + 48, y2 + 48)
+        else:
+            # Collision-free auxiliary strip below schematic using exact topology net FLAGs
+            if cached_topo is None:
+                cached_topo = extract_topology(schematic)
+            pin_map = cached_topo.component_pin_nets.get(comp.id, {})
+            wp_by_name = {
+                str(p["name"]): (snap_to_grid(p["x"]), snap_to_grid(p["y"]))
+                for p in own_wps
+            }
+            ordered_term_names = ["1", *[str(tp.get("name", f"TAP{i}")) for i, tp in enumerate(ordered_taps, 1)], "2"]
+            term_nets: List[str] = []
+            for t_idx, tname in enumerate(ordered_term_names):
+                lookup_name = tname
+                if lookup_name not in pin_map and lookup_name == "TAP" and "CT" in pin_map:
+                    lookup_name = "CT"
+                net_raw = pin_map.get(lookup_name, f"N_{l_base}_P{t_idx + 1}")
+                net_clean = "0" if net_raw == "0" else (re.sub(r"\s+", "_", str(net_raw).strip()) or f"N_{l_base}_P{t_idx + 1}")
+                term_nets.append(net_clean)
+                orig_pt = wp_by_name.get(lookup_name)
+                if orig_pt is not None and (orig_pt[0], orig_pt[1], net_clean.upper()) not in emitted_flags:
+                    emitted_flags.add((orig_pt[0], orig_pt[1], net_clean.upper()))
+                    extra_flag_lines.append(f"FLAG {orig_pt[0]} {orig_pt[1]} {net_clean}")
+
+            # Stack M + 1 vertical R0 inductors cleanly at (aux_x, aux_y + 80 * i)
+            for idx_s, seg_l in enumerate(seg_ls, start=1):
+                sy = aux_y + 80 * (idx_s - 1)
+                sname = f"{l_base}_{idx_s}"
+                sub_symbols.append((aux_x, sy, "R0", sname, seg_l))
+                seg_names.append(sname)
+                p1x, p1y = aux_x + 16, sy + 16
+                net_top = term_nets[idx_s - 1]
+                if (p1x, p1y, net_top.upper()) not in emitted_flags:
+                    emitted_flags.add((p1x, p1y, net_top.upper()))
+                    extra_flag_lines.append(f"FLAG {p1x} {p1y} {net_top}")
+                plan_max_y = max(plan_max_y, sy + 128)
+            p_last_x = aux_x + 16
+            p_last_y = aux_y + 80 * (len(seg_ls) - 1) + 96
+            net_bot = term_nets[-1]
+            if (p_last_x, p_last_y, net_bot.upper()) not in emitted_flags:
+                emitted_flags.add((p_last_x, p_last_y, net_bot.upper()))
+                extra_flag_lines.append(f"FLAG {p_last_x} {p_last_y} {net_bot}")
+            aux_x += 128
+
+        if m_taps == 1:
+            comment_txt = f";TappedInd {inst} {val} (tap={int(round(tap_fracs[0] * 100))}%)"
+        else:
+            taps_pct = ",".join(f"{int(round(f * 100))}%" for f in tap_fracs)
+            comment_txt = f";TappedInd {inst} {val} (taps={taps_pct})"
+
+        tapped_plans[comp.id] = {
+            "l_base": l_base,
+            "sub_symbols": sub_symbols,
+            "seg_names": seg_names,
+            "k_val": k_val,
+            "comment": comment_txt,
+            "max_y": plan_max_y,
+        }
+
     lines: List[str] = [
         "Version 4",
         f"SHEET 1 {width} {height}",
     ]
 
-    # 1. Wires (split cleanly at explicit junctions) + clean varres wiper tap wires
-    for x1, y1, x2, y2 in _split_wires_at_junctions(schematic.wires, schematic.junctions):
+    # 1. Wires (split cleanly at explicit junctions) + varres wiper tap wires + tapped inductor wires
+    for x1, y1, x2, y2 in base_wires:
         lines.append(f"WIRE {x1} {y1} {x2} {y2}")
     for comp in schematic.components:
         if comp.type == "varres":
@@ -493,39 +796,38 @@ def export_ltspice_asc(
             mx, my = snap_to_grid(cx + mdx), snap_to_grid(cy + mdy)
             if (wx, wy) != (mx, my):
                 lines.append(f"WIRE {wx} {wy} {mx} {my}")
-        elif is_tapped_inductor(comp):
-            # Wire the shared middle-tap node between coupled half-inductors L<ref>_1, L<ref>_2 and pin TAP
-            cx = snap_to_grid(comp.x)
-            cy = snap_to_grid(comp.y)
-            rot = (comp.rotation or "R0").upper()
-            g = _tapped_ind_ltspice_geometry(cx, cy, rot)
-            lines.append(f"WIRE {g['M1'][0]} {g['M1'][1]} {g['MT'][0]} {g['MT'][1]}")
-            lines.append(f"WIRE {g['MT'][0]} {g['MT'][1]} {g['M2'][0]} {g['M2'][1]}")
-            lines.append(f"WIRE {g['WT'][0]} {g['WT'][1]} {g['MT'][0]} {g['MT'][1]}")
+    for x1, y1, x2, y2 in tapped_wires:
+        lines.append(f"WIRE {x1} {y1} {x2} {y2}")
 
     # 2. Flags (Ground "0" and named net labels)
-    emitted_flags: Set[Tuple[int, int, str]] = set()
-    for lbl in schematic.labels:
-        lx = snap_to_grid(lbl.x)
-        ly = snap_to_grid(lbl.y)
-        name = "0" if lbl.name.strip().upper() in {"0", "GND", "AGND", "EARTH"} else lbl.name.strip()
-        emitted_flags.add((lx, ly, name.upper()))
-        lines.append(f"FLAG {lx} {ly} {name}")
+    lines.extend(base_flag_lines)
+    lines.extend(extra_flag_lines)
 
     # 3. Symbols
-    used_upper: Set[str] = set()
     used_models: List[str] = []
     k_directives: List[str] = []
+    used_k_upper: Set[str] = set()
+    magnetic_groups: Dict[str, List[Tuple[ComponentModel, List[str]]]] = defaultdict(list)
     extra_comments: List[Tuple[int, int, str]] = []
     ic_subckts: Dict[str, List[str]] = {}
     needs_opamp_lib = False
     max_y = 64
 
+    def _unique_k_name(base_tag: str) -> str:
+        safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(base_tag).strip()).strip("_") or "MG"
+        cand = f"K_{safe}"
+        idx_k = 2
+        while cand.upper() in used_k_upper:
+            cand = f"K_{safe}_{idx_k}"
+            idx_k += 1
+        used_k_upper.add(cand.upper())
+        return cand
+
     for comp in schematic.components:
         sym = SYMBOL_LIBRARY.get(comp.type)
-        if not sym:
+        if not sym or comp.id not in comp_inst_names:
             continue
-        inst = _spice_inst_name(comp, used_upper, sym)
+        inst = comp_inst_names[comp.id]
         cx = snap_to_grid(comp.x)
         cy = snap_to_grid(comp.y)
         rot = (comp.rotation or "R0").upper()
@@ -533,29 +835,30 @@ def export_ltspice_asc(
         model_name = (comp.model or comp.part_number or val or sym.default_model or "").strip()
         max_y = max(max_y, cy + 128)
 
-        if is_tapped_inductor(comp):
-            # Export tapped coil as 2 series-aiding coupled LTspice `SYMBOL ind` halves sharing the TAP node
-            l_base = inst if inst.upper().startswith("L") else f"L_{inst}"
-            l1_name = f"{l_base}_1"
-            l2_name = f"{l_base}_2"
-            l_tot = parse_spice_value(val)
-            l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
-            tap_f = get_tapped_ind_tap_fraction(comp)
-            l1_val, l2_val, k_val = split_tapped_inductance(l_tot, tap_f, k=0.99)
-            g = _tapped_ind_ltspice_geometry(cx, cy, rot)
-            o1x, o1y, r1 = _ind_origin_and_rot_for_pins(g["W1"][0], g["W1"][1], g["M1"][0], g["M1"][1])
-            o2x, o2y, r2 = _ind_origin_and_rot_for_pins(g["M2"][0], g["M2"][1], g["W2"][0], g["W2"][1])
-            lines.append(f"SYMBOL ind {o1x} {o1y} {r1}")
-            lines.append(f"SYMATTR InstName {l1_name}")
-            lines.append(f"SYMATTR Value {format_si_value(l1_val)}")
-            lines.append(f"SYMBOL ind {o2x} {o2y} {r2}")
-            lines.append(f"SYMATTR InstName {l2_name}")
-            lines.append(f"SYMATTR Value {format_si_value(l2_val)}")
-            k_directives.append(f"K_{l_base} {l1_name} {l2_name} {k_val:.4g}")
-            extra_comments.append(
-                (cx, max(16, cy - 16), f";TappedInd {inst} {val} (tap={int(round(tap_f * 100))}%)")
-            )
-            max_y = max(max_y, g["M1"][1] + 48, g["M2"][1] + 48)
+        if is_tapped_inductor(comp) and comp.id in tapped_plans:
+            plan = tapped_plans[comp.id]
+            for ox, oy, srot, sname, seg_l in plan["sub_symbols"]:
+                lines.append(f"SYMBOL ind {ox} {oy} {srot}")
+                lines.append(f"SYMATTR InstName {sname}")
+                lines.append(f"SYMATTR Value {format_si_value(seg_l)}")
+            mag_gid = get_magnetic_group_id(comp)
+            if mag_gid:
+                magnetic_groups[mag_gid].append((comp, list(plan["seg_names"])))
+            else:
+                k_name = _unique_k_name(plan["l_base"])
+                k_directives.append(f"{k_name} {' '.join(plan['seg_names'])} {plan['k_val']:.4g}")
+            extra_comments.append((cx, max(16, cy - 16), plan["comment"]))
+            max_y = max(max_y, int(plan["max_y"]))
+            continue
+
+        if comp.type == "ind":
+            mag_gid = get_magnetic_group_id(comp)
+            emitted_l = (inst if inst.upper().startswith("L") else f"L_{inst}") if mag_gid else inst
+            lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+            lines.append(f"SYMATTR InstName {emitted_l}")
+            lines.append(f"SYMATTR Value {val}")
+            if mag_gid:
+                magnetic_groups[mag_gid].append((comp, [emitted_l]))
             continue
 
         if comp.type == "transformer":
@@ -569,7 +872,8 @@ def export_ltspice_asc(
             lines.append(f"SYMBOL ind {cx + 80} {cy} M0")
             lines.append(f"SYMATTR InstName {ls_name}")
             lines.append(f"SYMATTR Value {format_si_value(ls)}")
-            k_directives.append(f"K_{inst} {lp_name} {ls_name} {k:.4g}")
+            k_tx = _unique_k_name(inst)
+            k_directives.append(f"{k_tx} {lp_name} {ls_name} {k:.4g}")
             ann = comp.annotations or {}
             wc = ann.get("winding_count")
             core_t = ann.get("core_type")
@@ -726,6 +1030,25 @@ def export_ltspice_asc(
             needs_opamp_lib = True
         else:
             lines.append(f"SYMATTR Value {val}")
+
+    # Emit one unified K directive per coupled magnetic group (spanning all windings & tap segments)
+    for gid, entries in magnetic_groups.items():
+        all_inductors = [lname for _, names in entries for lname in names]
+        if len(all_inductors) < 2:
+            continue
+        grp_comps = [c for c, _ in entries]
+        k_grp = get_magnetic_group_coupling_k(grp_comps)
+        core_t = get_magnetic_group_core_type(grp_comps)
+        k_name = _unique_k_name(gid)
+        k_directives.append(f"{k_name} {' '.join(all_inductors)} {k_grp:.4g}")
+        first_c = grp_comps[0]
+        extra_comments.append(
+            (
+                snap_to_grid(first_c.x),
+                max(16, snap_to_grid(first_c.y) - 32),
+                f";MagneticGroup {gid} ({core_t} core, {len(grp_comps)} windings)",
+            )
+        )
 
     # 4. Notes & SPICE Directives
     directive_x = 32

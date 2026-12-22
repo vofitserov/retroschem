@@ -32,11 +32,16 @@ from .vintage_library import (
     SYMBOL_LIBRARY,
     VINTAGE_MODELS,
     eval_source_at_time,
+    get_magnetic_group_coupling_k,
+    get_magnetic_group_id,
+    get_tapped_ind_ordered_tap_pins,
     get_tapped_ind_tap_fraction,
+    get_tapped_ind_tap_fractions,
     is_tapped_inductor,
     parse_source_spec,
     parse_spice_value,
     parse_transformer_value,
+    split_multi_tapped_inductance,
     split_tapped_inductance,
 )
 
@@ -93,8 +98,10 @@ class _MNACircuit:
         self.n_nodes = len(non_gnd)
 
         self.devices: List[_CompiledDevice] = []
+        self.coupled_groups: List[Tuple[List[Tuple[int, float]], float]] = []
         self.n_branches = 0
         unconnected_keys = {(c.id, pname) for c, pname, _ in topo.unconnected_pins}
+        magnetic_groups: Dict[str, Tuple[List[ComponentModel], List[Tuple[int, float]]]] = {}
 
         for comp in schematic.components:
             sym = SYMBOL_LIBRARY.get(comp.type)
@@ -136,43 +143,89 @@ class _MNACircuit:
             elif comp.type in ("ind", "ind_tapped"):
                 lval = parse_spice_value(comp.value)
                 lval = max(1e-12, lval if lval and lval > 0 else 1e-2)
+                mag_gid = get_magnetic_group_id(comp)
                 if is_tapped_inductor(comp):
-                    tap_key = next((k for k in ("TAP", "TAP1", "CT") if k in pmap), "TAP")
-                    tap_net = pmap.get(tap_key, "")
-                    use_tap = (
-                        (comp.id, tap_key) not in unconnected_keys
-                        and tap_net not in ("", "NC", pmap.get("1", ""), pmap.get("2", ""))
-                    )
-                    if use_tap:
-                        tap_f = get_tapped_ind_tap_fraction(comp)
-                        l1, l2, k_val = split_tapped_inductance(lval, tap_f, k=0.99)
-                        m = k_val * math.sqrt(l1 * l2)
-                        b1 = self.n_nodes + self.n_branches
-                        b2 = self.n_nodes + self.n_branches + 1
-                        self.n_branches += 2
-                        ntap_idx = self.node_to_idx.get(tap_net, -1)
-                        self.devices.append(
-                            _CompiledDevice(
-                                comp,
-                                [nodes[0], ntap_idx, ntap_idx, nodes[1]],
-                                branch_idx=b1,
-                                branch_idx2=b2,
-                                val_num=lval,
-                                params={
-                                    "is_tapped": True,
-                                    "lp": l1,
-                                    "ls": l2,
-                                    "m": m,
-                                    "rp": max(1e-3, 0.02 * tap_f),
-                                    "rs": max(1e-3, 0.02 * (1.0 - tap_f)),
-                                    "tap_fraction": tap_f,
-                                },
+                    ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
+                    raw_fracs = get_tapped_ind_tap_fractions(comp)
+                    n_ord = len(ordered_taps)
+                    if len(raw_fracs) >= n_ord and n_ord > 0:
+                        paired_fracs = list(raw_fracs[:n_ord])
+                    elif n_ord == 1:
+                        paired_fracs = [raw_fracs[0] if raw_fracs else get_tapped_ind_tap_fraction(comp)]
+                    else:
+                        paired_fracs = [
+                            max(0.1, min(0.9, float(i + 1) / float(n_ord + 1)))
+                            for i in range(n_ord)
+                        ]
+                    n1_name = pmap.get("1", "")
+                    n2_name = pmap.get("2", "")
+                    active_taps: List[Tuple[str, float]] = []
+                    prev_net = n1_name
+                    for tp, tf in zip(ordered_taps, paired_fracs):
+                        tname = str(tp.get("name", "TAP"))
+                        if tname not in pmap and tname == "TAP" and "CT" in pmap:
+                            tname = "CT"
+                        tnet = pmap.get(tname, "")
+                        if (
+                            (comp.id, tname) not in unconnected_keys
+                            and tnet not in ("", "NC", n1_name, n2_name, prev_net)
+                        ):
+                            active_taps.append((tnet, tf))
+                            prev_net = tnet
+
+                    if active_taps:
+                        k_self = 0.99
+                        raw_ck = (comp.annotations or {}).get("coupling_k")
+                        if raw_ck is not None:
+                            try:
+                                kv = float(raw_ck)
+                                if 0.0 < kv < 1.0:
+                                    k_self = kv
+                            except (TypeError, ValueError):
+                                pass
+                        active_fracs = [tf for _, tf in active_taps]
+                        seg_ls, k_val = split_multi_tapped_inductance(lval, active_fracs, k=k_self)
+                        if len(seg_ls) != len(active_taps) + 1:
+                            active_fracs = [
+                                max(0.1, min(0.9, float(i + 1) / float(len(active_taps) + 1)))
+                                for i in range(len(active_taps))
+                            ]
+                            seg_ls, k_val = split_multi_tapped_inductance(lval, active_fracs, k=k_self)
+                        pts_f = [0.0, *active_fracs, 1.0]
+                        node_chain = [
+                            nodes[0],
+                            *[self.node_to_idx.get(tnet, -1) for tnet, _ in active_taps],
+                            nodes[1],
+                        ]
+                        seg_branches: List[Tuple[int, float]] = []
+                        for s_i, seg_l in enumerate(seg_ls):
+                            b_seg = self.n_nodes + self.n_branches
+                            self.n_branches += 1
+                            dt_i = max(0.05, pts_f[s_i + 1] - pts_f[s_i])
+                            self.devices.append(
+                                _CompiledDevice(
+                                    comp,
+                                    [node_chain[s_i], node_chain[s_i + 1]],
+                                    branch_idx=b_seg,
+                                    val_num=seg_l,
+                                    params={"rser": max(1e-3, 0.02 * dt_i)},
+                                )
                             )
-                        )
+                            seg_branches.append((b_seg, seg_l))
+                        if mag_gid:
+                            grp_c, grp_b = magnetic_groups.setdefault(mag_gid, ([], []))
+                            grp_c.append(comp)
+                            grp_b.extend(seg_branches)
+                        else:
+                            self.coupled_groups.append((seg_branches, k_val))
                         continue
                 b = self.n_nodes + self.n_branches
                 self.n_branches += 1
                 self.devices.append(_CompiledDevice(comp, nodes[:2], branch_idx=b, val_num=lval, params={"rser": 0.01}))
+                if mag_gid:
+                    grp_c, grp_b = magnetic_groups.setdefault(mag_gid, ([], []))
+                    grp_c.append(comp)
+                    grp_b.append((b, lval))
             elif comp.type == "transformer":
                 lp, ls, k = parse_transformer_value(comp.value)
                 b1 = self.n_nodes + self.n_branches
@@ -255,6 +308,11 @@ class _MNACircuit:
                 rs = 300.0 if ("300" in raw_val or ann_type == "dipole") else (75.0 if "75" in raw_val else 50.0)
                 spec["rs"] = rs
                 self.devices.append(_CompiledDevice(comp, nodes, val_num=spec["dc"], params=spec))
+
+        for grp_comps, grp_branches in magnetic_groups.values():
+            if len(grp_branches) >= 2:
+                k_grp = get_magnetic_group_coupling_k(grp_comps)
+                self.coupled_groups.append((grp_branches, k_grp))
 
         self.size = self.n_nodes + self.n_branches
 
@@ -709,6 +767,20 @@ class _MNACircuit:
                 val = eval_source_at_time(dev.params, tran_t) if tran_dt is not None else dev.params["dc"]
                 self._stamp_i(rhs, -1, n0, (val * source_scale) / rs)
 
+        # Stamp N-winding mutual coupling (multi-tap coils & coupled magnetic groups) in transient
+        if tran_dt is not None and prev_x is not None:
+            for branches, k_val in self.coupled_groups:
+                n_b = len(branches)
+                for i in range(n_b):
+                    bi, li = branches[i]
+                    for j in range(i + 1, n_b):
+                        bj, lj = branches[j]
+                        m_ij = k_val * math.sqrt(li * lj)
+                        A[bi, bj] -= m_ij / tran_dt
+                        A[bj, bi] -= m_ij / tran_dt
+                        rhs[bi] -= (m_ij / tran_dt) * float(prev_x[bj])
+                        rhs[bj] -= (m_ij / tran_dt) * float(prev_x[bi])
+
         return A, rhs
 
     def _newton_solve(
@@ -925,6 +997,17 @@ class _MNACircuit:
                     ph = math.radians(dev.params.get("ac_phase", 0.0))
                     rs = max(1.0, float(dev.params.get("rs", 50.0)))
                     self._stamp_i(rhsc, -1, nodes[0], (mag / rs) * complex(math.cos(ph), math.sin(ph)))
+
+            # Stamp N-winding mutual inductance -j*w*M_ij for multi-tap coils & magnetic groups
+            for branches, k_val in self.coupled_groups:
+                n_b = len(branches)
+                for i in range(n_b):
+                    bi, li = branches[i]
+                    for j in range(i + 1, n_b):
+                        bj, lj = branches[j]
+                        m_ij = k_val * math.sqrt(li * lj)
+                        Ac[bi, bj] -= jw * m_ij
+                        Ac[bj, bi] -= jw * m_ij
 
             try:
                 xc = np.linalg.solve(Ac, rhsc)
