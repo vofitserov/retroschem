@@ -8,6 +8,9 @@ Single organized package unifying:
   - `catalog`        — unified Real vs. Synthetic training data catalog indexer (`training/catalog.json`)
   - `datasets`       — unified dataset builders for YOLOv11n-Pose, YOLOv11n-Text & ElectronicsOCR
   - `trainers`       — unified trainers, FP16 ONNX exporters & benchmark-gated weight promoters
+  - `golden_eval`    — frozen zero-leakage Golden Eval benchmark & routing quality auditor
+  - `model_registry` — versioned ONNX weight snapshotting, gated promotion & atomic rollback
+  - `gemini_layout_evaluator` — side-by-side Gemini schematic layout renderer & structured QA evaluator
 """
 
 from __future__ import annotations

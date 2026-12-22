@@ -169,6 +169,89 @@ def is_symbol_gibberish(raw_txt: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _score_plus_cross_patch(patch: np.ndarray) -> Optional[Tuple[float, float, float]]:
+    """
+    Score a compact binary CC patch `(ch, cw)` as a genuine `+` polarity cross.
+    Returns `(confidence, rel_cx, rel_cy)` or `None` if it fails `+` cross geometry.
+    """
+    ch, cw = patch.shape[:2]
+    if cw < 6 or ch < 6:
+        return None
+    aspect = float(cw) / float(max(1, ch))
+    if not (0.62 <= aspect <= 1.62):
+        return None
+
+    area = int(np.count_nonzero(patch))
+    fill = float(area) / float(max(1, cw * ch))
+    # A real `+` cross fills ~22%..62% of its bounding box; solid dots/diamonds exceed 0.66
+    if not (0.16 <= fill <= 0.65):
+        return None
+
+    row_sums = np.sum(patch, axis=1)
+    col_sums = np.sum(patch, axis=0)
+    r_lo = max(1, int(round(0.22 * ch)))
+    r_hi = min(ch - 1, int(round(0.78 * ch)))
+    c_lo = max(1, int(round(0.22 * cw)))
+    c_hi = min(cw - 1, int(round(0.78 * cw)))
+    if r_hi <= r_lo or c_hi <= c_lo:
+        return None
+
+    best_r = r_lo + int(np.argmax(row_sums[r_lo:r_hi]))
+    best_c = c_lo + int(np.argmax(col_sums[c_lo:c_hi]))
+
+    h_band = patch[max(0, best_r - 1) : min(ch, best_r + 2), :]
+    v_band = patch[:, max(0, best_c - 1) : min(cw, best_c + 2)]
+    h_span = float(np.count_nonzero(np.any(h_band, axis=0))) / float(cw)
+    v_span = float(np.count_nonzero(np.any(v_band, axis=1))) / float(ch)
+    if h_span < 0.78 or v_span < 0.78:
+        return None
+
+    if not np.any(patch[max(0, best_r - 1) : min(ch, best_r + 2), max(0, best_c - 1) : min(cw, best_c + 2)]):
+        return None
+
+    h_thick = int(np.count_nonzero(row_sums >= 0.55 * cw))
+    v_thick = int(np.count_nonzero(col_sums >= 0.55 * ch))
+    if h_thick > max(2, int(round(0.46 * ch))) or v_thick > max(2, int(round(0.46 * cw))):
+        return None
+
+    hr_half = max(1, (h_thick + 1) // 2)
+    vc_half = max(1, (v_thick + 1) // 2)
+    q_top_end = max(1, best_r - hr_half)
+    q_bot_beg = min(ch - 1, best_r + hr_half + 1)
+    q_lft_end = max(1, best_c - vc_half)
+    q_rgt_beg = min(cw - 1, best_c + vc_half + 1)
+
+    if q_top_end < 1 or q_bot_beg >= ch or q_lft_end < 1 or q_rgt_beg >= cw:
+        return None
+
+    q_tl = patch[:q_top_end, :q_lft_end]
+    q_tr = patch[:q_top_end, q_rgt_beg:]
+    q_bl = patch[q_bot_beg:, :q_lft_end]
+    q_br = patch[q_bot_beg:, q_rgt_beg:]
+    q_dens = [
+        float(np.mean(q_tl)) if q_tl.size > 0 else 1.0,
+        float(np.mean(q_tr)) if q_tr.size > 0 else 1.0,
+        float(np.mean(q_bl)) if q_bl.size > 0 else 1.0,
+        float(np.mean(q_br)) if q_br.size > 0 else 1.0,
+    ]
+    if max(q_dens) > 0.16 or float(np.mean(q_dens)) > 0.08:
+        return None
+
+    arm_up = int(np.count_nonzero(np.any(v_band[: max(1, best_r), :], axis=1)))
+    arm_dn = int(np.count_nonzero(np.any(v_band[min(ch - 1, best_r + 1) :, :], axis=1)))
+    arm_lt = int(np.count_nonzero(np.any(h_band[:, : max(1, best_c)], axis=0)))
+    arm_rt = int(np.count_nonzero(np.any(h_band[:, min(cw - 1, best_c + 1) :], axis=0)))
+    min_arm = max(2, int(round(0.20 * min(cw, ch))))
+    if min(arm_up, arm_dn, arm_lt, arm_rt) < min_arm:
+        return None
+
+    sym_ratio = min(aspect, 1.0 / aspect)
+    bar_score = 0.5 * (h_span + v_span)
+    quad_clean = 1.0 - float(np.mean(q_dens)) / 0.16
+    conf = 0.45 + 0.25 * bar_score + 0.16 * sym_ratio + 0.13 * quad_clean
+    return min(0.99, round(conf, 3)), float(best_c), float(best_r)
+
+
 def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
     """
     Return True if a compact binary CC patch `(ch, cw)` matches an electrolytic
@@ -185,14 +268,9 @@ def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
         return False
 
     patch_01 = (patch_bool > 0).astype(np.uint8)
-    try:
-        from .cap_polarity_detector import _score_plus_cross_patch
-
-        scored = _score_plus_cross_patch(patch_01)
-        if scored is not None and float(scored[0]) >= 0.65:
-            return True
-    except Exception:
-        _log.warning("text_remover.is_plus_cross_cc: optional step failed", exc_info=True)
+    scored = _score_plus_cross_patch(patch_01)
+    if scored is not None and float(scored[0]) >= 0.65:
+        return True
 
     # Explicit 4-white-corner-quadrant + 4-protruding-arm cross check (catches bold-bar '+'
     # marks like Pioneer SX-780 '+C29' where one bar is ~40% of box height!)

@@ -490,7 +490,7 @@ def _next_version_id(model_kind: str, existing_versions: Dict[str, Any], request
         if clean and clean not in existing_versions:
             return clean
     if model_kind == "yolo_pose":
-        prefix = "v6"
+        prefix = "v8"
     elif model_kind == "yolo_text":
         prefix = "v2"
     else:
@@ -543,7 +543,7 @@ def evaluate_and_promote(
 
     # Lazily evaluate baseline and/or candidate on the Frozen Golden Set when not pre-supplied
     if eval_metrics is None or baseline_metrics is None:
-        from backend.self_improve.golden_eval import evaluate_pipeline_on_golden_set
+        from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
 
         if baseline_metrics is None:
             stored_base = active_ver_entry.get("eval_metrics")

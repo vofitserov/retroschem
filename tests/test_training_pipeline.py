@@ -2,7 +2,7 @@
 Tests for the unified training pipeline package (`training/pipeline/` & `training/cli.py`):
   - Brand & schematic model inference (`config.py`)
   - Strict separation of real vs. synthetic dataset registries
-  - Unified prompt registry (16 prompts, rendering, PIN_TABLE coverage)
+  - Unified prompt registry (15 prompts, rendering, PIN_TABLE coverage)
   - Unified catalog indexer (`catalog.py`) on isolated fixtures + refresh_catalog()
   - Unified CLI (`training/cli.py`) dry-run & inspection commands
 """
@@ -88,7 +88,7 @@ def test_infer_brand_and_model_covers_all_14_vintage_schematics_and_synthetic():
 
 def test_prompt_registry_completeness_and_rendering():
     specs = list_prompts()
-    assert len(specs) >= 16
+    assert len(specs) >= 15
     assert len(PROMPT_REGISTRY) == len(specs)
 
     # PIN_TABLE must cover key 26-class symbols including crystal, ic, and varres
@@ -177,13 +177,16 @@ def test_unified_catalog_builder_separates_real_and_synthetic_on_fixture(tmp_pat
     assert cat.get_summary(origin="synthetic")["total_yolo_labels"] == 0
 
 
-def test_unified_cli_status_prompts_and_dry_runs():
+def test_unified_cli_status_prompts_and_dry_runs(tmp_path: Path):
     for args in (
         ["status"],
         ["prompts", "--list"],
         ["build-dataset", "--model", "all", "--dry-run"],
         ["train", "--model", "all", "--dry-run"],
         ["eval", "--suite", "all", "--dry-run"],
+        ["promote", "--help"],
+        ["rollback", "--help"],
+        ["rollback", "--model", "pose", "--dry-run", "--json"],
     ):
         proc = subprocess.run(
             [sys.executable, "training/cli.py", *args],
@@ -194,3 +197,43 @@ def test_unified_cli_status_prompts_and_dry_runs():
         )
         assert proc.returncode == 0
         assert len(proc.stdout.strip()) > 0
+
+    # Verify rollback subcommand works end-to-end on an isolated weights_dir
+    from training.pipeline.model_registry import ensure_registry, evaluate_and_promote
+
+    iso_weights = tmp_path / "cli_weights"
+    iso_weights.mkdir()
+    orig = b"CLI_BASELINE_YOLO_BYTES"
+    (iso_weights / "yolov11n_pose_circuit.onnx").write_bytes(orig)
+    ensure_registry(weights_dir=iso_weights)
+    cand = tmp_path / "cli_cand.onnx"
+    cand.write_bytes(b"CLI_PROMOTED_YOLO_BYTES")
+    base_m = {
+        "composite_score": 0.72,
+        "component_f1": 0.95,
+        "rare_class_f1": 0.89,
+        "connection_f1": 0.96,
+        "refdes_exact_match": 0.68,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 15,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 4000.0,
+    }
+    evaluate_and_promote(
+        "yolo_pose",
+        cand,
+        eval_metrics={**base_m, "composite_score": 0.75, "rare_class_f1": 0.93},
+        baseline_metrics=base_m,
+        weights_dir=iso_weights,
+    )
+    proc_rb = subprocess.run(
+        [sys.executable, "training/cli.py", "rollback", "--model", "pose", "--weights-dir", str(iso_weights), "--json"],
+        cwd=str(_REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    rb_data = json.loads(proc_rb.stdout)
+    assert rb_data["rolled_back"] is True
+    assert rb_data["active_version"] == "v5_baseline"
+    assert (iso_weights / "yolov11n_pose_circuit.onnx").read_bytes() == orig

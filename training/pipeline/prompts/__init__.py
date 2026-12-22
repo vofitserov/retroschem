@@ -1,6 +1,6 @@
 """
 Unified, versioned Gemini prompt registry for RetroSchem labeling, OCR,
-transistor benchmarking, teacher distillation, and side-by-side layout QA.
+transistor benchmarking, and side-by-side layout QA.
 """
 
 from __future__ import annotations
@@ -25,8 +25,6 @@ class PromptSpec:
 from .evaluation import (  # noqa: E402
     EVALUATION_PROMPTS,
     LAYOUT_EVAL_PROMPT_TEMPLATE,
-    TEACHER_CROP_VERIFY_PROMPT,
-    TEACHER_TILE_AUDIT_PROMPT,
 )
 from .labeling import (  # noqa: E402
     CHECKSET_ADJUDICATE_PROMPT,
@@ -87,8 +85,6 @@ __all__ = [
     "PIN_TABLE",
     "PROMPT_REGISTRY",
     "PromptSpec",
-    "TEACHER_CROP_VERIFY_PROMPT",
-    "TEACHER_TILE_AUDIT_PROMPT",
     "TILES1000_ADJ_PROMPT",
     "TILES1000_COMP_PROMPT",
     "TILES1000_NET_ADJ_PROMPT",

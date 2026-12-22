@@ -825,7 +825,7 @@ def evaluate_golden_crops_comparison(
 ) -> Dict[str, Any]:
     """Benchmark baseline vs candidate ONNX on the Frozen Golden OCR crops (read-only held-out check)."""
     try:
-        from backend.self_improve.golden_eval import evaluate_ocr_model_on_golden_crops
+        from training.pipeline.golden_eval import evaluate_ocr_model_on_golden_crops
     except ImportError as exc:
         print(f"[train_ocr] Skipping golden crops eval (missing runtime dep in this venv: {exc})", flush=True)
         return {"available": False, "error": str(exc)}

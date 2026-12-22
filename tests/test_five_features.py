@@ -47,11 +47,9 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
 from backend.storage_payments import SchematicStore
 from backend.training_browser import TrainingDataCatalog
-from backend.vector_decomp.cap_polarity_detector import detect_capacitor_plus_marks
 from backend.vector_decomp.ocr_annotator import classify_text_token
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 from backend.vector_decomp.subscript_refdes import assign_collision_free_refdes
-from backend.vector_decomp.variable_passive_detector import detect_variable_passives
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.fusion import (
     PLUS_SIDE_TO_POLCAP_ROT,
@@ -322,88 +320,9 @@ def test_feature1_symbol_library_16px_grid_and_varres_varcap_definitions():
         assert tok["role"] == "refdes" and tok["text"] == exp_text and tok["comp_hint"] == exp_hint
 
 
-def _draw_synthetic_zigzag_res(canvas: np.ndarray, cx: int, y0: int, y1: int, amp: int = 8) -> None:
-    """Draw a clean vertical zigzag resistor centered at x=cx from y0..y1 with axial leads."""
-    cv2.line(canvas, (cx, y0 - 25), (cx, y0), 255, 2)
-    cv2.line(canvas, (cx, y1), (cx, y1 + 25), 255, 2)
-    pts = [(cx, y0), (cx, y0 + 6)]
-    n_teeth = 6
-    step = (y1 - y0 - 12) / n_teeth
-    for i in range(n_teeth):
-        yt = int(round(y0 + 6 + (i + 0.5) * step))
-        xt = cx + amp if (i % 2 == 0) else cx - amp
-        pts.append((xt, yt))
-    pts.extend([(cx, y1 - 6), (cx, y1)])
-    for a, b in zip(pts[:-1], pts[1:]):
-        cv2.line(canvas, a, b, 255, 2)
-
-
-def _draw_synthetic_cap(canvas: np.ndarray, cx: int, cy: int, plate_half: int = 14, gap_half: int = 4) -> None:
-    """Draw a clean vertical parallel-plate capacitor centered at (cx, cy) with axial leads."""
-    y_top = cy - gap_half
-    y_bot = cy + gap_half
-    cv2.line(canvas, (cx, y_top - 30), (cx, y_top), 255, 2)
-    cv2.line(canvas, (cx, y_bot), (cx, y_bot + 30), 255, 2)
-    cv2.line(canvas, (cx - plate_half, y_top), (cx + plate_half, y_top), 255, 2)
-    cv2.line(canvas, (cx - plate_half, y_bot), (cx + plate_half, y_bot), 255, 2)
-
-
-def test_feature1_variable_passive_pixel_detection_synthetic_and_real_tiles():
-    """Verify pixel-level `detect_variable_passives` on synthetic symbols + real Pioneer tiles."""
-    # 1. Synthetic pixel canvas: 3-pin pot, plain res, varcap, plain cap
-    h, w = 260, 520
-    binary = np.zeros((h, w), dtype=np.uint8)
-
-    # (a) 3-pin potentiometer at x=80, y=80..150 with right wiper arrow touching zigzag body_cc
-    _draw_synthetic_zigzag_res(binary, 80, 80, 150, amp=8)
-    # Connect wiper shaft cleanly from a right-facing tooth (x=88, y=115) & fill arrowhead pointing into zigzag
-    cv2.line(binary, (80, 115), (140, 115), 255, 2)  # wiper shaft touching body_cc & exiting right
-    cv2.fillPoly(binary, [np.array([[88, 115], [98, 110], [98, 120]], dtype=np.int32)], 255)
-
-    # (b) Plain resistor at x=210, y=80..150
-    _draw_synthetic_zigzag_res(binary, 210, 80, 150, amp=8)
-
-    # (c) Variable capacitor at x=330, y=115 with diagonal tuning arrow across plates
-    _draw_synthetic_cap(binary, 330, 115, plate_half=15, gap_half=5)
-    cv2.line(binary, (306, 139), (354, 91), 255, 2)
-    cv2.fillPoly(binary, [np.array([[356, 89], [346, 92], [353, 99]], dtype=np.int32)], 255)
-
-    # (d) Plain capacitor at x=450, y=115
-    _draw_synthetic_cap(binary, 450, 115, plate_half=15, gap_half=5)
-
-    els = [
-        DetectedElement(
-            id="pot1", comp_type="res", bbox=(68, 78, 24, 74), cx=80.0, cy=115.0, rotation="R0", confidence=0.95,
-            ports=[{"name": "p0", "side": "T", "x": 80.0, "y": 80.0}, {"name": "p1", "side": "B", "x": 80.0, "y": 150.0}],
-        ),
-        DetectedElement(
-            id="res_plain", comp_type="res", bbox=(198, 78, 24, 74), cx=210.0, cy=115.0, rotation="R0", confidence=0.95,
-            ports=[{"name": "p0", "side": "T", "x": 210.0, "y": 80.0}, {"name": "p1", "side": "B", "x": 210.0, "y": 150.0}],
-        ),
-        DetectedElement(
-            id="vc1", comp_type="cap", bbox=(312, 102, 36, 26), cx=330.0, cy=115.0, rotation="R0", confidence=0.95,
-            ports=[{"name": "p0", "side": "T", "x": 330.0, "y": 110.0}, {"name": "p1", "side": "B", "x": 330.0, "y": 120.0}],
-        ),
-        DetectedElement(
-            id="cap_plain", comp_type="cap", bbox=(432, 102, 36, 26), cx=450.0, cy=115.0, rotation="R0", confidence=0.95,
-            ports=[{"name": "p0", "side": "T", "x": 450.0, "y": 110.0}, {"name": "p1", "side": "B", "x": 450.0, "y": 120.0}],
-        ),
-    ]
-
-    det = detect_variable_passives(binary, els)
-    by_id = {e.id: e for e in els}
-    assert det["promoted_varres"] == 1 and "pot1" in det["varres_ids"]
-    assert det["promoted_varcap"] == 1 and "vc1" in det["varcap_ids"]
-    assert by_id["pot1"].comp_type == "varres"
-    assert any(p.get("name") == "W" for p in by_id["pot1"].ports)
-    assert by_id["pot1"].annotations.get("variable_symbol", {}).get("kind") == "wiper_pot"
-    assert by_id["vc1"].comp_type == "varcap"
-    assert by_id["vc1"].annotations.get("variable_symbol") is not None
-    # Zero false positives on plain resistor & plain capacitor
-    assert by_id["res_plain"].comp_type == "res"
-    assert by_id["cap_plain"].comp_type == "cap"
-
-    # 2. Real Pioneer tiles: tile_10 (varres pots with connected W wiper!) and tile_02 (varcap VC1/TC*)
+def test_feature1_variable_passive_real_pioneer_tiles():
+    """Verify real Pioneer tiles detect `varres` pots (with connected wiper `W`) and `varcap` trimmers."""
+    # Real Pioneer tiles: tile_10 (varres pots with connected W wiper!) and tile_02 (varcap VC1/TC*)
     p10 = HIRES_TILES / "tile_10_tone_controls.png"
     if p10.is_file():
         res10 = extract_schematic_from_gif(p10.read_bytes(), p10.name, CVOptions(enable_ocr=True))
@@ -618,94 +537,15 @@ def test_feature2_training_data_label_editor_e2e_put_and_revert(tmp_path: Path, 
 # FEATURE 3: Capacitor (+) Polarity & False-Junction/Crossing Suppression
 # ===========================================================================
 
-def _draw_plus_mark(canvas: np.ndarray, cx: int, cy: int, arm: int = 5) -> None:
-    cv2.line(canvas, (cx - arm, cy), (cx + arm, cy), 255, 2)
-    cv2.line(canvas, (cx, cy - arm), (cx, cy + arm), 255, 2)
-
-
-def test_feature3_capacitor_plus_polarity_and_false_junction_suppression_synthetic():
-    """
-    Synthetic all-4-sides (`T`, `B`, `L`, `R`) capacitor `+` polarity detection:
-      - Promotes `cap -> polcap`
-      - Sets exact LTspice rotation (`T->R0`, `R->R90`, `B->R180`, `L->R270`)
-      - Orders `el.ports` as `[+, -]`
-      - Builds wire-safe `plus_mask` preserving axial lead ink
-      - Suppresses fake junctions & crossings on every `+` mark while keeping genuine junctions!
-    """
+def test_feature3_nn_cap_plus_false_junction_suppression():
+    """Fusion suppresses false junctions & crossings on NN `cap_plus` marks while keeping genuine junctions."""
     h, w = 260, 620
-    binary = np.zeros((h, w), dtype=np.uint8)
-
-    # 1. Vertical cap with '+' on TOP ('T' -> R0) at (90, 120)
-    _draw_synthetic_cap(binary, 90, 120, plate_half=14, gap_half=5)
-    _draw_plus_mark(binary, 108, 102, arm=5)
-
-    # 2. Vertical cap with '+' on BOTTOM ('B' -> R180) at (230, 120)
-    _draw_synthetic_cap(binary, 230, 120, plate_half=14, gap_half=5)
-    _draw_plus_mark(binary, 248, 138, arm=5)
-
-    # 3. Horizontal cap with '+' on LEFT ('L' -> R270) at (380, 120)
-    cv2.line(binary, (340, 120), (375, 120), 255, 2)
-    cv2.line(binary, (385, 120), (420, 120), 255, 2)
-    cv2.line(binary, (375, 106), (375, 134), 255, 2)
-    cv2.line(binary, (385, 106), (385, 134), 255, 2)
-    _draw_plus_mark(binary, 362, 102, arm=5)
-
-    # 4. Horizontal cap with '+' on RIGHT ('R' -> R90) at (530, 120)
-    cv2.line(binary, (490, 120), (525, 120), 255, 2)
-    cv2.line(binary, (535, 120), (570, 120), 255, 2)
-    cv2.line(binary, (525, 106), (525, 134), 255, 2)
-    cv2.line(binary, (535, 106), (535, 134), 255, 2)
-    _draw_plus_mark(binary, 548, 102, arm=5)
-
-    els = [
-        DetectedElement(
-            id="cap_T", comp_type="cap", bbox=(74, 110, 32, 20), cx=90.0, cy=120.0, rotation="R0", confidence=0.95,
-            ports=[{"name": "p0", "side": "T", "x": 90.0, "y": 115.0}, {"name": "p1", "side": "B", "x": 90.0, "y": 125.0}],
-        ),
-        DetectedElement(
-            id="cap_B", comp_type="cap", bbox=(214, 110, 32, 20), cx=230.0, cy=120.0, rotation="R0", confidence=0.95,
-            ports=[{"name": "p0", "side": "T", "x": 230.0, "y": 115.0}, {"name": "p1", "side": "B", "x": 230.0, "y": 125.0}],
-        ),
-        DetectedElement(
-            id="cap_L", comp_type="cap", bbox=(370, 104, 20, 32), cx=380.0, cy=120.0, rotation="R90", confidence=0.95,
-            ports=[{"name": "p0", "side": "L", "x": 375.0, "y": 120.0}, {"name": "p1", "side": "R", "x": 385.0, "y": 120.0}],
-        ),
-        DetectedElement(
-            id="cap_R", comp_type="cap", bbox=(520, 104, 20, 32), cx=530.0, cy=120.0, rotation="R90", confidence=0.95,
-            ports=[{"name": "p0", "side": "L", "x": 525.0, "y": 120.0}, {"name": "p1", "side": "R", "x": 535.0, "y": 120.0}],
-        ),
-    ]
-
-    res = detect_capacitor_plus_marks(binary, els)
-    assert res["promoted_polcaps"] == 4
-    assert len(res["plus_marks"]) == 4
-
-    expected = {"cap_T": ("T", "R0"), "cap_B": ("B", "R180"), "cap_L": ("L", "R270"), "cap_R": ("R", "R90")}
-    for el in els:
-        exp_side, exp_rot = expected[el.id]
-        assert el.comp_type == "polcap"
-        assert el.rotation == exp_rot, f"{el.id}: expected {exp_rot}, got {el.rotation}"
-        assert el.annotations.get("positive_terminal_side") == exp_side
-        assert el.annotations.get("plus_mark", {}).get("side") == exp_side
-        assert el.ports[0]["name"] == "+" and el.ports[0]["side"] == exp_side
-        assert el.ports[1]["name"] == "-"
-
-    # Axial lead wires remain 100% untouched by plus_mask!
-    pmask = res["plus_mask"]
-    assert int(pmask[102, 108]) > 0  # '+' pixel is masked
-    assert int(pmask[102, 90]) == 0  # axial lead at x=90 is NOT masked!
-
-    # False junctions & crossings on the 4 '+' marks are suppressed by fusion's NN `cap_plus`
-    # suppression; genuine distant junction survives!
     vres_pm = VisionResult(
         cap_plus_marks=[
-            VisionCapPlus(
-                x=float(pm["x"]),
-                y=float(pm["y"]),
-                confidence=0.90,
-                bbox=tuple(pm["bbox"]),
-            )
-            for pm in res["plus_marks"]
+            VisionCapPlus(x=108.0, y=102.0, confidence=0.90, bbox=(102, 96, 12, 12)),
+            VisionCapPlus(x=248.0, y=138.0, confidence=0.90, bbox=(242, 132, 12, 12)),
+            VisionCapPlus(x=362.0, y=102.0, confidence=0.90, bbox=(356, 96, 12, 12)),
+            VisionCapPlus(x=548.0, y=102.0, confidence=0.90, bbox=(542, 96, 12, 12)),
         ],
         junctions=[
             VisionJunction(x=108.0, y=102.0, confidence=0.90),

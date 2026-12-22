@@ -122,7 +122,7 @@ def _fingerprint(path: Path) -> Dict[str, Any]:
 
 
 def _golden() -> Dict[str, Any]:
-    from backend.self_improve.golden_eval import evaluate_pipeline_on_golden_set
+    from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
 
     rep = evaluate_pipeline_on_golden_set()
     return {k: rep.get(k) for k in GOLDEN_KEYS}

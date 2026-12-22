@@ -11,7 +11,8 @@ from pathlib import Path
 from backend.cv_pipeline import extract_schematic_from_gif
 from backend.models import CVOptions, ComponentModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
-from backend.self_improve.golden_eval import (
+from training.pipeline.golden_eval import (
+    _resolve_repo_path,
     audit_schematic_routing_quality,
     load_golden_manifest,
 )
@@ -263,7 +264,7 @@ def test_real_pioneer_and_yamaha_routing_quality_audit():
 
     # Pioneer tile_01 (Q13 pjf->npn Stage 5 refinement + passives)
     t1 = by_id["tile_01_mic_preamp"]
-    res1 = extract_schematic_from_gif(Path(t1["image_path"]).read_bytes(), filename="t1.png", options=CVOptions())
+    res1 = extract_schematic_from_gif(_resolve_repo_path(t1["image_path"]).read_bytes(), filename="t1.png", options=CVOptions())
     sch1 = res1["schematic"]
     rq1 = audit_schematic_routing_quality(sch1, extract_topology(sch1))
     assert rq1["transistor_3pin_wired"] == 1 and rq1["transistor_distinct_3net"] == 1
@@ -272,7 +273,7 @@ def test_real_pioneer_and_yamaha_routing_quality_audit():
 
     # Yamaha IC702/IC704 driver tile (2 multi-pin op-amps + 7 external ports)
     t3 = by_id["yamaha_val_03_driver_ic702_ic704"]
-    res3 = extract_schematic_from_gif(Path(t3["image_path"]).read_bytes(), filename="t3.png", options=CVOptions())
+    res3 = extract_schematic_from_gif(_resolve_repo_path(t3["image_path"]).read_bytes(), filename="t3.png", options=CVOptions())
     sch3 = res3["schematic"]
     rq3 = audit_schematic_routing_quality(sch3, extract_topology(sch3))
     assert rq3["ext_port_straight_rate"] == 1.0

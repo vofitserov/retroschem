@@ -62,7 +62,7 @@ MAIN_CHECKOUT = Path("/Users/vofitserov/CircutConverter")
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.self_improve.golden_eval import load_golden_exclusions
+from training.pipeline.golden_eval import load_golden_exclusions
 from training.pipeline.config import load_all_exclusions
 from backend.vision_model.schema import (
     CAP_PLUS_CLASS_ID,

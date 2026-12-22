@@ -1,4 +1,4 @@
-"""Image preprocessing helpers for OCR (stipple cleanup, IEC wall mask, red-ink detection)."""
+"""Image preprocessing helpers for OCR (stipple cleanup, color resolution, red-ink detection)."""
 
 from __future__ import annotations
 
@@ -13,39 +13,6 @@ from ..common.color import chromatic_mask
 from ..common.scale import param as _sp
 from ..vector_decomp.schema import AnnotatedTextToken
 from .common import _is_numeric_or_voltage_like, _set_token_extra
-
-
-# ---------------------------------------------------------------------------
-# Public API 1: Offline RapidOCR Extraction & Safe Wire/IEC-Wall Text Masking
-# ---------------------------------------------------------------------------
-
-def _build_iec_wall_protection_mask(binary: np.ndarray) -> np.ndarray:
-    """
-    Detect closed axis-aligned rectangular contours (European IEC resistors & small IC frames)
-    and return a uint8 mask covering their outer walls (3px thick) so erasing internal
-    values like '470R' or '1k' NEVER breaks the resistor rectangle perimeter!
-    """
-    h, w = binary.shape[:2]
-    protect = np.zeros((h, w), dtype=np.uint8)
-    contours, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    for cnt in contours:
-        area = cv2.contourArea(cnt)
-        if area < 120 or area > 45000:
-            continue
-        perim = cv2.arcLength(cnt, True)
-        if perim < 40:
-            continue
-        approx = cv2.approxPolyDP(cnt, 0.045 * perim, True)
-        if len(approx) == 4 and cv2.isContourConvex(approx):
-            rx, ry, rw, rh = cv2.boundingRect(approx)
-            if min(rw, rh) < 10 or max(rw, rh) > max(w, h) * 0.45:
-                continue
-            aspect = max(rw, rh) / float(max(1, min(rw, rh)))
-            fill_r = area / float(max(1, rw * rh))
-            # Protects both IEC rectangular resistors (aspect 1.4..6.0) and DIP IC boxes (aspect 1.0..6.0)
-            if 1.0 <= aspect <= 6.2 and fill_r >= 0.72:
-                cv2.drawContours(protect, [approx], -1, 255, thickness=3)
-    return protect
 
 
 def _clean_stipple_for_ocr(rgb: np.ndarray, binary: np.ndarray) -> np.ndarray:

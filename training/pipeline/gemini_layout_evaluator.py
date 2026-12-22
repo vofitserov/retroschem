@@ -39,8 +39,6 @@ from backend.vintage_library import (
     transform_point,
 )
 
-_log = logging.getLogger(__name__)
-
 logger = logging.getLogger(__name__)
 
 DEFAULT_GEMINI_MODEL: str = "gemini-4-neon"
@@ -77,7 +75,7 @@ class MissingComponentError(BaseModel):
     type: str = Field(
         description=(
             "Component type missed in GENERATED LAYOUT: res, varres, cap, polcap, varcap, "
-            "ind, ind_tapped, transformer, crystal, diode, zener, npn, pnp, njf, pjf, "
+            "ind, ind_tapped, crystal, diode, zener, npn, pnp, njf, pjf, "
             "nmos, pmos, ic, opamp, antenna, voltage, gnd."
         )
     )
@@ -2125,17 +2123,11 @@ def summarize_schematic_for_eval(
 # Gemini Evaluation Prompt & Vertex AI ADC Client (unified via training.pipeline)
 # ---------------------------------------------------------------------------
 
+from training.pipeline.gemini_client import (
+    build_gemini_client as _shared_build_gemini_client,
+    ensure_ssl_certs as _ensure_ssl_certs,
+)
 from training.pipeline.prompts.evaluation import LAYOUT_EVAL_PROMPT_TEMPLATE
-
-
-def _ensure_ssl_certs() -> None:
-    if not os.environ.get("SSL_CERT_FILE"):
-        try:
-            import certifi
-
-            os.environ["SSL_CERT_FILE"] = certifi.where()
-        except Exception:
-            _log.warning("gemini_layout_evaluator._ensure_ssl_certs: optional step failed", exc_info=True)
 
 
 def build_gemini_client(
@@ -2145,24 +2137,12 @@ def build_gemini_client(
 ) -> Any:
     """Construct the Vertex AI ADC / API-key `google.genai.Client` via `training.pipeline.gemini_client`."""
     _ensure_ssl_certs()
-    try:
-        from training.pipeline.gemini_client import build_gemini_client as _shared_build
-
-        return _shared_build(project=project, location=location, timeout_ms=timeout_ms, cached=False)
-    except Exception:
-        _log.warning("gemini_layout_evaluator.build_gemini_client: shared client fallback", exc_info=True)
-
-    from google import genai
-    from google.genai import types
-
-    http_opts = types.HttpOptions(timeout=int(timeout_ms)) if timeout_ms and timeout_ms > 0 else None
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    gcp_project = project or os.environ.get("GOOGLE_CLOUD_PROJECT") or DEFAULT_GEMINI_PROJECT
-    if gcp_project and not api_key:
-        return genai.Client(enterprise=True, project=gcp_project, location=location, http_options=http_opts)
-    if api_key:
-        return genai.Client(api_key=api_key, http_options=http_opts)
-    raise RuntimeError("Set GOOGLE_CLOUD_PROJECT (with Vertex AI ADC) or GEMINI_API_KEY to evaluate layouts.")
+    return _shared_build_gemini_client(
+        project=project,
+        location=location,
+        timeout_ms=timeout_ms,
+        cached=False,
+    )
 
 
 def _call_gemini_eval_structured(

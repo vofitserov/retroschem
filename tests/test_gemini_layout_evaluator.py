@@ -1,5 +1,5 @@
 """
-Offline-safe unit tests for `backend.self_improve.gemini_layout_evaluator` and
+Offline-safe unit tests for `training.pipeline.gemini_layout_evaluator` and
 `training.run_self_improve_layout_loop`.
 
 Tests cover:
@@ -33,7 +33,7 @@ from backend.models import (
     SchematicModel,
     WireModel,
 )
-from backend.self_improve.gemini_layout_evaluator import (
+from training.pipeline.gemini_layout_evaluator import (
     LayoutEvalResult,
     _call_gemini_eval_structured,
     aggregate_eval_results,
