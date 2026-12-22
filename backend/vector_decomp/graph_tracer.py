@@ -132,6 +132,10 @@ _VISION_PIN_TO_LTSPICE: Dict[str, Dict[str, str]] = {
         "TAP1": "TAP1",
         "tap2": "TAP2",
         "TAP2": "TAP2",
+        "tap3": "TAP3",
+        "TAP3": "TAP3",
+        "tap4": "TAP4",
+        "TAP4": "TAP4",
     },
     "ind_tapped": {
         "p0": "1",
@@ -143,6 +147,10 @@ _VISION_PIN_TO_LTSPICE: Dict[str, Dict[str, str]] = {
         "TAP1": "TAP1",
         "tap2": "TAP2",
         "TAP2": "TAP2",
+        "tap3": "TAP3",
+        "TAP3": "TAP3",
+        "tap4": "TAP4",
+        "TAP4": "TAP4",
     },
     "diode": {"anode": "A", "cathode": "K", "A": "A", "K": "K"},
     "zener": {"anode": "A", "cathode": "K", "A": "A", "K": "K"},
@@ -591,8 +599,21 @@ def _infer_2pin_is_horiz(el: DetectedElement, solid_bin: np.ndarray) -> bool:
         cx - win, cx + win + 1, by + bh + 2, by + bh + 10, 1
     )
 
-    # 1. Exact port coordinates ONLY when 2 genuine opposite-side ports (or 2 vision keypoints) exist
-    #    (never slice el.ports[:2] when 3+ noisy vector ports include an adjacent-side corner!)
+    # 1. Exact port coordinates ONLY when 2 genuine opposite-side ports (or 2 vision keypoints) exist.
+    #    For `ind` / `ind_tapped` (which may carry 3-4+ ports with middle taps), always check the
+    #    explicit `p0`/`p1` end keypoints directly so side-exit taps never flip the winding axis!
+    if el.comp_type in ("ind", "ind_tapped"):
+        end_pts = [
+            (float(p["x"]), float(p["y"]))
+            for p in (el.ports or ())
+            if str(p.get("name", "")).lower() in ("p0", "p1", "1", "2") and "x" in p and "y" in p
+        ]
+        if len(end_pts) == 2:
+            dx = abs(end_pts[1][0] - end_pts[0][0])
+            dy = abs(end_pts[1][1] - end_pts[0][1])
+            min_sep = max(10.0, 0.38 * min(bw, bh))
+            if max(dx, dy) >= min_sep and abs(dx - dy) >= 3.0:
+                return dx > dy
     vis_ports = [p for p in el.ports if p.get("source") == "vision" and "x" in p and "y" in p]
     cand_ports = vis_ports if len(vis_ports) == 2 else (el.ports if len(el.ports) == 2 else [])
     if len(cand_ports) == 2:
@@ -753,6 +774,17 @@ def _paint_round_body(
 
 
 def _vision_pin_points(el: DetectedElement) -> List[Tuple[float, float]]:
+    if el.comp_type in ("ind", "ind_tapped"):
+        end_vis = [
+            (float(p["x"]), float(p["y"]))
+            for p in (el.ports or ())
+            if p.get("source") == "vision"
+            and str(p.get("name", "")).lower() in ("p0", "p1", "1", "2")
+            and "x" in p
+            and "y" in p
+        ]
+        if len(end_vis) == 2:
+            return end_vis
     return [
         (float(p["x"]), float(p["y"]))
         for p in el.ports[:2]
@@ -2605,9 +2637,30 @@ def _port_probe_directions(
     rad_vec = (dx_o / dlen, dy_o / dlen) if dlen >= 2.0 else _DIR_VECS.get(str(pside or ""), (0.0, -1.0))
 
     cand_dirs: List[Tuple[float, float]] = []
+    is_ind_tap = (
+        el.comp_type in ("ind", "ind_tapped")
+        and (
+            bool(port.get("is_middle_tap"))
+            or str(pname or "").strip().lower().startswith("tap")
+            or str(pname or "").strip().upper() == "CT"
+        )
+    )
     if exit_dir in _DIR_VECS:
         cand_dirs.append(_DIR_VECS[exit_dir])
-    if is_transistor:
+    if is_ind_tap:
+        # Middle taps exit perpendicularly from the coil spine; try declared exit side
+        # first, then opposite perpendicular side (never radial toward p0/p1 loops!).
+        if pside in _DIR_VECS:
+            cand_dirs.append(_DIR_VECS[pside])
+        opp_map_tap = {"L": "R", "R": "L", "T": "B", "B": "T"}
+        base_d = str(exit_dir or pside or "").upper()
+        if base_d in opp_map_tap:
+            cand_dirs.append(_DIR_VECS[opp_map_tap[base_d]])
+        elif str(el.rotation or "R0").upper() in ("R90", "R270"):
+            cand_dirs.extend([(0.0, -1.0), (0.0, 1.0)])
+        else:
+            cand_dirs.extend([(-1.0, 0.0), (1.0, 0.0)])
+    elif is_transistor:
         # Transistor wires exit the circle orthogonally: cardinal side first, then radial,
         # then the axis perpendicular to / opposite the control pin.
         if pside in _DIR_VECS:
@@ -2741,10 +2794,21 @@ def _probe_keypoint_ports(
             else max(3, int(round(stroke_w * 1.1)))
         )
 
+        is_ind_tap = (
+            el.comp_type in ("ind", "ind_tapped")
+            and (
+                bool(port.get("is_middle_tap"))
+                or str(pname or "").strip().lower().startswith("tap")
+                or str(pname or "").strip().upper() == "CT"
+            )
+        )
         matched_dir = False
         for ox, oy in uniq_dirs:
             if is_transistor:
                 max_step_out = _transistor_max_step_out(el.bbox, px_f, py_f, ox, oy, base_step_out, stroke_w)
+            elif is_ind_tap:
+                # Allow spine-centered tap keypoints to clear the coil body mask out to the exiting wire
+                max_step_out = max(base_step_out, int(round(0.75 * min(bw, bh))) + 12)
             else:
                 max_step_out = base_step_out
 
@@ -3414,6 +3478,8 @@ def _build_trace_masks(
     bgr: Optional[np.ndarray],
     ocr_tokens: Optional[List[AnnotatedTextToken]],
     stroke_w: float,
+    *,
+    core_bar_mask: Optional[np.ndarray] = None,
 ) -> _TraceMasks:
     """Solid ink, dot-ink, borders, component bodies, dotted outlines, ground seeds and wire-only ink."""
     h, w = no_text_bin.shape[:2]
@@ -3443,6 +3509,9 @@ def _build_trace_masks(
     wire_only_bin = _build_wire_only_mask(
         solid_bin, comp_body_mask, dotted_mask, gnd_seed_mask, vg, ocr_tokens, stroke_w
     )
+    if core_bar_mask is not None and core_bar_mask.shape == wire_only_bin.shape and np.any(core_bar_mask):
+        wire_only_bin = wire_only_bin.copy()
+        wire_only_bin[core_bar_mask > 0] = 0
     return _TraceMasks(
         solid_bin=solid_bin,
         dt=dt,
@@ -3485,6 +3554,7 @@ def trace_pin_connectivity(
     promote_boundary_ports: bool = True,
     prune_unanchored_segments: bool = True,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
+    core_bar_mask: Optional[np.ndarray] = None,
 ) -> GraphTraceResult:
     """
     Deterministic crossing-aware planar wire connectivity tracer operating directly
@@ -3497,7 +3567,9 @@ def trace_pin_connectivity(
     h, w = no_text_bin.shape[:2]
     stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
     # 1. Ink masks, component bodies, dotted outlines, ground seeds, wire-only ink
-    m = _build_trace_masks(no_text_bin, vg, elements, gray, bgr, ocr_tokens, stroke_w)
+    m = _build_trace_masks(
+        no_text_bin, vg, elements, gray, bgr, ocr_tokens, stroke_w, core_bar_mask=core_bar_mask
+    )
     solid_bin, comp_elements, valid_gnds = m.solid_bin, m.comp_elements, m.valid_gnds
     comp_body_mask, el_masks, dotted_mask = m.comp_body_mask, m.el_masks, m.dotted_mask
     border_tracks = m.border_tracks
@@ -4080,15 +4152,24 @@ def _build_grid_aligned_ic_geometry(
 IcObstacle = Tuple[int, int, int, int, Optional[str], Optional[int]]
 
 
-def _get_ic_world_boxes(components: Sequence[ComponentModel]) -> List[IcObstacle]:
+def _get_ic_world_boxes(
+    components: Sequence[ComponentModel],
+    *,
+    include_magnetic_cores: bool = True,
+) -> List[IcObstacle]:
     """
     Return world IC/op-amp obstacle descriptors `(ix0, iy0, ix1, iy1, tri_apex_dir, tri_apex_coord)`.
     For rectangular DIP ICs, `tri_apex_dir` is `None`. For triangular op-amps, `tri_apex_dir`
     is `'R'|'L'|'U'|'D'` and `tri_apex_coord` is `apex_y` (for R/L) or `apex_x` (for U/D),
     so empty corners outside the sloped triangle edges NEVER clip neighboring wires!
+    Tapped inductors (`ind`/`ind_tapped`) are excluded here (their axial body span is indexed
+    in `two_pin_bodies` instead of a giant 64x80 IC wall), and coupled magnetic core corridors
+    are appended cleanly when `include_magnetic_cores=True`.
     """
     boxes: List[IcObstacle] = []
     for comp in components:
+        if comp.type in ("ind", "ind_tapped"):
+            continue
         cb = getattr(comp, "custom_bbox", None)
         if not cb or len(cb) != 4:
             continue
@@ -4134,6 +4215,10 @@ def _get_ic_world_boxes(components: Sequence[ComponentModel]) -> List[IcObstacle
             boxes.append((ix0, iy0, ix1, iy1, apex_dir, apex_coord))
         else:
             boxes.append((ix0, iy0, ix1, iy1, None, None))
+    if include_magnetic_cores:
+        from .magnetic_grouping import get_magnetic_core_obstacles
+
+        boxes.extend(get_magnetic_core_obstacles(components))
     return boxes
 
 
@@ -4369,6 +4454,15 @@ def _align_two_pin_orientation(
         or ann.get("diode_verified")
         or el_ann.get("diode_verified")
         or comp.type in ("diode", "zener")
+        or (
+            comp.type == "ind"
+            and sum(
+                1
+                for p in (el.ports or ())
+                if p.get("source") == "vision" and str(p.get("name", "")).lower() in ("p0", "p1")
+            )
+            >= 2
+        )
     )
     p0, p1 = wpins[0], wpins[1]
     wdx = float(p1["x"] - p0["x"])
@@ -4627,11 +4721,31 @@ def _assign_axial_plus_side_pins(
 
     p0, p1 = wpin_by_name.get("1"), wpin_by_name.get("2")
     if p0 is not None and p1 is not None:
-        axial_touches = [
-            t
-            for t in touches
-            if name_map.get(str(t.port_name or ""), str(t.port_name or "")).upper() not in side_set
-        ] or list(touches)
+        is_ind_like = el.comp_type in ("ind", "ind_tapped")
+        tap_used_nets = {pin_assign[s] for s in side_pin_names if s in pin_assign}
+        distinct_touch_nets = {t.net_name for t in touches if t.net_name}
+
+        def _is_side_touch(t: PinTouch) -> bool:
+            raw_pn = str(t.port_name or "").strip()
+            mapped_up = name_map.get(raw_pn, raw_pn).upper()
+            if mapped_up in side_set:
+                return True
+            if is_ind_like and (raw_pn.lower().startswith("tap") or raw_pn.upper() == "CT"):
+                return True
+            return False
+
+        axial_touches = [t for t in touches if not _is_side_touch(t)]
+        if is_ind_like and tap_used_nets and len(distinct_touch_nets - tap_used_nets) >= 2:
+            # Prefer non-tap nets for end pins when at least 2 distinct end nets exist
+            non_tap_ax = [
+                t for t in axial_touches
+                if (t.net_name not in tap_used_nets)
+                or (t.from_keypoint and str(t.port_name or "").lower() in ("p0", "p1", "1", "2"))
+            ]
+            if non_tap_ax:
+                axial_touches = non_tap_ax
+        if not axial_touches:
+            axial_touches = list(touches)
         pin_assign.update(_assign_2pin_along_world_axis(el, p0, p1, axial_touches, name_map, is_polarized=False))
 
     # For 2-terminal rheostat/preset variable resistors (`varres` like VR101/VR701 where YOLO has
@@ -5034,6 +5148,7 @@ def trace_and_project_schematic_topology(
     external_ports: Optional[Sequence[Any]] = None,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
+    core_bar_mask: Optional[np.ndarray] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel], GraphTraceResult]:
     """
     Run deterministic crossing-aware wire graph tracing and project onto the
@@ -5057,6 +5172,7 @@ def trace_and_project_schematic_topology(
         bgr=bgr,
         external_ports=external_ports,
         seam_margins_px=seam_margins_px,
+        core_bar_mask=core_bar_mask,
     )
     sch_wires, sch_junctions, labels = project_trace_to_schematic_grid(
         trace=trace,
@@ -6311,7 +6427,10 @@ def _resolve_grid_pin_collisions(
     landed on the exact same `(x, y)` coordinate (keeping custom multi-pin ICs anchored).
     """
     occupied_pin_net: Dict[Tuple[int, int], str] = {}
-    collision_order = sorted(components, key=lambda c: (0 if c.custom_pins else 1))
+    collision_order = sorted(
+        components,
+        key=lambda c: (0 if (c.custom_pins or (c.annotations or {}).get("magnetic_group_id")) else 1),
+    )
     for comp in collision_order:
         pin_assign = comp_pin_tnet.get(comp.id, {})
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
@@ -6552,9 +6671,12 @@ class _WireTrackAligner:
         return best_g, best_score
 
     def start_locking(self, components: Sequence[ComponentModel]) -> None:
-        """Snapshot IC obstacles and lock pins of all fixed multi-pin components."""
-        self.ic_world_boxes = _get_ic_world_boxes(components)
+        """Snapshot IC obstacles and lock pins of all fixed multi-pin components (leaving
+        coupled magnetic-group windings unlocked until `align_magnetic_groups_on_grid` runs)."""
+        self.ic_world_boxes = _get_ic_world_boxes(components, include_magnetic_cores=False)
         for comp in components:
+            if comp.type in ("ind", "ind_tapped") and (comp.annotations or {}).get("magnetic_group_id"):
+                continue
             if (comp.custom_pins and not is_inline_transistor(comp)) or comp.type in (
                 "ic", "opamp", "opamp2", "transformer", "ind_tapped"
             ):
@@ -6903,11 +7025,15 @@ def _align_two_pins_to_tracks(
     al: _WireTrackAligner,
     comp_elements: Sequence[DetectedElement],
     components: Sequence[ComponentModel],
+    locked_indices: Optional[Set[int]] = None,
 ) -> None:
     """2-pin passives & varres: lock the transverse axis onto their traced axial wires."""
     two_pin_or_var = _SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES | {"varres"}
+    skip_idxs = locked_indices or set()
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
-        if comp.custom_pins or comp.type not in two_pin_or_var:
+        if c_idx in skip_idxs or comp.custom_pins or comp.type not in two_pin_or_var:
+            continue
+        if (comp.annotations or {}).get("magnetic_group_id"):
             continue
         pa = al.comp_pin_tnet.get(comp.id, {})
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
@@ -6973,14 +7099,19 @@ def _align_components_to_wire_tracks(
     passives/varres and 1-pin ext_ports onto the unified 16u tracks of their attached
     traced wires before wire projection, using only conflict-free discrete shifts.
     """
-    if not components or not trace.traced_segments:
+    if not components:
         return
+    from .magnetic_grouping import align_magnetic_groups_on_grid
+
     al = _WireTrackAligner(trace, comp_pin_tnet, seg_grid_map)
-    _anchor_ic_pins_to_tracks(al, comp_elements, components, px_to_sch)
+    if trace.traced_segments:
+        _anchor_ic_pins_to_tracks(al, comp_elements, components, px_to_sch)
     al.start_locking(components)
-    _align_transistors_to_tracks(al, comp_elements, components)
-    _align_two_pins_to_tracks(al, comp_elements, components)
-    _align_ext_ports_to_tracks(al, comp_elements, components)
+    mag_locked = align_magnetic_groups_on_grid(al, comp_elements, components, comp_pin_tnet)
+    if trace.traced_segments:
+        _align_transistors_to_tracks(al, comp_elements, components)
+        _align_two_pins_to_tracks(al, comp_elements, components, locked_indices=mag_locked)
+        _align_ext_ports_to_tracks(al, comp_elements, components)
 
 
 def _index_pin_outward_axes(
@@ -7457,6 +7588,8 @@ class _ElbowStraightener:
         for comp in self.components:
             if comp.custom_pins or comp.type not in two_pin_types:
                 continue
+            if (comp.annotations or {}).get("magnetic_group_id"):
+                continue
             wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
             if len(wpins) != 2:
                 continue
@@ -7683,9 +7816,11 @@ def _index_projected_pins(
         has_custom = bool(comp.custom_pins)
         is_tr = comp.type in _TRANSISTOR_TYPES
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
-        if len(wpins) == 2:
-            px1, py1 = int(wpins[0]["x"]), int(wpins[0]["y"])
-            px2, py2 = int(wpins[1]["x"]), int(wpins[1]["y"])
+        if len(wpins) == 2 or (comp.type in ("ind", "ind_tapped") and len(wpins) >= 2):
+            p1_w = next((p for p in wpins if str(p.get("name")) == "1"), wpins[0])
+            p2_w = next((p for p in wpins if str(p.get("name")) == "2"), wpins[1])
+            px1, py1 = int(p1_w["x"]), int(p1_w["y"])
+            px2, py2 = int(p2_w["x"]), int(p2_w["y"])
             ix.two_pin_bodies.append(((px1, py1), (px2, py2)))
             if py1 == py2:
                 ix.h_bodies_by_y[py1].append((min(px1, px2), max(px1, px2)))
@@ -8176,6 +8311,288 @@ def _label_floating_custom_pins(
                     lbl_pts_now.add(near_wpt)
 
 
+def _attach_extra_ind_spine_taps(
+    trace: GraphTraceResult,
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+) -> int:
+    """
+    Rare 5+ pin coil fallback (3+ middle taps beyond NN's 4-keypoint `(p0, p1, tap1, tap2)`
+    capacity): when a 4-pin `ind` (already carrying `tap1` & `tap2`) has an additional traced
+    wire terminating perpendicularly on its interior spine between `p0` and `p1` away from
+    existing taps, attach it as `TAP3+` (with computed fractional `t` and local `"L"`/`"R"` side),
+    rebuild `custom_pins`/`custom_bbox`, and bind its `PinTouch` before schematic projection.
+    """
+    from ..vintage_library import build_tapped_ind_custom_pins, transform_point, transform_side
+
+    if not trace.traced_segments or not comp_elements:
+        return 0
+
+    attached_total = 0
+    for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
+        if el.comp_type != "ind" or comp.type != "ind":
+            continue
+        el_ann = el.annotations or {}
+        existing_taps = list(el_ann.get("coil_taps") or [])
+        if len(existing_taps) < 2:
+            # 2-pin and 3-pin coils are already within NN's 4-kpt capacity; only fire for 5+ pin fallback
+            continue
+
+        rot = str(comp.rotation or el.rotation or "R0").upper()
+        if rot not in ("R0", "R90", "R180", "R270"):
+            continue
+        is_horiz = rot in ("R90", "R270")
+        perp_orient = "V" if is_horiz else "H"
+
+        bx, by, bw, bh = el.bbox
+        coil_thick = float(max(6, bh if is_horiz else bw))
+        coil_len = float(max(12, bw if is_horiz else bh))
+
+        # Locate end leads p0 -> p1
+        p0_port = next((p for p in (el.ports or ()) if str(p.get("name", "")).lower() in ("p0", "1") and "x" in p and "y" in p), None)
+        p1_port = next((p for p in (el.ports or ()) if str(p.get("name", "")).lower() in ("p1", "2") and "x" in p and "y" in p), None)
+        if p0_port is not None and p1_port is not None:
+            p0 = (float(p0_port["x"]), float(p0_port["y"]))
+            p1 = (float(p1_port["x"]), float(p1_port["y"]))
+        else:
+            ux_r, uy_r = transform_point(0, 1, rot)
+            p0 = (el.cx - 0.5 * coil_len * ux_r, el.cy - 0.5 * coil_len * uy_r)
+            p1 = (el.cx + 0.5 * coil_len * ux_r, el.cy + 0.5 * coil_len * uy_r)
+
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        span = math.hypot(dx, dy)
+        if span < 12.0:
+            continue
+        ux, uy = dx / span, dy / span
+        bx_n, by_n = uy, -ux  # Canonical local "R" bulge normal across R0/R90/R180/R270
+
+        # Nets already claimed by explicit keypoints on this coil
+        touches = trace.comp_touches.get(c_idx, [])
+        claimed_nets: Set[str] = {
+            t.net_name for t in touches if t.from_keypoint and t.net_name
+        }
+        # Existing tap fractions & coordinates
+        ex_tap_info: List[Tuple[float, str, float, float]] = []
+        for et in existing_taps:
+            et_t = float(et.get("t", et.get("tap_fraction", 0.5)))
+            et_side = str(et.get("side", "R")).upper()
+            et_x = float(et.get("x", p0[0] + et_t * dx))
+            et_y = float(et.get("y", p0[1] + et_t * dy))
+            ex_tap_info.append((et_t, et_side, et_x, et_y))
+
+        wall_tol = max(12.0, 0.42 * coil_thick)
+        min_seg_len = max(10.0, 0.30 * coil_thick)
+        min_end_clear = max(8.0, 0.10 * span)
+
+        # Gather all perpendicular segments approaching either side of the coil body
+        approaches: List[Dict[str, Any]] = []
+        for seg in trace.traced_segments:
+            if seg.orient != perp_orient or not seg.net_name:
+                continue
+            if perp_orient == "H":
+                seg_len = abs(seg.x2 - seg.x1)
+                if seg_len < min_seg_len:
+                    continue
+                sy = 0.5 * (seg.y1 + seg.y2)
+                if sy < by or sy > by + bh:
+                    continue
+                x_lo, x_hi = min(seg.x1, seg.x2), max(seg.x1, seg.x2)
+                # Skip single continuous pass-through wire crossing both sides
+                if x_lo < bx - 4.0 and x_hi > bx + bw + 4.0:
+                    continue
+                if x_lo < bx - 4.0 and (bx - wall_tol) <= x_hi <= (bx + 0.70 * bw):
+                    near_pt, far_pt = (x_hi, sy), (x_lo, sy)
+                    wall_gap = max(0.0, bx - x_hi)
+                elif x_hi > bx + bw + 4.0 and (bx + 0.30 * bw) <= x_lo <= (bx + bw + wall_tol):
+                    near_pt, far_pt = (x_lo, sy), (x_hi, sy)
+                    wall_gap = max(0.0, x_lo - (bx + bw))
+                else:
+                    continue
+            else:
+                seg_len = abs(seg.y2 - seg.y1)
+                if seg_len < min_seg_len:
+                    continue
+                sx = 0.5 * (seg.x1 + seg.x2)
+                if sx < bx or sx > bx + bw:
+                    continue
+                y_lo, y_hi = min(seg.y1, seg.y2), max(seg.y1, seg.y2)
+                if y_lo < by - 4.0 and y_hi > by + bh + 4.0:
+                    continue
+                if y_lo < by - 4.0 and (by - wall_tol) <= y_hi <= (by + 0.70 * bh):
+                    near_pt, far_pt = (sx, y_hi), (sx, y_lo)
+                    wall_gap = max(0.0, by - y_hi)
+                elif y_hi > by + bh + 4.0 and (by + 0.30 * bh) <= y_lo <= (by + bh + wall_tol):
+                    near_pt, far_pt = (sx, y_lo), (sx, y_hi)
+                    wall_gap = max(0.0, y_lo - (by + bh))
+                else:
+                    continue
+
+            t_raw = ((near_pt[0] - p0[0]) * ux + (near_pt[1] - p0[1]) * uy) / span
+            if not (0.12 <= t_raw <= 0.88):
+                continue
+            if (
+                math.hypot(near_pt[0] - p0[0], near_pt[1] - p0[1]) < min_end_clear
+                or math.hypot(near_pt[0] - p1[0], near_pt[1] - p1[1]) < min_end_clear
+            ):
+                continue
+            out_x, out_y = far_pt[0] - near_pt[0], far_pt[1] - near_pt[1]
+            local_side = "R" if (out_x * bx_n + out_y * by_n) > 0.0 else "L"
+            approaches.append({
+                "seg": seg,
+                "net_name": seg.net_name,
+                "near_pt": near_pt,
+                "t_raw": t_raw,
+                "t": max(0.10, min(0.90, t_raw)),
+                "local_side": local_side,
+                "world_side": transform_side(local_side, rot),
+                "wall_gap": wall_gap,
+                "seg_len": seg_len,
+            })
+
+        if not approaches:
+            continue
+
+        # Filter out pass-through wires split across the body mask (same net exiting both sides at same t)
+        new_cands: List[Dict[str, Any]] = []
+        seen_nets: Set[str] = set(claimed_nets)
+        for cand in sorted(approaches, key=lambda a: (a["wall_gap"], -a["seg_len"])):
+            net_nm = cand["net_name"]
+            if net_nm in seen_nets:
+                continue
+            is_pass_through = any(
+                other is not cand
+                and other["net_name"] == net_nm
+                and other["local_side"] != cand["local_side"]
+                and abs(other["t_raw"] - cand["t_raw"]) <= 0.07
+                for other in approaches
+            )
+            if is_pass_through:
+                continue
+            # Ensure clear separation from every existing tap
+            nx, ny = cand["near_pt"]
+            too_close = False
+            for et_t, et_side, et_x, et_y in ex_tap_info:
+                if et_side == cand["local_side"] and abs(cand["t_raw"] - et_t) < 0.08:
+                    too_close = True
+                    break
+                if math.hypot(nx - et_x, ny - et_y) < min_end_clear:
+                    too_close = True
+                    break
+            if too_close:
+                continue
+            seen_nets.add(net_nm)
+            ex_tap_info.append((cand["t_raw"], cand["local_side"], nx, ny))
+            new_cands.append(cand)
+            if len(existing_taps) + len(new_cands) >= 4:
+                break
+
+        if not new_cands:
+            continue
+
+        # Merge existing taps + new spine taps in monotonic axial order p0 -> p1
+        combined: List[Dict[str, Any]] = []
+        for idx_e, et in enumerate(existing_taps):
+            entry = dict(et)
+            entry["_orig_name"] = str(et.get("name") or f"tap{idx_e + 1}")
+            entry["_is_new"] = False
+            combined.append(entry)
+        for cand in new_cands:
+            nx, ny = cand["near_pt"]
+            combined.append({
+                "name": "",
+                "t": round(float(cand["t"]), 3),
+                "side": cand["local_side"],
+                "world_side": cand["world_side"],
+                "x": round(float(nx), 1),
+                "y": round(float(ny), 1),
+                "conf": 0.85,
+                "source": "spine_wire_fallback",
+                "_orig_name": None,
+                "_is_new": True,
+                "_net_name": cand["net_name"],
+            })
+
+        combined.sort(key=lambda item: float(item.get("t", 0.5)))
+
+        # Build rename map for any existing taps whose axial index shifted
+        rename_map: Dict[str, str] = {}
+        final_taps: List[Dict[str, Any]] = []
+        for idx_f, item in enumerate(combined):
+            new_name = f"tap{idx_f + 1}"
+            orig_nm = item.get("_orig_name")
+            if orig_nm and orig_nm != new_name:
+                rename_map[orig_nm] = new_name
+            item["name"] = new_name
+            final_taps.append({
+                k: v for k, v in item.items() if not k.startswith("_")
+            })
+
+        # Update existing tap port names & append new spine-fallback port(s)
+        new_ports: List[Dict[str, Any]] = []
+        for p in (el.ports or ()):
+            p_copy = dict(p)
+            pn = str(p_copy.get("name", ""))
+            if pn in rename_map:
+                p_copy["name"] = rename_map[pn]
+            new_ports.append(p_copy)
+        for item in combined:
+            if item.get("_is_new"):
+                new_ports.append({
+                    "name": item["name"],
+                    "x": item["x"],
+                    "y": item["y"],
+                    "conf": item["conf"],
+                    "side": item["world_side"],
+                    "lead_exit_dir": item["world_side"],
+                    "local_side": item["side"],
+                    "tap_fraction": item["t"],
+                    "is_middle_tap": True,
+                    "source": "spine_wire_fallback",
+                })
+        el.ports = new_ports
+
+        # Sync existing PinTouches & add new PinTouch(es) for spine-fallback tap(s)
+        if rename_map:
+            for t_obj in touches:
+                if t_obj.port_name in rename_map:
+                    t_obj.port_name = rename_map[t_obj.port_name]
+        for item in combined:
+            if item.get("_is_new"):
+                net_nm = str(item["_net_name"])
+                touches.append(
+                    PinTouch(
+                        x=float(item["x"]),
+                        y=float(item["y"]),
+                        net_name=net_nm,
+                        port_name=str(item["name"]),
+                        side=str(item["world_side"]),
+                        dist=0,
+                        from_keypoint=True,
+                    )
+                )
+                trace.net_to_comp_indices.setdefault(net_nm, set()).add(c_idx)
+        trace.comp_touches[c_idx] = touches
+
+        # Update annotations & rebuild custom_pins / custom_bbox for 5+ pin rendering & SPICE
+        cpins, cbbox = build_tapped_ind_custom_pins(final_taps)
+        comp.custom_pins = cpins
+        comp.custom_bbox = cbbox
+        if comp.annotations is None:
+            comp.annotations = {}
+        for tgt_ann in (el.annotations, comp.annotations, el.vector_evidence):
+            if tgt_ann is not None:
+                tgt_ann["is_tapped_coil"] = True
+                tgt_ann["has_center_tap"] = True
+                tgt_ann["coil_taps"] = [dict(t) for t in final_taps]
+
+        attached_total += len(new_cands)
+
+    return attached_total
+
+
+attach_extra_ind_spine_taps = _attach_extra_ind_spine_taps
+
+
 def project_trace_to_schematic_grid(
     trace: GraphTraceResult,
     comp_elements: List[DetectedElement],
@@ -8191,10 +8608,11 @@ def project_trace_to_schematic_grid(
     `GraphTraceResult` onto the LTspice 16-unit schematic grid with strict zero-false-short,
     zero-2pin-crossover, chirality-matched transistor placement, and zero-grid-split guarantees.
     """
-    # 0. Grid-aligned IC geometry, 2-pin axes and transistor chirality before pin binding
+    # 0. Grid-aligned IC geometry, 5+ pin coil spine tap fallback, 2-pin axes & transistor chirality
     for el, comp in zip(comp_elements, components):
         if not comp.custom_pins:
             _build_grid_aligned_ic_geometry(el, comp, px_to_sch)
+    _attach_extra_ind_spine_taps(trace, comp_elements, components)
     tr_pins = _align_component_orientations_to_trace(trace, comp_elements, components)
 
     # 1. Traced nets per pin, wire-track-first placement, pin collision resolution

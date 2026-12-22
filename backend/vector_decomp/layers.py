@@ -1939,8 +1939,12 @@ def _merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
     ev = dict(el.vector_evidence or {})
     for key in (
         "winding_count",
+        "winding_axis",
         "core_type",
         "core_bar_count",
+        "magnetic_group_id",
+        "magnetic_axis",
+        "coupling_k",
         "has_center_tap",
         "is_tapped_coil",
         "coil_taps",
@@ -2239,6 +2243,49 @@ def extract_line_layer(
 
     wire_no_text_bin = _strip_red_annotation_ink(text_layer.no_text_binary, bg_layer)
 
+    # Phase 4.2: Coupled magnetic winding grouping & core-bar pixel detection on full ink
+    # (orig_binary minus text_mask preserves BOTH solid iron bars and dashed ferrite cores!)
+    from .magnetic_grouping import detect_and_annotate_magnetic_groups
+
+    core_ink_bin = bg_layer.orig_binary
+    if (
+        text_layer.text_mask is not None
+        and text_layer.text_mask.shape == core_ink_bin.shape
+        and np.any(text_layer.text_mask)
+    ):
+        core_ink_bin = core_ink_bin.copy()
+        core_ink_bin[text_layer.text_mask > 0] = 0
+    mag_grouping = detect_and_annotate_magnetic_groups(
+        comp_elements,
+        binary=core_ink_bin,
+        dotted_mask=bg_layer.dotted_mask,
+        dotted_tracks=bg_layer.dotted_tracks,
+        ocr_tokens=text_layer.tokens,
+        bgr=bg_layer.orig_bgr,
+        stroke_w=bg_layer.stroke_width,
+    )
+    if mag_grouping.groups:
+        from backend.vintage_library import build_tapped_ind_custom_pins
+
+        for grp in mag_grouping.groups:
+            for m_idx in grp.member_indices:
+                if 0 <= m_idx < len(components):
+                    el_m = comp_elements[m_idx]
+                    comp_m = components[m_idx]
+                    if comp_m.annotations is None:
+                        comp_m.annotations = {}
+                    for mk in ("magnetic_group_id", "core_type", "magnetic_axis", "coupling_k"):
+                        if mk in (el_m.annotations or {}):
+                            comp_m.annotations[mk] = el_m.annotations[mk]
+                    # Sync any outward-cleared middle tap sides onto `custom_pins` / `custom_bbox`
+                    if comp_m.type == "ind" and (el_m.annotations or {}).get("coil_taps"):
+                        taps_m = el_m.annotations["coil_taps"]
+                        cpins_m, cbbox_m = build_tapped_ind_custom_pins(taps_m)
+                        comp_m.custom_pins = cpins_m
+                        comp_m.custom_bbox = cbbox_m
+                        comp_m.annotations["is_tapped_coil"] = True
+                        comp_m.annotations["coil_taps"] = [dict(t) for t in taps_m]
+
     seam_sch_bounds = None
     if seam_margins_px is not None:
         ml, mt, mr, mb = seam_margins_px
@@ -2265,6 +2312,7 @@ def extract_line_layer(
         external_ports=comp_layer.external_ports,
         seam_margins_px=seam_margins_px,
         seam_sch_bounds=seam_sch_bounds,
+        core_bar_mask=mag_grouping.core_bar_mask,
     )
 
     # Drop any disconnected orphan `ext_port` component whose pin `"1"` did not connect
