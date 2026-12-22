@@ -1,5 +1,5 @@
 {
- "_comment": "Curated part-number knowledge (canonical uppercase part -> comp_hint). Groups are merged in order; backend/ocr/parts.py then adds VINTAGE_MODELS kinds for parts not listed here.",
+ "_comment": "Curated part-number knowledge (canonical uppercase part -> comp_hint). Groups are merged in order by backend/common/part_registry.py; VINTAGE_MODELS entries not listed here are merged as fallback.",
  "known_part_hints": [
   {
    "group": "Integrated Circuits (ICs)",
@@ -404,7 +404,6 @@
     "S1B01-02": "diode",
     "S2B01": "diode",
     "M4C-41": "diode",
-    "WO6A": "diode",
     "W06A": "diode",
     "W06B": "diode",
     "W06C": "diode",
@@ -416,6 +415,9 @@
     "STV3H": "diode",
     "STV4H": "diode",
     "STV2H": "diode",
+    "1N4733A": "zener",
+    "1N4739A": "zener",
+    "1N4742A": "zener",
     "02Z6.2A": "zener",
     "02Z12A": "zener",
     "02Z15A": "zener",
@@ -495,7 +497,6 @@
   {
    "group": "Vintage Japanese Audio / IF / MPX ICs",
    "parts": {
-    "HA1201": "ic",
     "TA7060": "ic",
     "TA7060P": "ic",
     "TA7061AP": "ic",

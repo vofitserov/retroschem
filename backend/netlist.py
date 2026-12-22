@@ -10,10 +10,10 @@ from dataclasses import dataclass, field
 import re
 from typing import Dict, List, Optional, Set, Tuple
 
+from .common.part_registry import lookup_part_spice_model
 from .models import ComponentModel, NetInfo, SchematicModel, WireModel
 from .vintage_library import (
     SYMBOL_LIBRARY,
-    VINTAGE_MODELS,
     SymbolDef,
     format_si_value,
     get_component_world_pins,
@@ -611,12 +611,12 @@ def generate_spice_netlist(
         if note.is_spice and note.text.strip():
             lines.append(note.text.strip())
 
-    # Emit vintage .model cards
+    # Emit curated vintage & generic-family .model cards
     model_cards: List[str] = []
     for m in sorted(used_models):
-        info = VINTAGE_MODELS.get(m)
-        if info and info.get("spice_card"):
-            model_cards.append(info["spice_card"])
+        card = lookup_part_spice_model(m, generic_fallback=True)
+        if card:
+            model_cards.append(card)
 
     if model_cards or needs_opamp_sub:
         lines.append("")
