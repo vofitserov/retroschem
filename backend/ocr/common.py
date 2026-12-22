@@ -7,10 +7,16 @@ import json
 import math
 from pathlib import Path
 import re
-from typing import Any, Dict, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, FrozenSet, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
+from ..common.part_registry import (
+    E24_BARE_RES_VALS as _E24_BARE_RES_VALS,
+    E24_RES_INT_VALS as _E24_RES_INT_VALS,
+    E24_TWO_DIGIT as _E24_BASE_MANTISSAS,
+    REFDES_PREFIX_TO_TYPE as _REFDES_PREFIX_TO_HINT,
+)
 from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
 
 _OCR_NORMALIZATIONS_JSON = Path(__file__).with_name("ocr_normalizations.json")
@@ -20,38 +26,6 @@ _OCR_NORMALIZATIONS_JSON = Path(__file__).with_name("ocr_normalizations.json")
 def _load_ocr_normalizations() -> Dict[str, Any]:
     """Load declarative OCR normalization and cross-family compatibility tables once."""
     return json.loads(_OCR_NORMALIZATIONS_JSON.read_text(encoding="utf-8"))
-
-
-# RefDes prefix mapping (order longer prefixes first in regex!)
-_REFDES_PREFIX_TO_HINT: Dict[str, str] = {
-    "XTAL": "crystal",
-    "ANT": "antenna",
-    "VR": "varres",
-    "RV": "varres",
-    "VC": "varcap",
-    "TC": "varcap",
-    "TR": "npn",
-    "ZD": "zener",
-    "CR": "diode",
-    "IC": "ic",
-    "CF": "crystal",
-    "R": "res",
-    "C": "cap",
-    "L": "ind",
-    "T": "transformer",
-    "D": "diode",
-    "Q": "npn",
-    "J": "njf",
-    "M": "nmos",
-    "U": "opamp",
-    "V": "voltage",
-    "B": "voltage",
-    "I": "current",
-    "X": "crystal",
-    "Y": "crystal",
-    "Z": "crystal",
-    "F": "crystal",
-}
 
 
 _RE_REFDES = re.compile(
@@ -87,20 +61,6 @@ _PROSE_STOPWORDS: Set[str] = {
 _CAP_VOLT_RATINGS: Set[str] = {
     "6", "6.3", "10", "16", "25", "35", "50", "63", "80", "100", "160", "200", "250", "350", "400", "450"
 }
-
-
-# Standard vintage IEC 60063 E24 bare resistor values: {10..91} x {1, 10} + common trimmers/vintage parts
-_E24_BASE_MANTISSAS: Set[int] = {
-    10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30,
-    33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91,
-}
-
-
-_E24_BARE_RES_VALS: Set[int] = (
-    _E24_BASE_MANTISSAS
-    | {v * 10 for v in _E24_BASE_MANTISSAS}
-    | {50, 250, 500, 1000}
-)
 
 
 # Common electrolytic voltage ratings that collide with bare resistor integers when split from '/V' or 'uF'
@@ -139,14 +99,6 @@ def _canonicalize_refdes(pref: str, num: str) -> Tuple[str, Optional[str], str]:
     if p_up == "CR":
         return f"D{n_up}", orig, hint
     return orig, None, hint
-
-
-# Standard IEC 60063 E24 mantissas (1..910) for splitting glued vintage '<RefDes><Value>' strings
-_E24_RES_INT_VALS: Set[int] = {
-    1, 2, 3, 4, 5, 6, 7, 8, 9,
-    10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91,
-    100, 110, 120, 130, 150, 160, 180, 200, 220, 240, 270, 300, 330, 360, 390, 430, 470, 510, 560, 620, 680, 750, 820, 910,
-}
 
 
 _STD_CAP_P_VALS: Set[int] = {
@@ -297,7 +249,7 @@ def _hints_same_family(h1: Optional[str], h2: Optional[str]) -> bool:
     return False
 
 
-_SUBOHM_RKM_VALS: Set[int] = _E24_BASE_MANTISSAS | {25, 50}
+_SUBOHM_RKM_VALS: FrozenSet[int] = _E24_BASE_MANTISSAS | {25, 50}
 
 
 _RE_RES_REFDES_NUM = re.compile(r"^(?:VR|RV|R)([1-9]\d{0,2})[A-Za-z]?$", re.IGNORECASE)

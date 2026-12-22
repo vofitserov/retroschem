@@ -19,12 +19,22 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
 
-from ..common.color import chromatic_mask, dark_ink_mask
+from ..common.part_registry import E24_TWO_DIGIT
+from ..ocr.primitives import (
+    clean_vertical_text_crop,
+    direction_to_angle,
+    electronics_domain_bonus,
+    erase_long_wires,
+    extract_cc_text_boxes,
+    is_vertical_element,
+    recognize_dual_orientation_batch,
+    strip_colored_highlights_for_ocr,
+)
 from .schema import AnnotatedTextToken, DetectedElement
 import logging
 
@@ -33,10 +43,7 @@ _log = logging.getLogger(__name__)
 BBox = Tuple[int, int, int, int]
 
 # Standard E24 two-digit mantissas (`1.0 .. 9.1`) eligible for pixel decimal-dot recovery
-_E24_DECIMAL_PAIRS: Set[str] = {
-    "10", "11", "12", "13", "15", "16", "18", "20", "22", "24", "27", "30",
-    "33", "36", "39", "43", "47", "51", "56", "62", "68", "75", "82", "91",
-}
+_E24_DECIMAL_PAIRS: FrozenSet[str] = frozenset(str(v) for v in E24_TWO_DIGIT)
 
 _TWO_TERMINAL_TYPES: Set[str] = {"res", "cap", "polcap", "ind", "diode", "zener"}
 
@@ -55,21 +62,8 @@ def strip_red_highlights_for_ocr(
     ocr_rgb: np.ndarray,
     bgr: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """
-    Remove colored red/pink voltage highlighters and signal-path ribbons (Yamaha /
-    Toshiba service manuals) while preserving crisp black circuit text & glyphs.
-    """
-    if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != ocr_rgb.shape[:2]:
-        return ocr_rgb
-    # (R-G >= 18 & R >= 95) | (R-B >= 22 & R >= 135 & G >= 85)
-    red_mask = chromatic_mask(bgr, "highlight_loose")
-    if not np.any(red_mask):
-        return ocr_rgb
-    out = ocr_rgb.copy()
-    # Keep genuinely dark black ink untouched even inside red highlight ribbons
-    dark_black = dark_ink_mask(bgr)
-    out[red_mask & (~dark_black)] = (255, 255, 255)
-    return out
+    """Remove colored highlight ribbons while preserving crisp black circuit text & glyphs."""
+    return strip_colored_highlights_for_ocr(ocr_rgb, bgr)
 
 
 def clean_image_for_vertical_ocr(
@@ -82,7 +76,7 @@ def clean_image_for_vertical_ocr(
 ) -> np.ndarray:
     """
     Build a clean white-background BGR image for vertical (90° CW) OCR:
-      1. Strips Yamaha/Toshiba red/pink highlight ribbons when `bgr` is supplied.
+      1. Strips colored highlight ribbons when `bgr` is supplied.
       2. Erases long continuous orthogonal wire segments (`>= min_wire_len`) so wires
          running beside vertical labels do not fuse into or clip text glyphs.
       3. Optionally masks detected component body interiors (inset 2px) so resistor
@@ -101,9 +95,7 @@ def clean_image_for_vertical_ocr(
         ink = (gray < 175).astype(np.uint8) * 255
 
     wk = max(32, min(int(min_wire_len), max(32, min(h, w) // 4)))
-    h_wires = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk, 1)))
-    v_wires = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wk)))
-    wire_mask = cv2.bitwise_or(h_wires, v_wires)
+    _, wire_mask = erase_long_wires(ink, h_len=wk)
 
     # Erase only long wire pixels (preserving crossing non-wire glyph strokes cleanly)
     out[wire_mask > 0] = (255, 255, 255)
@@ -124,96 +116,7 @@ def clean_image_for_vertical_ocr(
 
 
 # ---------------------------------------------------------------------------
-# 2. Single Vertical Crop Cleaning (Border-Tooth & Wire Sliver Erasure)
-# ---------------------------------------------------------------------------
-
-def clean_vertical_text_crop(
-    crop_bgr: np.ndarray,
-    *,
-    return_tight_unpadded: bool = False,
-) -> Any:
-    """
-    Clean an upright-rotated (90° CW) vertical text crop before CRNN recognition:
-      - Removes border-clipped connected components touching top (`y == 0`) or
-        bottom (`y + h == ch`) that stay within the outer 42% border (typically
-        intruding resistor zig-zag teeth or adjacent parallel text lines).
-      - Removes thin wire slivers touching left/right borders.
-      - Tight-crops around remaining glyphs, adaptively upscales tiny crops to
-        ~40px tall, and pads with crisp white borders so leading `'1'`s & dots
-        are never clipped by CRNN's aspect-ratio resize.
-    """
-    if crop_bgr is None or crop_bgr.size == 0:
-        return (crop_bgr, crop_bgr) if return_tight_unpadded else crop_bgr
-
-    ch, cw = crop_bgr.shape[:2]
-    if ch < 4 or cw < 4:
-        return (crop_bgr, crop_bgr) if return_tight_unpadded else crop_bgr
-
-    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if crop_bgr.ndim == 3 else crop_bgr
-    bw = (gray < 175).astype(np.uint8)
-    n_l, lbl, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-
-    cleaned = crop_bgr.copy() if crop_bgr.ndim == 3 else cv2.cvtColor(crop_bgr, cv2.COLOR_GRAY2BGR)
-    top_cut = int(round(0.42 * ch))
-    bot_cut = int(round(0.58 * ch))
-    side_w_max = 3  # Only erase thin 1-3px vertical wire edges, never real digits touching the crop edge!
-
-    # Keep track of foreground pixels removed so we never wipe the entire crop
-    erased_mask = np.zeros((ch, cw), dtype=np.bool_)
-    for cid in range(1, n_l):
-        x = int(st[cid, cv2.CC_STAT_LEFT])
-        y = int(st[cid, cv2.CC_STAT_TOP])
-        w_c = int(st[cid, cv2.CC_STAT_WIDTH])
-        h_c = int(st[cid, cv2.CC_STAT_HEIGHT])
-        area = int(st[cid, cv2.CC_STAT_AREA])
-        touch_top = (y == 0)
-        touch_bot = (y + h_c >= ch)
-        touch_side = (x == 0) or (x + w_c >= cw)
-
-        if touch_top and (y + h_c) <= top_cut:
-            erased_mask |= (lbl == cid)
-        elif touch_bot and y >= bot_cut:
-            erased_mask |= (lbl == cid)
-        elif touch_side and w_c <= side_w_max and h_c >= int(round(0.50 * ch)):
-            erased_mask |= (lbl == cid)
-        elif touch_side and area < 36 and h_c < int(round(0.40 * ch)):
-            erased_mask |= (lbl == cid)
-
-    rem_ink = int(np.count_nonzero((bw > 0) & (~erased_mask)))
-    if rem_ink >= 10:
-        cleaned[erased_mask] = (255, 255, 255)
-
-    # Tighten around surviving ink
-    g2 = cv2.cvtColor(cleaned, cv2.COLOR_BGR2GRAY)
-    ys, xs = np.nonzero(g2 < 185)
-    if ys.size >= 8:
-        y0 = max(0, int(ys.min()) - 2)
-        y1 = min(ch, int(ys.max()) + 3)
-        x0 = max(0, int(xs.min()) - 2)
-        x1 = min(cw, int(xs.max()) + 3)
-        tight = cleaned[y0:y1, x0:x1]
-    else:
-        tight = cleaned
-
-    th, tw = tight.shape[:2]
-    rec_img = tight
-    if th < 32 and th >= 6:
-        sc = 40.0 / float(th)
-        rec_img = cv2.resize(
-            tight,
-            (max(8, int(round(tw * sc))), 40),
-            interpolation=cv2.INTER_CUBIC,
-        )
-    rec_img = cv2.copyMakeBorder(
-        rec_img, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=(255, 255, 255)
-    )
-    if return_tight_unpadded:
-        return rec_img, tight
-    return rec_img
-
-
-# ---------------------------------------------------------------------------
-# 3. Subscript Baseline Alignment (`R₁`, `R₂`, `C₄`, `D₁` -> `R1`, `R2`, `C4`, `D1`)
+# 2. Subscript Baseline Alignment (`R₁`, `R₂`, `C₄`, `D₁` -> `R1`, `R2`, `C4`, `D1`)
 # ---------------------------------------------------------------------------
 
 def align_lowered_subscript_crop(tight_bgr: np.ndarray) -> Optional[np.ndarray]:
@@ -477,57 +380,12 @@ def recover_missing_decimal_dot(text: str, tight_bgr: np.ndarray) -> str:
 # 5. Domain-Scored Dual-Orientation Vertical Recognition (0° vs 180°)
 # ---------------------------------------------------------------------------
 
-_VALID_SINGLE_TERMINAL_LETTERS: Set[str] = {
-    "B", "E", "C", "G", "D", "S", "L", "R", "A", "K", "T", "P", "N", "X", "Y", "M", "H", "V",
-}
-_RE_VERTICAL_SHORT_NUM_OR_VOLT = re.compile(
-    r"^(?:[+-]?\d{1,3}(?:\.\d+)?V|\d{1,2}|[+-][BV]|T\.?P\.?\d*)$",
-    re.IGNORECASE,
-)
-
-
 def _electronics_domain_bonus(
     txt: str,
     classify_fn: Callable[[str], Dict[str, Any]],
 ) -> float:
-    """Return a strong domain grammar bonus so valid circuit tokens beat upside-down gibberish."""
-    raw = (txt or "").strip()
-    if not raw:
-        return -0.50
-
-    # Score either the full token or the best sub-token in a multi-word vertical line
-    # (e.g. 'R6 430K', 'WZ 061', 'R4 1M')
-    candidates = [raw]
-    # Also try collapsing spaces for spaced part numbers like 'WZ 061' -> 'WZ061'
-    compact = re.sub(r"\s+", "", raw)
-    if compact and compact != raw:
-        candidates.append(compact)
-    parts = [p for p in re.split(r"\s+", raw) if p]
-    if len(parts) >= 2:
-        candidates.extend(parts)
-
-    best_bonus = 0.0
-    for c in candidates:
-        info = classify_fn(c)
-        role = info.get("role", "other")
-        hint = info.get("comp_hint")
-        if role in ("part_number", "multi_refdes"):
-            best_bonus = max(best_bonus, 0.48)
-        elif role == "refdes":
-            best_bonus = max(best_bonus, 0.38)
-        elif role == "value":
-            best_bonus = max(best_bonus, 0.36 if hint is not None else 0.18)
-        elif role == "net":
-            best_bonus = max(best_bonus, 0.22)
-        else:
-            cu = c.strip().upper()
-            if _RE_SPACE_DECIMAL_SI.fullmatch(c.strip()):
-                best_bonus = max(best_bonus, 0.36)
-            elif _RE_VERTICAL_SHORT_NUM_OR_VOLT.fullmatch(cu):
-                best_bonus = max(best_bonus, 0.14)
-            elif cu in _VALID_SINGLE_TERMINAL_LETTERS:
-                best_bonus = max(best_bonus, 0.10)
-    return best_bonus
+    """Delegate domain-grammar scoring to ``backend.ocr.primitives.electronics_domain_bonus``."""
+    return electronics_domain_bonus(txt, classify_fn=classify_fn)
 
 
 def recognize_vertical_crops_dual_orientation(
@@ -544,8 +402,7 @@ def recognize_vertical_crops_dual_orientation(
     180° flips:
       1. Clean every crop (strip border-clipped resistor teeth & wire slivers).
       2. Evaluate BOTH `0°` (bottom-to-top `"V"`) and `180°` (top-to-bottom `"V_DOWN"`)
-         orientations in ONE single batched `electronics_ocr.recognize_general_ocr_crops`
-         ONNX call, picking the orientation maximizing `conf + electronics_domain_bonus`.
+         orientations via `recognize_dual_orientation_batch`.
       3. Optionally retry lowered-subscript alignment (`R₁`, `R₂`, `C₄`) on short
          crops whose reading is a bare single letter (`R`, `C`, `D`, `Q`) or low-conf.
       4. Apply pixel-verified decimal-dot recovery (`47M` -> `4.7M`, `8 2K` -> `8.2K`).
@@ -574,69 +431,49 @@ def recognize_vertical_crops_dual_orientation(
         rec_0_imgs.append(rec_i)
         tight_0_imgs.append(tight_i)
 
+    bonus_fn = lambda t: electronics_domain_bonus(t, classify_fn=classify_fn)
+
     # Single batched ONNX inference across BOTH 0° ("V") and 180° ("V_DOWN") views!
-    tight_180_imgs = [cv2.rotate(img, cv2.ROTATE_180) for img in tight_0_imgs]
-    all_res = recognize_general_ocr_crops(
-        list(tight_0_imgs) + tight_180_imgs,
+    pass1 = recognize_dual_orientation_batch(
+        tight_0_imgs,
+        recognize_general_ocr_crops,
+        bonus_fn=bonus_fn,
+        prefer_0deg_prior=prefer_0deg_prior,
+        flip_margin=0.02,
+        protect_strong_0deg=True,
+        return_bonuses=True,
         strip_borders=True,
     )
-    res_0 = all_res[:n]
-    res_180 = all_res[n:]
-
-    best_texts: List[str] = []
-    best_scores: List[float] = []
-    best_tights: List[np.ndarray] = []
-    best_bonuses: List[float] = []
-    best_dirs: List[str] = []
-
-    for i in range(n):
-        txt0 = str(res_0[i][0] or "")
-        sc0 = float(res_0[i][1] or 0.0)
-        b0 = _electronics_domain_bonus(txt0, classify_fn)
-
-        txt180 = str(res_180[i][0] or "")
-        sc180 = float(res_180[i][1] or 0.0)
-        b180 = _electronics_domain_bonus(txt180, classify_fn)
-
-        total_0 = sc0 + b0 + prefer_0deg_prior
-        total_180 = sc180 + b180
-        if (b0 <= 0.05 or sc0 < 0.78) and (total_180 > total_0 + 0.02):
-            best_texts.append(txt180)
-            best_scores.append(sc180)
-            best_bonuses.append(b180)
-            best_tights.append(tight_180_imgs[i])
-            best_dirs.append("V_DOWN")
-        else:
-            best_texts.append(txt0)
-            best_scores.append(sc0)
-            best_bonuses.append(b0)
-            best_tights.append(tight_0_imgs[i])
-            best_dirs.append("V")
+    best_texts: List[str] = [p[0] for p in pass1]
+    best_scores: List[float] = [p[1] for p in pass1]
+    best_dirs: List[str] = [p[2] for p in pass1]
+    best_bonuses: List[float] = [p[3] for p in pass1]
+    best_tights: List[np.ndarray] = [
+        cv2.rotate(tight_0_imgs[i], cv2.ROTATE_180) if best_dirs[i] == "V_DOWN" else tight_0_imgs[i]
+        for i in range(n)
+    ]
 
     # Contrast-preserved unstripped retry for empty/very-low-conf crops where border strip clipped thin ink
     retry_raw_idxs = [i for i in range(n) if (not best_texts[i].strip() or best_scores[i] < 0.45)]
     if retry_raw_idxs:
-        retry_crops_0 = [rec_0_imgs[i] for i in retry_raw_idxs]
-        retry_crops_180 = [cv2.rotate(rec_0_imgs[i], cv2.ROTATE_180) for i in retry_raw_idxs]
-        m_r = len(retry_raw_idxs)
-        r_all = recognize_general_ocr_crops(retry_crops_0 + retry_crops_180, strip_borders=False)
-        for k, idx_i in enumerate(retry_raw_idxs):
-            t0_r, s0_r = str(r_all[k][0] or ""), float(r_all[k][1] or 0.0)
-            t1_r, s1_r = str(r_all[m_r + k][0] or ""), float(r_all[m_r + k][1] or 0.0)
-            b0_r = _electronics_domain_bonus(t0_r, classify_fn)
-            b1_r = _electronics_domain_bonus(t1_r, classify_fn)
-            if (s1_r + b1_r) > (s0_r + b0_r + prefer_0deg_prior + 0.02):
-                cand_t, cand_s, cand_b, cand_d = t1_r, s1_r, b1_r, "V_DOWN"
-                cand_tight = tight_180_imgs[idx_i]
-            else:
-                cand_t, cand_s, cand_b, cand_d = t0_r, s0_r, b0_r, "V"
-                cand_tight = tight_0_imgs[idx_i]
+        retry_res = recognize_dual_orientation_batch(
+            [rec_0_imgs[i] for i in retry_raw_idxs],
+            recognize_general_ocr_crops,
+            bonus_fn=bonus_fn,
+            prefer_0deg_prior=prefer_0deg_prior,
+            flip_margin=0.02,
+            return_bonuses=True,
+            strip_borders=False,
+        )
+        for idx_i, (cand_t, cand_s, cand_d, cand_b) in zip(retry_raw_idxs, retry_res):
             if cand_t.strip() and (cand_s + cand_b) > (best_scores[idx_i] + best_bonuses[idx_i] + 0.05):
                 best_texts[idx_i] = cand_t
                 best_scores[idx_i] = cand_s
                 best_bonuses[idx_i] = cand_b
                 best_dirs[idx_i] = cand_d
-                best_tights[idx_i] = cand_tight
+                best_tights[idx_i] = (
+                    cv2.rotate(tight_0_imgs[idx_i], cv2.ROTATE_180) if cand_d == "V_DOWN" else tight_0_imgs[idx_i]
+                )
 
     # Optional lowered-subscript retry for short RefDes glyphs like 'R.', 'R', 'C.', 'Rs'
     if enable_subscript_retry:
@@ -654,7 +491,7 @@ def recognize_vertical_crops_dual_orientation(
             for idx_i, (txt_s, sc_s) in zip(sub_idxs, res_sub):
                 txt_s = str(txt_s or "")
                 sc_s = float(sc_s or 0.0)
-                b_s = _electronics_domain_bonus(txt_s, classify_fn)
+                b_s = bonus_fn(txt_s)
                 if b_s >= 0.35 and (sc_s + b_s) > (best_scores[idx_i] + best_bonuses[idx_i] + 0.05):
                     best_texts[idx_i] = txt_s
                     best_scores[idx_i] = sc_s
@@ -675,95 +512,35 @@ def recognize_vertical_crops_dual_orientation(
 # ---------------------------------------------------------------------------
 
 def _is_vertical_two_terminal(el: DetectedElement) -> bool:
-    if el.comp_type not in _TWO_TERMINAL_TYPES:
-        return False
-    bx, by, bw, bh = el.bbox
-    rot = str(el.rotation or "R0").upper()
-    if el.comp_type in ("res", "ind"):
-        return rot in ("R0", "R180") or bh >= 1.15 * max(1, bw)
-    # Caps / polcaps / diodes / zeners can be nearly square bboxes; rely on rotation or ports
-    if rot in ("R0", "R180"):
-        return True
-    tb_ports = sum(1 for p in (el.ports or ()) if p.get("side") in ("T", "B"))
-    lr_ports = sum(1 for p in (el.ports or ()) if p.get("side") in ("L", "R"))
-    return tb_ports > lr_ports
+    return el.comp_type in _TWO_TERMINAL_TYPES and is_vertical_element(el)
 
 
 def _extract_vertical_text_columns(
     strip_bgr: np.ndarray,
 ) -> List[Tuple[int, int, int, int]]:
-    """
-    Segment a flanking strip into clean vertical text-line column boxes `(x0, y0, x1, y1)`
-    using ink connected components grouped by horizontal column overlap.
-    """
-    sh, sw = strip_bgr.shape[:2]
-    if sh < 16 or sw < 10:
-        return []
-    gray = cv2.cvtColor(strip_bgr, cv2.COLOR_BGR2GRAY) if strip_bgr.ndim == 3 else strip_bgr
-    bw = (gray < 170).astype(np.uint8)
-    n_l, _, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-
-    # Filter to text-glyph-sized connected components
-    glyph_boxes: List[Tuple[int, int, int, int]] = []
-    for cid in range(1, n_l):
-        x = int(st[cid, cv2.CC_STAT_LEFT])
-        y = int(st[cid, cv2.CC_STAT_TOP])
-        wc = int(st[cid, cv2.CC_STAT_WIDTH])
-        hc = int(st[cid, cv2.CC_STAT_HEIGHT])
-        area = int(st[cid, cv2.CC_STAT_AREA])
-        if area < 4 or max(wc, hc) < 3:
-            continue
-        if wc > int(0.88 * sw) and hc > int(0.88 * sh):
-            continue
-        if wc > 48 or hc > 48:
-            continue
-        # Reject tiny isolated '+' polarity marks right on the cap edge
-        glyph_boxes.append((x, y, x + wc, y + hc))
-
-    if len(glyph_boxes) < 2:
-        return []
-
-    # Group glyph boxes into vertical text columns by x-interval overlap (dilated +-4px)
-    glyph_boxes.sort(key=lambda b: b[0])
-    cols: List[List[Tuple[int, int, int, int]]] = []
-    for gb in glyph_boxes:
-        placed = False
-        for col in cols:
-            cx0 = min(b[0] for b in col)
-            cx1 = max(b[2] for b in col)
-            # Merge into same vertical text line column if x-ranges overlap/align within 5px
-            # and resulting column width stays text-line-sized (<= 46px)
-            if gb[0] <= cx1 + 4 and gb[2] >= cx0 - 4 and (max(cx1, gb[2]) - min(cx0, gb[0])) <= 46:
-                col.append(gb)
-                placed = True
-                break
-        if not placed:
-            cols.append([gb])
-
-    # Split each column vertically if there is a huge blank gap (> 38px) between unrelated labels
-    out_boxes: List[Tuple[int, int, int, int]] = []
-    for col in cols:
-        col.sort(key=lambda b: b[1])
-        runs: List[List[Tuple[int, int, int, int]]] = [[col[0]]]
-        for gb in col[1:]:
-            prev_y1 = max(b[3] for b in runs[-1])
-            if gb[1] - prev_y1 > 34:
-                runs.append([gb])
-            else:
-                runs[-1].append(gb)
-        for run in runs:
-            if len(run) < 2:
-                continue
-            rx0 = max(0, min(b[0] for b in run) - 3)
-            ry0 = max(0, min(b[1] for b in run) - 3)
-            rx1 = min(sw, max(b[2] for b in run) + 3)
-            ry1 = min(sh, max(b[3] for b in run) + 3)
-            rw_b = rx1 - rx0
-            rh_b = ry1 - ry0
-            if rh_b >= 22 and 10 <= rw_b <= 50 and rh_b >= 1.10 * rw_b:
-                out_boxes.append((rx0, ry0, rx1, ry1))
-
-    return out_boxes
+    """Segment a flanking strip into clean vertical text-line column boxes `(x0, y0, x1, y1)`."""
+    return extract_cc_text_boxes(
+        strip_bgr,
+        axis="V",
+        ink_thresh=170,
+        min_strip_h=16,
+        min_strip_w=10,
+        min_glyph_area=4,
+        min_glyph_span=3,
+        max_glyph_w=48,
+        max_glyph_h=48,
+        min_total_glyphs=2,
+        lane_pad=4,
+        max_lane_span=46,
+        max_word_gap=34,
+        min_run_glyphs=2,
+        box_pad=3,
+        min_run_len=22,
+        max_run_len=None,
+        min_run_cross=10,
+        max_run_cross=50,
+        min_len_to_cross_ratio=1.10,
+    )
 
 
 def extract_component_anchored_vertical_tokens(
@@ -948,7 +725,7 @@ def extract_component_anchored_vertical_tokens(
             if st.role == "refdes" and len(st.text or "") <= 2 and sc < 0.72 and bh_c >= 2.4 * bw_c:
                 continue
             st.direction = vdir
-            st.angle_deg = 270.0 if vdir == "V_DOWN" else 90.0
+            st.angle_deg = direction_to_angle(vdir)
             if st.role in ("refdes", "value", "part_number", "multi_refdes"):
                 new_tokens.append(st)
 

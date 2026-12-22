@@ -28,6 +28,16 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from ..ocr.primitives import (
+    REFDES_TWO_LETTER_PREFIXES as _TWO_LETTER_PREFIXES,
+    build_component_refdes_prefix_tables,
+    direction_to_angle,
+    extract_cc_text_boxes,
+    is_vertical_element as _is_vertical_element,
+    strip_colored_highlights_for_ocr,
+    strip_crop_borders_smooth,
+    to_gray_uint8,
+)
 from .schema import AnnotatedTextToken, DetectedElement
 
 BBox = Tuple[int, int, int, int]
@@ -60,51 +70,10 @@ _PREFIX_WEIGHTS: Dict[str, List[Tuple[str, float]]] = {
     "J": [("J", 1.00), ("j", 0.55)],
 }
 
-_TWO_LETTER_PREFIXES: Set[str] = {"VR", "RV", "TC", "VC", "IC", "ZD", "TR", "CR"}
 _PUNCT_SKIP: Set[str] = set(".,-_'\"`~:;* ")
 
-# Valid RefDes first-letter prefixes per component type (used for component-anchored rescue)
-_COMP_ALLOWED_PREFIXES: Dict[str, List[str]] = {
-    "res": ["R", "V"],
-    "varres": ["V", "R"],
-    "cap": ["C", "T", "V"],
-    "varcap": ["V", "T", "C"],
-    "polcap": ["C"],
-    "ind": ["L", "T"],
-    "transformer": ["T", "L"],
-    "diode": ["D", "C", "Z"],
-    "zener": ["D", "Z", "C"],
-    "npn": ["Q", "T"],
-    "pnp": ["Q", "T"],
-    "njf": ["Q", "J", "T"],
-    "pjf": ["Q", "J", "T"],
-    "nmos": ["Q", "M", "T"],
-    "pmos": ["Q", "M", "T"],
-    "ic": ["Q", "I", "U"],
-    "opamp": ["Q", "U", "I"],
-    "opamp2": ["Q", "U", "I"],
-}
-
-_COMP_VALID_FULL_PREFIXES: Dict[str, Set[str]] = {
-    "res": {"R", "VR", "RV"},
-    "varres": {"VR", "RV", "R"},
-    "cap": {"C", "TC", "VC"},
-    "varcap": {"VC", "TC", "C"},
-    "polcap": {"C"},
-    "ind": {"L", "T"},
-    "transformer": {"T", "L"},
-    "diode": {"D", "CR", "ZD"},
-    "zener": {"D", "ZD", "CR"},
-    "npn": {"Q", "TR"},
-    "pnp": {"Q", "TR"},
-    "njf": {"Q", "J", "TR"},
-    "pjf": {"Q", "J", "TR"},
-    "nmos": {"Q", "M", "TR"},
-    "pmos": {"Q", "M", "TR"},
-    "ic": {"Q", "IC", "U"},
-    "opamp": {"Q", "U", "IC"},
-    "opamp2": {"Q", "U", "IC"},
-}
+# Valid RefDes prefixes per component type (single-sourced from backend.common.part_registry)
+_COMP_ALLOWED_PREFIXES, _COMP_VALID_FULL_PREFIXES = build_component_refdes_prefix_tables()
 
 # Raw tokens that are definitely NOT garbled RefDes (pure prose, units, part families, voltages)
 _RE_NOT_REFDES_CAND = re.compile(
@@ -128,99 +97,8 @@ _RE_SUSPICIOUS_RAW_REFDES = re.compile(
 
 
 # ---------------------------------------------------------------------------
-# 1. Smooth-Grayscale Border Wire & Symbol-Tooth Stripping
-# ---------------------------------------------------------------------------
-
-def strip_crop_borders_smooth(crop_gray: np.ndarray) -> np.ndarray:
-    """
-    Strip border-touching wire slivers and intruding resistor/capacitor teeth
-    while preserving original anti-aliased grayscale ink inside surviving glyphs.
-    """
-    if crop_gray is None or crop_gray.size == 0:
-        return crop_gray
-    gray = cv2.cvtColor(crop_gray, cv2.COLOR_BGR2GRAY) if crop_gray.ndim == 3 else crop_gray
-    h, w = gray.shape[:2]
-    if h < 6 or w < 6:
-        return gray.copy()
-
-    bg = float(np.percentile(gray, 90))
-    paper = int(np.clip(round(bg), 240, 255))
-    thr = min(210, max(130, int(round(bg - 35))))
-    # Pre-strip continuous horizontal wire/box-frame rows touching the outer 4 top/bottom rows
-    # BEFORE connected-components analysis so C-shaped port-box borders ('[ IN ]', '[ GND ]')
-    # break cleanly into separate vertical side bars that get stripped too!
-    work = gray.copy()
-    edge_rows = list(range(0, min(4, h))) + list(range(max(0, h - 4), h))
-    stripped_any_row = False
-    for ry in edge_rows:
-        if float(np.mean(work[ry, :] < thr)) >= 0.62:
-            work[ry, :] = paper
-            stripped_any_row = True
-    if stripped_any_row and int(np.count_nonzero(work < thr)) < 12:
-        work = gray.copy()
-
-    bw = (work < thr).astype(np.uint8)
-
-    n_l, lbl, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-    # Median height of interior (non-border-spanning) glyphs so a real '1' on a tight
-    # crop (same height as neighbors) is NEVER confused with a full-height border wire!
-    interior_hs = [
-        int(st[cid, cv2.CC_STAT_HEIGHT])
-        for cid in range(1, n_l)
-        if int(st[cid, cv2.CC_STAT_AREA]) >= 12
-        and int(st[cid, cv2.CC_STAT_LEFT]) > 1
-        and (int(st[cid, cv2.CC_STAT_LEFT]) + int(st[cid, cv2.CC_STAT_WIDTH])) < (w - 1)
-    ]
-    med_interior_h = float(np.median(interior_hs)) if interior_hs else float(h)
-
-    erase = np.zeros((h, w), dtype=np.bool_)
-    top_cut = int(round(0.36 * h))
-    bot_cut = int(round(0.64 * h))
-    for cid in range(1, n_l):
-        x = int(st[cid, cv2.CC_STAT_LEFT])
-        y = int(st[cid, cv2.CC_STAT_TOP])
-        wc = int(st[cid, cv2.CC_STAT_WIDTH])
-        hc = int(st[cid, cv2.CC_STAT_HEIGHT])
-        area = int(st[cid, cv2.CC_STAT_AREA])
-        touch_t = y <= 1
-        touch_b = (y + hc) >= (h - 1)
-        touch_l = x <= 1
-        touch_r = (x + wc) >= (w - 1)
-
-        if (touch_t or touch_b) and wc >= max(12, int(0.55 * w)) and hc <= max(4, int(0.24 * h)):
-            erase |= lbl == cid
-        elif touch_t and not touch_b and (y + hc) <= top_cut and hc <= max(8, int(0.36 * h)):
-            erase |= lbl == cid
-        elif touch_b and not touch_t and y >= bot_cut and hc <= max(14, int(0.36 * h)):
-            erase |= lbl == cid
-        elif (touch_l or touch_r) and wc <= (4 if stripped_any_row else 3) and hc >= int(0.55 * h):
-            erase |= lbl == cid
-        elif (
-            (x == 0 or (x + wc) == w)
-            and y == 0
-            and (y + hc) == h
-            and wc <= max(6, int(0.15 * h))
-            and hc >= int(round(1.22 * med_interior_h))
-            and w >= int(1.6 * h)
-        ):
-            erase |= lbl == cid
-        elif (touch_l or touch_r) and area < 24 and hc < int(0.35 * h):
-            erase |= lbl == cid
-
-    out = work.copy()
-    rem = int(np.count_nonzero((bw > 0) & (~erase)))
-    if rem >= 12:
-        surv = ((bw > 0) & (~erase)).astype(np.uint8)
-        k3 = np.ones((3, 3), dtype=np.uint8)
-        surv_dil = cv2.dilate(surv, k3) > 0
-        er_dil = cv2.dilate(erase.astype(np.uint8), k3) > 0
-        out[erase | (er_dil & (~surv_dil))] = paper
-
-    return out
-
-
-# ---------------------------------------------------------------------------
-# 2. Smooth-Grayscale CC + Column-Top Subscript Segmentation
+# 1. Smooth-Grayscale CC + Column-Top Subscript Segmentation
+#    (strip_crop_borders_smooth is imported & re-exported from backend.ocr.primitives)
 # ---------------------------------------------------------------------------
 
 def segment_prefix_and_subscript(
@@ -967,16 +845,7 @@ def rescue_subscript_refdes_tokens(
         classify_fn = classify_fn or classify_text_token
         classify_cat_fn = classify_cat_fn or classify_token_category
 
-    src_gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
-    if bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == src_gray.shape[:2]:
-        b_c = bgr[:, :, 0].astype(np.int16)
-        g_c = bgr[:, :, 1].astype(np.int16)
-        r_c = bgr[:, :, 2].astype(np.int16)
-        red_hi = (((r_c - g_c) >= 18) & (r_c >= 95)) | (((r_c - b_c) >= 22) & (r_c >= 135) & (g_c >= 85))
-        dark_ink = (r_c < 115) & (g_c < 115) & (b_c < 115)
-        if np.any(red_hi & (~dark_ink)):
-            src_gray = src_gray.copy()
-            src_gray[red_hi & (~dark_ink)] = 255
+    src_gray = strip_colored_highlights_for_ocr(to_gray_uint8(gray), bgr)
 
     H, W = src_gray.shape[:2]
     existing_refs = [t for t in tokens if t.role in ("refdes", "multi_refdes")]
@@ -1116,14 +985,12 @@ def rescue_subscript_refdes_tokens(
 
         if mode == "combined_val":
             # Only decode RefDes prefixes compatible with this value token's component family!
-            if tok.comp_hint in ("res", "varres"):
-                allowed_p, valid_fp = ["R", "V"], {"R", "VR", "RV"}
-            elif tok.comp_hint in ("cap", "polcap", "varcap"):
-                allowed_p, valid_fp = ["C", "T", "V"], {"C", "TC", "VC"}
-            elif tok.comp_hint in ("ind", "transformer"):
-                allowed_p, valid_fp = ["L", "T"], {"L", "T"}
-            elif tok.comp_hint in ("diode", "zener"):
-                allowed_p, valid_fp = ["D", "Z", "C"], {"D", "ZD", "CR"}
+            hint_key = tok.comp_hint
+            if hint_key == "polcap":
+                hint_key = "cap"
+            if hint_key in ("res", "varres", "cap", "varcap", "ind", "transformer", "diode", "zener"):
+                allowed_p = _COMP_ALLOWED_PREFIXES[hint_key]
+                valid_fp = _COMP_VALID_FULL_PREFIXES[hint_key]
             else:
                 allowed_p, valid_fp = ["R", "C", "L", "D"], {"R", "C", "L", "D"}
             strict_exact = 0.48
@@ -1192,7 +1059,7 @@ def rescue_subscript_refdes_tokens(
                 role="refdes",
                 comp_hint=info.get("comp_hint"),
                 direction=used_dir,
-                angle_deg=270.0 if used_dir == "V_DOWN" else (90.0 if used_dir == "V" else 0.0),
+                angle_deg=direction_to_angle(used_dir),
             )
             new_tok.category = classify_cat_fn(new_tok)
             appended_tokens.append(new_tok)
@@ -1204,7 +1071,7 @@ def rescue_subscript_refdes_tokens(
             tok.comp_hint = info.get("comp_hint")
             tok.score = max(float(tok.score), round(float(conf), 3))
             tok.direction = used_dir
-            tok.angle_deg = 270.0 if used_dir == "V_DOWN" else (90.0 if used_dir == "V" else 0.0)
+            tok.angle_deg = direction_to_angle(used_dir)
             tok.category = classify_cat_fn(tok)
             rescued_count += 1
 
@@ -1280,7 +1147,7 @@ def rescue_subscript_refdes_tokens(
             tok.comp_hint = info.get("comp_hint")
             tok.score = max(float(tok.score), round(float(e_sc), 3))
             tok.direction = used_dir
-            tok.angle_deg = 270.0 if used_dir == "V_DOWN" else (90.0 if used_dir == "V" else 0.0)
+            tok.angle_deg = direction_to_angle(used_dir)
             tok.category = classify_cat_fn(tok)
             rescued_count += 1
 
@@ -1294,82 +1161,9 @@ def rescue_subscript_refdes_tokens(
 # 5. Pass B: Component-Anchored RefDes Rescue (All Missing Components!)
 # ---------------------------------------------------------------------------
 
-def _is_vertical_element(el: DetectedElement) -> bool:
-    bx, by, bw, bh = el.bbox
-    rot = str(el.rotation or "R0").upper()
-    if el.comp_type in ("res", "varres", "ind"):
-        return rot in ("R0", "R180") or bh >= 1.15 * max(1, bw)
-    if el.comp_type in ("cap", "polcap", "varcap", "diode", "zener"):
-        if rot in ("R0", "R180"):
-            return True
-        tb = sum(1 for p in (el.ports or ()) if p.get("side") in ("T", "B"))
-        lr = sum(1 for p in (el.ports or ()) if p.get("side") in ("L", "R"))
-        return tb > lr
-    return bh > 1.25 * max(1, bw)
-
-
 def _extract_compact_horizontal_boxes(strip_gray: np.ndarray) -> List[BBox]:
     """Segment compact horizontal text-word candidate boxes `(x0, y0, x1, y1)` in a clean strip."""
-    sh, sw = strip_gray.shape[:2]
-    if sh < 12 or sw < 14:
-        return []
-    bw = (strip_gray < 175).astype(np.uint8)
-    n_l, _, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-
-    glyphs: List[Tuple[int, int, int, int]] = []
-    for cid in range(1, n_l):
-        x = int(st[cid, cv2.CC_STAT_LEFT])
-        y = int(st[cid, cv2.CC_STAT_TOP])
-        wc = int(st[cid, cv2.CC_STAT_WIDTH])
-        hc = int(st[cid, cv2.CC_STAT_HEIGHT])
-        area = int(st[cid, cv2.CC_STAT_AREA])
-        if area < 5 or max(wc, hc) < 4:
-            continue
-        if wc > 52 or hc > 48:
-            continue
-        if wc > int(0.88 * sw) and hc > int(0.88 * sh):
-            continue
-        glyphs.append((x, y, x + wc, y + hc))
-
-    if not glyphs:
-        return []
-
-    # Group glyphs into horizontal text rows by vertical overlap
-    glyphs.sort(key=lambda b: (b[1], b[0]))
-    rows: List[List[Tuple[int, int, int, int]]] = []
-    for gb in glyphs:
-        placed = False
-        for row in rows:
-            ry0 = min(b[1] for b in row)
-            ry1 = max(b[3] for b in row)
-            if gb[1] <= ry1 + 5 and gb[3] >= ry0 - 5 and (max(ry1, gb[3]) - min(ry0, gb[1])) <= 46:
-                row.append(gb)
-                placed = True
-                break
-        if not placed:
-            rows.append([gb])
-
-    out_boxes: List[BBox] = []
-    for row in rows:
-        row.sort(key=lambda b: b[0])
-        # Split row into compact word runs separated by > 16px horizontal whitespace
-        runs: List[List[Tuple[int, int, int, int]]] = [[row[0]]]
-        for gb in row[1:]:
-            prev_x1 = max(b[2] for b in runs[-1])
-            if gb[0] - prev_x1 > 16:
-                runs.append([gb])
-            else:
-                runs[-1].append(gb)
-        for run in runs:
-            rx0 = max(0, min(b[0] for b in run) - 3)
-            ry0 = max(0, min(b[1] for b in run) - 3)
-            rx1 = min(sw, max(b[2] for b in run) + 3)
-            ry1 = min(sh, max(b[3] for b in run) + 3)
-            rw_b, rh_b = rx1 - rx0, ry1 - ry0
-            if 16 <= rw_b <= 185 and 12 <= rh_b <= 50 and rw_b >= 0.78 * rh_b:
-                out_boxes.append((rx0, ry0, rx1, ry1))
-
-    return out_boxes
+    return extract_cc_text_boxes(strip_gray, axis="H")
 
 
 def _extract_compact_vertical_boxes(strip_gray: np.ndarray) -> List[BBox]:
@@ -1594,71 +1388,47 @@ def rescue_missing_component_refdes(
             strips.append((0, max(0, ly0 - 28), max(0, lx0 + 2), min(rh, ly1 + 28), "BOTH"))
             strips.append((min(rw, lx1 - 2), max(0, ly0 - 28), rw, min(rh, ly1 + 28), "BOTH"))
 
+        def _enqueue_strip_box(gx0: int, gy0: int, gx1: int, gy1: int, base_dir: str) -> None:
+            if _is_dup_or_covered(gx0, gy0, gx1, gy1, base_dir, near_toks):
+                return
+            raw_g = src_gray[gy0:gy1, gx0:gx1]
+            crop_base = cv2.rotate(raw_g, cv2.ROTATE_90_CLOCKWISE) if base_dir == "V" else raw_g
+            crop_used = crop_base
+            seg = segment_prefix_and_subscript(crop_base)
+            used_dir = base_dir
+            if seg is None and base_dir == "V":
+                crop_alt = cv2.rotate(crop_base, cv2.ROTATE_180)
+                seg_alt = segment_prefix_and_subscript(crop_alt)
+                if seg_alt is not None:
+                    seg, crop_used, used_dir = seg_alt, crop_alt, "V_DOWN"
+            seen_boxes.append((gx0, gy0, gx1, gy1, base_dir))
+            if seg is not None:
+                pv = prepare_plain_refdes_view(crop_used)
+                r_idx = -1
+                if pv is not None:
+                    r_idx = len(sub_raw)
+                    sub_raw.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
+                cand_meta.append((gx0, gy0, gx1, gy1, used_dir, el.comp_type, seg[4], r_idx))
+                sub_orig.append(cv2.cvtColor(seg[0], cv2.COLOR_BGR2GRAY))
+                sub_comb.append(cv2.cvtColor(seg[1], cv2.COLOR_BGR2GRAY))
+                sub_pref.append(cv2.cvtColor(seg[2], cv2.COLOR_BGR2GRAY))
+                sub_only.append(cv2.cvtColor(seg[3], cv2.COLOR_BGR2GRAY))
+            else:
+                pv = prepare_plain_refdes_view(crop_base)
+                if pv is not None:
+                    plain_meta.append((gx0, gy0, gx1, gy1, base_dir, el.comp_type))
+                    plain_imgs.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
+
         for sx0, sy0, sx1, sy1, mode in strips:
             if sx1 - sx0 < 14 or sy1 - sy0 < 14:
                 continue
             sub_strip = clean_roi_g[sy0:sy1, sx0:sx1]
-
             if mode in ("H", "BOTH"):
                 for cx0, cy0, cx1, cy1 in _extract_compact_horizontal_boxes(sub_strip):
-                    gx0, gy0 = rx0 + sx0 + cx0, ry0 + sy0 + cy0
-                    gx1, gy1 = rx0 + sx0 + cx1, ry0 + sy0 + cy1
-                    if _is_dup_or_covered(gx0, gy0, gx1, gy1, "H", near_toks):
-                        continue
-                    crop_g = src_gray[gy0:gy1, gx0:gx1]
-                    seg = segment_prefix_and_subscript(crop_g)
-                    seen_boxes.append((gx0, gy0, gx1, gy1, "H"))
-                    if seg is not None:
-                        pv = prepare_plain_refdes_view(crop_g)
-                        r_idx = -1
-                        if pv is not None:
-                            r_idx = len(sub_raw)
-                            sub_raw.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
-                        cand_meta.append((gx0, gy0, gx1, gy1, "H", el.comp_type, seg[4], r_idx))
-                        sub_orig.append(cv2.cvtColor(seg[0], cv2.COLOR_BGR2GRAY))
-                        sub_comb.append(cv2.cvtColor(seg[1], cv2.COLOR_BGR2GRAY))
-                        sub_pref.append(cv2.cvtColor(seg[2], cv2.COLOR_BGR2GRAY))
-                        sub_only.append(cv2.cvtColor(seg[3], cv2.COLOR_BGR2GRAY))
-                    else:
-                        pv = prepare_plain_refdes_view(crop_g)
-                        if pv is not None:
-                            plain_meta.append((gx0, gy0, gx1, gy1, "H", el.comp_type))
-                            plain_imgs.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
-
+                    _enqueue_strip_box(rx0 + sx0 + cx0, ry0 + sy0 + cy0, rx0 + sx0 + cx1, ry0 + sy0 + cy1, "H")
             if mode in ("V", "BOTH"):
                 for cx0, cy0, cx1, cy1 in _extract_compact_vertical_boxes(sub_strip):
-                    gx0, gy0 = rx0 + sx0 + cx0, ry0 + sy0 + cy0
-                    gx1, gy1 = rx0 + sx0 + cx1, ry0 + sy0 + cy1
-                    if _is_dup_or_covered(gx0, gy0, gx1, gy1, "V", near_toks):
-                        continue
-                    crop_90 = cv2.rotate(src_gray[gy0:gy1, gx0:gx1], cv2.ROTATE_90_CLOCKWISE)
-                    crop_used = crop_90
-                    seg = segment_prefix_and_subscript(crop_90)
-                    used_dir = "V"
-                    if seg is None:
-                        crop_270 = cv2.rotate(crop_90, cv2.ROTATE_180)
-                        seg_alt = segment_prefix_and_subscript(crop_270)
-                        if seg_alt is not None:
-                            seg = seg_alt
-                            crop_used = crop_270
-                            used_dir = "V_DOWN"
-                    seen_boxes.append((gx0, gy0, gx1, gy1, "V"))
-                    if seg is not None:
-                        pv = prepare_plain_refdes_view(crop_used)
-                        r_idx = -1
-                        if pv is not None:
-                            r_idx = len(sub_raw)
-                            sub_raw.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
-                        cand_meta.append((gx0, gy0, gx1, gy1, used_dir, el.comp_type, seg[4], r_idx))
-                        sub_orig.append(cv2.cvtColor(seg[0], cv2.COLOR_BGR2GRAY))
-                        sub_comb.append(cv2.cvtColor(seg[1], cv2.COLOR_BGR2GRAY))
-                        sub_pref.append(cv2.cvtColor(seg[2], cv2.COLOR_BGR2GRAY))
-                        sub_only.append(cv2.cvtColor(seg[3], cv2.COLOR_BGR2GRAY))
-                    else:
-                        pv = prepare_plain_refdes_view(crop_90)
-                        if pv is not None:
-                            plain_meta.append((gx0, gy0, gx1, gy1, "V", el.comp_type))
-                            plain_imgs.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
+                    _enqueue_strip_box(rx0 + sx0 + cx0, ry0 + sy0 + cy0, rx0 + sx0 + cx1, ry0 + sy0 + cy1, "V")
 
     if not cand_meta and not plain_meta:
         return []
@@ -1678,6 +1448,25 @@ def rescue_missing_component_refdes(
     plain_offset = raw_offset + n_raw
 
     new_tokens: List[AnnotatedTextToken] = []
+
+    def _emit_refdes(gx0: int, gy0: int, gx1: int, gy1: int, cand: str, conf: float, tdir: str) -> None:
+        info = classify_text_token(cand)
+        if info.get("role") != "refdes":
+            return
+        tok = AnnotatedTextToken(
+            text=str(info["text"]),
+            raw_text=cand,
+            cx=0.5 * (gx0 + gx1),
+            cy=0.5 * (gy0 + gy1),
+            bbox=(gx0, gy0, gx1 - gx0, gy1 - gy0),
+            score=round(float(conf), 3),
+            role="refdes",
+            comp_hint=info.get("comp_hint"),
+            direction=tdir,
+            angle_deg=direction_to_angle(tdir),
+        )
+        tok.category = classify_token_category(tok)
+        new_tokens.append(tok)
 
     # Decode subscript candidates via pure electronics_ocr multi-view ensemble
     for i, (gx0, gy0, gx1, gy1, tdir, ctype, sub_aspect, r_idx) in enumerate(cand_meta):
@@ -1700,25 +1489,8 @@ def rescue_missing_component_refdes(
             strict_exact_prefix_min=strict_exact,
             blank_idx=blank_idx,
         )
-        if not cand or conf < 0.60:
-            continue
-        info = classify_text_token(cand)
-        if info.get("role") != "refdes":
-            continue
-        tok = AnnotatedTextToken(
-            text=str(info["text"]),
-            raw_text=cand,
-            cx=0.5 * (gx0 + gx1),
-            cy=0.5 * (gy0 + gy1),
-            bbox=(gx0, gy0, gx1 - gx0, gy1 - gy0),
-            score=round(float(conf), 3),
-            role="refdes",
-            comp_hint=info.get("comp_hint"),
-            direction=tdir,
-            angle_deg=270.0 if tdir == "V_DOWN" else (90.0 if tdir == "V" else 0.0),
-        )
-        tok.category = classify_token_category(tok)
-        new_tokens.append(tok)
+        if cand and conf >= 0.60:
+            _emit_refdes(gx0, gy0, gx1, gy1, cand, conf, tdir)
 
     # Decode plain non-subscript candidates via pure electronics_ocr (exact prefix verification!)
     for j, (gx0, gy0, gx1, gy1, tdir, ctype) in enumerate(plain_meta):
@@ -1739,25 +1511,8 @@ def rescue_missing_component_refdes(
             strict_exact_prefix_min=strict_exact,
             blank_idx=blank_idx,
         )
-        if not cand or conf < min_plain:
-            continue
-        info = classify_text_token(cand)
-        if info.get("role") != "refdes":
-            continue
-        tok = AnnotatedTextToken(
-            text=str(info["text"]),
-            raw_text=cand,
-            cx=0.5 * (gx0 + gx1),
-            cy=0.5 * (gy0 + gy1),
-            bbox=(gx0, gy0, gx1 - gx0, gy1 - gy0),
-            score=round(float(conf), 3),
-            role="refdes",
-            comp_hint=info.get("comp_hint"),
-            direction=tdir,
-            angle_deg=90.0 if tdir == "V" else 0.0,
-        )
-        tok.category = classify_token_category(tok)
-        new_tokens.append(tok)
+        if cand and conf >= min_plain:
+            _emit_refdes(gx0, gy0, gx1, gy1, cand, conf, tdir)
 
     return new_tokens
 

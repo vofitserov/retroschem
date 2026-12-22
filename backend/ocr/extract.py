@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
-from ..common.color import chromatic_mask
+from ..common.part_registry import E24_MANTISSAS
 from ..common.scale import param as _sp
 from ..vector_decomp.ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from ..vector_decomp.schema import AnnotatedTextToken
@@ -28,10 +28,15 @@ from .common import (
 )
 from .classify import (
     _match_part_number,
-    _quick_domain_bonus,
     classify_text_token,
     classify_token_category,
     parse_shared_legend,
+)
+from .primitives import (
+    direction_to_angle,
+    electronics_domain_bonus,
+    erase_long_wires,
+    strip_colored_highlights_for_ocr,
 )
 from .repair import _repair_part_number_ocr
 from .raw_box import (
@@ -168,7 +173,7 @@ def _native_snap_weak_boxes(eng: Any, gray: np.ndarray, recognized: List[_Native
                 not t_s
                 or float(sc) < 0.78
                 or (det.is_subscript and len(alnum) <= 2)
-                or (2 <= len(alnum) <= 7 and _quick_domain_bonus(t_s) < 0.14)
+                or (2 <= len(alnum) <= 7 and electronics_domain_bonus(t_s) < 0.14)
             )
             if not needs_snap:
                 continue
@@ -185,8 +190,8 @@ def _native_snap_weak_boxes(eng: Any, gray: np.ndarray, recognized: List[_Native
                     continue
                 orig_det, orig_txt, orig_sc, orig_dir = recognized[idx_i]
                 o_clean = (orig_txt or "").strip()
-                o_bonus = _quick_domain_bonus(o_clean)
-                s_bonus = _quick_domain_bonus(s_clean)
+                o_bonus = electronics_domain_bonus(o_clean)
+                s_bonus = electronics_domain_bonus(s_clean)
                 o_tot = float(orig_sc) + o_bonus
                 s_tot = float(s_sc) + s_bonus
                 if (
@@ -236,12 +241,7 @@ def _native_hyphen_stub_extended_det(
     ink_s = (strip < thr).astype(np.uint8) * 255
     wk = max(20, min(strip.shape[1] - 1, int(round(1.65 * bh_b))))
     hk = max(20, min(strip.shape[0] - 1, int(round(1.65 * bh_b))))
-    if wk >= 20:
-        hw = cv2.morphologyEx(ink_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk, 1)))
-        ink_s = cv2.bitwise_and(ink_s, cv2.bitwise_not(hw))
-    if hk >= 20:
-        vw = cv2.morphologyEx(ink_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, hk)))
-        ink_s = cv2.bitwise_and(ink_s, cv2.bitwise_not(vw))
+    ink_s, _ = erase_long_wires(ink_s, h_len=wk, v_len=hk)
     n_c, _, st_c, _ = cv2.connectedComponentsWithStats(ink_s, connectivity=8)
     if n_c <= 1:
         return None
@@ -649,14 +649,14 @@ def _cc_strip_pale_highlighter(
     ocr_rgb: np.ndarray, color_bgr: Optional[np.ndarray], h: int, w: int
 ) -> np.ndarray:
     """Strip ONLY pale/wide red/pink highlighter ribbons (keep crisp dark/red voltage ink)."""
-    work_bgr = ocr_rgb.copy()
-    if color_bgr is not None and color_bgr.ndim == 3 and color_bgr.shape[:2] == (h, w):
-        # Pale highlighter ribbon: bright pink/salmon background (NOT thin saturated red ink digits):
-        # R-B >= 24 & R >= 165 & G >= 115
-        pale_ribbon = chromatic_mask(color_bgr, "pale_highlighter")
-        if np.any(pale_ribbon):
-            work_bgr[pale_ribbon] = (255, 255, 255)
-    return work_bgr
+    del h, w
+    return strip_colored_highlights_for_ocr(
+        ocr_rgb,
+        color_bgr,
+        preset="pale_highlighter",
+        preserve_dark_ink=False,
+        copy_if_unchanged=True,
+    )
 
 
 def _cc_existing_rects_and_scale(
@@ -705,9 +705,7 @@ def _cc_erase_long_wires(
     """
     wk_target = max(int(cfg.cc_min_wire_len), int(round(med_txt_h * 1.55)))
     wk = max(24, min(wk_target, max(24, min(h, w) // 5)))
-    h_wires = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk, 1)))
-    v_wires = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wk)))
-    long_wires = cv2.bitwise_or(h_wires, v_wires)
+    resid, long_wires, h_wires, v_wires = erase_long_wires(ink, h_len=wk, return_hv=True)
     k3 = np.ones((3, 3), np.uint8)
     h_wires_dil = cv2.dilate(h_wires, k3, iterations=1)
     v_wires_dil = cv2.dilate(v_wires, k3, iterations=1)
@@ -715,8 +713,6 @@ def _cc_erase_long_wires(
     # Wire-whitened grayscale canvas for clean cropping (preserves anti-aliased glyph strokes)
     clean_gray = gray_w.copy()
     clean_gray[long_wires > 0] = 255
-
-    resid = cv2.bitwise_and(ink, cv2.bitwise_not(long_wires))
     return clean_gray, resid, h_wires_dil, v_wires_dil
 
 
@@ -821,106 +817,69 @@ def _cc_extract_glyphs(
     return glyphs, sign_helpers
 
 
-def _cc_cluster_horizontal(glyphs: List[_CCGlyph], cfg: OCRRecallConfig) -> List[List[int]]:
-    """Horizontal clustering (left-to-right; allows lowered subscript y-shift)."""
-    h_order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][0], glyphs[i][1]))
-    h_used: Set[int] = set()
-    h_clusters: List[List[int]] = []
-    for idx in h_order:
-        if idx in h_used:
+def _cc_cluster_glyphs(glyphs: List[_CCGlyph], cfg: OCRRecallConfig, *, axis: str) -> List[List[int]]:
+    """Cluster residual glyphs along ``axis='H'`` (left-to-right, allowing lowered subscripts)
+    or ``axis='V'`` (top-to-bottom, multi-glyph clusters only)."""
+    is_v = axis == "V"
+    r0, r1, c0, c1, cspan_idx = (1, 3, 0, 2, 4) if is_v else (0, 2, 1, 3, 5)
+    order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][r0], glyphs[i][c0]))
+    used: Set[int] = set()
+    clusters: List[List[int]] = []
+    for idx in order:
+        if idx in used:
             continue
         cluster = [idx]
-        h_used.add(idx)
-        cx0, cy0, cx1, cy1 = glyphs[idx][0], glyphs[idx][1], glyphs[idx][2], glyphs[idx][3]
-        ch_ref = float(glyphs[idx][5])
+        used.add(idx)
+        bx0, by0, bx1, by1 = glyphs[idx][:4]
+        ref_span = float(glyphs[idx][cspan_idx])
         changed = True
         while changed and len(cluster) < cfg.cc_max_cluster_chars:
             changed = False
-            max_gap = max(8.0, 0.72 * max(ch_ref, float(cy1 - cy0)))
+            r_lo, r_hi, c_lo, c_hi = (by0, by1, bx0, bx1) if is_v else (bx0, bx1, by0, by1)
+            max_gap = max(8.0, 0.72 * max(ref_span, float(c_hi - c_lo)))
             best_j: Optional[int] = None
-            best_dx = 1e9
-            for j in h_order:
-                if j in h_used:
+            best_d = 1e9
+            for j in order:
+                if j in used:
                     continue
-                gx0, gy0, gx1, gy1, gcw, gch = glyphs[j][:6]
-                dx = float(gx0 - cx1)
-                if dx < -3.0 or dx > max_gap:
+                g = glyphs[j]
+                d = float(g[r0] - r_hi)
+                if d < -3.0 or d > max_gap or (g[r1] - r_lo) > 220:
                     continue
-                if (gx1 - cx0) > 220:
+                g_cspan = g[cspan_idx]
+                if g_cspan < 0.38 * ref_span or g_cspan > 2.3 * ref_span:
                     continue
-                # Height compatibility (allows subscripts down to 0.42x height of capital letter)
-                if gch < 0.38 * ch_ref or gch > 2.3 * ch_ref:
-                    continue
-                # Vertical alignment: overlap OR lowered subscript sitting cleanly along bottom half
-                y_ov = min(cy1, gy1) - max(cy0, gy0)
-                min_h_pair = float(min(cy1 - cy0, gch))
-                is_aligned = (y_ov >= 0.30 * min_h_pair) or (
-                    y_ov >= -0.15 * ch_ref and gy0 >= cy0 + 0.15 * ch_ref and gy1 <= cy1 + 0.55 * ch_ref
+                c_ov = min(c_hi, g[c1]) - max(c_lo, g[c0])
+                min_c_pair = float(min(c_hi - c_lo, g_cspan))
+                aligned = (c_ov >= 0.30 * min_c_pair) or (
+                    not is_v
+                    and c_ov >= -0.15 * ref_span
+                    and g[c0] >= c_lo + 0.15 * ref_span
+                    and g[c1] <= c_hi + 0.55 * ref_span
                 )
-                if not is_aligned:
-                    continue
-                if dx < best_dx:
-                    best_dx = dx
+                if aligned and d < best_d:
+                    best_d = d
                     best_j = j
             if best_j is not None:
                 cluster.append(best_j)
-                h_used.add(best_j)
+                used.add(best_j)
                 gx0, gy0, gx1, gy1 = glyphs[best_j][:4]
-                cx0, cy0 = min(cx0, gx0), min(cy0, gy0)
-                cx1, cy1 = max(cx1, gx1), max(cy1, gy1)
-                ch_ref = max(ch_ref, float(glyphs[best_j][5]))
+                bx0, by0, bx1, by1 = min(bx0, gx0), min(by0, gy0), max(bx1, gx1), max(by1, gy1)
+                ref_span = max(ref_span, float(glyphs[best_j][cspan_idx]))
                 changed = True
-        h_clusters.append(cluster)
-    return h_clusters
+        if not is_v or len(cluster) >= 2:
+            clusters.append(cluster)
+    return clusters
+
+
+def _cc_cluster_horizontal(glyphs: List[_CCGlyph], cfg: OCRRecallConfig) -> List[List[int]]:
+    """Horizontal clustering (left-to-right; allows lowered subscript y-shift)."""
+    return _cc_cluster_glyphs(glyphs, cfg, axis="H")
 
 
 def _cc_cluster_vertical(glyphs: List[_CCGlyph], cfg: OCRRecallConfig) -> List[List[int]]:
     """Vertical clustering (top-to-bottom); only multi-glyph clusters are returned."""
-    v_clusters: List[List[int]] = []
-    v_order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][1], glyphs[i][0]))
-    v_used: Set[int] = set()
-    for idx in v_order:
-        if idx in v_used:
-            continue
-        cluster = [idx]
-        v_used.add(idx)
-        cx0, cy0, cx1, cy1 = glyphs[idx][0], glyphs[idx][1], glyphs[idx][2], glyphs[idx][3]
-        cw_ref = float(glyphs[idx][4])
-        changed = True
-        while changed and len(cluster) < cfg.cc_max_cluster_chars:
-            changed = False
-            max_gap = max(8.0, 0.72 * max(cw_ref, float(cx1 - cx0)))
-            best_j = None
-            best_dy = 1e9
-            for j in v_order:
-                if j in v_used:
-                    continue
-                gx0, gy0, gx1, gy1, gcw, gch = glyphs[j][:6]
-                dy = float(gy0 - cy1)
-                if dy < -3.0 or dy > max_gap:
-                    continue
-                if (gy1 - cy0) > 220:
-                    continue
-                if gcw < 0.38 * cw_ref or gcw > 2.3 * cw_ref:
-                    continue
-                x_ov = min(cx1, gx1) - max(cx0, gx0)
-                min_w_pair = float(min(cx1 - cx0, gcw))
-                if x_ov < 0.30 * min_w_pair:
-                    continue
-                if dy < best_dy:
-                    best_dy = dy
-                    best_j = j
-            if best_j is not None:
-                cluster.append(best_j)
-                v_used.add(best_j)
-                gx0, gy0, gx1, gy1 = glyphs[best_j][:4]
-                cx0, cy0 = min(cx0, gx0), min(cy0, gy0)
-                cx1, cy1 = max(cx1, gx1), max(cy1, gy1)
-                cw_ref = max(cw_ref, float(glyphs[best_j][4]))
-                changed = True
-        if len(cluster) >= 2:
-            v_clusters.append(cluster)
-    return v_clusters
+    return _cc_cluster_glyphs(glyphs, cfg, axis="V")
 
 
 def _cc_is_covered_by_existing(existing_rects: List[_CCRect], x0: int, y0: int, x1: int, y1: int) -> bool:
@@ -1293,7 +1252,7 @@ def _rescue_single_letter_subscript_probes(
 
 _RawOcrItem = Tuple[List[List[float]], str, float, str, Dict[str, Any]]
 
-_E24_DECADE_VALUES = {1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1}
+_E24_DECADE_VALUES = frozenset(E24_MANTISSAS)
 
 
 def _median_horizontal_box_height(raw_ocr_items: List[_RawOcrItem]) -> float:
@@ -1329,7 +1288,7 @@ def _merge_upscale_items(
         n_role = classify_text_token(ntxt).get("role", "other") if not n_prose else "prose"
         n_valid = n_role in ("part_number", "refdes", "value", "net")
         n_coil = _is_coil_loop_gibberish(ntxt)
-        native_boxes.append((ni, min(nxs), min(nys), max(nxs), max(nys), float(nsc), _quick_domain_bonus(ntxt), n_valid, n_coil, str(ntxt or ""), n_role))
+        native_boxes.append((ni, min(nxs), min(nys), max(nxs), max(nys), float(nsc), electronics_domain_bonus(ntxt), n_valid, n_coil, str(ntxt or ""), n_role))
     drop_native_idxs: Set[int] = set()
     added_up_items: List[_RawOcrItem] = []
     for box, txt, sc, tdir, meta in up_items:
@@ -1341,7 +1300,7 @@ def _merge_upscale_items(
         u_prose = bool(meta.get("is_prose") or meta.get("class_name") == "text_prose")
         u_role = classify_text_token(txt).get("role", "other") if not u_prose else "prose"
         u_valid = u_role in ("part_number", "refdes", "value", "net")
-        ub = max(_quick_domain_bonus(txt), 0.30 if u_valid else 0.0)
+        ub = max(electronics_domain_bonus(txt), 0.30 if u_valid else 0.0)
         blocked = False
         ov_natives: List[Tuple[int, float, float, bool, str, str]] = []
         any_coil = False
@@ -1790,7 +1749,7 @@ def _emit_raw_box(
             return
 
     eff_dir = tdir if tdir in ("V", "V_DOWN") else ("V" if bh > 1.35 * max(1, bw) else "H")
-    eff_ang = 270.0 if eff_dir == "V_DOWN" else (90.0 if eff_dir == "V" else 0.0)
+    eff_ang = direction_to_angle(eff_dir)
     raw_txt = _strip_leading_wire_one(raw_txt, eff_dir, ctx.binary, bx0, by0, by1, bw, bh, w, h)
     new_toks = _build_raw_box_tokens(
         ctx, raw_txt, bx0, by0, bx1, by1, score, meta, eff_dir, eff_ang, is_subscript_probe_only
