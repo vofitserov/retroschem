@@ -7,12 +7,9 @@ canvases while strictly preserving:
   1. Solid orthogonal AND 45° diagonal wires, bus lines, T-junctions, and L-corners
      (via box-local external-extending wire-arm detection with cross-axis bus-leak
      suppression + `heal_wire_intersections_across_mask`).
-  2. Circuit symbols: resistor zigzags & European IEC rectangular resistor boxes
-     (full outer wall thickness protected), capacitor plates & electrolytic `+`
-     polarity marks (`cap_plus`), filled diode / Zener / 45° bridge triangles &
-     solid junction dots (scale-invariant distance-transform ratio >= 2.05x stroke_w),
-     coils/transformers, transistor arrows & circles, op-amp triangles & pin circles,
-     ground symbols, and DIP IC frames.
+  2. Circuit symbols: protected via fast coarse YOLOv11n-pose core-CC & IC-frame wall
+     masks (`_build_coarse_yolo_symbol_protection`) plus electrolytic `+` polarity
+     marks (`is_plus_cross_cc`) and topological 2-terminal bridge preservation.
   3. Faint gray and red-ink DC voltage labels (including red-ink voltage annotation
      frames on Toshiba/Yamaha color scans, strictly whitening red ink only while
      keeping black circuit wires 100% untouched).
@@ -27,7 +24,6 @@ Zero `rapidocr` dependencies.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import math
 import re
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -327,261 +323,165 @@ def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
     return max(q_dens) <= 0.14 and float(np.mean(q_dens)) <= 0.06
 
 
-def build_iec_wall_protection_mask(
-    binary: np.ndarray,
-    stroke_w: float = 2.0,
-    *,
-    bgr: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """
-    Protect the FULL outer perimeter wall thickness of genuine axis-aligned
-    rectangular circuit frames (European IEC rectangular resistors, DIP IC bodies,
-    transformer shield cans) WITHOUT ever flagging rounded isolated digits like `0`/`O`
-    and WITHOUT protecting text sitting strictly inside the hollow interior (e.g. `2k7`)!
-    """
-    h, w = binary.shape[:2]
-    protect = np.zeros((h, w), dtype=np.uint8)
-    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
-    if not np.any(bin_u8):
-        return protect
-
-    n_cc, cc_lbl, cc_stats, _ = cv2.connectedComponentsWithStats(bin_u8, connectivity=8)
-    contours, _ = cv2.findContours(bin_u8, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    sw_i = max(2, int(round(stroke_w)))
-    wall_band = max(2, min(6, sw_i + 1))
-    corner_sz = max(2, min(5, sw_i + 1))
-
-    has_color = (
-        bgr is not None
-        and isinstance(bgr, np.ndarray)
-        and bgr.ndim == 3
-        and bgr.shape[:2] == (h, w)
-        and not np.array_equal(bgr[:, :, 0], bgr[:, :, 2])
-    )
-
-    max_box_area = max(350_000, int(round(0.45 * float(h * w))))
-    min_box_area = _sarea("text_rm_min_box_area")
-    for cnt in contours:
-        area = cv2.contourArea(cnt)
-        if area < min_box_area or area > max_box_area:
-            continue
-        perim = cv2.arcLength(cnt, True)
-        if perim < 32:
-            continue
-        approx = cv2.approxPolyDP(cnt, 0.035 * perim, True)
-        if len(approx) != 4 or not cv2.isContourConvex(approx):
-            continue
-
-        rx, ry, rw, rh = cv2.boundingRect(approx)
-        if min(rw, rh) < 7 or max(rw, rh) > max(w, h) * 0.85 or (rw > w * 0.88 and rh > h * 0.88):
-            continue
-        aspect = max(rw, rh) / float(max(1, min(rw, rh)))
-        fill_r = area / float(max(1, rw * rh))
-        if not (1.0 <= aspect <= 6.5 and fill_r >= 0.84):
-            continue
-
-        # 1. Verify crisp straight axis-aligned walls on all 4 sides
-        sub = bin_u8[ry : ry + rh, rx : rx + rw] > 0
-        wb = min(wall_band, max(1, min(rw, rh) // 4))
-        top_cov = float(np.mean(np.any(sub[:wb, :], axis=0)))
-        bot_cov = float(np.mean(np.any(sub[-wb:, :], axis=0)))
-        lft_cov = float(np.mean(np.any(sub[:, :wb], axis=1)))
-        rgt_cov = float(np.mean(np.any(sub[:, -wb:], axis=1)))
-        if min(top_cov, bot_cov, lft_cov, rgt_cov) < 0.78:
-            continue
-
-        # 2. Verify sharp rectangular corners contain ink (eliminates rounded '0'/'O' ovals!)
-        cs = min(corner_sz, max(1, min(rw, rh) // 4))
-        c_tl = bool(np.any(sub[:cs, :cs]))
-        c_tr = bool(np.any(sub[:cs, -cs:]))
-        c_bl = bool(np.any(sub[-cs:, :cs]))
-        c_br = bool(np.any(sub[-cs:, -cs:]))
-        if (int(c_tl) + int(c_tr) + int(c_bl) + int(c_br)) < 3:
-            continue
-        if max(rw, rh) < 44 and not (c_tl and c_tr and c_bl and c_br):
-            continue
-
-        # 3. Verify hollow interior (solid dark blocks are not IEC frames)
-        ins = max(wb + 1, min(rw, rh) // 4)
-        if rw > 2 * ins + 2 and rh > 2 * ins + 2:
-            interior = sub[ins : rh - ins, ins : rw - ins]
-            if float(np.mean(interior)) > 0.58:
-                continue
-
-        # 4. External connectivity check: genuine IEC resistors & DIP ICs connect to external leads
-        is_large_ic = min(rw, rh) >= 36 and max(rw, rh) >= 52
-        if not is_large_ic:
-            top_pts = np.nonzero(sub[:wb, :])
-            if top_pts[0].size == 0:
-                continue
-            cid = int(cc_lbl[ry + int(top_pts[0][0]), rx + int(top_pts[1][0])])
-            if cid <= 0:
-                continue
-            cx = int(cc_stats[cid, cv2.CC_STAT_LEFT])
-            cy = int(cc_stats[cid, cv2.CC_STAT_TOP])
-            cw_c = int(cc_stats[cid, cv2.CC_STAT_WIDTH])
-            ch_c = int(cc_stats[cid, cv2.CC_STAT_HEIGHT])
-            ext_l = max(0, rx - cx)
-            ext_r = max(0, (cx + cw_c) - (rx + rw))
-            ext_t = max(0, ry - cy)
-            ext_b = max(0, (cy + ch_c) - (ry + rh))
-            if max(ext_l, ext_r, ext_t, ext_b) < 6:
-                continue
-
-        # 5. Exclude pure red-ink voltage annotation frames (e.g. Toshiba red boxes around '29.5V')
-        if has_color and bgr is not None and max(rw, rh) <= 180:
-            border_mask = np.zeros((rh, rw), dtype=np.bool_)
-            border_mask[:wb, :] = True
-            border_mask[-wb:, :] = True
-            border_mask[:, :wb] = True
-            border_mask[:, -wb:] = True
-            pix = bgr[ry : ry + rh, rx : rx + rw][border_mask & sub]
-            if pix.shape[0] >= 12:
-                if float(np.mean(chromatic_mask(pix, "red_ink_dc_voltage"))) >= float(_sp("color_dcv_majority_frac")):
-                    continue
-
-        # Protect the FULL outer wall thickness (inward 1px + outward `out_pad` px intersected
-        # with actual foreground ink `bin_u8`), keeping the hollow interior open for internal text!
-        out_pad = max(3, min(8, int(round(stroke_w * 2.2))))
-        in_pad = 1
-        ox0, oy0 = max(0, rx - out_pad), max(0, ry - out_pad)
-        ox1, oy1 = min(w, rx + rw + out_pad), min(h, ry + rh + out_pad)
-        ix0, iy0 = min(ox1, rx + in_pad), min(oy1, ry + in_pad)
-        ix1, iy1 = max(ix0, rx + rw - in_pad), max(iy0, ry + rh - in_pad)
-        ring = np.zeros((oy1 - oy0, ox1 - ox0), dtype=np.uint8)
-        ring[:, :] = 255
-        if ix1 > ix0 and iy1 > iy0:
-            ring[iy0 - oy0 : iy1 - oy0, ix0 - ox0 : ix1 - ox0] = 0
-        wall_ink = cv2.bitwise_and(ring, bin_u8[oy0:oy1, ox0:ox1])
-        if np.any(wall_ink):
-            # Keep ONLY foreground CCs in `ring` physically connected to the actual frame wall
-            # so `out_pad` protects full thick walls without ever jumping across a 1-2px white
-            # air gap onto adjacent floating labels (e.g. `R3`/`22k`/`R5` on esp_p37-fig1.gif)!
-            _, w_lbl = cv2.connectedComponents(wall_ink, connectivity=8)
-            core_slice = w_lbl[ry - oy0 : ry + rh - oy0, rx - ox0 : rx + rw - ox0]
-            wall_ids = [int(v) for v in np.unique(core_slice) if int(v) > 0]
-            if wall_ids:
-                keep_wall = np.isin(w_lbl, wall_ids)
-                protect[oy0:oy1, ox0:ox1][keep_wall] = 255
-
-    return protect
-
-
-def build_filled_symbol_protection_mask(
-    binary: np.ndarray,
+def _build_coarse_yolo_symbol_protection(
+    gray: Optional[np.ndarray],
+    bin_u8: np.ndarray,
     stroke_w: float,
-    med_char_h: float,
     *,
-    min_wire_length: int = 24,
-) -> np.ndarray:
+    force_tiling: Optional[bool] = False,
+) -> Tuple[np.ndarray, np.ndarray, List[Tuple[int, int, int, int]]]:
     """
-    Protect genuine compact solid-filled graphical symbols — H/V diodes, Zeners,
-    45° diagonal diode bridges, solid junction dots, and filled transistor emitter
-    arrows — WITHOUT ever flagging bold text letters (like `TR801`, `TR803`,
-    `2SC1312`, `M4C-41`, `PA3001-A`, `POWER`, `11K`)!
-
-    Empirically verified distance-transform separation:
-      - Bold schematic letters have `dt_max / stroke_w <= 1.87`.
-      - Solid filled diode triangles & junction dots have `dt_max / stroke_w >= 2.39`.
-      - Requiring `dt_max >= max(3.2, stroke_w * 2.05)` plus connectivity to either a
-        long H/V wire OR a large connected circuit structure (capturing 45° diagonal
-        diode bridges!) achieves clean separation across all DPI scales.
+    Fast coarse YOLOv11n-pose symbol protection replacing morphological
+    IEC/diode/coil/ground/bridge guards:
+      - `sym_protect`: pixel ink mask for compact/filled/delicate symbols
+        (`diode`, `zener`, `varres`, `varcap`, `ind`, `crystal`, `gnd`, `junction`, `ext_port`).
+      - `frame_walls`: outer perimeter walls of `ic`/`opamp`/`opamp2` frames
+        (keeps hollow interiors open for internal text while blocking cross-wall expansion).
+      - `symbol_boxes`: all coarse non-IC symbol bboxes `(x0, y0, x1, y1)` used to reject
+        non-domain / single-char OCR hallucinations sitting directly on top of any symbol
+        WITHOUT freezing adjacent real RefDes/value labels beside `res`/`cap`/`npn`/`pnp`!
     """
-    h, w = binary.shape[:2]
-    filled = np.zeros((h, w), dtype=np.uint8)
-    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
-    if not np.any(bin_u8):
-        return filled
+    h, w = bin_u8.shape[:2]
+    sym_protect = np.zeros((h, w), dtype=np.uint8)
+    frame_walls = np.zeros((h, w), dtype=np.uint8)
+    symbol_boxes: List[Tuple[int, int, int, int]] = []
+    if gray is None or gray.shape[:2] != (h, w) or not np.any(bin_u8):
+        return sym_protect, frame_walls, symbol_boxes
+    from ..vision_model.detector import get_detector
 
-    wk = max(int(min_wire_length) + 8, int(round(max(24.0, med_char_h * 1.85))))
-    wk = min(wk, max(24, min(h, w) // 3))
-    true_long_wires = cv2.bitwise_or(
-        cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wk, 1))),
-        cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wk))),
+    det = get_detector()
+    if det is None or not det.is_available:
+        return sym_protect, frame_walls, symbol_boxes
+    vres = det.detect(
+        gray,
+        conf_threshold=0.32,
+        force_tiling=force_tiling,
+        auto_scale_tiling=False,
     )
+    if vres is None:
+        return sym_protect, frame_walls, symbol_boxes
 
-    # Distance transform for exact thickness discrimination vs bold text strokes
-    dt = cv2.distanceTransform(bin_u8, cv2.DIST_L2, 3)
-    dt_req = max(3.2, float(stroke_w) * 2.05)
-
-    # Parent CC stats in `binary` so 45° diagonal diode bridges & their solid junction dots
-    # (which sit on large diagonal wire networks rather than H/V wires) are 100% protected,
-    # while isolated bold merged words like `2SA8` (~107x65px, 0 wire pixels) are NOT!
-    _, p_lbl, p_stats, _ = cv2.connectedComponentsWithStats(bin_u8, connectivity=8)
-    min_circuit_span = max(140, int(round(med_char_h * 3.8)))
-
-    fk = max(5, int(round(stroke_w * 2.15)) | 1)
-    fk = min(fk, 11)
-    kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (fk, fk))
-    f_opened = cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, kern)
-    if not np.any(f_opened):
-        return filled
-
-    fn_cc, f_lbl, f_stats, _ = cv2.connectedComponentsWithStats(f_opened, connectivity=8)
-    min_blob_area = max(30, int(round(fk * fk * 1.05)))
-    max_blob_dim = max(60, int(round(max(stroke_w * 24.0, med_char_h * 2.3))))
-    wire_margin = max(4, int(round(stroke_w * 1.8)))
-
-    for fi in range(1, fn_cc):
-        f_area = int(f_stats[fi, cv2.CC_STAT_AREA])
-        fbw = int(f_stats[fi, cv2.CC_STAT_WIDTH])
-        fbh = int(f_stats[fi, cv2.CC_STAT_HEIGHT])
-        if f_area < min_blob_area:
+    _round_types = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos", "voltage", "current"})
+    _, cc_lbl = cv2.connectedComponents(bin_u8, connectivity=8)
+    min_box_area = _sarea("text_rm_min_box_area")
+    wall_w = max(4, min(10, int(round(stroke_w * 2.4))))
+    for d in list(getattr(vres, "detections", None) or ()) + list(getattr(vres, "ext_ports", None) or ()):
+        bx, by, bw, bh = [int(v) for v in d.bbox]
+        x0, y0 = max(0, bx), max(0, by)
+        x1, y1 = min(w, bx + bw), min(h, by + bh)
+        bw_c, bh_c = x1 - x0, y1 - y0
+        if bw_c <= 2 or bh_c <= 2 or (bw_c * bh_c) < min_box_area:
             continue
-        if min(fbw, fbh) < max(5, fk - 1) or max(fbw, fbh) > max_blob_dim:
-            continue
-        aspect = float(max(fbw, fbh)) / float(max(1, min(fbw, fbh)))
-        if aspect > 2.25:
-            continue
-        fill_r = float(f_area) / float(max(1, fbw * fbh))
-        if fill_r < 0.42:
+        if d.comp_type in ("ic", "opamp", "opamp2"):
+            sub_b = bin_u8[y0:y1, x0:x1]
+            if d.comp_type == "ic" and bw_c > 24 and bh_c > 24:
+                # Extract actual H/V frame walls in the outer 20% perimeter band (handles both
+                # loose YOLO boxes and slight scan tilt without freezing exterior labels!).
+                by_band = max(10, min(28, int(round(0.20 * bh_c))))
+                bx_band = max(10, min(28, int(round(0.20 * bw_c))))
+                hk = max(16, min(32, bw_c // 6))
+                vk = max(16, min(32, bh_c // 5))
+                h_op = cv2.morphologyEx(sub_b, cv2.MORPH_OPEN, np.ones((1, hk), dtype=np.uint8))
+                v_op = cv2.morphologyEx(sub_b, cv2.MORPH_OPEN, np.ones((vk, 1), dtype=np.uint8))
+                h_band = np.zeros_like(sub_b)
+                h_band[:by_band, :] = h_op[:by_band, :]
+                h_band[bh_c - by_band :, :] = h_op[bh_c - by_band :, :]
+                v_band = np.zeros_like(sub_b)
+                v_band[:, :bx_band] = v_op[:, :bx_band]
+                v_band[:, bw_c - bx_band :] = v_op[:, bw_c - bx_band :]
+                wall = np.zeros_like(sub_b)
+                nh, hl, hs, _ = cv2.connectedComponentsWithStats(h_band, connectivity=8)
+                min_hw = int(0.40 * bw_c)
+                for cid in range(1, nh):
+                    if int(hs[cid, cv2.CC_STAT_WIDTH]) >= min_hw:
+                        wall[hl == cid] = 255
+                nv, vl, vs, _ = cv2.connectedComponentsWithStats(v_band, connectivity=8)
+                min_vh = int(0.40 * bh_c)
+                for cid in range(1, nv):
+                    if int(vs[cid, cv2.CC_STAT_HEIGHT]) >= min_vh:
+                        wall[vl == cid] = 255
+                wall = cv2.bitwise_and(cv2.dilate(wall, np.ones((3, 3), dtype=np.uint8)), sub_b)
+                frame_walls[y0:y1, x0:x1] = cv2.bitwise_or(frame_walls[y0:y1, x0:x1], wall)
+            else:
+                ins = min(wall_w, max(1, min(bw_c, bh_c) // 4))
+                ring = np.zeros((bh_c, bw_c), dtype=np.uint8)
+                ring[:, :] = 255
+                if bw_c > 2 * ins + 2 and bh_c > 2 * ins + 2:
+                    ring[ins : bh_c - ins, ins : bw_c - ins] = 0
+                frame_walls[y0:y1, x0:x1] = cv2.bitwise_or(
+                    frame_walls[y0:y1, x0:x1], cv2.bitwise_and(ring, sub_b)
+                )
             continue
 
-        fx = int(f_stats[fi, cv2.CC_STAT_LEFT])
-        fy = int(f_stats[fi, cv2.CC_STAT_TOP])
-        blob_mask = f_lbl[fy : fy + fbh, fx : fx + fbw] == fi
-
-        # Scale-invariant solid thickness gate: rejects bold font strokes (<= 1.87x sw),
-        # preserves diodes, Zeners, 45° bridge triangles, and solid junction dots (>= 2.39x sw)!
-        blob_dt_max = float(dt[fy : fy + fbh, fx : fx + fbw][blob_mask].max())
-        if blob_dt_max < dt_req:
+        symbol_boxes.append((x0, y0, x1, y1))
+        # Core-CC reconstruction: seed strictly from the inner 70% core of the coarse YOLO bbox,
+        # then protect ONLY those symbol CCs across the full bbox (or inscribed ellipse for round
+        # transistors). Preserves 100% of symbol rims/arrows without freezing adjacent floating text!
+        ix = min(max(1, int(round(0.15 * bw_c))), max(1, bw_c // 3))
+        iy = min(max(1, int(round(0.15 * bh_c))), max(1, bh_c // 3))
+        sub_lbl = cc_lbl[y0:y1, x0:x1]
+        core_lbl = sub_lbl[iy : max(iy + 1, bh_c - iy), ix : max(ix + 1, bw_c - ix)]
+        core_ids = np.unique(core_lbl)
+        core_ids = core_ids[core_ids > 0]
+        if core_ids.size == 0:
             continue
+        keep = np.isin(sub_lbl, core_ids)
+        if d.comp_type in _round_types:
+            ell = np.zeros((bh_c, bw_c), dtype=np.uint8)
+            cv2.ellipse(
+                ell,
+                (bw_c // 2, bh_c // 2),
+                (max(2, int(round(0.52 * bw_c))), max(2, int(round(0.52 * bh_c)))),
+                0,
+                0,
+                360,
+                255,
+                -1,
+            )
+            keep = keep & (ell > 0)
+        sym_protect[y0:y1, x0:x1][keep] = 255
 
-        # Must belong to circuit wiring: the blob's ACTUAL connected component `pid` in `binary`
-        # must span >= min_circuit_span OR physically contain true_long_wires pixels!
-        # (Checking the parent CC rather than a loose dilated window guarantees isolated bold
-        # text like '2SA816' sitting near a wire is NEVER flagged as a filled diode symbol!)
-        p_ids = p_lbl[fy : fy + fbh, fx : fx + fbw][blob_mask]
-        if p_ids.size == 0:
+    rad_pt = max(3, int(round(stroke_w * 1.6)))
+    for pt in getattr(vres, "junctions", None) or ():
+        px, py = int(round(float(pt.x))), int(round(float(pt.y)))
+        cv2.circle(sym_protect, (px, py), rad_pt, 255, -1)
+    sym_protect = cv2.bitwise_and(sym_protect, bin_u8)
+    return sym_protect, frame_walls, symbol_boxes
+
+
+def _box_heavily_overlaps_symbol(
+    box: TextRemovalBox,
+    symbol_boxes: Sequence[Tuple[int, int, int, int]],
+    *,
+    is_domain_or_prose: bool = False,
+) -> bool:
+    """
+    Return True if `box` is an OCR hallucination sitting directly on top of a
+    coarse YOLO discrete symbol:
+      - Non-domain / single-char boxes: box covered >= 48% by a symbol bbox.
+      - Domain-like boxes (e.g. cap plates misread as '1p'): covers >= 75% of the
+        symbol AND >= 50% of itself (never triggers on adjacent side labels!).
+    """
+    b_area = float(max(1, box.width * box.height))
+    for sx0, sy0, sx1, sy1 in symbol_boxes:
+        ix = min(box.x1, sx1) - max(box.x0, sx0)
+        iy = min(box.y1, sy1) - max(box.y0, sy0)
+        if ix <= 0 or iy <= 0:
             continue
-        pid = int(p_ids[0])
-        if pid <= 0:
-            continue
-        pw_p = int(p_stats[pid, cv2.CC_STAT_WIDTH])
-        ph_p = int(p_stats[pid, cv2.CC_STAT_HEIGHT])
-        in_large_circuit = max(pw_p, ph_p) >= min_circuit_span
-        touches_hv_wire = False
-        if not in_large_circuit and max(pw_p, ph_p) >= max(24, int(round(med_char_h * 1.4))):
-            px0 = int(p_stats[pid, cv2.CC_STAT_LEFT])
-            py0 = int(p_stats[pid, cv2.CC_STAT_TOP])
-            p_sub = p_lbl[py0 : py0 + ph_p, px0 : px0 + pw_p] == pid
-            touches_hv_wire = bool(np.any(p_sub & (true_long_wires[py0 : py0 + ph_p, px0 : px0 + pw_p] > 0)))
-
-        if touches_hv_wire or in_large_circuit:
-            filled[fy : fy + fbh, fx : fx + fbw][blob_mask] = 255
-
-    if np.any(filled):
-        dil_k = max(3, min(5, int(round(stroke_w * 1.2)) | 1))
-        filled = cv2.dilate(
-            filled,
-            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dil_k, dil_k)),
-            iterations=1,
-        )
-    return filled
+        inter = float(ix * iy)
+        cov_b = inter / b_area
+        if not is_domain_or_prose:
+            if cov_b >= 0.48:
+                return True
+        else:
+            s_area = float(max(1, (sx1 - sx0) * (sy1 - sy0)))
+            if cov_b >= 0.50 and (inter / s_area) >= 0.75:
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------
-# Box-Local External Wire Detection (H, V, and 45° Diagonal) & Symbol Guards
+# Box-Local External Wire Detection (H, V, and 45° Diagonal)
 # ---------------------------------------------------------------------------
 
 
@@ -822,126 +722,6 @@ def _build_local_external_wire_masks(
     return ext_h, ext_v, ext_d
 
 
-def _is_coaxial_wire_bridging_cc(
-    cc_mask: np.ndarray,
-    ext_h_dil: np.ndarray,
-    ext_v_dil: np.ndarray,
-    *,
-    cw: int,
-    ch: int,
-) -> bool:
-    """
-    Detect a 2-terminal circuit symbol (resistor zigzag, coil loop, capacitor, diode)
-    bridging two opposite COAXIAL external wire leads.
-    """
-    if max(cw, ch) < 12:
-        return False
-
-    if cw >= 12:
-        hw_touch = cc_mask & ext_h_dil
-        if np.any(hw_touch):
-            ys, xs = np.nonzero(hw_touch)
-            x_min, x_max = int(xs.min()), int(xs.max())
-            if (x_max - x_min) >= max(10, int(0.58 * cw)):
-                # A true 2-terminal symbol (resistor/diode/cap) sits IN A GAP between
-                # left and right horizontal wires; if `ext_h_dil` ALREADY runs unbroken
-                # across >= 80% of `[x_min..x_max]` (e.g. `-48V` sitting on top of a
-                # continuous bus wire), the CC is NOT bridging a gap!
-                h_col_cov = float(np.mean(np.any(ext_h_dil[:, x_min : x_max + 1], axis=0)))
-                if h_col_cov < 0.80:
-                    left_ys = ys[xs <= x_min + max(3, cw // 6)]
-                    right_ys = ys[xs >= x_max - max(3, cw // 6)]
-                    if left_ys.size > 0 and right_ys.size > 0:
-                        if abs(float(np.median(left_ys)) - float(np.median(right_ys))) <= max(10.0, 0.52 * ch):
-                            return True
-
-    if ch >= 12:
-        vw_touch = cc_mask & ext_v_dil
-        if np.any(vw_touch):
-            ys, xs = np.nonzero(vw_touch)
-            y_min, y_max = int(ys.min()), int(ys.max())
-            if (y_max - y_min) >= max(10, int(0.58 * ch)):
-                v_row_cov = float(np.mean(np.any(ext_v_dil[y_min : y_max + 1, :], axis=1)))
-                if v_row_cov < 0.80:
-                    top_xs = xs[ys <= y_min + max(3, ch // 6)]
-                    bot_xs = xs[ys >= y_max - max(3, ch // 6)]
-                    if top_xs.size > 0 and bot_xs.size > 0:
-                        if abs(float(np.median(top_xs)) - float(np.median(bot_xs))) <= max(10.0, 0.52 * cw):
-                            return True
-
-    return False
-
-
-def _is_hollow_terminal_ring(cc_mask: np.ndarray) -> bool:
-    """Detect a small hollow terminal post ring (circle) that could be misread as '0'/'O'."""
-    ch, cw = cc_mask.shape[:2]
-    if min(cw, ch) < 8 or max(cw, ch) > 36:
-        return False
-    aspect = float(max(cw, ch)) / float(max(1, min(cw, ch)))
-    if aspect > 1.25:
-        return False
-    u8 = cc_mask.astype(np.uint8) * 255
-    contours, hier = cv2.findContours(u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    if hier is None or len(contours) < 2:
-        return False
-    outer_area = cv2.contourArea(contours[0])
-    outer_perim = cv2.arcLength(contours[0], True)
-    if outer_perim < 22.0 or outer_area < 36.0:
-        return False
-    circ = 4.0 * math.pi * outer_area / (outer_perim * outer_perim)
-    return circ >= 0.78
-
-
-_RE_COIL_CONFUSABLE = re.compile(r"^[0Oo8B3EemMwW.,\-\s]+$")
-
-
-def _looks_like_wire_attached_coil_cc(
-    cc_mask: np.ndarray,
-    *,
-    cw: int,
-    ch: int,
-    box_long_span: int,
-) -> bool:
-    """
-    Detect a cursive multi-loop inductor/transformer coil winding attached to an
-    external wire that OCR misread as coil-confusable characters (e.g. '0.0', '88', '33').
-    A single connected component spanning >= 65% of a multi-char box with >= 2 enclosed
-    internal loops (holes) attached to a wire is a coil winding, never text!
-    """
-    if max(cw, ch) < max(20, int(round(0.65 * float(box_long_span)))):
-        return False
-    u8 = cc_mask.astype(np.uint8) * 255
-    contours, hier = cv2.findContours(u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    if hier is None or len(contours) < 3:
-        return False
-    holes = 0
-    for i in range(len(contours)):
-        if int(hier[0][i][3]) != -1 and cv2.contourArea(contours[i]) >= 6.0:
-            holes += 1
-    return holes >= 2
-
-
-def _looks_like_ground_symbol(
-    cc_mask: np.ndarray,
-    ext_v_dil: np.ndarray,
-    *,
-    cw: int,
-    ch: int,
-) -> bool:
-    """Protect vintage schematic ground symbols (inverted-T, stepped, or hatched ground)."""
-    if cw < 10 or ch < 6:
-        return False
-    top_band = cc_mask[: max(2, ch // 4), :] & ext_v_dil[: max(2, ch // 4), :]
-    if not np.any(top_band):
-        return False
-    row_spans = []
-    for r in range(ch):
-        cols = np.nonzero(cc_mask[r])[0]
-        row_spans.append(int(cols[-1] - cols[0] + 1) if cols.size > 0 else 0)
-    top_w = max(row_spans[: max(2, ch // 3)], default=0)
-    return top_w >= max(10, int(0.75 * cw))
-
-
 # ---------------------------------------------------------------------------
 # Erasure Eligibility Policy
 # ---------------------------------------------------------------------------
@@ -1142,8 +922,8 @@ def _erase_single_box(
     gray: Optional[np.ndarray],
     bgr: Optional[np.ndarray],
     gray_erase_mask: np.ndarray,
-    iec_walls: np.ndarray,
-    filled_symbols: np.ndarray,
+    yolo_symbols: np.ndarray,
+    frame_walls: np.ndarray,
     extra_protect: Optional[np.ndarray],
     stroke_w: float,
     min_wire_length: int,
@@ -1227,16 +1007,14 @@ def _erase_single_box(
     )
     ext_wires = cv2.bitwise_or(cv2.bitwise_or(ext_h, ext_v), ext_d)
 
-    local_iec = iec_walls[wy0:wy1, wx0:wx1]
-    local_filled = filled_symbols[wy0:wy1, wx0:wx1]
-    local_protect = cv2.bitwise_or(cv2.bitwise_or(ext_wires, local_iec), local_filled)
+    local_sym = yolo_symbols[wy0:wy1, wx0:wx1]
+    local_frame = frame_walls[wy0:wy1, wx0:wx1]
+    local_protect = cv2.bitwise_or(cv2.bitwise_or(ext_wires, local_sym), local_frame)
     if extra_protect is not None:
         local_protect = cv2.bitwise_or(local_protect, extra_protect[wy0:wy1, wx0:wx1])
 
-    touches_iec = bool(np.any(local_iec[lby0:lby1, lbx0:lbx1] > 0))
-    # Tiny tolerance for tight YOLO boxes (never expand across IEC walls, single-char boxes,
-    # or ultra-low-res dense-overview boxes where +2px bleeds straight into 18px BJTs!)
-    if touches_iec or is_single_char or is_tiny_overview:
+    touches_frame = bool(np.any(local_frame[lby0:lby1, lbx0:lbx1] > 0))
+    if touches_frame or is_single_char or is_tiny_overview:
         tol_x = 0
         tol_y = 0
     elif box.is_red_ink and local_red_mask is not None:
@@ -1267,7 +1045,7 @@ def _erase_single_box(
     k3 = np.ones((3, 3), dtype=np.uint8)
     ext_h_dil = cv2.dilate(ext_h, k3, iterations=1) > 0 if np.any(ext_h) else np.zeros((wh, ww), dtype=np.bool_)
     ext_v_dil = cv2.dilate(ext_v, k3, iterations=1) > 0 if np.any(ext_v) else np.zeros((wh, ww), dtype=np.bool_)
-    iec_dil = cv2.dilate(local_iec, k3, iterations=1) > 0 if np.any(local_iec) else np.zeros((wh, ww), dtype=np.bool_)
+    frame_dil = cv2.dilate(local_frame, k3, iterations=1) > 0 if np.any(local_frame) else np.zeros((wh, ww), dtype=np.bool_)
 
     erased_bin_px = 0
     if np.any(unprot[pby0:pby1, pbx0:pbx1] > 0):
@@ -1279,38 +1057,6 @@ def _erase_single_box(
         single_ch = alnum_u if len(alnum_u) == 1 else ""
         max_prose_glyph_dim = max(44, int(round(min(bw, bh) * 1.35)))
         max_leak_px = max(4, int(round(0.24 * char_h)))
-
-        # --- GUARD 0: Coaxial 2-plate capacitor symbol ('—| |—' misread as '1P', '11', 'II') ---
-        # Two distinct parallel-plate CCs inside a <=2-char box, one attached to an external wire
-        # entering from one side and the other attached to a collinear external wire exiting the
-        # opposite side, with both plates spanning >=55% of the perpendicular box dimension.
-        if (not box.is_red_ink) and (not box.is_prose) and len(alnum_u) <= 2 and len(uniq_ids) >= 3:
-            _l_ids: Set[int] = set()
-            _r_ids: Set[int] = set()
-            _t_ids: Set[int] = set()
-            _b_ids: Set[int] = set()
-            _edge_tol = max(5, int(round(stroke_w * 2.2)))
-            for _cid_np in uniq_ids:
-                _cid = int(_cid_np)
-                if _cid == 0:
-                    continue
-                _cx = int(cc_stats[_cid, cv2.CC_STAT_LEFT])
-                _cy = int(cc_stats[_cid, cv2.CC_STAT_TOP])
-                _cw = int(cc_stats[_cid, cv2.CC_STAT_WIDTH])
-                _ch = int(cc_stats[_cid, cv2.CC_STAT_HEIGHT])
-                _patch = cc_lbl[_cy : _cy + _ch, _cx : _cx + _cw] == _cid
-                if _ch >= max(12, int(0.55 * bh)) and np.any(_patch & ext_h_dil[_cy : _cy + _ch, _cx : _cx + _cw]):
-                    if _cx <= lbx0 + _edge_tol:
-                        _l_ids.add(_cid)
-                    if (_cx + _cw) >= lbx1 - _edge_tol:
-                        _r_ids.add(_cid)
-                if _cw >= max(12, int(0.55 * bw)) and np.any(_patch & ext_v_dil[_cy : _cy + _ch, _cx : _cx + _cw]):
-                    if _cy <= lby0 + _edge_tol:
-                        _t_ids.add(_cid)
-                    if (_cy + _ch) >= lby1 - _edge_tol:
-                        _b_ids.add(_cid)
-            if (any(a != b for a in _l_ids for b in _r_ids)) or (any(a != b for a in _t_ids for b in _b_ids)):
-                return 0, 0
 
         box_mask_local = np.zeros((wh, ww), dtype=np.bool_)
         box_mask_local[pby0:pby1, pbx0:pbx1] = True
@@ -1356,17 +1102,10 @@ def _erase_single_box(
                 if not is_text_plus:
                     continue
 
-            # --- GUARD 1b: Hollow circular terminal/switch contact ring sitting on a wire ---
-            # Protects tiny switch contacts (e.g. 'on-off switch' on te_BlockingOscillator misread
-            # as '10'/'0') and PCB terminal posts sitting directly on wires!
             touches_h = bool(np.any(cc_patch & ext_h_dil[cy:cy1, cx:cx1]))
             touches_v = bool(np.any(cc_patch & ext_v_dil[cy:cy1, cx:cx1]))
-            if (touches_h or touches_v) and (not box.is_red_ink) and _is_hollow_terminal_ring(cc_patch):
-                continue
 
             # --- GUARD 1b2: Non-domain short Pass-2 hallucination attached to circuit wires ---
-            # Prevents Pass-2 2-char symbol hallucinations (e.g. 'TL' inside a JFET/BJT body)
-            # from chewing through wire-connected symbol strokes.
             if (
                 is_pass2
                 and (not box.overlaps_pass1)
@@ -1377,29 +1116,11 @@ def _erase_single_box(
             ):
                 continue
 
-            # --- GUARD 1c: Wire-attached cursive inductor/transformer coil winding ---
-            # Protects multi-loop cursive coil windings (e.g. T2 3-loop coil on tile_02 misread
-            # as vertical '0.0') from ever being erased as text!
-            if (
-                (touches_h or touches_v)
-                and (not box.is_red_ink)
-                and (not box.has_domain_token)
-                and (not is_single_char)
-                and bool(_RE_COIL_CONFUSABLE.fullmatch(raw_s))
-                and _looks_like_wire_attached_coil_cc(
-                    cc_patch, cw=cw, ch=ch, box_long_span=max(bw, bh)
-                )
-            ):
-                continue
-
             # --- Special Red-Ink-Only Erasure inside confirmed red voltage boxes/numbers ---
-            # Runs BEFORE single-char/bridging skips so red digits touching black wires ('-2.9',
-            # '1.9', '0') and Toshiba red voltage box `[ ]` frames lift cleanly with 0px black loss!
             if box.is_red_ink and local_red_mask is not None:
                 in_red = in_pad_mask & local_red_mask[pby0:pby1, pbx0:pbx1]
                 in_red_px = int(np.count_nonzero(in_red))
                 if in_red_px >= 6 and (float(in_red_px) / float(in_pad_area)) >= 0.45:
-                    # Also ensure strictly outside black-wire protection
                     safe_red = in_red & (local_protect[pby0:pby1, pbx0:pbx1] == 0)
                     if np.any(safe_red):
                         prev_nz = int(np.count_nonzero(sub_out[pby0:pby1, pbx0:pbx1][safe_red] > 0))
@@ -1408,10 +1129,6 @@ def _erase_single_box(
                     continue
 
             # --- GUARD 1d: Ultra-low-res dense full-page overview protection ---
-            # On tiny full-page overview scans (e.g. pioneer_sx550_overview.jpg where resistors
-            # are 12x5px and transistor circles are 18x18px), never erase a CC that touches a
-            # wire OR leaks outside a tiny <12px box (protects tiny BJT circles/leads & 10px
-            # resistors from dense OCR boxes without affecting clean vintage GIFs!).
             if is_tiny_overview:
                 if (touches_h or touches_v) and (
                     char_h < _spx("text_rm_small_char_h") or is_single_char or (not box.has_domain_token) or frac_pad < 0.90
@@ -1420,20 +1137,8 @@ def _erase_single_box(
                 if char_h < 12.0 and frac_pad < 0.92:
                     continue
 
-            # --- GUARD 2: Coaxial 2-terminal symbol bridging flag (blocks whole-CC Case A,
-            #     while still allowing narrow-neck Case B to sever a kissing glyph like '6' off 'R59'!) ---
-            is_coaxial_bridge = _is_coaxial_wire_bridging_cc(
-                cc_patch,
-                ext_h_dil[cy:cy1, cx:cx1],
-                ext_v_dil[cy:cy1, cx:cx1],
-                cw=cw,
-                ch=ch,
-            )
-
             # --- GUARD 3: Single-character extra structural guards ---
             if is_single_char:
-                if is_coaxial_bridge:
-                    continue
                 if frac_pad < 0.84:
                     continue
                 if cw > max(56, int(round(char_h * 1.6))) or ch > max(56, int(round(char_h * 1.6))):
@@ -1445,17 +1150,12 @@ def _erase_single_box(
                         single_ch in ("0", "1")
                         and box.det_conf >= 0.38
                         and box.score >= 0.88
-                        and (not _is_hollow_terminal_ring(cc_patch))
                         and (single_ch != "1" or (not touches_v) or cw > int(round(stroke_w * 2.2)))
                         and (single_ch != "0" or (not touches_h and not touches_v))
                     )
                     if (touches_h or touches_v) and not is_safe_pin_digit:
                         continue
-                if _looks_like_ground_symbol(cc_patch, ext_v_dil[cy:cy1, cx:cx1], cw=cw, ch=ch):
-                    continue
 
-            # Only treat an analysis-window edge as an external circuit connection when it is
-            # strictly an INTERIOR window edge (never block letters touching the image border!)
             touches_interior_win_edge = (
                 (cx <= 0 and wx0 > 0)
                 or (cy <= 0 and wy0 > 0)
@@ -1465,7 +1165,7 @@ def _erase_single_box(
 
             # --- GUARD 4: Prose box safety ---
             if box.is_prose:
-                if is_coaxial_bridge or touches_interior_win_edge:
+                if touches_interior_win_edge:
                     continue
                 if (cw >= int(0.82 * bw) and ch <= max(6, int(round(stroke_w * 2.5)))) or (
                     ch >= int(0.82 * bh) and cw <= max(6, int(round(stroke_w * 2.5)))
@@ -1481,7 +1181,7 @@ def _erase_single_box(
             leak_b = max(0, cy1 - pby1)
             max_leak = max(leak_l, leak_r, leak_t, leak_b)
 
-            if (not is_coaxial_bridge) and (
+            if (
                 frac_pad >= 0.72
                 or (
                     (not is_single_char)
@@ -1491,27 +1191,24 @@ def _erase_single_box(
                     and cc_area <= max(480, int(round(char_h * char_h * 1.4)))
                 )
             ):
-                if max_leak <= max(3, int(round(0.18 * char_h))) and (not touches_iec):
+                if max_leak <= max(3, int(round(0.18 * char_h))) and (not touches_frame):
                     prev_nz = int(np.count_nonzero(sub_out[cy:cy1, cx:cx1][cc_patch] > 0))
                     sub_out[cy:cy1, cx:cx1][cc_patch] = 0
                     erased_bin_px += prev_nz
                 else:
-                    safe_m = (in_pad_mask & (~iec_dil[pby0:pby1, pbx0:pbx1])) if touches_iec else in_pad_mask
+                    safe_m = (in_pad_mask & (~frame_dil[pby0:pby1, pbx0:pbx1])) if touches_frame else in_pad_mask
                     if np.any(safe_m):
                         prev_nz = int(np.count_nonzero(sub_out[pby0:pby1, pbx0:pbx1][safe_m] > 0))
                         sub_out[pby0:pby1, pbx0:pbx1][safe_m] = 0
                         erased_bin_px += prev_nz
                 continue
 
-            # --- CASE B: Narrow-Neck Boundary Severing for glyph kissing wire stub / resistor / symbol ---
-            # Also runs when `is_coaxial_bridge` is True (e.g. digit '6' in '1.6K' kissing resistor R59!):
-            # verifies `c_in_patch` ITSELF is NOT a coaxial bridge and keeps a 1px safety buffer at
-            # the contact neck so the resistor zigzag stays 100% intact while '6' is cleanly removed!
+            # --- CASE B: Narrow-Neck Boundary Severing ---
             if (
                 enable_narrow_neck_cut
                 and (not is_tiny_overview)
                 and (not is_single_char)
-                and (not touches_iec)
+                and (not touches_frame)
                 and (box.has_domain_token or box.is_red_ink or (box.det_conf >= 0.36 and box.score >= 0.58))
                 and 0.08 <= frac_pad < 0.72
                 and in_pad_area >= max(16, int(round(stroke_w * stroke_w * 2.5)))
@@ -1543,52 +1240,19 @@ def _erase_single_box(
                     in_y0_r, in_y1_r = int(in_ys.min()), int(in_ys.max()) + 1
                     in_x0_r, in_x1_r = int(in_xs.min()), int(in_xs.max()) + 1
                     sub_in_crop = c_in_patch[in_y0_r:in_y1_r, in_x0_r:in_x1_r]
-                    in_is_bridge = _is_coaxial_wire_bridging_cc(
-                        sub_in_crop,
-                        ext_h_dil[cy + in_y0_r : cy + in_y1_r, cx + in_x0_r : cx + in_x1_r],
-                        ext_v_dil[cy + in_y0_r : cy + in_y1_r, cx + in_x0_r : cx + in_x1_r],
-                        cw=in_w,
-                        ch=in_h,
+                    # Topological 2-terminal bridge invariant: never sever a CC whose removal
+                    # splits the exterior circuit into >= 2 substantial disconnected leads.
+                    c_in_dil = cv2.dilate(c_in_patch.astype(np.uint8), k3, iterations=1) > 0
+                    _, out_lbl, out_st, _ = cv2.connectedComponentsWithStats(
+                        c_out_patch.astype(np.uint8) * 255, connectivity=8
                     )
-                    # Topological 2-terminal symbol bridge guard: if removing `c_in_patch` splits
-                    # `cc_patch` into >= 2 substantial disconnected exterior leads (e.g., an
-                    # inductor coil like T2 misread as "0.0", a zigzag resistor, or a diode),
-                    # `c_in_patch` is a series circuit component — NEVER sever it!
-                    is_topo_bridge = False
-                    if not in_is_bridge:
-                        c_in_dil = cv2.dilate(c_in_patch.astype(np.uint8), k3, iterations=1) > 0
-                        n_out_cc, out_lbl, out_st, _ = cv2.connectedComponentsWithStats(
-                            c_out_patch.astype(np.uint8) * 255, connectivity=8
-                        )
-                        min_lead_area = max(10, int(round(stroke_w * 4.0)))
-                        touched_sig_leads = [
-                            int(oid)
-                            for oid in np.unique(out_lbl[c_in_dil])
-                            if int(oid) > 0 and int(out_st[int(oid), cv2.CC_STAT_AREA]) >= min_lead_area
-                        ]
-                        if len(touched_sig_leads) >= 2:
-                            is_topo_bridge = True
-                        elif not box.has_domain_token:
-                            # Also catch a 2-port symbol sitting inside a closed circuit loop
-                            # (two distinct contact necks at opposite ends of `c_in_patch`).
-                            n_ct, _, ct_st, ct_cent = cv2.connectedComponentsWithStats(
-                                (c_in_patch & c_out_dil).astype(np.uint8) * 255, connectivity=8
-                            )
-                            if n_ct >= 3:
-                                pts = [
-                                    (float(ct_cent[ci][0]), float(ct_cent[ci][1]))
-                                    for ci in range(1, n_ct)
-                                    if int(ct_st[ci, cv2.CC_STAT_AREA]) >= 1
-                                ]
-                                max_ct_sep = 0.0
-                                for ai in range(len(pts)):
-                                    for bi in range(ai + 1, len(pts)):
-                                        d_ab = math.hypot(pts[ai][0] - pts[bi][0], pts[ai][1] - pts[bi][1])
-                                        if d_ab > max_ct_sep:
-                                            max_ct_sep = d_ab
-                                if max_ct_sep >= 0.50 * float(max(in_w, in_h)):
-                                    is_topo_bridge = True
-                    if (not in_is_bridge) and (not is_topo_bridge) and (not is_plus_cross_cc(sub_in_crop)):
+                    min_lead_area = max(10, int(round(stroke_w * 4.0)))
+                    touched_sig_leads = [
+                        int(oid)
+                        for oid in np.unique(out_lbl[c_in_dil])
+                        if int(oid) > 0 and int(out_st[int(oid), cv2.CC_STAT_AREA]) >= min_lead_area
+                    ]
+                    if len(touched_sig_leads) < 2 and (not is_plus_cross_cc(sub_in_crop)):
                         safe_in = c_in_patch & (~c_out_dil)
                         if np.any(safe_in):
                             prev_nz = int(np.count_nonzero(sub_out[cy:cy1, cx:cx1][safe_in] > 0))
@@ -1740,13 +1404,7 @@ def remove_text_from_schematic(
             },
         )
 
-    iec_walls = build_iec_wall_protection_mask(bin_u8, stroke_w=sw, bgr=bgr)
-    filled_symbols = build_filled_symbol_protection_mask(
-        bin_u8,
-        stroke_w=sw,
-        med_char_h=med_char_h,
-        min_wire_length=min_wire_length,
-    )
+    yolo_symbols, frame_walls, symbol_boxes = _build_coarse_yolo_symbol_protection(gray, bin_u8, sw)
 
     # Process eligible boxes in top-to-bottom reading order so when stacked labels touch by 1-2px
     # (e.g. `Q16` above `2SA816`), erasing the upper label detaches the lower label cleanly!
@@ -1757,6 +1415,16 @@ def remove_text_from_schematic(
     total_gray_extra = 0
 
     for box, is_single in eligible_pairs:
+        if (
+            symbol_boxes
+            and (not box.is_red_ink)
+            and _box_heavily_overlaps_symbol(
+                box,
+                symbol_boxes,
+                is_domain_or_prose=(not is_single) and (box.has_domain_token or box.is_prose),
+            )
+        ):
+            continue
         eb, eg = _erase_single_box(
             box,
             is_single_char=is_single,
@@ -1765,8 +1433,8 @@ def remove_text_from_schematic(
             gray=gray,
             bgr=bgr,
             gray_erase_mask=gray_erase_mask,
-            iec_walls=iec_walls,
-            filled_symbols=filled_symbols,
+            yolo_symbols=yolo_symbols,
+            frame_walls=frame_walls,
             extra_protect=extra_protect_mask,
             stroke_w=sw,
             min_wire_length=min_wire_length,
@@ -1989,8 +1657,6 @@ def verify_and_clean_residual_text_pass2(
 __all__ = [
     "TextRemovalBox",
     "TextRemovalResult",
-    "build_filled_symbol_protection_mask",
-    "build_iec_wall_protection_mask",
     "has_ascii_alnum",
     "is_plus_cross_cc",
     "is_symbol_gibberish",
