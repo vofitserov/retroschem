@@ -51,7 +51,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from backend.cv_pipeline import extract_schematic_from_gif
 from backend.models import CVOptions
-from backend.self_improve.gemini_layout_evaluator import (
+from training.pipeline.gemini_layout_evaluator import (
     DEFAULT_GEMINI_LOCATION,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_GEMINI_PROJECT,

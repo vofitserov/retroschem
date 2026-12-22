@@ -20,7 +20,7 @@ Outputs (training/tiles_1000_gt/):
   labels/<tile>.json       full audited label (see LABEL FORMAT below)
   oracle/<tile>.json       golden_eval `oracle_hires` conversion (elements + connections)
   manifest.json            tiles + splits (train / val / eval) - also loadable by
-                           backend.self_improve.golden_eval.evaluate_pipeline_on_golden_set(manifest_path=...)
+                           training.pipeline.golden_eval.evaluate_pipeline_on_golden_set(manifest_path=...)
   yolo/                    YOLO-pose labels (26-class schema, kpt_shape [4,3]) + data.yaml
   ocr/                     OCR crops (gitignored) + ocr/<split>.jsonl crop list
   overlays/                review overlays (gitignored)

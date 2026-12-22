@@ -58,7 +58,7 @@ LOG_PATH = REPO / "tools/ablation_results/scale_tuning.jsonl"
 TUNED_PATH = REPO / "backend/common/scale_params_tuned.json"
 PARAMS_PATH = REPO / "backend/common/scale_params.json"
 
-ALPHAS = ("alpha_trace", "alpha_ic", "alpha_ic_text", "alpha_ports", "alpha_text_rm", "alpha_vec")
+ALPHAS = ("alpha_trace", "alpha_ic", "alpha_ic_text", "alpha_ports", "alpha_text_rm")
 ALPHA_GRID = (0.5, 1.0, 0.25, 0.75)  # 0.0 is the incumbent
 CHECK_KEYS = ("component_f1", "connection_f1", "rare_class_f1")
 TOL_GOLD = 0.002
@@ -227,7 +227,7 @@ def cmd_measure_refs(args: argparse.Namespace) -> int:
 
 def evaluate(params: Dict[str, Any], *, native: bool = True, resampled: bool = True) -> Dict[str, Any]:
     from backend.common.scale import override_params
-    from backend.self_improve.golden_eval import evaluate_pipeline_on_golden_set
+    from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
 
     res: Dict[str, Any] = {}
     t0 = time.perf_counter()

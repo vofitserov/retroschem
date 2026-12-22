@@ -195,7 +195,7 @@ class GTComp:
 
 def load_gt(tile: Dict[str, Any], manifest_dir: Path, w: int, h: int) -> Dict[str, Any]:
     """GT in tile-image pixels. Returns {comps, conns (component-level), nets (pin-level), texts, kind}."""
-    from backend.self_improve import golden_eval as ge
+    from training.pipeline import golden_eval as ge
 
     kind = tile_label_kind(tile)
     out: Dict[str, Any] = {"kind": kind, "comps": [], "conns": [], "nets": [], "texts": []}
@@ -391,7 +391,7 @@ def match_components(gt: List[GTComp], preds: List[Any], geom: List[Tuple[float,
     import numpy as np
     from scipy.optimize import linear_sum_assignment
 
-    from backend.self_improve import golden_eval as ge
+    from training.pipeline import golden_eval as ge
 
     if not gt or not preds:
         return []
@@ -491,7 +491,7 @@ def nearest_pin(pred: Pred, comp: Any, x: float, y: float) -> Optional[Tuple[str
 def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> Dict[str, Any]:
     from backend.cv_pipeline import extract_schematic_from_gif
     from backend.models import CVOptions
-    from backend.self_improve import golden_eval as ge
+    from training.pipeline import golden_eval as ge
 
     tid = tile["tile_id"]
     img_p = resolve(tile.get("image_path") or tile.get("repo_image_path"), Path(manifest_dir))

@@ -62,7 +62,7 @@ def patched(spec: List[Tuple[str, str, Callable]]):
 
 
 def score(spec) -> Dict[str, Any]:
-    from backend.self_improve.golden_eval import evaluate_pipeline_on_golden_set
+    from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
 
     with patched(spec):
         chk = evaluate_pipeline_on_golden_set(manifest_path=CHECK_MANIFEST)

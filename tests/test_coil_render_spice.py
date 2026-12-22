@@ -33,7 +33,7 @@ from backend.models import (
     WireModel,
 )
 from backend.netlist import extract_topology, generate_spice_netlist
-from backend.self_improve.gemini_layout_evaluator import render_schematic_panel
+from training.pipeline.gemini_layout_evaluator import render_schematic_panel
 from backend.simulator import run_simulation
 from backend.vintage_library import (
     GRID_SIZE,

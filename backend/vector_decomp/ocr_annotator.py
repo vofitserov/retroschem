@@ -113,7 +113,6 @@ from ..ocr.raw_box import (
     _split_merged_raw_boxes_with_eocr,
 )
 from ..ocr.preprocess import (
-    _build_iec_wall_protection_mask,
     _clean_stipple_for_ocr,
     _resolve_color_bgr,
     _is_red_ink_bbox,
@@ -251,7 +250,6 @@ __all__ += [
     "_should_keep_bare_value_token",
     "_find_ink_valley_split",
     "_split_merged_raw_boxes_with_eocr",
-    "_build_iec_wall_protection_mask",
     "_clean_stipple_for_ocr",
     "_resolve_color_bgr",
     "_is_red_ink_bbox",

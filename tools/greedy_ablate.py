@@ -51,8 +51,6 @@ CANDIDATES: Dict[str, List[Tuple[str, str, Callable]]] = {
     "unify_ic_frames": [(IC, "_unify_snapped_ic_frames", _noop)],
     "merge_collinear_ic": [("backend.vision_model.tiler", "merge_collinear_ic_detections", lambda dets, img_w, img_h, max_gap_px=22.0: list(dets))],
     # --- other pixel heuristics ---
-    "var_passive_promotion": [("backend.vector_decomp.variable_passive_detector", "detect_variable_passives", lambda *a, **k: {})],
-    "cap_plus_pixel": [("backend.vector_decomp.cap_polarity_detector", "detect_capacitor_plus_marks", lambda *a, **k: {})],
     "coil_refine": [(FUS, "refine_coil_ports_and_taps", lambda *a, **k: {})],
     "crystal_gnd_check": [(FUS, "_crystal_has_physical_gnd_lead", lambda binary, bbox, ports: True)],
     "deterministic_ext_posts": [("backend.vector_decomp.external_ports", "_detect_terminal_post_candidates", _empty)],

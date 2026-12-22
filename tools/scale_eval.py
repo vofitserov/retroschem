@@ -34,7 +34,7 @@ OUT_DIR = REPO / "tools/ablation_results/scale_eval"
 def _run_set(name: str, params: Dict[str, Any]) -> Dict[str, Any]:
     import backend.cv_pipeline as cvp
     from backend.common.scale import override_params
-    from backend.self_improve.golden_eval import evaluate_pipeline_on_golden_set
+    from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
 
     metas: Dict[str, Any] = {}
     orig = cvp.extract_schematic_from_gif

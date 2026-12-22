@@ -1,6 +1,6 @@
 """
-Canonical side-by-side Gemini layout QA evaluation and teacher distillation prompts
-(used by `backend/self_improve/gemini_layout_evaluator.py` and `teacher_distiller.py`).
+Canonical side-by-side Gemini layout QA evaluation prompt
+(used by `training/pipeline/gemini_layout_evaluator.py`).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ IMAGE LAYOUT:
 - LEFT PANEL (`ORIGINAL SCAN`): Authentic scanned vintage electronics schematic tile.
 - RIGHT PANEL (`GENERATED LAYOUT`): Clean vector rendering of the extracted schematic produced by our pipeline.
   Visual markers on GENERATED LAYOUT:
-  • Navy symbols (resistors, pots, caps, polcaps with orange `+`, coils, transformers, diodes, zeners, BJTs, FETs, rectangular DIP/SIP ICs, triangular op-amps, 2-pin/3-pin crystals)
+  • Navy symbols (resistors, pots, caps, polcaps with orange `+`, coils, tapped coils, diodes, zeners, BJTs, FETs, rectangular DIP/SIP ICs, triangular op-amps, 2-pin/3-pin crystals)
   • Green orthogonal wires and solid dark-green junction dots
   • Orange pin numbers on IC / op-amp walls (grey `×` = intentional NC pin)
   • RED OPEN SQUARES on component pins = unconnected/dangling pins!
@@ -28,10 +28,10 @@ STRUCTURED EXTRACTION DIGEST (exact model data rendered on the right panel):
 AUDIT INSTRUCTIONS — inspect systematically top-to-bottom, left-to-right:
 1. **Missing Components (`missing_components`)**:
    - Check EVERY real electronic symbol on ORIGINAL SCAN against GENERATED LAYOUT.
-   - Pay special attention to missed: rectangular ICs, triangular op-amps, **2-pin quartz crystals (`T103`, `X*`, `Y*`: `—|[ ]|—`)**, **3-pin ceramic crystal filters (`Z101`, `Z102`, `CF*`, `10.7MM`: `┴ ┴ / [ ] / ┬`)**, diodes, zeners, transistors (NPN/PNP/JFET/MOSFET), variable resistors (`VR*`), variable caps (`VC*`/`TC*`), transformers/coils, electrolytic caps (`polcap`), resistors, and ground symbols.
+   - Pay special attention to missed: rectangular ICs, triangular op-amps, **2-pin quartz crystals (`T103`, `X*`, `Y*`: `—|[ ]|—`)**, **3-pin ceramic crystal filters (`Z101`, `Z102`, `CF*`, `10.7MM`: `┴ ┴ / [ ] / ┬`)**, diodes, zeners, transistors (NPN/PNP/JFET/MOSFET), variable resistors (`VR*`), variable caps (`VC*`/`TC*`), coils/tapped coils, electrolytic caps (`polcap`), resistors, and ground symbols.
    - Ignore heavily clipped (<50% visible) border fragments, title/note prose, red DC voltage callouts, dashed shield boxes, or rotary switch wafers unless clearly a missed core component.
 2. **Wrong / False-Positive Components (`wrong_components`)**:
-   - Flag wrong symbol classes (e.g. `polcap` vs `cap`, `res` vs `varres`, `diode` vs `zener`, `npn` vs `pnp`, `crystal` misclassified as `cap`/`ind`/`transformer`, `ic` vs `opamp`, duplicate stacked components, or false-positive components created on text/borders/part-type dots).
+   - Flag wrong symbol classes (e.g. `polcap` vs `cap`, `res` vs `varres`, `diode` vs `zener`, `npn` vs `pnp`, `crystal` misclassified as `cap`/`ind`/`ind_tapped`, `ic` vs `opamp`, duplicate stacked components, or false-positive components created on text/borders/part-type dots).
 3. **IC & Op-Amp Pin Accuracy (`ic_pin_accuracy_score` & `ic_pin_errors`)**:
    - Set `ic_pin_accuracy_score` to `null` ONLY if NEITHER the original scan NOR the generated layout contains any IC or op-amp.
    - Otherwise, verify EVERY IC and triangular op-amp pin-by-pin against ORIGINAL SCAN! Report:
@@ -62,25 +62,6 @@ CALIBRATED SCORING RUBRIC (0–100, be strict, consistent, and objective — do 
 
 Return strictly valid JSON conforming to the response schema."""
 
-TEACHER_CROP_VERIFY_PROMPT = (
-    "You are auditing a zoomed 160x160 crop from a vintage electronics schematic.\n"
-    "Context hint: kind={kind}, student_type={comp_type}, "
-    "student_refdes={predicted_refdes}, student_value={predicted_value}.\n"
-    "Identify the centered component's exact class (`comp_type`), any clearly printed RefDes "
-    "(do NOT guess or invent unprinted numbers), nominal value, semiconductor/IC part number, "
-    "whether a capacitor '+' polarity mark is printed and on which side (T/B/L/R), and whether "
-    "it is a variable resistor (`varres`) or variable capacitor (`varcap`). Return strict JSON."
-)
-
-TEACHER_TILE_AUDIT_PROMPT = (
-    "You are auditing a vintage analog schematic tile. Detect EVERY visible electronic "
-    "component symbol with tight 0..1000 normalized bounding boxes [ymin, xmin, ymax, xmax].\n"
-    "Use exact classes: res, varres, cap, polcap, varcap, ind, transformer, antenna, "
-    "diode, zener, npn, pnp, njf, pjf, nmos, pmos, opamp, ic, voltage, gnd, cap_plus, ext_port, ic_pin, crystal.\n"
-    "Record visible printed refdes (never invent unprinted numbers), nominal value, "
-    "part_number, and has_plus_mark/plus_side for polarized capacitors. Return strict JSON."
-)
-
 EVALUATION_PROMPTS = (
     PromptSpec(
         id="layout_eval_qa",
@@ -89,21 +70,5 @@ EVALUATION_PROMPTS = (
         description="Side-by-side original-scan vs generated-layout QA audit with calibrated 0-100 rubric.",
         template=LAYOUT_EVAL_PROMPT_TEMPLATE,
         variables=("schematic_summary",),
-    ),
-    PromptSpec(
-        id="teacher_crop_verify",
-        category="evaluation",
-        version="1.0",
-        description="Zoomed 160x160 single-component verification prompt for self-improve teacher distillation.",
-        template=TEACHER_CROP_VERIFY_PROMPT,
-        variables=("kind", "comp_type", "predicted_refdes", "predicted_value"),
-    ),
-    PromptSpec(
-        id="teacher_tile_audit",
-        category="evaluation",
-        version="1.0",
-        description="Full-tile 26-class teacher audit prompt for mined anomaly tiles.",
-        template=TEACHER_TILE_AUDIT_PROMPT,
-        variables=(),
     ),
 )

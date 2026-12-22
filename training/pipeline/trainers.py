@@ -47,7 +47,7 @@ MODEL_TRAINERS: Dict[str, Dict[str, Any]] = {
 
 EVAL_SUITES: Dict[str, Dict[str, Any]] = {
     "golden": {
-        "cmd": ["-c", "import json; from backend.self_improve.golden_eval import evaluate_pipeline_on_golden_set; r = evaluate_pipeline_on_golden_set(); a = r.get('aggregate', r); print(json.dumps({k: a.get(k) for k in ('composite_score','component_f1','rare_class_f1','value_accuracy','hard_negative_fps')}, indent=2))"],
+        "cmd": ["-c", "import json; from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set; r = evaluate_pipeline_on_golden_set(); a = r.get('aggregate', r); print(json.dumps({k: a.get(k) for k in ('composite_score','component_f1','rare_class_f1','value_accuracy','hard_negative_fps')}, indent=2))"],
         "description": "Frozen 15-tile Golden Eval composite benchmark (never trained on).",
     },
     "eval20": {

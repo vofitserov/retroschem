@@ -21,6 +21,7 @@ import contextlib
 import hashlib
 import json
 import math
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -101,7 +102,17 @@ def _sha256_file(path: Path) -> str:
 
 def _resolve_repo_path(rel_or_abs: str | Path) -> Path:
     p = Path(rel_or_abs)
-    return p if p.is_absolute() else (_REPO_ROOT / p)
+    if p.is_absolute():
+        return p
+    cand = _REPO_ROOT / p
+    if cand.exists():
+        return cand
+    data_root = os.environ.get("RETROSCHEM_DATA_ROOT", "").strip()
+    if data_root:
+        alt = Path(data_root) / p
+        if alt.exists():
+            return alt
+    return cand
 
 
 def _canonical_comp_type(raw_type: Optional[str], refdes: Optional[str] = None) -> str:
@@ -1324,9 +1335,14 @@ def evaluate_pipeline_on_golden_set(
         "ic_pin_numbered_rate": round(rq_ic_pn / rq_ic_pt, 4) if rq_ic_pt else 1.0,
     }
 
-    # Per-brand summary
+    # Per-brand summary (derived dynamically from evaluated manifest tiles)
     by_brand: Dict[str, Dict[str, Any]] = {}
-    for brand in ("pioneer", "yamaha", "toshiba"):
+    brand_order: List[str] = []
+    for r in tile_reports:
+        br = str(r.get("brand") or "").strip()
+        if br and br not in brand_order:
+            brand_order.append(br)
+    for brand in brand_order:
         b_circ = [r for r in circuit_reps if r["brand"] == brand]
         b_hn = [r for r in hn_reps if r["brand"] == brand]
         if not b_circ and not b_hn:

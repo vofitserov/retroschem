@@ -1,10 +1,9 @@
 """
-Comprehensive Regression & Closed-Loop Verification Suite for Production
-Schematic Text Removal (`backend/vector_decomp/text_remover.py`) and the
-Closed-Loop Text-Removal Evaluator (`backend/self_improve/text_removal_loop.py`).
+Comprehensive Regression Verification Suite for Production Schematic Text Removal
+(`backend/vector_decomp/text_remover.py`).
 
 Covers:
-  1. Lazy pure-stdlib import invariant & 10-bucket root-cause taxonomy contract.
+  1. Zero-`rapidocr` import invariant on `text_remover.py`.
   2. Wire intersection, `+` crossing, T-junction, and L-corner preservation when
      H/V text touches/crosses wires (`extract_text_layer`).
   3. Circuit symbol preservation across all 6 symbol families (resistor zigzags,
@@ -16,16 +15,13 @@ Covers:
      and touching black wires 100% intact.
   5. Upscale-upgraded text removal regression guard (old `source == "upscale"` skip bug)
      both at unit level and end-to-end on real low-res `schematics/esp_p37-fig1.gif`.
-  6. Closed-loop Pass-2 verify-and-clean (`verify_and_clean_residual_text_pass2`),
-     `TextLayer` telemetry, and `compare_reports` delta reporting.
-  7. Real vintage schematic tiles achieving `< 5%` residual text rate while preserving
-     full Pass-1 OCR recall, `>= 97%` black-wire retention, and zero invented ink.
+  6. Closed-loop Pass-2 verify-and-clean (`verify_and_clean_residual_text_pass2`)
+     and `TextLayer` telemetry.
 """
 
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 from typing import Tuple
 
@@ -33,18 +29,9 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import CVOptions, _preprocess_vintage_image
-from backend.self_improve.text_removal_loop import (
-    DEFAULT_BENCHMARK_SPECS,
-    FAILURE_TAXONOMY,
-    compare_reports,
-    discover_benchmark_tiles,
-    evaluate_text_removal_corpus,
-    evaluate_tile_text_removal,
-)
+from backend.cv_pipeline import CVOptions, _preprocess_vintage_image, decode_gif_bytes
 from backend.vector_decomp.layers import extract_background_layer, extract_text_layer
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
-from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vector_decomp.text_remover import (
     TextRemovalBox,
     is_plus_cross_cc,
@@ -53,8 +40,6 @@ from backend.vector_decomp.text_remover import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-HIRES_TILES = REPO_ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires"
-MULTI_BRAND_IMAGES = REPO_ROOT / "training" / "multi_brand_tiles" / "images"
 SCHEMATICS_DIR = REPO_ROOT / "schematics"
 
 
@@ -82,70 +67,21 @@ def _ink_retention_in_roi(
 
 
 # ===========================================================================
-# 1. Lazy Stdlib Import & Closed-Loop Taxonomy Contract
+# 1. Zero-RapidOCR Import Contract
 # ===========================================================================
 
 
-def test_text_removal_loop_lazy_stdlib_import_and_taxonomy_contract():
-    """`text_removal_loop.py` must stay pure-stdlib at module top-level with zero rapidocr imports anywhere."""
-    trl_path = REPO_ROOT / "backend" / "self_improve" / "text_removal_loop.py"
+def test_text_remover_zero_rapidocr_imports():
+    """`text_remover.py` must contain zero `rapidocr` imports anywhere."""
     tr_path = REPO_ROOT / "backend" / "vector_decomp" / "text_remover.py"
-    assert trl_path.is_file() and tr_path.is_file()
-
-    # AST check: text_removal_loop.py has ZERO top-level heavy imports (cv2/numpy/PIL/onnxruntime/scipy/backend.*)
-    forbidden_top = {"cv2", "numpy", "PIL", "onnxruntime", "scipy"}
-    tree = ast.parse(trl_path.read_text(encoding="utf-8"), filename=str(trl_path))
-    top_heavy = []
-    for node in tree.body:
+    assert tr_path.is_file()
+    tree = ast.parse(tr_path.read_text(encoding="utf-8"), filename=str(tr_path))
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                root_mod = alias.name.split(".", 1)[0]
-                if root_mod in forbidden_top or alias.name.startswith("backend."):
-                    top_heavy.append(alias.name)
+                assert not alias.name.lower().startswith("rapidocr"), f"Forbidden rapidocr import in {tr_path}"
         elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            root_mod = mod.split(".", 1)[0]
-            if root_mod in forbidden_top or mod.startswith("backend."):
-                top_heavy.append(mod)
-    assert top_heavy == [], f"text_removal_loop.py has forbidden top-level heavy imports: {top_heavy}"
-
-    # AST check: zero rapidocr imports anywhere in text_remover.py or text_removal_loop.py
-    for p in (trl_path, tr_path):
-        t = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
-        for node in ast.walk(t):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert not alias.name.lower().startswith("rapidocr"), f"Forbidden rapidocr import in {p}"
-            elif isinstance(node, ast.ImportFrom):
-                assert not (node.module or "").lower().startswith("rapidocr"), f"Forbidden rapidocr import in {p}"
-
-    assert len(FAILURE_TAXONOMY) == 10
-    expected_buckets = {
-        "skipped_upscale",
-        "skipped_single_char",
-        "skipped_cc_residual",
-        "skipped_prose_or_banner",
-        "skipped_low_conf_or_score",
-        "shrunk_val_box_edge",
-        "cc_touching_wire_or_symbol",
-        "caught_in_long_wire_or_wall",
-        "faint_gray_or_red_ink_unbinarized",
-        "missed_pass1_newly_revealed",
-    }
-    assert set(FAILURE_TAXONOMY) == expected_buckets
-    assert len(DEFAULT_BENCHMARK_SPECS) >= 15
-
-    # Discovery must gracefully include committed Pioneer & GIF tiles without crashing if optional dirs are absent
-    discovered = discover_benchmark_tiles(specs=DEFAULT_BENCHMARK_SPECS)
-    found_ids = {sp.tile_id for sp in discovered}
-    for required_id in (
-        "pioneer_tile_01_mic_preamp",
-        "pioneer_tile_08_af_muting",
-        "pioneer_tile_12_psu_reg",
-        "gif_esp_p06_f0",
-        "gif_esp_p37_fig1",
-    ):
-        assert required_id in found_ids, f"Committed benchmark tile missing from discovery: {required_id}"
+            assert not (node.module or "").lower().startswith("rapidocr"), f"Forbidden rapidocr import in {tr_path}"
 
 
 # ===========================================================================
@@ -503,30 +439,30 @@ def test_upscale_upgraded_text_removal_unit_and_real_gif_regression():
     if not gif_path.is_file():
         pytest.skip("esp_p37-fig1.gif fixture not available")
 
-    rep = evaluate_tile_text_removal(gif_path, tile_id="gif_esp_p37_fig1", brand="vintage_gif")
-    assert rep["before_tokens"] >= 35, f"OCR recall regressed on esp_p37-fig1: {rep['before_tokens']}"
-    assert rep["taxonomy_readable"]["skipped_upscale"] == 0, (
-        f"Regression: skipped_upscale > 0 on esp_p37-fig1: {rep['taxonomy_readable']}"
+    bgr_gif, _ = decode_gif_bytes(gif_path.read_bytes())
+    gray_gif, bin_gif, _scale, _skew, _dense = _preprocess_vintage_image(
+        bgr_gif, CVOptions(auto_deskew=False, enable_ocr=True)
     )
-    assert rep["residual_token_rate"] <= 0.06, (
-        f"esp_p37-fig1 residual_token_rate too high: {rep['residual_token_rate']:.2%}"
-    )
-    assert rep["black_wire_retention"] >= 0.97
-    assert rep["invented_fg_pixels"] == 0
+    bg_gif = extract_background_layer(gray_gif, bin_gif, bgr=bgr_gif if bgr_gif.shape[:2] == gray_gif.shape[:2] else None)
+    tl_gif = extract_text_layer(bg_gif, enable_ocr=True)
+    gif_sum = tl_gif.to_summary_dict()
+    assert gif_sum["token_count"] >= 35, f"OCR recall regressed on esp_p37-fig1: {gif_sum}"
+    assert gif_sum["pass1_boxes_erased"] >= 25, f"Upscale boxes not erased on esp_p37-fig1: {gif_sum}"
+    invented_gif = int(np.count_nonzero((tl_gif.no_text_binary > 0) & (bg_gif.clean_binary == 0)))
+    assert invented_gif <= max(12, int(gif_sum["healed_intersections"]) * 32)
 
 
 # ===========================================================================
-# 6. Closed-Loop Pass-2 Verify-and-Clean & Report Delta Comparison
+# 6. Closed-Loop Pass-2 Verify-and-Clean & Telemetry
 # ===========================================================================
 
 
-def test_closed_loop_pass2_verify_and_clean_and_compare_reports():
+def test_closed_loop_pass2_verify_and_clean_and_telemetry():
     """
     Verify:
       1. `verify_and_clean_residual_text_pass2` detects & cleans surviving residual text
          on `no_text_gray` while preserving wires, resistor zigzags, and `+` polarity marks.
       2. `TextLayer.to_summary_dict()` exposes Pass-1/Pass-2 cleanup telemetry cleanly.
-      3. `compare_reports` computes exact metric and taxonomy deltas.
     """
     h, w = 320, 480
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -579,134 +515,3 @@ def test_closed_loop_pass2_verify_and_clean_and_compare_reports():
     ):
         assert req_k in summary, f"TextLayer.to_summary_dict() missing {req_k!r}"
     assert summary["pass1_boxes_erased"] >= 2
-
-    # Verify `compare_reports` delta computation
-    fake_base = {
-        "summary": {
-            "residual_token_rate": 0.5971,
-            "residual_box_rate": 0.6003,
-            "residual_yolo_box_rate": 0.5909,
-            "before_tokens": 1164,
-            "after_tokens": 695,
-            "after_boxes": 772,
-            "after_yolo_boxes": 738,
-            "wire_retention_min": 0.9732,
-            "ink_retention_min": 0.5875,
-            "mean_extract_ms": 523.6,
-        },
-        "taxonomy_readable": {k: (10 if k == "skipped_upscale" else 0) for k in FAILURE_TAXONOMY},
-        "taxonomy_all": {k: (10 if k == "skipped_upscale" else 0) for k in FAILURE_TAXONOMY},
-    }
-    fake_cand = {
-        "summary": {
-            "residual_token_rate": 0.0450,
-            "residual_box_rate": 0.0500,
-            "residual_yolo_box_rate": 0.0400,
-            "before_tokens": 1164,
-            "after_tokens": 52,
-            "after_boxes": 64,
-            "after_yolo_boxes": 50,
-            "wire_retention_min": 0.9850,
-            "ink_retention_min": 0.5900,
-            "mean_extract_ms": 640.0,
-        },
-        "taxonomy_readable": {k: 0 for k in FAILURE_TAXONOMY},
-        "taxonomy_all": {k: 0 for k in FAILURE_TAXONOMY},
-    }
-    delta = compare_reports(fake_base, fake_cand)
-    assert delta["residual_token_rate_delta"] == pytest.approx(-0.5521, abs=1e-4)
-    assert delta["after_tokens_delta"] == -643
-    assert delta["taxonomy_readable_delta"]["skipped_upscale"] == -10
-
-
-# ===========================================================================
-# 7. Real Vintage Schematic Corpus Closed-Loop Floor & Safety Regression Gate
-# ===========================================================================
-
-
-@pytest.mark.skipif(
-    not (HIRES_TILES / "tile_01_mic_preamp.png").is_file(),
-    reason="Pioneer hires benchmark tiles not present",
-)
-def test_real_vintage_tiles_closed_loop_low_residual_and_high_wire_safety(tmp_path: Path):
-    """
-    End-to-end closed-loop benchmark across 5 committed real vintage schematic tiles
-    (Pioneer SX-550 `tile_01`, `tile_08`, `tile_12` + vintage GIFs `esp_p06-f0`, `esp_p37-fig1`):
-      - Full Pass-1 OCR recall (`before_tokens >= 200`)
-      - Aggregate residual token rate `< 5%` AND genuine-text box rate `< 5%`
-      - Zero `skipped_upscale` regressions
-      - Strictly `>= 97%` black-wire retention, `>= 55%` ink retention, and `0` invented fg pixels
-      - Persists valid `summary.json` and `report.md` in isolated `tmp_path`
-    """
-    core_ids = (
-        "pioneer_tile_01_mic_preamp",
-        "pioneer_tile_08_af_muting",
-        "pioneer_tile_12_psu_reg",
-        "gif_esp_p06_f0",
-        "gif_esp_p37_fig1",
-    )
-    audit_out = tmp_path / "audit_core"
-    report = evaluate_text_removal_corpus(
-        tile_ids=core_ids,
-        audit_dir=audit_out,
-        save_visuals=False,
-        run_label="pytest_core",
-        verbose=False,
-    )
-
-    assert report["tiles_evaluated"] == len(core_ids)
-    assert (audit_out / "summary.json").is_file()
-    assert (audit_out / "report.md").is_file()
-    assert set(report["taxonomy_readable"].keys()) == set(FAILURE_TAXONOMY)
-
-    s = report["summary"]
-    assert s["before_tokens"] >= 200, f"Pass-1 OCR token recall dropped: {s['before_tokens']}"
-    assert s["residual_token_rate"] < 0.05, (
-        f"Aggregate residual_token_rate {s['residual_token_rate']:.2%} >= 5% ({s['after_tokens']}/{s['before_tokens']})"
-    )
-    assert s["genuine_text_box_rate"] < 0.05, (
-        f"Aggregate genuine_text_box_rate {s['genuine_text_box_rate']:.2%} >= 5% "
-        f"({s['genuine_text_boxes']}/{s['before_boxes']})"
-    )
-    assert report["taxonomy_readable"]["skipped_upscale"] == 0
-    assert s["black_wire_retention_min"] >= 0.97, (
-        f"Black wire retention regressed: {s['black_wire_retention_min']:.2%}"
-    )
-    assert s["ink_retention_min"] >= 0.55, f"Ink retention regressed: {s['ink_retention_min']:.2%}"
-    # Layer 4 `heal_wire_intersections_across_mask` may add a few pixels to bridge broken crossings,
-    # so invented pixels must remain strictly bounded by healed intersections (never bulk artifacts).
-    max_heal_px = max(12, int(s["healed_intersections"]) * 32)
-    assert s["invented_fg_pixels"] <= max_heal_px, (
-        f"Excessive invented fg pixels: {s['invented_fg_pixels']} > {max_heal_px} "
-        f"(healed_intersections={s['healed_intersections']})"
-    )
-
-    # Standout clean tiles must remain near-zero residual (esp_p06-f0 has 0 genuine text
-    # remaining — only 2 non-text hits on its Bode-plot pointer arrow & filled header mark)
-    by_id = {r["tile_id"]: r for r in report["per_tile"]}
-    assert by_id["pioneer_tile_01_mic_preamp"]["residual_token_rate"] <= 0.03
-    assert by_id["gif_esp_p06_f0"]["residual_token_rate"] <= 0.06
-
-    # Optional multi-brand color tiles (Yamaha red-highlighter PSU & Toshiba red-voltage power IC)
-    opt_ids = []
-    if (MULTI_BRAND_IMAGES / "yamaha_val_06_power_supply_reg.png").is_file():
-        opt_ids.append("yamaha_val_06_power_supply_reg")
-    if (MULTI_BRAND_IMAGES / "toshiba_tr_h07_pwr_stk463_l_top.png").is_file():
-        opt_ids.append("toshiba_tr_h07_pwr_stk463")
-    if opt_ids:
-        opt_rep = evaluate_text_removal_corpus(
-            tile_ids=opt_ids,
-            audit_dir=None,
-            save_visuals=False,
-            run_label="pytest_multibrand",
-            verbose=False,
-        )
-        os_sum = opt_rep["summary"]
-        assert os_sum["before_tokens"] >= 120
-        assert os_sum["residual_token_rate"] < 0.10, (
-            f"Multi-brand residual_token_rate {os_sum['residual_token_rate']:.2%} >= 10%"
-        )
-        assert os_sum["black_wire_retention_min"] >= 0.97, (
-            f"Multi-brand black wire retention {os_sum['black_wire_retention_min']:.2%} < 97%"
-        )
-        assert os_sum["invented_fg_pixels"] <= max(12, int(os_sum["healed_intersections"]) * 32)

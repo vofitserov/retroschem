@@ -12,7 +12,9 @@ One clean entry point for every dataset, prompt, training, and evaluation workfl
   python training/cli.py label --target tiles [-- ...]
   python training/cli.py build-dataset --model pose|text|ocr|all [-- ...]
   python training/cli.py train --model pose|text|ocr|all [--eval-only] [-- ...]
-  python training/cli.py eval --suite golden|eval20|val80|ports|transistors|all
+  python training/cli.py eval --suite golden|eval20|val80|ports|transistors|coils|all
+  python training/cli.py promote --model pose|text|ocr --candidate PATH [--version TAG] [--dry-run]
+  python training/cli.py rollback --model pose|text|ocr [--version TAG] [--dry-run]
 """
 
 from __future__ import annotations
@@ -35,6 +37,12 @@ from training.pipeline.datasets import (
     build_dataset,
     extract_tiles,
     run_labeling,
+)
+from training.pipeline.model_registry import (
+    MODEL_SPECS,
+    evaluate_and_promote,
+    get_registry_status,
+    rollback_model,
 )
 from training.pipeline.prompts import get_prompt, list_prompts
 from training.pipeline.trainers import (
@@ -129,6 +137,95 @@ def _cmd_prompts(args: argparse.Namespace) -> int:
     return 0
 
 
+_MODEL_KIND_ALIASES = {
+    "pose": "yolo_pose",
+    "yolo_pose": "yolo_pose",
+    "text": "yolo_text",
+    "yolo_text": "yolo_text",
+    "ocr": "electronics_ocr",
+    "electronics_ocr": "electronics_ocr",
+}
+
+
+def _resolve_model_kind(raw: str) -> str:
+    kind = _MODEL_KIND_ALIASES.get(str(raw).strip().lower())
+    if kind not in MODEL_SPECS:
+        raise ValueError(f"Unknown model {raw!r}; expected one of {sorted(_MODEL_KIND_ALIASES)}")
+    return kind
+
+
+def _cmd_promote(args: argparse.Namespace) -> int:
+    kind = _resolve_model_kind(args.model)
+    meta = {}
+    if args.version:
+        meta["version"] = args.version
+    if args.notes:
+        meta["notes"] = args.notes
+    res = evaluate_and_promote(
+        kind,  # type: ignore[arg-type]
+        Path(args.candidate),
+        metadata=meta or None,
+        weights_dir=Path(args.weights_dir) if args.weights_dir else None,
+        max_tiles=args.max_tiles,
+        dry_run=bool(args.dry_run),
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        if res.get("dry_run"):
+            verdict = "WOULD PROMOTE" if res.get("would_promote") else "WOULD REJECT"
+            print(
+                f"[registry] {verdict} {kind} candidate={res.get('candidate_version')} "
+                f"(active={res.get('active_version')}, failed_gates={res.get('failed_gates')})"
+            )
+        elif res.get("promoted"):
+            print(
+                f"[registry] PROMOTED {kind} {res.get('previous_version')} -> {res.get('version')} "
+                f"(sha256={(res.get('sha256') or '')[:12]})"
+            )
+        else:
+            print(
+                f"[registry] REJECTED {kind} candidate={res.get('candidate_version')} "
+                f"(active={res.get('active_version')}, failed_gates={res.get('failed_gates')})"
+            )
+    ok = bool(res.get("would_promote")) if res.get("dry_run") else bool(res.get("promoted"))
+    return 0 if ok else 1
+
+
+def _cmd_rollback(args: argparse.Namespace) -> int:
+    kind = _resolve_model_kind(args.model)
+    wdir = Path(args.weights_dir) if args.weights_dir else None
+    if args.dry_run:
+        st = get_registry_status(weights_dir=wdir, initialize=False)
+        info = (st.get("active_models") or {}).get(kind, {})
+        payload = {
+            "dry_run": True,
+            "model_kind": kind,
+            "active_version": info.get("active_version"),
+            "requested_target": args.version,
+            "available_versions": info.get("available_versions", []),
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(
+                f"[registry] DRY-RUN rollback {kind}: active={payload['active_version']} "
+                f"target={payload['requested_target'] or '(previous)'} "
+                f"available={payload['available_versions']}"
+            )
+        return 0
+
+    res = rollback_model(kind, target_version=args.version, weights_dir=wdir)
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(
+            f"[registry] ROLLED BACK {kind} {res.get('previous_version')} -> {res.get('active_version')} "
+            f"(sha256={(res.get('sha256') or '')[:12]})"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="training/cli.py",
@@ -189,6 +286,28 @@ def build_parser() -> argparse.ArgumentParser:
     s_ev.add_argument("--dry-run", action="store_true")
     s_ev.add_argument("extra", nargs=argparse.REMAINDER, help="Pass-through args after `--`.")
     s_ev.set_defaults(func=lambda a: run_eval(a.suite, _strip_dd(a.extra), dry_run=a.dry_run))
+
+    # promote
+    model_choices = sorted(_MODEL_KIND_ALIASES)
+    s_pm = sub.add_parser("promote", help="Evaluate a candidate ONNX against Golden Eval gates and atomically promote.")
+    s_pm.add_argument("--model", choices=model_choices, required=True, help="Model kind (pose/text/ocr or registry key).")
+    s_pm.add_argument("--candidate", required=True, help="Path to candidate ONNX weights file.")
+    s_pm.add_argument("--version", default=None, help="Optional explicit version tag (defaults to v8_*/v2_*/v1_*).")
+    s_pm.add_argument("--notes", default=None, help="Optional promotion notes stored in registry metadata.")
+    s_pm.add_argument("--max-tiles", type=int, default=None, help="Optional cap on Golden Eval tiles.")
+    s_pm.add_argument("--weights-dir", default=None, help="Optional override for weights/registry directory.")
+    s_pm.add_argument("--dry-run", action="store_true", help="Evaluate promotion gates without modifying active weights.")
+    s_pm.add_argument("--json", action="store_true", help="Emit JSON result.")
+    s_pm.set_defaults(func=_cmd_promote)
+
+    # rollback
+    s_rb = sub.add_parser("rollback", help="Atomically roll back an active ONNX model to a previous snapshot.")
+    s_rb.add_argument("--model", choices=model_choices, required=True, help="Model kind (pose/text/ocr or registry key).")
+    s_rb.add_argument("--version", "--target-version", dest="version", default=None, help="Target snapshot version (default: previous).")
+    s_rb.add_argument("--weights-dir", default=None, help="Optional override for weights/registry directory.")
+    s_rb.add_argument("--dry-run", action="store_true", help="Inspect rollback target without modifying active weights.")
+    s_rb.add_argument("--json", action="store_true", help="Emit JSON result.")
+    s_rb.set_defaults(func=_cmd_rollback)
 
     return p
 

@@ -26,7 +26,7 @@ Pipeline Phases (`--phase catalog|slice|harvest|verify|all`):
        of every included IC/op-amp (clipped only at physical image borders) and
        >= 16px clearance from every excluded IC/op-amp.
      - Strictly enforces ZERO spatial overlap and ZERO SHA-256 overlap with
-       `backend.self_improve.golden_eval.load_golden_exclusions()`.
+       `training.pipeline.golden_eval.load_golden_exclusions()`.
      - Selects EXACTLY 1,000 diverse, circuit-rich tiles balanced across all 14 scans
        (keeping 100% of non-val-seam IC/op-amp tiles), creates a spatially disjoint
        stratified `train` (~900) / `val` (~100) split, and saves lossless PNGs in
@@ -79,7 +79,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.cv_pipeline import CVOptions, detect_page_orientation_90, rotate_image_ccw
-from backend.self_improve.golden_eval import load_golden_exclusions
+from training.pipeline.golden_eval import load_golden_exclusions
 from backend.vector_decomp.ic_pin_extractor import (
     _detect_circled_ic_pin_badges,
     _strip_chromatic_red_pink,

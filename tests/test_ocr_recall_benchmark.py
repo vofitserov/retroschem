@@ -33,7 +33,7 @@ import numpy as np
 import pytest
 
 from backend.cv_pipeline import CVOptions, _preprocess_vintage_image
-from backend.self_improve.golden_eval import (
+from training.pipeline.golden_eval import (
     DEFAULT_GOLDEN_MANIFEST_PATH,
     load_golden_exclusions,
 )
