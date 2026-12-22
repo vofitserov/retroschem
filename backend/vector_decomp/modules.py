@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
@@ -35,6 +35,70 @@ class _UnionFind:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
             self.parent[rb] = ra
+
+
+_TRANSISTOR_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+
+
+def _name_module_from_composition(
+    cl_els: Sequence[DetectedElement],
+    mod_idx: int,
+) -> str:
+    """Derive a generic semantic module name from component-type composition and detected part numbers."""
+    type_counts: Counter[str] = Counter(el.comp_type for el in cl_els)
+    unique_pns = list(dict.fromkeys(el.part_number.upper() for el in cl_els if el.part_number))
+
+    def _pick_pns(preferred_types: Sequence[str], limit: int = 2) -> List[str]:
+        pref = list(
+            dict.fromkeys(
+                el.part_number.upper()
+                for el in cl_els
+                if el.part_number and el.comp_type in preferred_types
+            )
+        )
+        return (pref or unique_pns)[:limit]
+
+    has_coupled = any((el.annotations or {}).get("magnetic_group_id") for el in cl_els)
+    n_ind = type_counts["ind"] + type_counts["ind_tapped"]
+    n_diodes = type_counts["diode"] + type_counts["zener"]
+    n_tx = sum(type_counts[t] for t in _TRANSISTOR_TYPES)
+
+    if type_counts["antenna"] > 0:
+        tags = _pick_pns(("njf", "pjf", "npn", "pnp", "ic", "crystal"))
+        return f"RF Front-End Stage ({', '.join(tags)})" if tags else "RF Front-End Stage"
+
+    if type_counts["ic"] > 0:
+        tags = _pick_pns(("ic",))
+        base = "RF/IF IC Stage" if (type_counts["crystal"] > 0 or n_ind >= 2 or has_coupled) else "IC Stage"
+        return f"{base} ({', '.join(tags)})" if tags else f"{base} {mod_idx}"
+
+    if type_counts["opamp"] + type_counts["opamp2"] > 0:
+        tags = _pick_pns(("opamp", "opamp2"))
+        return f"Op-Amp Stage ({', '.join(tags)})" if tags else f"Op-Amp Stage {mod_idx}"
+
+    if (
+        (type_counts["zener"] >= 1 and (n_diodes >= 2 or type_counts["polcap"] >= 1))
+        or (type_counts["diode"] >= 4 and type_counts["polcap"] >= 1)
+    ):
+        tags = _pick_pns(("zener", "diode", "npn", "pnp"))
+        return f"Power Supply / Regulator ({', '.join(tags)})" if tags else "Power Supply / Regulator"
+
+    if type_counts["crystal"] >= 1 or type_counts["varcap"] >= 1 or has_coupled or n_ind >= 2:
+        tags = _pick_pns(("njf", "pjf", "npn", "pnp", "crystal"))
+        return f"RF / Tuned Stage ({', '.join(tags)})" if tags else f"RF / Tuned Stage {mod_idx}"
+
+    if n_tx > 0:
+        tags = _pick_pns(_TRANSISTOR_TYPES)
+        return f"Transistor Stage ({', '.join(tags)})" if tags else f"Transistor Stage {mod_idx}"
+
+    if n_diodes > 0:
+        tags = _pick_pns(("zener", "diode"))
+        return f"Diode Stage ({', '.join(tags)})" if tags else f"Diode Stage {mod_idx}"
+
+    if unique_pns:
+        return f"Analog Stage {mod_idx} ({', '.join(unique_pns[:2])})"
+
+    return f"Subcircuit Module {mod_idx}"
 
 
 def cluster_detected_modules(
@@ -109,35 +173,7 @@ def cluster_detected_modules(
         x1 = min(float(img_w), max(el.bbox[0] + el.bbox[2] for el in cl_els) + pad)
         y1 = min(float(img_h), max(el.bbox[1] + el.bbox[3] for el in cl_els) + pad)
 
-        pns = [el.part_number.upper() for el in cl_els if el.part_number]
-        types = [el.comp_type for el in cl_els]
-        unique_pns = list(dict.fromkeys(pns))
-
-        if any("TA7136" in p for p in unique_pns):
-            name = "Phono EQ / Op-Amp Stage (TA7136P)"
-        elif any("HA1137" in p for p in unique_pns):
-            name = "FM IF Amplifier Stage (HA1137)"
-        elif any("HA1156" in p for p in unique_pns):
-            name = "FM MPX Stereo Decoder (HA1156)"
-        elif any("HA1196" in p or "HA1138" in p for p in unique_pns):
-            name = f"AM/FM Tuner IC Stage ({unique_pns[0]})"
-        elif any("2SK" in p for p in unique_pns) or "antenna" in types:
-            tag = next((p for p in unique_pns if "2SK" in p), None)
-            name = f"RF Front-End Stage ({tag})" if tag else "RF Front-End Stage"
-        elif any("WZ-" in p or "2SD313" in p or "2SB507" in p for p in unique_pns) or (
-            "zener" in types and sum(1 for t in types if t in ("diode", "zener")) >= 2
-        ):
-            tag = next((p for p in unique_pns if "WZ-" in p or "2SD" in p), None)
-            name = f"Power Supply / Regulator ({tag})" if tag else "Power Supply / Regulator"
-        elif "opamp" in types or "opamp2" in types:
-            name = f"Op-Amp Stage ({unique_pns[0]})" if unique_pns else f"Op-Amp Stage {mod_idx}"
-        elif "transformer" in types:
-            name = f"RF/IF Transformer Stage {mod_idx}"
-        elif unique_pns:
-            top_pns = ", ".join(unique_pns[:2])
-            name = f"Analog Stage {mod_idx} ({top_pns})"
-        else:
-            name = f"Subcircuit Module {mod_idx}"
+        name = _name_module_from_composition(cl_els, mod_idx)
 
         modules.append(
             {

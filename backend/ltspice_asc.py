@@ -18,6 +18,7 @@ from collections import defaultdict
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from .common.part_registry import lookup_part_spice_model
 from .models import (
     ComponentModel,
     JunctionModel,
@@ -1093,9 +1094,9 @@ def export_ltspice_asc(
 
     if include_models:
         for m in used_models:
-            info = VINTAGE_MODELS.get(m)
-            if info and info.get("spice_card", "").startswith(".model"):
-                lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{info['spice_card']}")
+            card = lookup_part_spice_model(m, generic_fallback=True)
+            if card and card.startswith(".model"):
+                lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{card}")
                 directive_y += 24
 
     return "\n".join(lines) + "\n"

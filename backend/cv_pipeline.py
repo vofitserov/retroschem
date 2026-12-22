@@ -292,19 +292,33 @@ def detect_page_orientation_90(bgr: np.ndarray) -> int:
         return 0
 
     _schem_words = re.compile(
-        r"(?:SCHEM(?:ATIC)?|DIAGRAM|TRANSIS(?:TOR)?|DIODE|RESISTOR|CAPACITOR|POWER|SUPPLY|TUNER|AMPLIF(?:IER)?|AMP|"
-        r"DRIVER|SWITCH|SELECTOR|VOLTAGE|POINT|MODEL|SERIAL|NOTE|CAUTION|SECTION|CIRCUIT|BOARD|CANAD(?:A|IAN)|"
-        r"BLOCK|STEREO|MONO|PHONO|TAPE|AUX|SPEAKER|PRE|MAIN|TONE|CONTROL|VOLUME|BALANCE|FILTER|GENERAL|"
-        r"MUTING|PROTECT|RELAY|METER|LAMP|FUSE|GROUND|GND|INPUT|OUTPUT|CHASSIS|FRONT|REAR|RECEIVER|"
-        r"CONNECTION|CONNECT|TERMINAL|PART|VALUE|TYPE|UNIT|WATT|OHM|VOLT|FREQ|YAMAHA|PIONEER|TOSHIBA)"
+        r"(?:SCHEM(?:ATIC)?|DIAGRAM|TRANSIS(?:TOR)?|DIODE|RESISTOR|CAPACITOR|INDUCTOR|POWER|SUPPLY|"
+        r"TUNER|AMPLIF(?:IER)?|AMP|DRIVER|SWITCH|SELECTOR|VOLTAGE|CURRENT|POINT|MODEL|SERIAL|NOTE|"
+        r"CAUTION|SECTION|CIRCUIT|BOARD|BLOCK|STEREO|MONO|PHONO|TAPE|AUX|SPEAKER|PRE|MAIN|TONE|"
+        r"CONTROL|VOLUME|BALANCE|FILTER|GENERAL|MUTING|PROTECT|RELAY|METER|LAMP|FUSE|GROUND|"
+        r"INPUT|OUTPUT|CHASSIS|FRONT|REAR|RECEIVER|CONNECTION|CONNECT|TERMINAL|PART|VALUE|TYPE|"
+        r"UNIT|WATT|OHM|VOLT|FREQ|SIGNAL|STAGE|BIAS|REGULAT|OSCILLAT)"
     )
     _schem_subtok = re.compile(
-        r"(?:^|[^A-Z0-9])(?:2S[ABCDKJ]\d{2,4}|1S\d{4}|1N\d{3,4}|[HWB]Z-?\d{1,3}[A-Z]?|W0[36][A-Z]|"
-        r"(?:TR|IC|VR|VC|ZD|CR)[1-9]\d{0,3}|[RCLQD][1-9]\d{1,3}|\d+(?:\.\d+)?(?:KHZ|MHZ|[KMP]F|[KMG]|UH|MH|MV|V))(?=$|[^A-Z0-9])"
+        r"(?:^|[^A-Z0-9])(?:"
+        r"(?:XTAL|ANT|VR|RV|VC|TC|TR|ZD|CR|IC|CF|SW|TP)[1-9]\d{0,3}[A-Z]?"
+        r"|[RCLQDU][1-9]\d{0,3}[A-Z]?"
+        r"|[TJXYZ][1-9]\d{1,3}[A-Z]?"
+        r"|\d+(?:\.\d+)?(?:GHZ|MHZ|KHZ|HZ|[UNPM]F|PF|NF|UF|UH|MH|MV|KV|MA|UA|OHM|MEG|[KMGV])"
+        r"|GND|VCC|VDD|VEE|VSS|VIN|VOUT|OUT|IN|AC|DC"
+        r")(?=$|[^A-Z0-9])"
     )
 
     def _upright_read_score(txt: str, conf: float) -> float:
-        s = (txt or "").strip().upper()
+        s = (
+            (txt or "")
+            .strip()
+            .replace("\u00b5", "U")
+            .replace("\u03bc", "U")
+            .replace("\u2126", "OHM")
+            .replace("\u03a9", "OHM")
+            .upper()
+        )
         alnum = re.sub(r"[^A-Z0-9]", "", s)
         if len(alnum) < 2 or all(ch in "018HINOXSZ" for ch in alnum):
             return 0.0

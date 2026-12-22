@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from .common.part_registry import resolve_vintage_model
 from .erc_validator import run_erc
 from .models import ComponentModel, SchematicModel, SimulationRequest
 from .netlist import ExtractedTopology, extract_topology
@@ -252,7 +253,8 @@ class _MNACircuit:
                 self.devices.append(_CompiledDevice(comp, nodes, val_num=spec["dc"], params=spec))
             elif comp.type in ("diode", "zener"):
                 mname = (comp.model or comp.value or ("1N4733A" if comp.type == "zener" else "1N4148")).strip()
-                info = VINTAGE_MODELS.get(mname)
+                resolved = resolve_vintage_model(mname)
+                info = resolved[1] if resolved else None
                 if not info or info["kind"] not in ("diode", "zener"):
                     info = VINTAGE_MODELS["1N4733A" if comp.type == "zener" else "1N4148"]
                 p = dict(info["params"])
@@ -260,7 +262,8 @@ class _MNACircuit:
                 self.devices.append(_CompiledDevice(comp, nodes, params=p))
             elif comp.type in ("npn", "pnp"):
                 mname = (comp.model or comp.value or ("2N3906" if comp.type == "pnp" else "2N2222")).strip()
-                info = VINTAGE_MODELS.get(mname)
+                resolved = resolve_vintage_model(mname)
+                info = resolved[1] if resolved else None
                 if not info or info["kind"] != comp.type:
                     info = VINTAGE_MODELS["2N3906" if comp.type == "pnp" else "2N2222"]
                 p = dict(info["params"])
@@ -268,7 +271,8 @@ class _MNACircuit:
                 self.devices.append(_CompiledDevice(comp, nodes, params=p))
             elif comp.type in ("njf", "pjf"):
                 mname = (comp.model or comp.value or ("2N5460" if comp.type == "pjf" else "2N5457")).strip()
-                info = VINTAGE_MODELS.get(mname)
+                resolved = resolve_vintage_model(mname)
+                info = resolved[1] if resolved else None
                 if not info or info["kind"] != comp.type:
                     info = VINTAGE_MODELS["2N5460" if comp.type == "pjf" else "2N5457"]
                 p = dict(info["params"])
@@ -276,7 +280,8 @@ class _MNACircuit:
                 self.devices.append(_CompiledDevice(comp, nodes, params=p))
             elif comp.type in ("nmos", "pmos"):
                 mname = (comp.model or comp.value or ("BS250" if comp.type == "pmos" else "2N7000")).strip()
-                info = VINTAGE_MODELS.get(mname)
+                resolved = resolve_vintage_model(mname)
+                info = resolved[1] if resolved else None
                 if not info or info["kind"] != comp.type:
                     info = VINTAGE_MODELS["BS250" if comp.type == "pmos" else "2N7000"]
                 p = dict(info["params"])
@@ -284,14 +289,16 @@ class _MNACircuit:
                 self.devices.append(_CompiledDevice(comp, nodes, params=p))
             elif comp.type in ("opamp", "opamp2"):
                 mname = (comp.model or comp.value or "uA741").strip()
-                info = VINTAGE_MODELS.get(mname)
-                if not info or info["kind"] != "opamp":
+                resolved = resolve_vintage_model(mname)
+                info = resolved[1] if resolved else None
+                if not info or info["kind"] not in ("opamp", "opamp2"):
                     info = VINTAGE_MODELS["uA741"]
                 p = dict(info["params"])
                 self.devices.append(_CompiledDevice(comp, nodes, params=p))
             elif comp.type == "ic":
-                mname = (comp.part_number or comp.model or comp.value or "HA1137").strip()
-                info = VINTAGE_MODELS.get(mname)
+                mname = (comp.part_number or comp.model or comp.value or "IC").strip()
+                resolved = resolve_vintage_model(mname)
+                info = resolved[1] if resolved else None
                 p = dict(info["params"]) if (info and isinstance(info.get("params"), dict)) else {}
                 p.setdefault("Rin", 100e3)
                 p.setdefault("Rout", 10e3)
