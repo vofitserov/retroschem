@@ -29,6 +29,7 @@ from backend.vector_decomp.schema import (
     DetectedElement,
     VectorGraph,
 )
+from backend.vision_model.detector import suppress_crystal_cross_class_conflicts
 from backend.vision_model.polarity_tta import part_number_overrides_polarity
 from backend.vision_model.schema import VisionDetection, VisionResult
 import logging
@@ -114,6 +115,8 @@ def _filter_and_dedup_vision_detections(
     detections: Sequence[VisionDetection],
     vg: VectorGraph,
     vision_conf_thresh: float,
+    *,
+    collinear_ics_merged: bool = False,
 ) -> List[Tuple[VisionDetection, Optional[Tuple[str, float]]]]:
     """
     Filter low-confidence vision detections and resolve overlapping
@@ -150,10 +153,14 @@ def _filter_and_dedup_vision_detections(
                 continue
         filtered.append(det)
 
-    # Unify any co-linear wide DIP IC box fragments (e.g. left/right halves of a 16-pin DIP)
-    from backend.vision_model.tiler import merge_collinear_ic_detections
+    if not collinear_ics_merged:
+        # Unify any co-linear wide DIP IC box fragments (e.g. left/right halves of a 16-pin DIP)
+        from backend.vision_model.tiler import merge_collinear_ic_detections
 
-    filtered = merge_collinear_ic_detections(filtered, 0, 0)
+        filtered = merge_collinear_ic_detections(filtered, 0, 0)
+
+    # Resolve cross-class crystal conflicts (vs IC/cap/polcap/opamp/ind) via shared detector helper
+    filtered = suppress_crystal_cross_class_conflicts(filtered)
 
     # Sort descending by confidence; prioritize wide ICs (NOT low-conf crystals!)
     filtered.sort(
@@ -166,52 +173,13 @@ def _filter_and_dedup_vision_detections(
 
     kept: List[VisionDetection] = []
     alt_class: List[Optional[Tuple[str, float]]] = []
-    _xtal_sub_types = frozenset({"cap", "polcap", "opamp", "opamp2", "ind"})
 
     for det in filtered:
         suppressed = False
-        evict_indices: List[int] = []
         dfam = _family_of(det.comp_type)
-        d_area = float(max(1, det.bbox[2] * det.bbox[3]))
         for idx, prev in enumerate(kept):
             iou, contain, cdist = _bbox_metrics(det.bbox, prev.bbox)
             pfam = _family_of(prev.comp_type)
-            p_area = float(max(1, prev.bbox[2] * prev.bbox[3]))
-
-            # Confident IC absorbs overlapping lower-conf false-positive crystal
-            if (
-                prev.comp_type == "ic"
-                and prev.confidence >= 0.35
-                and det.comp_type == "crystal"
-                and det.confidence < prev.confidence
-                and (contain >= 0.45 or iou >= 0.25)
-            ):
-                suppressed = True
-                break
-
-            # Higher-conf crystal (2-pin/3-pin ceramic filter) suppresses overlapping cap/polcap/opamp/ind
-            if (
-                prev.comp_type == "crystal"
-                and prev.confidence >= 0.28
-                and det.comp_type in _xtal_sub_types
-                and (iou >= 0.22 or contain >= 0.55)
-            ):
-                suppressed = True
-                break
-
-            # Confident crystal that strictly encloses a much smaller plate-cap sub-box (e.g. Z101 10.7MM
-            # enclosing `c2`!) evicts the sub-box; same-size higher-conf cap/polcap suppresses false crystal!
-            if (
-                det.comp_type == "crystal"
-                and det.confidence >= 0.28
-                and prev.comp_type in _xtal_sub_types
-            ):
-                if p_area <= 0.55 * d_area and contain >= 0.65 and det.confidence >= prev.confidence - 0.35:
-                    evict_indices.append(idx)
-                    continue
-                if prev.comp_type in ("cap", "polcap") and p_area > 0.55 * d_area and (iou >= 0.45 or contain >= 0.68):
-                    suppressed = True
-                    break
 
             same_fam = dfam == pfam
             max_dim = float(max(det.bbox[2], det.bbox[3], prev.bbox[2], prev.bbox[3], 1))
@@ -242,10 +210,6 @@ def _filter_and_dedup_vision_detections(
                     break
 
         if not suppressed:
-            if evict_indices:
-                for e_idx in reversed(evict_indices):
-                    kept.pop(e_idx)
-                    alt_class.pop(e_idx)
             kept.append(det)
             alt_class.append(None)
 
@@ -1721,7 +1685,12 @@ def fuse_vision_and_vector_geometry(
     assert vision_res is not None
 
     # 1. Convert filtered & cross-class-NMS'd VisionDetections -> DetectedElements
-    kept_vis = _filter_and_dedup_vision_detections(vision_res.detections, vg, vision_conf_thresh)
+    kept_vis = _filter_and_dedup_vision_detections(
+        vision_res.detections,
+        vg,
+        vision_conf_thresh,
+        collinear_ics_merged=bool(getattr(vision_res, "_collinear_ics_merged", False)),
+    )
     vis_elements: List[DetectedElement] = [
         _vision_det_to_element(det, alt) for det, alt in kept_vis
     ]

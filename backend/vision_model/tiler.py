@@ -18,6 +18,7 @@ import numpy as np
 
 from backend.vision_model.detector import infer_rotation_from_keypoints
 from backend.vision_model.schema import (
+    VisionCapPlus,
     VisionCrossing,
     VisionDetection,
     VisionJunction,
@@ -851,7 +852,7 @@ class _TileDetectionCandidate:
 
 @dataclass
 class _TilePointCandidate:
-    kind: str  # "junction" or "crossing"
+    kind: str  # "junction", "crossing", or "cap_plus"
     x: float
     y: float
     confidence: float
@@ -1147,6 +1148,7 @@ def _stitch_component_candidates(
     fallback_candidates: Optional[List[_TileDetectionCandidate]] = None,
     fallback_cover_iou: float = 0.20,
     fallback_cover_dist_ratio: float = 0.40,
+    _run_collinear_ic_merge: bool = True,
 ) -> List[VisionDetection]:
     """
     Deduplicate & fuse Keep-Core component detections across overlapping tiles
@@ -1310,27 +1312,29 @@ def _stitch_component_candidates(
                 same_class_iou=same_class_iou,
                 cross_class_iou=cross_class_iou,
                 fallback_candidates=None,
+                _run_collinear_ic_merge=False,
             )
             final_dets.extend(rescued)
 
     # Pass 4: Unify any co-linear wide DIP IC fragments split across tile seams
-    final_dets = merge_collinear_ic_detections(final_dets, img_w, img_h)
+    if _run_collinear_ic_merge:
+        final_dets = merge_collinear_ic_detections(final_dets, img_w, img_h)
 
     return final_dets
 
 
-def _deduplicate_junctions_and_crossings(
+def _cluster_tile_point_candidates(
     candidates: List[_TilePointCandidate],
     *,
     radius_px: float = 14.0,
-) -> Tuple[List[VisionJunction], List[VisionCrossing]]:
+) -> List[Tuple[str, float, float, float, Tuple[int, int, int, int]]]:
     """
-    Deduplicate junctions and crossings across overlapping tiles within ``radius_px``
-    using an O(N) spatial hash, keeping mutual junction-vs-crossing exclusivity and
+    Deduplicate tile point candidates within ``radius_px`` using an O(N) spatial hash,
     performing weighted coordinate refinement for same-kind cross-tile duplicates.
+    Returns ``(kind, x, y, confidence, bbox)`` tuples.
     """
     if not candidates:
-        return [], []
+        return []
 
     candidates.sort(
         key=lambda c: (c.confidence, c.centeredness),
@@ -1387,20 +1391,51 @@ def _deduplicate_junctions_and_crossings(
         )
         grid[(gx, gy)].append(new_idx)
 
+    return [
+        (
+            str(entry[0]),
+            float(entry[1]) / float(entry[3]),  # type: ignore[arg-type]
+            float(entry[2]) / float(entry[3]),  # type: ignore[arg-type]
+            float(entry[4]),  # type: ignore[arg-type]
+            entry[5],  # type: ignore[assignment]
+        )
+        for entry in accepted
+    ]
+
+
+def _deduplicate_junctions_and_crossings(
+    candidates: List[_TilePointCandidate],
+    *,
+    radius_px: float = 14.0,
+) -> Tuple[List[VisionJunction], List[VisionCrossing]]:
+    """
+    Deduplicate junctions and crossings across overlapping tiles within ``radius_px``
+    using an O(N) spatial hash, keeping mutual junction-vs-crossing exclusivity and
+    performing weighted coordinate refinement for same-kind cross-tile duplicates.
+    """
     junctions: List[VisionJunction] = []
     crossings: List[VisionCrossing] = []
-    for entry in accepted:
-        kind = str(entry[0])
-        px = float(entry[1]) / float(entry[3])  # type: ignore[arg-type]
-        py = float(entry[2]) / float(entry[3])  # type: ignore[arg-type]
-        conf = float(entry[4])  # type: ignore[arg-type]
-        bbox = entry[5]  # type: ignore[assignment]
+    for kind, px, py, conf, bbox in _cluster_tile_point_candidates(candidates, radius_px=radius_px):
         if kind == "junction":
             junctions.append(VisionJunction(x=px, y=py, confidence=conf, bbox=bbox))
         else:
             crossings.append(VisionCrossing(x=px, y=py, confidence=conf, bbox=bbox))
-
     return junctions, crossings
+
+
+def _deduplicate_cap_plus_marks(
+    candidates: List[_TilePointCandidate],
+    *,
+    radius_px: float = 14.0,
+) -> List[VisionCapPlus]:
+    """
+    Deduplicate capacitor '+' polarity marks independently of junctions/crossings
+    within ``radius_px`` using the same O(N) spatial hash + weighted refinement.
+    """
+    return [
+        VisionCapPlus(x=px, y=py, confidence=conf, bbox=bbox)
+        for _, px, py, conf, bbox in _cluster_tile_point_candidates(candidates, radius_px=radius_px)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -1417,9 +1452,11 @@ def detect_large_schematic_tiled(
     conf_threshold: Optional[float] = None,
     junction_conf_threshold: Optional[float] = None,
     crossing_conf_threshold: Optional[float] = None,
+    cap_plus_conf_threshold: Optional[float] = None,
     iou_threshold: Optional[float] = None,
     jc_iou_threshold: Optional[float] = None,
     jc_dedup_radius: float = 14.0,
+    cap_plus_dedup_radius: Optional[float] = None,
 ) -> Tuple[VisionResult, LargeSheetTilePlan]:
     """
     Run auto-scaled, ink-gated batched ONNX inference over active overlapping tiles
@@ -1443,22 +1480,25 @@ def detect_large_schematic_tiled(
 
     if img_h == 0 or img_w == 0 or not plan.active_windows:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        return (
-            VisionResult(
-                detections=[],
-                junctions=[],
-                crossings=[],
-                model_name=model_name,
-                inference_ms=elapsed_ms,
-                image_width=img_w,
-                image_height=img_h,
-                tiled=True,
-            ),
-            plan,
+        empty_res = VisionResult(
+            detections=[],
+            junctions=[],
+            crossings=[],
+            cap_plus_marks=[],
+            model_name=model_name,
+            inference_ms=elapsed_ms,
+            image_width=img_w,
+            image_height=img_h,
+            tiled=True,
         )
+        empty_res._collinear_ics_merged = True  # type: ignore[attr-defined]
+        return empty_res, plan
 
     active_windows = plan.active_windows
     crops = [image[w.y0 : w.y1, w.x0 : w.x1] for w in active_windows]
+    extra_kwargs: Dict[str, object] = {}
+    if cap_plus_conf_threshold is not None:
+        extra_kwargs["cap_plus_conf_threshold"] = cap_plus_conf_threshold
 
     if hasattr(detector, "detect_batch"):
         tile_results = detector.detect_batch(
@@ -1469,6 +1509,7 @@ def detect_large_schematic_tiled(
             crossing_conf_threshold=crossing_conf_threshold,
             iou_threshold=iou_threshold,
             jc_iou_threshold=jc_iou_threshold,
+            **extra_kwargs,
         )
     else:
         tile_results = [
@@ -1480,30 +1521,32 @@ def detect_large_schematic_tiled(
                 iou_threshold=iou_threshold,
                 jc_iou_threshold=jc_iou_threshold,
                 force_tiling=False,
+                **extra_kwargs,
             )
             for crop in crops
         ]
 
     if tile_results is None:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        return (
-            VisionResult(
-                detections=[],
-                junctions=[],
-                crossings=[],
-                model_name=model_name,
-                inference_ms=elapsed_ms,
-                image_width=img_w,
-                image_height=img_h,
-                tiled=True,
-            ),
-            plan,
+        empty_res = VisionResult(
+            detections=[],
+            junctions=[],
+            crossings=[],
+            cap_plus_marks=[],
+            model_name=model_name,
+            inference_ms=elapsed_ms,
+            image_width=img_w,
+            image_height=img_h,
+            tiled=True,
         )
+        empty_res._collinear_ics_merged = True  # type: ignore[attr-defined]
+        return empty_res, plan
 
     comp_candidates: List[_TileDetectionCandidate] = []
     margin_fallback_candidates: List[_TileDetectionCandidate] = []
     ic_pin_candidates: List[_TileDetectionCandidate] = []
     point_candidates: List[_TilePointCandidate] = []
+    cap_plus_candidates: List[_TilePointCandidate] = []
     margin_rescue_min_conf = 0.40
     margin_edge_clearance = 12.0
 
@@ -1642,6 +1685,26 @@ def detect_large_schematic_tiled(
                 )
             )
 
+        # Keep-Core filter for capacitor '+' polarity marks (class 22)
+        for cp in getattr(res, "cap_plus_marks", None) or ():
+            gx = float(cp.x) + ox
+            gy = float(cp.y) + oy
+            if not win.contains_core(gx, gy):
+                continue
+            bx, by, bw, bh = cp.bbox
+            cp_conf = float(getattr(cp, "confidence", getattr(cp, "conf", 0.0)))
+            cap_plus_candidates.append(
+                _TilePointCandidate(
+                    kind="cap_plus",
+                    x=gx,
+                    y=gy,
+                    confidence=cp_conf,
+                    bbox=(bx + ox, by + oy, bw, bh),
+                    tile_id=win.tile_id,
+                    centeredness=_tile_centeredness(gx, gy, win, img_w, img_h),
+                )
+            )
+
     cross_iou = (
         float(detector.cross_class_iou_threshold)
         if hasattr(detector, "cross_class_iou_threshold")
@@ -1658,6 +1721,11 @@ def detect_large_schematic_tiled(
     stitched_junctions, stitched_crossings = _deduplicate_junctions_and_crossings(
         point_candidates,
         radius_px=jc_dedup_radius,
+    )
+    cp_radius = float(jc_dedup_radius if cap_plus_dedup_radius is None else cap_plus_dedup_radius)
+    stitched_cap_plus = _deduplicate_cap_plus_marks(
+        cap_plus_candidates,
+        radius_px=cp_radius,
     )
 
     stitched_ic_pins: List[VisionDetection] = []
@@ -1680,20 +1748,20 @@ def detect_large_schematic_tiled(
             stitched_ic_pins.append(d)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    return (
-        VisionResult(
-            detections=stitched_detections,
-            junctions=stitched_junctions,
-            crossings=stitched_crossings,
-            ic_pins=stitched_ic_pins,
-            model_name=model_name,
-            inference_ms=elapsed_ms,
-            image_width=img_w,
-            image_height=img_h,
-            tiled=True,
-        ),
-        plan,
+    stitched_res = VisionResult(
+        detections=stitched_detections,
+        junctions=stitched_junctions,
+        crossings=stitched_crossings,
+        cap_plus_marks=stitched_cap_plus,
+        ic_pins=stitched_ic_pins,
+        model_name=model_name,
+        inference_ms=elapsed_ms,
+        image_width=img_w,
+        image_height=img_h,
+        tiled=True,
     )
+    stitched_res._collinear_ics_merged = True  # type: ignore[attr-defined]
+    return stitched_res, plan
 
 
 # ---------------------------------------------------------------------------

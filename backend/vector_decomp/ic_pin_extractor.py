@@ -27,7 +27,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import cv2
 import numpy as np
@@ -436,6 +436,28 @@ def snap_ic_bbox_to_frame(
         snapped_y0, snapped_y1 = by, by + bh
 
     return snapped_x0, snapped_y0, snapped_x1 - snapped_x0, snapped_y1 - snapped_y0
+
+
+_SnapCache = Dict[Tuple[int, int, int, int], Tuple[Tuple[int, int, int, int], bool]]
+
+
+def _snap_ic_frame_cached(
+    clean_bin: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    snap_cache: Optional[_SnapCache] = None,
+) -> Tuple[Tuple[int, int, int, int], bool]:
+    """Return `(snapped_bbox, is_valid_frame)` with optional per-call memoization."""
+    key = (int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
+    if snap_cache is not None and key in snap_cache:
+        return snap_cache[key]
+    snapped = snap_ic_bbox_to_frame(clean_bin, key)
+    valid = has_valid_ic_frame(clean_bin, snapped)
+    res = (snapped, valid)
+    if snap_cache is not None:
+        snap_cache[key] = res
+        if valid and snapped != key and snapped not in snap_cache:
+            snap_cache[snapped] = (snapped, True)
+    return res
 
 
 def _detect_rect_perimeter_leads(
@@ -2366,6 +2388,7 @@ def _associate_vision_ic_pins(
     all_ic_elements: Optional[Sequence[DetectedElement]] = None,
     *,
     clean_bin: Optional[np.ndarray] = None,
+    _snap_cache: Optional[_SnapCache] = None,
 ) -> List[Any]:
     """
     Spatially associate NN `ic_pin` (class 24) detections to a single `ic`/`opamp`
@@ -2382,8 +2405,8 @@ def _associate_vision_ic_pins(
     # 1. Snap rectangular DIP frame FIRST when ink walls confirm a valid IC box
     valid_rect_frame = False
     if ctype == "ic" and clean_bin is not None:
-        cand_snap = snap_ic_bbox_to_frame(clean_bin, work_frame)
-        if has_valid_ic_frame(clean_bin, cand_snap):
+        cand_snap, cand_valid = _snap_ic_frame_cached(clean_bin, work_frame, _snap_cache)
+        if cand_valid:
             work_frame = cand_snap
             valid_rect_frame = True
 
@@ -2911,6 +2934,7 @@ def _make_nn_pin_ctx(
     element: DetectedElement,
     frame: Tuple[int, int, int, int],
     snap_bbox: bool,
+    snap_cache: Optional[_SnapCache] = None,
 ) -> _NNPinCtx:
     """
     Build the NN extraction context. A snapped DIP frame is adopted only when
@@ -2920,8 +2944,8 @@ def _make_nn_pin_ctx(
     ctype = element.comp_type
     valid_rect_frame = False
     if ctype == "ic" and snap_bbox and not _is_triangle_like(element):
-        cand_snap = snap_ic_bbox_to_frame(clean_bin, frame)
-        if has_valid_ic_frame(clean_bin, cand_snap):
+        cand_snap, cand_valid = _snap_ic_frame_cached(clean_bin, frame, snap_cache)
+        if cand_valid:
             work_frame = cand_snap
             valid_rect_frame = True
         else:
@@ -3567,6 +3591,7 @@ def _extract_leads_from_vision_ic_pins(
     assoc_pins: Sequence[Any],
     *,
     snap_bbox: bool = True,
+    snap_cache: Optional[_SnapCache] = None,
 ) -> Optional[
     Tuple[
         Tuple[int, int, int, int],
@@ -3583,7 +3608,7 @@ def _extract_leads_from_vision_ic_pins(
     if len(assoc_pins) < 2:
         return None
 
-    ctx = _make_nn_pin_ctx(gray, clean_bin, element, frame, snap_bbox)
+    ctx = _make_nn_pin_ctx(gray, clean_bin, element, frame, snap_bbox, snap_cache=snap_cache)
     parsed, raw_meta = _parse_nn_pin_leads(ctx, assoc_pins)
 
     # IC-wide circled-badge consensus: >= 35% of pins (and >= 2, or >= 3 when >= 5 pins) must be
@@ -3696,10 +3721,18 @@ def _extract_primary_nn_pins(
     bbox: Tuple[int, int, int, int],
     vision_ic_pins: Sequence[Any],
     snap_bbox: bool,
+    *,
+    pins_preassociated: bool = False,
+    snap_cache: Optional[_SnapCache] = None,
 ) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], Optional[_TriInfo], bool]]:
     """Use associated NN `ic_pin` detections as the primary pin source (None if < 2 usable)."""
     ctype = element.comp_type
-    assoc_nn = _associate_vision_ic_pins(element, bbox, vision_ic_pins, clean_bin=clean_bin)
+    if pins_preassociated:
+        assoc_nn = list(vision_ic_pins)
+    else:
+        assoc_nn = _associate_vision_ic_pins(
+            element, bbox, vision_ic_pins, clean_bin=clean_bin, _snap_cache=snap_cache
+        )
     if len(assoc_nn) < 2:
         return None
     nn_res = _extract_leads_from_vision_ic_pins(
@@ -3709,6 +3742,7 @@ def _extract_primary_nn_pins(
         bbox,
         assoc_nn,
         snap_bbox=(snap_bbox and ctype == "ic"),
+        snap_cache=snap_cache,
     )
     if nn_res is None:
         return None
@@ -3952,10 +3986,12 @@ def _extract_legacy_rect_ic_leads(
     bbox: Tuple[int, int, int, int],
     tokens: Sequence[AnnotatedTextToken],
     snap_bbox: bool,
+    *,
+    snap_cache: Optional[_SnapCache] = None,
 ) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]]]:
     """Deterministic rectangular IC pins (fallback when < 2 NN pins): perimeter leads + interior digits."""
     element.annotations["ic_pin_source"] = "legacy"
-    frame = snap_ic_bbox_to_frame(clean_bin, bbox) if snap_bbox else bbox
+    frame = _snap_ic_frame_cached(clean_bin, bbox, snap_cache)[0] if snap_bbox else bbox
     lead_bin = _mask_exterior_alpha_text_for_ic(clean_bin, frame, tokens)
     ext_leads = _detect_rect_perimeter_leads(lead_bin, frame)
     int_digits = _discover_dip_interior_digit_pins(gray, clean_bin, frame)
@@ -4430,6 +4466,9 @@ def extract_ic_pins_and_numbers(
     snap_bbox: bool = True,
     bgr: Optional[np.ndarray] = None,
     vision_ic_pins: Optional[Sequence[Any]] = None,
+    _pins_preassociated: bool = False,
+    _clean_bin: Optional[np.ndarray] = None,
+    _snap_cache: Optional[_SnapCache] = None,
 ) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]]]:
     """
     Extract exact perimeter pins & pin numbers (`1..16`, `1..14`, `1..7`, etc.)
@@ -4446,13 +4485,22 @@ def extract_ic_pins_and_numbers(
     bx, by, bw, bh = [int(v) for v in element.bbox]
     bbox = (bx, by, bw, bh)
     tokens = list(ocr_tokens or [])
-    clean_bin = _strip_chromatic_red_pink(binary, bgr)
+    clean_bin = _clean_bin if _clean_bin is not None else _strip_chromatic_red_pink(binary, bgr)
 
     tri_info: Optional[_TriInfo] = None
     used_circled_badges = False
     nn_res = None
     if ctype in ("ic", "opamp", "opamp2") and vision_ic_pins:
-        nn_res = _extract_primary_nn_pins(gray, clean_bin, element, bbox, vision_ic_pins, snap_bbox)
+        nn_res = _extract_primary_nn_pins(
+            gray,
+            clean_bin,
+            element,
+            bbox,
+            vision_ic_pins,
+            snap_bbox,
+            pins_preassociated=_pins_preassociated,
+            snap_cache=_snap_cache,
+        )
     used_nn_pins = nn_res is not None
 
     if nn_res is not None:
@@ -4461,7 +4509,9 @@ def extract_ic_pins_and_numbers(
             gray, clean_bin, element, frame, leads, tri_info, used_circled_badges, tokens
         )
     elif ctype == "ic":
-        frame, leads = _extract_legacy_rect_ic_leads(gray, clean_bin, element, bbox, tokens, snap_bbox)
+        frame, leads = _extract_legacy_rect_ic_leads(
+            gray, clean_bin, element, bbox, tokens, snap_bbox, snap_cache=_snap_cache
+        )
     elif ctype in ("opamp", "opamp2"):
         frame, leads, tri_info = _extract_legacy_opamp_leads(clean_bin, element, bbox)
     else:
@@ -4480,13 +4530,14 @@ def _maybe_reclassify_boxed_opamp_as_ic(
     gray: np.ndarray,
     clean_bin: np.ndarray,
     el: DetectedElement,
+    snap_cache: Optional[_SnapCache] = None,
 ) -> None:
     """
     Reclassify an `opamp` that is really a boxed 4-walled rectangular IC with an internal
     amplifier triangle (e.g. TA7061AP, HA1201) back to `ic` when no circled badges exist.
     """
     _, _, _, _, _, _, tri_fit_ok = _fit_opamp_triangle_geom(clean_bin, el.bbox)
-    snapped_sq = snap_ic_bbox_to_frame(clean_bin, el.bbox)
+    snapped_sq, valid_sq = _snap_ic_frame_cached(clean_bin, el.bbox, snap_cache)
     sq_walls_min = min(measure_ic_frame_walls(clean_bin, snapped_sq))
     tight_box_match = (
         snapped_sq[2] <= int(el.bbox[2] * 1.25) + 12
@@ -4494,7 +4545,7 @@ def _maybe_reclassify_boxed_opamp_as_ic(
         and snapped_sq[2] >= int(el.bbox[2] * 0.65)
         and snapped_sq[3] >= int(el.bbox[3] * 0.65)
     )
-    is_boxed_rect_ic = has_valid_ic_frame(clean_bin, snapped_sq) and (
+    is_boxed_rect_ic = valid_sq and (
         (not tri_fit_ok and sq_walls_min >= 0.90)
         or (tri_fit_ok and tight_box_match and sq_walls_min >= 0.94)
     )
@@ -4533,7 +4584,7 @@ def _promote_triangular_multi_pin_ic(
     el: DetectedElement,
     bw: Any,
     bh: Any,
-    has_nn_ic_pins: bool,
+    has_nn_ic_pins: Union[bool, Callable[[], bool]],
 ) -> bool:
     """
     Promote a YOLO `ic` box that is really a strongly drawn triangle (e.g. TA-7054P) to
@@ -4569,8 +4620,6 @@ def _promote_triangular_multi_pin_ic(
     ty0_c = max(0, int(round(min(tys_c))))
     tx1_c = min(iw_c - 1, int(round(max(txs_c))))
     ty1_c = min(ih_c - 1, int(round(max(tys_c))))
-    if max(tw_c, th_c) < 240 and not has_nn_ic_pins:
-        el.comp_type = "opamp"
     el.bbox = (tx0_c, ty0_c, max(1, tx1_c - tx0_c), max(1, ty1_c - ty0_c))
     el.cx = tx0_c + 0.5 * (tx1_c - tx0_c)
     el.cy = ty0_c + 0.5 * (ty1_c - ty0_c)
@@ -4580,6 +4629,10 @@ def _promote_triangular_multi_pin_ic(
     el.annotations["tri_vertices"] = _round_tri_vertices(va_c, vb_c, vapex_c)
     el.vector_evidence["ic_shape"] = "triangle"
     el.vector_evidence["apex_dir"] = tri_dir_c
+    if max(tw_c, th_c) < 240:
+        has_nn = has_nn_ic_pins() if callable(has_nn_ic_pins) else bool(has_nn_ic_pins)
+        if not has_nn:
+            el.comp_type = "opamp"
     return True
 
 
@@ -4591,7 +4644,7 @@ def _resolve_ic_without_valid_frame(
     bh: Any,
     sbw: int,
     sbh: int,
-    has_nn_ic_pins: bool,
+    has_nn_ic_pins: Union[bool, Callable[[], bool]],
     has_interior_ic_tok: bool,
 ) -> str:
     """
@@ -4600,7 +4653,8 @@ def _resolve_ic_without_valid_frame(
     """
     if _promote_triangular_multi_pin_ic(clean_bin, el, bw, bh, has_nn_ic_pins):
         return "keep"
-    if has_nn_ic_pins:
+    has_nn = has_nn_ic_pins() if callable(has_nn_ic_pins) else bool(has_nn_ic_pins)
+    if has_nn:
         return "keep"
     # Keep only if confirmed by a part number (attached or interior OCR).
     if (
@@ -4621,17 +4675,28 @@ def _screen_ic_element(
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
     vision_ic_pins: Optional[Sequence[Any]],
     ic_pool_all: List[DetectedElement],
+    *,
+    snap_cache: Optional[_SnapCache] = None,
+    assoc_cache: Optional[Dict[int, List[Any]]] = None,
 ) -> bool:
     """Validate / snap one `ic` element in-place. Returns True when it should be dropped."""
-    has_nn_ic_pins = (
-        bool(vision_ic_pins)
-        and len(_associate_vision_ic_pins(el, el.bbox, vision_ic_pins, ic_pool_all, clean_bin=clean_bin)) >= 2
-    )
+    cache = assoc_cache if assoc_cache is not None else {}
+
+    def _has_nn_ic_pins() -> bool:
+        if not vision_ic_pins:
+            return False
+        key = id(el)
+        if key not in cache:
+            cache[key] = _associate_vision_ic_pins(
+                el, el.bbox, vision_ic_pins, ic_pool_all, clean_bin=clean_bin, _snap_cache=snap_cache
+            )
+        return len(cache[key]) >= 2
+
     bx, by, bw, bh = el.bbox
     enclosed_other = _count_enclosed_components(elements, idx, bx, by, bw, bh)
-    if enclosed_other >= 2 and not el.part_number and not has_nn_ic_pins:
+    if enclosed_other >= 2 and not el.part_number and not _has_nn_ic_pins():
         return True
-    snapped = snap_ic_bbox_to_frame(clean_bin, el.bbox)
+    snapped, valid_frame = _snap_ic_frame_cached(clean_bin, el.bbox, snap_cache)
     sx, sy, sbw, sbh = snapped
     has_interior_ic_tok = any(
         tok.role == "part_number"
@@ -4646,15 +4711,15 @@ def _screen_ic_element(
         and max(bw, bh) < 56
         and not el.part_number
         and not has_interior_ic_tok
-        and not has_nn_ic_pins
+        and not _has_nn_ic_pins()
     ):
         return True
     enclosed_after = _count_enclosed_components(elements, idx, sx, sy, sbw, sbh)
-    if enclosed_after >= 2 and not el.part_number and not has_nn_ic_pins:
+    if enclosed_after >= 2 and not el.part_number and not _has_nn_ic_pins():
         return True
-    if not has_valid_ic_frame(clean_bin, snapped):
+    if not valid_frame:
         action = _resolve_ic_without_valid_frame(
-            gray, clean_bin, el, bw, bh, sbw, sbh, has_nn_ic_pins, has_interior_ic_tok
+            gray, clean_bin, el, bw, bh, sbw, sbh, _has_nn_ic_pins, has_interior_ic_tok
         )
         if action == "keep":
             return False
@@ -4672,17 +4737,31 @@ def _prefilter_and_snap_ic_elements(
     elements: List[DetectedElement],
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
     vision_ic_pins: Optional[Sequence[Any]],
+    *,
+    snap_cache: Optional[_SnapCache] = None,
+    assoc_cache: Optional[Dict[int, List[Any]]] = None,
 ) -> None:
     """Reclassify boxed op-amps, drop false-positive ICs and snap IC frames."""
     drop_indices: List[int] = []
     ic_pool_all = [e for e in elements if e.comp_type in ("ic", "opamp", "opamp2")]
     for idx, el in enumerate(elements):
         if el.comp_type in ("opamp", "opamp2"):
-            _maybe_reclassify_boxed_opamp_as_ic(gray, clean_bin, el)
+            _maybe_reclassify_boxed_opamp_as_ic(gray, clean_bin, el, snap_cache=snap_cache)
             continue
         if el.comp_type != "ic":
             continue
-        if _screen_ic_element(gray, clean_bin, elements, idx, el, ocr_tokens, vision_ic_pins, ic_pool_all):
+        if _screen_ic_element(
+            gray,
+            clean_bin,
+            elements,
+            idx,
+            el,
+            ocr_tokens,
+            vision_ic_pins,
+            ic_pool_all,
+            snap_cache=snap_cache,
+            assoc_cache=assoc_cache,
+        ):
             drop_indices.append(idx)
     for idx in reversed(drop_indices):
         elements.pop(idx)
@@ -4742,8 +4821,18 @@ def enrich_ic_elements_with_pins(
     Returns total number of IC/opamp elements enriched with pin numbers.
     """
     clean_bin = _strip_chromatic_red_pink(binary, bgr)
+    snap_cache: _SnapCache = {}
+    assoc_cache: Dict[int, List[Any]] = {}
     if isinstance(elements, list):
-        _prefilter_and_snap_ic_elements(gray, clean_bin, elements, ocr_tokens, vision_ic_pins)
+        _prefilter_and_snap_ic_elements(
+            gray,
+            clean_bin,
+            elements,
+            ocr_tokens,
+            vision_ic_pins,
+            snap_cache=snap_cache,
+            assoc_cache=assoc_cache,
+        )
 
     enriched = 0
     ic_pool_post = [e for e in elements if e.comp_type in ("ic", "opamp", "opamp2")]
@@ -4751,11 +4840,17 @@ def enrich_ic_elements_with_pins(
     for el in elements:
         if el.comp_type not in ("ic", "opamp", "opamp2"):
             continue
-        el_nn_pins = (
-            _associate_vision_ic_pins(el, el.bbox, vision_ic_pins, ic_pool_post, clean_bin=clean_bin)
-            if vision_ic_pins
-            else None
-        )
+        if vision_ic_pins:
+            el_key = id(el)
+            if el_key in assoc_cache:
+                el_nn_pins = assoc_cache[el_key]
+            else:
+                el_nn_pins = _associate_vision_ic_pins(
+                    el, el.bbox, vision_ic_pins, ic_pool_post, clean_bin=clean_bin, _snap_cache=snap_cache
+                )
+                assoc_cache[el_key] = el_nn_pins
+        else:
+            el_nn_pins = None
         frame, pins = extract_ic_pins_and_numbers(
             gray,
             binary,
@@ -4764,6 +4859,9 @@ def enrich_ic_elements_with_pins(
             snap_bbox=(el.comp_type == "ic"),
             bgr=bgr,
             vision_ic_pins=el_nn_pins,
+            _pins_preassociated=True,
+            _clean_bin=clean_bin,
+            _snap_cache=snap_cache,
         )
         if not pins:
             continue
