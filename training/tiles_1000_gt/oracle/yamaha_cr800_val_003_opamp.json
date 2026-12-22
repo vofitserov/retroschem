@@ -74,24 +74,6 @@
    "confidence": "high"
   },
   {
-   "id": "E5",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.9883,
-   "cy_norm": 0.1005,
-   "bbox_norm": [
-    0.9765,
-    0.019,
-    1.0,
-    0.182
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
    "id": "E6",
    "type": "cap",
    "refdes": "C114",
@@ -704,24 +686,6 @@
    "confidence": "high"
   },
   {
-   "id": "E40",
-   "type": "ind",
-   "refdes": "L101",
-   "value": "10µH",
-   "part_number": null,
-   "cx_norm": 0.0365,
-   "cy_norm": 0.605,
-   "bbox_norm": [
-    0.024,
-    0.573,
-    0.049,
-    0.637
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E41",
    "type": "cap",
    "refdes": "C115",
@@ -1004,24 +968,6 @@
     0.7379,
     0.6413,
     0.769
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E57",
-   "type": "ind",
-   "refdes": "L102",
-   "value": "10µH",
-   "part_number": null,
-   "cx_norm": 0.723,
-   "cy_norm": 0.7635,
-   "bbox_norm": [
-    0.686,
-    0.749,
-    0.76,
-    0.778
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -1440,6 +1386,60 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9884,
+   "cy_norm": 0.0979,
+   "bbox_norm": [
+    0.9768,
+    0.0232,
+    1.0,
+    0.1727
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E40",
+   "type": "ind",
+   "refdes": "L101",
+   "value": "10µH",
+   "part_number": null,
+   "cx_norm": 0.0342,
+   "cy_norm": 0.6038,
+   "bbox_norm": [
+    0.0193,
+    0.5789,
+    0.0491,
+    0.6287
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E57",
+   "type": "ind",
+   "refdes": "L102",
+   "value": "10µH",
+   "part_number": null,
+   "cx_norm": 0.7228,
+   "cy_norm": 0.7667,
+   "bbox_norm": [
+    0.6838,
+    0.7504,
+    0.7618,
+    0.7829
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -1746,7 +1746,7 @@
     "E16.3",
     "E16.4",
     "E3.p0",
-    "E5.t1"
+    "E5.tap1"
    ]
   },
   {
@@ -1768,7 +1768,7 @@
    ],
    "pin_details": [
     "E4.p0",
-    "E5.pri1"
+    "E5.p1"
    ]
   },
   {
@@ -1781,7 +1781,7 @@
    "pin_details": [
     "E16.2",
     "E4.p1",
-    "E5.pri2"
+    "E5.p0"
    ]
   },
   {
@@ -1807,7 +1807,7 @@
    ],
    "pin_details": [
     "E38.p1",
-    "E40.p0",
+    "E40.p1",
     "E41.p0",
     "E42.p0",
     "E43.p0",

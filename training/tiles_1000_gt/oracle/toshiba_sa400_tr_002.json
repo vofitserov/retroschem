@@ -56,42 +56,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.019,
-   "cy_norm": 0.7923,
-   "bbox_norm": [
-    0.0,
-    0.6865,
-    0.038,
-    0.898
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
-   "id": "E5",
-   "type": "transformer",
-   "refdes": "L101",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.2755,
-   "cy_norm": 0.8155,
-   "bbox_norm": [
-    0.2215,
-    0.754,
-    0.3295,
-    0.877
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E6",
    "type": "ext_port",
    "refdes": null,
@@ -234,6 +198,42 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": "L101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.2441,
+   "cy_norm": 0.812,
+   "bbox_norm": [
+    0.223,
+    0.7541,
+    0.2653,
+    0.8699
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": "L101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3043,
+   "cy_norm": 0.8153,
+   "bbox_norm": [
+    0.2811,
+    0.7541,
+    0.3274,
+    0.8765
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -241,26 +241,21 @@
    "net_id": "N1",
    "members": [
     "E1",
-    "E4",
     "E5"
    ],
    "pin_details": [
     "E1.pin",
-    "E4.sec1",
-    "E5.pri1"
+    "E5.p0"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E4",
     "E5",
     "E6"
    ],
    "pin_details": [
-    "E4.t1",
-    "E4.t2",
-    "E5.pri2",
+    "E5.p1",
     "E6.pin"
    ]
   },
@@ -269,15 +264,15 @@
    "members": [
     "E10",
     "E11",
+    "E14",
     "E2",
-    "E5",
     "E7"
    ],
    "pin_details": [
     "E10.p0",
     "E11.p0",
+    "E14.p1",
     "E2.p0",
-    "E5.sec1",
     "E7.p0"
    ]
   },

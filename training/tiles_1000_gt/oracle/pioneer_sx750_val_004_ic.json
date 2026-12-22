@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": "L4",
-   "value": "22μH",
-   "part_number": null,
-   "cx_norm": 0.8397,
-   "cy_norm": 0.0235,
-   "bbox_norm": [
-    0.8245,
-    0.0,
-    0.855,
-    0.047
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "varres",
    "refdes": "VR1",
@@ -682,6 +664,24 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": "L4",
+   "value": "22μH",
+   "part_number": null,
+   "cx_norm": 0.8397,
+   "cy_norm": 0.0236,
+   "bbox_norm": [
+    0.8247,
+    0.0,
+    0.8546,
+    0.0471
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

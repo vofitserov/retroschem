@@ -470,24 +470,6 @@
    "confidence": "high"
   },
   {
-   "id": "E27",
-   "type": "ind",
-   "refdes": "L702",
-   "value": "3µH",
-   "part_number": null,
-   "cx_norm": 0.466,
-   "cy_norm": 0.8235,
-   "bbox_norm": [
-    0.4275,
-    0.807,
-    0.5045,
-    0.84
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E28",
    "type": "ext_port",
    "refdes": null,
@@ -592,6 +574,24 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E27",
+   "type": "ind",
+   "refdes": "L702",
+   "value": "3µH",
+   "part_number": null,
+   "cx_norm": 0.4659,
+   "cy_norm": 0.8236,
+   "bbox_norm": [
+    0.4276,
+    0.807,
+    0.5043,
+    0.8402
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }
@@ -763,7 +763,7 @@
     "E24.p0",
     "E25.pin",
     "E26.p0",
-    "E27.p0"
+    "E27.p1"
    ]
   },
   {
@@ -774,7 +774,7 @@
    ],
    "pin_details": [
     "E22.p1",
-    "E27.p1"
+    "E27.p0"
    ]
   },
   {

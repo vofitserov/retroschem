@@ -146,24 +146,6 @@
    "confidence": "high"
   },
   {
-   "id": "E9",
-   "type": "transformer",
-   "refdes": "T10",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.7215,
-   "cy_norm": 0.3257,
-   "bbox_norm": [
-    0.636,
-    0.211,
-    0.807,
-    0.4405
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E10",
    "type": "cap",
    "refdes": "C55",
@@ -252,6 +234,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": "T10",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7076,
+   "cy_norm": 0.3345,
+   "bbox_norm": [
+    0.6853,
+    0.2615,
+    0.7298,
+    0.4074
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -306,7 +306,7 @@
     "E6.p1",
     "E7.p1",
     "E8.p1",
-    "E9.pri2"
+    "E9.p1"
    ]
   },
   {
@@ -317,7 +317,7 @@
    ],
    "pin_details": [
     "E4.p1",
-    "E9.pri1"
+    "E9.p0"
    ]
   },
   {
@@ -328,7 +328,7 @@
    ],
    "pin_details": [
     "E1.p0",
-    "E9.t1"
+    "E9.tap1"
    ]
   },
   {
@@ -341,7 +341,7 @@
    "pin_details": [
     "E10.p0",
     "E14.pin",
-    "E9.sec2"
+    "E9.p1"
    ]
   },
   {

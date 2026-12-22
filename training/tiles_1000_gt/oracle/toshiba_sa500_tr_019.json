@@ -200,24 +200,6 @@
    "confidence": "high"
   },
   {
-   "id": "E12",
-   "type": "ind",
-   "refdes": "L04",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.4988,
-   "cy_norm": 0.239,
-   "bbox_norm": [
-    0.4795,
-    0.1535,
-    0.518,
-    0.3245
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E13",
    "type": "res",
    "refdes": "R41",
@@ -518,6 +500,24 @@
     0.4465,
     0.901,
     0.4735
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": "L04",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4985,
+   "cy_norm": 0.2381,
+   "bbox_norm": [
+    0.4791,
+    0.153,
+    0.5179,
+    0.3232
    ],
    "is_partial_on_border": false,
    "winding_count": null,

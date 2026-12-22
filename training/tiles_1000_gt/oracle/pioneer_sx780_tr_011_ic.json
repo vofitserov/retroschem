@@ -200,24 +200,6 @@
    "confidence": "high"
   },
   {
-   "id": "E12",
-   "type": "ind",
-   "refdes": "L1",
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.3305,
-   "cy_norm": 0.4255,
-   "bbox_norm": [
-    0.2875,
-    0.407,
-    0.3735,
-    0.444
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E13",
    "type": "res",
    "refdes": "R265",
@@ -610,6 +592,24 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": "L1",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.3298,
+   "cy_norm": 0.4251,
+   "bbox_norm": [
+    0.2865,
+    0.4071,
+    0.3731,
+    0.4431
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

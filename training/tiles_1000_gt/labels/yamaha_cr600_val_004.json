@@ -217,37 +217,6 @@
    "verify": null
   },
   {
-   "id": "E9",
-   "type": "ind",
-   "bbox_norm": [
-    0.4905,
-    0.0255,
-    0.5565,
-    0.0555
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.4905,
-     "y_norm": 0.041
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.5565,
-     "y_norm": 0.041
-    }
-   ],
-   "refdes": "L102",
-   "value": "10μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E10",
    "type": "diode",
    "bbox_norm": [
@@ -767,37 +736,6 @@
    ],
    "refdes": "R141",
    "value": "100",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E26",
-   "type": "ind",
-   "bbox_norm": [
-    0.199,
-    0.333,
-    0.265,
-    0.361
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.199,
-     "y_norm": 0.349
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.265,
-     "y_norm": 0.349
-    }
-   ],
-   "refdes": "L101",
-   "value": "10μH",
    "part_number": null,
    "label": null,
    "is_partial_on_border": false,
@@ -2277,6 +2215,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "bbox_norm": [
+    0.4898,
+    0.0259,
+    0.5563,
+    0.0554
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4898,
+     "y_norm": 0.0425
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5563,
+     "y_norm": 0.0425
+    }
+   ],
+   "refdes": "L102",
+   "value": "10μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E26",
+   "type": "ind",
+   "bbox_norm": [
+    0.1958,
+    0.3334,
+    0.2689,
+    0.3626
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1969,
+     "y_norm": 0.3507
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.2678,
+     "y_norm": 0.3493
+    }
+   ],
+   "refdes": "L101",
+   "value": "10μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -5231,7 +5239,13 @@
   "n_text_disputed": 2,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.93,
-  "seconds": 1204.0
+  "seconds": 1204.0,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 0,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "eval",
  "held_out_reason": "gemini_eval_subset"

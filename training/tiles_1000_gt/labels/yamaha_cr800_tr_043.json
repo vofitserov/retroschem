@@ -805,50 +805,6 @@
    "verify": null
   },
   {
-   "id": "E26",
-   "type": "ind",
-   "bbox_norm": [
-    0.4362,
-    0.6825,
-    0.5193,
-    0.7179
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.4362,
-     "y_norm": 0.7009
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.5193,
-     "y_norm": 0.7009
-    }
-   ],
-   "refdes": "L701",
-   "value": "3μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Horizontal looped coil symbol of an inductor with illegible blurred text above and below."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 3δH/3μH"
-    ]
-   }
-  },
-  {
    "id": "E27",
    "type": "res",
    "bbox_norm": [
@@ -1260,6 +1216,41 @@
      }
     ],
     "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E26",
+   "type": "ind",
+   "bbox_norm": [
+    0.436,
+    0.6819,
+    0.519,
+    0.7185
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.436,
+     "y_norm": 0.7002
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.519,
+     "y_norm": 0.7002
+    }
+   ],
+   "refdes": "L701",
+   "value": "3μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
    }
   }
  ],
@@ -2608,7 +2599,13 @@
   "n_text_disputed": 3,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.75,
-  "seconds": 196.3
+  "seconds": 196.3,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

@@ -35,37 +35,6 @@
    "verify": null
   },
   {
-   "id": "E2",
-   "type": "ind",
-   "bbox_norm": [
-    0.14,
-    0.097,
-    0.245,
-    0.133
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.141,
-     "y_norm": 0.126
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.244,
-     "y_norm": 0.126
-    }
-   ],
-   "refdes": "T11",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E3",
    "type": "res",
    "bbox_norm": [
@@ -150,37 +119,6 @@
    ],
    "refdes": "C34",
    "value": "0.015",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E6",
-   "type": "ind",
-   "bbox_norm": [
-    0.135,
-    0.4005,
-    0.2415,
-    0.4375
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.136,
-     "y_norm": 0.4295
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.2405,
-     "y_norm": 0.4295
-    }
-   ],
-   "refdes": "T12",
-   "value": null,
    "part_number": null,
    "label": null,
    "is_partial_on_border": false,
@@ -333,6 +271,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.14,
+    0.0969,
+    0.2451,
+    0.1331
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1417,
+     "y_norm": 0.1306
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.2435,
+     "y_norm": 0.1306
+    }
+   ],
+   "refdes": "T11",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E6",
+   "type": "ind",
+   "bbox_norm": [
+    0.1351,
+    0.4004,
+    0.2414,
+    0.4376
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1361,
+     "y_norm": 0.4376
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.2398,
+     "y_norm": 0.4376
+    }
+   ],
+   "refdes": "T12",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -621,7 +629,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 152.2
+  "seconds": 152.2,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 0,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

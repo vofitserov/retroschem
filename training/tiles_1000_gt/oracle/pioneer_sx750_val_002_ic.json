@@ -560,24 +560,6 @@
    "confidence": "high"
   },
   {
-   "id": "E32",
-   "type": "ind",
-   "refdes": "L5",
-   "value": "18µH",
-   "part_number": null,
-   "cx_norm": 0.937,
-   "cy_norm": 0.4178,
-   "bbox_norm": [
-    0.9215,
-    0.385,
-    0.9525,
-    0.4505
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E33",
    "type": "ic",
    "refdes": "Q5",
@@ -740,24 +722,6 @@
    "confidence": "high"
   },
   {
-   "id": "E42",
-   "type": "transformer",
-   "refdes": "T6",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.945,
-   "cy_norm": 0.6081,
-   "bbox_norm": [
-    0.8919,
-    0.5376,
-    0.9982,
-    0.6787
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E43",
    "type": "gnd",
    "refdes": null,
@@ -866,24 +830,6 @@
    "confidence": "high"
   },
   {
-   "id": "E49",
-   "type": "ind",
-   "refdes": "L4",
-   "value": "22µH",
-   "part_number": null,
-   "cx_norm": 0.645,
-   "cy_norm": 0.6847,
-   "bbox_norm": [
-    0.6295,
-    0.6515,
-    0.6605,
-    0.718
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E50",
    "type": "cap",
    "refdes": "C31",
@@ -986,6 +932,60 @@
     0.9635,
     0.7145,
     0.9945
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E32",
+   "type": "ind",
+   "refdes": "L5",
+   "value": "18µH",
+   "part_number": null,
+   "cx_norm": 0.9361,
+   "cy_norm": 0.4166,
+   "bbox_norm": [
+    0.9203,
+    0.3832,
+    0.9519,
+    0.4501
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E42",
+   "type": "ind",
+   "refdes": "T6",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9713,
+   "cy_norm": 0.6112,
+   "bbox_norm": [
+    0.9562,
+    0.5612,
+    0.9864,
+    0.6612
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E49",
+   "type": "ind",
+   "refdes": "L4",
+   "value": "22µH",
+   "part_number": null,
+   "cx_norm": 0.6449,
+   "cy_norm": 0.6835,
+   "bbox_norm": [
+    0.6296,
+    0.651,
+    0.6601,
+    0.7161
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -1268,7 +1268,7 @@
     "E32.p1",
     "E33.9",
     "E41.p0",
-    "E42.pri1"
+    "E42.p0"
    ]
   },
   {
@@ -1284,7 +1284,7 @@
     "E31.p1",
     "E33.10",
     "E41.p1",
-    "E42.pri2",
+    "E42.p1",
     "E50.p0"
    ]
   },

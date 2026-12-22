@@ -110,24 +110,6 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
-   "type": "ind",
-   "refdes": "L701",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.4635,
-   "cy_norm": 0.1992,
-   "bbox_norm": [
-    0.424,
-    0.184,
-    0.503,
-    0.2145
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E8",
    "type": "ext_port",
    "refdes": null,
@@ -666,6 +648,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "refdes": "L701",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4626,
+   "cy_norm": 0.1996,
+   "bbox_norm": [
+    0.4214,
+    0.1833,
+    0.5037,
+    0.2158
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [

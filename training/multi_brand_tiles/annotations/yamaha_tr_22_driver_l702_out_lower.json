@@ -51,15 +51,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 407,
-      "xmin": 148,
-      "ymax": 433,
-      "xmax": 213,
-      "refdes": "L702",
-      "part_number": null
-    },
-    {
       "cls": "res",
       "ymin": 444,
       "xmin": 70,
@@ -130,6 +121,29 @@
       "xmax": 878,
       "refdes": "R732",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 407,
+      "xmin": 148,
+      "ymax": 433,
+      "xmax": 213,
+      "refdes": "L702",
+      "value": "3μH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.1481,
+        0.4224
+      ],
+      "p1": [
+        0.213,
+        0.4224
+      ],
+      "taps": []
     }
   ]
 }

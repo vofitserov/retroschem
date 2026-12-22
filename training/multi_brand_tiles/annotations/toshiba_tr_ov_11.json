@@ -15,15 +15,6 @@
       "part_number": null
     },
     {
-      "cls": "transformer",
-      "ymin": 286,
-      "xmin": 445,
-      "ymax": 494,
-      "xmax": 565,
-      "refdes": "IFT 1",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 371,
       "xmin": 363,
@@ -202,6 +193,52 @@
       "xmax": 796,
       "refdes": null,
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 276,
+      "xmin": 446,
+      "ymax": 503,
+      "xmax": 497,
+      "refdes": "IFT 1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.4671,
+        0.2757
+      ],
+      "p1": [
+        0.4645,
+        0.5027
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 350,
+      "xmin": 515,
+      "ymax": 502,
+      "xmax": 563,
+      "refdes": "IFT 1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.5436,
+        0.5016
+      ],
+      "p1": [
+        0.5454,
+        0.3501
+      ],
+      "taps": []
     }
   ]
 }

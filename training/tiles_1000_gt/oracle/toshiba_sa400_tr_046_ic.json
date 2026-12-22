@@ -164,24 +164,6 @@
    "confidence": "high"
   },
   {
-   "id": "E10",
-   "type": "transformer",
-   "refdes": "PT-701B",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.766,
-   "cy_norm": 0.445,
-   "bbox_norm": [
-    0.703,
-    0.0735,
-    0.829,
-    0.8165
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E11",
    "type": "other",
    "refdes": null,
@@ -270,6 +252,96 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": "PT-701B",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7259,
+   "cy_norm": 0.131,
+   "bbox_norm": [
+    0.7062,
+    0.075,
+    0.7456,
+    0.187
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E16",
+   "type": "ind",
+   "refdes": "PT-701B",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8073,
+   "cy_norm": 0.224,
+   "bbox_norm": [
+    0.786,
+    0.075,
+    0.8286,
+    0.373
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "refdes": "PT-701B",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7244,
+   "cy_norm": 0.409,
+   "bbox_norm": [
+    0.702,
+    0.308,
+    0.7467,
+    0.51
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "refdes": "PT-701B",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8084,
+   "cy_norm": 0.63,
+   "bbox_norm": [
+    0.7871,
+    0.481,
+    0.8297,
+    0.779
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E19",
+   "type": "ind",
+   "refdes": "PT-701B",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7251,
+   "cy_norm": 0.6985,
+   "bbox_norm": [
+    0.703,
+    0.596,
+    0.7472,
+    0.801
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -295,7 +367,7 @@
     "E5"
    ],
    "pin_details": [
-    "E10.pri2",
+    "E10.p1",
     "E5.t2"
    ]
   },
@@ -337,133 +409,133 @@
   {
    "net_id": "N6",
    "members": [
-    "E10",
-    "E13"
+    "E13",
+    "E17"
    ],
    "pin_details": [
-    "E10.t1",
-    "E13.t3"
+    "E13.t3",
+    "E17.p0"
    ]
   },
   {
    "net_id": "N7",
    "members": [
-    "E10",
-    "E13"
+    "E13",
+    "E17"
    ],
    "pin_details": [
-    "E10.t2",
-    "E13.t4"
+    "E13.t4",
+    "E17.tap1"
    ]
   },
   {
    "net_id": "N8",
    "members": [
-    "E10",
-    "E13"
+    "E13",
+    "E17"
    ],
    "pin_details": [
-    "E10.t3",
-    "E13.t5"
+    "E13.t5",
+    "E17.p1"
    ]
   },
   {
    "net_id": "N9",
    "members": [
-    "E10",
-    "E13"
+    "E13",
+    "E19"
    ],
    "pin_details": [
-    "E10.t4",
-    "E13.t6"
+    "E13.t6",
+    "E19.p0"
    ]
   },
   {
    "net_id": "N10",
    "members": [
-    "E10",
-    "E13"
+    "E13",
+    "E19"
    ],
    "pin_details": [
-    "E10.t5",
-    "E13.t7"
+    "E13.t7",
+    "E19.tap1"
    ]
   },
   {
    "net_id": "N11",
    "members": [
-    "E10",
-    "E13"
+    "E13",
+    "E19"
    ],
    "pin_details": [
-    "E10.t6",
-    "E13.t8"
+    "E13.t8",
+    "E19.p1"
    ]
   },
   {
    "net_id": "N12",
    "members": [
-    "E10",
+    "E16",
     "E4"
    ],
    "pin_details": [
-    "E10.sec1",
+    "E16.p1",
     "E4.pin"
    ]
   },
   {
    "net_id": "N13",
    "members": [
-    "E10",
+    "E16",
     "E7"
    ],
    "pin_details": [
-    "E10.t7",
+    "E16.tap1",
     "E7.pin"
    ]
   },
   {
    "net_id": "N14",
    "members": [
-    "E10",
+    "E16",
     "E9"
    ],
    "pin_details": [
-    "E10.sec2",
+    "E16.p0",
     "E9.pin"
    ]
   },
   {
    "net_id": "N15",
    "members": [
-    "E10",
-    "E12"
+    "E12",
+    "E18"
    ],
    "pin_details": [
-    "E10.t8",
-    "E12.pin"
+    "E12.pin",
+    "E18.p1"
    ]
   },
   {
    "net_id": "N16",
    "members": [
-    "E10",
-    "E14"
+    "E14",
+    "E18"
    ],
    "pin_details": [
-    "E10.t9",
-    "E14.pin"
+    "E14.pin",
+    "E18.tap1"
    ]
   },
   {
    "net_id": "N17",
    "members": [
-    "E10",
-    "E15"
+    "E15",
+    "E18"
    ],
    "pin_details": [
-    "E10.t10",
-    "E15.pin"
+    "E15.pin",
+    "E18.p0"
    ]
   }
  ]

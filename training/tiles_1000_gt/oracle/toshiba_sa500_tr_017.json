@@ -110,24 +110,6 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
-   "type": "transformer",
-   "refdes": "L02",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.3705,
-   "cy_norm": 0.3005,
-   "bbox_norm": [
-    0.302,
-    0.02,
-    0.439,
-    0.581
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E8",
    "type": "varcap",
    "refdes": null,
@@ -218,18 +200,72 @@
    "confidence": "high"
   },
   {
+   "id": "E7",
+   "type": "ind",
+   "refdes": "L02",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.358,
+   "cy_norm": 0.0785,
+   "bbox_norm": [
+    0.336,
+    0.044,
+    0.38,
+    0.113
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": "L02",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.414,
+   "cy_norm": 0.2715,
+   "bbox_norm": [
+    0.391,
+    0.16,
+    0.437,
+    0.383
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L02",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4095,
+   "cy_norm": 0.4705,
+   "bbox_norm": [
+    0.384,
+    0.436,
+    0.435,
+    0.505
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
    "id": "E13",
    "type": "ind",
    "refdes": "L03",
    "value": null,
    "part_number": null,
-   "cx_norm": 0.7628,
-   "cy_norm": 0.5325,
+   "cx_norm": 0.7625,
+   "cy_norm": 0.532,
    "bbox_norm": [
-    0.747,
-    0.486,
-    0.7785,
-    0.579
+    0.746,
+    0.484,
+    0.779,
+    0.58
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -241,27 +277,28 @@
    "net_id": "N1",
    "members": [
     "E1",
+    "E14",
     "E7"
    ],
    "pin_details": [
     "E1.pin",
-    "E7.pri2",
-    "E7.sec2"
+    "E14.p0",
+    "E7.p1"
    ]
   },
   {
    "net_id": "N2",
    "members": [
+    "E14",
     "E3",
     "E4",
-    "E5",
-    "E7"
+    "E5"
    ],
    "pin_details": [
+    "E14.p1",
     "E3.p0",
     "E4.pin",
-    "E5.p0",
-    "E7.sec1"
+    "E5.p0"
    ]
   },
   {

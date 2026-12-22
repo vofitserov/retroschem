@@ -96,15 +96,6 @@
       "part_number": null
     },
     {
-      "cls": "transformer",
-      "ymin": 816,
-      "xmin": 249,
-      "ymax": 947,
-      "xmax": 383,
-      "refdes": "T101",
-      "part_number": null
-    },
-    {
       "cls": "gnd",
       "ymin": 816,
       "xmin": 686,
@@ -121,6 +112,29 @@
       "xmax": 858,
       "refdes": "C110",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 818,
+      "xmin": 263,
+      "ymax": 866,
+      "xmax": 398,
+      "refdes": "T101",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "B",
+      "rotation": "R90",
+      "p0": [
+        0.396,
+        0.8383
+      ],
+      "p1": [
+        0.2647,
+        0.838
+      ],
+      "taps": []
     }
   ]
 }

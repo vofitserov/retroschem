@@ -489,42 +489,6 @@
    "verify": null
   },
   {
-   "id": "E17",
-   "type": "transformer",
-   "bbox_norm": [
-    0.878,
-    0.335,
-    1.0,
-    0.515
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.887,
-     "y_norm": 0.363
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.887,
-     "y_norm": 0.478
-    }
-   ],
-   "refdes": "T201-",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": null,
-   "adjudication": {
-    "why": [
-     "type transformer/ind"
-    ]
-   }
-  },
-  {
    "id": "E18",
    "type": "ext_port",
    "bbox_norm": [
@@ -642,50 +606,6 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
-  },
-  {
-   "id": "E22",
-   "type": "transformer",
-   "bbox_norm": [
-    0.4265,
-    0.4384,
-    0.5326,
-    0.588
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.4577,
-     "y_norm": 0.4392
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.4574,
-     "y_norm": 0.5875
-    }
-   ],
-   "refdes": "T201-1",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "transformer",
-      "obs": "Dashed shield box containing a variable inductor in parallel with a capacitor (IF transformer can section) with two terminal circles at top and bottom, labeled "
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "type transformer/ind"
-    ]
-   }
   },
   {
    "id": "E23",
@@ -1021,6 +941,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "bbox_norm": [
+    0.9616,
+    0.3642,
+    0.9956,
+    0.4499
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9756,
+     "y_norm": 0.3642
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.975,
+     "y_norm": 0.4499
+    }
+   ],
+   "refdes": "T201-",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E22",
+   "type": "ind",
+   "bbox_norm": [
+    0.4388,
+    0.4686,
+    0.4707,
+    0.5496
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4568,
+     "y_norm": 0.5489
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4568,
+     "y_norm": 0.4694
+    }
+   ],
+   "refdes": "T201-1",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -2150,7 +2140,7 @@
     "E13.p1",
     "E14.cathode",
     "E15.p1",
-    "E22.pri1",
+    "E22.p1",
     "E24.cathode",
     "E25.p0"
    ]
@@ -2158,14 +2148,14 @@
   {
    "net_id": "N7",
    "members": [
-    "E22.pri2",
+    "E22.p0",
     "E26.p0"
    ]
   },
   {
    "net_id": "N8",
    "members": [
-    "E17.pri1",
+    "E17.p0",
     "E19.p0",
     "E8.p1"
    ]
@@ -2174,7 +2164,7 @@
    "net_id": "N9",
    "members": [
     "E16.p1",
-    "E17.pri2",
+    "E17.p1",
     "E19.p1"
    ]
   },
@@ -2216,7 +2206,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 130.7
+  "seconds": 130.7,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 2,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

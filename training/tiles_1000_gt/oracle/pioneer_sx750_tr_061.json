@@ -74,24 +74,6 @@
    "confidence": "high"
   },
   {
-   "id": "E5",
-   "type": "ind",
-   "refdes": "L2",
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.5473,
-   "cy_norm": 0.156,
-   "bbox_norm": [
-    0.5115,
-    0.141,
-    0.583,
-    0.171
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E6",
    "type": "varres",
    "refdes": "VR2",
@@ -248,6 +230,24 @@
     0.4414,
     0.4115,
     0.4682
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": "L2",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.5465,
+   "cy_norm": 0.1563,
+   "bbox_norm": [
+    0.5113,
+    0.1414,
+    0.5817,
+    0.1713
    ],
    "is_partial_on_border": false,
    "winding_count": null,

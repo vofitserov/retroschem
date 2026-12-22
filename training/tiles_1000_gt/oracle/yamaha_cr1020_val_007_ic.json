@@ -344,24 +344,6 @@
    "confidence": "high"
   },
   {
-   "id": "E20",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0085,
-   "cy_norm": 0.3443,
-   "bbox_norm": [
-    0.0,
-    0.306,
-    0.017,
-    0.3825
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E21",
    "type": "res",
    "refdes": "R143",
@@ -684,6 +666,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E20",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0083,
+   "cy_norm": 0.3443,
+   "bbox_norm": [
+    0.0,
+    0.3097,
+    0.0167,
+    0.379
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -706,7 +706,7 @@
    ],
    "pin_details": [
     "E15.p1",
-    "E20.p0"
+    "E20.p1"
    ]
   },
   {
@@ -722,7 +722,7 @@
    "pin_details": [
     "E16.E",
     "E17.B",
-    "E20.p1",
+    "E20.p0",
     "E21.p1",
     "E22.neg",
     "E5.p1"

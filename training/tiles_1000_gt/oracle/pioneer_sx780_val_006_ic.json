@@ -254,24 +254,6 @@
    "confidence": "high"
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "refdes": "L7",
-   "value": "27μH",
-   "part_number": null,
-   "cx_norm": 0.7452,
-   "cy_norm": 0.4263,
-   "bbox_norm": [
-    0.733,
-    0.374,
-    0.7575,
-    0.4785
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E16",
    "type": "res",
    "refdes": "R28",
@@ -286,24 +268,6 @@
     0.467
    ],
    "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E17",
-   "type": "transformer",
-   "refdes": "T2",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.9345,
-   "cy_norm": 0.4293,
-   "bbox_norm": [
-    0.869,
-    0.3395,
-    1.0,
-    0.519
-   ],
-   "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
   },
@@ -594,6 +558,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L7",
+   "value": "27μH",
+   "part_number": null,
+   "cx_norm": 0.745,
+   "cy_norm": 0.4174,
+   "bbox_norm": [
+    0.733,
+    0.3783,
+    0.7569,
+    0.4566
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "refdes": "T2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9478,
+   "cy_norm": 0.4171,
+   "bbox_norm": [
+    0.9348,
+    0.3783,
+    0.9609,
+    0.4559
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E34",
+   "type": "ind",
+   "refdes": "T2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9847,
+   "cy_norm": 0.4131,
+   "bbox_norm": [
+    0.9718,
+    0.3746,
+    0.9975,
+    0.4516
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -708,7 +726,7 @@
    "pin_details": [
     "E14.10",
     "E16.p1",
-    "E17.pri2",
+    "E17.p1",
     "E5.p0"
    ]
   },
@@ -735,7 +753,7 @@
     "E14.9",
     "E15.p0",
     "E16.p0",
-    "E17.pri1"
+    "E17.p0"
    ]
   },
   {

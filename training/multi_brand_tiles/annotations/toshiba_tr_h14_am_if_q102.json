@@ -6,15 +6,6 @@
   "adjusted_count": 0,
   "objects": [
     {
-      "cls": "ind",
-      "ymin": 278,
-      "xmin": 68,
-      "ymax": 358,
-      "xmax": 109,
-      "refdes": "L104",
-      "part_number": null
-    },
-    {
       "cls": "npn",
       "ymin": 407,
       "xmin": 473,
@@ -30,33 +21,6 @@
       "ymax": 514,
       "xmax": 404,
       "refdes": "C115",
-      "part_number": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 507,
-      "xmin": 74,
-      "ymax": 694,
-      "xmax": 115,
-      "refdes": "L104",
-      "part_number": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 558,
-      "xmin": 755,
-      "ymax": 740,
-      "xmax": 855,
-      "refdes": "T102",
-      "part_number": "RT7111"
-    },
-    {
-      "cls": "ind",
-      "ymin": 588,
-      "xmin": 212,
-      "ymax": 677,
-      "xmax": 250,
-      "refdes": "L105",
       "part_number": null
     },
     {
@@ -84,15 +48,6 @@
       "ymax": 733,
       "xmax": 474,
       "refdes": "R112",
-      "part_number": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 724,
-      "xmin": 125,
-      "ymax": 843,
-      "xmax": 165,
-      "refdes": "L104",
       "part_number": null
     },
     {
@@ -130,6 +85,149 @@
       "xmax": 601,
       "refdes": null,
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 278,
+      "xmin": 68,
+      "ymax": 360,
+      "xmax": 110,
+      "refdes": "L104",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.0687,
+        0.2815
+      ],
+      "p1": [
+        0.0687,
+        0.3578
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 508,
+      "xmin": 74,
+      "ymax": 694,
+      "xmax": 116,
+      "refdes": "L104",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.0746,
+        0.5113
+      ],
+      "p1": [
+        0.0746,
+        0.6904
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 589,
+      "xmin": 212,
+      "ymax": 677,
+      "xmax": 247,
+      "refdes": "L105",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.2455,
+        0.6745
+      ],
+      "p1": [
+        0.2455,
+        0.592
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 562,
+      "xmin": 756,
+      "ymax": 700,
+      "xmax": 795,
+      "refdes": "T102",
+      "value": null,
+      "part_number": "RT7111",
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.7723,
+        0.5615
+      ],
+      "p1": [
+        0.7706,
+        0.7004
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 562,
+      "xmin": 805,
+      "ymax": 697,
+      "xmax": 853,
+      "refdes": "T102",
+      "value": null,
+      "part_number": "RT7111",
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.8371,
+        0.6973
+      ],
+      "p1": [
+        0.8395,
+        0.5615
+      ],
+      "taps": [
+        [
+          0.8533,
+          0.6298
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 724,
+      "xmin": 125,
+      "ymax": 843,
+      "xmax": 165,
+      "refdes": "L104",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.163,
+        0.8395
+      ],
+      "p1": [
+        0.163,
+        0.7277
+      ],
+      "taps": []
     }
   ]
 }

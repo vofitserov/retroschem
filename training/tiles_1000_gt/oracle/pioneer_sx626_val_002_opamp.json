@@ -421,15 +421,15 @@
    "refdes": null,
    "value": null,
    "part_number": null,
-   "cx_norm": 0.2442,
-   "cy_norm": 0.9815,
+   "cx_norm": 0.2441,
+   "cy_norm": 0.9819,
    "bbox_norm": [
-    0.1925,
-    0.963,
-    0.296,
+    0.1924,
+    0.9638,
+    0.2959,
     1.0
    ],
-   "is_partial_on_border": true,
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

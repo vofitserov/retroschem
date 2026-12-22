@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0305,
-   "cy_norm": 0.9625,
-   "bbox_norm": [
-    0.0,
-    0.9355,
-    0.061,
-    0.9895
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
    "id": "E4",
    "type": "npn",
    "refdes": "TR01",
@@ -67,24 +49,6 @@
     0.3685,
     0.9241,
     0.4875,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E5",
-   "type": "transformer",
-   "refdes": "T02",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.7352,
-   "cy_norm": 0.955,
-   "bbox_norm": [
-    0.688,
-    0.91,
-    0.7825,
     1.0
    ],
    "is_partial_on_border": true,
@@ -144,6 +108,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0302,
+   "cy_norm": 0.962,
+   "bbox_norm": [
+    0.0,
+    0.9346,
+    0.0604,
+    0.9894
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": "T02",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7068,
+   "cy_norm": 0.9573,
+   "bbox_norm": [
+    0.6882,
+    0.9147,
+    0.7254,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": "T02",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7606,
+   "cy_norm": 0.9548,
+   "bbox_norm": [
+    0.7387,
+    0.9097,
+    0.7825,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -178,7 +196,7 @@
    ],
    "pin_details": [
     "E4.C",
-    "E5.pri1",
+    "E5.p0",
     "E7.p0"
    ]
   },
@@ -186,22 +204,22 @@
    "net_id": "N4",
    "members": [
     "E2",
-    "E5"
+    "E9"
    ],
    "pin_details": [
     "E2.anode",
-    "E5.sec1"
+    "E9.p1"
    ]
   },
   {
    "net_id": "N5",
    "members": [
     "E1",
-    "E5"
+    "E9"
    ],
    "pin_details": [
     "E1.p1",
-    "E5.t1"
+    "E9.tap1"
    ]
   },
   {

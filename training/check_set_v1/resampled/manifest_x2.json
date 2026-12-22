@@ -30,7 +30,7 @@
     2176
    ],
    "image_sha256": "e0fe0efb988ddcb90bc5b43df39834539e8e4ad3e2c475cb2cfdbd1746421a7d",
-   "annotation_sha256": "898bf4e11ec7ffdfc8c21f052b090505dc62405044026cd09453cbe7e1faa7bc",
+   "annotation_sha256": "61dd6f2bcee21a3f1ac3aee4fd554b9f9f1b011dcf3192782aa8d32b22706014",
    "tags": [
     "pioneer",
     "circuit",
@@ -204,7 +204,7 @@
     2048
    ],
    "image_sha256": "021b19558b7c5b740e47ac19ca21dc5a856f31c4ed820a1a861728dbfb1ad3c5",
-   "annotation_sha256": "7465b2bf148684baa5e76015aa773e80cd8264dc5871bb556318fd5345d828db",
+   "annotation_sha256": "e9bfaa88cc2ea2e6ba470675c01b90342fcc759f032cc328e2f484d2c3d9bb99",
    "tags": [
     "toshiba",
     "circuit",
@@ -291,7 +291,7 @@
     2048
    ],
    "image_sha256": "30ec8984140bcf7617f71af716df20339bf2e2c70a891e1b2949e608e3b407ab",
-   "annotation_sha256": "dbf46921d42bae5bb723a2f6da85865baf828590cb501babaaf5423dcc87f165",
+   "annotation_sha256": "017fa2a8a49e0fa6662e841af5ffbbea1dfce49f17a757bc1fdcb3c766a1cf41",
    "tags": [
     "toshiba",
     "circuit",
@@ -378,7 +378,7 @@
     2048
    ],
    "image_sha256": "e9cc857b34ad69cc1edd0798c7f4e114e36731ede4fbb41928c3caf389bbd6e1",
-   "annotation_sha256": "fc3e733b5fe2895c1458d444bb5eb3069cffc06af9b73c8b2bbb720e720e848e",
+   "annotation_sha256": "2be1f219554e1306b20e84c371d79edf73e5a309a8c747895660b1f009f665d6",
    "tags": [
     "yamaha",
     "circuit",
@@ -436,7 +436,7 @@
     2048
    ],
    "image_sha256": "d4a369a01557b62e143713c7006fe61bc93abda8eefc09fcddd8c6bd76a31e03",
-   "annotation_sha256": "86574114fe81d00d6501e3eb7bd978c5154686595d2c3d7d7c0bfc0ac76f46cb",
+   "annotation_sha256": "a49cd7f6f58d74a89f5481da578b6c5542ff03b163657147eec50dfab411cab4",
    "tags": [
     "yamaha",
     "circuit",

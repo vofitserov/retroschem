@@ -578,24 +578,6 @@
    "confidence": "high"
   },
   {
-   "id": "E33",
-   "type": "ind",
-   "refdes": "L301",
-   "value": "47mH",
-   "part_number": null,
-   "cx_norm": 0.0295,
-   "cy_norm": 0.9075,
-   "bbox_norm": [
-    0.0,
-    0.891,
-    0.059,
-    0.924
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E34",
    "type": "ext_port",
    "refdes": null,
@@ -682,6 +664,24 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E33",
+   "type": "ind",
+   "refdes": "L301",
+   "value": "47mH",
+   "part_number": null,
+   "cx_norm": 0.0299,
+   "cy_norm": 0.9065,
+   "bbox_norm": [
+    0.0,
+    0.8911,
+    0.0598,
+    0.922
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }
@@ -793,7 +793,7 @@
    ],
    "pin_details": [
     "E28.p1",
-    "E33.p1"
+    "E33.p0"
    ]
   },
   {

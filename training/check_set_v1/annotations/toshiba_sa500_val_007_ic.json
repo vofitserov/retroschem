@@ -3,14 +3,20 @@
  "elements": [
   {
    "id": "E1",
-   "type": "transformer",
+   "type": "ind",
    "refdes": null,
    "value": null,
    "part_number": null,
-   "cx_norm": 0.055,
-   "cy_norm": 0.1,
+   "cx_norm": 0.0686,
+   "cy_norm": 0.1046,
+   "bbox_norm": [
+    0.0358,
+    0.0299,
+    0.1014,
+    0.1793
+   ],
    "is_partial_on_border": true,
-   "winding_count": 2,
+   "winding_count": null,
    "confidence": "high"
   },
   {

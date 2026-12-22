@@ -6,15 +6,6 @@
   "adjusted_count": 0,
   "objects": [
     {
-      "cls": "transformer",
-      "ymin": 248,
-      "xmin": 116,
-      "ymax": 863,
-      "xmax": 290,
-      "refdes": "T901",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 675,
       "xmin": 645,
@@ -22,6 +13,80 @@
       "xmax": 680,
       "refdes": "C901",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 250,
+      "xmin": 116,
+      "ymax": 406,
+      "xmax": 162,
+      "refdes": "T901",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.1177,
+        0.2534
+      ],
+      "p1": [
+        0.1177,
+        0.4028
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 321,
+      "xmin": 240,
+      "ymax": 779,
+      "xmax": 291,
+      "refdes": "T901",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.2888,
+        0.7767
+      ],
+      "p1": [
+        0.2888,
+        0.3233
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 545,
+      "xmin": 118,
+      "ymax": 864,
+      "xmax": 174,
+      "refdes": "T901",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.1199,
+        0.5478
+      ],
+      "p1": [
+        0.1199,
+        0.8606
+      ],
+      "taps": [
+        [
+          0.1191,
+          0.7077
+        ]
+      ]
     }
   ]
 }

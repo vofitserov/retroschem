@@ -236,24 +236,6 @@
    "confidence": "high"
   },
   {
-   "id": "E14",
-   "type": "transformer",
-   "refdes": "T101",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.8145,
-   "cy_norm": 0.5252,
-   "bbox_norm": [
-    0.76,
-    0.3915,
-    0.869,
-    0.659
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E15",
    "type": "opamp",
    "refdes": "IC101",
@@ -720,6 +702,60 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": "T101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7793,
+   "cy_norm": 0.4935,
+   "bbox_norm": [
+    0.7599,
+    0.3994,
+    0.7987,
+    0.5877
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E41",
+   "type": "ind",
+   "refdes": "T101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8495,
+   "cy_norm": 0.4935,
+   "bbox_norm": [
+    0.8296,
+    0.3994,
+    0.8693,
+    0.5877
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E42",
+   "type": "ind",
+   "refdes": "T101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8491,
+   "cy_norm": 0.6279,
+   "bbox_norm": [
+    0.8305,
+    0.5984,
+    0.8676,
+    0.6574
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -942,7 +978,7 @@
     "E6"
    ],
    "pin_details": [
-    "E14.t1",
+    "E14.tap1",
     "E19.3",
     "E24.p0",
     "E3.p1",
@@ -1002,7 +1038,7 @@
     "E9"
    ],
    "pin_details": [
-    "E14.pri1",
+    "E14.p0",
     "E9.p0"
    ]
   },
@@ -1014,7 +1050,7 @@
     "E9"
    ],
    "pin_details": [
-    "E14.pri2",
+    "E14.p1",
     "E19.2",
     "E9.p1"
    ]
@@ -1023,26 +1059,37 @@
    "net_id": "N25",
    "members": [
     "E10",
-    "E14",
-    "E4"
+    "E4",
+    "E41"
    ],
    "pin_details": [
     "E10.p0",
-    "E14.sec1",
-    "E4.anode"
+    "E4.anode",
+    "E41.p1"
    ]
   },
   {
    "net_id": "N26",
    "members": [
     "E10",
-    "E14",
-    "E16"
+    "E16",
+    "E41"
    ],
    "pin_details": [
     "E10.p1",
-    "E14.sec2",
-    "E16.cathode"
+    "E16.cathode",
+    "E41.p0"
+   ]
+  },
+  {
+   "net_id": "N27",
+   "members": [
+    "E41",
+    "E42"
+   ],
+   "pin_details": [
+    "E41.tap1",
+    "E42.p1"
    ]
   },
   {

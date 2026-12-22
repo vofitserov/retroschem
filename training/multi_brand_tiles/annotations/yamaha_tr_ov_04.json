@@ -96,15 +96,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 388,
-      "xmin": 912,
-      "ymax": 536,
-      "xmax": 938,
-      "refdes": "T101",
-      "part_number": "GE10026"
-    },
-    {
       "cls": "cap",
       "ymin": 474,
       "xmin": 855,
@@ -349,21 +340,77 @@
     },
     {
       "cls": "ind",
-      "ymin": 949,
-      "xmin": 808,
-      "ymax": 999,
-      "xmax": 833,
-      "refdes": "L101",
-      "part_number": null
+      "ymin": 388,
+      "xmin": 910,
+      "ymax": 538,
+      "xmax": 938,
+      "refdes": "T101",
+      "value": null,
+      "part_number": "GE10026",
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.9234,
+        0.3899
+      ],
+      "p1": [
+        0.9234,
+        0.5364
+      ],
+      "taps": [
+        [
+          0.9136,
+          0.4611
+        ]
+      ]
     },
     {
       "cls": "ind",
       "ymin": 949,
-      "xmin": 885,
-      "ymax": 999,
-      "xmax": 910,
+      "xmin": 808,
+      "ymax": 1000,
+      "xmax": 833,
+      "refdes": "L101",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.819,
+        0.9508
+      ],
+      "p1": [
+        0.8306,
+        1.0
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 952,
+      "xmin": 884,
+      "ymax": 1000,
+      "xmax": 908,
       "refdes": "L102",
-      "part_number": null
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.8944,
+        0.9538
+      ],
+      "p1": [
+        0.9054,
+        1.0
+      ],
+      "taps": []
     }
   ]
 }

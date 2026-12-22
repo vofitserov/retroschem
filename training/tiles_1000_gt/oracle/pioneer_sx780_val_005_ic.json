@@ -254,24 +254,6 @@
    "confidence": "high"
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "refdes": "L7",
-   "value": "27μH",
-   "part_number": null,
-   "cx_norm": 0.9233,
-   "cy_norm": 0.424,
-   "bbox_norm": [
-    0.911,
-    0.385,
-    0.9355,
-    0.463
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E16",
    "type": "cap",
    "refdes": "C30",
@@ -572,6 +554,24 @@
     0.8095,
     0.8885,
     0.841
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L7",
+   "value": "27μH",
+   "part_number": null,
+   "cx_norm": 0.9228,
+   "cy_norm": 0.4229,
+   "bbox_norm": [
+    0.911,
+    0.3831,
+    0.9347,
+    0.4628
    ],
    "is_partial_on_border": false,
    "winding_count": null,

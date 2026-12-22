@@ -9,93 +9,6 @@
  "model_name": "Toshiba SA-725",
  "components": [
   {
-   "id": "E1",
-   "type": "ind",
-   "bbox_norm": [
-    0.152,
-    0.408,
-    0.2535,
-    0.477
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.154,
-     "y_norm": 0.474
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.2515,
-     "y_norm": 0.475
-    }
-   ],
-   "refdes": "L106",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E2",
-   "type": "transformer",
-   "bbox_norm": [
-    0.5515,
-    0.345,
-    0.7905,
-    1.0
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.555,
-     "y_norm": 0.3945
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.555,
-     "y_norm": 0.476
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.69,
-     "y_norm": 0.689
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.69,
-     "y_norm": 0.831
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.6535,
-     "y_norm": 0.762
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.555,
-     "y_norm": 0.838
-    },
-    {
-     "name": "t3",
-     "x_norm": 0.753,
-     "y_norm": 0.88
-    }
-   ],
-   "refdes": "L105",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E3",
    "type": "cap",
    "bbox_norm": [
@@ -122,24 +35,59 @@
    "verify": null
   },
   {
-   "id": "E4",
+   "id": "E1",
    "type": "ind",
    "bbox_norm": [
-    0.7714,
-    0.7298,
-    0.8471,
-    0.8252
+    0.152,
+    0.4081,
+    0.2535,
+    0.4771
    ],
    "pins": [
     {
      "name": "p0",
-     "x_norm": 0.8453,
-     "y_norm": 0.7322
+     "x_norm": 0.1551,
+     "y_norm": 0.4743
     },
     {
      "name": "p1",
-     "x_norm": 0.8453,
-     "y_norm": 0.8222
+     "x_norm": 0.2504,
+     "y_norm": 0.4748
+    }
+   ],
+   "refdes": "L106",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.5892,
+    0.3911,
+    0.6437,
+    0.4795
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5892,
+     "y_norm": 0.3945
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5892,
+     "y_norm": 0.4762
     }
    ],
    "refdes": "L105",
@@ -148,21 +96,117 @@
    "label": null,
    "is_partial_on_border": false,
    "plus_mark": null,
-   "confidence": "medium",
-   "agreed_by": "A",
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
    "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Vertical inductor coil with loops on the left and horizontal leads connecting to a vertical wire on the right."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "only A"
-    ]
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "bbox_norm": [
+    0.5954,
+    0.6413,
+    0.6519,
+    0.8424
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5954,
+     "y_norm": 0.6447
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5954,
+     "y_norm": 0.839
+    }
+   ],
+   "refdes": "L105",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "bbox_norm": [
+    0.7717,
+    0.7298,
+    0.8212,
+    0.8248
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.8212,
+     "y_norm": 0.8215
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8212,
+     "y_norm": 0.7331
+    }
+   ],
+   "refdes": "L105",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E6",
+   "type": "ind",
+   "bbox_norm": [
+    0.6632,
+    0.8766,
+    0.7146,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7146,
+     "y_norm": 0.9983
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7146,
+     "y_norm": 0.8799
+    }
+   ],
+   "refdes": "L105",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
    }
   }
  ],
@@ -226,7 +270,7 @@
    "orientation": "H",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E2",
+   "owner_component_id": "E4",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T4"
@@ -320,28 +364,28 @@
    "net_id": "N1",
    "members": [
     "E1.p1",
-    "E2.pri2"
+    "E2.p1"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E2.pri1",
-    "E2.t1"
+    "E2.p0",
+    "E5.p0"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E2.t3",
-    "E4.p1"
+    "E4.p0",
+    "E6.p1"
    ]
   },
   {
    "net_id": "N4",
    "members": [
     "E3.p0",
-    "E4.p0"
+    "E4.p1"
    ]
   }
  ],
@@ -360,7 +404,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.333,
-  "seconds": 764.9
+  "seconds": 764.9,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 1,
+   "new_ind": 5,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

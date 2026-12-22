@@ -272,24 +272,6 @@
    "confidence": "high"
   },
   {
-   "id": "E16",
-   "type": "transformer",
-   "refdes": "IT03",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.652,
-   "cy_norm": 0.678,
-   "bbox_norm": [
-    0.595,
-    0.5905,
-    0.709,
-    0.7655
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E17",
    "type": "cap",
    "refdes": "C49",
@@ -486,6 +468,42 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E16",
+   "type": "ind",
+   "refdes": "IT03",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6177,
+   "cy_norm": 0.6734,
+   "bbox_norm": [
+    0.5933,
+    0.5914,
+    0.642,
+    0.7554
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "refdes": "IT03",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6878,
+   "cy_norm": 0.678,
+   "bbox_norm": [
+    0.6651,
+    0.5901,
+    0.7104,
+    0.7659
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -531,7 +549,7 @@
    ],
    "pin_details": [
     "E10.p0",
-    "E16.t1",
+    "E16.tap1",
     "E2.p1"
    ]
   },
@@ -545,7 +563,7 @@
    "pin_details": [
     "E14.C",
     "E15.p0",
-    "E16.pri1"
+    "E16.p0"
    ]
   },
   {
@@ -556,40 +574,40 @@
    ],
    "pin_details": [
     "E15.p1",
-    "E16.pri2"
+    "E16.p1"
    ]
   },
   {
    "net_id": "N7",
    "members": [
     "E12",
-    "E16"
+    "E28"
    ],
    "pin_details": [
     "E12.p0",
-    "E16.sec1"
+    "E28.p1"
    ]
   },
   {
    "net_id": "N8",
    "members": [
     "E12",
-    "E16"
+    "E28"
    ],
    "pin_details": [
     "E12.p1",
-    "E16.sec2"
+    "E28.p0"
    ]
   },
   {
    "net_id": "N9",
    "members": [
-    "E16",
-    "E17"
+    "E17",
+    "E28"
    ],
    "pin_details": [
-    "E16.t2",
-    "E17.p0"
+    "E17.p0",
+    "E28.tap1"
    ]
   },
   {

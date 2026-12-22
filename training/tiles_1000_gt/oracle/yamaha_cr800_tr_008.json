@@ -146,42 +146,6 @@
    "confidence": "high"
   },
   {
-   "id": "E9",
-   "type": "ind",
-   "refdes": "T105",
-   "value": null,
-   "part_number": "GE6057",
-   "cx_norm": 0.2717,
-   "cy_norm": 0.5262,
-   "bbox_norm": [
-    0.2415,
-    0.507,
-    0.302,
-    0.5455
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E10",
-   "type": "ind",
-   "refdes": "L106",
-   "value": "47mH",
-   "part_number": null,
-   "cx_norm": 0.4377,
-   "cy_norm": 0.526,
-   "bbox_norm": [
-    0.407,
-    0.507,
-    0.4685,
-    0.545
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E11",
    "type": "res",
    "refdes": "R227",
@@ -668,42 +632,6 @@
    "confidence": "medium"
   },
   {
-   "id": "E38",
-   "type": "ind",
-   "refdes": "T106",
-   "value": null,
-   "part_number": "GE6057",
-   "cx_norm": 0.2737,
-   "cy_norm": 0.9843,
-   "bbox_norm": [
-    0.2415,
-    0.9685,
-    0.306,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E39",
-   "type": "ind",
-   "refdes": "L107",
-   "value": "47mH",
-   "part_number": null,
-   "cx_norm": 0.4395,
-   "cy_norm": 0.9843,
-   "bbox_norm": [
-    0.407,
-    0.9685,
-    0.472,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E40",
    "type": "res",
    "refdes": null,
@@ -718,6 +646,78 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": "T105",
+   "value": null,
+   "part_number": "GE6057",
+   "cx_norm": 0.2716,
+   "cy_norm": 0.5269,
+   "bbox_norm": [
+    0.2423,
+    0.5088,
+    0.3009,
+    0.5449
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": "L106",
+   "value": "47mH",
+   "part_number": null,
+   "cx_norm": 0.4381,
+   "cy_norm": 0.5265,
+   "bbox_norm": [
+    0.4096,
+    0.5088,
+    0.4666,
+    0.5441
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E38",
+   "type": "ind",
+   "refdes": "T106",
+   "value": null,
+   "part_number": "GE6057",
+   "cx_norm": 0.2773,
+   "cy_norm": 0.9843,
+   "bbox_norm": [
+    0.2311,
+    0.9685,
+    0.3235,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E39",
+   "type": "ind",
+   "refdes": "L107",
+   "value": "47mH",
+   "part_number": null,
+   "cx_norm": 0.4395,
+   "cy_norm": 0.9848,
+   "bbox_norm": [
+    0.3927,
+    0.9695,
+    0.4862,
+    1.0
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

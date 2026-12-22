@@ -2,24 +2,6 @@
  "tile_summary": "tiles_1000 Gemini audited label v1.0",
  "elements": [
   {
-   "id": "E1",
-   "type": "ind",
-   "refdes": "T05",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.5742,
-   "cy_norm": 0.1158,
-   "bbox_norm": [
-    0.5295,
-    0.0995,
-    0.619,
-    0.132
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E2",
    "type": "diode",
    "refdes": "D4",
@@ -214,24 +196,6 @@
     0.253
    ],
    "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E13",
-   "type": "transformer",
-   "refdes": "04",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.042,
-   "cy_norm": 0.3008,
-   "bbox_norm": [
-    0.0165,
-    0.2295,
-    0.0675,
-    0.372
-   ],
-   "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
   },
@@ -446,24 +410,6 @@
     0.434,
     0.3425,
     0.461
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E26",
-   "type": "ind",
-   "refdes": "T06",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.5748,
-   "cy_norm": 0.4713,
-   "bbox_norm": [
-    0.531,
-    0.4555,
-    0.6185,
-    0.487
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -1008,6 +954,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "refdes": "T05",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5742,
+   "cy_norm": 0.1139,
+   "bbox_norm": [
+    0.5294,
+    0.0983,
+    0.619,
+    0.1295
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": "04",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.038,
+   "cy_norm": 0.3019,
+   "bbox_norm": [
+    0.0179,
+    0.2322,
+    0.0581,
+    0.3716
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E26",
+   "type": "ind",
+   "refdes": "T06",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5747,
+   "cy_norm": 0.4717,
+   "bbox_norm": [
+    0.5307,
+    0.4567,
+    0.6187,
+    0.4866
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -1019,7 +1019,7 @@
     "E8"
    ],
    "pin_details": [
-    "E13.sec1",
+    "E13.p1",
     "E2.anode",
     "E8.cathode"
    ]
@@ -1032,7 +1032,7 @@
     "E24"
    ],
    "pin_details": [
-    "E13.sec2",
+    "E13.p0",
     "E16.cathode",
     "E24.anode"
    ]
@@ -1045,7 +1045,7 @@
     "E31"
    ],
    "pin_details": [
-    "E13.t1",
+    "E13.tap1",
     "E29.p1",
     "E31.p0"
    ]
@@ -1132,7 +1132,7 @@
     "E18.p1",
     "E23.p0",
     "E25.p1",
-    "E26.p0",
+    "E26.p1",
     "E9.p1"
    ]
   },
@@ -1162,7 +1162,7 @@
    "pin_details": [
     "E19.p1",
     "E23.p1",
-    "E26.p1",
+    "E26.p0",
     "E27.p0"
    ]
   },

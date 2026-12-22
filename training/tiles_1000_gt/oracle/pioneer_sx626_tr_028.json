@@ -2,24 +2,6 @@
  "tile_summary": "tiles_1000 Gemini audited label v1.0",
  "elements": [
   {
-   "id": "E1",
-   "type": "ind",
-   "refdes": "T11",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.8247,
-   "cy_norm": 0.1153,
-   "bbox_norm": [
-    0.757,
-    0.0975,
-    0.8925,
-    0.133
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E2",
    "type": "polcap",
    "refdes": "C32",
@@ -56,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "ind",
-   "refdes": "T12",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.8185,
-   "cy_norm": 0.4183,
-   "bbox_norm": [
-    0.7505,
-    0.4,
-    0.8865,
-    0.4365
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E5",
    "type": "polcap",
    "refdes": "C33",
@@ -104,6 +68,42 @@
     0.5225,
     0.8535,
     0.5615
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "refdes": "T11",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8246,
+   "cy_norm": 0.1147,
+   "bbox_norm": [
+    0.7574,
+    0.0969,
+    0.8919,
+    0.1325
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": "T12",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8191,
+   "cy_norm": 0.4189,
+   "bbox_norm": [
+    0.751,
+    0.4001,
+    0.8871,
+    0.4376
    ],
    "is_partial_on_border": false,
    "winding_count": null,

@@ -78,65 +78,6 @@
    "verify": null
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "bbox_norm": [
-    0.571,
-    0.5941,
-    0.6555,
-    0.7046
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.581,
-     "y_norm": 0.596
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.581,
-     "y_norm": 0.703
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.578,
-     "y_norm": 0.638
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.651,
-     "y_norm": 0.596
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.651,
-     "y_norm": 0.703
-    }
-   ],
-   "refdes": "L1 L2",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "transformer",
-      "obs": "Two coupled inductor coils facing each other forming an air-core RF transformer, with a tap dot on the left winding L1 and a secondary winding L2."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "refdes L1 L2/L1, L2"
-    ]
-   }
-  },
-  {
    "id": "E4",
    "type": "varcap",
    "bbox_norm": [
@@ -498,37 +439,6 @@
    "verify": null
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "bbox_norm": [
-    0.499,
-    0.933,
-    0.53,
-    1.0
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.511,
-     "y_norm": 0.933
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.511,
-     "y_norm": 1.0
-    }
-   ],
-   "refdes": "L101",
-   "value": "100",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E16",
    "type": "res",
    "bbox_norm": [
@@ -582,6 +492,81 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "bbox_norm": [
+    0.5696,
+    0.5936,
+    0.6087,
+    0.7034
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.578,
+     "y_norm": 0.5956
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.578,
+     "y_norm": 0.7011
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.5718,
+     "y_norm": 0.6377
+    }
+   ],
+   "refdes": "L1 L2",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "bbox_norm": [
+    0.4991,
+    0.9328,
+    0.53,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5103,
+     "y_norm": 0.9338
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5103,
+     "y_norm": 1.0
+    }
+   ],
+   "refdes": "L101",
+   "value": "100",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1277,13 +1262,13 @@
    "net_id": "N1",
    "members": [
     "E2.pin",
-    "E3.pri1"
+    "E3.p0"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E3.pri2",
+    "E3.p1",
     "E7.pin"
    ]
   },
@@ -1291,7 +1276,7 @@
    "net_id": "N3",
    "members": [
     "E1.G",
-    "E3.sec1",
+    "E3.p0",
     "E4.p0",
     "E5.p0",
     "E6.p0"
@@ -1309,8 +1294,8 @@
    "members": [
     "E10.gnd",
     "E12.p1",
-    "E3.sec2",
-    "E3.t1",
+    "E3.p1",
+    "E3.tap1",
     "E4.p1",
     "E5.p1",
     "E6.p1",
@@ -1357,7 +1342,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 473.3
+  "seconds": 473.3,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

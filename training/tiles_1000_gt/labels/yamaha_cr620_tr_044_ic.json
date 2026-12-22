@@ -128,37 +128,6 @@
    "verify": null
   },
   {
-   "id": "E5",
-   "type": "ind",
-   "bbox_norm": [
-    0.129,
-    0.1805,
-    0.158,
-    0.558
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.13,
-     "y_norm": 0.1825
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.13,
-     "y_norm": 0.5555
-    }
-   ],
-   "refdes": null,
-   "value": "240V",
-   "part_number": "GA 62530",
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E6",
    "type": "other",
    "bbox_norm": [
@@ -270,6 +239,41 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "bbox_norm": [
+    0.1292,
+    0.1808,
+    0.1578,
+    0.5582
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1335,
+     "y_norm": 0.1824
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.1319,
+     "y_norm": 0.5551
+    }
+   ],
+   "refdes": null,
+   "value": "240V",
+   "part_number": "GA 62530",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -877,7 +881,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 271.7
+  "seconds": 271.7,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

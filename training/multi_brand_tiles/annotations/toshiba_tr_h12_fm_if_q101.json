@@ -123,15 +123,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 760,
-      "xmin": 554,
-      "ymax": 808,
-      "xmax": 664,
-      "refdes": "L101",
-      "part_number": null
-    },
-    {
       "cls": "res",
       "ymin": 768,
       "xmin": 293,
@@ -175,6 +166,29 @@
       "xmax": 175,
       "refdes": null,
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 760,
+      "xmin": 553,
+      "ymax": 808,
+      "xmax": 664,
+      "refdes": "L101",
+      "value": "2.2μH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.5534,
+        0.788
+      ],
+      "p1": [
+        0.6627,
+        0.7902
+      ],
+      "taps": []
     }
   ]
 }

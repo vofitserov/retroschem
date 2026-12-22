@@ -146,24 +146,6 @@
    "confidence": "high"
   },
   {
-   "id": "E9",
-   "type": "ind",
-   "refdes": "L102",
-   "value": "10μH",
-   "part_number": null,
-   "cx_norm": 0.5235,
-   "cy_norm": 0.0405,
-   "bbox_norm": [
-    0.4905,
-    0.0255,
-    0.5565,
-    0.0555
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E10",
    "type": "diode",
    "refdes": null,
@@ -446,24 +428,6 @@
     0.34,
     0.1335,
     0.3575
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E26",
-   "type": "ind",
-   "refdes": "L101",
-   "value": "10μH",
-   "part_number": null,
-   "cx_norm": 0.232,
-   "cy_norm": 0.347,
-   "bbox_norm": [
-    0.199,
-    0.333,
-    0.265,
-    0.361
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -1184,6 +1148,42 @@
     0.88,
     0.787,
     0.9185
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": "L102",
+   "value": "10μH",
+   "part_number": null,
+   "cx_norm": 0.5231,
+   "cy_norm": 0.0406,
+   "bbox_norm": [
+    0.4898,
+    0.0259,
+    0.5563,
+    0.0554
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E26",
+   "type": "ind",
+   "refdes": "L101",
+   "value": "10μH",
+   "part_number": null,
+   "cx_norm": 0.2324,
+   "cy_norm": 0.348,
+   "bbox_norm": [
+    0.1958,
+    0.3334,
+    0.2689,
+    0.3626
    ],
    "is_partial_on_border": false,
    "winding_count": null,

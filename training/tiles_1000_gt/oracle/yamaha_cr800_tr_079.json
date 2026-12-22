@@ -164,24 +164,6 @@
    "confidence": "high"
   },
   {
-   "id": "E10",
-   "type": "ind",
-   "refdes": "L702",
-   "value": "3μH",
-   "part_number": null,
-   "cx_norm": 0.492,
-   "cy_norm": 0.1887,
-   "bbox_norm": [
-    0.451,
-    0.172,
-    0.533,
-    0.2055
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E11",
    "type": "res",
    "refdes": "R750",
@@ -324,6 +306,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": "L702",
+   "value": "3μH",
+   "part_number": null,
+   "cx_norm": 0.492,
+   "cy_norm": 0.1886,
+   "bbox_norm": [
+    0.451,
+    0.1719,
+    0.533,
+    0.2054
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -339,7 +339,7 @@
     "E9"
    ],
    "pin_details": [
-    "E10.p0",
+    "E10.p1",
     "E2.p1",
     "E3.p1",
     "E5.p0",
@@ -438,7 +438,7 @@
     "E5"
    ],
    "pin_details": [
-    "E10.p1",
+    "E10.p0",
     "E5.p1"
    ]
   },

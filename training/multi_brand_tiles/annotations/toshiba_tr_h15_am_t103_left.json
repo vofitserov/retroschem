@@ -51,24 +51,6 @@
       "part_number": null
     },
     {
-      "cls": "transformer",
-      "ymin": 354,
-      "xmin": 340,
-      "ymax": 486,
-      "xmax": 444,
-      "refdes": "T103",
-      "part_number": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 353,
-      "xmin": 603,
-      "ymax": 486,
-      "xmax": 709,
-      "refdes": "T103",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 406,
       "xmin": 792,
@@ -103,6 +85,108 @@
       "xmax": 320,
       "refdes": "R117",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 344,
+      "xmin": 341,
+      "ymax": 493,
+      "xmax": 390,
+      "refdes": "T103",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.3585,
+        0.3437
+      ],
+      "p1": [
+        0.3579,
+        0.4934
+      ],
+      "taps": [
+        [
+          0.3406,
+          0.4209
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 342,
+      "xmin": 400,
+      "ymax": 493,
+      "xmax": 442,
+      "refdes": "T103",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.4225,
+        0.4934
+      ],
+      "p1": [
+        0.4245,
+        0.3417
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 342,
+      "xmin": 606,
+      "ymax": 494,
+      "xmax": 645,
+      "refdes": "T103",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.6216,
+        0.3417
+      ],
+      "p1": [
+        0.6203,
+        0.4943
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 342,
+      "xmin": 656,
+      "ymax": 495,
+      "xmax": 708,
+      "refdes": "T103",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.6896,
+        0.4948
+      ],
+      "p1": [
+        0.6909,
+        0.3422
+      ],
+      "taps": [
+        [
+          0.7082,
+          0.42
+        ]
+      ]
     }
   ]
 }

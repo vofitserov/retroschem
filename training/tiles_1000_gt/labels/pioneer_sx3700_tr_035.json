@@ -9,42 +9,6 @@
  "model_name": "Pioneer SX-3700",
  "components": [
   {
-   "id": "E1",
-   "type": "transformer",
-   "bbox_norm": [
-    0.163,
-    0.0,
-    0.2325,
-    0.1375
-   ],
-   "pins": [
-    {
-     "name": "pri2",
-     "x_norm": 0.2315,
-     "y_norm": 0.003
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.22,
-     "y_norm": 0.046
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.22,
-     "y_norm": 0.134
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E2",
    "type": "gnd",
    "bbox_norm": [
@@ -478,6 +442,41 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "bbox_norm": [
+    0.1857,
+    0.0453,
+    0.217,
+    0.1363
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.2157,
+     "y_norm": 0.1338
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.2157,
+     "y_norm": 0.0475
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1092,15 +1091,15 @@
   {
    "net_id": "N1",
    "members": [
-    "E1.pri2",
-    "E1.sec2",
+    "E1.p0",
+    "E1.p1",
     "E5.pin"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E1.sec1",
+    "E1.p1",
     "E6.pin",
     "E7.pos"
    ]
@@ -1166,7 +1165,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 241.0
+  "seconds": 241.0,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

@@ -56,24 +56,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0428,
-   "cy_norm": 0.5355,
-   "bbox_norm": [
-    0.016,
-    0.4845,
-    0.0695,
-    0.5865
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E5",
    "type": "res",
    "refdes": "R9",
@@ -270,6 +252,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0377,
+   "cy_norm": 0.5357,
+   "bbox_norm": [
+    0.0155,
+    0.4893,
+    0.0598,
+    0.5821
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -282,7 +282,7 @@
    ],
    "pin_details": [
     "E1.p0",
-    "E4.p0",
+    "E4.p1",
     "E5.p0"
    ]
   },
@@ -391,7 +391,7 @@
     "E12.p1",
     "E2.gnd",
     "E3.gnd",
-    "E4.p1",
+    "E4.p0",
     "E5.p1",
     "E7.3"
    ]

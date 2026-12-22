@@ -2,24 +2,6 @@
  "tile_summary": "tiles_1000 Gemini audited label v1.0",
  "elements": [
   {
-   "id": "E1",
-   "type": "ind",
-   "refdes": "L601",
-   "value": "2.0µH",
-   "part_number": null,
-   "cx_norm": 0.055,
-   "cy_norm": 0.0605,
-   "bbox_norm": [
-    0.0175,
-    0.0465,
-    0.0925,
-    0.0745
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E2",
    "type": "res",
    "refdes": "R633",
@@ -288,6 +270,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "refdes": "L601",
+   "value": "2.0µH",
+   "part_number": null,
+   "cx_norm": 0.0554,
+   "cy_norm": 0.0605,
+   "bbox_norm": [
+    0.0187,
+    0.0459,
+    0.0922,
+    0.075
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [

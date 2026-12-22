@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.1853,
-   "cy_norm": 0.026,
-   "bbox_norm": [
-    0.1715,
-    0.0,
-    0.199,
-    0.052
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "varcap",
    "refdes": null,
@@ -302,6 +284,24 @@
     0.921,
     0.8875,
     0.9945
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1845,
+   "cy_norm": 0.0245,
+   "bbox_norm": [
+    0.1703,
+    0.0,
+    0.1988,
+    0.0491
    ],
    "is_partial_on_border": false,
    "winding_count": null,

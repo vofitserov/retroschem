@@ -40,42 +40,6 @@
    "verify": null
   },
   {
-   "id": "E2",
-   "type": "transformer",
-   "bbox_norm": [
-    0.549,
-    0.0,
-    0.687,
-    0.3815
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.56,
-     "y_norm": 0.0075
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.56,
-     "y_norm": 0.377
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.6775,
-     "y_norm": 0.3
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E3",
    "type": "gnd",
    "bbox_norm": [
@@ -214,6 +178,76 @@
    "confidence": "medium",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.6477,
+    0.0,
+    0.6877,
+    0.3021
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6819,
+     "y_norm": 0.2997
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.6517,
+     "y_norm": 0.0
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "bbox_norm": [
+    0.5503,
+    0.0036,
+    0.5903,
+    0.3799
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5572,
+     "y_norm": 0.0054
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5572,
+     "y_norm": 0.3774
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -623,7 +657,7 @@
    "net_id": "N1",
    "members": [
     "E1.p1",
-    "E2.sec2"
+    "E2.p0"
    ]
   },
   {
@@ -656,7 +690,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 106.9
+  "seconds": 106.9,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

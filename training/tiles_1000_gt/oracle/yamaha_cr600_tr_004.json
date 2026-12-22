@@ -74,24 +74,6 @@
    "confidence": "high"
   },
   {
-   "id": "E5",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.321,
-   "cy_norm": 0.875,
-   "bbox_norm": [
-    0.278,
-    0.829,
-    0.364,
-    0.921
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E6",
    "type": "cap",
    "refdes": "C18",
@@ -360,6 +342,42 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.2935,
+   "cy_norm": 0.8755,
+   "bbox_norm": [
+    0.2781,
+    0.83,
+    0.309,
+    0.921
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E21",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3476,
+   "cy_norm": 0.8759,
+   "bbox_norm": [
+    0.3313,
+    0.8307,
+    0.3638,
+    0.921
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -440,7 +458,7 @@
    "pin_details": [
     "E2.D",
     "E3.p0",
-    "E5.pri1"
+    "E5.p0"
    ]
   },
   {
@@ -455,7 +473,7 @@
     "E10.p0",
     "E16.p0",
     "E3.p1",
-    "E5.pri2"
+    "E5.p1"
    ]
   },
   {
@@ -472,11 +490,11 @@
   {
    "net_id": "N10",
    "members": [
-    "E5",
+    "E21",
     "E6"
    ],
    "pin_details": [
-    "E5.sec1",
+    "E21.p1",
     "E6.p0"
    ]
   },
@@ -486,17 +504,17 @@
     "E11",
     "E17",
     "E18",
+    "E21",
     "E4",
-    "E5",
     "E6"
    ],
    "pin_details": [
     "E11.pin",
     "E17.pin",
     "E18.p0",
+    "E21.p0",
+    "E21.tap1",
     "E4.pin",
-    "E5.sec2",
-    "E5.t1",
     "E6.p1"
    ]
   },

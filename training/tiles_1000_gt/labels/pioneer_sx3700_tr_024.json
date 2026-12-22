@@ -71,50 +71,6 @@
    "verify": null
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "bbox_norm": [
-    0.7812,
-    0.063,
-    0.8467,
-    0.0945
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.7812,
-     "y_norm": 0.0789
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.8467,
-     "y_norm": 0.0789
-    }
-   ],
-   "refdes": "L8",
-   "value": "2.2μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Horizontal looped coil symbol for an inductor labeled L8 with value 2.2μH."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 2.2μH/2.2ΙH"
-    ]
-   }
-  },
-  {
    "id": "E4",
    "type": "ext_port",
    "bbox_norm": [
@@ -282,42 +238,6 @@
    ],
    "refdes": "C204",
    "value": "470p",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E10",
-   "type": "transformer",
-   "bbox_norm": [
-    0.213,
-    0.3335,
-    0.362,
-    0.515
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.2145,
-     "y_norm": 0.363
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.2145,
-     "y_norm": 0.4775
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.361,
-     "y_norm": 0.4775
-    }
-   ],
-   "refdes": "T201-2",
-   "value": null,
    "part_number": null,
    "label": null,
    "is_partial_on_border": false,
@@ -664,6 +584,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "bbox_norm": [
+    0.78,
+    0.0625,
+    0.8487,
+    0.095
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.78,
+     "y_norm": 0.0788
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8487,
+     "y_norm": 0.0788
+    }
+   ],
+   "refdes": "L8",
+   "value": "2.2μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "bbox_norm": [
+    0.2914,
+    0.3632,
+    0.326,
+    0.4492
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.3058,
+     "y_norm": 0.3632
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3054,
+     "y_norm": 0.4492
+    }
+   ],
+   "refdes": "T201-2",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1578,7 +1568,7 @@
   {
    "net_id": "N3",
    "members": [
-    "E10.pri1",
+    "E10.p0",
     "E13.p0",
     "E6.p1"
    ]
@@ -1600,8 +1590,7 @@
   {
    "net_id": "N6",
    "members": [
-    "E10.pri2",
-    "E10.t1",
+    "E10.p1",
     "E11.C",
     "E13.p1",
     "E9.p1"
@@ -1659,7 +1648,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 212.0
+  "seconds": 212.0,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

@@ -164,24 +164,6 @@
    "confidence": "high"
   },
   {
-   "id": "E10",
-   "type": "ind",
-   "refdes": "L2",
-   "value": "2.2µH",
-   "part_number": null,
-   "cx_norm": 0.393,
-   "cy_norm": 0.193,
-   "bbox_norm": [
-    0.3555,
-    0.176,
-    0.4305,
-    0.21
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E11",
    "type": "gnd",
    "refdes": null,
@@ -248,24 +230,6 @@
     0.2565,
     0.574,
     0.29
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E15",
-   "type": "ind",
-   "refdes": "L1",
-   "value": "2.2µH",
-   "part_number": null,
-   "cx_norm": 0.613,
-   "cy_norm": 0.2285,
-   "bbox_norm": [
-    0.576,
-    0.212,
-    0.65,
-    0.245
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -356,24 +320,6 @@
     0.305,
     0.6925,
     0.3295
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E21",
-   "type": "ind",
-   "refdes": "L3",
-   "value": "2.2µH",
-   "part_number": null,
-   "cx_norm": 0.296,
-   "cy_norm": 0.4052,
-   "bbox_norm": [
-    0.258,
-    0.3885,
-    0.334,
-    0.422
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -682,6 +628,60 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": "L2",
+   "value": "2.2µH",
+   "part_number": null,
+   "cx_norm": 0.3923,
+   "cy_norm": 0.1934,
+   "bbox_norm": [
+    0.3556,
+    0.1763,
+    0.429,
+    0.2104
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L1",
+   "value": "2.2µH",
+   "part_number": null,
+   "cx_norm": 0.613,
+   "cy_norm": 0.2288,
+   "bbox_norm": [
+    0.5767,
+    0.2117,
+    0.6493,
+    0.2458
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E21",
+   "type": "ind",
+   "refdes": "L3",
+   "value": "2.2µH",
+   "part_number": null,
+   "cx_norm": 0.2959,
+   "cy_norm": 0.4053,
+   "bbox_norm": [
+    0.2588,
+    0.388,
+    0.333,
+    0.4227
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

@@ -272,24 +272,6 @@
    "confidence": "high"
   },
   {
-   "id": "E16",
-   "type": "ind",
-   "refdes": "L2",
-   "value": "1μH",
-   "part_number": null,
-   "cx_norm": 0.618,
-   "cy_norm": 0.3103,
-   "bbox_norm": [
-    0.5845,
-    0.2945,
-    0.6515,
-    0.326
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E17",
    "type": "res",
    "refdes": "R332",
@@ -450,6 +432,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E16",
+   "type": "ind",
+   "refdes": "L2",
+   "value": "1μH",
+   "part_number": null,
+   "cx_norm": 0.6182,
+   "cy_norm": 0.3098,
+   "bbox_norm": [
+    0.5851,
+    0.2944,
+    0.6514,
+    0.3253
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -541,7 +541,7 @@
     "E12.p1",
     "E13.p1",
     "E15.p1",
-    "E16.p0",
+    "E16.p1",
     "E18.p0",
     "E20.p0"
    ]
@@ -580,7 +580,7 @@
    "pin_details": [
     "E10.pos",
     "E14.p1",
-    "E16.p1",
+    "E16.p0",
     "E18.p1",
     "E9.p1"
    ]

@@ -513,50 +513,6 @@
    "verify": null
   },
   {
-   "id": "E20",
-   "type": "ind",
-   "bbox_norm": [
-    0.7495,
-    0.8471,
-    0.8175,
-    0.8797
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.7498,
-     "y_norm": 0.8648
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.817,
-     "y_norm": 0.8646
-    }
-   ],
-   "refdes": "L2",
-   "value": "2.2μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Horizontal inductor coil with three loops and printed label L2 2.2μ above it."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 2.2ΓH/2.2μH"
-    ]
-   }
-  },
-  {
    "id": "E21",
    "type": "ext_port",
    "bbox_norm": [
@@ -665,32 +621,6 @@
    "part_number": null,
    "label": null,
    "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E25",
-   "type": "ind",
-   "bbox_norm": [
-    0.9705,
-    0.882,
-    1.0,
-    0.915
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.971,
-     "y_norm": 0.899
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
    "plus_mark": null,
    "confidence": "high",
    "agreed_by": "both",
@@ -856,6 +786,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E20",
+   "type": "ind",
+   "bbox_norm": [
+    0.7483,
+    0.8469,
+    0.8189,
+    0.88
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7483,
+     "y_norm": 0.865
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8185,
+     "y_norm": 0.865
+    }
+   ],
+   "refdes": "L2",
+   "value": "2.2μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E25",
+   "type": "ind",
+   "bbox_norm": [
+    0.9706,
+    0.8817,
+    1.0,
+    0.9144
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9711,
+     "y_norm": 0.8994
+    },
+    {
+     "name": "p1",
+     "x_norm": 1.0,
+     "y_norm": 0.8994
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1695,7 +1695,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.75,
-  "seconds": 487.1
+  "seconds": 487.1,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 0,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

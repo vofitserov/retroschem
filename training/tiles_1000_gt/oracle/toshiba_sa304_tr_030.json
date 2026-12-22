@@ -20,24 +20,6 @@
    "confidence": "high"
   },
   {
-   "id": "E2",
-   "type": "transformer",
-   "refdes": "T03",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.23,
-   "cy_norm": 0.0685,
-   "bbox_norm": [
-    0.191,
-    0.0,
-    0.269,
-    0.137
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E3",
    "type": "diode",
    "refdes": "D07",
@@ -432,6 +414,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "refdes": "T03",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.2352,
+   "cy_norm": 0.0448,
+   "bbox_norm": [
+    0.2139,
+    0.0,
+    0.2564,
+    0.0896
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -454,7 +454,7 @@
    ],
    "pin_details": [
     "E11.gnd",
-    "E2.pri2"
+    "E2.p1"
    ]
   },
   {

@@ -732,32 +732,36 @@
    "id": "E24",
    "type": "ind",
    "bbox_norm": [
-    0.1925,
-    0.963,
-    0.296,
+    0.1924,
+    0.9638,
+    0.2959,
     1.0
    ],
    "pins": [
     {
      "name": "p0",
-     "x_norm": 0.193,
-     "y_norm": 0.9885
+     "x_norm": 0.1937,
+     "y_norm": 0.9897
     },
     {
      "name": "p1",
-     "x_norm": 0.2955,
-     "y_norm": 0.9895
+     "x_norm": 0.2946,
+     "y_norm": 0.9897
     }
    ],
    "refdes": null,
    "value": null,
    "part_number": null,
    "label": null,
-   "is_partial_on_border": true,
+   "is_partial_on_border": false,
    "plus_mark": null,
+   "loop_bulge_side": "T",
    "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1375,7 +1379,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 235.9
+  "seconds": 235.9,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "eval",
  "held_out_reason": "gemini_eval_subset"

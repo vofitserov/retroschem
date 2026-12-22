@@ -35,50 +35,6 @@
    "verify": null
   },
   {
-   "id": "E2",
-   "type": "ind",
-   "bbox_norm": [
-    0.0,
-    0.1613,
-    0.0148,
-    0.1772
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.0,
-     "y_norm": 0.1629
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.0148,
-     "y_norm": 0.1748
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Rightmost curved loop of a horizontal inductor cut off at the left edge of the crop, connecting to a wire junction on the right, with partial text ending in '2'"
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "type ind/res"
-    ]
-   }
-  },
-  {
    "id": "E3",
    "type": "other",
    "bbox_norm": [
@@ -521,6 +477,41 @@
    "confidence": "medium",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.0,
+    0.1613,
+    0.0146,
+    0.1772
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0,
+     "y_norm": 0.1639
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0139,
+     "y_norm": 0.1752
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1363,7 +1354,13 @@
   "n_text_disputed": 1,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 210.1
+  "seconds": 210.1,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

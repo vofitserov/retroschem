@@ -290,24 +290,6 @@
    "confidence": "high"
   },
   {
-   "id": "E17",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GA60574",
-   "cx_norm": 0.5258,
-   "cy_norm": 0.404,
-   "bbox_norm": [
-    0.454,
-    0.08,
-    0.5975,
-    0.728
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E18",
    "type": "ext_port",
    "refdes": null,
@@ -594,6 +576,114 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.4803,
+   "cy_norm": 0.1266,
+   "bbox_norm": [
+    0.4592,
+    0.0799,
+    0.5015,
+    0.1733
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E34",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.5714,
+   "cy_norm": 0.1266,
+   "bbox_norm": [
+    0.5499,
+    0.0799,
+    0.5929,
+    0.1733
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E35",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.4797,
+   "cy_norm": 0.4207,
+   "bbox_norm": [
+    0.4567,
+    0.362,
+    0.5027,
+    0.4795
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E36",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.4809,
+   "cy_norm": 0.5527,
+   "bbox_norm": [
+    0.4592,
+    0.5065,
+    0.5027,
+    0.5989
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E37",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.5714,
+   "cy_norm": 0.544,
+   "bbox_norm": [
+    0.5469,
+    0.362,
+    0.5959,
+    0.726
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E38",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.4791,
+   "cy_norm": 0.6721,
+   "bbox_norm": [
+    0.4555,
+    0.6162,
+    0.5027,
+    0.7279
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -642,7 +732,7 @@
     "E6"
    ],
    "pin_details": [
-    "E17.pri1",
+    "E17.p0",
     "E3.p1",
     "E6.pin"
    ]
@@ -654,7 +744,7 @@
     "E9"
    ],
    "pin_details": [
-    "E17.pri2",
+    "E17.p1",
     "E9.pin"
    ]
   },
@@ -676,12 +766,12 @@
    "members": [
     "E14",
     "E15",
-    "E17"
+    "E35"
    ],
    "pin_details": [
     "E14.p1",
     "E15.pin",
-    "E17.t1"
+    "E35.p0"
    ]
   },
   {
@@ -700,25 +790,25 @@
   {
    "net_id": "N9",
    "members": [
-    "E17",
     "E20",
-    "E21"
+    "E21",
+    "E35"
    ],
    "pin_details": [
-    "E17.t3",
     "E20.p1",
-    "E21.pin"
+    "E21.pin",
+    "E35.p1"
    ]
   },
   {
    "net_id": "N10",
    "members": [
-    "E17",
-    "E26"
+    "E26",
+    "E35"
    ],
    "pin_details": [
-    "E17.t2",
-    "E26.pin"
+    "E26.pin",
+    "E35.tap1"
    ]
   },
   {
@@ -774,22 +864,22 @@
   {
    "net_id": "N15",
    "members": [
-    "E17",
+    "E34",
     "E7"
    ],
    "pin_details": [
-    "E17.sec1",
+    "E34.p1",
     "E7.pin"
    ]
   },
   {
    "net_id": "N16",
    "members": [
-    "E17",
+    "E34",
     "E8"
    ],
    "pin_details": [
-    "E17.sec2",
+    "E34.p0",
     "E8.pin"
    ]
   },
@@ -797,33 +887,33 @@
    "net_id": "N17",
    "members": [
     "E16",
-    "E17"
+    "E37"
    ],
    "pin_details": [
     "E16.pin",
-    "E17.t9"
+    "E37.p1"
    ]
   },
   {
    "net_id": "N18",
    "members": [
-    "E17",
-    "E18"
+    "E18",
+    "E37"
    ],
    "pin_details": [
-    "E17.t10",
-    "E18.pin"
+    "E18.pin",
+    "E37.tap2"
    ]
   },
   {
    "net_id": "N19",
    "members": [
-    "E17",
-    "E23"
+    "E23",
+    "E37"
    ],
    "pin_details": [
-    "E17.t11",
-    "E23.pin"
+    "E23.pin",
+    "E37.tap1"
    ]
   },
   {
@@ -851,12 +941,12 @@
   {
    "net_id": "N22",
    "members": [
-    "E17",
-    "E22"
+    "E22",
+    "E37"
    ],
    "pin_details": [
-    "E17.t12",
-    "E22.t2"
+    "E22.t2",
+    "E37.p0"
    ]
   }
  ]

@@ -15,15 +15,6 @@
       "part_number": "2SC535"
     },
     {
-      "cls": "transformer",
-      "ymin": 194,
-      "xmin": 815,
-      "ymax": 387,
-      "xmax": 929,
-      "refdes": "IFT 1",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 232,
       "xmin": 174,
@@ -38,15 +29,6 @@
       "xmin": 738,
       "ymax": 309,
       "xmax": 783,
-      "refdes": null,
-      "part_number": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 301,
-      "xmin": 305,
-      "ymax": 417,
-      "xmax": 350,
       "refdes": null,
       "part_number": null
     },
@@ -220,6 +202,75 @@
       "xmax": 207,
       "refdes": null,
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 187,
+      "xmin": 817,
+      "ymax": 399,
+      "xmax": 865,
+      "refdes": "IFT 1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.8377,
+        0.1868
+      ],
+      "p1": [
+        0.8354,
+        0.399
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 301,
+      "xmin": 305,
+      "ymax": 417,
+      "xmax": 350,
+      "refdes": null,
+      "value": "2.2µH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.3301,
+        0.4156
+      ],
+      "p1": [
+        0.3311,
+        0.3033
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 256,
+      "xmin": 882,
+      "ymax": 398,
+      "xmax": 928,
+      "refdes": "IFT 1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.9096,
+        0.3981
+      ],
+      "p1": [
+        0.9116,
+        0.2555
+      ],
+      "taps": []
     }
   ]
 }

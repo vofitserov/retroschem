@@ -24,15 +24,6 @@
       "part_number": null
     },
     {
-      "cls": "transformer",
-      "ymin": 272,
-      "xmin": 5,
-      "ymax": 410,
-      "xmax": 65,
-      "refdes": "T301",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 278,
       "xmin": 487,
@@ -265,6 +256,29 @@
       "xmax": 640,
       "refdes": "C317",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 344,
+      "xmin": 38,
+      "ymax": 410,
+      "xmax": 65,
+      "refdes": "T301",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.0635,
+        0.4068
+      ],
+      "p1": [
+        0.0635,
+        0.3464
+      ],
+      "taps": []
     }
   ]
 }

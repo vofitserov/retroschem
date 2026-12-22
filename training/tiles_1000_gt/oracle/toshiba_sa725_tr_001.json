@@ -92,24 +92,6 @@
    "confidence": "high"
   },
   {
-   "id": "E6",
-   "type": "ind",
-   "refdes": null,
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.4572,
-   "cy_norm": 0.7272,
-   "bbox_norm": [
-    0.4275,
-    0.666,
-    0.487,
-    0.7885
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E7",
    "type": "res",
    "refdes": null,
@@ -288,6 +270,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "ind",
+   "refdes": null,
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.4574,
+   "cy_norm": 0.7273,
+   "bbox_norm": [
+    0.4276,
+    0.6658,
+    0.4872,
+    0.7888
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -327,7 +327,7 @@
     "E1.p1",
     "E2.B",
     "E3.p0",
-    "E6.p0"
+    "E6.p1"
    ]
   },
   {
@@ -388,7 +388,7 @@
     "E12.p0",
     "E13.p0",
     "E14.p0",
-    "E6.p1"
+    "E6.p0"
    ]
   },
   {

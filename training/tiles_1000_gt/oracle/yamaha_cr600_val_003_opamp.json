@@ -218,24 +218,6 @@
    "confidence": "high"
   },
   {
-   "id": "E13",
-   "type": "transformer",
-   "refdes": "T101",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.5675,
-   "cy_norm": 0.2542,
-   "bbox_norm": [
-    0.5245,
-    0.158,
-    0.6105,
-    0.3505
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E14",
    "type": "cap",
    "refdes": "C125",
@@ -410,24 +392,6 @@
     0.3395,
     0.8035,
     0.3585
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E24",
-   "type": "ind",
-   "refdes": "L101",
-   "value": "10μH",
-   "part_number": null,
-   "cx_norm": 0.894,
-   "cy_norm": 0.349,
-   "bbox_norm": [
-    0.8605,
-    0.3345,
-    0.9275,
-    0.3635
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -1242,6 +1206,78 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": "T101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.541,
+   "cy_norm": 0.2344,
+   "bbox_norm": [
+    0.525,
+    0.1586,
+    0.557,
+    0.3101
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E70",
+   "type": "ind",
+   "refdes": "T101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5932,
+   "cy_norm": 0.2251,
+   "bbox_norm": [
+    0.5783,
+    0.1592,
+    0.6081,
+    0.2909
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E71",
+   "type": "ind",
+   "refdes": "T101",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5949,
+   "cy_norm": 0.3259,
+   "bbox_norm": [
+    0.5811,
+    0.3011,
+    0.6088,
+    0.3508
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "refdes": "L101",
+   "value": "10μH",
+   "part_number": null,
+   "cx_norm": 0.8942,
+   "cy_norm": 0.3484,
+   "bbox_norm": [
+    0.8594,
+    0.3328,
+    0.929,
+    0.364
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -1363,7 +1399,7 @@
     "E4"
    ],
    "pin_details": [
-    "E13.t1",
+    "E13.tap1",
     "E22.2",
     "E33.p0",
     "E4.p1"
@@ -1400,7 +1436,7 @@
    ],
    "pin_details": [
     "E12.p1",
-    "E13.pri2",
+    "E13.p1",
     "E22.8"
    ]
   },
@@ -1412,7 +1448,7 @@
    ],
    "pin_details": [
     "E12.p0",
-    "E13.pri1"
+    "E13.p0"
    ]
   },
   {
@@ -1443,38 +1479,49 @@
   {
    "net_id": "N16",
    "members": [
-    "E13",
     "E5",
+    "E70",
     "E9"
    ],
    "pin_details": [
-    "E13.sec1",
     "E5.anode",
+    "E70.p1",
     "E9.p0"
    ]
   },
   {
    "net_id": "N17",
    "members": [
-    "E13",
     "E15",
+    "E70",
     "E9"
    ],
    "pin_details": [
-    "E13.sec2",
     "E15.cathode",
+    "E70.p0",
     "E9.p1"
+   ]
+  },
+  {
+   "net_id": "N18",
+   "members": [
+    "E70",
+    "E71"
+   ],
+   "pin_details": [
+    "E70.tap1",
+    "E71.p1"
    ]
   },
   {
    "net_id": "N19",
    "members": [
-    "E13",
-    "E23"
+    "E23",
+    "E71"
    ],
    "pin_details": [
-    "E13.t4",
-    "E23.p0"
+    "E23.p0",
+    "E71.p0"
    ]
   },
   {

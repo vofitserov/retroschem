@@ -366,37 +366,6 @@
    "verify": null
   },
   {
-   "id": "E12",
-   "type": "ind",
-   "bbox_norm": [
-    0.7415,
-    0.379,
-    0.788,
-    0.457
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.7785,
-     "y_norm": 0.379
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.7785,
-     "y_norm": 0.457
-    }
-   ],
-   "refdes": "T103",
-   "value": null,
-   "part_number": "GE6056",
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E13",
    "type": "cap",
    "bbox_norm": [
@@ -504,6 +473,41 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "bbox_norm": [
+    0.7625,
+    0.3832,
+    0.7891,
+    0.4551
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7788,
+     "y_norm": 0.4532
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7797,
+     "y_norm": 0.3854
+    }
+   ],
+   "refdes": "T103",
+   "value": null,
+   "part_number": "GE6056",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -920,7 +924,7 @@
    "net_id": "N5",
    "members": [
     "E11.p0",
-    "E12.p0",
+    "E12.p1",
     "E13.p0",
     "E4.p1",
     "E9.p0"
@@ -930,7 +934,7 @@
    "net_id": "N6",
    "members": [
     "E11.p1",
-    "E12.p1",
+    "E12.p0",
     "E13.p1",
     "E15.gnd"
    ]
@@ -951,7 +955,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 289.8
+  "seconds": 289.8,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

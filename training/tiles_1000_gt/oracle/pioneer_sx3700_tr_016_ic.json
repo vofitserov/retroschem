@@ -2,24 +2,6 @@
  "tile_summary": "tiles_1000 Gemini audited label v1.0",
  "elements": [
   {
-   "id": "E1",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.1008,
-   "cy_norm": 0.0325,
-   "bbox_norm": [
-    0.0885,
-    0.0,
-    0.113,
-    0.065
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E2",
    "type": "res",
    "refdes": "R15",
@@ -50,24 +32,6 @@
     0.0075,
     0.299,
     0.0635
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E4",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.3397,
-   "cy_norm": 0.0457,
-   "bbox_norm": [
-    0.3105,
-    0.0,
-    0.369,
-    0.0915
    ],
    "is_partial_on_border": true,
    "winding_count": null,
@@ -576,6 +540,60 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1008,
+   "cy_norm": 0.0325,
+   "bbox_norm": [
+    0.0889,
+    0.0,
+    0.1128,
+    0.065
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3227,
+   "cy_norm": 0.0435,
+   "bbox_norm": [
+    0.3106,
+    0.0,
+    0.3348,
+    0.0869
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E33",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3568,
+   "cy_norm": 0.0467,
+   "bbox_norm": [
+    0.3453,
+    0.0,
+    0.3683,
+    0.0934
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -608,18 +626,18 @@
     "E2.p1",
     "E29.2",
     "E3.p1",
-    "E4.pri2"
+    "E4.p1"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E4",
+    "E33",
     "E5",
     "E6"
    ],
    "pin_details": [
-    "E4.sec2",
+    "E33.p0",
     "E5.p1",
     "E6.p1"
    ]

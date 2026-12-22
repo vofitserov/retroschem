@@ -200,24 +200,6 @@
    "confidence": "high"
   },
   {
-   "id": "E12",
-   "type": "ind",
-   "refdes": "T7",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.4105,
-   "cy_norm": 0.7873,
-   "bbox_norm": [
-    0.3855,
-    0.7,
-    0.4355,
-    0.8745
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E13",
    "type": "ext_port",
    "refdes": null,
@@ -284,6 +266,24 @@
     0.954,
     0.691,
     0.9835
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": "T7",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4195,
+   "cy_norm": 0.7866,
+   "bbox_norm": [
+    0.404,
+    0.7263,
+    0.4351,
+    0.847
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -377,7 +377,7 @@
     "E6"
    ],
    "pin_details": [
-    "E12.p0",
+    "E12.p1",
     "E6.p1"
    ]
   },
@@ -388,7 +388,7 @@
     "E14"
    ],
    "pin_details": [
-    "E12.p1",
+    "E12.p0",
     "E14.gnd"
    ]
   },

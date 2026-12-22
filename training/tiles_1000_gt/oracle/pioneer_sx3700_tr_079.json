@@ -308,24 +308,6 @@
    "confidence": "high"
   },
   {
-   "id": "E18",
-   "type": "ind",
-   "refdes": "L4",
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.399,
-   "cy_norm": 0.3458,
-   "bbox_norm": [
-    0.3825,
-    0.3095,
-    0.4155,
-    0.382
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E19",
    "type": "cap",
    "refdes": "C24",
@@ -520,6 +502,24 @@
     0.864
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "refdes": "L4",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.399,
+   "cy_norm": 0.3459,
+   "bbox_norm": [
+    0.3826,
+    0.3097,
+    0.4154,
+    0.3822
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

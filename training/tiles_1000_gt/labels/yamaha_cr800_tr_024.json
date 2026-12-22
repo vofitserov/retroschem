@@ -747,47 +747,6 @@
    "verify": null
   },
   {
-   "id": "E24",
-   "type": "transformer",
-   "bbox_norm": [
-    0.4615,
-    0.748,
-    0.593,
-    1.0
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.48,
-     "y_norm": 0.7545
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.48,
-     "y_norm": 0.853
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.5715,
-     "y_norm": 0.748
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.5715,
-     "y_norm": 0.838
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": "GA60574",
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E25",
    "type": "ext_port",
    "bbox_norm": [
@@ -903,6 +862,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "bbox_norm": [
+    0.4612,
+    0.7493,
+    0.499,
+    0.842
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4771,
+     "y_norm": 0.7524
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4771,
+     "y_norm": 0.8389
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E29",
+   "type": "ind",
+   "bbox_norm": [
+    0.5532,
+    0.7476,
+    0.5925,
+    0.8403
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5741,
+     "y_norm": 0.8367
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5741,
+     "y_norm": 0.7507
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1772,7 +1801,7 @@
     "E16.cathode",
     "E21.p0",
     "E23.pin",
-    "E24.pri2",
+    "E24.p1",
     "E4.p0"
    ]
   },
@@ -1791,21 +1820,21 @@
    "members": [
     "E18.p1",
     "E19.pin",
-    "E24.pri1"
+    "E24.p0"
    ]
   },
   {
    "net_id": "N6",
    "members": [
     "E20.pin",
-    "E24.sec1"
+    "E29.p1"
    ]
   },
   {
    "net_id": "N7",
    "members": [
-    "E24.sec2",
-    "E25.pin"
+    "E25.pin",
+    "E29.p0"
    ]
   },
   {
@@ -1883,7 +1912,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 253.5
+  "seconds": 253.5,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

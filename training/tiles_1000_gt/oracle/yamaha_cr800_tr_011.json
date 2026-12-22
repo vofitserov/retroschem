@@ -326,24 +326,6 @@
    "confidence": "high"
   },
   {
-   "id": "E19",
-   "type": "ind",
-   "refdes": "LO",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.617,
-   "cy_norm": 0.3695,
-   "bbox_norm": [
-    0.586,
-    0.2935,
-    0.648,
-    0.4455
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E20",
    "type": "varcap",
    "refdes": "VC4",
@@ -626,6 +608,24 @@
     0.9225,
     0.8065,
     0.943
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E19",
+   "type": "ind",
+   "refdes": "LO",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6255,
+   "cy_norm": 0.3689,
+   "bbox_norm": [
+    0.6032,
+    0.2967,
+    0.6477,
+    0.441
    ],
    "is_partial_on_border": false,
    "winding_count": null,

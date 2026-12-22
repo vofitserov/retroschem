@@ -56,24 +56,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "ind",
-   "refdes": "L601",
-   "value": "2.0ΙH",
-   "part_number": null,
-   "cx_norm": 0.2116,
-   "cy_norm": 0.0605,
-   "bbox_norm": [
-    0.1784,
-    0.0462,
-    0.2447,
-    0.0749
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E5",
    "type": "res",
    "refdes": "R633",
@@ -356,6 +338,24 @@
     0.942,
     0.4745,
     0.9595
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": "L601",
+   "value": "2.0ΙH",
+   "part_number": null,
+   "cx_norm": 0.2117,
+   "cy_norm": 0.0607,
+   "bbox_norm": [
+    0.1773,
+    0.0459,
+    0.2461,
+    0.0756
    ],
    "is_partial_on_border": false,
    "winding_count": null,

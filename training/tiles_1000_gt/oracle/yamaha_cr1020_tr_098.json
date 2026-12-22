@@ -56,24 +56,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GA 61082",
-   "cx_norm": 0.8087,
-   "cy_norm": 0.172,
-   "bbox_norm": [
-    0.7565,
-    0.0,
-    0.861,
-    0.344
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E5",
    "type": "ext_port",
    "refdes": null,
@@ -126,6 +108,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA 61082",
+   "cx_norm": 0.845,
+   "cy_norm": 0.0563,
+   "bbox_norm": [
+    0.8292,
+    0.0,
+    0.8608,
+    0.1125
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA 61082",
+   "cx_norm": 0.7731,
+   "cy_norm": 0.173,
+   "bbox_norm": [
+    0.7559,
+    0.0034,
+    0.7902,
+    0.3425
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA 61082",
+   "cx_norm": 0.8455,
+   "cy_norm": 0.253,
+   "bbox_norm": [
+    0.8301,
+    0.1662,
+    0.8608,
+    0.3397
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -133,13 +169,13 @@
    "net_id": "N1",
    "members": [
     "E1",
-    "E4",
-    "E6"
+    "E6",
+    "E8"
    ],
    "pin_details": [
     "E1.p0",
-    "E4.pri2",
-    "E6.pin"
+    "E6.pin",
+    "E8.p1"
    ]
   },
   {
@@ -158,34 +194,34 @@
    "members": [
     "E2",
     "E3",
-    "E4"
+    "E8"
    ],
    "pin_details": [
     "E2.p1",
     "E3.pin",
-    "E4.pri1"
+    "E8.p0"
    ]
   },
   {
    "net_id": "N4",
    "members": [
-    "E4",
-    "E5"
+    "E5",
+    "E8"
    ],
    "pin_details": [
-    "E4.t1",
-    "E5.pin"
+    "E5.pin",
+    "E8.tap1"
    ]
   },
   {
    "net_id": "N5",
    "members": [
-    "E4",
-    "E7"
+    "E7",
+    "E9"
    ],
    "pin_details": [
-    "E4.t3",
-    "E7.t1"
+    "E7.t1",
+    "E9.p0"
    ]
   }
  ]

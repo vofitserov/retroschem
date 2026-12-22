@@ -174,18 +174,6 @@
       "coil_pin_count": null
     },
     {
-      "cls": "ind",
-      "ymin": 464,
-      "xmin": 940,
-      "ymax": 490,
-      "xmax": 992,
-      "refdes": "L1",
-      "value": "2.2uH",
-      "part_number": null,
-      "coil_has_middle_tap": false,
-      "coil_pin_count": 2
-    },
-    {
       "cls": "pnp",
       "ymin": 476,
       "xmin": 182,
@@ -628,6 +616,29 @@
       "part_number": "STV4H",
       "coil_has_middle_tap": null,
       "coil_pin_count": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 464,
+      "xmin": 941,
+      "ymax": 490,
+      "xmax": 991,
+      "refdes": "L1",
+      "value": "2.2uH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.9417,
+        0.4812
+      ],
+      "p1": [
+        0.99,
+        0.4802
+      ],
+      "taps": []
     }
   ]
 }

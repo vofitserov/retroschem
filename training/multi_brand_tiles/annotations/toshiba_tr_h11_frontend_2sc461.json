@@ -6,15 +6,6 @@
   "adjusted_count": 0,
   "objects": [
     {
-      "cls": "ind",
-      "ymin": 27,
-      "xmin": 57,
-      "ymax": 292,
-      "xmax": 106,
-      "refdes": null,
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 108,
       "xmin": 197,
@@ -157,6 +148,29 @@
       "xmax": 320,
       "refdes": null,
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 27,
+      "xmin": 58,
+      "ymax": 292,
+      "xmax": 106,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.1055,
+        0.289
+      ],
+      "p1": [
+        0.1055,
+        0.03
+      ],
+      "taps": []
     }
   ]
 }

@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": "L105",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.1363,
-   "cy_norm": 0.7777,
-   "bbox_norm": [
-    0.102,
-    0.73,
-    0.1705,
-    0.8255
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "res",
    "refdes": "R114",
@@ -68,24 +50,6 @@
     0.725,
     0.5815,
     0.8255
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E5",
-   "type": "transformer",
-   "refdes": "T102",
-   "value": null,
-   "part_number": "RT711",
-   "cx_norm": 0.8413,
-   "cy_norm": 0.7888,
-   "bbox_norm": [
-    0.7645,
-    0.6815,
-    0.918,
-    0.896
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -128,24 +92,6 @@
    "confidence": "high"
   },
   {
-   "id": "E8",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.021,
-   "cy_norm": 0.938,
-   "bbox_norm": [
-    0.0,
-    0.876,
-    0.042,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E9",
    "type": "cap",
    "refdes": "C116",
@@ -162,6 +108,78 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": "T102",
+   "value": null,
+   "part_number": "RT711",
+   "cx_norm": 0.8725,
+   "cy_norm": 0.775,
+   "bbox_norm": [
+    0.8426,
+    0.7025,
+    0.9024,
+    0.8474
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": "L105",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.139,
+   "cy_norm": 0.777,
+   "bbox_norm": [
+    0.1014,
+    0.7299,
+    0.1766,
+    0.8241
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": "T102",
+   "value": null,
+   "part_number": "RT711",
+   "cx_norm": 0.8061,
+   "cy_norm": 0.7773,
+   "bbox_norm": [
+    0.7811,
+    0.7039,
+    0.8311,
+    0.8507
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0207,
+   "cy_norm": 0.9385,
+   "bbox_norm": [
+    0.0,
+    0.8771,
+    0.0413,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -173,7 +191,7 @@
    ],
    "pin_details": [
     "E2.p0",
-    "E3.p0"
+    "E3.p1"
    ]
   },
   {
@@ -183,8 +201,8 @@
     "E8"
    ],
    "pin_details": [
-    "E3.p1",
-    "E8.p0"
+    "E3.p0",
+    "E8.p1"
    ]
   },
   {
@@ -204,11 +222,11 @@
    "net_id": "N4",
    "members": [
     "E1",
-    "E5"
+    "E10"
    ],
    "pin_details": [
     "E1.C",
-    "E5.pri2"
+    "E10.p1"
    ]
   },
   {

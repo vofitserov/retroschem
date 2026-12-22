@@ -9,37 +9,6 @@
  "model_name": "Yamaha CR-1020",
  "components": [
   {
-   "id": "E1",
-   "type": "ind",
-   "bbox_norm": [
-    0.0175,
-    0.0465,
-    0.0925,
-    0.0745
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.0175,
-     "y_norm": 0.0605
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.0925,
-     "y_norm": 0.0605
-    }
-   ],
-   "refdes": "L601",
-   "value": "2.0µH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E2",
    "type": "res",
    "bbox_norm": [
@@ -482,6 +451,41 @@
     "why": [
      "only A"
     ]
+   }
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "bbox_norm": [
+    0.0187,
+    0.0459,
+    0.0922,
+    0.075
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0203,
+     "y_norm": 0.0606
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0906,
+     "y_norm": 0.0619
+    }
+   ],
+   "refdes": "L601",
+   "value": "2.0µH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
    }
   }
  ],
@@ -1276,7 +1280,13 @@
   "n_text_disputed": 5,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.85,
-  "seconds": 614.9
+  "seconds": 614.9,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

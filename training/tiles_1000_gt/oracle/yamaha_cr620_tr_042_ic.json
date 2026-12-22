@@ -74,24 +74,6 @@
    "confidence": "high"
   },
   {
-   "id": "E5",
-   "type": "ind",
-   "refdes": null,
-   "value": "240V",
-   "part_number": "GA 62530",
-   "cx_norm": 0.144,
-   "cy_norm": 0.6208,
-   "bbox_norm": [
-    0.13,
-    0.4335,
-    0.158,
-    0.808
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E6",
    "type": "other",
    "refdes": null,
@@ -142,6 +124,24 @@
     0.699
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": null,
+   "value": "240V",
+   "part_number": "GA 62530",
+   "cx_norm": 0.1438,
+   "cy_norm": 0.6208,
+   "bbox_norm": [
+    0.1299,
+    0.4332,
+    0.1578,
+    0.8084
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

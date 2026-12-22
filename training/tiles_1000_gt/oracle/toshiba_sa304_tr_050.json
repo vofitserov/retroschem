@@ -74,24 +74,6 @@
    "confidence": "medium"
   },
   {
-   "id": "E5",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0345,
-   "cy_norm": 0.0478,
-   "bbox_norm": [
-    0.0,
-    0.0,
-    0.069,
-    0.0955
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
    "id": "E6",
    "type": "cap",
    "refdes": null,
@@ -122,24 +104,6 @@
     0.0,
     0.3256,
     0.0856
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E8",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.5473,
-   "cy_norm": 0.0452,
-   "bbox_norm": [
-    0.4785,
-    0.0,
-    0.616,
-    0.0905
    ],
    "is_partial_on_border": true,
    "winding_count": null,
@@ -486,6 +450,42 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0208,
+   "cy_norm": 0.0481,
+   "bbox_norm": [
+    0.0,
+    0.0,
+    0.0415,
+    0.0963
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5374,
+   "cy_norm": 0.0425,
+   "bbox_norm": [
+    0.5152,
+    0.0,
+    0.5596,
+    0.085
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -497,7 +497,7 @@
    ],
    "pin_details": [
     "E19.gnd",
-    "E5.sec2"
+    "E5.p0"
    ]
   },
   {
@@ -507,7 +507,7 @@
     "E6"
    ],
    "pin_details": [
-    "E5.t1",
+    "E5.tap1",
     "E6.p0"
    ]
   },
@@ -569,7 +569,7 @@
    ],
    "pin_details": [
     "E11.p0",
-    "E8.t1"
+    "E8.tap1"
    ]
   },
   {
@@ -593,7 +593,7 @@
    "pin_details": [
     "E1.p1",
     "E2.p1",
-    "E8.pri2"
+    "E8.p1"
    ]
   },
   {
@@ -604,7 +604,7 @@
    ],
    "pin_details": [
     "E3.p0",
-    "E8.sec1"
+    "E8.p0"
    ]
   },
   {
@@ -615,7 +615,7 @@
    ],
    "pin_details": [
     "E23.gnd",
-    "E8.sec2"
+    "E8.p1"
    ]
   },
   {

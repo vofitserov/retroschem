@@ -190,37 +190,6 @@
    "verify": null
   },
   {
-   "id": "E7",
-   "type": "ind",
-   "bbox_norm": [
-    0.0175,
-    0.7615,
-    0.102,
-    0.7925
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.0175,
-     "y_norm": 0.781
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.102,
-     "y_norm": 0.7805
-    }
-   ],
-   "refdes": "L05",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E8",
    "type": "cap",
    "bbox_norm": [
@@ -547,32 +516,6 @@
    "verify": null
   },
   {
-   "id": "E18",
-   "type": "transformer",
-   "bbox_norm": [
-    0.099,
-    0.921,
-    0.132,
-    1.0
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.111,
-     "y_norm": 0.921
-    }
-   ],
-   "refdes": "IT01",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "medium",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E19",
    "type": "res",
    "bbox_norm": [
@@ -753,6 +696,41 @@
    "confidence": "medium",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "bbox_norm": [
+    0.0159,
+    0.7618,
+    0.1029,
+    0.7931
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0166,
+     "y_norm": 0.7814
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.1023,
+     "y_norm": 0.7806
+    }
+   ],
+   "refdes": "L05",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1359,7 +1337,7 @@
    "orientation": "H",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E18",
+   "owner_component_id": "E7",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T38"
@@ -1691,7 +1669,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 287.0
+  "seconds": 287.0,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

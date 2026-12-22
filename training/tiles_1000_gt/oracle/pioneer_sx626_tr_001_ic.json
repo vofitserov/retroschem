@@ -2,42 +2,6 @@
  "tile_summary": "tiles_1000 Gemini audited label v1.0",
  "elements": [
   {
-   "id": "E1",
-   "type": "transformer",
-   "refdes": "L2",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.5845,
-   "cy_norm": 0.7258,
-   "bbox_norm": [
-    0.529,
-    0.608,
-    0.64,
-    0.8435
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E2",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.936,
-   "cy_norm": 0.9073,
-   "bbox_norm": [
-    0.915,
-    0.8455,
-    0.957,
-    0.969
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E3",
    "type": "ext_port",
    "refdes": null,
@@ -54,6 +18,78 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "refdes": "L2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5491,
+   "cy_norm": 0.6524,
+   "bbox_norm": [
+    0.5301,
+    0.6101,
+    0.5681,
+    0.6947
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": "L2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6204,
+   "cy_norm": 0.6641,
+   "bbox_norm": [
+    0.6014,
+    0.6113,
+    0.6394,
+    0.7168
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": "L2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.62,
+   "cy_norm": 0.7937,
+   "bbox_norm": [
+    0.6014,
+    0.7517,
+    0.6387,
+    0.8357
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9364,
+   "cy_norm": 0.9065,
+   "bbox_norm": [
+    0.9156,
+    0.8443,
+    0.9571,
+    0.9687
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -64,19 +100,30 @@
     "E3"
    ],
    "pin_details": [
-    "E1.pri1",
+    "E1.p0",
     "E3.pin"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1",
+    "E5"
+   ],
+   "pin_details": [
+    "E1.p1",
+    "E5.p0"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E1",
-    "E2"
+    "E2",
+    "E5"
    ],
    "pin_details": [
-    "E1.t1",
-    "E2.p0"
+    "E2.p1",
+    "E5.p1"
    ]
   }
  ]

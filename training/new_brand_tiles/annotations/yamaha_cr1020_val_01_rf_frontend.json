@@ -18,18 +18,6 @@
       "coil_pin_count": null
     },
     {
-      "cls": "ind",
-      "ymin": 197,
-      "xmin": 38,
-      "ymax": 306,
-      "xmax": 62,
-      "refdes": "LA",
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": true,
-      "coil_pin_count": 3
-    },
-    {
       "cls": "varcap",
       "ymin": 220,
       "xmin": 83,
@@ -258,18 +246,6 @@
       "coil_pin_count": null
     },
     {
-      "cls": "transformer",
-      "ymin": 170,
-      "xmin": 559,
-      "ymax": 306,
-      "xmax": 631,
-      "refdes": "LR1",
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
       "cls": "varcap",
       "ymin": 214,
       "xmin": 646,
@@ -400,18 +376,6 @@
       "part_number": null,
       "coil_has_middle_tap": null,
       "coil_pin_count": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 181,
-      "xmin": 937,
-      "ymax": 305,
-      "xmax": 985,
-      "refdes": "LR2",
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": true,
-      "coil_pin_count": 3
     },
     {
       "cls": "varcap",
@@ -570,18 +534,6 @@
       "coil_pin_count": null
     },
     {
-      "cls": "ind",
-      "ymin": 535,
-      "xmin": 794,
-      "ymax": 637,
-      "xmax": 844,
-      "refdes": "LO",
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": true,
-      "coil_pin_count": 3
-    },
-    {
       "cls": "varcap",
       "ymin": 553,
       "xmin": 858,
@@ -676,6 +628,136 @@
       "part_number": null,
       "coil_has_middle_tap": null,
       "coil_pin_count": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 197,
+      "xmin": 41,
+      "ymax": 311,
+      "xmax": 63,
+      "refdes": "LA",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.0551,
+        0.311
+      ],
+      "p1": [
+        0.0551,
+        0.1968
+      ],
+      "taps": [
+        [
+          0.0451,
+          0.2543
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 218,
+      "xmin": 559,
+      "ymax": 284,
+      "xmax": 577,
+      "refdes": "LR1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.5664,
+        0.2186
+      ],
+      "p1": [
+        0.5664,
+        0.2823
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 191,
+      "xmin": 599,
+      "ymax": 306,
+      "xmax": 620,
+      "refdes": "LR1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.6122,
+        0.3056
+      ],
+      "p1": [
+        0.6122,
+        0.192
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 192,
+      "xmin": 947,
+      "ymax": 305,
+      "xmax": 966,
+      "refdes": "LR2",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.9549,
+        0.1922
+      ],
+      "p1": [
+        0.9549,
+        0.3048
+      ],
+      "taps": [
+        [
+          0.966,
+          0.2474
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 527,
+      "xmin": 811,
+      "ymax": 644,
+      "xmax": 831,
+      "refdes": "LO",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.8236,
+        0.6436
+      ],
+      "p1": [
+        0.8236,
+        0.5269
+      ],
+      "taps": [
+        [
+          0.812,
+          0.571
+        ]
+      ]
     }
   ]
 }

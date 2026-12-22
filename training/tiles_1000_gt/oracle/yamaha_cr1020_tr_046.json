@@ -200,24 +200,6 @@
    "confidence": "high"
   },
   {
-   "id": "E12",
-   "type": "ind",
-   "refdes": "T103",
-   "value": null,
-   "part_number": "GE6056",
-   "cx_norm": 0.7648,
-   "cy_norm": 0.418,
-   "bbox_norm": [
-    0.7415,
-    0.379,
-    0.788,
-    0.457
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E13",
    "type": "cap",
    "refdes": "C159",
@@ -288,6 +270,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": "T103",
+   "value": null,
+   "part_number": "GE6056",
+   "cx_norm": 0.7758,
+   "cy_norm": 0.4192,
+   "bbox_norm": [
+    0.7625,
+    0.3832,
+    0.7891,
+    0.4551
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -347,7 +347,7 @@
    ],
    "pin_details": [
     "E11.p0",
-    "E12.p0",
+    "E12.p1",
     "E13.p0",
     "E4.p1",
     "E9.p0"
@@ -363,7 +363,7 @@
    ],
    "pin_details": [
     "E11.p1",
-    "E12.p1",
+    "E12.p0",
     "E13.p1",
     "E15.gnd"
    ]

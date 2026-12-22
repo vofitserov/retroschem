@@ -25,7 +25,7 @@
     653
    ],
    "image_sha256": "2184d8173fce5665465e668c4b76ec82f555593097d6518c1464c331ee16ac4a",
-   "annotation_sha256": "898bf4e11ec7ffdfc8c21f052b090505dc62405044026cd09453cbe7e1faa7bc",
+   "annotation_sha256": "61dd6f2bcee21a3f1ac3aee4fd554b9f9f1b011dcf3192782aa8d32b22706014",
    "tags": [
     "pioneer",
     "circuit",
@@ -228,7 +228,7 @@
     614
    ],
    "image_sha256": "48c3f8a85e3bd3cbd4aeb1f7d7c913b32e87deb21f0c086f64dfe08b195bc827",
-   "annotation_sha256": "7465b2bf148684baa5e76015aa773e80cd8264dc5871bb556318fd5345d828db",
+   "annotation_sha256": "e9bfaa88cc2ea2e6ba470675c01b90342fcc759f032cc328e2f484d2c3d9bb99",
    "tags": [
     "toshiba",
     "circuit",
@@ -315,7 +315,7 @@
     614
    ],
    "image_sha256": "ad305dbed6c5277a7fca52544cfa09b42b4c0ca1c03fbc0309a3b7299c4288e3",
-   "annotation_sha256": "dbf46921d42bae5bb723a2f6da85865baf828590cb501babaaf5423dcc87f165",
+   "annotation_sha256": "017fa2a8a49e0fa6662e841af5ffbbea1dfce49f17a757bc1fdcb3c766a1cf41",
    "tags": [
     "toshiba",
     "circuit",
@@ -373,7 +373,7 @@
     654
    ],
    "image_sha256": "0767b6694c7398cd9313edc8e6aae35b88cbb1081e52d08718a5b246d3dad441",
-   "annotation_sha256": "5ee9ff2c552249ed95972d63c6b84f04dec4fe5c7f5673e68dc23060418059af",
+   "annotation_sha256": "6d07e90e33c233d1ac8a5e1095d0ac93c2844badd51ecc139e04eb031a0b3dea",
    "tags": [
     "toshiba",
     "circuit",
@@ -460,7 +460,7 @@
     614
    ],
    "image_sha256": "e5cb6bfa21a352b1025b10a6efd343e1823502ef55f80ee343d8b39fd9358d51",
-   "annotation_sha256": "fc3e733b5fe2895c1458d444bb5eb3069cffc06af9b73c8b2bbb720e720e848e",
+   "annotation_sha256": "2be1f219554e1306b20e84c371d79edf73e5a309a8c747895660b1f009f665d6",
    "tags": [
     "yamaha",
     "circuit",
@@ -518,7 +518,7 @@
     614
    ],
    "image_sha256": "0033b299521987d137e198d9b71c2080fccdc43654bbd05586b37af4d52f1fe7",
-   "annotation_sha256": "86574114fe81d00d6501e3eb7bd978c5154686595d2c3d7d7c0bfc0ac76f46cb",
+   "annotation_sha256": "a49cd7f6f58d74a89f5481da578b6c5542ff03b163657147eec50dfab411cab4",
    "tags": [
     "yamaha",
     "circuit",

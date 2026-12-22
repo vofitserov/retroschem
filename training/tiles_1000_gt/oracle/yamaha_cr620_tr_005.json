@@ -218,24 +218,6 @@
    "confidence": "high"
   },
   {
-   "id": "E13",
-   "type": "ind",
-   "refdes": "L301",
-   "value": "10μH",
-   "part_number": null,
-   "cx_norm": 0.347,
-   "cy_norm": 0.4407,
-   "bbox_norm": [
-    0.332,
-    0.399,
-    0.362,
-    0.4825
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E14",
    "type": "ext_port",
    "refdes": null,
@@ -284,6 +266,24 @@
     0.7085,
     0.777,
     0.7385
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": "L301",
+   "value": "10μH",
+   "part_number": null,
+   "cx_norm": 0.3472,
+   "cy_norm": 0.4414,
+   "bbox_norm": [
+    0.3321,
+    0.4032,
+    0.3623,
+    0.4796
    ],
    "is_partial_on_border": false,
    "winding_count": null,

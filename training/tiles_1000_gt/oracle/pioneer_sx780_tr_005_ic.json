@@ -326,24 +326,6 @@
    "confidence": "high"
   },
   {
-   "id": "E19",
-   "type": "ind",
-   "refdes": "L1",
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.3297,
-   "cy_norm": 0.8458,
-   "bbox_norm": [
-    0.283,
-    0.8265,
-    0.3765,
-    0.865
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E20",
    "type": "ext_port",
    "refdes": null,
@@ -464,6 +446,24 @@
     0.9315,
     0.9475,
     0.997
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E19",
+   "type": "ind",
+   "refdes": "L1",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.3287,
+   "cy_norm": 0.8448,
+   "bbox_norm": [
+    0.2838,
+    0.8256,
+    0.3736,
+    0.8641
    ],
    "is_partial_on_border": false,
    "winding_count": null,

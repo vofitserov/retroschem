@@ -254,24 +254,6 @@
    "confidence": "high"
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "refdes": "L1",
-   "value": "18µH",
-   "part_number": null,
-   "cx_norm": 0.7823,
-   "cy_norm": 0.4325,
-   "bbox_norm": [
-    0.7665,
-    0.388,
-    0.798,
-    0.477
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E16",
    "type": "cap",
    "refdes": "C18",
@@ -630,6 +612,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L1",
+   "value": "18µH",
+   "part_number": null,
+   "cx_norm": 0.7821,
+   "cy_norm": 0.4327,
+   "bbox_norm": [
+    0.7672,
+    0.3893,
+    0.797,
+    0.4762
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -834,7 +834,7 @@
     "E24"
    ],
    "pin_details": [
-    "E15.p1",
+    "E15.p0",
     "E24.8"
    ]
   },
@@ -846,7 +846,7 @@
     "E25"
    ],
    "pin_details": [
-    "E15.p0",
+    "E15.p1",
     "E24.9",
     "E25.p0"
    ]

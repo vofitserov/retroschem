@@ -110,24 +110,6 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GE30007",
-   "cx_norm": 0.6575,
-   "cy_norm": 0.8427,
-   "bbox_norm": [
-    0.6405,
-    0.813,
-    0.6745,
-    0.8725
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E8",
    "type": "ext_port",
    "refdes": null,
@@ -140,24 +122,6 @@
     0.8565,
     0.771,
     0.8725
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E9",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.798,
-   "cy_norm": 0.8645,
-   "bbox_norm": [
-    0.788,
-    0.8345,
-    0.808,
-    0.8945
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -284,24 +248,6 @@
     0.8785,
     0.873,
     0.893
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E17",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GE30007",
-   "cx_norm": 0.6575,
-   "cy_norm": 0.9415,
-   "bbox_norm": [
-    0.6405,
-    0.912,
-    0.6745,
-    0.971
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -486,6 +432,96 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE30007",
+   "cx_norm": 0.6586,
+   "cy_norm": 0.8227,
+   "bbox_norm": [
+    0.6421,
+    0.813,
+    0.6751,
+    0.8325
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE30007",
+   "cx_norm": 0.6581,
+   "cy_norm": 0.8629,
+   "bbox_norm": [
+    0.6418,
+    0.8527,
+    0.6743,
+    0.8732
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7992,
+   "cy_norm": 0.8635,
+   "bbox_norm": [
+    0.7918,
+    0.8308,
+    0.8066,
+    0.8962
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE30007",
+   "cx_norm": 0.6573,
+   "cy_norm": 0.9227,
+   "bbox_norm": [
+    0.641,
+    0.9126,
+    0.6736,
+    0.9328
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E29",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE30007",
+   "cx_norm": 0.6577,
+   "cy_norm": 0.9607,
+   "bbox_norm": [
+    0.6414,
+    0.9505,
+    0.674,
+    0.971
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -493,30 +529,30 @@
    "net_id": "N1",
    "members": [
     "E11",
-    "E17",
+    "E28",
+    "E29",
     "E3",
-    "E7",
     "E8",
     "E9"
    ],
    "pin_details": [
     "E11.p0",
-    "E17.sec2",
+    "E28.p1",
+    "E29.p1",
     "E3.pin",
-    "E7.sec2",
     "E8.pin",
-    "E9.t1"
+    "E9.tap1"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E6",
-    "E7"
+    "E28",
+    "E6"
    ],
    "pin_details": [
-    "E6.pin",
-    "E7.sec1"
+    "E28.p0",
+    "E6.pin"
    ]
   },
   {
@@ -527,7 +563,7 @@
    ],
    "pin_details": [
     "E13.pin",
-    "E17.pri1"
+    "E17.p1"
    ]
   },
   {
@@ -537,16 +573,17 @@
     "E18",
     "E19",
     "E25",
+    "E29",
     "E7"
    ],
    "pin_details": [
-    "E17.pri2",
-    "E17.sec1",
+    "E17.p0",
     "E18.pin",
     "E19.gnd",
     "E25.gnd",
-    "E7.pri1",
-    "E7.pri2"
+    "E29.p0",
+    "E7.p0",
+    "E7.p1"
    ]
   },
   {
@@ -561,7 +598,7 @@
     "E14.p0",
     "E15.p0",
     "E16.p0",
-    "E9.p0"
+    "E9.p1"
    ]
   },
   {
@@ -578,7 +615,7 @@
     "E15.p1",
     "E16.p1",
     "E20.gnd",
-    "E9.p1"
+    "E9.p0"
    ]
   },
   {

@@ -182,24 +182,6 @@
    "confidence": "high"
   },
   {
-   "id": "E11",
-   "type": "ind",
-   "refdes": "L02",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.6155,
-   "cy_norm": 0.3565,
-   "bbox_norm": [
-    0.599,
-    0.2815,
-    0.632,
-    0.4315
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E12",
    "type": "varcap",
    "refdes": "VC01-2",
@@ -248,24 +230,6 @@
     0.3465,
     0.7615,
     0.3645
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E15",
-   "type": "ind",
-   "refdes": "L03",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.8043,
-   "cy_norm": 0.3562,
-   "bbox_norm": [
-    0.788,
-    0.2815,
-    0.8205,
-    0.431
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -900,6 +864,42 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E11",
+   "type": "ind",
+   "refdes": "L02",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6145,
+   "cy_norm": 0.355,
+   "bbox_norm": [
+    0.5979,
+    0.2773,
+    0.6312,
+    0.4327
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L03",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8048,
+   "cy_norm": 0.3571,
+   "bbox_norm": [
+    0.7898,
+    0.2768,
+    0.8198,
+    0.4375
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -1047,7 +1047,7 @@
     "E7"
    ],
    "pin_details": [
-    "E11.t1",
+    "E11.tap1",
     "E7.D"
    ]
   },
@@ -1059,7 +1059,7 @@
     "E3"
    ],
    "pin_details": [
-    "E11.p1",
+    "E11.p0",
     "E24.p0",
     "E3.p1"
    ]
@@ -1084,7 +1084,7 @@
     "E14"
    ],
    "pin_details": [
-    "E11.p0",
+    "E11.p1",
     "E12.p0",
     "E13.p0",
     "E14.p0"
@@ -1114,7 +1114,7 @@
     "E18"
    ],
    "pin_details": [
-    "E15.p0",
+    "E15.p1",
     "E16.p0",
     "E17.p0",
     "E18.p0"
@@ -1130,7 +1130,7 @@
     "E26"
    ],
    "pin_details": [
-    "E15.p1",
+    "E15.p0",
     "E16.p1",
     "E17.p1",
     "E18.p1",

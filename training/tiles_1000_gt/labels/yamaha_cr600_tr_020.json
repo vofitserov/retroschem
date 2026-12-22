@@ -442,78 +442,6 @@
    }
   },
   {
-   "id": "E14",
-   "type": "ind",
-   "bbox_norm": [
-    0.7225,
-    0.2965,
-    0.7955,
-    0.326
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.7225,
-     "y_norm": 0.311
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.7955,
-     "y_norm": 0.311
-    }
-   ],
-   "refdes": "L105",
-   "value": null,
-   "part_number": "GE6062",
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E15",
-   "type": "transformer",
-   "bbox_norm": [
-    0.3265,
-    0.306,
-    0.472,
-    0.396
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.3395,
-     "y_norm": 0.3075
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.333,
-     "y_norm": 0.3915
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.47,
-     "y_norm": 0.311
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.47,
-     "y_norm": 0.3915
-    }
-   ],
-   "refdes": "T106",
-   "value": null,
-   "part_number": "GE6030",
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E16",
    "type": "res",
    "bbox_norm": [
@@ -797,6 +725,111 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "bbox_norm": [
+    0.7226,
+    0.2966,
+    0.7956,
+    0.3261
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7239,
+     "y_norm": 0.3109
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7943,
+     "y_norm": 0.3122
+    }
+   ],
+   "refdes": "L105",
+   "value": null,
+   "part_number": "GE6062",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "bbox_norm": [
+    0.3872,
+    0.3077,
+    0.4192,
+    0.3941
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4013,
+     "y_norm": 0.3101
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4013,
+     "y_norm": 0.3921
+    }
+   ],
+   "refdes": "T106",
+   "value": null,
+   "part_number": "GE6030",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E25",
+   "type": "ind",
+   "bbox_norm": [
+    0.4352,
+    0.3077,
+    0.468,
+    0.3941
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4527,
+     "y_norm": 0.3921
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4527,
+     "y_norm": 0.3101
+    }
+   ],
+   "refdes": "T106",
+   "value": null,
+   "part_number": "GE6030",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1776,9 +1809,9 @@
    "members": [
     "E11.pos",
     "E12.p0",
-    "E15.sec2",
     "E17.p0",
     "E2.p0",
+    "E25.p0",
     "E3.p1",
     "E4.p1",
     "E5.neg",
@@ -1800,14 +1833,14 @@
    "net_id": "N4",
    "members": [
     "E12.p1",
-    "E15.pri2"
+    "E15.p1"
    ]
   },
   {
    "net_id": "N5",
    "members": [
     "E13.cathode",
-    "E15.sec1"
+    "E25.p1"
    ]
   },
   {
@@ -1873,7 +1906,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.952,
-  "seconds": 472.9
+  "seconds": 472.9,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 3,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null
