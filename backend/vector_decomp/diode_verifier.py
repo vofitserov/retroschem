@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from ..common.color import chromatic_mask, dark_ink_mask
+from ..common.color import extract_clean_black_ink as _extract_clean_black_ink
 from .schema import AnnotatedTextToken, DetectedElement
 
 BBox = Tuple[int, int, int, int]
@@ -140,7 +140,7 @@ def build_diode_ports(
 
 
 # ---------------------------------------------------------------------------
-# Color-Aware Black Ink Extraction (Yamaha / Toshiba Red Highlight Removal)
+# Color-Aware Black Ink Extraction (Generic Non-Neutral Highlight Removal)
 # ---------------------------------------------------------------------------
 
 def extract_clean_black_ink(
@@ -149,24 +149,11 @@ def extract_clean_black_ink(
 ) -> np.ndarray:
     """
     Return a clean `{0, 1}` uint8 ink mask. When `bgr` is supplied (color scan
-    such as Yamaha red signal-path highlights or Toshiba pink/red shading),
-    strips red/pink/colored highlight ink while preserving crisp black strokes.
+    with red/pink/blue/green/orange highlighters or shading), delegates to
+    `backend.common.color.extract_clean_black_ink` to strip colored highlight
+    ink while preserving crisp dark neutral strokes.
     """
-    mask = (binary > 0).astype(np.uint8)
-    if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != binary.shape[:2]:
-        return mask
-    # Red/pink highlighter has noticeably higher R than G/B AND is not pure black:
-    # (R-G >= 18 & R >= 95) | (R-B >= 22 & R >= 135 & G >= 85)
-    is_red_or_pink = chromatic_mask(bgr, "highlight_loose")
-    # Check if region actually contains red/pink markup before mutating mask
-    if np.any(is_red_or_pink):
-        mask = mask.copy()
-        mask[is_red_or_pink] = 0
-        # Also re-admit genuinely dark black strokes (`r < 120` & `g < 120` & `b < 120`)
-        # inside red bands where adaptive thresholding may have dipped slightly
-        dark_black = dark_ink_mask(bgr)
-        mask[dark_black] = 1
-    return mask
+    return _extract_clean_black_ink(binary, bgr, sensitivity="loose")
 
 
 # ---------------------------------------------------------------------------
