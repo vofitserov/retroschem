@@ -7,7 +7,6 @@ and joint component annotation (RefDes + SPICE value + part number).
 Public API:
 - extract_ocr_tokens(gray, binary, *, is_dense_sheet=False, min_wire_length=24, bgr=None)
 - annotate_elements_with_ocr(elements, tokens, *, search_radius=95.0)
-- extract_local_ocr_for_elements(gray, binary, elements, *, exclude_rects=None, ...)
 - annotate_large_sheet_elements(elements, tokens, *, search_radius=None)
 
 Every name (public or private) that used to live here is re-exported. Assigning an attribute on
@@ -30,8 +29,6 @@ from ..ocr import (
     raw_box,
     preprocess,
     extract,
-    extract_local,
-    rescue,
     associate,
     associate_res,
     large_sheet,
@@ -130,19 +127,6 @@ from ..ocr.extract import (
     _rescue_single_letter_subscript_probes,
     extract_ocr_tokens,
 )
-from ..ocr.extract_local import (
-    _normalize_exclude_rects,
-    _rect_excluded_fraction,
-    _extract_window_bounds,
-    _subdivide_large_crop,
-    _plan_local_ocr_crops,
-    _prepare_local_ocr_crop,
-    _has_vertical_text_candidates,
-    _run_selective_90cw_ocr,
-    _dedup_local_tokens,
-    extract_local_ocr_for_elements,
-)
-from ..ocr.rescue import _extract_flank_text_clusters_local, _rescue_unlabeled_component_side_refdes
 from ..ocr.associate import (
     _link_stacked_multi_refdes,
     _compatibility_weight,
@@ -180,8 +164,6 @@ _SUBMODULES = (
     associate_res,
     associate,
     extract,
-    rescue,
-    extract_local,
     large_sheet,
 )
 _EXTERNAL_NAMES = {
@@ -199,7 +181,6 @@ _EXTERNAL_NAMES = {
 __all__ = [
     "extract_ocr_tokens",
     "annotate_elements_with_ocr",
-    "extract_local_ocr_for_elements",
     "annotate_large_sheet_elements",
     "classify_text_token",
     "parse_shared_legend",
@@ -280,17 +261,6 @@ __all__ += [
     "_run_native_schematic_ocr_pass",
     "_extract_cc_residual_raw_items",
     "_rescue_single_letter_subscript_probes",
-    "_normalize_exclude_rects",
-    "_rect_excluded_fraction",
-    "_extract_window_bounds",
-    "_subdivide_large_crop",
-    "_plan_local_ocr_crops",
-    "_prepare_local_ocr_crop",
-    "_has_vertical_text_candidates",
-    "_run_selective_90cw_ocr",
-    "_dedup_local_tokens",
-    "_extract_flank_text_clusters_local",
-    "_rescue_unlabeled_component_side_refdes",
     "_link_stacked_multi_refdes",
     "_compatibility_weight",
     "_solve_global_assignment",

@@ -21,6 +21,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import sys
 import time
@@ -61,6 +62,18 @@ from training.tune_ocr_recall import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+_DATA_ROOT_ENV = os.environ.get("RETROSCHEM_DATA_ROOT", "").strip()
+DATA_ROOT = Path(_DATA_ROOT_ENV) if _DATA_ROOT_ENV else REPO_ROOT
+
+
+def _resolve_repo_or_data_path(rel_path: str) -> Path:
+    p = REPO_ROOT / rel_path
+    if p.is_file():
+        return p
+    dp = DATA_ROOT / rel_path
+    if dp.is_file():
+        return dp
+    return p
 GEMINI_OCR_DIR = REPO_ROOT / "training" / "gemini_ocr_dataset"
 GEMINI_MANIFEST_PATH = GEMINI_OCR_DIR / "manifest.json"
 CROPS_TRAIN_JSONL = GEMINI_OCR_DIR / "crops_train.jsonl"
@@ -144,8 +157,8 @@ def test_gemini_ocr_dataset_manifest_integrity_and_zero_leakage():
     train_shas: Set[str] = set()
     val_shas: Set[str] = set()
     for t in tiles:
-        img_p = REPO_ROOT / t["image_path"]
-        ann_p = REPO_ROOT / t["annotation_path"]
+        img_p = _resolve_repo_or_data_path(t["image_path"])
+        ann_p = _resolve_repo_or_data_path(t["annotation_path"])
         assert img_p.is_file(), f"Missing tile image: {img_p}"
         assert ann_p.is_file(), f"Missing tile annotation JSON: {ann_p}"
         sha = _sha256_file(img_p)
@@ -216,15 +229,11 @@ def test_ocr_recall_config_and_tuned_json_loads_cleanly():
     active = get_ocr_recall_config()
     assert loaded == active
 
-    # Expected tuned DBNet & multi-pass recall parameters
-    assert 0.15 <= active.det_db_thresh <= 0.30
-    assert active.det_db_thresh < LEGACY_BASELINE_CONFIG.det_db_thresh
-    assert 0.15 <= active.det_db_box_thresh <= 0.30
-    assert active.det_db_box_thresh < LEGACY_BASELINE_CONFIG.det_db_box_thresh
-    assert active.enable_upscale_pass is True
+    # Expected tuned score gate & CC residual recall parameters
+    assert 0.15 <= active.det_text_score <= 0.30
+    assert active.det_text_score < LEGACY_BASELINE_CONFIG.det_text_score
     assert active.enable_cc_residual_pass is True
-    assert active.enable_electronics_ocr_rescue is True
-    assert active.always_run_vertical_pass is True
+    assert active.enable_merged_box_split is True
 
     # Layer 3/4 `no_text_bin` safety guards stay strictly protected
     assert active.erase_single_char_in_no_text_bin is False

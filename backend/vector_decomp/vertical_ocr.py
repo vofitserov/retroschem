@@ -530,19 +530,6 @@ def _electronics_domain_bonus(
     return best_bonus
 
 
-def _has_ascii_alnum_v(s: str) -> bool:
-    return any(("0" <= c <= "9") or ("A" <= c <= "Z") or ("a" <= c <= "z") for c in s)
-
-
-def _has_cjk_v(s: str) -> bool:
-    return any(0x4E00 <= ord(c) <= 0x9FFF or 0x3400 <= ord(c) <= 0x4DBF or 0x3000 <= ord(c) <= 0x30FF for c in s)
-
-
-def _is_coil_gibberish_v(s: str) -> bool:
-    c = re.sub(r"[^A-Za-z0-9]", "", (s or "").strip())
-    return bool(c and len(c) >= 2 and set(c.upper()) <= {"0", "O"})
-
-
 def recognize_vertical_crops_dual_orientation(
     eng: Any,
     raw_crops_bgr: Sequence[np.ndarray],
@@ -551,33 +538,34 @@ def recognize_vertical_crops_dual_orientation(
     prefer_0deg_prior: float = 0.06,
     enable_subscript_retry: bool = True,
     return_orientations: bool = False,
-    enable_eocr_rescue: bool = False,
-    eocr_trigger_score: float = 0.68,
-    eocr_min_score: float = 0.70,
-    eocr_empty_min_score: float = 0.82,
-    eocr_upgrade_margin: float = 0.04,
 ) -> List[Any]:
     """
     Recognize upright-rotated (`90° CW`) vertical text crops without blind `text_cls`
     180° flips:
       1. Clean every crop (strip border-clipped resistor teeth & wire slivers).
-      2. For the native `SchematicOCREngine` (or `eng is None`), evaluate BOTH `0°`
-         (bottom-to-top `"V"`) and `180°` (top-to-bottom `"V_DOWN"`) orientations in
-         ONE single batched `electronics_ocr.recognize_general_ocr_crops` ONNX call,
-         picking the orientation maximizing `conf + electronics_domain_bonus`.
-      3. For custom/mocked test engines exposing `text_recognizer`, run the 0°/180°
-         dual-orientation pass via `eng.text_recognizer` (preserving unit-test parity).
-      4. Optionally retry lowered-subscript alignment (`R₁`, `R₂`, `C₄`) on short
+      2. Evaluate BOTH `0°` (bottom-to-top `"V"`) and `180°` (top-to-bottom `"V_DOWN"`)
+         orientations in ONE single batched `electronics_ocr.recognize_general_ocr_crops`
+         ONNX call, picking the orientation maximizing `conf + electronics_domain_bonus`.
+      3. Optionally retry lowered-subscript alignment (`R₁`, `R₂`, `C₄`) on short
          crops whose reading is a bare single letter (`R`, `C`, `D`, `Q`) or low-conf.
-      5. Apply pixel-verified decimal-dot recovery (`47M` -> `4.7M`, `8 2K` -> `8.2K`).
+      4. Apply pixel-verified decimal-dot recovery (`47M` -> `4.7M`, `8 2K` -> `8.2K`).
     """
+    del eng
     n = len(raw_crops_bgr)
     if n == 0:
         return []
 
-    use_native_eocr = (eng is None) or (getattr(eng, "engine_name", "") == "schematic_onnx_ocr")
-    if not use_native_eocr and not hasattr(eng, "text_recognizer"):
-        use_native_eocr = True
+    try:
+        from .electronics_ocr import (
+            is_electronics_ocr_available,
+            recognize_general_ocr_crops,
+        )
+
+        eocr_ok = is_electronics_ocr_available()
+    except Exception:
+        eocr_ok = False
+    if not eocr_ok:
+        return [("", 0.0, "V") if return_orientations else ("", 0.0) for _ in range(n)]
 
     rec_0_imgs: List[np.ndarray] = []
     tight_0_imgs: List[np.ndarray] = []
@@ -586,270 +574,69 @@ def recognize_vertical_crops_dual_orientation(
         rec_0_imgs.append(rec_i)
         tight_0_imgs.append(tight_i)
 
-    if use_native_eocr:
-        try:
-            from .electronics_ocr import (
-                is_electronics_ocr_available,
-                recognize_general_ocr_crops,
-            )
+    # Single batched ONNX inference across BOTH 0° ("V") and 180° ("V_DOWN") views!
+    tight_180_imgs = [cv2.rotate(img, cv2.ROTATE_180) for img in tight_0_imgs]
+    all_res = recognize_general_ocr_crops(
+        list(tight_0_imgs) + tight_180_imgs,
+        strip_borders=True,
+    )
+    res_0 = all_res[:n]
+    res_180 = all_res[n:]
 
-            eocr_ok = is_electronics_ocr_available()
-        except Exception:
-            eocr_ok = False
-        if not eocr_ok:
-            if eng is None or not hasattr(eng, "text_recognizer"):
-                return [("", 0.0, "V") if return_orientations else ("", 0.0) for _ in range(n)]
-            use_native_eocr = False
+    best_texts: List[str] = []
+    best_scores: List[float] = []
+    best_tights: List[np.ndarray] = []
+    best_bonuses: List[float] = []
+    best_dirs: List[str] = []
 
-    if use_native_eocr:
-        # Single batched ONNX inference across BOTH 0° ("V") and 180° ("V_DOWN") views!
-        tight_180_imgs = [cv2.rotate(img, cv2.ROTATE_180) for img in tight_0_imgs]
-        all_res = recognize_general_ocr_crops(
-            list(tight_0_imgs) + tight_180_imgs,
-            strip_borders=True,
-        )
-        res_0 = all_res[:n]
-        res_180 = all_res[n:]
-
-        best_texts: List[str] = []
-        best_scores: List[float] = []
-        best_tights: List[np.ndarray] = []
-        best_bonuses: List[float] = []
-        best_dirs: List[str] = []
-
-        for i in range(n):
-            txt0 = str(res_0[i][0] or "")
-            sc0 = float(res_0[i][1] or 0.0)
-            b0 = _electronics_domain_bonus(txt0, classify_fn)
-
-            txt180 = str(res_180[i][0] or "")
-            sc180 = float(res_180[i][1] or 0.0)
-            b180 = _electronics_domain_bonus(txt180, classify_fn)
-
-            total_0 = sc0 + b0 + prefer_0deg_prior
-            total_180 = sc180 + b180
-            if (b0 <= 0.05 or sc0 < 0.78) and (total_180 > total_0 + 0.02):
-                best_texts.append(txt180)
-                best_scores.append(sc180)
-                best_bonuses.append(b180)
-                best_tights.append(tight_180_imgs[i])
-                best_dirs.append("V_DOWN")
-            else:
-                best_texts.append(txt0)
-                best_scores.append(sc0)
-                best_bonuses.append(b0)
-                best_tights.append(tight_0_imgs[i])
-                best_dirs.append("V")
-
-        # Contrast-preserved unstripped retry for empty/very-low-conf crops where border strip clipped thin ink
-        retry_raw_idxs = [i for i in range(n) if (not best_texts[i].strip() or best_scores[i] < 0.45)]
-        if retry_raw_idxs:
-            retry_crops_0 = [rec_0_imgs[i] for i in retry_raw_idxs]
-            retry_crops_180 = [cv2.rotate(rec_0_imgs[i], cv2.ROTATE_180) for i in retry_raw_idxs]
-            m_r = len(retry_raw_idxs)
-            r_all = recognize_general_ocr_crops(retry_crops_0 + retry_crops_180, strip_borders=False)
-            for k, idx_i in enumerate(retry_raw_idxs):
-                t0_r, s0_r = str(r_all[k][0] or ""), float(r_all[k][1] or 0.0)
-                t1_r, s1_r = str(r_all[m_r + k][0] or ""), float(r_all[m_r + k][1] or 0.0)
-                b0_r = _electronics_domain_bonus(t0_r, classify_fn)
-                b1_r = _electronics_domain_bonus(t1_r, classify_fn)
-                if (s1_r + b1_r) > (s0_r + b0_r + prefer_0deg_prior + 0.02):
-                    cand_t, cand_s, cand_b, cand_d = t1_r, s1_r, b1_r, "V_DOWN"
-                    cand_tight = tight_180_imgs[idx_i]
-                else:
-                    cand_t, cand_s, cand_b, cand_d = t0_r, s0_r, b0_r, "V"
-                    cand_tight = tight_0_imgs[idx_i]
-                if cand_t.strip() and (cand_s + cand_b) > (best_scores[idx_i] + best_bonuses[idx_i] + 0.05):
-                    best_texts[idx_i] = cand_t
-                    best_scores[idx_i] = cand_s
-                    best_bonuses[idx_i] = cand_b
-                    best_dirs[idx_i] = cand_d
-                    best_tights[idx_i] = cand_tight
-
-        # Optional lowered-subscript retry for short RefDes glyphs like 'R.', 'R', 'C.', 'Rs'
-        if enable_subscript_retry:
-            sub_idxs: List[int] = []
-            sub_imgs: List[np.ndarray] = []
-            for i in range(n):
-                t_cur = best_texts[i].strip()
-                if best_bonuses[i] < 0.35 and len(t_cur) <= 3:
-                    aligned = align_lowered_subscript_crop(best_tights[i])
-                    if aligned is not None:
-                        sub_idxs.append(i)
-                        sub_imgs.append(aligned)
-            if sub_imgs:
-                res_sub = recognize_general_ocr_crops(sub_imgs, strip_borders=False)
-                for idx_i, (txt_s, sc_s) in zip(sub_idxs, res_sub):
-                    txt_s = str(txt_s or "")
-                    sc_s = float(sc_s or 0.0)
-                    b_s = _electronics_domain_bonus(txt_s, classify_fn)
-                    if b_s >= 0.35 and (sc_s + b_s) > (best_scores[idx_i] + best_bonuses[idx_i] + 0.05):
-                        best_texts[idx_i] = txt_s
-                        best_scores[idx_i] = sc_s
-                        best_bonuses[idx_i] = b_s
-
-        out: List[Any] = []
-        for i in range(n):
-            repaired_txt = recover_missing_decimal_dot(best_texts[i], best_tights[i])
-            if return_orientations:
-                out.append((repaired_txt, best_scores[i], best_dirs[i]))
-            else:
-                out.append((repaired_txt, best_scores[i]))
-        return out
-
-    res_0, _ = eng.text_recognizer(rec_0_imgs)
-    best_texts: List[str] = [str(r[0] or "") for r in res_0]
-    best_scores: List[float] = [float(r[1] or 0.0) for r in res_0]
-    best_tights: List[np.ndarray] = list(tight_0_imgs)
-    best_bonuses: List[float] = [_electronics_domain_bonus(t, classify_fn) for t in best_texts]
-    best_dirs: List[str] = ["V"] * n  # "V" = bottom-to-top (90° CW to read), "V_DOWN" = top-to-bottom (90° CCW)
-
-    # Identify crops that benefit from a 180° (90° CCW top-to-bottom) second opinion
-    retry_180_idxs: List[int] = []
-    retry_180_imgs: List[np.ndarray] = []
     for i in range(n):
-        if best_bonuses[i] <= 0.05 or best_scores[i] < 0.72:
-            retry_180_idxs.append(i)
-            retry_180_imgs.append(cv2.rotate(rec_0_imgs[i], cv2.ROTATE_180))
+        txt0 = str(res_0[i][0] or "")
+        sc0 = float(res_0[i][1] or 0.0)
+        b0 = _electronics_domain_bonus(txt0, classify_fn)
 
-    if retry_180_imgs:
-        res_180, _ = eng.text_recognizer(retry_180_imgs)
-        for idx_i, r180 in zip(retry_180_idxs, res_180):
-            txt180 = str(r180[0] or "")
-            sc180 = float(r180[1] or 0.0)
-            b180 = _electronics_domain_bonus(txt180, classify_fn)
-            total_0 = best_scores[idx_i] + best_bonuses[idx_i] + prefer_0deg_prior
-            total_180 = sc180 + b180
-            if total_180 > total_0 + 0.02:
-                best_texts[idx_i] = txt180
-                best_scores[idx_i] = sc180
-                best_bonuses[idx_i] = b180
-                best_tights[idx_i] = cv2.rotate(tight_0_imgs[idx_i], cv2.ROTATE_180)
-                best_dirs[idx_i] = "V_DOWN"
+        txt180 = str(res_180[i][0] or "")
+        sc180 = float(res_180[i][1] or 0.0)
+        b180 = _electronics_domain_bonus(txt180, classify_fn)
 
-    # Optional electronics_ocr dual-orientation rescue for empty / CJK / low-conf vertical crops
-    if enable_eocr_rescue:
-        try:
-            from .electronics_ocr import (
-                is_electronics_ocr_available,
-                recognize_general_dual_orientation,
-            )
+        total_0 = sc0 + b0 + prefer_0deg_prior
+        total_180 = sc180 + b180
+        if (b0 <= 0.05 or sc0 < 0.78) and (total_180 > total_0 + 0.02):
+            best_texts.append(txt180)
+            best_scores.append(sc180)
+            best_bonuses.append(b180)
+            best_tights.append(tight_180_imgs[i])
+            best_dirs.append("V_DOWN")
+        else:
+            best_texts.append(txt0)
+            best_scores.append(sc0)
+            best_bonuses.append(b0)
+            best_tights.append(tight_0_imgs[i])
+            best_dirs.append("V")
 
-            if is_electronics_ocr_available():
-                eocr_idxs: List[int] = []
-                eocr_crops: List[np.ndarray] = []
-                for i in range(n):
-                    t_cur = best_texts[i].strip()
-                    sc_cur = best_scores[i]
-                    needs_eocr = (
-                        not t_cur
-                        or not _has_ascii_alnum_v(t_cur)
-                        or _has_cjk_v(t_cur)
-                        or sc_cur < eocr_trigger_score
-                        or (len(re.sub(r"[^A-Za-z0-9]", "", t_cur)) <= 1 and sc_cur < 0.85)
-                    )
-                    if needs_eocr:
-                        eocr_idxs.append(i)
-                        eocr_crops.append(tight_0_imgs[i])
-
-                if eocr_crops:
-                    eocr_res = recognize_general_dual_orientation(eocr_crops, strip_borders=True)
-                    for idx_i, (e_txt, e_sc, e_dir) in zip(eocr_idxs, eocr_res):
-                        e_clean = (e_txt or "").strip()
-                        if not e_clean or not _has_ascii_alnum_v(e_clean) or _is_coil_gibberish_v(e_clean):
-                            continue
-                        e_alnum = re.sub(r"[^A-Za-z0-9]", "", e_clean)
-                        if not e_alnum:
-                            continue
-                        crop_h, crop_w = tight_0_imgs[idx_i].shape[:2]
-                        e_bonus = _electronics_domain_bonus(e_clean, classify_fn)
-                        cur_t = best_texts[idx_i].strip()
-                        cur_sc = best_scores[idx_i]
-                        cur_b = best_bonuses[idx_i]
-                        cur_has_ascii = bool(
-                            cur_t and _has_ascii_alnum_v(cur_t) and not _has_cjk_v(cur_t) and cur_sc >= 0.25
-                        )
-
-                        accept = False
-                        if not cur_has_ascii:
-                            # Guard against rescuing giant symbol boxes, tiny noise specks, OR wide/nearly-square
-                            # horizontal boxes (crop_w < 1.10 * crop_h in 90° CW space) sideways on empty/CJK crops!
-                            if min(crop_h, crop_w) < 9 or max(crop_h, crop_w) < 12:
-                                continue
-                            if crop_w < int(round(1.10 * crop_h)):
-                                continue
-                            if e_dir == "V_DOWN" and (e_sc < 0.90 or crop_w < int(round(1.35 * crop_h))):
-                                continue
-                            if len(e_alnum) == 1 and (max(crop_h, crop_w) > 68 or min(crop_h, crop_w) > 58):
-                                continue
-                            if len(e_alnum) == 2 and min(crop_h, crop_w) > 68:
-                                continue
-                            # On completely empty/CJK boxes, only rescue genuine domain tokens or digits/voltages
-                            # (avoid hallucinating 'L'/'T'/'C'/'TF'/'RP' on wire corners or schematic symbols!)
-                            is_num_or_volt = bool(re.fullmatch(r"[+-]?\d{1,3}(?:\.\d+)?V?", e_clean.replace(" ", ""), re.IGNORECASE))
-                            if e_bonus < 0.18 and not is_num_or_volt:
-                                continue
-                            min_req = (
-                                max(0.70, eocr_empty_min_score - 0.08)
-                                if e_bonus >= 0.35
-                                else eocr_empty_min_score
-                            )
-                            if len(e_alnum) <= 1:
-                                if not e_alnum.isdigit():
-                                    continue
-                                min_req = max(min_req, 0.86)
-                            if e_sc >= min_req:
-                                accept = True
-                        else:
-                            # Exact agreement boosts confidence cleanly (e.g. single digits/letters verified!)
-                            if re.sub(r"\s+", "", e_clean.upper()) == re.sub(r"\s+", "", cur_t.upper()):
-                                if e_sc > cur_sc:
-                                    best_scores[idx_i] = float(e_sc)
-                                    best_bonuses[idx_i] = max(cur_b, e_bonus)
-                                continue
-                            # Protect explicit space-decimal values ('8 2K' -> '8.2K') and garbled horizontal
-                            # subscript RefDes ('RsT' -> 'R57') from being overwritten by sideways V_DOWN guesses!
-                            if _RE_SPACE_DECIMAL_SI.fullmatch(cur_t):
-                                continue
-                            if e_dir == "V_DOWN" and (e_sc < 0.90 or crop_w < int(round(1.35 * crop_h))):
-                                continue
-                            # Defer garbled RefDes candidates (e.g. 'RsT'->'R57', 'Cu1o'->'C110', 'RnB'->'R118')
-                            # to dedicated `rescue_subscript_refdes_tokens` when RapidOCR already read them!
-                            if (
-                                cur_sc >= 0.35
-                                and cur_b < 0.22
-                                and re.fullmatch(r"(?:VR|VC|TC|ZD|IC|[RCLQDTU])[A-Za-z0-9?!.,]{1,4}", cur_t)
-                            ):
-                                continue
-                            # NEVER overwrite a clean, confident RapidOCR domain token (e.g. 'R15', '100K', '1.9V')
-                            # OR clean numeric/pin token (e.g. '12', '13', '15', '26')!
-                            cur_is_clean_num = bool(
-                                re.fullmatch(r"[+-]?\d{1,3}(?:\.\d+)?V?", cur_t.replace(" ", ""), re.IGNORECASE)
-                            )
-                            if (cur_b >= 0.22 and cur_sc >= 0.45) or (cur_is_clean_num and cur_sc >= 0.45):
-                                continue
-                            if len(e_alnum) <= 1 and len(re.sub(r"[^A-Za-z0-9]", "", cur_t)) >= 2 and cur_sc >= 0.45:
-                                continue
-                            upgrades_to_domain = (cur_b < 0.14 and e_bonus >= 0.22)
-                            if e_sc >= eocr_min_score and (
-                                cur_sc < 0.35
-                                or upgrades_to_domain
-                                or (cur_sc < 0.48 and (e_sc + e_bonus) >= (cur_sc + cur_b + eocr_upgrade_margin + 0.12))
-                            ):
-                                accept = True
-
-                        if accept:
-                            best_texts[idx_i] = e_clean
-                            best_scores[idx_i] = float(e_sc)
-                            best_bonuses[idx_i] = e_bonus
-                            best_dirs[idx_i] = e_dir
-                            best_tights[idx_i] = (
-                                cv2.rotate(tight_0_imgs[idx_i], cv2.ROTATE_180)
-                                if e_dir == "V_DOWN"
-                                else tight_0_imgs[idx_i]
-                            )
-        except Exception:
-            _log.warning("vertical_ocr.recognize_vertical_crops_dual_orientation: optional step failed", exc_info=True)
+    # Contrast-preserved unstripped retry for empty/very-low-conf crops where border strip clipped thin ink
+    retry_raw_idxs = [i for i in range(n) if (not best_texts[i].strip() or best_scores[i] < 0.45)]
+    if retry_raw_idxs:
+        retry_crops_0 = [rec_0_imgs[i] for i in retry_raw_idxs]
+        retry_crops_180 = [cv2.rotate(rec_0_imgs[i], cv2.ROTATE_180) for i in retry_raw_idxs]
+        m_r = len(retry_raw_idxs)
+        r_all = recognize_general_ocr_crops(retry_crops_0 + retry_crops_180, strip_borders=False)
+        for k, idx_i in enumerate(retry_raw_idxs):
+            t0_r, s0_r = str(r_all[k][0] or ""), float(r_all[k][1] or 0.0)
+            t1_r, s1_r = str(r_all[m_r + k][0] or ""), float(r_all[m_r + k][1] or 0.0)
+            b0_r = _electronics_domain_bonus(t0_r, classify_fn)
+            b1_r = _electronics_domain_bonus(t1_r, classify_fn)
+            if (s1_r + b1_r) > (s0_r + b0_r + prefer_0deg_prior + 0.02):
+                cand_t, cand_s, cand_b, cand_d = t1_r, s1_r, b1_r, "V_DOWN"
+                cand_tight = tight_180_imgs[idx_i]
+            else:
+                cand_t, cand_s, cand_b, cand_d = t0_r, s0_r, b0_r, "V"
+                cand_tight = tight_0_imgs[idx_i]
+            if cand_t.strip() and (cand_s + cand_b) > (best_scores[idx_i] + best_bonuses[idx_i] + 0.05):
+                best_texts[idx_i] = cand_t
+                best_scores[idx_i] = cand_s
+                best_bonuses[idx_i] = cand_b
+                best_dirs[idx_i] = cand_d
+                best_tights[idx_i] = cand_tight
 
     # Optional lowered-subscript retry for short RefDes glyphs like 'R.', 'R', 'C.', 'Rs'
     if enable_subscript_retry:
@@ -863,17 +650,16 @@ def recognize_vertical_crops_dual_orientation(
                     sub_idxs.append(i)
                     sub_imgs.append(aligned)
         if sub_imgs:
-            res_sub, _ = eng.text_recognizer(sub_imgs)
-            for idx_i, rsub in zip(sub_idxs, res_sub):
-                txt_s = str(rsub[0] or "")
-                sc_s = float(rsub[1] or 0.0)
+            res_sub = recognize_general_ocr_crops(sub_imgs, strip_borders=False)
+            for idx_i, (txt_s, sc_s) in zip(sub_idxs, res_sub):
+                txt_s = str(txt_s or "")
+                sc_s = float(sc_s or 0.0)
                 b_s = _electronics_domain_bonus(txt_s, classify_fn)
                 if b_s >= 0.35 and (sc_s + b_s) > (best_scores[idx_i] + best_bonuses[idx_i] + 0.05):
                     best_texts[idx_i] = txt_s
                     best_scores[idx_i] = sc_s
                     best_bonuses[idx_i] = b_s
 
-    # Pixel-level decimal-dot recovery on surviving upright crops
     out: List[Any] = []
     for i in range(n):
         repaired_txt = recover_missing_decimal_dot(best_texts[i], best_tights[i])
@@ -1002,16 +788,13 @@ def extract_component_anchored_vertical_tokens(
     """
     if not elements or ocr_rgb is None or ocr_rgb.size == 0:
         return []
-    if eng is not None and not hasattr(eng, "text_recognizer") and getattr(eng, "engine_name", "") != "schematic_onnx_ocr":
-        eng = None
-    if eng is None:
-        try:
-            from .electronics_ocr import is_electronics_ocr_available
+    try:
+        from .electronics_ocr import is_electronics_ocr_available
 
-            if not is_electronics_ocr_available():
-                return []
-        except Exception:
+        if not is_electronics_ocr_available():
             return []
+    except Exception:
+        return []
 
     if classify_fn is None or extract_box_fn is None:
         from .ocr_annotator import _extract_tokens_from_raw_box, classify_text_token
@@ -1145,9 +928,6 @@ def extract_component_anchored_vertical_tokens(
     if not cand_crops_90:
         return []
 
-    from .ocr_recall_config import get_ocr_recall_config
-
-    cfg = get_ocr_recall_config()
     rec_results = recognize_vertical_crops_dual_orientation(
         eng,
         cand_crops_90,
@@ -1155,11 +935,6 @@ def extract_component_anchored_vertical_tokens(
         prefer_0deg_prior=0.06,
         enable_subscript_retry=True,
         return_orientations=True,
-        enable_eocr_rescue=bool(cfg.enable_electronics_ocr_rescue and cfg.eocr_rescue_vertical),
-        eocr_trigger_score=cfg.eocr_rescue_trigger_score,
-        eocr_min_score=cfg.eocr_rescue_min_score,
-        eocr_empty_min_score=cfg.eocr_rescue_empty_min_score,
-        eocr_upgrade_margin=cfg.eocr_rescue_upgrade_margin,
     )
 
     new_tokens: List[AnnotatedTextToken] = []

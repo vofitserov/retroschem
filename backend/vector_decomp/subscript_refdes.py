@@ -9,14 +9,10 @@ tall uppercase prefix letter followed by lowered smaller subscript digits
 
 This module provides fast, batched, 100% RapidOCR-free local ONNX passes powered
 exclusively by our dedicated vintage `electronics_ocr` CRNN:
-  1. `decode_subscript_crop`: decodes a single RefDes crop using a pure
-     `electronics_ocr` multi-view ensemble (`RAW` smooth border-stripped +
-     `ORIG` isolated subscript + `COMB` lifted baseline + `SPLIT` CC-separated
-     prefix/subscript views).
-  2. `rescue_subscript_refdes_tokens`: rescues garbled `role="other"` tokens,
+  1. `rescue_subscript_refdes_tokens`: rescues garbled `role="other"` tokens,
      noisy `role="refdes"` tokens, and combined `RefDes + Value` boxes in one
      batched `electronics_ocr` forward pass.
-  3. `rescue_missing_component_refdes`: component-anchored RefDes rescue for ALL
+  2. `rescue_missing_component_refdes`: component-anchored RefDes rescue for ALL
      detected components (vertical/horizontal 2-terminal parts, transistors,
      diodes, ICs, op-amps, transformers) still lacking a compatible nearby RefDes
      token, constraining prefix decoding to that component's valid prefixes.
@@ -881,84 +877,8 @@ def decode_refdes_multiview_electronics(
     return winner, float(eff_conf)
 
 
-def decode_subscript_crop(
-    crop_gray: np.ndarray,
-    *,
-    allowed_prefixes: Optional[Sequence[str]] = None,
-    valid_full_prefixes: Optional[Set[str]] = None,
-    strict_exact_prefix_min: float = 0.0,
-    include_raw_view: bool = True,
-    weights_path: Optional[Any] = None,
-) -> Tuple[Optional[str], float]:
-    """
-    Decode a single RefDes grayscale crop using a 100% RapidOCR-free
-    `electronics_ocr` multi-view ensemble (raw border-stripped + smooth
-    isolated subscript + lifted baseline + CC-split prefix/subscript views).
-    """
-    from .electronics_ocr import _infer_probs_batched, is_electronics_ocr_available
-
-    if crop_gray is None or not isinstance(crop_gray, np.ndarray) or crop_gray.size == 0:
-        return None, 0.0
-    if not is_electronics_ocr_available(weights_path=weights_path):
-        return None, 0.0
-
-    g = cv2.cvtColor(crop_gray, cv2.COLOR_BGR2GRAY) if crop_gray.ndim == 3 else crop_gray
-    seg = segment_prefix_and_subscript(g)
-    pv = prepare_plain_refdes_view(g) if include_raw_view else None
-
-    if seg is None:
-        if pv is None:
-            return None, 0.0
-        probs, meta = _infer_probs_batched(
-            [cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY)],
-            weights_path=weights_path,
-            strip_borders=False,
-        )
-        if meta is None or not probs or probs[0] is None:
-            return None, 0.0
-        return _decode_electronics_full_view(
-            probs[0],
-            meta["vocab"],
-            meta["c2i"],
-            allowed_prefixes=allowed_prefixes,
-            valid_full_prefixes=valid_full_prefixes,
-            strict_exact_prefix_min=strict_exact_prefix_min,
-            blank_idx=int(meta.get("blank_idx", 0)),
-        )
-
-    o_im, c_im, p_im, s_im, sub_aspect = seg
-    batch: List[np.ndarray] = [
-        cv2.cvtColor(o_im, cv2.COLOR_BGR2GRAY),
-        cv2.cvtColor(c_im, cv2.COLOR_BGR2GRAY),
-        cv2.cvtColor(p_im, cv2.COLOR_BGR2GRAY),
-        cv2.cvtColor(s_im, cv2.COLOR_BGR2GRAY),
-    ]
-    has_raw = pv is not None
-    if has_raw and pv is not None:
-        batch.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
-
-    probs, meta = _infer_probs_batched(batch, weights_path=weights_path, strip_borders=False)
-    if meta is None or len(probs) < 4:
-        return None, 0.0
-
-    return decode_refdes_multiview_electronics(
-        probs[0],
-        probs[1],
-        probs[2],
-        probs[3],
-        meta["vocab"],
-        meta["c2i"],
-        prob_raw=probs[4] if (has_raw and len(probs) > 4) else None,
-        allowed_prefixes=allowed_prefixes,
-        valid_full_prefixes=valid_full_prefixes,
-        sub_aspect=sub_aspect,
-        strict_exact_prefix_min=strict_exact_prefix_min,
-        blank_idx=int(meta.get("blank_idx", 0)),
-    )
-
-
 # ---------------------------------------------------------------------------
-# 4. Pass A: Rescue Garbled Subscript Tokens (in extract_ocr_tokens / local OCR)
+# 4. Pass A: Rescue Garbled Subscript Tokens (in extract_ocr_tokens)
 # ---------------------------------------------------------------------------
 
 def _is_garbled_refdes_candidate(tok: AnnotatedTextToken) -> bool:
@@ -1846,35 +1766,9 @@ def rescue_missing_component_refdes(
 # 6. Two-Pass Collision-Free RefDes Assignment (No Stealing + Source Tagging)
 # ---------------------------------------------------------------------------
 
-_RE_PREFIX_INT = re.compile(r"^([A-Za-z]+)(\d+)")
-
-
 def assign_collision_free_refdes(
     items: Sequence[Tuple[DetectedElement, str]],
 ) -> List[Tuple[str, str, Optional[str]]]:
-    """
-    Preserve exact diagram-printed RefDes without inventing sequential auto-numbers.
-
-    For each `(element, default_prefix)` pair:
-      - When `el.refdes` is present (recognized from the circuit diagram), returns
-        `(el.refdes.strip(), "ocr", None)` verbatim without mutating or appending
-        synthetic suffixes.
-      - When `el.refdes` is None or empty, returns `("", "none", None)` — never
-        invents fallback sequential numbers like `R1`, `R101`, `R201`, or `C108`.
-
-    SPICE netlist generation (`backend/netlist.py`) and LTspice `.asc` export
-    (`backend/ltspice_asc.py`) derive unique SPICE instance names locally without
-    mutating `comp.refdes`.
-
-    Returns a list aligned 1-to-1 with `items` of:
-      `(final_refdes, refdes_source ['ocr'|'none'], duplicate_orig_refdes_or_None)`.
-    """
-    out: List[Tuple[str, str, Optional[str]]] = []
-    for el, _default_prefix in items:
-        raw_ref = el.refdes.strip() if (el.refdes and el.refdes.strip()) else ""
-        if raw_ref:
-            out.append((raw_ref, "ocr", None))
-        else:
-            out.append(("", "none", None))
-    return out
+    """Preserve exact OCR-recognized RefDes without inventing synthetic auto-numbers."""
+    return [(r, "ocr", None) if (r := (el.refdes or "").strip()) else ("", "none", None) for el, _ in items]
 

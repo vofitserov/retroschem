@@ -19,7 +19,6 @@ from .engine import _get_ocr_engine
 from .parts import _KNOWN_PART_HINTS
 from .common import (
     _RE_SHORT_NUM_OR_VOLT,
-    _STRICT_SINGLE_SCHEMATIC_LETTERS,
     _VALID_SINGLE_SCHEMATIC_LETTERS,
     _get_token_extra,
     _has_ascii_alnum,
@@ -1044,68 +1043,21 @@ def _cc_recognize_proposals(
     return recognized
 
 
-def _cc_rapidocr_cross_check(
-    recognized: List[Tuple[int, int, int, int, str, float, str, int, np.ndarray]],
-    eng: Optional[Any],
-    cfg: OCRRecallConfig,
-) -> Dict[int, Tuple[str, float]]:
-    """Optional independent recognizer cross-check (disabled when `eng` is native
-    `electronics_ocr` to avoid self-agreement score inflation)."""
-    rapid_agree: Dict[int, Tuple[str, float]] = {}
-    if not (
-        cfg.cc_cross_check_rapidocr
-        and eng is not None
-        and hasattr(eng, "text_recognizer")
-        and getattr(eng, "engine_name", "") != "schematic_onnx_ocr"
-    ):
-        return rapid_agree
-    cc_check_idxs: List[int] = []
-    cc_check_imgs: List[np.ndarray] = []
-    lo_band = min(cfg.cc_min_score, cfg.cc_min_score_single) - 0.10
-    hi_band = max(cfg.cc_min_score, cfg.cc_min_score_single) + 0.08
-    for idx_r, (_, _, _, _, txt, sc, _, _, crop_g) in enumerate(recognized):
-        if not txt.strip() or not _has_ascii_alnum(txt):
-            continue
-        if lo_band <= sc <= hi_band:
-            ch_g, cw_g = crop_g.shape[:2]
-            if ch_g >= 6 and cw_g >= 3:
-                bgr_c = cv2.cvtColor(crop_g, cv2.COLOR_GRAY2BGR)
-                if ch_g < 32:
-                    sf = 40.0 / float(ch_g)
-                    bgr_c = cv2.resize(bgr_c, (max(8, int(round(cw_g * sf))), 40), interpolation=cv2.INTER_CUBIC)
-                bgr_c = cv2.copyMakeBorder(bgr_c, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-                cc_check_idxs.append(idx_r)
-                cc_check_imgs.append(bgr_c)
-    if cc_check_imgs:
-        try:
-            r_res, _ = eng.text_recognizer(cc_check_imgs)
-            for idx_r, rr in zip(cc_check_idxs, r_res):
-                rapid_agree[idx_r] = (str(rr[0] or "").strip(), float(rr[1] or 0.0))
-        except Exception:
-            _log.warning("ocr_annotator._extract_cc_residual_raw_items: optional step failed", exc_info=True)
-    return rapid_agree
-
-
 def _cc_single_char_passes(
-    alnum: str, sc: float, agreed: bool, bw_p: int, bh_p: int, cfg: OCRRecallConfig, max_single_span: int
+    alnum: str, sc: float, bw_p: int, bh_p: int, cfg: OCRRecallConfig, max_single_span: int
 ) -> bool:
     ch_u = alnum.upper()
     if ch_u.isdigit():
         if not cfg.allow_single_digit_tokens:
             return False
-        req = cfg.cc_min_score_single - (0.05 if agreed else 0.0)
-        if sc < req:
+        if sc < cfg.cc_min_score_single:
             return False
     elif ch_u in _VALID_SINGLE_SCHEMATIC_LETTERS:
         if not cfg.allow_single_letter_tokens:
             return False
         # Wire corners often resemble 'L'/'T'; require stronger evidence for those
         extra_guard = 0.05 if ch_u in ("L", "T") else 0.02
-        req = min(0.96, cfg.cc_min_score_single + extra_guard) - (0.05 if agreed else 0.0)
-        if sc < req:
-            return False
-    elif ch_u in _STRICT_SINGLE_SCHEMATIC_LETTERS:
-        if not (cfg.allow_single_letter_tokens and agreed and sc >= 0.92):
+        if sc < min(0.96, cfg.cc_min_score_single + extra_guard):
             return False
     else:
         return False
@@ -1115,7 +1067,7 @@ def _cc_single_char_passes(
     return True
 
 
-def _cc_multi_char_passes(t_clean: str, alnum: str, sc: float, agreed: bool, cfg: OCRRecallConfig) -> bool:
+def _cc_multi_char_passes(t_clean: str, alnum: str, sc: float, cfg: OCRRecallConfig) -> bool:
     info = classify_text_token(t_clean)
     role = info.get("role", "other")
     hint = info.get("comp_hint")
@@ -1126,12 +1078,9 @@ def _cc_multi_char_passes(t_clean: str, alnum: str, sc: float, agreed: bool, cfg
         req = cfg.cc_min_score
     else:
         # Reject random 2-letter non-domain gibberish ('RF', 'RP', 'TF', 'CY') from CC residual
-        # unless confirmed by RapidOCR agreement at very high confidence.
-        if len(alnum) <= 2 and not agreed:
+        if len(alnum) <= 2:
             return False
         req = min(0.93, cfg.cc_min_score + 0.09)
-    if agreed:
-        req = max(0.60, req - 0.05)
     if sc < req:
         return False
     return True
@@ -1139,14 +1088,13 @@ def _cc_multi_char_passes(t_clean: str, alnum: str, sc: float, agreed: bool, cfg
 
 def _cc_precision_gate(
     recognized: List[Tuple[int, int, int, int, str, float, str, int, np.ndarray]],
-    rapid_agree: Dict[int, Tuple[str, float]],
     cfg: OCRRecallConfig,
     med_txt_h: float,
 ) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
     """Strict precision gate on CC residual detections."""
     out_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
     max_single_span = max(54, int(round(med_txt_h * 1.65)))
-    for idx_r, (x0, y0, x1, y1, txt, sc, tdir, n_ch, _) in enumerate(recognized):
+    for x0, y0, x1, y1, txt, sc, tdir, _n_ch, _ in recognized:
         t_clean = (txt or "").strip()
         if not t_clean or not _has_ascii_alnum(t_clean) or _is_coil_loop_gibberish(t_clean):
             continue
@@ -1157,19 +1105,12 @@ def _cc_precision_gate(
         if not alnum:
             continue
 
-        agreed = False
-        if idx_r in rapid_agree:
-            r_t, r_s = rapid_agree[idx_r]
-            if r_s >= 0.35 and re.sub(r"[^A-Za-z0-9]", "", r_t).upper() == alnum.upper():
-                agreed = True
-                sc = max(sc, min(0.99, sc + 0.07))
-
         bw_p = x1 - x0
         bh_p = y1 - y0
         if len(alnum) == 1:
-            if not _cc_single_char_passes(alnum, sc, agreed, bw_p, bh_p, cfg, max_single_span):
+            if not _cc_single_char_passes(alnum, sc, bw_p, bh_p, cfg, max_single_span):
                 continue
-        elif not _cc_multi_char_passes(t_clean, alnum, sc, agreed, cfg):
+        elif not _cc_multi_char_passes(t_clean, alnum, sc, cfg):
             continue
 
         pts = [[float(x0), float(y0)], [float(x1), float(y0)], [float(x1), float(y1)], [float(x0), float(y1)]]
@@ -1179,7 +1120,7 @@ def _cc_precision_gate(
                 t_clean,
                 float(sc),
                 tdir,
-                {"source": "cc_residual", "eocr_verified": True, "rapid_agreed": agreed},
+                {"source": "cc_residual", "eocr_verified": True},
             )
         )
     return out_items
@@ -1192,7 +1133,6 @@ def _extract_cc_residual_raw_items(
     cfg: OCRRecallConfig,
     *,
     color_bgr: Optional[np.ndarray] = None,
-    eng: Optional[Any] = None,
     component_bboxes: Optional[Sequence[Tuple[int, int, int, int]]] = None,
 ) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
     """
@@ -1200,8 +1140,7 @@ def _extract_cc_residual_raw_items(
     Finds compact 1-6 character text clusters (horizontal AND vertical — pin numbers
     `1..24`, bare numbers `47`/`100`, single letters `B`/`E`/`C`/`L`/`R`, tiny
     subscripts `R2`/`C4`/`Q9`) left behind by the detector, batch-recognizes them with
-    `electronics_ocr` (+ optional RapidOCR CRNN cross-check), and emits strictly
-    verified alphanumeric detections.
+    `electronics_ocr`, and emits strictly verified alphanumeric detections.
     """
     if not cfg.enable_cc_residual_pass or ocr_rgb is None or ocr_rgb.size == 0:
         return []
@@ -1246,8 +1185,7 @@ def _extract_cc_residual_raw_items(
     recognized = _cc_recognize_proposals(
         kept_props, clean_gray, recognize_general_ocr_crops, recognize_general_dual_orientation
     )
-    rapid_agree = _cc_rapidocr_cross_check(recognized, eng, cfg)
-    return _cc_precision_gate(recognized, rapid_agree, cfg, scale.med_txt_h)
+    return _cc_precision_gate(recognized, cfg, scale.med_txt_h)
 
 
 def _rescue_single_letter_subscript_probes(
@@ -1547,7 +1485,6 @@ def _collect_raw_ocr_items(
                 raw_ocr_items,
                 cfg,
                 color_bgr=color_bgr,
-                eng=ocr,
             )
             raw_ocr_items.extend(cc_items)
 

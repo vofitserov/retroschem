@@ -30,10 +30,7 @@ from backend.vector_decomp.tiled_layered import (
     _merge_collinear_at_crossings,
     _rebuild_clean_junctions,
 )
-from backend.vector_decomp.ocr_annotator import (
-    annotate_large_sheet_elements,
-    extract_local_ocr_for_elements,
-)
+from backend.vector_decomp.ocr_annotator import annotate_large_sheet_elements
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vision_model import (
     CLASS_TO_ID,
@@ -326,104 +323,8 @@ def test_merge_adjacent_rects_does_not_bridge_trimmed_disjoint_tiles():
 
 
 # ===========================================================================
-# 2. Unit Tests for @local-ocr (Detect-First Local OCR & Spatial Partitioning)
+# 2. Unit Tests for Large-Sheet OCR Spatial Partitioning
 # ===========================================================================
-
-
-def _draw_rotated_text(
-    canvas: np.ndarray,
-    text: str,
-    center_x: int,
-    center_y: int,
-    font_scale: float = 0.85,
-    thickness: int = 2,
-) -> None:
-    """Render 90-degree CCW vertical text (reading bottom-to-top) onto a grayscale canvas."""
-    font = cv2.FONT_HERSHEY_SIMPLEX
-    (tw, th), baseline = cv2.getTextSize(text, font, font_scale, thickness)
-    pad = 8
-    patch = np.full((th + baseline + 2 * pad, tw + 2 * pad), 255, dtype=np.uint8)
-    cv2.putText(patch, text, (pad, th + pad), font, font_scale, 0, thickness, cv2.LINE_AA)
-    rot = cv2.rotate(patch, cv2.ROTATE_90_COUNTERCLOCKWISE)
-    rh, rw = rot.shape[:2]
-    x0 = max(0, center_x - rw // 2)
-    y0 = max(0, center_y - rh // 2)
-    x1 = min(canvas.shape[1], x0 + rw)
-    y1 = min(canvas.shape[0], y0 + rh)
-    roi = canvas[y0:y1, x0:x1]
-    sub = rot[: y1 - y0, : x1 - x0]
-    canvas[y0:y1, x0:x1] = np.minimum(roi, sub)
-
-
-def test_local_ocr_skips_excluded_blocks_and_reads_horizontal_and_vertical_labels():
-    """Verify detect-first local OCR skips exclude_rects and reads both horizontal & vertical labels."""
-    gray = np.full((900, 1300), 255, dtype=np.uint8)
-    font = cv2.FONT_HERSHEY_SIMPLEX
-
-    # Circuit element 1: horizontal resistor at (160, 220, 76, 26) with horizontal labels above & below
-    cv2.rectangle(gray, (160, 220), (236, 246), 0, 2)
-    cv2.putText(gray, "R12", (170, 206), font, 0.85, 0, 2, cv2.LINE_AA)
-    cv2.putText(gray, "4.7K", (166, 282), font, 0.85, 0, 2, cv2.LINE_AA)
-
-    # Circuit element 2: vertical resistor at (410, 200, 26, 76) with 90-deg CCW vertical labels beside it
-    cv2.rectangle(gray, (410, 200), (436, 276), 0, 2)
-    _draw_rotated_text(gray, "R15", center_x=378, center_y=238, font_scale=0.85, thickness=2)
-    _draw_rotated_text(gray, "22K", center_x=472, center_y=238, font_scale=0.85, thickness=2)
-
-    # Circuit element 3: NPN transistor at (240, 500, 66, 66) with horizontal JIS part number beside it
-    cv2.circle(gray, (273, 533), 30, 0, 2)
-    cv2.putText(gray, "Q13", (315, 522), font, 0.85, 0, 2, cv2.LINE_AA)
-    cv2.putText(gray, "2SC1312", (315, 558), font, 0.85, 0, 2, cv2.LINE_AA)
-
-    # Non-circuit excluded legend block on the right (x=760..1240, y=100..800) filled with tempting labels
-    exclude_rects = [(760, 100, 1240, 800)]
-    cv2.rectangle(gray, (780, 120), (1220, 780), 0, 2)
-    cv2.putText(gray, "SWITCH TABLE", (820, 200), font, 0.95, 0, 2, cv2.LINE_AA)
-    cv2.putText(gray, "R99  999K", (820, 290), font, 0.95, 0, 2, cv2.LINE_AA)
-    cv2.putText(gray, "Q99  2N2222", (820, 380), font, 0.95, 0, 2, cv2.LINE_AA)
-    cv2.putText(gray, "C88  100/50", (820, 470), font, 0.95, 0, 2, cv2.LINE_AA)
-
-    elements = [
-        DetectedElement(id="el_r12", comp_type="res", bbox=(160, 220, 76, 26), cx=198.0, cy=233.0, confidence=0.92),
-        DetectedElement(id="el_r15", comp_type="res", bbox=(410, 200, 26, 76), cx=423.0, cy=238.0, confidence=0.92),
-        DetectedElement(id="el_q13", comp_type="npn", bbox=(240, 500, 66, 66), cx=273.0, cy=533.0, confidence=0.94),
-    ]
-
-    tokens = extract_local_ocr_for_elements(
-        gray,
-        None,
-        elements,
-        exclude_rects=exclude_rects,
-        target_tile_px=960,
-        max_workers=2,
-    )
-    assert len(tokens) >= 4, f"Expected >=4 local OCR tokens, got {tokens}"
-
-    # 1. ZERO tokens inside excluded non-circuit block
-    ex0, ey0, ex1, ey1 = exclude_rects[0]
-    leaked = [t for t in tokens if ex0 <= t.cx <= ex1 and ey0 <= t.cy <= ey1]
-    assert not leaked, f"Tokens leaked from excluded legend block: {leaked}"
-    texts_upper = {t.text.upper() for t in tokens}
-    for forbidden in ("R99", "999K", "2N2222", "Q99", "C88"):
-        assert forbidden not in texts_upper, f"Excluded legend token '{forbidden}' should never be read!"
-
-    # 2. Horizontal labels extracted cleanly
-    assert "R12" in texts_upper, f"Missing horizontal RefDes R12 in {texts_upper}"
-    assert "4.7K" in texts_upper, f"Missing horizontal value 4.7K in {texts_upper}"
-    assert "2SC1312" in texts_upper, f"Missing horizontal part number 2SC1312 in {texts_upper}"
-
-    # 3. Vertical labels extracted cleanly via selective 90° CW pass
-    assert ("R15" in texts_upper) or ("22K" in texts_upper), (
-        f"Expected vertical label R15 or 22K to be read around el_r15, got {texts_upper}"
-    )
-
-    # 4. End-to-end local annotation attaches horizontal & vertical labels accurately
-    annotated_els, _, _ = annotate_large_sheet_elements(elements, tokens)
-    by_id = {e.id: e for e in annotated_els}
-    assert by_id["el_r12"].refdes == "R12"
-    assert (by_id["el_r12"].value or "").lower() == "4.7k"
-    assert by_id["el_q13"].part_number == "2SC1312"
-    assert by_id["el_r15"].refdes == "R15" or (by_id["el_r15"].value or "").lower() == "22k"
 
 
 def test_local_ocr_spatial_partitioning_linear_time_and_no_cross_module_collisions():

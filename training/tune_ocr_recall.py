@@ -2,7 +2,7 @@
 """
 Exhaustive OCR Recall Evaluation & Multi-Stage Parameter Tuning Harness.
 
-Evaluates `extract_ocr_tokens` AND `extract_local_ocr_for_elements` against the
+Evaluates `extract_ocr_tokens` against the
 Gemini real-schematic OCR dataset (`training/gemini_ocr_dataset/`), tuning
 strictly on the **Train** split and reporting unbiased generalization on the
 **Held-Out Val** split.
@@ -15,7 +15,7 @@ RefDes, Values, Part Numbers):
   - Mean runtime per tile (ms)
 
 Usage:
-  .venv/bin/python training/tune_ocr_recall.py --eval-only --split both --mode both
+  .venv/bin/python training/tune_ocr_recall.py --eval-only --split both
   .venv/bin/python training/tune_ocr_recall.py --save-config
   .venv/bin/python training/tune_ocr_recall.py --weights training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx --save-config
 """
@@ -27,6 +27,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -47,7 +48,6 @@ from backend.vector_decomp.electronics_ocr import (
 )
 from backend.vector_decomp.ocr_annotator import (
     classify_text_token,
-    extract_local_ocr_for_elements,
     extract_ocr_tokens,
 )
 from backend.vector_decomp.ocr_recall_config import (
@@ -58,7 +58,7 @@ from backend.vector_decomp.ocr_recall_config import (
     ocr_recall_config_override,
     save_ocr_recall_config,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken
 
 DEFAULT_DATASET_DIR = ROOT / "training" / "gemini_ocr_dataset"
 
@@ -85,33 +85,38 @@ class TileSample:
     img_w: int
     img_h: int
     gt_boxes: List[GTBox]
-    # Lazily cached preprocessed arrays & elements so sweeps run fast
+    # Lazily cached preprocessed arrays so sweeps run fast
     bgr: Optional[np.ndarray] = field(default=None, repr=False)
     gray: Optional[np.ndarray] = field(default=None, repr=False)
     binary: Optional[np.ndarray] = field(default=None, repr=False)
-    elements: Optional[List[DetectedElement]] = field(default=None, repr=False)
 
 
 def _resolve_image_path(raw_path: str, dataset_dir: Path) -> Path:
     p = Path(raw_path)
     if p.is_file():
         return p
-    if (ROOT / p).is_file():
-        return ROOT / p
+    data_root_env = os.environ.get("RETROSCHEM_DATA_ROOT", "").strip()
+    roots = [ROOT] + ([Path(data_root_env)] if data_root_env else [])
+    for r in roots:
+        if (r / p).is_file():
+            return r / p
     if (dataset_dir / p).is_file():
         return dataset_dir / p
     # Fallback search by filename in known tile directories
     name = p.name
-    for base in (
-        ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires",
-        ROOT / "training" / "multi_brand_tiles" / "images",
-        ROOT / "training" / "gemini_ic_tiles" / "images",
-        ROOT / "training" / "yamaha_tiles" / "images",
-        dataset_dir / "tiles",
-    ):
-        cand = base / name
-        if cand.is_file():
-            return cand
+    for r in roots:
+        for base in (
+            r / "tests" / "tile_benchmark" / "tiles_sx550_hires",
+            r / "training" / "multi_brand_tiles" / "images",
+            r / "training" / "gemini_ic_tiles" / "images",
+            r / "training" / "yamaha_tiles" / "images",
+        ):
+            cand = base / name
+            if cand.is_file():
+                return cand
+    cand = dataset_dir / "tiles" / name
+    if cand.is_file():
+        return cand
     return p
 
 
@@ -248,7 +253,7 @@ def load_gemini_ocr_dataset(
     return train_samples, val_samples
 
 
-def _ensure_tile_prepared(sample: TileSample, *, need_elements: bool = False) -> None:
+def _ensure_tile_prepared(sample: TileSample) -> None:
     if sample.bgr is None:
         bgr = cv2.imread(str(sample.image_path))
         if bgr is None:
@@ -257,31 +262,6 @@ def _ensure_tile_prepared(sample: TileSample, *, need_elements: bool = False) ->
         sample.bgr = bgr
         sample.gray = gray
         sample.binary = binary
-
-    if need_elements and sample.elements is None:
-        # Build real detected elements (or fallback dummy grid if YOLO unavailable) once per tile
-        try:
-            from backend.vision_model.detector import detect_schematic_elements_yolo
-
-            els = detect_schematic_elements_yolo(sample.gray, sample.binary)
-            if els:
-                sample.elements = list(els)
-        except Exception:
-            sample.elements = None
-
-        if not sample.elements:
-            # Ensure local-OCR path covers the full tile even without YOLO weights
-            h, w = sample.gray.shape[:2]
-            sample.elements = [
-                DetectedElement(
-                    id="anchor_0",
-                    comp_type="res",
-                    bbox=(max(0, w // 4), max(0, h // 4), max(32, w // 2), max(32, h // 2)),
-                    cx=w / 2.0,
-                    cy=h / 2.0,
-                    confidence=0.95,
-                )
-            ]
 
 
 # ---------------------------------------------------------------------------
@@ -446,8 +426,7 @@ def evaluate_dataset(
     collect_misses: bool = False,
 ) -> Dict[str, Any]:
     """
-    Evaluate `extract_ocr_tokens` (`mode="single"`) or `extract_local_ocr_for_elements`
-    (`mode="local"`) on `samples` under `config`.
+    Evaluate `extract_ocr_tokens` (`mode="single"`) on `samples` under `config`.
     """
     cat_keys = [
         "overall",
@@ -474,32 +453,18 @@ def evaluate_dataset(
     per_tile: List[Dict[str, Any]] = []
     missed_examples: List[Dict[str, Any]] = []
 
-    need_els = mode == "local"
-
     with ocr_recall_config_override(config):
         for sample in samples:
-            _ensure_tile_prepared(sample, need_elements=need_els)
+            _ensure_tile_prepared(sample)
             assert sample.gray is not None and sample.binary is not None and sample.bgr is not None
 
             t0 = time.perf_counter()
-            if mode == "local":
-                h_t, w_t = sample.gray.shape[:2]
-                preds = extract_local_ocr_for_elements(
-                    sample.gray,
-                    sample.binary,
-                    sample.elements or [],
-                    tile_windows=[(0, 0, w_t, h_t)],
-                    target_tile_px=max(960, max(w_t, h_t)),
-                    max_workers=1,
-                    bgr=sample.bgr,
-                )
-            else:
-                preds, _ = extract_ocr_tokens(
-                    sample.gray,
-                    sample.binary,
-                    is_dense_sheet=False,
-                    bgr=sample.bgr,
-                )
+            preds, _ = extract_ocr_tokens(
+                sample.gray,
+                sample.binary,
+                is_dense_sheet=False,
+                bgr=sample.bgr,
+            )
             dt_ms = (time.perf_counter() - t0) * 1000.0
             runtimes_ms.append(dt_ms)
 
@@ -768,95 +733,64 @@ def run_parameter_sweep(
     best_obj = base_obj
     best_m = base_m
 
-    # Stage 1: DBNet H + V Thresholds, Unclip Ratios, Always-Run Vertical
+    # Stage 1: Native YOLOv11n-Text & Score Gate Thresholds
     s1_grid = [
-        ("db_030_bt024_ur160", dict(det_db_thresh=0.30, det_db_box_thresh=0.24, det_db_unclip_ratio=1.60, det_text_score=0.26, vert_det_db_thresh=0.30, vert_box_thresh=0.24, vert_unclip_ratio=1.60, vert_text_score=0.26, vert_min_aspect=0.46, always_run_vertical_pass=True, run_vertical_on_dense_tiles=True)),
-        ("db_028_bt024_ur160", dict(det_db_thresh=0.28, det_db_box_thresh=0.24, det_db_unclip_ratio=1.60, det_text_score=0.25, vert_det_db_thresh=0.28, vert_box_thresh=0.24, vert_unclip_ratio=1.60, vert_text_score=0.25, vert_min_aspect=0.45, always_run_vertical_pass=True, run_vertical_on_dense_tiles=True)),
-        ("db_028_bt020_ur160", dict(det_db_thresh=0.28, det_db_box_thresh=0.20, det_db_unclip_ratio=1.60, det_text_score=0.24, vert_det_db_thresh=0.28, vert_box_thresh=0.20, vert_unclip_ratio=1.60, vert_text_score=0.24, vert_min_aspect=0.44, always_run_vertical_pass=True, run_vertical_on_dense_tiles=True)),
-        ("db_024_bt022_ur160", dict(det_db_thresh=0.24, det_db_box_thresh=0.22, det_db_unclip_ratio=1.60, det_text_score=0.24, vert_det_db_thresh=0.26, vert_box_thresh=0.22, vert_unclip_ratio=1.60, vert_text_score=0.24, vert_min_aspect=0.45, always_run_vertical_pass=True, run_vertical_on_dense_tiles=True)),
-        ("db_024_bt024_ur170", dict(det_db_thresh=0.24, det_db_box_thresh=0.24, det_db_unclip_ratio=1.70, det_text_score=0.25, vert_det_db_thresh=0.24, vert_box_thresh=0.24, vert_unclip_ratio=1.70, vert_text_score=0.25, vert_min_aspect=0.45, always_run_vertical_pass=True, run_vertical_on_dense_tiles=True)),
-        ("db_020_bt020_ur180", dict(det_db_thresh=0.20, det_db_box_thresh=0.20, det_db_unclip_ratio=1.80, det_text_score=0.22, vert_det_db_thresh=0.20, vert_box_thresh=0.20, vert_unclip_ratio=1.75, vert_text_score=0.22, vert_min_aspect=0.42, always_run_vertical_pass=True, run_vertical_on_dense_tiles=True)),
+        ("yolo_c022_dt026", dict(yolo_text_conf_thresh=0.22, det_text_score=0.26)),
+        ("yolo_c024_dt025", dict(yolo_text_conf_thresh=0.24, det_text_score=0.25)),
+        ("yolo_c026_dt024", dict(yolo_text_conf_thresh=0.26, det_text_score=0.24)),
+        ("yolo_c028_dt024", dict(yolo_text_conf_thresh=0.28, det_text_score=0.24)),
     ]
     s1_best_cfg = best_cfg
     s1_best_obj = -1e9
     for name, upd in s1_grid:
         cand = LEGACY_BASELINE_CONFIG.copy_with(**upd)
-        obj, m = _eval_cand("S1_dbnet", name, cand)
+        obj, m = _eval_cand("S1_yolo", name, cand)
         if obj > s1_best_obj:
             s1_best_obj, s1_best_cfg = obj, cand
         if obj > best_obj:
             best_obj, best_cfg, best_m = obj, cand, m
 
-    # Stage 2: Electronics-OCR Rescue + Short-Token / Bare-Number Acceptance
+    # Stage 2: Short-Token & Bare-Number Acceptance Thresholds
     s2_grid = [
-        ("eocr_H_cons_sc48", dict(enable_electronics_ocr_rescue=True, eocr_rescue_trigger_score=0.68, eocr_rescue_min_score=0.72, eocr_rescue_empty_min_score=0.84, single_char_min_score=0.48, single_char_eocr_min_score=0.74, bare_num_min_score=0.32, bare_num_eocr_min_score=0.66, eocr_rescue_vertical=False)),
-        ("eocr_HV_cons_sc48", dict(enable_electronics_ocr_rescue=True, eocr_rescue_trigger_score=0.68, eocr_rescue_min_score=0.72, eocr_rescue_empty_min_score=0.84, single_char_min_score=0.48, single_char_eocr_min_score=0.74, bare_num_min_score=0.32, bare_num_eocr_min_score=0.66, eocr_rescue_vertical=True)),
-        ("eocr_HV_bal_sc44", dict(enable_electronics_ocr_rescue=True, eocr_rescue_trigger_score=0.70, eocr_rescue_min_score=0.68, eocr_rescue_empty_min_score=0.80, single_char_min_score=0.44, single_char_eocr_min_score=0.70, bare_num_min_score=0.30, bare_num_eocr_min_score=0.62, eocr_rescue_vertical=True)),
-        ("eocr_H_bal_sc44", dict(enable_electronics_ocr_rescue=True, eocr_rescue_trigger_score=0.70, eocr_rescue_min_score=0.68, eocr_rescue_empty_min_score=0.80, single_char_min_score=0.44, single_char_eocr_min_score=0.70, bare_num_min_score=0.30, bare_num_eocr_min_score=0.62, eocr_rescue_vertical=False)),
-        ("eocr_HV_aggr_sc38", dict(enable_electronics_ocr_rescue=True, eocr_rescue_trigger_score=0.74, eocr_rescue_min_score=0.62, eocr_rescue_empty_min_score=0.76, single_char_min_score=0.38, single_char_eocr_min_score=0.64, bare_num_min_score=0.26, bare_num_eocr_min_score=0.58, eocr_rescue_vertical=True)),
+        ("short_cons_sc48", dict(single_char_min_score=0.48, single_char_eocr_min_score=0.76, bare_num_min_score=0.32, bare_num_eocr_min_score=0.66)),
+        ("short_bal_sc44", dict(single_char_min_score=0.44, single_char_eocr_min_score=0.72, bare_num_min_score=0.30, bare_num_eocr_min_score=0.62)),
+        ("short_aggr_sc38", dict(single_char_min_score=0.38, single_char_eocr_min_score=0.64, bare_num_min_score=0.26, bare_num_eocr_min_score=0.58)),
     ]
     s2_best_cfg = s1_best_cfg
     s2_best_obj = s1_best_obj
     for name, upd in s2_grid:
         cand = s1_best_cfg.copy_with(**upd)
-        obj, m = _eval_cand("S2_eocr", name, cand)
+        obj, m = _eval_cand("S2_short", name, cand)
         if obj > s2_best_obj:
             s2_best_obj, s2_best_cfg = obj, cand
         if obj > best_obj:
             best_obj, best_cfg, best_m = obj, cand, m
 
-    # Stage 3: Multi-Scale Upscaled Pass (1.5x / 1.75x)
+    # Stage 3: Wire-Erased Connected-Component Residual Text Proposal Pass
     s3_grid = [
-        ("upscale_off", dict(enable_upscale_pass=False)),
-        ("upscale_150_h", dict(enable_upscale_pass=True, upscale_factor=1.50, upscale_db_thresh=0.22, upscale_box_thresh=0.26, upscale_unclip_ratio=1.80, upscale_run_vertical=False)),
-        ("upscale_150_hv", dict(enable_upscale_pass=True, upscale_factor=1.50, upscale_db_thresh=0.22, upscale_box_thresh=0.26, upscale_unclip_ratio=1.80, upscale_run_vertical=True)),
-        ("upscale_175_h", dict(enable_upscale_pass=True, upscale_factor=1.75, upscale_db_thresh=0.22, upscale_box_thresh=0.26, upscale_unclip_ratio=1.80, upscale_run_vertical=False)),
+        ("cc_strict_84_88", dict(enable_cc_residual_pass=True, cc_min_wire_len=38, cc_min_score=0.84, cc_min_score_single=0.88, cc_enable_vertical=True)),
+        ("cc_bal_78_84", dict(enable_cc_residual_pass=True, cc_min_wire_len=36, cc_min_score=0.78, cc_min_score_single=0.84, cc_enable_vertical=True)),
+        ("cc_rec_72_78", dict(enable_cc_residual_pass=True, cc_min_wire_len=36, cc_min_score=0.72, cc_min_score_single=0.78, cc_enable_vertical=True)),
+        ("cc_h_only_76_82", dict(enable_cc_residual_pass=True, cc_min_wire_len=36, cc_min_score=0.76, cc_min_score_single=0.82, cc_enable_vertical=False)),
     ]
     s3_best_cfg = s2_best_cfg
     s3_best_obj = s2_best_obj
     for name, upd in s3_grid:
         cand = s2_best_cfg.copy_with(**upd)
-        obj, m = _eval_cand("S3_scale", name, cand)
+        obj, m = _eval_cand("S3_cc_res", name, cand)
         if obj > s3_best_obj:
             s3_best_obj, s3_best_cfg = obj, cand
         if obj > best_obj:
             best_obj, best_cfg, best_m = obj, cand, m
 
-    # Stage 4: Wire-Erased Connected-Component Residual Text Proposal Pass
-    s4_grid = [
-        ("cc_strict_84_88", dict(enable_cc_residual_pass=True, cc_min_wire_len=38, cc_min_score=0.84, cc_min_score_single=0.88, cc_enable_vertical=True, cc_cross_check_rapidocr=True)),
-        ("cc_bal_78_84", dict(enable_cc_residual_pass=True, cc_min_wire_len=36, cc_min_score=0.78, cc_min_score_single=0.84, cc_enable_vertical=True, cc_cross_check_rapidocr=True)),
-        ("cc_rec_72_78", dict(enable_cc_residual_pass=True, cc_min_wire_len=36, cc_min_score=0.72, cc_min_score_single=0.78, cc_enable_vertical=True, cc_cross_check_rapidocr=True)),
-        ("cc_aggr_68_74", dict(enable_cc_residual_pass=True, cc_min_wire_len=32, cc_min_score=0.68, cc_min_score_single=0.74, cc_enable_vertical=True, cc_cross_check_rapidocr=True)),
-        ("cc_h_only_76_82", dict(enable_cc_residual_pass=True, cc_min_wire_len=36, cc_min_score=0.76, cc_min_score_single=0.82, cc_enable_vertical=False, cc_cross_check_rapidocr=True)),
+    # Stage 4: Joint Polish around winning Stage 3 configuration
+    s4_cands: List[Tuple[str, Dict[str, Any]]] = [
+        ("polish_single_tight", dict(single_char_eocr_min_score=min(0.92, s3_best_cfg.single_char_eocr_min_score + 0.06), cc_min_score_single=min(0.96, s3_best_cfg.cc_min_score_single + 0.04))),
+        ("polish_single_loose", dict(single_char_eocr_min_score=max(0.58, s3_best_cfg.single_char_eocr_min_score - 0.06), cc_min_score_single=max(0.68, s3_best_cfg.cc_min_score_single - 0.04))),
     ]
-    s4_best_cfg = s3_best_cfg
-    s4_best_obj = s3_best_obj
-    for name, upd in s4_grid:
+    for name, upd in s4_cands:
         cand = s3_best_cfg.copy_with(**upd)
-        obj, m = _eval_cand("S4_cc_res", name, cand)
-        if obj > s4_best_obj:
-            s4_best_obj, s4_best_cfg = obj, cand
-        if obj > best_obj:
-            best_obj, best_cfg, best_m = obj, cand, m
-
-    # Stage 5: Joint Polish around winning Stage 4 configuration
-    # Check whether turning upscale off when CC residual is active gives nearly identical recall at 2x speed,
-    # and check slight unclip / single-char threshold refinements!
-    s5_cands: List[Tuple[str, Dict[str, Any]]] = [
-        ("polish_inset2", dict(vert_whiten_h_inset=2)),
-        ("polish_single_tight", dict(single_char_eocr_min_score=min(0.92, s4_best_cfg.single_char_eocr_min_score + 0.06), cc_min_score_single=min(0.94, s4_best_cfg.cc_min_score_single + 0.04))),
-        ("polish_single_loose", dict(single_char_eocr_min_score=max(0.58, s4_best_cfg.single_char_eocr_min_score - 0.06), cc_min_score_single=max(0.68, s4_best_cfg.cc_min_score_single - 0.04))),
-        ("polish_ur_plus01", dict(det_db_unclip_ratio=min(2.20, round(s4_best_cfg.det_db_unclip_ratio + 0.15, 2)), vert_unclip_ratio=min(2.15, round(s4_best_cfg.vert_unclip_ratio + 0.10, 2)))),
-    ]
-    if s4_best_cfg.enable_upscale_pass:
-        s5_cands.append(("polish_no_upscale_with_cc", dict(enable_upscale_pass=False)))
-    else:
-        s5_cands.append(("polish_upscale150_with_cc", dict(enable_upscale_pass=True, upscale_factor=1.50, upscale_run_vertical=False)))
-
-    for name, upd in s5_cands:
-        cand = s4_best_cfg.copy_with(**upd)
-        obj, m = _eval_cand("S5_polish", name, cand)
+        obj, m = _eval_cand("S4_polish", name, cand)
         if obj > best_obj:
             best_obj, best_cfg, best_m = obj, cand, m
 
@@ -868,7 +802,7 @@ def main() -> int:
     parser.add_argument("--dataset-dir", type=Path, default=DEFAULT_DATASET_DIR)
     parser.add_argument("--eval-only", action="store_true", help="Only evaluate baseline vs current active config (no sweep).")
     parser.add_argument("--split", choices=["train", "val", "both"], default="both")
-    parser.add_argument("--mode", choices=["single", "local", "both"], default="both")
+    parser.add_argument("--mode", choices=["single"], default="single")
     parser.add_argument("--weights", type=Path, default=None, help="Optional electronics_ocr ONNX weights override.")
     parser.add_argument("--max-tiles", type=int, default=0, help="Optional cap on tiles per split for quick smoke tests.")
     parser.add_argument("--save-config", action="store_true", help="Save tuned config to backend/vector_decomp/ocr_recall_tuned.json.")
@@ -895,7 +829,7 @@ def main() -> int:
         print("ERROR: No tiles found in dataset directory!", file=sys.stderr)
         return 1
 
-    modes = ["single", "local"] if args.mode == "both" else [args.mode]
+    modes = [args.mode]
     report: Dict[str, Any] = {"dataset_dir": str(args.dataset_dir), "modes": modes}
 
     if args.eval_only:
