@@ -383,93 +383,14 @@ def _line_hits_mask(
 # Step 1: Dash-Dot Border Removal, Ground Validation & Component Body Masking
 # ---------------------------------------------------------------------------
 
-def _detect_dash_dot_border_tracks(
-    solid_bin: np.ndarray, vg: VectorGraph, stroke_w: float
-) -> List[Tuple[str, float, float, float]]:
-    """
-    Detect mechanical dash-dot PCB border tracks (- . - . -) from VectorGraph
-    ``border_segments`` plus direct periodic dash-dot detection
-    so electrical net tracing NEVER shorts PCB terminals along a module border.
-    Returns list of (orient, coord, start, end).
-    """
+def _vg_border_tracks(vg: VectorGraph) -> List[Tuple[str, float, float, float]]:
+    """Convert VectorGraph ``border_segments`` into ``(orient, coord, start, end)`` tracks."""
     tracks: List[Tuple[str, float, float, float]] = []
-
     for bs in getattr(vg, "border_segments", []) or []:
         if bs.orient == "H":
             tracks.append(("H", 0.5 * (bs.y1 + bs.y2), min(bs.x1, bs.x2), max(bs.x1, bs.x2)))
         elif bs.orient == "V":
             tracks.append(("V", 0.5 * (bs.x1 + bs.x2), min(bs.y1, bs.y2), max(bs.y1, bs.y2)))
-
-    n_lbl, _, stats, centroids = cv2.connectedComponentsWithStats(solid_bin, connectivity=8)
-    max_t = max(7, int(round(stroke_w * 2.6)))
-    dots: List[Tuple[float, float]] = []
-    h_dashes: List[Tuple[float, float, float]] = []
-    v_dashes: List[Tuple[float, float, float]] = []
-
-    for i in range(1, n_lbl):
-        x = int(stats[i, cv2.CC_STAT_LEFT])
-        y = int(stats[i, cv2.CC_STAT_TOP])
-        bw = int(stats[i, cv2.CC_STAT_WIDTH])
-        bh = int(stats[i, cv2.CC_STAT_HEIGHT])
-        area = int(stats[i, cv2.CC_STAT_AREA])
-        cx, cy = float(centroids[i][0]), float(centroids[i][1])
-        if 2 <= bw <= 9 and 2 <= bh <= 9 and 3 <= area <= 55:
-            dots.append((cx, cy))
-        elif 14 <= bw <= 120 and bh <= max_t and area >= bw * 0.7:
-            h_dashes.append((cy, float(x), float(x + bw)))
-        elif 14 <= bh <= 120 and bw <= max_t and area >= bh * 0.7:
-            v_dashes.append((cx, float(y), float(y + bh)))
-
-    track_tol = max(4.5, stroke_w * 1.6)
-    for orient, dashes in (("H", h_dashes), ("V", v_dashes)):
-        if len(dashes) < 2 or len(dots) < 2:
-            continue
-        dashes.sort(key=lambda d: d[0])
-        clusters: List[List[Tuple[float, float, float]]] = []
-        for d in dashes:
-            if not clusters or abs(d[0] - clusters[-1][0][0]) > track_tol:
-                clusters.append([d])
-            else:
-                clusters[-1].append(d)
-        for cl in clusters:
-            if len(cl) < 2:
-                continue
-            coord = float(np.median([d[0] for d in cl]))
-            cl_sorted = sorted(cl, key=lambda d: d[1])
-            aligned_dots = [
-                (dx if orient == "H" else dy)
-                for dx, dy in dots
-                if abs((dy if orient == "H" else dx) - coord) <= track_tol
-            ]
-            if len(aligned_dots) < 2:
-                continue
-            dot_in_gaps = 0
-            span_lo = cl_sorted[0][1]
-            span_hi = cl_sorted[-1][2]
-            for j in range(len(cl_sorted) - 1):
-                g_lo = cl_sorted[j][2]
-                g_hi = cl_sorted[j + 1][1]
-                if 5.0 <= (g_hi - g_lo) <= 55.0:
-                    if any(g_lo + 1.0 <= dp <= g_hi - 1.0 for dp in aligned_dots):
-                        dot_in_gaps += 1
-            flank_dots = sum(
-                1
-                for dp in aligned_dots
-                if (span_lo - 30.0 <= dp < span_lo - 2.0) or (span_hi + 2.0 < dp <= span_hi + 30.0)
-            )
-            if (
-                dot_in_gaps >= 2
-                or (dot_in_gaps >= 1 and len(cl_sorted) >= 3)
-                or (dot_in_gaps >= 1 and flank_dots >= 1 and len(cl_sorted) >= 2)
-            ):
-                ext_lo = min(
-                    [span_lo] + [dp - 4.0 for dp in aligned_dots if span_lo - 40.0 <= dp <= span_hi + 40.0]
-                )
-                ext_hi = max(
-                    [span_hi] + [dp + 4.0 for dp in aligned_dots if span_lo - 40.0 <= dp <= span_hi + 40.0]
-                )
-                tracks.append((orient, coord, ext_lo, ext_hi))
-
     return tracks
 
 
@@ -633,14 +554,163 @@ def _infer_2pin_is_horiz(el: DetectedElement, solid_bin: np.ndarray) -> bool:
     return (el.rotation or "R0").upper() in ("R90", "R270")
 
 
-def _paint_ic_pin_badges(m: np.ndarray, el: DetectedElement) -> None:
-    """Mask circled pin badges `(x, y, badge_radius)` so touching badge outlines never short pins."""
+class _CroppedMask:
+    """Compact bbox-cropped uint8 mask supporting full-image ``(H, W)`` slicing & numpy ops.
+
+    Stores only the ``(y1 - y0, x1 - x0)`` crop instead of a full ``(H, W)`` image,
+    slashing ``el_masks`` peak RAM from ``O(N * H * W)`` to ``O(sum(bbox_area))``
+    while keeping pixel-exact ``.shape``, slicing ``m[y0:y1, x0:x1]``, pixel lookup
+    ``m[y, x]``, ``np.count_nonzero(m)``, and ``np.any(m)``.
+    """
+
+    __slots__ = ("h", "w", "x0", "y0", "x1", "y1", "crop")
+
+    def __init__(self, h: int, w: int, x0: int, y0: int, crop: np.ndarray) -> None:
+        self.h = int(h)
+        self.w = int(w)
+        if crop.size == 0 or crop.shape[0] == 0 or crop.shape[1] == 0:
+            self.x0 = 0
+            self.y0 = 0
+            self.x1 = 0
+            self.y1 = 0
+            self.crop = np.empty((0, 0), dtype=np.uint8)
+        else:
+            ch, cw = crop.shape[:2]
+            self.x0 = int(x0)
+            self.y0 = int(y0)
+            self.x1 = int(x0) + int(cw)
+            self.y1 = int(y0) + int(ch)
+            self.crop = crop if crop.dtype == np.uint8 else crop.astype(np.uint8, copy=False)
+
+    @classmethod
+    def empty(cls, h: int, w: int) -> "_CroppedMask":
+        return cls(h, w, 0, 0, np.empty((0, 0), dtype=np.uint8))
+
+    @classmethod
+    def from_rect(cls, h: int, w: int, x0: int, y0: int, x1: int, y1: int) -> "_CroppedMask":
+        cx0, cy0 = max(0, int(x0)), max(0, int(y0))
+        cx1, cy1 = min(int(w), int(x1)), min(int(h), int(y1))
+        if cx1 <= cx0 or cy1 <= cy0:
+            return cls.empty(h, w)
+        return cls(h, w, cx0, cy0, np.full((cy1 - cy0, cx1 - cx0), 255, dtype=np.uint8))
+
+    @property
+    def shape(self) -> Tuple[int, int]:
+        return (self.h, self.w)
+
+    @property
+    def ndim(self) -> int:
+        return 2
+
+    @property
+    def dtype(self) -> np.dtype:
+        return np.dtype(np.uint8)
+
+    @property
+    def size(self) -> int:
+        return self.h * self.w
+
+    @property
+    def nbytes(self) -> int:
+        return int(self.crop.nbytes)
+
+    def stamp_or(self, dst: np.ndarray) -> None:
+        if self.crop.size:
+            dst[self.y0 : self.y1, self.x0 : self.x1] = cv2.bitwise_or(
+                dst[self.y0 : self.y1, self.x0 : self.x1], self.crop
+            )
+
+    def stamp_value(self, dst: np.ndarray, value: int) -> None:
+        if self.crop.size:
+            dst[self.y0 : self.y1, self.x0 : self.x1][self.crop > 0] = value
+
+    def to_dense(self) -> np.ndarray:
+        out = np.zeros((self.h, self.w), dtype=np.uint8)
+        if self.crop.size:
+            out[self.y0 : self.y1, self.x0 : self.x1] = self.crop
+        return out
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        arr = self.to_dense()
+        return arr.astype(dtype, copy=False) if dtype is not None else arr
+
+    def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
+        if func is np.count_nonzero and len(args) >= 1 and args[0] is self:
+            axis = args[1] if len(args) > 1 else kwargs.get("axis", None)
+            keepdims = args[2] if len(args) > 2 else kwargs.get("keepdims", False)
+            if axis is None and not keepdims:
+                return int(np.count_nonzero(self.crop))
+        if func is np.any and len(args) >= 1 and args[0] is self:
+            axis = args[1] if len(args) > 1 else kwargs.get("axis", None)
+            out = kwargs.get("out", None)
+            keepdims = kwargs.get("keepdims", False)
+            where = kwargs.get("where", True)
+            if axis is None and out is None and not keepdims and where is True:
+                return bool(np.any(self.crop))
+        return NotImplemented
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, tuple) and len(key) == 2:
+            ky, kx = key
+            if isinstance(ky, (int, np.integer)) and isinstance(kx, (int, np.integer)):
+                yi = int(ky) + self.h if int(ky) < 0 else int(ky)
+                xi = int(kx) + self.w if int(kx) < 0 else int(kx)
+                if not (0 <= yi < self.h and 0 <= xi < self.w):
+                    raise IndexError(f"index ({ky}, {kx}) out of bounds for shape {(self.h, self.w)}")
+                if self.y0 <= yi < self.y1 and self.x0 <= xi < self.x1:
+                    return self.crop[yi - self.y0, xi - self.x0]
+                return np.uint8(0)
+            if isinstance(ky, slice) and isinstance(kx, slice):
+                ry0, ry1, sy = ky.indices(self.h)
+                rx0, rx1, sx = kx.indices(self.w)
+                if sy == 1 and sx == 1:
+                    oh = max(0, ry1 - ry0)
+                    ow = max(0, rx1 - rx0)
+                    out = np.zeros((oh, ow), dtype=np.uint8)
+                    if self.crop.size and oh > 0 and ow > 0:
+                        iy0 = max(ry0, self.y0)
+                        iy1 = min(ry1, self.y1)
+                        ix0 = max(rx0, self.x0)
+                        ix1 = min(rx1, self.x1)
+                        if iy1 > iy0 and ix1 > ix0:
+                            out[iy0 - ry0 : iy1 - ry0, ix0 - rx0 : ix1 - rx0] = self.crop[
+                                iy0 - self.y0 : iy1 - self.y0, ix0 - self.x0 : ix1 - self.x0
+                            ]
+                    return out
+        return self.to_dense()[key]
+
+
+_MaskLike = Any
+
+
+def _ic_pin_badges_bounds(el: DetectedElement, h: int, w: int) -> Optional[Tuple[int, int, int, int]]:
+    """Return clipped ``(x0, y0, x1, y1)`` covering all circled IC pin badges, or ``None``."""
+    bx0, by0, bx1, by1 = w, h, 0, 0
+    found = False
+    for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
+        br = float(pin_d.get("badge_radius", 0.0) or 0.0)
+        if br > 0.0 and "x" in pin_d and "y" in pin_d:
+            cx_b = int(round(float(pin_d["x"])))
+            cy_b = int(round(float(pin_d["y"])))
+            rad_b = int(round(br + 2.0))
+            bx0 = min(bx0, max(0, cx_b - rad_b - 1))
+            by0 = min(by0, max(0, cy_b - rad_b - 1))
+            bx1 = max(bx1, min(w, cx_b + rad_b + 2))
+            by1 = max(by1, min(h, cy_b + rad_b + 2))
+            found = True
+    if not found or bx1 <= bx0 or by1 <= by0:
+        return None
+    return (bx0, by0, bx1, by1)
+
+
+def _paint_ic_pin_badges(m: np.ndarray, el: DetectedElement, *, x_off: int = 0, y_off: int = 0) -> None:
+    """Mask circled pin badges ``(x, y, badge_radius)`` so touching badge outlines never short pins."""
     for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
         br = float(pin_d.get("badge_radius", 0.0) or 0.0)
         if br > 0.0 and "x" in pin_d and "y" in pin_d:
             cv2.circle(
                 m,
-                (int(round(float(pin_d["x"]))), int(round(float(pin_d["y"])))),
+                (int(round(float(pin_d["x"]))) - x_off, int(round(float(pin_d["y"]))) - y_off),
                 int(round(br + 2.0)),
                 255,
                 -1,
@@ -663,20 +733,35 @@ def _triangle_body_polygon(el: DetectedElement) -> np.ndarray:
     return np.array([[bx, by], [bx, by + bh], [bx + bw, int(round(el.cy))]], dtype=np.int32)
 
 
-def _paint_triangle_body(m: np.ndarray, el: DetectedElement, stroke_w: float) -> np.ndarray:
+def _paint_triangle_body(h: int, w: int, el: DetectedElement, stroke_w: float) -> _CroppedMask:
     """Filled op-amp triangle, dilated past thick borders, plus circled pin badges."""
-    cv2.fillConvexPoly(m, _triangle_body_polygon(el), 255)
+    pts = _triangle_body_polygon(el)
     # Clear thick triangle borders completely so no sliver can short IN+ to IN-
     dk = max(7, int(math.ceil(stroke_w * 3.2)) | 1)
     dk = min(13, dk | 1)
-    m = cv2.dilate(m, np.ones((dk, dk), dtype=np.uint8))
-    _paint_ic_pin_badges(m, el)
-    return m
+    dil_pad = dk // 2 + 1
+    x0 = max(0, int(np.min(pts[:, 0])) - dil_pad)
+    y0 = max(0, int(np.min(pts[:, 1])) - dil_pad)
+    x1 = min(w, int(np.max(pts[:, 0])) + dil_pad + 1)
+    y1 = min(h, int(np.max(pts[:, 1])) + dil_pad + 1)
+    badge_bb = _ic_pin_badges_bounds(el, h, w)
+    if badge_bb is not None:
+        x0 = min(x0, badge_bb[0])
+        y0 = min(y0, badge_bb[1])
+        x1 = max(x1, badge_bb[2])
+        y1 = max(y1, badge_bb[3])
+    if x1 <= x0 or y1 <= y0:
+        return _CroppedMask.empty(h, w)
+    crop = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+    cv2.fillConvexPoly(crop, pts - np.array([[x0, y0]], dtype=np.int32), 255)
+    crop = cv2.dilate(crop, np.ones((dk, dk), dtype=np.uint8))
+    _paint_ic_pin_badges(crop, el, x_off=x0, y_off=y0)
+    return _CroppedMask(h, w, x0, y0, crop)
 
 
 def _paint_round_body(
-    m: np.ndarray, el: DetectedElement, h: int, w: int, pad_stroke: int
-) -> None:
+    h: int, w: int, el: DetectedElement, pad_stroke: int
+) -> _CroppedMask:
     """Transistors and voltage/current sources: inscribed ellipse, circle, or bbox."""
     bx, by, bw, bh = el.bbox
     ctype = el.comp_type
@@ -689,28 +774,30 @@ def _paint_round_body(
     if edge_clipped:
         # Tile-edge-clipped transistor: cover the visible bbox so half-circles never
         # leak fake arc segments, leaving external leads intact.
-        x0, y0 = max(0, bx), max(0, by)
-        x1, y1 = min(w, bx + max(2, bw) + 1), min(h, by + max(2, bh) + 1)
-        m[y0:y1, x0:x1] = 255
-    elif is_tr and (circled or (min(bw, bh) >= 24 and abs(bw - bh) <= max(16, int(0.35 * max(bw, bh))))):
+        return _CroppedMask.from_rect(h, w, bx, by, bx + max(2, bw) + 1, by + max(2, bh) + 1)
+    if is_tr and (circled or (min(bw, bh) >= 24 and abs(bw - bh) <= max(16, int(0.35 * max(bw, bh))))):
         # Tight inscribed ellipse covers the round body without choking exiting leads
-        cv2.ellipse(
-            m,
-            (int(round(el.cx)), int(round(el.cy))),
-            (max(2, int(round(0.5 * bw)) + 2), max(2, int(round(0.5 * bh)) + 2)),
-            0,
-            0,
-            360,
-            255,
-            -1,
-        )
-    elif circled and min(bw, bh) >= 20:
+        cx_i, cy_i = int(round(el.cx)), int(round(el.cy))
+        rx = max(2, int(round(0.5 * bw)) + 2)
+        ry = max(2, int(round(0.5 * bh)) + 2)
+        x0, y0 = max(0, cx_i - rx - 1), max(0, cy_i - ry - 1)
+        x1, y1 = min(w, cx_i + rx + 2), min(h, cy_i + ry + 2)
+        if x1 <= x0 or y1 <= y0:
+            return _CroppedMask.empty(h, w)
+        crop = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        cv2.ellipse(crop, (cx_i - x0, cy_i - y0), (rx, ry), 0, 0, 360, 255, -1)
+        return _CroppedMask(h, w, x0, y0, crop)
+    if circled and min(bw, bh) >= 20:
+        cx_i, cy_i = int(round(el.cx)), int(round(el.cy))
         rad = int(math.ceil(0.5 * min(bw, bh))) + pad_stroke + 1
-        cv2.circle(m, (int(round(el.cx)), int(round(el.cy))), rad, 255, -1)
-    else:
-        x0, y0 = max(0, bx), max(0, by)
-        x1, y1 = min(w, bx + max(2, bw)), min(h, by + max(2, bh))
-        m[y0:y1, x0:x1] = 255
+        x0, y0 = max(0, cx_i - rad - 1), max(0, cy_i - rad - 1)
+        x1, y1 = min(w, cx_i + rad + 2), min(h, cy_i + rad + 2)
+        if x1 <= x0 or y1 <= y0:
+            return _CroppedMask.empty(h, w)
+        crop = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        cv2.circle(crop, (cx_i - x0, cy_i - y0), rad, 255, -1)
+        return _CroppedMask(h, w, x0, y0, crop)
+    return _CroppedMask.from_rect(h, w, bx, by, bx + max(2, bw), by + max(2, bh))
 
 
 def _vision_pin_points(el: DetectedElement) -> List[Tuple[float, float]]:
@@ -733,8 +820,8 @@ def _vision_pin_points(el: DetectedElement) -> List[Tuple[float, float]]:
 
 
 def _paint_capacitor_body(
-    m: np.ndarray, el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
-) -> None:
+    el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+) -> _CroppedMask:
     """Capacitor plates fully covered (never inset along plate faces), keypoint-limited transversely."""
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
@@ -756,12 +843,12 @@ def _paint_capacitor_body(
     x0, x1, y0, y1 = _expand_plate_edges(
         solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(6, int(math.ceil(stroke_w * 2.5)))
     )
-    m[y0:y1, x0:x1] = 255
+    return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
 
 
 def _paint_axial_body(
-    m: np.ndarray, el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
-) -> None:
+    el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+) -> _CroppedMask:
     """Resistors, inductors and diodes: bbox (keypoint-limited transversely); diodes expand to plates."""
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
@@ -797,7 +884,7 @@ def _paint_axial_body(
         x0, x1, y0, y1 = _expand_plate_edges(
             solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(5, int(math.ceil(stroke_w * 2.0)))
         )
-    m[y0:y1, x0:x1] = 255
+    return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
 
 
 def _is_3pin_crystal(el: DetectedElement) -> bool:
@@ -808,8 +895,8 @@ def _is_3pin_crystal(el: DetectedElement) -> bool:
 
 
 def _paint_crystal_body(
-    m: np.ndarray, el: DetectedElement, h: int, w: int, is_horiz: Optional[bool], pad_stroke: int
-) -> None:
+    h: int, w: int, el: DetectedElement, is_horiz: Optional[bool], pad_stroke: int
+) -> _CroppedMask:
     """Mask the piezo slab + electrode bars, leaving every lead tip exposed (`is_horiz` None = 3-pin)."""
     bx, by, bw, bh = el.bbox
     if is_horiz is not None:
@@ -829,13 +916,12 @@ def _paint_crystal_body(
         x1 = min(w, bx + max(inset + 2, bw - inset))
         y0 = max(0, by + inset)
         y1 = min(h, by + max(inset + 2, bh - inset))
-    if x1 > x0 and y1 > y0:
-        m[y0:y1, x0:x1] = 255
+    return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
 
 
 def _paint_ic_box_body(
-    m: np.ndarray, el: DetectedElement, solid_bin: np.ndarray, stroke_w: float, pad_stroke: int
-) -> None:
+    el: DetectedElement, solid_bin: np.ndarray, stroke_w: float, pad_stroke: int
+) -> _CroppedMask:
     """IC box grown past thick frame walls (ink coverage >= 0.30) + 1px clearance, plus pin badges."""
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
@@ -872,8 +958,20 @@ def _paint_ic_box_body(
     y1 = min(h, y1 + 1)
     x0 = max(0, x0 - 1)
     x1 = min(w, x1 + 1)
-    m[y0:y1, x0:x1] = 255
-    _paint_ic_pin_badges(m, el)
+    badge_bb = _ic_pin_badges_bounds(el, h, w)
+    if badge_bb is None:
+        return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
+    cx0 = min(x0, badge_bb[0])
+    cy0 = min(y0, badge_bb[1])
+    cx1 = max(x1, badge_bb[2])
+    cy1 = max(y1, badge_bb[3])
+    if cx1 <= cx0 or cy1 <= cy0:
+        return _CroppedMask.empty(h, w)
+    crop = np.zeros((cy1 - cy0, cx1 - cx0), dtype=np.uint8)
+    if x1 > x0 and y1 > y0:
+        crop[y0 - cy0 : y1 - cy0, x0 - cx0 : x1 - cx0] = 255
+    _paint_ic_pin_badges(crop, el, x_off=cx0, y_off=cy0)
+    return _CroppedMask(h, w, cx0, cy0, crop)
 
 
 def _build_component_body_masks(
@@ -884,10 +982,10 @@ def _build_component_body_masks(
     vg: VectorGraph,
     solid_bin: np.ndarray,
     stroke_w: float,
-) -> Tuple[np.ndarray, List[np.ndarray], Dict[int, bool]]:
+) -> Tuple[np.ndarray, List[_CroppedMask], Dict[int, bool]]:
     """
-    Build the union component-body exclusion mask ``comp_body_mask``, per-component
-    masks ``el_masks``, and 2-terminal lead orientation map ``two_pin_is_horiz``.
+    Build the union component-body exclusion mask ``comp_body_mask``, compact per-component
+    cropped masks ``el_masks``, and 2-terminal lead orientation map ``two_pin_is_horiz``.
 
     - Capacitor / electrolytic plates are fully covered so plates never become fake wires.
     - Op-amp triangles use a stroke-aware dilation so thick edges never bridge pins.
@@ -895,43 +993,42 @@ def _build_component_body_masks(
     - ext_port bodies stay empty so wires through the terminal post are never severed.
     """
     comp_body_mask = np.zeros((h, w), dtype=np.uint8)
-    el_masks: List[np.ndarray] = []
+    el_masks: List[_CroppedMask] = []
     two_pin_is_horiz: Dict[int, bool] = {}
     pad_stroke = max(2, int(round(stroke_w * 0.65)))
 
     for idx, el in enumerate(comp_elements):
-        m = np.zeros((h, w), dtype=np.uint8)
         bx, by, bw, bh = el.bbox
         ctype = el.comp_type
         if ctype in ("opamp", "opamp2") or (
             ctype == "ic" and str((el.annotations or {}).get("ic_shape") or "").lower() == "triangle"
         ):
-            m = _paint_triangle_body(m, el, stroke_w)
+            m = _paint_triangle_body(h, w, el, stroke_w)
         elif ctype in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "voltage", "current"):
-            _paint_round_body(m, el, h, w, pad_stroke)
+            m = _paint_round_body(h, w, el, pad_stroke)
         elif ctype in ("cap", "varcap", "polcap"):
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
             two_pin_is_horiz[idx] = is_horiz
-            _paint_capacitor_body(m, el, solid_bin, is_horiz, stroke_w, pad_stroke)
+            m = _paint_capacitor_body(el, solid_bin, is_horiz, stroke_w, pad_stroke)
         elif ctype in ("res", "varres", "ind", "ind_tapped", "diode", "zener"):
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
             if ctype != "varres" and not _is_tapped_coil(el):
                 two_pin_is_horiz[idx] = is_horiz
-            _paint_axial_body(m, el, solid_bin, is_horiz, stroke_w, pad_stroke)
+            m = _paint_axial_body(el, solid_bin, is_horiz, stroke_w, pad_stroke)
         elif ctype == "crystal":
             crystal_horiz: Optional[bool] = None
             if not _is_3pin_crystal(el):
                 crystal_horiz = _infer_2pin_is_horiz(el, solid_bin)
                 two_pin_is_horiz[idx] = crystal_horiz
-            _paint_crystal_body(m, el, h, w, crystal_horiz, pad_stroke)
+            m = _paint_crystal_body(h, w, el, crystal_horiz, pad_stroke)
         elif ctype == "antenna":
-            m[max(0, by - 1) : min(h, by + max(1, bh - 4)), max(0, bx - 1) : min(w, bx + bw + 1)] = 255
+            m = _CroppedMask.from_rect(h, w, bx - 1, by - 1, bx + bw + 1, by + max(1, bh - 4))
         elif ctype == "ic":
-            _paint_ic_box_body(m, el, solid_bin, stroke_w, pad_stroke)
-        elif ctype == "ext_port":
-            pass
+            m = _paint_ic_box_body(el, solid_bin, stroke_w, pad_stroke)
+        else:
+            m = _CroppedMask.empty(h, w)
         el_masks.append(m)
-        comp_body_mask = cv2.bitwise_or(comp_body_mask, m)
+        m.stamp_or(comp_body_mask)
 
     # Erase lower bars / rake ticks of valid ground symbols (preserving incoming top lead)
     for g in valid_gnds:
@@ -2118,10 +2215,13 @@ def _build_seg_owner_image(
     return seg_owner_img
 
 
-def _build_comp_owner_image(h: int, w: int, el_masks: Sequence[np.ndarray]) -> np.ndarray:
+def _build_comp_owner_image(h: int, w: int, el_masks: Sequence[_MaskLike]) -> np.ndarray:
     comp_owner_img = np.full((h, w), -1, dtype=np.int32)
     for c_idx, m in enumerate(el_masks):
-        comp_owner_img[m > 0] = c_idx
+        if isinstance(m, _CroppedMask):
+            m.stamp_value(comp_owner_img, c_idx)
+        else:
+            comp_owner_img[m > 0] = c_idx
     return comp_owner_img
 
 
@@ -2704,7 +2804,7 @@ _K9 = np.ones((9, 9), dtype=np.uint8)
 def _walk_component_rim(
     c_idx: int,
     el: DetectedElement,
-    el_mask: np.ndarray,
+    el_mask: _MaskLike,
     two_pin_is_horiz: Dict[int, bool],
     kp_hit_pts: Sequence[Tuple[float, float, int]],
     prober: _PinProber,
@@ -2794,7 +2894,7 @@ def _walk_component_rim(
 
 def _probe_all_component_pins(
     comp_elements: Sequence[DetectedElement],
-    el_masks: Sequence[np.ndarray],
+    el_masks: Sequence[_MaskLike],
     two_pin_is_horiz: Dict[int, bool],
     trace_segs: Sequence[TraceSegment],
     prober: _PinProber,
@@ -2842,7 +2942,7 @@ def _apply_wire_repair(
     solid_bin: np.ndarray,
     dotted_mask: Optional[np.ndarray],
     comp_body_mask: np.ndarray,
-    el_masks: Sequence[np.ndarray],
+    el_masks: Sequence[_MaskLike],
     ocr_tokens: Optional[List[AnnotatedTextToken]],
     external_ports: Optional[Sequence[Any]],
     stroke_w: float,
@@ -3003,17 +3103,22 @@ def _border_ray_ink_coverage(
     ex_b: float,
     ey_b: float,
     solid_u8: np.ndarray,
-    other_body_mask: np.ndarray,
+    comp_body_mask: np.ndarray,
+    own_mask: Optional[_MaskLike],
     dotted_mask: Optional[np.ndarray],
 ) -> Optional[float]:
-    """Ink coverage of the straight ray port -> border; None if blocked by a body or dashed line."""
+    """Ink coverage of the straight ray port -> border; None if blocked by a foreign body or dashed line."""
     h, w = solid_u8.shape[:2]
     if eside in ("T", "B"):
         ix_c = max(0, min(w - 1, int(round(px_p))))
         ya_r = max(0, int(round(min(py_p, ey_b))))
         yb_r = min(h, int(round(max(py_p, ey_b))) + 1)
         xa_r, xb_r = max(0, ix_c - 3), min(w, ix_c + 4)
-        if yb_r - ya_r < 2 or np.any(other_body_mask[ya_r:yb_r, max(0, ix_c - 1) : min(w, ix_c + 2)]):
+        xb0, xb1 = max(0, ix_c - 1), min(w, ix_c + 2)
+        if yb_r - ya_r < 2:
+            return None
+        sub_body = comp_body_mask[ya_r:yb_r, xb0:xb1] > 0
+        if np.any(sub_body) and (own_mask is None or np.any(sub_body & (own_mask[ya_r:yb_r, xb0:xb1] == 0))):
             return None
         if dotted_mask is not None and float(np.mean(dotted_mask[ya_r:yb_r, xa_r:xb_r] > 0)) > 0.35:
             return None
@@ -3022,7 +3127,11 @@ def _border_ray_ink_coverage(
     xa_r = max(0, int(round(min(px_p, ex_b))))
     xb_r = min(w, int(round(max(px_p, ex_b))) + 1)
     ya_r, yb_r = max(0, iy_c - 3), min(h, iy_c + 4)
-    if xb_r - xa_r < 2 or np.any(other_body_mask[max(0, iy_c - 1) : min(h, iy_c + 2), xa_r:xb_r]):
+    yb0, yb1 = max(0, iy_c - 1), min(h, iy_c + 2)
+    if xb_r - xa_r < 2:
+        return None
+    sub_body = comp_body_mask[yb0:yb1, xa_r:xb_r] > 0
+    if np.any(sub_body) and (own_mask is None or np.any(sub_body & (own_mask[yb0:yb1, xa_r:xb_r] == 0))):
         return None
     if dotted_mask is not None and float(np.mean(dotted_mask[ya_r:yb_r, xa_r:xb_r] > 0)) > 0.35:
         return None
@@ -3038,7 +3147,7 @@ def _promote_border_exiting_leads(
     flag_to_root: Dict[int, int],
     solid_bin: np.ndarray,
     comp_body_mask: np.ndarray,
-    el_masks: Sequence[np.ndarray],
+    el_masks: Sequence[_MaskLike],
     dotted_mask: Optional[np.ndarray],
     stroke_w: float,
     state: _TraceState,
@@ -3073,7 +3182,7 @@ def _promote_border_exiting_leads(
         if el.comp_type in ("ext_port", "gnd") or not el.ports:
             continue
         cur_touches = raw_touches.get(c_idx, [])
-        other_body_mask = (comp_body_mask > 0) & (el_masks[c_idx] == 0)
+        own_mask = el_masks[c_idx]
         for p in el.ports:
             pname = p.get("name")
             px_p, py_p = float(p["x"]), float(p["y"])
@@ -3090,7 +3199,7 @@ def _promote_border_exiting_leads(
             if any(math.hypot(ex_b - fx, ey_b - fy) <= 24.0 for fx, fy in ext_pts_existing):
                 continue
             ray_cov = _border_ray_ink_coverage(
-                eside, px_p, py_p, ex_b, ey_b, solid_u8, other_body_mask, dotted_mask
+                eside, px_p, py_p, ex_b, ey_b, solid_u8, comp_body_mask, own_mask, dotted_mask
             )
             if ray_cov is None or ray_cov < 0.55:
                 continue
@@ -3285,7 +3394,7 @@ class _TraceMasks:
     valid_gnds: List[DetectedElement]
     border_tracks: List[Any]
     comp_body_mask: np.ndarray
-    el_masks: List[np.ndarray]
+    el_masks: List[_CroppedMask]
     two_pin_is_horiz: Dict[int, bool]
     dotted_mask: Optional[np.ndarray]
     dotted_counts: Dict[str, int]
@@ -3303,6 +3412,9 @@ def _build_trace_masks(
     stroke_w: float,
     *,
     core_bar_mask: Optional[np.ndarray] = None,
+    dotted_mask: Optional[np.ndarray] = None,
+    dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    dotted_counts: Optional[Dict[str, int]] = None,
 ) -> _TraceMasks:
     """Solid ink, dot-ink, borders, component bodies, dotted outlines, ground seeds and wire-only ink."""
     h, w = no_text_bin.shape[:2]
@@ -3314,23 +3426,43 @@ def _build_trace_masks(
     raw_gnds = [el for el in elements if el.comp_type == "gnd"]
     valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, solid_bin, comp_elements)]
 
-    border_tracks = _detect_dash_dot_border_tracks(solid_bin, vg, stroke_w)
     comp_body_mask, el_masks, two_pin_is_horiz = _build_component_body_masks(
         h, w, comp_elements, valid_gnds, vg, solid_bin, stroke_w
     )
-    dd_res = detect_dotted_dashed_outlines(
-        solid_bin,
-        stroke_w=stroke_w,
-        vg=vg,
-        exclude_mask=comp_body_mask,
-    )
-    dotted_mask = dd_res.mask
-    dotted_counts = dict(dd_res.counts_by_kind or {})
-    if dd_res.tracks:
-        border_tracks = list(border_tracks) + list(dd_res.tracks)
+    vg_tracks = _vg_border_tracks(vg)
+    if dotted_tracks is not None:
+        # Reuse Layer 1's dotted/dashed detection directly instead of re-running it per tile.
+        border_tracks: List[Tuple[str, float, float, float]] = list(dotted_tracks)
+        for t in vg_tracks:
+            if t not in border_tracks:
+                border_tracks.append(t)
+        resolved_dotted_mask: Optional[np.ndarray] = (
+            dotted_mask
+            if (dotted_mask is not None and dotted_mask.shape[:2] == (h, w))
+            else None
+        )
+        resolved_dotted_counts: Dict[str, int] = dict(dotted_counts or {})
+    else:
+        # Direct unit-test callers of trace_pin_connectivity without Layer 1.
+        dd_res = detect_dotted_dashed_outlines(
+            solid_bin,
+            stroke_w=stroke_w,
+            vg=vg,
+            exclude_mask=comp_body_mask,
+        )
+        resolved_dotted_mask = dd_res.mask
+        if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
+            resolved_dotted_mask = (
+                cv2.bitwise_or(resolved_dotted_mask, dotted_mask)
+                if resolved_dotted_mask is not None
+                else dotted_mask
+            )
+        resolved_dotted_counts = dict(dd_res.counts_by_kind or {})
+        border_tracks = list(vg_tracks) + list(dd_res.tracks or ())
+
     gnd_seed_mask = _build_gnd_seed_mask(h, w, valid_gnds, stroke_w)
     wire_only_bin = _build_wire_only_mask(
-        solid_bin, comp_body_mask, dotted_mask, gnd_seed_mask, ocr_tokens, stroke_w
+        solid_bin, comp_body_mask, resolved_dotted_mask, gnd_seed_mask, ocr_tokens, stroke_w
     )
     if core_bar_mask is not None and core_bar_mask.shape == wire_only_bin.shape and np.any(core_bar_mask):
         wire_only_bin = wire_only_bin.copy()
@@ -3346,8 +3478,8 @@ def _build_trace_masks(
         comp_body_mask=comp_body_mask,
         el_masks=el_masks,
         two_pin_is_horiz=two_pin_is_horiz,
-        dotted_mask=dotted_mask,
-        dotted_counts=dotted_counts,
+        dotted_mask=resolved_dotted_mask,
+        dotted_counts=resolved_dotted_counts,
         gnd_seed_mask=gnd_seed_mask,
         wire_only_bin=wire_only_bin,
     )
@@ -3369,6 +3501,9 @@ def trace_pin_connectivity(
     prune_unanchored_segments: bool = True,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
     core_bar_mask: Optional[np.ndarray] = None,
+    dotted_mask: Optional[np.ndarray] = None,
+    dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    dotted_counts: Optional[Dict[str, int]] = None,
 ) -> GraphTraceResult:
     """
     Deterministic crossing-aware planar wire connectivity tracer operating directly
@@ -3382,7 +3517,17 @@ def trace_pin_connectivity(
     stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
     # 1. Ink masks, component bodies, dotted outlines, ground seeds, wire-only ink
     m = _build_trace_masks(
-        no_text_bin, vg, elements, gray, bgr, ocr_tokens, stroke_w, core_bar_mask=core_bar_mask
+        no_text_bin,
+        vg,
+        elements,
+        gray,
+        bgr,
+        ocr_tokens,
+        stroke_w,
+        core_bar_mask=core_bar_mask,
+        dotted_mask=dotted_mask,
+        dotted_tracks=dotted_tracks,
+        dotted_counts=dotted_counts,
     )
     solid_bin, comp_elements, valid_gnds = m.solid_bin, m.comp_elements, m.valid_gnds
     comp_body_mask, el_masks, dotted_mask = m.comp_body_mask, m.el_masks, m.dotted_mask
@@ -4958,6 +5103,9 @@ def trace_and_project_schematic_topology(
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
     core_bar_mask: Optional[np.ndarray] = None,
+    dotted_mask: Optional[np.ndarray] = None,
+    dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    dotted_counts: Optional[Dict[str, int]] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel], GraphTraceResult]:
     """
     Run deterministic crossing-aware wire graph tracing and project onto the
@@ -4982,6 +5130,9 @@ def trace_and_project_schematic_topology(
         external_ports=external_ports,
         seam_margins_px=seam_margins_px,
         core_bar_mask=core_bar_mask,
+        dotted_mask=dotted_mask,
+        dotted_tracks=dotted_tracks,
+        dotted_counts=dotted_counts,
     )
     sch_wires, sch_junctions, labels = project_trace_to_schematic_grid(
         trace=trace,
@@ -5153,7 +5304,16 @@ class _GridWireIndex:
         self.wires_by_net: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
         self.seen_wire_keys: Set[Tuple[Tuple[int, int], Tuple[int, int]]] = set()
 
-    def conflicts(self, x1: int, y1: int, x2: int, y2: int, net_name: str) -> bool:
+    def conflicts(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        net_name: str,
+        *,
+        allowed_nets: Optional[Set[str]] = None,
+    ) -> bool:
         if x1 == x2 and y1 == y2:
             return True
         if _seg_hits_ic_interior(x1, y1, x2, y2, self.ic_world_boxes):
@@ -5162,13 +5322,13 @@ class _GridWireIndex:
             lo, hi = (x1, x2) if x1 <= x2 else (x2, x1)
             for yy in (y1 - 2, y1 - 1, y1, y1 + 1, y1 + 2):
                 for px, pnet in self.pins_by_y.get(yy, ()):
-                    if pnet != net_name and lo - 2 <= px <= hi + 2:
+                    if (pnet != net_name if allowed_nets is None else pnet not in allowed_nets) and lo - 2 <= px <= hi + 2:
                         return True
                 for fx_lo, fx_hi, fnet in self.h_wires_by_y.get(yy, ()):
-                    if fnet != net_name and min(hi, fx_hi) + 2 >= max(lo, fx_lo):
+                    if (fnet != net_name if allowed_nets is None else fnet not in allowed_nets) and min(hi, fx_hi) + 2 >= max(lo, fx_lo):
                         return True
                 for fx, fnet in self.v_endpoints_by_y.get(yy, ()):
-                    if fnet != net_name and lo - 2 <= fx <= hi + 2:
+                    if (fnet != net_name if allowed_nets is None else fnet not in allowed_nets) and lo - 2 <= fx <= hi + 2:
                         return True
             # Strictly forbid collinear intrusion across any 2-pin component body span (blo, bhi)
             for blo, bhi in self.h_bodies_by_y.get(y1, ()):
@@ -5177,20 +5337,20 @@ class _GridWireIndex:
             for end_x in (lo, hi):
                 for xx in (end_x - 2, end_x - 1, end_x, end_x + 1, end_x + 2):
                     for fy_lo, fy_hi, fnet in self.v_wires_by_x.get(xx, ()):
-                        if fnet != net_name and fy_lo - 2 <= y1 <= fy_hi + 2:
+                        if (fnet != net_name if allowed_nets is None else fnet not in allowed_nets) and fy_lo - 2 <= y1 <= fy_hi + 2:
                             return True
             return False
         if x1 == x2:
             lo, hi = (y1, y2) if y1 <= y2 else (y2, y1)
             for xx in (x1 - 2, x1 - 1, x1, x1 + 1, x1 + 2):
                 for py, pnet in self.pins_by_x.get(xx, ()):
-                    if pnet != net_name and lo - 2 <= py <= hi + 2:
+                    if (pnet != net_name if allowed_nets is None else pnet not in allowed_nets) and lo - 2 <= py <= hi + 2:
                         return True
                 for fy_lo, fy_hi, fnet in self.v_wires_by_x.get(xx, ()):
-                    if fnet != net_name and min(hi, fy_hi) + 2 >= max(lo, fy_lo):
+                    if (fnet != net_name if allowed_nets is None else fnet not in allowed_nets) and min(hi, fy_hi) + 2 >= max(lo, fy_lo):
                         return True
                 for fy, fnet in self.h_endpoints_by_x.get(xx, ()):
-                    if fnet != net_name and lo - 2 <= fy <= hi + 2:
+                    if (fnet != net_name if allowed_nets is None else fnet not in allowed_nets) and lo - 2 <= fy <= hi + 2:
                         return True
             for blo, bhi in self.v_bodies_by_x.get(x1, ()):
                 if lo < bhi and hi > blo:
@@ -5198,10 +5358,30 @@ class _GridWireIndex:
             for end_y in (lo, hi):
                 for yy in (end_y - 2, end_y - 1, end_y, end_y + 1, end_y + 2):
                     for fx_lo, fx_hi, fnet in self.h_wires_by_y.get(yy, ()):
-                        if fnet != net_name and fx_lo - 2 <= x1 <= fx_hi + 2:
+                        if (fnet != net_name if allowed_nets is None else fnet not in allowed_nets) and fx_lo - 2 <= x1 <= fx_hi + 2:
                             return True
             return False
         return True
+
+    def index_existing(self, x1: int, y1: int, x2: int, y2: int, net_name: str) -> None:
+        """Register an existing orthogonal wire segment unconditionally into the spatial index."""
+        a, b = (int(x1), int(y1)), (int(x2), int(y2))
+        if a == b or (a[0] != b[0] and a[1] != b[1]):
+            return
+        key = (a, b) if a <= b else (b, a)
+        self.seen_wire_keys.add(key)
+        self.accepted_wires.append((a[0], a[1], b[0], b[1], net_name))
+        self.wires_by_net[net_name].append((a[0], a[1], b[0], b[1]))
+        if a[1] == b[1]:
+            lo, hi = (a[0], b[0]) if a[0] <= b[0] else (b[0], a[0])
+            self.h_wires_by_y[a[1]].append((lo, hi, net_name))
+            self.h_endpoints_by_x[lo].append((a[1], net_name))
+            self.h_endpoints_by_x[hi].append((a[1], net_name))
+        else:
+            lo, hi = (a[1], b[1]) if a[1] <= b[1] else (b[1], a[1])
+            self.v_wires_by_x[a[0]].append((lo, hi, net_name))
+            self.v_endpoints_by_y[lo].append((a[0], net_name))
+            self.v_endpoints_by_y[hi].append((a[0], net_name))
 
     def try_add(self, x1: int, y1: int, x2: int, y2: int, net_name: str) -> bool:
         a, b = (snap_to_grid(x1), snap_to_grid(y1)), (snap_to_grid(x2), snap_to_grid(y2))

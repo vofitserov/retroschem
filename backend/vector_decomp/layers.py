@@ -1247,16 +1247,10 @@ def extract_background_layer(
                     outline_mask[ya:yb, xa:xb], final_dotted_mask[ya:yb, xa:xb]
                 )
 
+    # `outline_mask` is a strict subset of `final_dotted_mask` (which already excludes
+    # every solid crossing pixel healed above), so no second healing pass is needed.
     symbol_clean_binary = bin_u8.copy()
     symbol_clean_binary[outline_mask > 0] = 0
-    if np.any(outline_mask > 0):
-        symbol_clean_binary, _ = heal_wire_intersections_across_mask(
-            bin_u8,
-            outline_mask,
-            symbol_clean_binary,
-            stroke_w=sw,
-            max_bridge_gap=max(20, int(round(sw * 8.0))),
-        )
     symbol_clean_gray, symbol_clean_bgr = _paint_erased_pixels_on_gray_and_bgr(
         bin_u8, symbol_clean_binary, gray, bgr
     )
@@ -1352,39 +1346,26 @@ def extract_text_layer(
         cat_counts[t.category] += 1
         dir_counts[t.direction] += 1
 
-    # Extract pure text erasure mask on orig_binary and apply intersection healing
+    # Extract Pass-1 text erasure mask and heal once on the Layer 3 symbol canvas
+    # (block-outline-free, so block outlines cannot interfere with wire arm checks).
     raw_text_mask = ((bg_layer.orig_binary > 0) & (orig_no_text_bin == 0)).astype(np.uint8) * 255
-    orig_healed, _ = heal_wire_intersections_across_mask(
-        bg_layer.orig_binary,
-        raw_text_mask,
-        orig_no_text_bin,
-        stroke_w=bg_layer.stroke_width,
-        max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
-    )
-    pure_text_mask = ((bg_layer.orig_binary > 0) & (orig_healed == 0)).astype(np.uint8) * 255
     gray_erase_mask: Optional[np.ndarray] = erasure_info.get("gray_erase_mask")
+    max_gap_txt = max(22, int(round(bg_layer.stroke_width * 9.0)))
 
-    # 1. Layer 4 wire canvas: bg_layer.clean_binary (100% dotted-free) minus text + intersection healing
-    raw_l4_bin = bg_layer.clean_binary.copy()
-    raw_l4_bin[pure_text_mask > 0] = 0
-    no_text_binary, healed_cnt = heal_wire_intersections_across_mask(
-        bg_layer.clean_binary,
-        pure_text_mask,
-        raw_l4_bin,
-        stroke_w=bg_layer.stroke_width,
-        max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
-    )
-
-    # 2. Layer 3 symbol canvas: symbol_clean_binary/gray (block-outline-free) minus text + healing
+    # 1. Layer 3 symbol canvas: symbol_clean_binary minus Pass-1 text + single intersection heal
+    #    Clip back to `sym_bin_base` so corner-heal lines only restore original foreground ink
+    #    and never invent synthetic off-stroke pixels.
     raw_l3_bin = sym_bin_base.copy()
-    raw_l3_bin[pure_text_mask > 0] = 0
-    symbol_no_text_binary, _ = heal_wire_intersections_across_mask(
+    raw_l3_bin[raw_text_mask > 0] = 0
+    symbol_no_text_binary, healed_l3_p1 = heal_wire_intersections_across_mask(
         sym_bin_base,
-        pure_text_mask,
+        raw_text_mask,
         raw_l3_bin,
         stroke_w=bg_layer.stroke_width,
-        max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
+        max_bridge_gap=max_gap_txt,
     )
+    symbol_no_text_binary = cv2.bitwise_and(symbol_no_text_binary, sym_bin_base)
+    healed_cnt = int(healed_l3_p1)
 
     no_text_gray, no_text_bgr = _paint_erased_pixels_on_gray_and_bgr(
         sym_bin_base,
@@ -1394,16 +1375,18 @@ def extract_text_layer(
         extra_erase_mask=gray_erase_mask,
     )
 
-    # 3. Optional lightweight closed-loop Pass-2 verify-and-clean on `no_text_gray`
+    # 2. Optional lightweight closed-loop Pass-2 verify-and-clean on `no_text_gray`
     p1_erased_cnt = len(erasure_info.get("erased_boxes") or ())
     p2_detected = 0
     p2_cleaned = 0
     p2_pixels_cleaned = 0
+    p2_bin_mask_applied: Optional[np.ndarray] = None
     try:
         from .ocr_recall_config import get_ocr_recall_config
 
         active_cfg = get_ocr_recall_config()
     except Exception:
+        _log.warning("layers.extract_text_layer: failed to load OCR recall config", exc_info=True)
         active_cfg = None
 
     if active_cfg is not None and getattr(active_cfg, "text_remover_enable_pass2_cleanup", False):
@@ -1427,26 +1410,17 @@ def extract_text_layer(
             p2_gray_mask = p2_res.gray_erase_mask
             if np.any(p2_bin_mask > 0) or np.any(p2_gray_mask > 0):
                 if np.any(p2_bin_mask > 0):
-                    raw_l4_p2 = no_text_binary.copy()
-                    raw_l4_p2[p2_bin_mask > 0] = 0
-                    no_text_binary, healed_p2 = heal_wire_intersections_across_mask(
-                        no_text_binary,
-                        p2_bin_mask,
-                        raw_l4_p2,
-                        stroke_w=bg_layer.stroke_width,
-                        max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
-                    )
-                    healed_cnt += int(healed_p2)
-
+                    p2_bin_mask_applied = p2_bin_mask
                     raw_l3_p2 = symbol_no_text_binary.copy()
                     raw_l3_p2[p2_bin_mask > 0] = 0
-                    symbol_no_text_binary, _ = heal_wire_intersections_across_mask(
+                    symbol_no_text_binary, healed_p2 = heal_wire_intersections_across_mask(
                         symbol_no_text_binary,
                         p2_bin_mask,
                         raw_l3_p2,
                         stroke_w=bg_layer.stroke_width,
-                        max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
+                        max_bridge_gap=max_gap_txt,
                     )
+                    healed_cnt += int(healed_p2)
 
                 combined_gray_mask = p2_gray_mask
                 if gray_erase_mask is not None and gray_erase_mask.shape[:2] == p2_gray_mask.shape[:2]:
@@ -1460,6 +1434,31 @@ def extract_text_layer(
                 )
         except Exception:
             _log.warning("layers.extract_text_layer: optional step failed", exc_info=True)
+
+    # 3. Layer 4 wire canvas: reuse L3 directly when clean_binary == sym_bin_base,
+    #    otherwise combine Pass-1 + Pass-2 erase masks and heal ONCE on clean_binary.
+    if np.array_equal(bg_layer.clean_binary, sym_bin_base):
+        no_text_binary = symbol_no_text_binary.copy()
+    else:
+        combined_text_mask = (
+            cv2.bitwise_or(raw_text_mask, p2_bin_mask_applied)
+            if p2_bin_mask_applied is not None
+            else raw_text_mask
+        )
+        # Preserve every wire intersection already healed on the Layer 3 canvas
+        l4_erase_mask = np.where(
+            (combined_text_mask > 0) & (symbol_no_text_binary == 0), 255, 0
+        ).astype(np.uint8)
+        raw_l4_bin = bg_layer.clean_binary.copy()
+        raw_l4_bin[l4_erase_mask > 0] = 0
+        no_text_binary, healed_l4 = heal_wire_intersections_across_mask(
+            bg_layer.clean_binary,
+            l4_erase_mask,
+            raw_l4_bin,
+            stroke_w=bg_layer.stroke_width,
+            max_bridge_gap=max_gap_txt,
+        )
+        healed_cnt += int(healed_l4)
 
     final_text_mask = ((bg_layer.clean_binary > 0) & (no_text_binary == 0)).astype(np.uint8) * 255
 
@@ -1696,6 +1695,7 @@ def _rescue_low_conf_diode_dets(
                 bgr=no_text_bgr,
             )
         except Exception:
+            _log.warning("layers._rescue_low_conf_diode_dets: classify_diode_or_polcap failed", exc_info=True)
             continue
         if (
             analysis.verdict in ("diode", "zener")
@@ -1763,13 +1763,12 @@ def extract_components_layer(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
     *,
-    min_wire_length: int = 22,
-    gap_bridge: int = 6,
     is_dense_sheet: bool = False,
     use_vision_model: bool = True,
     enable_local_ocr: bool = True,
     is_tiled_crop: bool = False,
     seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
+    **_deprecated_kwargs: Any,
 ) -> ComponentsLayer:
     """
     Layer 3 — Components Layer:
@@ -1780,6 +1779,11 @@ def extract_components_layer(
       separated `dot_junctions`, `t_junctions`, `plain_crossings`, and board-edge
       `external_ports` — WITHOUT performing OCR RefDes/value labeling yet.
     """
+    _unexpected = set(_deprecated_kwargs) - {"min_wire_length", "gap_bridge"}
+    if _unexpected:
+        raise TypeError(
+            f"extract_components_layer() got unexpected keyword argument(s): {', '.join(sorted(_unexpected))}"
+        )
     from backend.vision_model.fusion import fuse_vision_and_vector_geometry
 
     # 1. Lightweight VectorGraph (stroke width + Layer-1 borders; NN + graph_tracer drive recognition)
@@ -1828,6 +1832,7 @@ def extract_components_layer(
                         base_conf=base_conf,
                     )
         except Exception:
+            _log.warning("layers.extract_components_layer: vision detector failed", exc_info=True)
             vision_res = None
 
     # 4. Geometry-only fusion (components + pixel diode/bridge check + typed junctions/crossings)
@@ -2300,6 +2305,9 @@ def extract_line_layer(
         seam_margins_px=seam_margins_px,
         seam_sch_bounds=seam_sch_bounds,
         core_bar_mask=mag_grouping.core_bar_mask,
+        dotted_mask=bg_layer.dotted_mask,
+        dotted_tracks=bg_layer.dotted_tracks,
+        dotted_counts=bg_layer.counts_by_kind,
     )
 
     # Drop any disconnected orphan `ext_port` component whose pin `"1"` did not connect
@@ -2662,6 +2670,7 @@ def ocr_oversized_ic_tokens(
         try:
             raw_res, _ = eng(cv2.cvtColor(sm_ch, cv2.COLOR_GRAY2BGR))
         except Exception:
+            _log.warning("layers.ocr_oversized_ic_tokens: OCR engine call failed", exc_info=True)
             continue
         for item in raw_res or []:
             if len(item) < 3:
