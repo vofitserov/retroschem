@@ -54,6 +54,46 @@ from backend.vision_model.schema import (
     NUM_KEYPOINTS,
 )
 
+# Independent coil-winding contract (Phase 2): every standalone inductor or
+# transformer/IF-can winding is emitted as class `ind` (ID 3) with 4 keypoints
+# `(p0, p1, tap1, tap2)` obeying the screen-space right-hand rule `b = (d_y, -d_x)`.
+IND_CLASS_ID: int = CLASS_TO_ID["ind"]
+TRANSFORMER_CLASS_ID: int = CLASS_TO_ID["transformer"]
+IND_PIN_NAMES: Tuple[str, ...] = ("p0", "p1", "tap1", "tap2")
+COIL_ROT_TO_DEG: Dict[str, int] = {"R0": 0, "R90": 90, "R180": 180, "R270": 270}
+COIL_DEG_TO_ROT: Dict[int, str] = {0: "R0", 90: "R90", 180: "R180", 270: "R270"}
+
+
+def coil_orientation_from_pins(
+    p0: Tuple[float, float],
+    p1: Tuple[float, float],
+) -> str:
+    """Map directed winding chord `p0 -> p1` to canonical 4-way rotation (`R0/R90/R180/R270`).
+
+    Screen-space `(x right, y down)` contract matching `frontend/js/symbols.js`:
+      - `R0`:   p0 top -> p1 bottom,  d=(0, +1),  bulge RIGHT `b=(+1, 0)`
+      - `R90`:  p0 right -> p1 left,  d=(-1, 0),  bulge DOWN  `b=(0, +1)`
+      - `R180`: p0 bottom -> p1 top,  d=(0, -1),  bulge LEFT  `b=(-1, 0)`
+      - `R270`: p0 left -> p1 right,  d=(+1, 0),  bulge UP    `b=(0, -1)`
+    """
+    dx = float(p1[0]) - float(p0[0])
+    dy = float(p1[1]) - float(p0[1])
+    if abs(dx) >= abs(dy):
+        return "R270" if dx >= 0.0 else "R90"
+    return "R0" if dy >= 0.0 else "R180"
+
+
+def coil_bulge_normal_from_pins(
+    p0: Tuple[float, float],
+    p1: Tuple[float, float],
+) -> Tuple[float, float]:
+    """Return unit loop-bulge normal `b = (d_y, -d_x)` from `p0 -> p1` in screen coords."""
+    dx = float(p1[0]) - float(p0[0])
+    dy = float(p1[1]) - float(p0[1])
+    norm = math.hypot(dx, dy) or 1.0
+    ux, uy = dx / norm, dy / norm
+    return (uy, -ux)
+
 
 # ---------------------------------------------------------------------------
 # Font discovery (cached per process)
@@ -720,259 +760,845 @@ def render_polcap(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -
     return PlacedSymbol("polcap", bx1, by1, bx2, by2, [p_pos, p_neg], [d_pos, d_neg], orient=orient)
 
 
-def _draw_cursive_coil(ld: LocalDraw, x0: float, x1: float, y_base: float, n_loops: int, amp: float, side: float, stroke: int):
-    """Draw authentic Pioneer cursive open-loop coil (matching L3/L4/T1/T2/T5!)."""
-    span = x1 - x0
-    step = span / max(1, n_loops)
-    # Build smooth parametric prolate cycloid creating tall rounded oval loops that cross cleanly at base
-    pts: List[Tuple[float, float]] = [(x0, y_base)]
-    samples_per_loop = 28
-    total = n_loops * samples_per_loop
-    # Amplitude A > step/(2*pi) creates crisp self-crossing loops at the base
-    retro = step * 0.27
-    for i in range(total + 1):
-        t = i / samples_per_loop  # 0 .. n_loops
-        theta = 2.0 * math.pi * t
-        # Taper retrograde slightly at very start/end so entry/exit leads meet cleanly
-        edge_taper = min(1.0, t / 0.18, (n_loops - t) / 0.18) if n_loops >= 2 else 1.0
-        px = x0 + t * step - retro * edge_taper * math.sin(theta)
-        py = y_base + side * amp * 0.5 * (1.0 - math.cos(theta))
-        pts.append((px, py))
-    pts.append((x1, y_base))
-    ld.polyline(pts, thickness=stroke)
+def _draw_coil_winding_r0(
+    ld: LocalDraw,
+    x_spine: float,
+    y0: float,
+    y1: float,
+    n_loops: int,
+    amp: float,
+    coil_style: str,
+    stroke: int,
+) -> None:
+    """Draw a single coil winding in canonical `R0` local coordinates:
+    spine at `lx = x_spine`, `ly` running from `y0` (top / p0 end) to `y1` (bottom / p1 end),
+    and all loops bulging strictly RIGHT (`+lx` from `x_spine` to `x_spine + amp`).
+    """
+    span = y1 - y0
+    n_loops = max(1, int(n_loops))
+    step = span / float(n_loops)
 
+    if coil_style == "cursive":
+        # Authentic Pioneer prolate-cycloid open-loop coil (crossing eyelets at spine)
+        pts: List[Tuple[float, float]] = [(x_spine, y0)]
+        samples_per_loop = 28
+        total = n_loops * samples_per_loop
+        retro = step * 0.26
+        for i in range(total + 1):
+            t = i / float(samples_per_loop)
+            theta = 2.0 * math.pi * t
+            edge_taper = min(1.0, t / 0.18, (n_loops - t) / 0.18) if n_loops >= 2 else 1.0
+            py = y0 + t * step - retro * edge_taper * math.sin(theta)
+            px = x_spine + amp * 0.5 * (1.0 - math.cos(theta))
+            pts.append((px, py))
+        pts.append((x_spine, y1))
+        ld.polyline(pts, thickness=stroke)
+        return
 
-def _draw_bump_coil(ld: LocalDraw, x0: float, x1: float, y_base: float, n_bumps: int, amp: float, side: float, stroke: int):
-    """Draw classic scalloped semicircular hump coil."""
-    span = x1 - x0
-    step = span / max(1, n_bumps)
-    pts: List[Tuple[float, float]] = []
-    for k in range(n_bumps):
-        cx = x0 + (k + 0.5) * step
-        rx = step * 0.5
-        for j in range(13):
-            ang = math.pi * (1.0 - j / 12.0)  # pi -> 0
-            px = cx + rx * math.cos(ang)
-            py = y_base + side * amp * math.sin(ang)
+    if coil_style == "tight_scalloped":
+        # Full, tightly pinched scalloped loops (Japanese/European IF & audio chokes)
+        pts = []
+        samples = 16
+        for k in range(n_loops):
+            yc = y0 + (k + 0.5) * step
+            for j in range(samples + 1):
+                u = -1.0 + 2.0 * j / float(samples)  # -1 -> +1
+                theta = 0.5 * math.pi * u
+                c = max(0.0, math.cos(theta))
+                px = x_spine + amp * (c ** 0.72)
+                py = yc + (step * 0.5) * (u + 0.14 * math.sin(math.pi * u))
+                pts.append((px, py))
+        ld.polyline(pts, thickness=stroke)
+        return
+
+    if coil_style == "elongated_if":
+        # Slender elongated IF/RF transformer loops (high amp/step ratio, crisp loops)
+        pts = [(x_spine, y0)]
+        samples = 22
+        for k in range(n_loops):
+            yc = y0 + (k + 0.5) * step
+            for j in range(samples + 1):
+                u = -1.0 + 2.0 * j / float(samples)
+                theta = 0.5 * math.pi * u
+                c = max(0.0, math.cos(theta))
+                px = x_spine + amp * (c ** 0.85)
+                py = yc + (step * 0.5) * (u + 0.08 * math.sin(math.pi * u))
+                pts.append((px, py))
+        pts.append((x_spine, y1))
+        ld.polyline(pts, thickness=stroke)
+        return
+
+    # Default `"semicircular"`: classic semicircular / elliptical vintage humps
+    pts = []
+    samples = 14
+    for k in range(n_loops):
+        yc = y0 + (k + 0.5) * step
+        ry = step * 0.5
+        for j in range(samples + 1):
+            ang = -0.5 * math.pi + math.pi * (j / float(samples))  # -pi/2 -> +pi/2
+            px = x_spine + amp * math.cos(ang)
+            py = yc + ry * math.sin(ang)
             pts.append((px, py))
     ld.polyline(pts, thickness=stroke)
 
 
-def render_ind(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
-    rot = 0 if orient == "H" else 90
-    ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
-    if style == "pioneer":
-        variant = rng.choices(["cursive", "bump"], weights=[0.80, 0.20])[0]
-    elif style == "classic_gif":
-        variant = rng.choices(["cursive", "bump"], weights=[0.25, 0.75])[0]
-    else:
-        variant = rng.choices(["cursive", "bump"], weights=[0.48, 0.52])[0]
-
-    # Include compact 2-3 loop Pioneer chokes, classic_gif 4-bump thin iron-core chokes (te_BuckRegulator 10mH!),
-    # and standard 4-5 loop coils
-    is_thin_gif_choke = (style == "classic_gif" and variant == "bump" and rng.random() < 0.80)
-    if is_thin_gif_choke:
-        n_loops = rng.choice([3, 4, 4, 4, 5])
-        L = n_loops * rng.uniform(8.5, 13.5)
-        L = max(30.0, min(64.0, L))
-        hl = L * 0.5
-        amp = rng.uniform(5.5, 11.5)
-        coil_t = rng.choice([1, 1, 2])
-    else:
-        n_loops = rng.choices([2, 3, 4, 5], weights=[0.28, 0.34, 0.24, 0.14])[0] if variant == "cursive" else rng.choice([3, 4, 5])
-        L = n_loops * rng.uniform(13.0, 18.0)
-        L = max(28.0, min(86.0, L))
-        hl = L * 0.5
-        amp = rng.uniform(14.0, 22.0)
-        coil_t = max(2, stroke)
-    side = rng.choice([-1.0, 1.0])
-    stub = 4.5
-    ld.line(-hl - stub, 0, -hl, 0, thickness=coil_t if is_thin_gif_choke else stroke)
-    ld.line(hl, 0, hl + stub, 0, thickness=coil_t if is_thin_gif_choke else stroke)
-
-    if variant == "cursive":
-        _draw_cursive_coil(ld, -hl, hl, 0.0, n_loops, amp, side, coil_t)
-    else:
-        _draw_bump_coil(ld, -hl, hl, 0.0, n_loops, amp, side, coil_t)
-
-    # Optional ferrite/iron core line(s) — include 2 parallel bars (e.g. te_BuckRegulator 10mH & Yamaha chokes!)
-    has_core = rng.random() < (0.88 if is_thin_gif_choke else (0.45 if style in ("classic_gif", "yamaha") else 0.32))
-    core_extra = 0.0
-    if has_core:
-        gap1 = rng.uniform(2.0, 3.5) if is_thin_gif_choke else 5.0
-        gap2 = rng.uniform(2.0, 3.2) if is_thin_gif_choke else 4.5
-        cy1 = side * (amp + gap1)
-        core_style = rng.choices(["double_bar", "single_bar", "dashed"], weights=[0.82 if is_thin_gif_choke else 0.45, 0.13, 0.05 if is_thin_gif_choke else 0.25])[0]
-        bar_t = coil_t if is_thin_gif_choke else max(2, stroke)
-        if core_style == "double_bar":
-            cy2 = side * (amp + gap1 + gap2)
-            ld.line(-hl + 1, cy1, hl - 1, cy1, thickness=bar_t)
-            ld.line(-hl + 1, cy2, hl - 1, cy2, thickness=bar_t)
-            core_extra = gap1 + gap2 + 3.0
-        elif core_style == "single_bar":
-            ld.line(-hl + 2, cy1, hl - 2, cy1, thickness=bar_t)
-            core_extra = gap1 + 3.0
-        else:
-            seg = L / 7.0
-            for k in range(0, 7, 2):
-                ld.line(-hl + k * seg, cy1, min(hl, -hl + (k + 1.2) * seg), cy1, thickness=bar_t)
-            core_extra = gap1 + 3.0
-
-    y_lo = -amp - 4 - core_extra if side < 0 else -5
-    y_hi = 5 if side < 0 else amp + 4 + core_extra
-    bx1, by1, bx2, by2 = ld.box_from_local(-hl - stub - 2, y_lo, hl + stub + 2, y_hi)
-    p0, p1 = ld.pt(-hl - stub, 0.0), ld.pt(hl + stub, 0.0)
-    d0, d1 = ld.vec(-1, 0), ld.vec(1, 0)
-    return PlacedSymbol("ind", bx1, by1, bx2, by2, [p0, p1], [d0, d1], orient=orient)
+def _draw_dashed_local_line(
+    ld: LocalDraw,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    thickness: int,
+    dash_len: float = 10.0,
+    gap_len: float = 6.5,
+) -> None:
+    dist = math.hypot(x1 - x0, y1 - y0)
+    if dist < 2.0:
+        return
+    ux, uy = (x1 - x0) / dist, (y1 - y0) / dist
+    pos = 0.0
+    while pos < dist:
+        e = min(dist, pos + dash_len)
+        ld.line(x0 + ux * pos, y0 + uy * pos, x0 + ux * e, y0 + uy * e, thickness=thickness)
+        pos = e + gap_len
 
 
-def render_transformer(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
-    """Unified 4-pin transformer (pri1, pri2, sec1, sec2).
-    Includes tall Pioneer RF transformers (T1/T2), shielded asymmetric IF transformers (T4/T5),
-    and classic iron/ferrite-core audio transformers!
+def _choose_tap_cusps(
+    n_loops: int,
+    n_taps: int,
+    rng: random.Random,
+    *,
+    prefer_center: bool = True,
+) -> List[int]:
+    """Select sorted internal cusp indices `1 <= k <= n_loops - 1` for 1 or 2 taps."""
+    if n_taps <= 0 or n_loops < 2:
+        return []
+    if n_taps == 1:
+        if n_loops == 2:
+            return [1]
+        center_cands = [n_loops // 2] if (n_loops % 2 == 0) else [n_loops // 2, n_loops // 2 + 1]
+        off_cands = [k for k in range(1, n_loops) if k not in center_cands]
+        if prefer_center and rng.random() < 0.56:
+            return [rng.choice(center_cands)]
+        if off_cands:
+            return [rng.choice(off_cands)]
+        return [rng.choice(center_cands)]
+
+    # 2 taps (4-pin winding): pick two well-separated cusps k1 < k2
+    if n_loops == 3:
+        return [1, 2]
+    pairs: List[Tuple[int, int]] = []
+    min_gap = 2 if n_loops >= 4 else 1
+    for k1 in range(1, n_loops - 1):
+        for k2 in range(k1 + min_gap, n_loops):
+            pairs.append((k1, k2))
+    if not pairs:
+        pairs = [(1, max(2, n_loops - 1))]
+    k1, k2 = rng.choice(pairs)
+    return [k1, k2]
+
+
+def _render_single_winding_on_ld(
+    ld: LocalDraw,
+    x_spine: float,
+    y_center: float,
+    L: float,
+    n_loops: int,
+    amp: float,
+    coil_style: str,
+    lead_style: str,
+    n_taps: int,
+    tap_sides: Sequence[float],
+    stroke: int,
+    rng: random.Random,
+    *,
+    stub: float = 5.0,
+    side_stub: float = 8.0,
+    core_kind: str = "none",
+    label_hint: str = "",
+) -> PlacedSymbol:
+    """Render one canonical `R0` winding on an existing `LocalDraw` transform and return
+    a `PlacedSymbol("ind", ...)` with exact ordered keypoints `(p0, p1[, tap1[, tap2]])`
+    satisfying the screen-space right-hand rule `b = (d_y, -d_x)` for ALL 4 rotations.
     """
-    rot = 0 if orient == "H" else 90
+    hl = 0.5 * L
+    y0 = y_center - hl
+    y1 = y_center + hl
+    coil_t = max(1, int(round(stroke)))
+
+    # 1) Draw the coil loops bulging strictly in `+lx` (x_spine .. x_spine + amp)
+    _draw_coil_winding_r0(ld, x_spine, y0, y1, n_loops, amp, coil_style, coil_t)
+
+    # 2) Draw end leads (`p0` at y0 end, `p1` at y1 end)
+    if lead_style == "side_exit":
+        # Perpendicular leads exiting the spine/back side (`-lx`), matching real RF/IF/power transformers!
+        p0_l = (x_spine - side_stub, y0)
+        p1_l = (x_spine - side_stub, y1)
+        ld.line(p0_l[0], p0_l[1], x_spine, y0, thickness=coil_t)
+        ld.line(p1_l[0], p1_l[1], x_spine, y1, thickness=coil_t)
+        d0_l = (-1.0, 0.0)
+        d1_l = (-1.0, 0.0)
+        lx_min = x_spine - side_stub - 2.0
+        ly_min = y0 - 3.5
+        ly_max = y1 + 3.5
+    else:
+        # Axial leads along `x = x_spine`
+        p0_l = (x_spine, y0 - stub)
+        p1_l = (x_spine, y1 + stub)
+        ld.line(p0_l[0], p0_l[1], x_spine, y0, thickness=coil_t)
+        ld.line(x_spine, y1, p1_l[0], p1_l[1], thickness=coil_t)
+        d0_l = (0.0, -1.0)
+        d1_l = (0.0, 1.0)
+        lx_min = x_spine - 3.5
+        ly_min = y0 - stub - 2.0
+        ly_max = y1 + stub + 2.0
+
+    lx_max = x_spine + amp + 3.5
+
+    # 3) Draw 0, 1, or 2 middle taps (exiting EITHER spine side `-1` OR bulge side `+1`)
+    pins_local: List[Tuple[float, float]] = [p0_l, p1_l]
+    dirs_local: List[Tuple[float, float]] = [d0_l, d1_l]
+    has_bulge_tap = False
+
+    if n_taps > 0:
+        cusps = _choose_tap_cusps(n_loops, n_taps, rng)
+        # Ensure strict ordering: both axial projection AND Euclidean distance from p0 increase!
+        step = L / float(n_loops)
+        tap_records: List[Tuple[float, float, float, float]] = []  # (y_tap, t_side, tap_x, dx_out)
+        for ti, k_cusp in enumerate(cusps):
+            y_tap = y0 + k_cusp * step
+            t_side = float(tap_sides[ti]) if ti < len(tap_sides) else -1.0
+            if t_side >= 0.0:
+                has_bulge_tap = True
+                tap_ext = rng.uniform(7.0, 12.0)
+                tap_x = x_spine + amp + tap_ext
+                tap_records.append((y_tap, +1.0, tap_x, +1.0))
+            else:
+                tap_len = side_stub if lead_style == "side_exit" else rng.uniform(9.0, 14.5)
+                tap_x = x_spine - tap_len
+                tap_records.append((y_tap, -1.0, tap_x, -1.0))
+
+        # Safety check for 4-pin mixed-side taps: ensure dist(tap1, p0) < dist(tap2, p0) strictly
+        if len(tap_records) == 2:
+            d1_sq = (tap_records[0][2] - p0_l[0]) ** 2 + (tap_records[0][0] - p0_l[1]) ** 2
+            d2_sq = (tap_records[1][2] - p0_l[0]) ** 2 + (tap_records[1][0] - p0_l[1]) ** 2
+            if d1_sq >= d2_sq - 9.0:
+                # Match tap1 side to spine side so axial & Euclidean distances strictly agree
+                tap_len = side_stub if lead_style == "side_exit" else rng.uniform(9.0, 14.0)
+                tap_records[0] = (tap_records[0][0], -1.0, x_spine - tap_len, -1.0)
+                has_bulge_tap = any(tr[1] > 0.0 for tr in tap_records)
+
+        dot_r = max(2.0, min(3.4, coil_t * 1.05))
+        for y_tap, t_side, tap_x, dx_out in tap_records:
+            if t_side < 0.0:
+                ld.line(tap_x, y_tap, x_spine, y_tap, thickness=coil_t)
+                if rng.random() < 0.78:
+                    ld.circle(x_spine, y_tap, dot_r, thickness=-1)
+                lx_min = min(lx_min, tap_x - 2.0)
+            else:
+                # Bulge-side tap: crisp orthogonal wire from inter-loop cusp out past loop crests
+                ld.line(x_spine, y_tap, tap_x, y_tap, thickness=coil_t)
+                if rng.random() < 0.80:
+                    attach_x = x_spine + (0.0 if coil_style != "cursive" else amp * 0.12)
+                    ld.circle(attach_x, y_tap, dot_r, thickness=-1)
+                lx_max = max(lx_max, tap_x + 2.0)
+            pins_local.append((tap_x, y_tap))
+            dirs_local.append((dx_out, 0.0))
+
+    # 4) Optional standalone core line(s) on the bulge side (`+lx`, never crossing a bulge tap!)
+    if core_kind != "none" and not has_bulge_tap:
+        gap1 = rng.uniform(3.0, 5.5)
+        gap2 = rng.uniform(3.0, 5.0)
+        bar_t = max(2, coil_t)
+        cx1 = x_spine + amp + gap1
+        if core_kind == "double_bar":
+            cx2 = cx1 + gap2
+            ld.line(cx1, y0 + 1.0, cx1, y1 - 1.0, thickness=bar_t)
+            ld.line(cx2, y0 + 1.0, cx2, y1 - 1.0, thickness=bar_t)
+            lx_max = max(lx_max, cx2 + 3.0)
+        elif core_kind == "single_bar":
+            ld.line(cx1, y0 + 1.5, cx1, y1 - 1.5, thickness=bar_t)
+            lx_max = max(lx_max, cx1 + 3.0)
+        elif core_kind == "dashed":
+            _draw_dashed_local_line(ld, cx1, y0, cx1, y1, bar_t, dash_len=max(6.0, L / 7.0), gap_len=max(4.0, L / 11.0))
+            lx_max = max(lx_max, cx1 + 3.0)
+        elif core_kind == "tuning_arrow":
+            # Single Pioneer-style tuning arrow shaft along bulge side (like T3 in tile_04!)
+            ext = rng.uniform(8.0, 14.0)
+            if rng.random() < 0.5:
+                ld.line(cx1, y1 + 2.0, cx1, y0 - ext, thickness=bar_t)
+                ld.arrow_head(cx1, y0 - ext - 2.0, cx1, y1, length=9.5, width=6.5)
+                ly_min = min(ly_min, y0 - ext - 3.0)
+            else:
+                ld.line(cx1, y0 - 2.0, cx1, y1 + ext, thickness=bar_t)
+                ld.arrow_head(cx1, y1 + ext + 2.0, cx1, y0, length=9.5, width=6.5)
+                ly_max = max(ly_max, y1 + ext + 3.0)
+            lx_max = max(lx_max, cx1 + 4.0)
+
+    bx1, by1, bx2, by2 = ld.box_from_local(lx_min, ly_min, lx_max, ly_max)
+    pins_world = [ld.pt(px, py) for px, py in pins_local]
+    dirs_world = [ld.vec(dx, dy) for dx, dy in dirs_local]
+    # Ensure bbox encloses every visible keypoint with a small safety margin
+    for px, py in pins_world:
+        bx1 = min(bx1, px - 1.5)
+        by1 = min(by1, py - 1.5)
+        bx2 = max(bx2, px + 1.5)
+        by2 = max(by2, py + 1.5)
+
+    orient_axis = "V" if ld.rot_deg in (0, 180) else "H"
+    return PlacedSymbol(
+        "ind",
+        bx1,
+        by1,
+        bx2,
+        by2,
+        pins_world,
+        dirs_world,
+        label_hint=label_hint,
+        orient=orient_axis,
+    )
+
+
+def render_ind(
+    img,
+    cx,
+    cy,
+    orient,
+    style,
+    stroke,
+    ink,
+    rng: random.Random,
+    *,
+    rot_deg: Optional[int] = None,
+    n_taps: Optional[int] = None,
+    coil_style: Optional[str] = None,
+    n_loops: Optional[int] = None,
+    lead_style: Optional[str] = None,
+    tap_sides: Optional[Sequence[float]] = None,
+    allow_core: bool = True,
+    core_kind: Optional[str] = None,
+    max_span: Optional[float] = None,
+    label_hint: str = "",
+) -> PlacedSymbol:
+    """Render an independent standalone 2-pin, 3-pin, or 4-pin coil in any of the 4
+    canonical right-hand-rule rotations (`R0=0`, `R90=90`, `R180=180`, `R270=270`).
+
+    - Preserves full backwards compatibility with positional `(img, cx, cy, orient, style, stroke, ink, rng)`.
+    - Deliberately oversamples 3-pin (~27%) and 4-pin (~15%) tapped coils (~42% tapped total).
+    - Emits `PlacedSymbol("ind", ...)` with `(p0, p1[, tap1[, tap2]])` keypoints.
+    """
+    if rot_deg is None:
+        rot = rng.choice([0, 180]) if orient == "V" else rng.choice([90, 270])
+    else:
+        rot = int(rot_deg) % 360
+        if rot not in (0, 90, 180, 270):
+            rot = (round(rot / 90.0) * 90) % 360
+
     ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
 
-    if style == "pioneer":
-        variant = rng.choices(
-            ["pioneer_tall_arrow", "pioneer_asym_rf", "pioneer_double_arrow", "iron_core"],
-            weights=[0.36, 0.30, 0.20, 0.14],
-        )[0]
-    elif style == "classic_gif":
-        variant = rng.choices(
-            ["iron_core", "pioneer_tall_arrow", "pioneer_double_arrow"],
-            weights=[0.62, 0.23, 0.15],
-        )[0]
-    else:
-        variant = rng.choices(
-            ["pioneer_tall_arrow", "pioneer_asym_rf", "pioneer_double_arrow", "iron_core"],
-            weights=[0.32, 0.28, 0.18, 0.22],
-        )[0]
-
-    amp = rng.uniform(14.0, 21.0)
-    core_gap = rng.uniform(14.0, 24.0)
-    y_pri = -(amp + core_gap * 0.5)
-    y_sec = +(amp + core_gap * 0.5)
-    stub = 5.0
-
-    if variant == "pioneer_asym_rf":
-        # Authentic Pioneer RF/IF asymmetric transformer (T2/T4 in tile_02 & tile_03!):
-        # Primary: 6-8 cursive loops; Secondary: compact 2-4 cursive loops coupled across a long arrow shaft!
-        n1 = rng.choice([6, 7, 8])
-        n2 = rng.choice([2, 3, 4])
-        L1 = max(84.0, min(145.0, n1 * rng.uniform(14.0, 18.0)))
-        L2 = max(32.0, min(L1 * 0.65, n2 * rng.uniform(14.0, 17.5)))
-        hl = L1 * 0.5
-        hl2 = L2 * 0.5
-        sec_shift = rng.uniform(-(hl - hl2) * 0.6, (hl - hl2) * 0.6)
-        _draw_cursive_coil(ld, -hl, hl, y_pri, n1, amp, +1.0, max(2, stroke))
-        _draw_cursive_coil(ld, sec_shift - hl2, sec_shift + hl2, y_sec, n2, amp * 0.92, -1.0, max(2, stroke))
-        # Prominent tuning arrow shaft extending clearly beyond coils (teaches arrow tip != antenna!)
-        arrow_ext = rng.uniform(14.0, 26.0)
-        ld.line(-hl - 8, 0.0, hl + arrow_ext, 0.0, thickness=max(2, stroke))
-        ld.arrow_head(hl + arrow_ext + 2, 0.0, -hl, 0.0, length=12.0, width=7.5)
-        # Optional dashed shield can with hollow terminal rings (like T4 in tile_03!)
-        extra_pad_x = 6.0
-        extra_pad_y = 6.0
-        if rng.random() < 0.55:
-            sx1, sy1, sx2, sy2 = -hl - 10, y_pri - 14, hl + arrow_ext + 6, y_sec + 14
-            for (ax, ay, bx, by) in [(sx1, sy1, sx2, sy1), (sx2, sy1, sx2, sy2), (sx2, sy2, sx1, sy2), (sx1, sy2, sx1, sy1)]:
-                dist = math.hypot(bx - ax, by - ay)
-                n_seg = max(4, int(dist / 14))
-                for k in range(0, n_seg, 2):
-                    u0, u1 = k / n_seg, min(1.0, (k + 1.15) / n_seg)
-                    ld.line(ax + (bx - ax) * u0, ay + (by - ay) * u0, ax + (bx - ax) * u1, ay + (by - ay) * u1, thickness=max(2, stroke))
-            extra_pad_x = 12.0
-            extra_pad_y = 16.0
-        ld.line(-hl - stub, y_pri, -hl, y_pri, thickness=stroke)
-        ld.line(hl, y_pri, hl + stub, y_pri, thickness=stroke)
-        ld.line(sec_shift - hl2 - stub, y_sec, sec_shift - hl2, y_sec, thickness=stroke)
-        ld.line(sec_shift + hl2, y_sec, sec_shift + hl2 + stub, y_sec, thickness=stroke)
-        bx1, by1, bx2, by2 = ld.box_from_local(
-            -hl - stub - extra_pad_x,
-            y_pri - extra_pad_y,
-            max(hl + stub, hl + arrow_ext) + extra_pad_x,
-            y_sec + extra_pad_y,
-        )
-        pri1 = ld.pt(-hl - stub, y_pri)
-        pri2 = ld.pt(hl + stub, y_pri)
-        sec1 = ld.pt(sec_shift - hl2 - stub, y_sec)
-        sec2 = ld.pt(sec_shift + hl2 + stub, y_sec)
-        dirs = [ld.vec(-1, 0), ld.vec(1, 0), ld.vec(-1, 0), ld.vec(1, 0)]
-        return PlacedSymbol("transformer", bx1, by1, bx2, by2, [pri1, pri2, sec1, sec2], dirs, orient=orient)
-
-    if variant == "pioneer_tall_arrow":
-        n1 = rng.choice([5, 6, 7, 8, 9])
-        n2 = rng.choice([5, 6, 7, 8])
-        L = max(n1, n2) * rng.uniform(14.5, 18.5)
-        L = max(86.0, min(155.0, L))
-    else:
-        n1 = rng.choice([4, 5, 6, 7])
-        n2 = rng.choice([3, 4, 5, 6])
-        L = max(n1, n2) * rng.uniform(14.0, 19.0)
-        L = max(64.0, min(145.0, L))
-    hl = L * 0.5
-
-    if variant in ("pioneer_tall_arrow", "pioneer_double_arrow"):
-        _draw_cursive_coil(ld, -hl, hl, y_pri, n1, amp, +1.0, max(2, stroke))
-        _draw_cursive_coil(ld, -hl, hl, y_sec, n2, amp, -1.0, max(2, stroke))
-        if variant == "pioneer_tall_arrow":
-            arrow_ext = rng.uniform(12.0, 24.0)
-            ld.line(-hl - 8, 0.0, hl + arrow_ext, 0.0, thickness=max(2, stroke))
-            ld.arrow_head(hl + arrow_ext + 2, 0.0, -hl, 0.0, length=12.0, width=7.5)
+    # Choose authentic coil visual style
+    if coil_style is None:
+        if style == "pioneer":
+            coil_style = rng.choices(
+                ["cursive", "semicircular", "tight_scalloped", "elongated_if"],
+                weights=[0.46, 0.22, 0.16, 0.16],
+            )[0]
+        elif style == "classic_gif":
+            coil_style = rng.choices(
+                ["semicircular", "tight_scalloped", "cursive", "elongated_if"],
+                weights=[0.50, 0.26, 0.14, 0.10],
+            )[0]
         else:
-            ld.line(-hl - 4, -3.5, hl + 8, -3.5, thickness=max(2, stroke))
-            ld.arrow_head(hl + 10, -3.5, -hl, -3.5, length=9.0, width=6.0)
-            ld.line(hl + 4, 3.5, -hl - 8, 3.5, thickness=max(2, stroke))
-            ld.arrow_head(-hl - 10, 3.5, hl, 3.5, length=9.0, width=6.0)
+            coil_style = rng.choices(
+                ["semicircular", "tight_scalloped", "cursive", "elongated_if"],
+                weights=[0.32, 0.24, 0.26, 0.18],
+            )[0]
+
+    # Deliberately oversample 3-pin & 4-pin tapped coils (~42% tapped!)
+    if n_taps is None:
+        n_taps = rng.choices([0, 1, 2], weights=[0.58, 0.27, 0.15])[0]
+    n_taps = max(0, min(2, int(n_taps)))
+
+    # Choose loop count in [3..7] (ensure enough cusps for dual-tapped 4-pin coils)
+    if n_loops is None:
+        if coil_style == "elongated_if":
+            pool_loops = [5, 6, 7]
+        elif n_taps == 2:
+            pool_loops = [4, 5, 6, 7]
+        elif n_taps == 1:
+            pool_loops = [3, 4, 5, 6, 7]
+        else:
+            pool_loops = [3, 4, 5, 6, 7]
+        n_loops = rng.choice(pool_loops)
+    n_loops = max(3 if n_taps < 2 else 3, min(7, int(n_loops)))
+
+    is_thin_gif_choke = (style == "classic_gif" and coil_style == "semicircular" and n_taps == 0 and rng.random() < 0.65)
+    if is_thin_gif_choke:
+        pitch = rng.uniform(9.5, 13.5)
+        L = max(34.0, min(72.0, n_loops * pitch))
+        amp = rng.uniform(7.5, 12.5)
+        coil_t = rng.choice([1, 2, 2])
+    elif coil_style == "elongated_if":
+        pitch = rng.uniform(11.5, 15.0)
+        L = max(56.0, min(104.0, n_loops * pitch))
+        amp = rng.uniform(15.5, 22.0)
+        coil_t = max(2, stroke)
+    elif coil_style == "tight_scalloped":
+        pitch = rng.uniform(11.5, 15.5)
+        L = max(40.0, min(92.0, n_loops * pitch))
+        amp = rng.uniform(12.0, 18.5)
+        coil_t = max(2, stroke)
+    elif coil_style == "cursive":
+        pitch = rng.uniform(13.0, 17.5)
+        L = max(44.0, min(106.0, n_loops * pitch))
+        amp = rng.uniform(14.5, 22.0)
+        coil_t = max(2, stroke)
     else:
-        _draw_bump_coil(ld, -hl, hl, y_pri, n1, amp, +1.0, max(2, stroke))
-        _draw_bump_coil(ld, -hl, hl, y_sec, n2, amp, -1.0, max(2, stroke))
-        dashed_core = rng.random() < 0.3
-        for cy_bar in (-3.5, 3.5):
-            if dashed_core:
-                seg = L / 7.0
-                for k in range(0, 7, 2):
-                    ld.line(-hl + k * seg, cy_bar, min(hl, -hl + (k + 1.2) * seg), cy_bar, thickness=max(2, stroke))
+        pitch = rng.uniform(12.0, 17.0)
+        L = max(40.0, min(98.0, n_loops * pitch))
+        amp = rng.uniform(11.5, 18.0)
+        coil_t = max(2, stroke)
+
+    if max_span is not None and L > max_span:
+        scale_f = max(0.55, float(max_span) / max(1.0, L))
+        L = max(34.0, float(max_span))
+        amp = max(8.5, amp * min(1.0, scale_f + 0.18))
+
+    if lead_style is None:
+        lead_style = "axial"
+
+    # Choose tap exit sides (both spine `-1.0` and bulge `+1.0` sides!)
+    chosen_tap_sides: List[float] = []
+    if n_taps > 0:
+        if tap_sides is not None:
+            chosen_tap_sides = [float(s) for s in tap_sides]
+        elif n_taps == 1:
+            chosen_tap_sides = [rng.choices([-1.0, +1.0], weights=[0.55, 0.45])[0]]
+        else:
+            mode = rng.choices(["both_spine", "both_bulge", "mixed"], weights=[0.46, 0.34, 0.20])[0]
+            if mode == "both_spine":
+                chosen_tap_sides = [-1.0, -1.0]
+            elif mode == "both_bulge":
+                chosen_tap_sides = [+1.0, +1.0]
             else:
-                ld.line(-hl, cy_bar, hl, cy_bar, thickness=max(2, stroke))
-        if rng.random() < 0.55:
-            dot_x = -hl - 3 if rng.random() < 0.5 else hl + 3
-            ld.circle(dot_x, y_pri + 5, 2.5, thickness=-1)
-            ld.circle(-dot_x if rng.random() < 0.4 else dot_x, y_sec - 5, 2.5, thickness=-1)
+                # Put spine first and bulge second so dist(tap1, p0) < dist(tap2, p0) holds comfortably
+                chosen_tap_sides = [-1.0, +1.0] if rng.random() < 0.70 else [+1.0, -1.0]
 
-    ld.line(-hl - stub, y_pri, -hl, y_pri, thickness=stroke)
-    ld.line(hl, y_pri, hl + stub, y_pri, thickness=stroke)
-    ld.line(-hl - stub, y_sec, -hl, y_sec, thickness=stroke)
-    ld.line(hl, y_sec, hl + stub, y_sec, thickness=stroke)
+    has_bulge_tap = any(s > 0.0 for s in chosen_tap_sides)
+    resolved_core = "none"
+    if core_kind is not None:
+        resolved_core = "none" if has_bulge_tap else str(core_kind)
+    elif allow_core and not has_bulge_tap:
+        core_prob = 0.80 if is_thin_gif_choke else (0.45 if style in ("classic_gif", "yamaha") else 0.36)
+        if rng.random() < core_prob:
+            resolved_core = rng.choices(
+                ["double_bar", "single_bar", "dashed", "tuning_arrow"],
+                weights=[0.42, 0.16, 0.24, 0.18],
+            )[0]
 
-    extra_pad_x = 4.0
-    extra_pad_y = 5.0
-    if variant == "pioneer_double_arrow" and rng.random() < 0.50:
-        sx1, sy1, sx2, sy2 = -hl - 10, y_pri - 14, hl + 10, y_sec + 14
-        for (ax, ay, bx, by) in [(sx1, sy1, sx2, sy1), (sx2, sy1, sx2, sy2), (sx2, sy2, sx1, sy2), (sx1, sy2, sx1, sy1)]:
-            dist = math.hypot(bx - ax, by - ay)
-            n_seg = max(4, int(dist / 14))
-            for k in range(0, n_seg, 2):
-                u0 = k / n_seg
-                u1 = min(1.0, (k + 1.15) / n_seg)
-                ld.line(ax + (bx - ax) * u0, ay + (by - ay) * u0, ax + (bx - ax) * u1, ay + (by - ay) * u1, thickness=max(2, stroke))
-        extra_pad_x = 12.0
-        extra_pad_y = 16.0
-
-    bx1, by1, bx2, by2 = ld.box_from_local(
-        -hl - stub - extra_pad_x,
-        y_pri - extra_pad_y,
-        hl + stub + extra_pad_x + (14.0 if variant == "pioneer_tall_arrow" else 0.0),
-        y_sec + extra_pad_y,
+    return _render_single_winding_on_ld(
+        ld,
+        x_spine=0.0,
+        y_center=0.0,
+        L=L,
+        n_loops=n_loops,
+        amp=amp,
+        coil_style=coil_style,
+        lead_style=lead_style,
+        n_taps=n_taps,
+        tap_sides=chosen_tap_sides,
+        stroke=coil_t,
+        rng=rng,
+        stub=4.5,
+        side_stub=rng.uniform(7.0, 11.0),
+        core_kind=resolved_core,
+        label_hint=label_hint,
     )
-    pri1 = ld.pt(-hl - stub, y_pri)
-    pri2 = ld.pt(hl + stub, y_pri)
-    sec1 = ld.pt(-hl - stub, y_sec)
-    sec2 = ld.pt(hl + stub, y_sec)
-    dirs = [ld.vec(-1, 0), ld.vec(1, 0), ld.vec(-1, 0), ld.vec(1, 0)]
-    return PlacedSymbol("transformer", bx1, by1, bx2, by2, [pri1, pri2, sec1, sec2], dirs, orient=orient)
+
+
+def render_transformer_assembly(
+    img: np.ndarray,
+    cx: float,
+    cy: float,
+    orient: str,
+    style: str,
+    stroke: int,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    n_windings: Optional[int] = None,
+    core_style: Optional[str] = None,
+    shield_box: Optional[bool] = None,
+    add_tuning_cap: Optional[bool] = None,
+    base_rot_deg: Optional[int] = None,
+    force_tap_counts: Optional[Sequence[int]] = None,
+    triple_parallel_mode: Optional[bool] = None,
+) -> Tuple[List[PlacedSymbol], List[WireSeg], Tuple[float, float, float, float]]:
+    """Render a realistic 2-winding or 3-winding transformer / IF can emitting ONLY
+    independent `ind` (`class 3`) winding symbols (ZERO class 4 `transformer` boxes!)
+    plus an optional parallel tuning `cap` symbol and connecting wire segments.
+
+    Canonical facing orientations:
+      - Vertical (`base_rot_deg in {0, 180}`):   facing `R0 <-> R180` windings
+      - Horizontal (`base_rot_deg in {90, 270}`): facing `R90 <-> R270` windings
+
+    Returns `(symbols, extra_wires, assembly_bbox_xyxy)`.
+    """
+    if base_rot_deg is None:
+        base_rot = rng.choice([0, 180]) if orient == "V" else rng.choice([90, 270])
+    else:
+        base_rot = int(base_rot_deg) % 360
+
+    # Local frame of the transformer assembly:
+    #   Left side (`lx < 0`) windings bulge RIGHT (`+lx`, rot = base_rot)
+    #   Right side (`lx > 0`) windings bulge LEFT (`-lx`, rot = (base_rot + 180) % 360)
+    # Rotating the whole assembly by `base_rot = 90` or `270` produces exact `R90 <-> R270` horizontal transformers!
+    ld_asm = LocalDraw(img, cx, cy, rot_deg=base_rot, ink=ink)
+
+    if n_windings is None:
+        n_windings = rng.choices([2, 3], weights=[0.64, 0.36])[0]
+    n_windings = 3 if n_windings >= 3 else 2
+
+    if core_style is None:
+        if style == "pioneer":
+            core_style = rng.choices(
+                ["tuning_slug", "ferrite_dashed", "iron_double", "air"],
+                weights=[0.42, 0.24, 0.20, 0.14],
+            )[0]
+        elif style == "classic_gif":
+            core_style = rng.choices(
+                ["iron_double", "ferrite_dashed", "air", "tuning_slug"],
+                weights=[0.48, 0.24, 0.16, 0.12],
+            )[0]
+        else:
+            core_style = rng.choices(
+                ["iron_double", "ferrite_dashed", "tuning_slug", "air"],
+                weights=[0.30, 0.26, 0.28, 0.16],
+            )[0]
+
+    # Pick coil visual style shared by coupled windings
+    if style == "pioneer":
+        c_style = rng.choices(["cursive", "elongated_if", "semicircular", "tight_scalloped"], weights=[0.48, 0.24, 0.16, 0.12])[0]
+    elif style == "classic_gif":
+        c_style = rng.choices(["semicircular", "tight_scalloped", "cursive", "elongated_if"], weights=[0.48, 0.26, 0.16, 0.10])[0]
+    else:
+        c_style = rng.choices(["semicircular", "cursive", "elongated_if", "tight_scalloped"], weights=[0.30, 0.30, 0.22, 0.18])[0]
+
+    coil_t = max(2, stroke)
+    amp = rng.uniform(13.5, 19.5)
+    core_gap = rng.uniform(18.0, 28.0) if core_style != "air" else rng.uniform(15.0, 22.0)
+    half_gap = 0.5 * core_gap
+    side_stub = rng.uniform(7.0, 10.5)
+
+    # Plan winding specs: each tuple = (side_sign: -1 left/+1 right, x_spine_asm, y_center_asm, L, n_loops, amp_w, n_taps)
+    # Note: for a winding at `side_sign == -1`, its spine is at `-(half_gap + amp_w)` and loops bulge `+lx` toward `-half_gap`.
+    # For a winding at `side_sign == +1`, its spine is at `+(half_gap + amp_w)` and loops bulge `-lx` toward `+half_gap`.
+    winding_specs: List[Tuple[int, float, float, float, int, float, int]] = []
+
+    def _pick_winding_taps(max_taps: int = 2) -> int:
+        if max_taps == 0:
+            return 0
+        if max_taps == 1:
+            return rng.choices([0, 1], weights=[0.66, 0.34])[0]
+        return rng.choices([0, 1, 2], weights=[0.60, 0.27, 0.13])[0]
+
+    triple_parallel = False
+    if n_windings == 2:
+        n1 = rng.choice([4, 5, 6, 7])
+        asym = rng.random() < 0.38
+        n2 = rng.choice([3, 4]) if asym else rng.choice([4, 5, 6, 7])
+        pitch = rng.uniform(12.5, 16.5) if c_style != "elongated_if" else rng.uniform(11.5, 14.5)
+        L1 = max(52.0, min(116.0, n1 * pitch))
+        L2 = max(38.0, min(L1, n2 * pitch)) if asym else max(48.0, min(116.0, n2 * pitch))
+        y2_off = rng.uniform(-(L1 - L2) * 0.42, (L1 - L2) * 0.42) if L1 > L2 + 6.0 else 0.0
+        t1 = _pick_winding_taps(2 if n1 >= 4 else 1)
+        t2 = _pick_winding_taps(2 if n2 >= 4 else 1)
+        # Ensure strong tap diversity (~38-42% tapped windings overall)
+        winding_specs.append((-1, -(half_gap + amp), 0.0, L1, n1, amp, t1))
+        winding_specs.append((+1, +(half_gap + amp), y2_off, L2, n2, amp, t2))
+        core_y_lo = min(-0.5 * L1, y2_off - 0.5 * L2)
+        core_y_hi = max(+0.5 * L1, y2_off + 0.5 * L2)
+        x_core_centers = [0.0]
+    else:
+        # 3-winding transformer / IF can:
+        #   68% split-secondary (1 tall primary on left + 2 stacked secondaries on right, e.g. Pioneer T2 / power xfmr)
+        #   32% triple-parallel (3 parallel coupled windings across 2 core strips)
+        triple_parallel = (rng.random() < 0.32) if triple_parallel_mode is None else bool(triple_parallel_mode)
+        if not triple_parallel:
+            n_pri = rng.choice([5, 6, 7])
+            n_s1 = rng.choice([3, 4])
+            n_s2 = rng.choice([3, 4])
+            pitch = rng.uniform(12.0, 15.0)
+            L_s1 = max(36.0, min(56.0, n_s1 * pitch))
+            L_s2 = max(36.0, min(56.0, n_s2 * pitch))
+            stack_gap = rng.uniform(20.0, 28.0)
+            total_sec = L_s1 + L_s2 + stack_gap
+            L_pri = max(total_sec * rng.uniform(0.84, 1.02), n_pri * pitch)
+            L_pri = min(136.0, L_pri)
+            y_s1 = -0.5 * (L_s2 + stack_gap)
+            y_s2 = +0.5 * (L_s1 + stack_gap)
+            t_pri = _pick_winding_taps(2 if n_pri >= 4 else 1)
+            t_s1 = _pick_winding_taps(1)
+            t_s2 = _pick_winding_taps(1)
+            winding_specs.append((-1, -(half_gap + amp), 0.0, L_pri, n_pri, amp, t_pri))
+            winding_specs.append((+1, +(half_gap + amp), y_s1, L_s1, n_s1, amp * 0.94, t_s1))
+            winding_specs.append((+1, +(half_gap + amp), y_s2, L_s2, n_s2, amp * 0.94, t_s2))
+            core_y_lo = min(-0.5 * L_pri, y_s1 - 0.5 * L_s1)
+            core_y_hi = max(+0.5 * L_pri, y_s2 + 0.5 * L_s2)
+            x_core_centers = [0.0]
+        else:
+            # Triple-parallel: left (R0), middle (R180), right (R180 or R0) with clear gaps
+            amp_p = rng.uniform(12.0, 16.0)
+            gap_p = rng.uniform(18.0, 24.0)
+            n_a, n_b, n_c = rng.choice([4, 5, 6]), rng.choice([4, 5]), rng.choice([3, 4, 5])
+            pitch = rng.uniform(12.0, 15.5)
+            L_a = max(48.0, min(94.0, n_a * pitch))
+            L_b = max(44.0, min(90.0, n_b * pitch))
+            L_c = max(42.0, min(90.0, n_c * pitch))
+            # Center winding spine at x = +0.5*amp_p, loops go to -0.5*amp_p (facing left core at -0.5*amp_p - 0.5*gap_p)
+            x_core_l = -(0.5 * amp_p + 0.5 * gap_p)
+            x_core_r = +(0.5 * amp_p + 0.5 * gap_p)
+            x_spine_l = x_core_l - 0.5 * gap_p - amp_p
+            x_spine_m = +0.5 * amp_p  # faces left (-lx)
+            x_spine_r = x_core_r + 0.5 * gap_p + amp_p  # faces left (-lx) toward right core
+            t_a = _pick_winding_taps(2 if n_a >= 4 else 1)
+            t_b = 0  # Middle winding stays 2-pin axial so its leads never cross adjacent windings!
+            t_c = _pick_winding_taps(2 if n_c >= 4 else 1)
+            winding_specs.append((-1, x_spine_l, 0.0, L_a, n_a, amp_p, t_a))
+            winding_specs.append((+1, x_spine_m, 0.0, L_b, n_b, amp_p, t_b))
+            winding_specs.append((+1, x_spine_r, 0.0, L_c, n_c, amp_p, t_c))
+            core_y_lo = -0.5 * max(L_a, L_b, L_c)
+            core_y_hi = +0.5 * max(L_a, L_b, L_c)
+            x_core_centers = [x_core_l, x_core_r]
+
+    if force_tap_counts is not None:
+        updated_specs = []
+        for idx_w, sp in enumerate(winding_specs):
+            ft = int(force_tap_counts[idx_w]) if idx_w < len(force_tap_counts) else sp[6]
+            updated_specs.append((sp[0], sp[1], sp[2], sp[3], sp[4], sp[5], max(0, min(2, ft))))
+        winding_specs = updated_specs
+
+    # Decide shield box & optional parallel tuning capacitor
+    if shield_box is None:
+        shield_box = rng.random() < (0.48 if core_style in ("tuning_slug", "ferrite_dashed") else 0.24)
+    if add_tuning_cap is None:
+        add_tuning_cap = (not triple_parallel) and (rng.random() < 0.34)
+    if triple_parallel:
+        add_tuning_cap = False
+
+    # Pick which outer winding gets the tuning cap (prefer a 2-pin winding with L >= 50px so zero tap-cap overlap!)
+    cap_target_idx = -1
+    if add_tuning_cap:
+        untapped_tall = [i for i, sp in enumerate(winding_specs) if sp[6] == 0 and sp[3] >= 50.0]
+        if untapped_tall:
+            cap_target_idx = untapped_tall[0]
+        else:
+            untapped_any = [i for i, sp in enumerate(winding_specs) if sp[6] == 0]
+            if untapped_any:
+                cap_target_idx = untapped_any[0]
+                sp_c = winding_specs[cap_target_idx]
+                if sp_c[3] < 52.0:
+                    winding_specs[cap_target_idx] = (sp_c[0], sp_c[1], sp_c[2], 54.0, sp_c[4], sp_c[5], 0)
+            else:
+                sp0 = winding_specs[0]
+                winding_specs[0] = (sp0[0], sp0[1], sp0[2], max(54.0, sp0[3]), sp0[4], sp0[5], 0)
+                cap_target_idx = 0
+
+    # Render each winding as an independent `ind` PlacedSymbol with exact right-hand-rule rotation!
+    symbols: List[PlacedSymbol] = []
+    extra_wires: List[WireSeg] = []
+    asm_lx_min = 1e9
+    asm_ly_min = core_y_lo - 10.0
+    asm_lx_max = -1e9
+    asm_ly_max = core_y_hi + 10.0
+
+    for w_idx, (side_sign, x_sp_asm, y_c_asm, L_w, n_l, amp_w, n_t) in enumerate(winding_specs):
+        # Middle winding of triple-parallel uses axial leads so leads never cut into neighboring coils
+        is_mid_triple = triple_parallel and (w_idx == 1)
+        w_lead_style = "axial" if is_mid_triple else rng.choices(["side_exit", "axial"], weights=[0.78, 0.22])[0]
+        if w_idx == cap_target_idx:
+            w_lead_style = "side_exit"
+
+        # Compute winding's LocalDraw centered at its spine center `(x_sp_asm, y_c_asm)` in assembly coords!
+        wx_world, wy_world = ld_asm.pt(x_sp_asm, y_c_asm)
+        w_rot = base_rot if side_sign < 0 else (base_rot + 180) % 360
+        ld_w = LocalDraw(img, wx_world, wy_world, rot_deg=w_rot, ink=ink)
+
+        # Transformer taps exit the outer/spine side (`-1.0`) away from the core gap so wires never cross the core!
+        tap_sides_w = [-1.0] * n_t
+        lhint = "xfmr_primary" if w_idx == 0 else "xfmr_secondary"
+        sym = _render_single_winding_on_ld(
+            ld_w,
+            x_spine=0.0,
+            y_center=0.0,
+            L=L_w,
+            n_loops=n_l,
+            amp=amp_w,
+            coil_style=c_style,
+            lead_style=w_lead_style,
+            n_taps=n_t,
+            tap_sides=tap_sides_w,
+            stroke=coil_t,
+            rng=rng,
+            stub=5.0,
+            side_stub=side_stub,
+            core_kind="none",
+            label_hint=lhint,
+        )
+        symbols.append(sym)
+
+        # Track assembly local extents for core bars & optional dashed shield box
+        if side_sign < 0:
+            asm_lx_min = min(asm_lx_min, x_sp_asm - (side_stub + 4.0 if w_lead_style == "side_exit" else (14.0 if n_t > 0 else 4.0)))
+            asm_lx_max = max(asm_lx_max, x_sp_asm + amp_w + 4.0)
+        else:
+            asm_lx_min = min(asm_lx_min, x_sp_asm - amp_w - 4.0)
+            asm_lx_max = max(asm_lx_max, x_sp_asm + (side_stub + 4.0 if w_lead_style == "side_exit" else (14.0 if n_t > 0 else 4.0)))
+        asm_ly_min = min(asm_ly_min, y_c_asm - 0.5 * L_w - 8.0)
+        asm_ly_max = max(asm_ly_max, y_c_asm + 0.5 * L_w + 8.0)
+
+    # Draw core geometry in each core gap (OUTSIDE every individual winding's `ind` bbox!)
+    arrow_ext_top = 0.0
+    arrow_ext_bot = 0.0
+    bar_t = max(2, stroke)
+    for x_core in x_core_centers:
+        if core_style == "iron_double":
+            sep = rng.uniform(2.8, 4.2)
+            ld_asm.line(x_core - sep, core_y_lo + 1.0, x_core - sep, core_y_hi - 1.0, thickness=bar_t)
+            ld_asm.line(x_core + sep, core_y_lo + 1.0, x_core + sep, core_y_hi - 1.0, thickness=bar_t)
+            if rng.random() < 0.45 and len(x_core_centers) == 1:
+                # Classic phase polarity dots outside top loops
+                dot_y = core_y_lo + 5.0
+                ld_asm.circle(x_core - half_gap - amp - 3.5, dot_y, 2.3, thickness=-1)
+                ld_asm.circle(x_core + half_gap + amp + 3.5, dot_y, 2.3, thickness=-1)
+        elif core_style == "ferrite_dashed":
+            n_bars = rng.choice([1, 2])
+            offsets = [0.0] if n_bars == 1 else [-3.2, +3.2]
+            dash_l = max(7.0, (core_y_hi - core_y_lo) / 8.5)
+            gap_l = max(4.5, dash_l * 0.65)
+            for off in offsets:
+                _draw_dashed_local_line(ld_asm, x_core + off, core_y_lo, x_core + off, core_y_hi, bar_t, dash_len=dash_l, gap_len=gap_l)
+        elif core_style == "tuning_slug":
+            slug_variant = rng.choices(["pioneer_arrow", "double_arrow", "diag_slug"], weights=[0.46, 0.22, 0.32])[0]
+            if slug_variant == "pioneer_arrow":
+                ext = rng.uniform(12.0, 22.0)
+                if rng.random() < 0.5:
+                    ld_asm.line(x_core, core_y_hi + 4.0, x_core, core_y_lo - ext, thickness=bar_t)
+                    ld_asm.arrow_head(x_core, core_y_lo - ext - 2.0, x_core, core_y_hi, length=10.5, width=7.0)
+                    arrow_ext_top = max(arrow_ext_top, ext + 4.0)
+                else:
+                    ld_asm.line(x_core, core_y_lo - 4.0, x_core, core_y_hi + ext, thickness=bar_t)
+                    ld_asm.arrow_head(x_core, core_y_hi + ext + 2.0, x_core, core_y_lo, length=10.5, width=7.0)
+                    arrow_ext_bot = max(arrow_ext_bot, ext + 4.0)
+            elif slug_variant == "double_arrow":
+                ld_asm.line(x_core - 3.0, core_y_hi + 3.0, x_core - 3.0, core_y_lo - 10.0, thickness=bar_t)
+                ld_asm.arrow_head(x_core - 3.0, core_y_lo - 12.0, x_core - 3.0, core_y_hi, length=8.5, width=5.5)
+                ld_asm.line(x_core + 3.0, core_y_lo - 3.0, x_core + 3.0, core_y_hi + 10.0, thickness=bar_t)
+                ld_asm.arrow_head(x_core + 3.0, core_y_hi + 12.0, x_core + 3.0, core_y_lo, length=8.5, width=5.5)
+                arrow_ext_top = max(arrow_ext_top, 14.0)
+                arrow_ext_bot = max(arrow_ext_bot, 14.0)
+            else:
+                # Core bar(s) + diagonal variable tuning-slug arrow crossing across the core!
+                _draw_dashed_local_line(ld_asm, x_core, core_y_lo, x_core, core_y_hi, bar_t, dash_len=9.0, gap_len=5.5)
+                dx_a = rng.uniform(10.0, 14.0)
+                dy_a = min(22.0, (core_y_hi - core_y_lo) * 0.34)
+                ld_asm.line(x_core - dx_a, +dy_a, x_core + dx_a, -dy_a, thickness=bar_t)
+                ld_asm.arrow_head(x_core + dx_a + 1.5, -dy_a - 1.5, x_core - dx_a, +dy_a, length=9.0, width=6.0)
+        # `"air"` draws no core bars in the gap!
+
+    asm_ly_min = min(asm_ly_min, core_y_lo - arrow_ext_top - 4.0)
+    asm_ly_max = max(asm_ly_max, core_y_hi + arrow_ext_bot + 4.0)
+
+    # Optional parallel tuning capacitor wired cleanly across `cap_target_idx` winding (labeled as real `cap`!)
+    if cap_target_idx >= 0:
+        side_s, x_sp_t, y_c_t, L_t, _, _, _ = winding_specs[cap_target_idx]
+        cap_off = rng.uniform(38.0, 48.0)
+        cap_x_asm = x_sp_t + side_s * cap_off
+        cap_cx, cap_cy = ld_asm.pt(cap_x_asm, y_c_t)
+        # Render a crisp fixed parallel tuning capacitor directly (never a varcap diagonal colliding with coil/shield!)
+        cap_rot = (base_rot + 90) % 360  # plates perpendicular to winding axis!
+        ld_c = LocalDraw(img, cap_cx, cap_cy, rot_deg=cap_rot, ink=ink)
+        plate_h = rng.uniform(20.0, 28.0)
+        hh_c = 0.5 * plate_h
+        gap_c = rng.uniform(6.5, 10.5)
+        hg_c = 0.5 * gap_c
+        bar_w = rng.uniform(3.5, 6.0)
+        stub_c = 4.5
+        ld_c.rect(-hg_c - bar_w, -hh_c, -hg_c, hh_c, thickness=0, fill=ink)
+        ld_c.rect(hg_c, -hh_c, hg_c + bar_w, hh_c, thickness=0, fill=ink)
+        ld_c.line(-hg_c - bar_w - stub_c, 0.0, -hg_c - bar_w, 0.0, thickness=stroke)
+        ld_c.line(hg_c + bar_w, 0.0, hg_c + bar_w + stub_c, 0.0, thickness=stroke)
+        cbx1, cby1, cbx2, cby2 = ld_c.box_from_local(
+            -hg_c - bar_w - stub_c - 2.0, -hh_c - 3.5, hg_c + bar_w + stub_c + 2.0, hh_c + 3.5
+        )
+        cap_orient = "V" if base_rot in (0, 180) else "H"
+        cap_sym = PlacedSymbol(
+            "cap",
+            cbx1,
+            cby1,
+            cbx2,
+            cby2,
+            [ld_c.pt(-hg_c - bar_w - stub_c, 0.0), ld_c.pt(hg_c + bar_w + stub_c, 0.0)],
+            [ld_c.vec(-1.0, 0.0), ld_c.vec(1.0, 0.0)],
+            orient=cap_orient,
+        )
+        symbols.append(cap_sym)
+
+        # Wire the top & bottom leads of the winding straight out to the parallel tuning capacitor!
+        p_w0, p_w1 = symbols[cap_target_idx].pins[0], symbols[cap_target_idx].pins[1]
+        c_p0, c_p1 = cap_sym.pins[0], cap_sym.pins[1]
+        if math.hypot(p_w0[0] - c_p0[0], p_w0[1] - c_p0[1]) + math.hypot(p_w1[0] - c_p1[0], p_w1[1] - c_p1[1]) > (
+            math.hypot(p_w0[0] - c_p1[0], p_w0[1] - c_p1[1]) + math.hypot(p_w1[0] - c_p0[0], p_w1[1] - c_p0[1])
+        ):
+            c_p0, c_p1 = c_p1, c_p0
+        corner0 = ld_asm.pt(cap_x_asm, y_c_t - 0.5 * L_t if side_s < 0 else y_c_t + 0.5 * L_t)
+        corner1 = ld_asm.pt(cap_x_asm, y_c_t + 0.5 * L_t if side_s < 0 else y_c_t - 0.5 * L_t)
+        extra_wires.append(WireSeg(p_w0[0], p_w0[1], corner0[0], corner0[1], stroke, ink))
+        extra_wires.append(WireSeg(corner0[0], corner0[1], c_p0[0], c_p0[1], stroke, ink))
+        extra_wires.append(WireSeg(p_w1[0], p_w1[1], corner1[0], corner1[1], stroke, ink))
+        extra_wires.append(WireSeg(corner1[0], corner1[1], c_p1[0], c_p1[1], stroke, ink))
+
+        if side_s < 0:
+            asm_lx_min = min(asm_lx_min, cap_x_asm - hh_c - 6.0)
+        else:
+            asm_lx_max = max(asm_lx_max, cap_x_asm + hh_c + 6.0)
+
+    # Optional dashed IF-can shield box enclosing the assembly (kept strictly outside individual winding bboxes!)
+    if shield_box:
+        sx1 = asm_lx_min - 8.0
+        sy1 = asm_ly_min - 8.0
+        sx2 = asm_lx_max + 8.0
+        sy2 = asm_ly_max + 8.0
+        dash_l = rng.uniform(10.0, 15.0)
+        gap_l = rng.uniform(6.0, 9.5)
+        st = max(1, stroke)
+        _draw_dashed_local_line(ld_asm, sx1, sy1, sx2, sy1, st, dash_len=dash_l, gap_len=gap_l)
+        _draw_dashed_local_line(ld_asm, sx2, sy1, sx2, sy2, st, dash_len=dash_l, gap_len=gap_l)
+        _draw_dashed_local_line(ld_asm, sx2, sy2, sx1, sy2, st, dash_len=dash_l, gap_len=gap_l)
+        _draw_dashed_local_line(ld_asm, sx1, sy2, sx1, sy1, st, dash_len=dash_l, gap_len=gap_l)
+        asm_lx_min, asm_ly_min, asm_lx_max, asm_ly_max = sx1 - 3.0, sy1 - 3.0, sx2 + 3.0, sy2 + 3.0
+
+    asm_box = ld_asm.box_from_local(asm_lx_min, asm_ly_min, asm_lx_max, asm_ly_max)
+    return symbols, extra_wires, asm_box
+
+
+def render_transformer(
+    img: np.ndarray,
+    cx: float,
+    cy: float,
+    orient: str,
+    style: str,
+    stroke: int,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+) -> List[PlacedSymbol]:
+    """Backwards-compatible entry point returning independent `ind` winding symbols
+    (plus any internal tuning `cap`), emitting ZERO class 4 `transformer` boxes.
+    """
+    syms, extra_wires, _ = render_transformer_assembly(img, cx, cy, orient, style, stroke, ink, rng)
+    for w in extra_wires:
+        cv2.line(img, (int(round(w.x1)), int(round(w.y1))), (int(round(w.x2)), int(round(w.y2))), w.color, w.thickness, cv2.LINE_AA)
+    return syms
 
 
 def render_antenna(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
@@ -2749,11 +3375,22 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
                 elif anchor_type == "opamp":
                     fw, fh = 100, 82
                 elif anchor_type == "transformer":
-                    fw, fh = 76, 76
+                    fw, fh = 96, 92
                 else:
                     fw, fh = 48, 48
                 if not _can_place(acx - fw, acy - fh, acx + fw, acy + fh, pad=18.0):
                     continue
+                if anchor_type == "transformer":
+                    x_syms, x_wires, asm_box = render_transformer_assembly(
+                        img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng
+                    )
+                    symbols.extend(x_syms)
+                    wires.extend(x_wires)
+                    occupied_boxes.append(asm_box)
+                    for xs_ in x_syms:
+                        occupied_boxes.append((xs_.x1, xs_.y1, xs_.x2, xs_.y2))
+                    placed = True
+                    break
                 if anchor_type == "npn":
                     sym = render_bjt(img, acx, acy, False, archetype, base_stroke, ink, rng)
                 elif anchor_type == "pnp":
@@ -2770,8 +3407,6 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
                     sym = render_opamp(img, acx, acy, archetype, base_stroke, ink, rng)
                 elif anchor_type == "ic":
                     sym = render_ic(img, acx, acy, archetype, base_stroke, ink, rng)
-                elif anchor_type == "transformer":
-                    sym = render_transformer(img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng)
                 elif anchor_type == "voltage":
                     sym = render_voltage(img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng)
                 elif anchor_type == "crystal":
@@ -2877,7 +3512,18 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
                 elif ctype == "polcap":
                     sym = render_polcap(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
                 elif ctype == "ind":
-                    sym = render_ind(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
+                    sym = render_ind(
+                        img,
+                        mx,
+                        my,
+                        orient,
+                        archetype,
+                        base_stroke,
+                        c_ink,
+                        rng,
+                        lead_style="axial",
+                        max_span=max(40.0, span - 22.0),
+                    )
                 elif ctype == "diode":
                     # ~22% chance on long spans: place 2 stacked series bias diodes (like D3+D5 in tile_11!) so model never merges them into a resistor!
                     if span >= 108.0 and rng.random() < 0.22:
@@ -2926,6 +3572,10 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
 
                 for (epx, epy, (edx, edy)) in sym.extra_pins:
                     _route_pin_to_track(epx, epy, edx, edy)
+                # Route any middle taps (tap1, tap2) on 3-pin / 4-pin tapped inductors!
+                if sym.comp_type == "ind" and len(sym.pins) > 2:
+                    for (tpx, tpy), (tdx, tdy) in zip(sym.pins[2:], sym.pin_dirs[2:]):
+                        _route_pin_to_track(tpx, tpy, tdx, tdy)
                 return
 
         _add_wire(x1, y1, x2, y2, thickness=base_stroke)
@@ -3086,7 +3736,12 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
     def _place_label_near(sym: PlacedSymbol, idx: int):
         if sym.comp_type in ("gnd",):
             return
-        ref, val = random_component_label(sym.comp_type, idx, archetype, rng)
+        if sym.label_hint == "xfmr_secondary":
+            return
+        if sym.label_hint == "xfmr_primary":
+            ref, val = random_component_label("transformer", idx, archetype, rng)
+        else:
+            ref, val = random_component_label(sym.comp_type, idx, archetype, rng)
         if not ref and not val:
             return
         if sym.comp_type == "ic":
@@ -3181,7 +3836,8 @@ def generate_scene(seed: int, archetype: Optional[str] = None) -> Tuple[np.ndarr
     for sym in symbols:
         cid = CLASS_TO_ID[sym.comp_type]
         kps: List[Tuple[float, float, int]] = []
-        n_expected = CLASS_PIN_COUNT[sym.comp_type]
+        # Independent coil-winding contract: always allow up to 4 keypoints `(p0, p1, tap1, tap2)` for `ind`
+        n_expected = 4 if sym.comp_type == "ind" else CLASS_PIN_COUNT[sym.comp_type]
         for k in range(NUM_KEYPOINTS):
             if k < n_expected and k < len(sym.pins):
                 kps.append((float(sym.pins[k][0]), float(sym.pins[k][1]), KPT_VIS_VISIBLE))
@@ -3266,7 +3922,7 @@ def apply_scan_augmentations(
         dy1 = H - rng.randint(0, int(H * 0.08))
         ic_pad = 18
         for a in anns:
-            if a.class_id in (14, 15, IC_PIN_CLASS_ID):
+            if a.class_id in (14, 15, IC_PIN_CLASS_ID, IND_CLASS_ID):
                 dx0 = min(dx0, max(0, int(math.floor(a.x1)) - ic_pad))
                 dy0 = min(dy0, max(0, int(math.floor(a.y1)) - ic_pad))
                 dx1 = max(dx1, min(W, int(math.ceil(a.x2)) + ic_pad))
@@ -3351,9 +4007,303 @@ def apply_scan_augmentations(
         # Drop junctions/crossings/ic_pins whose center fell outside frame
         if a.class_id in (JUNCTION_CLASS_ID, CROSSING_CLASS_ID, IC_PIN_CLASS_ID) and not any_vis:
             continue
+        # Ensure `ind` windings always retain valid `(p0, p1)` endpoints and contiguous `(tap1, tap2)`
+        if a.class_id == IND_CLASS_ID:
+            if nkps[0][2] != KPT_VIS_VISIBLE or nkps[1][2] != KPT_VIS_VISIBLE:
+                continue
+            if nkps[2][2] == KPT_VIS_UNUSED and nkps[3][2] == KPT_VIS_VISIBLE:
+                nkps[2] = nkps[3]
+                nkps[3] = (0.0, 0.0, KPT_VIS_UNUSED)
         final_anns.append(Annotation(a.class_id, cx1, cy1, cx2, cy2, nkps))
 
     return img, final_anns
+
+
+# ---------------------------------------------------------------------------
+# Dedicated Coil & Multi-Winding Transformer Specialist Tile Generator (Wave 2)
+# ---------------------------------------------------------------------------
+
+def generate_coil_specialist_sample(
+    seed: int,
+    archetype: Optional[str] = None,
+    *,
+    apply_augmentations: bool = True,
+) -> Tuple[np.ndarray, List[Annotation]]:
+    """Generate a clean, zero-poisoning, coil-dense synthetic schematic tile for Wave 2
+    `build_dataset_v8_tiles1000.py` and `--coil-specialist` CLI training.
+
+    Contains:
+      - 1–2 multi-winding transformers / IF cans (2-winding & 3-winding, facing `R0<->R180`
+        vertical and `R90<->R270` horizontal, iron/ferrite/tuning-slug/air cores, optional
+        dashed shield box and labeled parallel tuning `cap`).
+      - 3–5 standalone inductors covering all 4 rotations (`R0`, `R90`, `R180`, `R270`),
+        all 4 styles (`semicircular`, `tight_scalloped`, `cursive`, `elongated_if`),
+        3–7 loops, with ~42% 3-pin/4-pin tapped windings (both spine & bulge tap exits).
+      - Clean contrast components (`res`, `cap`, `diode`, `zener`, `npn`, `pnp`, `njf`, `gnd`)
+        on a connected Manhattan bus with exact `junction` + `crossing` annotations.
+      - ZERO class 4 (`transformer`) boxes, ZERO unlabeled `cap_plus` marks, ZERO unlabeled
+        border terminal pads!
+    """
+    rng = random.Random(seed)
+    if archetype is None:
+        archetype = rng.choices(["pioneer", "yamaha", "classic_gif", "mixed_dense"], weights=[0.42, 0.22, 0.16, 0.20])[0]
+
+    W = rng.choice([832, 896, 960])
+    H = rng.choice([768, 832, 896])
+    base_stroke = rng.choices([2, 3], weights=[0.65, 0.35])[0] if archetype != "classic_gif" else rng.choices([1, 2], weights=[0.35, 0.65])[0]
+    bus_stroke = max(base_stroke + 1, rng.choice([3, 4, 5]))
+    bg_val = rng.randint(246, 255)
+    ink_val = rng.randint(0, 18)
+
+    if archetype == "yamaha" and rng.random() < 0.65:
+        img = np.full((H, W, 3), (bg_val - rng.randint(5, 12), bg_val - rng.randint(1, 4), bg_val), dtype=np.uint8)
+    elif rng.random() < 0.25:
+        img = np.full((H, W, 3), (bg_val - 5, bg_val - 2, bg_val), dtype=np.uint8)
+    else:
+        img = np.full((H, W, 3), bg_val, dtype=np.uint8)
+    ink = (ink_val, ink_val, ink_val)
+
+    # Optional vintage halftone stipple bands behind circuit ink
+    if (archetype == "pioneer" and rng.random() < 0.72) or (archetype == "mixed_dense" and rng.random() < 0.45):
+        draw_halftone_stipple_bands(img, rng)
+
+    # Manhattan routing tracks
+    n_cols = 6
+    n_rows = 5
+    xs = sorted([68.0 + (W - 136.0) * i / (n_cols - 1) + rng.uniform(-8.0, 8.0) for i in range(n_cols)])
+    ys = sorted([64.0 + (H - 136.0) * j / (n_rows - 1) + rng.uniform(-8.0, 8.0) for j in range(n_rows)])
+
+    wires: List[WireSeg] = []
+    symbols: List[PlacedSymbol] = []
+    occupied_boxes: List[Tuple[float, float, float, float]] = []
+
+    def _can_place(x1: float, y1: float, x2: float, y2: float, pad: float = 14.0) -> bool:
+        if x1 < 30 or y1 < 30 or x2 > W - 30 or y2 > H - 40:
+            return False
+        for b in occupied_boxes:
+            if _boxes_overlap((x1, y1, x2, y2), b, pad=pad):
+                return False
+        return True
+
+    def _add_wire(x1: float, y1: float, x2: float, y2: float, thickness: int = base_stroke):
+        if math.hypot(x2 - x1, y2 - y1) >= 1.5:
+            wires.append(WireSeg(float(x1), float(y1), float(x2), float(y2), int(thickness), ink))
+
+    # Top & bottom power/ground bus rails
+    _add_wire(xs[0], ys[0], xs[-1], ys[0], thickness=bus_stroke if rng.random() < 0.55 else base_stroke)
+    _add_wire(xs[0], ys[-1], xs[-1], ys[-1], thickness=bus_stroke)
+
+    # 1) Place 1-2 multi-winding transformers / IF cans cleanly spaced in opposite quadrants
+    n_xfmrs = rng.choices([1, 2], weights=[0.30, 0.70])[0]
+    quad_pairs = [
+        [(W * rng.uniform(0.24, 0.30), H * rng.uniform(0.27, 0.36)), (W * rng.uniform(0.70, 0.77), H * rng.uniform(0.60, 0.70))],
+        [(W * rng.uniform(0.24, 0.30), H * rng.uniform(0.60, 0.70)), (W * rng.uniform(0.70, 0.77), H * rng.uniform(0.27, 0.36))],
+    ]
+    xfmr_centers = rng.choice(quad_pairs)
+    rng.shuffle(xfmr_centers)
+    placed_xfmrs = 0
+    for (xcx, xcy) in xfmr_centers:
+        if placed_xfmrs >= n_xfmrs:
+            break
+        if not _can_place(xcx - 110, xcy - 100, xcx + 110, xcy + 100, pad=18.0):
+            continue
+        x_orient = "V" if (placed_xfmrs == 0) else "H"
+        if rng.random() < 0.5:
+            x_orient = "H" if x_orient == "V" else "V"
+        x_syms, x_wires, asm_box = render_transformer_assembly(
+            img, xcx, xcy, x_orient, archetype, base_stroke, ink, rng
+        )
+        symbols.extend(x_syms)
+        wires.extend(x_wires)
+        occupied_boxes.append(asm_box)
+        for s_ in x_syms:
+            occupied_boxes.append((s_.x1, s_.y1, s_.x2, s_.y2))
+        placed_xfmrs += 1
+
+    # 2) Place 4-5 standalone coils covering ALL 4 rotations (`R0`, `R90`, `R180`, `R270`)
+    candidate_spots: List[Tuple[float, float]] = []
+    for gx in np.linspace(115.0, W - 115.0, 5):
+        for gy in np.linspace(115.0, H - 120.0, 4):
+            candidate_spots.append((float(gx) + rng.uniform(-14.0, 14.0), float(gy) + rng.uniform(-12.0, 12.0)))
+    rng.shuffle(candidate_spots)
+
+    rots_cycle = [0, 90, 180, 270]
+    rng.shuffle(rots_cycle)
+    styles_cycle = ["semicircular", "tight_scalloped", "cursive", "elongated_if"]
+    rng.shuffle(styles_cycle)
+    target_standalone = rng.randint(4, 5)
+    placed_standalone = 0
+    for (scx, scy) in candidate_spots:
+        if placed_standalone >= target_standalone:
+            break
+        rot_d = rots_cycle[placed_standalone % 4]
+        fw, fh = (42.0, 62.0) if rot_d in (0, 180) else (62.0, 42.0)
+        if not _can_place(scx - fw, scy - fh, scx + fw, scy + fh, pad=18.0):
+            continue
+        c_st = styles_cycle[placed_standalone % 4]
+        l_st = rng.choices(["axial", "side_exit"], weights=[0.74, 0.26])[0]
+        sym = render_ind(
+            img,
+            scx,
+            scy,
+            "V" if rot_d in (0, 180) else "H",
+            archetype,
+            base_stroke,
+            ink,
+            rng,
+            rot_deg=rot_d,
+            coil_style=c_st,
+            lead_style=l_st,
+            max_span=96.0,
+        )
+        symbols.append(sym)
+        occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+        placed_standalone += 1
+
+    # 3) Place 3-5 contrast components (res, cap, diode, zener, bjt/jfet, gnd — NO polcap so zero unlabeled cap_plus!)
+    contrast_pool = ["res", "cap", "diode", "zener", "npn", "pnp", "njf"]
+    target_contrast = rng.randint(3, 5)
+    placed_contrast = 0
+    for (ccx, ccy) in candidate_spots:
+        if placed_contrast >= target_contrast:
+            break
+        ctype = rng.choice(contrast_pool)
+        fw, fh = (46.0, 46.0) if ctype in ("npn", "pnp", "njf") else (38.0, 32.0)
+        if not _can_place(ccx - fw, ccy - fh, ccx + fw, ccy + fh, pad=18.0):
+            continue
+        orient_c = rng.choice(["H", "V"])
+        if ctype == "res":
+            sym = render_res(img, ccx, ccy, orient_c, archetype, base_stroke, ink, rng)
+        elif ctype == "cap":
+            sym = render_cap(img, ccx, ccy, orient_c, archetype, base_stroke, ink, rng)
+        elif ctype == "diode":
+            sym = render_diode_or_zener(img, ccx, ccy, orient_c, False, archetype, base_stroke, ink, rng)
+        elif ctype == "zener":
+            sym = render_diode_or_zener(img, ccx, ccy, orient_c, True, archetype, base_stroke, ink, rng)
+        elif ctype == "npn":
+            sym = render_bjt(img, ccx, ccy, False, archetype, base_stroke, ink, rng)
+        elif ctype == "pnp":
+            sym = render_bjt(img, ccx, ccy, True, archetype, base_stroke, ink, rng)
+        else:
+            sym = render_jfet(img, ccx, ccy, False, archetype, base_stroke, ink, rng)
+        symbols.append(sym)
+        occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+        placed_contrast += 1
+
+    # Place 1-2 ground symbols off the bottom rail
+    for ci in rng.sample(range(n_cols), k=min(2, n_cols)):
+        gx = xs[ci] + rng.uniform(-12.0, 12.0)
+        gy = ys[-1] + rng.uniform(22.0, 30.0)
+        if _can_place(gx - 22.0, gy - 16.0, gx + 22.0, gy + 20.0, pad=8.0):
+            gsym = render_gnd(img, gx, gy, archetype, base_stroke, ink, rng)
+            symbols.append(gsym)
+            occupied_boxes.append((gsym.x1, gsym.y1, gsym.x2, gsym.y2))
+            _add_wire(gsym.pins[0][0], ys[-1], gsym.pins[0][0], gsym.pins[0][1], thickness=base_stroke)
+
+    # Add 2-3 clear vertical/horizontal trunk wires connecting top & bottom rails without crossing symbols
+    for ci in rng.sample(range(n_cols), k=min(3, n_cols)):
+        vx = xs[ci]
+        if not any(_segment_hits_box(vx, ys[0], vx, ys[-1], b, margin=5.0) for b in occupied_boxes):
+            _add_wire(vx, ys[0], vx, ys[-1], thickness=base_stroke)
+    for ri in range(1, n_rows - 1):
+        hy = ys[ri]
+        if not any(_segment_hits_box(xs[0], hy, xs[-1], hy, b, margin=5.0) for b in occupied_boxes):
+            _add_wire(xs[0], hy, xs[-1], hy, thickness=base_stroke)
+
+    # 4) Route every component pin outward to nearest clear Manhattan track
+    def _route_pin(px: float, py: float, dx: float, dy: float):
+        if px < 6 or px > W - 6 or py < 6 or py > H - 6:
+            return
+        if abs(dx) >= abs(dy):
+            cands = [x for x in xs if (x - px) * dx >= 14.0]
+            tx = min(cands, key=lambda x: abs(x - px)) if cands else max(22.0, min(W - 22.0, px + dx * rng.uniform(24.0, 56.0)))
+            for b in occupied_boxes:
+                if _boxes_overlap((px - 1, py - 1, px + 1, py + 1), b, pad=4.0):
+                    continue
+                if _segment_hits_box(px, py, tx, py, b, margin=2.0):
+                    tx = (b[0] - 10.0) if dx > 0 else (b[2] + 10.0)
+            if (tx - px) * dx >= 6.0:
+                _add_wire(px, py, tx, py, thickness=base_stroke)
+                if rng.random() < 0.70:
+                    ty = min(ys, key=lambda y: abs(y - py))
+                    if abs(ty - py) >= 12.0 and not any(_segment_hits_box(tx, py, tx, ty, b, margin=1.0) for b in occupied_boxes):
+                        _add_wire(tx, py, tx, ty, thickness=base_stroke)
+        else:
+            cands = [y for y in ys if (y - py) * dy >= 14.0]
+            ty = min(cands, key=lambda y: abs(y - py)) if cands else max(22.0, min(H - 22.0, py + dy * rng.uniform(24.0, 56.0)))
+            for b in occupied_boxes:
+                if _boxes_overlap((px - 1, py - 1, px + 1, py + 1), b, pad=4.0):
+                    continue
+                if _segment_hits_box(px, py, px, ty, b, margin=2.0):
+                    ty = (b[1] - 10.0) if dy > 0 else (b[3] + 10.0)
+            if (ty - py) * dy >= 6.0:
+                _add_wire(px, py, px, ty, thickness=base_stroke)
+                if rng.random() < 0.65:
+                    tx = min(xs, key=lambda x: abs(x - px))
+                    if abs(tx - px) >= 12.0 and not any(_segment_hits_box(px, ty, tx, ty, b, margin=1.0) for b in occupied_boxes):
+                        _add_wire(px, ty, tx, ty, thickness=base_stroke)
+
+    for sym in symbols:
+        for (px, py), (dx, dy) in zip(sym.pins, sym.pin_dirs):
+            _route_pin(px, py, dx, dy)
+        for (px, py, (dx, dy)) in sym.extra_pins:
+            _route_pin(px, py, dx, dy)
+
+    # Render all wires + resolve exact junctions/crossings
+    for w in wires:
+        cv2.line(img, (int(round(w.x1)), int(round(w.y1))), (int(round(w.x2)), int(round(w.y2))), w.color, w.thickness, cv2.LINE_AA)
+
+    jc_anns = resolve_intersections(img, wires, symbols, [], archetype, ink, rng, forced_crossing_prob=0.65)
+
+    # Add realistic RF/IF component labels cleanly outside symbol bodies
+    placed_text_boxes: List[Tuple[float, float, float, float]] = list(occupied_boxes)
+    for idx, sym in enumerate(symbols):
+        if sym.comp_type == "gnd" or sym.label_hint == "xfmr_secondary":
+            continue
+        if sym.label_hint == "xfmr_primary":
+            ref, val = random_component_label("transformer", idx, archetype, rng)
+        else:
+            ref, val = random_component_label(sym.comp_type, idx, archetype, rng)
+        txt = f"{ref} {val}".strip() if (val and rng.random() < 0.60) else ref
+        if not txt:
+            continue
+        cx_l = 0.5 * (sym.x1 + sym.x2)
+        cy_l = 0.5 * (sym.y1 + sym.y2)
+        tw_est = max(24.0, len(txt) * 8.0)
+        candidates = [
+            (cx_l, sym.y1 - 15.0),
+            (cx_l, sym.y2 + 16.0),
+            (sym.x2 + tw_est * 0.5 + 8.0, cy_l),
+            (sym.x1 - tw_est * 0.5 - 8.0, cy_l),
+        ]
+        for lx_c, ly_c in candidates:
+            tb = (lx_c - tw_est * 0.5, ly_c - 9.0, lx_c + tw_est * 0.5, ly_c + 9.0)
+            if tb[0] < 10 or tb[1] < 10 or tb[2] > W - 10 or tb[3] > H - 10:
+                continue
+            if not any(_boxes_overlap(tb, ob, pad=2.0) for ob in placed_text_boxes):
+                draw_text_pil_or_cv(img, txt, int(round(lx_c)), int(round(ly_c)), size=rng.randint(13, 17), bold=False, ink=ink, rng=rng, center=True)
+                placed_text_boxes.append(tb)
+                break
+
+    # Collect annotations (ZERO class 4 `transformer`, 4-keypoint `ind`)
+    anns: List[Annotation] = []
+    for sym in symbols:
+        cid = CLASS_TO_ID[sym.comp_type]
+        n_expected = 4 if sym.comp_type == "ind" else CLASS_PIN_COUNT[sym.comp_type]
+        kps: List[Tuple[float, float, int]] = []
+        for k in range(NUM_KEYPOINTS):
+            if k < n_expected and k < len(sym.pins):
+                kps.append((float(sym.pins[k][0]), float(sym.pins[k][1]), KPT_VIS_VISIBLE))
+            else:
+                kps.append((0.0, 0.0, KPT_VIS_UNUSED))
+        anns.append(Annotation(cid, sym.x1, sym.y1, sym.x2, sym.y2, kps))
+        if sym.ic_pin_anns:
+            anns.extend(sym.ic_pin_anns)
+    anns.extend(jc_anns)
+
+    if apply_augmentations:
+        img, anns = apply_scan_augmentations(img, anns, archetype, rng)
+    return img, anns
 
 
 # ---------------------------------------------------------------------------
@@ -3382,9 +4332,11 @@ def format_yolo_pose_lines(anns: List[Annotation], W: int, H: int) -> List[str]:
 
 
 def draw_debug_overlay(img: np.ndarray, anns: List[Annotation]) -> np.ndarray:
-    """Draw color-coded bboxes, class names, and named pin keypoints for visual QC."""
+    """Draw color-coded bboxes, class names, named pin keypoints, and right-hand-rule
+    coil orientation arrows (`p0 -> p1` + bulge normal `b = (d_y, -d_x)`) for visual QC.
+    """
     vis = img.copy()
-    pin_colors = [(0, 0, 255), (255, 0, 0), (0, 180, 0), (200, 0, 200)]
+    pin_colors = [(0, 0, 255), (255, 0, 0), (0, 175, 0), (210, 0, 210)]
     for a in anns:
         cname = CLASS_NAMES[a.class_id]
         x1, y1, x2, y2 = int(round(a.x1)), int(round(a.y1)), int(round(a.x2)), int(round(a.y2))
@@ -3405,16 +4357,189 @@ def draw_debug_overlay(img: np.ndarray, anns: List[Annotation]) -> np.ndarray:
         else:
             col = (210, 90, 210) if a.class_id == IC_PIN_CLASS_ID else ((60, 200, 110) if a.class_id == CRYSTAL_CLASS_ID else (230, 110, 0))
             cv2.rectangle(vis, (x1, y1), (x2, y2), col, 2)
-            cv2.putText(vis, cname, (x1, max(12, y1 - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
-            pnames = CLASS_PIN_NAMES[cname]
+            lbl_txt = cname
+            if a.class_id == IND_CLASS_ID and a.keypoints[0][2] == KPT_VIS_VISIBLE and a.keypoints[1][2] == KPT_VIS_VISIBLE:
+                p0 = (a.keypoints[0][0], a.keypoints[0][1])
+                p1 = (a.keypoints[1][0], a.keypoints[1][1])
+                rot_tag = coil_orientation_from_pins(p0, p1)
+                n_vis = sum(1 for _, _, kv in a.keypoints if kv == KPT_VIS_VISIBLE)
+                lbl_txt = f"ind {rot_tag} {n_vis}p"
+                # Directed p0 -> p1 arrow (cyan/teal)
+                cv2.arrowedLine(
+                    vis,
+                    (int(round(p0[0])), int(round(p0[1]))),
+                    (int(round(p1[0])), int(round(p1[1]))),
+                    (200, 180, 0),
+                    2,
+                    cv2.LINE_AA,
+                    tipLength=0.22,
+                )
+                # Bulge normal arrow b = (d_y, -d_x) from chord midpoint (bright orange)
+                bx, by = coil_bulge_normal_from_pins(p0, p1)
+                mx, my = 0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])
+                arrow_len = max(16.0, min(26.0, 0.35 * math.hypot(p1[0] - p0[0], p1[1] - p0[1])))
+                cv2.arrowedLine(
+                    vis,
+                    (int(round(mx)), int(round(my))),
+                    (int(round(mx + bx * arrow_len)), int(round(my + by * arrow_len))),
+                    (0, 130, 255),
+                    2,
+                    cv2.LINE_AA,
+                    tipLength=0.35,
+                )
+            cv2.putText(vis, lbl_txt, (x1, max(12, y1 - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, col, 1, cv2.LINE_AA)
+            pnames = IND_PIN_NAMES if cname == "ind" else CLASS_PIN_NAMES[cname]
             for idx, (kx, ky, kv) in enumerate(a.keypoints):
                 if kv == KPT_VIS_VISIBLE:
                     pc = pin_colors[idx % len(pin_colors)]
                     ix, iy = int(round(kx)), int(round(ky))
                     cv2.circle(vis, (ix, iy), 4, pc, -1)
                     if idx < len(pnames):
-                        cv2.putText(vis, pnames[idx], (ix + 4, iy - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.36, pc, 1, cv2.LINE_AA)
+                        cv2.putText(vis, pnames[idx], (ix + 4, iy - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.38, pc, 1, cv2.LINE_AA)
     return vis
+
+
+def save_coil_verification_mosaic(out_path: Path, base_seed: int = 202601) -> Path:
+    """Render a 4x4 (16-panel) visual verification mosaic of synthetic coils & multi-winding
+    transformers with `(p0, p1, tap1, tap2)` keypoints, directed `p0 -> p1` arrows, and
+    bulge-normal `b = (d_y, -d_x)` arrows drawn on every winding.
+    """
+    cell_w, cell_h = 420, 340
+    ink = (14, 14, 14)
+
+    def _sym_to_ann(sym: PlacedSymbol) -> Annotation:
+        cid = CLASS_TO_ID[sym.comp_type]
+        n_exp = 4 if sym.comp_type == "ind" else CLASS_PIN_COUNT[sym.comp_type]
+        kps = [
+            (float(sym.pins[k][0]), float(sym.pins[k][1]), KPT_VIS_VISIBLE)
+            if (k < n_exp and k < len(sym.pins))
+            else (0.0, 0.0, KPT_VIS_UNUSED)
+            for k in range(NUM_KEYPOINTS)
+        ]
+        return Annotation(cid, sym.x1, sym.y1, sym.x2, sym.y2, kps)
+
+    def _draw_ext_stubs(img_p: np.ndarray, syms: Sequence[PlacedSymbol], stroke_p: int = 2):
+        for s in syms:
+            for (px, py), (dx, dy) in zip(s.pins, s.pin_dirs):
+                cv2.line(
+                    img_p,
+                    (int(round(px)), int(round(py))),
+                    (int(round(px + dx * 24.0)), int(round(py + dy * 24.0))),
+                    ink,
+                    stroke_p,
+                    cv2.LINE_AA,
+                )
+
+    def _make_panel(title: str, fn, seed_i: int) -> np.ndarray:
+        rng_p = random.Random(seed_i)
+        raw_w, raw_h = 360, 320
+        raw_canvas = np.full((raw_h, raw_w, 3), 252, dtype=np.uint8)
+        syms, extra_wires = fn(raw_canvas, rng_p, raw_w * 0.5, raw_h * 0.5)
+        for w in extra_wires:
+            cv2.line(raw_canvas, (int(round(w.x1)), int(round(w.y1))), (int(round(w.x2)), int(round(w.y2))), w.color, w.thickness, cv2.LINE_AA)
+        _draw_ext_stubs(raw_canvas, syms, stroke_p=2)
+        anns_p = [_sym_to_ann(s) for s in syms]
+
+        # Zoom tightly around the rendered ink/symbols so every loop, core bar, tap, and arrow is huge & crisp!
+        bx0 = min(a.x1 for a in anns_p)
+        by0 = min(a.y1 for a in anns_p)
+        bx1 = max(a.x2 for a in anns_p)
+        by1 = max(a.y2 for a in anns_p)
+        # Include shield box / arrows / stubs by checking ink bounds
+        ink_ys, ink_xs = np.where(cv2.cvtColor(raw_canvas, cv2.COLOR_BGR2GRAY) < 220)
+        if len(ink_xs) > 0:
+            bx0 = min(bx0, float(ink_xs.min()))
+            by0 = min(by0, float(ink_ys.min()))
+            bx1 = max(bx1, float(ink_xs.max()))
+            by1 = max(by1, float(ink_ys.max()))
+        pad = 22.0
+        cx0 = max(0, int(math.floor(bx0 - pad)))
+        cy0 = max(0, int(math.floor(by0 - pad)))
+        cx1 = min(raw_w, int(math.ceil(bx1 + pad)))
+        cy1 = min(raw_h, int(math.ceil(by1 + pad)))
+        crop = raw_canvas[cy0:cy1, cx0:cx1]
+        ch, cw = crop.shape[:2]
+
+        header_h = 30
+        avail_w = cell_w - 20
+        avail_h = cell_h - header_h - 16
+        scale = min(2.45, avail_w / max(1.0, float(cw)), avail_h / max(1.0, float(ch)))
+        nw = max(1, int(round(cw * scale)))
+        nh = max(1, int(round(ch * scale)))
+        zoomed = cv2.resize(crop, (nw, nh), interpolation=cv2.INTER_CUBIC)
+
+        panel = np.full((cell_h, cell_w, 3), 252, dtype=np.uint8)
+        ox = (cell_w - nw) // 2
+        oy = header_h + (cell_h - header_h - nh) // 2
+        panel[oy : oy + nh, ox : ox + nw] = zoomed
+
+        scaled_anns: List[Annotation] = []
+        for a in anns_p:
+            nkps = [
+                ((kx - cx0) * scale + ox, (ky - cy0) * scale + oy, kv) if kv == KPT_VIS_VISIBLE else (0.0, 0.0, KPT_VIS_UNUSED)
+                for (kx, ky, kv) in a.keypoints
+            ]
+            scaled_anns.append(
+                Annotation(
+                    a.class_id,
+                    (a.x1 - cx0) * scale + ox,
+                    (a.y1 - cy0) * scale + oy,
+                    (a.x2 - cx0) * scale + ox,
+                    (a.y2 - cy0) * scale + oy,
+                    nkps,
+                )
+            )
+
+        vis = draw_debug_overlay(panel, scaled_anns)
+        cv2.rectangle(vis, (0, 0), (cell_w - 1, header_h - 1), (235, 238, 244), -1)
+        cv2.putText(vis, title, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (25, 25, 25), 1, cv2.LINE_AA)
+        cv2.rectangle(vis, (0, 0), (cell_w - 1, cell_h - 1), (170, 175, 185), 1)
+        return vis
+
+    panel_specs = [
+        # Row 1: Standalone 2-pin across ALL 4 rotations & ALL 4 styles + standalone core bars
+        ("1. 2-pin R0 | semicircular + iron core", lambda im, r, x, y: ([render_ind(im, x, y, "V", "classic_gif", 2, ink, r, rot_deg=0, n_taps=0, coil_style="semicircular", n_loops=5, core_kind="double_bar")], [])),
+        ("2. 2-pin R90 | tight_scalloped + dashed", lambda im, r, x, y: ([render_ind(im, x, y, "H", "mixed_dense", 2, ink, r, rot_deg=90, n_taps=0, coil_style="tight_scalloped", n_loops=4, core_kind="dashed")], [])),
+        ("3. 2-pin R180 | cursive + tuning arrow", lambda im, r, x, y: ([render_ind(im, x, y, "V", "pioneer", 2, ink, r, rot_deg=180, n_taps=0, coil_style="cursive", n_loops=5, core_kind="tuning_arrow")], [])),
+        ("4. 2-pin R270 | elongated_if (air)", lambda im, r, x, y: ([render_ind(im, x, y, "H", "pioneer", 2, ink, r, rot_deg=270, n_taps=0, coil_style="elongated_if", n_loops=6, core_kind="none")], [])),
+        # Row 2: Standalone 3-pin tapped across ALL 4 rotations (spine & bulge taps, center & off-center)
+        ("5. 3-pin R0 | center tap (spine)", lambda im, r, x, y: ([render_ind(im, x, y, "V", "pioneer", 2, ink, r, rot_deg=0, n_taps=1, coil_style="semicircular", n_loops=4, tap_sides=[-1.0], core_kind="none")], [])),
+        ("6. 3-pin R90 | off-center tap (bulge)", lambda im, r, x, y: ([render_ind(im, x, y, "H", "mixed_dense", 2, ink, r, rot_deg=90, n_taps=1, coil_style="tight_scalloped", n_loops=5, tap_sides=[+1.0], core_kind="none")], [])),
+        ("7. 3-pin R180 | tap (bulge, cursive)", lambda im, r, x, y: ([render_ind(im, x, y, "V", "pioneer", 2, ink, r, rot_deg=180, n_taps=1, coil_style="cursive", n_loops=5, tap_sides=[+1.0], core_kind="none")], [])),
+        ("8. 3-pin R270 | tap (spine, side_exit)", lambda im, r, x, y: ([render_ind(im, x, y, "H", "yamaha", 2, ink, r, rot_deg=270, n_taps=1, coil_style="semicircular", n_loops=6, lead_style="side_exit", tap_sides=[-1.0], core_kind="none")], [])),
+        # Row 3: Standalone 4-pin dual-tapped across ALL 4 rotations (spine, bulge, mixed!)
+        ("9. 4-pin R0 | dual-tap (spine)", lambda im, r, x, y: ([render_ind(im, x, y, "V", "pioneer", 2, ink, r, rot_deg=0, n_taps=2, coil_style="semicircular", n_loops=6, tap_sides=[-1.0, -1.0], core_kind="none")], [])),
+        ("10. 4-pin R90 | dual-tap (bulge)", lambda im, r, x, y: ([render_ind(im, x, y, "H", "mixed_dense", 2, ink, r, rot_deg=90, n_taps=2, coil_style="tight_scalloped", n_loops=6, tap_sides=[+1.0, +1.0], core_kind="none")], [])),
+        ("11. 4-pin R180 | dual-tap (mixed)", lambda im, r, x, y: ([render_ind(im, x, y, "V", "pioneer", 2, ink, r, rot_deg=180, n_taps=2, coil_style="cursive", n_loops=6, tap_sides=[-1.0, +1.0], core_kind="none")], [])),
+        ("12. 4-pin R270 | dual-tap (elongated)", lambda im, r, x, y: ([render_ind(im, x, y, "H", "pioneer", 2, ink, r, rot_deg=270, n_taps=2, coil_style="elongated_if", n_loops=7, tap_sides=[-1.0, -1.0], core_kind="none")], [])),
+        # Row 4: Multi-winding transformers & IF cans (2W/3W, V/H, ALL 4 core types, shield, tuning cap!)
+        ("13. 2W Vert Iron | R0<->R180 CT sec", lambda im, r, x, y: render_transformer_assembly(im, x, y, "V", "classic_gif", 2, ink, r, n_windings=2, core_style="iron_double", shield_box=False, add_tuning_cap=False, base_rot_deg=0, force_tap_counts=[0, 1])[:2]),
+        ("14. 2W Horiz Ferrite | R90<->R270 tap", lambda im, r, x, y: render_transformer_assembly(im, x, y, "H", "mixed_dense", 2, ink, r, n_windings=2, core_style="ferrite_dashed", shield_box=False, add_tuning_cap=False, base_rot_deg=90, force_tap_counts=[1, 0])[:2]),
+        ("15. 2W IF Can | Slug+Shield+TuneCap", lambda im, r, x, y: render_transformer_assembly(im, x, y, "V", "pioneer", 2, ink, r, n_windings=2, core_style="tuning_slug", shield_box=True, add_tuning_cap=True, base_rot_deg=0, force_tap_counts=[0, 1])[:2]),
+        ("16. 3W Split-Sec | Air Core + Taps", lambda im, r, x, y: render_transformer_assembly(im, x, y, "V", "pioneer", 2, ink, r, n_windings=3, core_style="air", shield_box=True, add_tuning_cap=False, base_rot_deg=0, force_tap_counts=[2, 0, 1], triple_parallel_mode=False)[:2]),
+    ]
+
+    panels = [_make_panel(title, fn, base_seed + idx * 31) for idx, (title, fn) in enumerate(panel_specs)]
+    rows = [np.hstack(panels[r * 4 : (r + 1) * 4]) for r in range(4)]
+    grid = np.vstack(rows)
+
+    # Top legend strip
+    legend_h = 38
+    legend = np.full((legend_h, grid.shape[1], 3), 245, dtype=np.uint8)
+    cv2.putText(
+        legend,
+        "Synthetic Independent Coil-Winding Verification (Class 3 `ind`, ZERO Class 4)  |  p0=Red  p1=Blue  tap1=Green  tap2=Magenta  |  Cyan=p0->p1  Orange=Bulge Normal b=(dy,-dx)",
+        (14, 25),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.58,
+        (20, 20, 20),
+        1,
+        cv2.LINE_AA,
+    )
+    out = np.vstack([legend, grid])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_path), out)
+    return out_path
 
 
 def save_sample_mosaic(out_path: Path, base_seed: int = 100001):
@@ -3448,8 +4573,11 @@ def save_sample_mosaic(out_path: Path, base_seed: int = 100001):
 # ---------------------------------------------------------------------------
 
 def _worker_generate_one(task: Tuple[int, str, str, str]) -> List[int]:
-    seed, img_path, lbl_path, split = task
-    img, anns = generate_scene(seed)
+    seed, img_path, lbl_path, kind = task
+    if kind == "coil_specialist":
+        img, anns = generate_coil_specialist_sample(seed)
+    else:
+        img, anns = generate_scene(seed)
     H, W = img.shape[:2]
     cv2.imwrite(img_path, img, [int(cv2.IMWRITE_PNG_COMPRESSION), 3])
     lines = format_yolo_pose_lines(anns, W, H)
@@ -3602,6 +4730,8 @@ def main():
     parser.add_argument("--val", type=int, default=300, help="Number of validation tiles")
     parser.add_argument("--out", type=str, default=str(REPO_ROOT / "training" / "dataset"), help="Dataset output directory")
     parser.add_argument("--mosaic", type=str, default=str(REPO_ROOT / "training" / "sample_mosaic.png"), help="2x2 verification mosaic path")
+    parser.add_argument("--coil-specialist", nargs="?", const=400, default=0, type=int, help="Number of dedicated coil-specialist training tiles to mix in (+10%% val)")
+    parser.add_argument("--coil-mosaic", type=str, default="", help="Optional path to save 4x4 coil & transformer verification mosaic")
     parser.add_argument("--gemini-ic-dir", type=str, default=str(REPO_ROOT / "training" / "gemini_ic_tiles"), help="Optional Gemini-generated IC tile dir to blend")
     parser.add_argument("--gemini-copies", type=int, default=18, help="Augmented train copies per Gemini IC tile")
     parser.add_argument("--workers", type=int, default=max(1, min(12, (os.cpu_count() or 8) - 2)), help="Parallel worker processes")
@@ -3635,10 +4765,29 @@ def main():
             str(out_dir / "labels" / "val" / f"{stem}.txt"),
             "val",
         ))
+    if args.coil_specialist > 0:
+        n_cs_train = int(args.coil_specialist)
+        n_cs_val = max(1, n_cs_train // 10)
+        for i in range(n_cs_train):
+            stem = f"coil_spec_train_{i:05d}"
+            tasks.append((
+                args.seed + 2_000_000 + i * 41 + 13,
+                str(out_dir / "images" / "train" / f"{stem}.png"),
+                str(out_dir / "labels" / "train" / f"{stem}.txt"),
+                "coil_specialist",
+            ))
+        for i in range(n_cs_val):
+            stem = f"coil_spec_val_{i:05d}"
+            tasks.append((
+                args.seed + 3_000_000 + i * 43 + 17,
+                str(out_dir / "images" / "val" / f"{stem}.png"),
+                str(out_dir / "labels" / "val" / f"{stem}.txt"),
+                "coil_specialist",
+            ))
 
     counts = [0] * len(CLASS_NAMES)
     total = len(tasks)
-    print(f"Generating {args.train} train + {args.val} val = {total} tiles using {args.workers} workers...")
+    print(f"Generating {args.train} train + {args.val} val (+{args.coil_specialist} coil-specialist) = {total} tiles using {args.workers} workers...")
 
     if args.workers <= 1:
         for idx, task in enumerate(tasks, 1):
@@ -3667,6 +4816,8 @@ def main():
 
     write_data_yaml(out_dir)
     save_sample_mosaic(Path(args.mosaic), base_seed=args.seed + 99991)
+    if args.coil_mosaic:
+        save_coil_verification_mosaic(Path(args.coil_mosaic), base_seed=args.seed + 202601)
 
     dt = time.time() - t0
     print(f"\nDone in {dt:.1f}s ({total / max(0.1, dt):.1f} tiles/s).")
