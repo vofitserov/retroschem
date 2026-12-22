@@ -91,7 +91,7 @@ def test_2pin_signed_world_axis_never_swaps_sides_across_all_4_rotations(
     Across ALL 4 rotations (R0, R90, R180, R270) — including R90 (where p1.x < p0.x)
     and R180/zener-R0 (where p1.y < p0.y) — LEFT image touch MUST bind to the LEFT
     world pin, RIGHT to RIGHT, TOP to TOP, BOTTOM to BOTTOM, even when YOLO p0/p1
-    keypoint labels are deliberately inverted or `phys_is_horiz` disagrees!
+    keypoint labels are deliberately inverted!
     """
     comp = ComponentModel(id="c1", refdes="X1", type=comp_type, value="1u", x=256, y=256, rotation=rotation)
     wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
@@ -120,29 +120,26 @@ def test_2pin_signed_world_axis_never_swaps_sides_across_all_4_rotations(
             PinTouch(x=256.0, y=280.0, net_name="NET_BOT", port_name="p0", side="B", dist=0, from_keypoint=True),
         ]
 
-    # Test with BOTH matching and contradicting `phys_is_horiz`
-    for phys_flag in (None, is_horiz, not is_horiz):
-        assigned = _assign_touches_to_world_pins(
-            0, el, comp, wpins, touches, {"NET_LEFT": {0, 1}, "NET_RIGHT": {0, 2}, "NET_TOP": {0, 1}, "NET_BOT": {0, 2}},
-            phys_is_horiz=phys_flag,
+    assigned = _assign_touches_to_world_pins(
+        0, el, comp, wpins, touches, {"NET_LEFT": {0, 1}, "NET_RIGHT": {0, 2}, "NET_TOP": {0, 1}, "NET_BOT": {0, 2}},
+    )
+    assert len(assigned) == 2
+    left_or_top_pin = min(wpins, key=lambda p: (p["x"], p["y"]))["name"]
+    right_or_bot_pin = max(wpins, key=lambda p: (p["x"], p["y"]))["name"]
+    if is_horiz:
+        assert assigned[left_or_top_pin] == "NET_LEFT", (
+            f"{comp_type} {rotation} swapped horizontal pins: {assigned}"
         )
-        assert len(assigned) == 2
-        left_or_top_pin = min(wpins, key=lambda p: (p["x"], p["y"]))["name"]
-        right_or_bot_pin = max(wpins, key=lambda p: (p["x"], p["y"]))["name"]
-        if is_horiz:
-            assert assigned[left_or_top_pin] == "NET_LEFT", (
-                f"{comp_type} {rotation} (phys={phys_flag}) swapped horizontal pins: {assigned}"
-            )
-            assert assigned[right_or_bot_pin] == "NET_RIGHT", (
-                f"{comp_type} {rotation} (phys={phys_flag}) swapped horizontal pins: {assigned}"
-            )
-        else:
-            assert assigned[left_or_top_pin] == "NET_TOP", (
-                f"{comp_type} {rotation} (phys={phys_flag}) swapped vertical pins: {assigned}"
-            )
-            assert assigned[right_or_bot_pin] == "NET_BOT", (
-                f"{comp_type} {rotation} (phys={phys_flag}) swapped vertical pins: {assigned}"
-            )
+        assert assigned[right_or_bot_pin] == "NET_RIGHT", (
+            f"{comp_type} {rotation} swapped horizontal pins: {assigned}"
+        )
+    else:
+        assert assigned[left_or_top_pin] == "NET_TOP", (
+            f"{comp_type} {rotation} swapped vertical pins: {assigned}"
+        )
+        assert assigned[right_or_bot_pin] == "NET_BOT", (
+            f"{comp_type} {rotation} swapped vertical pins: {assigned}"
+        )
 
 
 @pytest.mark.parametrize("comp_type", ["cap", "res", "ind"])
@@ -589,7 +586,7 @@ def test_real_tiles_zero_2pin_swaps_zero_body_crossings_and_transistor_wiring(
             ts = tr.comp_touches.get(idx, [])
             pm = _assign_touches_to_world_pins(
                 idx, el, comp, wps, ts, tr.net_to_comp_indices,
-                phys_is_horiz=tr.two_pin_is_horiz.get(idx), traced_segments=tr.traced_segments,
+                traced_segments=tr.traced_segments,
             )
             n0, n1 = pm.get(wps[0]["name"]), pm.get(wps[1]["name"])
             if n0 and n1 and n0 != n1:

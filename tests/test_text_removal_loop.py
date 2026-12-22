@@ -6,8 +6,7 @@ Closed-Loop Text-Removal Evaluator (`backend/self_improve/text_removal_loop.py`)
 Covers:
   1. Lazy pure-stdlib import invariant & 10-bucket root-cause taxonomy contract.
   2. Wire intersection, `+` crossing, T-junction, and L-corner preservation when
-     H/V text touches/crosses wires (both single-tile `extract_text_layer` and
-     large-sheet `mask_tile_ocr_tokens_safe` / `render_wire_safe_text_removed_preview`).
+     H/V text touches/crosses wires (`extract_text_layer`).
   3. Circuit symbol preservation across all 6 symbol families (resistor zigzags,
      European IEC rectangular walls, filled diode triangles, capacitor plates +
      electrolytic `+` polarity marks, multi-loop coils, and circular transistors)
@@ -45,13 +44,11 @@ from backend.self_improve.text_removal_loop import (
 )
 from backend.vector_decomp.layers import extract_background_layer, extract_text_layer
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vector_decomp.text_remover import (
     TextRemovalBox,
     is_plus_cross_cc,
-    mask_tile_ocr_tokens_safe,
     remove_text_from_schematic,
-    render_wire_safe_text_removed_preview,
     verify_and_clean_residual_text_pass2,
 )
 
@@ -161,7 +158,6 @@ def test_wire_intersection_and_t_corner_preservation_under_crossing_text():
     H/V wires, a `+` wire crossing, a T-junction, and an L-corner directly grazed or
     crossed by horizontal and vertical text must stay 100% 8-connected in `no_text_binary`,
     with zero invented pixels and strong text removal on both binary and grayscale canvases.
-    Also verifies large-sheet helpers (`mask_tile_ocr_tokens_safe`, `render_wire_safe_text_removed_preview`).
     """
     h, w = 420, 560
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -206,20 +202,6 @@ def test_wire_intersection_and_t_corner_preservation_under_crossing_text():
     assert _ink_retention_in_roi(binary, txt.no_text_binary, (70, 75, 165, 104)) < 0.15, "R101 not erased"
     assert _ink_retention_in_roi(binary, txt.no_text_binary, (245, 75, 325, 104)) < 0.15, "47K not erased"
     assert float(np.mean(txt.no_text_gray[215:246, 55:195])) >= 245.0, "2SC945A not whitened on no_text_gray"
-
-    # Verify large-sheet helpers (`mask_tile_ocr_tokens_safe` & `render_wire_safe_text_removed_preview`)
-    dummy_el = DetectedElement(id="e_res", comp_type="res", bbox=(20, 300, 50, 24), cx=45.0, cy=312.0)
-    tile_clean = mask_tile_ocr_tokens_safe(binary, txt.tokens, [dummy_el], gray=gray)
-    assert int(np.count_nonzero((tile_clean > 0) & (binary == 0))) == 0
-    assert _is_connected(tile_clean, (40, 110), (510, 110))
-    assert _is_connected(tile_clean, (380, 150), (510, 340))
-    assert _ink_retention_in_roi(binary, tile_clean, (50, 210, 205, 252)) < 0.10
-
-    prev_bgr = render_wire_safe_text_removed_preview(gray, scale=1.0, ocr_tokens=txt.tokens, elements=[dummy_el])
-    assert prev_bgr.shape == (h, w, 3)
-    # Horizontal wire at y=110 stays dark on preview while 2SC945A region whitens
-    assert float(np.mean(prev_bgr[110, 60:500])) < 80.0
-    assert float(np.mean(prev_bgr[215:246, 55:195])) >= 240.0
 
 
 # ===========================================================================

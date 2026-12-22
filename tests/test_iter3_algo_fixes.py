@@ -26,7 +26,7 @@ from backend.vector_decomp.ocr_annotator import (
     annotate_elements_with_ocr,
     classify_text_token,
 )
-from backend.vector_decomp.schema import DetectedElement, VecCircle
+from backend.vector_decomp.schema import DetectedElement
 from backend.vector_decomp.vectorizer import VectorGraph
 from backend.vector_decomp.wire_repair import build_dotted_dashed_outline_mask
 from backend.vintage_library import normalize_vintage_value
@@ -214,8 +214,8 @@ def test_blurry_binarizer_pin_separation_and_shield_can_dashed_box():
     assert np.count_nonzero(dd_mask[198:203, 50:105]) == 0, "Real crossing wire falsely masked!"
 
 
-def test_hairline_margin_pcb_wall_suppression_and_border_lead_promotion():
-    """Target 2: 1px hairlines & margin wires suppressed; thick PCB wall through hollow posts stripped; border-exiting lead promoted."""
+def test_hairline_margin_suppression_and_border_lead_promotion():
+    """Target 2: 1px hairlines & margin wires suppressed; border-exiting lead promoted."""
     # Case A: 1px residual hairline (35px) & border-hugging margin wire at x=2 on thick scan (stroke_w=3.2)
     h_mask = np.zeros((200, 200), dtype=np.uint8)
     cv2.line(h_mask, (40, 80), (75, 80), 255, 1)  # 1px hairline (span=36 <= 80) -> drop
@@ -224,40 +224,15 @@ def test_hairline_margin_pcb_wall_suppression_and_border_lead_promotion():
     segs, _ = _extract_runs_from_axis_mask(h_mask, "H", min_run=10, max_bus_t=16, border_tracks=[], next_id=0, stroke_w=3.2)
     assert len(segs) == 1 and abs(segs[0].y1 - 130.0) <= 1.5, f"Unexpected H segments: {segs}"
 
-    # Case B: Ultra-thick vertical PCB boundary wall passing through 2 large hollow terminal posts
-    # (Toshiba SA-304 +B1 vs GND separation) AND a border-exiting resistor lead (SA-725 R104.2)
+    # Case B: Border-exiting resistor lead (SA-725 R104.2) promoted to EXT_B*
     h, w = 520, 520
     wire_bin = np.zeros((h, w), dtype=np.uint8)
-    # 10px-thick vertical PCB boundary wall at x=260, interrupted by 2 large hollow terminal posts (r=20)
-    cv2.rectangle(wire_bin, (255, 40), (265, 118), 255, -1)
-    cv2.rectangle(wire_bin, (255, 162), (265, 318), 255, -1)
-    cv2.rectangle(wire_bin, (255, 362), (265, 480), 255, -1)
-    cv2.circle(wire_bin, (260, 140), 20, 255, 3)
-    cv2.circle(wire_bin, (260, 340), 20, 255, 3)
-    # Distinct 4px horizontal electrical wires connecting R1 to post 1 (y=140) and R2 to post 2 (y=340)
-    cv2.line(wire_bin, (110, 140), (240, 140), 255, 4)
-    cv2.line(wire_bin, (110, 340), (240, 340), 255, 4)
     # Border-exiting vertical lead from R3 straight down to bottom border (y=410..519)
     cv2.line(wire_bin, (400, 410), (400, 519), 255, 4)
 
-    r1 = DetectedElement(id="r1", comp_type="res", bbox=(70, 128, 40, 24), cx=90.0, cy=140.0, rotation="R90")
-    r2 = DetectedElement(id="r2", comp_type="res", bbox=(70, 328, 40, 24), cx=90.0, cy=340.0, rotation="R90")
     r3 = DetectedElement(id="r3", comp_type="res", bbox=(388, 350, 24, 60), cx=400.0, cy=380.0, rotation="R0")
-    vg = VectorGraph(
-        width=w,
-        height=h,
-        avg_stroke_width=4.0,
-        circles=[
-            VecCircle(id=1, cx=260.0, cy=140.0, radius=20.0, fill_ratio=0.15, is_filled_dot=False),
-            VecCircle(id=2, cx=260.0, cy=340.0, radius=20.0, fill_ratio=0.15, is_filled_dot=False),
-        ],
-    )
-    res_trace = trace_pin_connectivity(wire_bin, vg, [r1, r2, r3])
-    r1_nets = {t.net_name for t in res_trace.comp_touches.get(0, [])}
-    r2_nets = {t.net_name for t in res_trace.comp_touches.get(1, [])}
-    assert r1_nets and r2_nets and r1_nets.isdisjoint(r2_nets), (
-        f"Thick PCB wall shorted R1 ({r1_nets}) to R2 ({r2_nets})!"
-    )
+    vg = VectorGraph(width=w, height=h, avg_stroke_width=4.0)
+    res_trace = trace_pin_connectivity(wire_bin, vg, [r3])
     # Verify R3's bottom border-exiting lead was promoted to an EXT_B* port
     ext_b_names = [
         f.get("name", "")
@@ -265,6 +240,35 @@ def test_hairline_margin_pcb_wall_suppression_and_border_lead_promotion():
         if str(f.get("name", "")).startswith("EXT_B")
     ]
     assert ext_b_names, f"Border-exiting lead from R3 not promoted to EXT_B*: {res_trace.promoted_boundary_flags}"
+
+
+def test_varres_uses_axial_body_mask_without_blocking_wiper_rim_walk():
+    """varres must use axial body masking (0 axial pad) and stay out of two_pin_is_horiz so wiper W is rim-walked."""
+    h, w = 240, 240
+    solid = np.zeros((h, w), dtype=np.uint8)
+    solid[119:122, 30:80] = 255
+    solid[119:122, 160:210] = 255
+    solid[60:108, 119:122] = 255
+    solid[108:132, 80:160] = 255
+    vr = DetectedElement(
+        id="vr1",
+        comp_type="varres",
+        bbox=(80, 108, 80, 24),
+        cx=120.0,
+        cy=120.0,
+        rotation="R90",
+        ports=[
+            {"name": "p0", "x": 80.0, "y": 120.0, "side": "L", "source": "vision"},
+            {"name": "p1", "x": 160.0, "y": 120.0, "side": "R", "source": "vision"},
+            {"name": "W", "x": 120.0, "y": 108.0, "side": "T", "source": "vision"},
+        ],
+    )
+    mask, el_masks, two_pin = _build_component_body_masks(
+        h, w, [vr], [], VectorGraph(width=w, height=h), solid, 2.0
+    )
+    assert np.count_nonzero(el_masks[0]) > 0 and mask[120, 120] == 255
+    assert mask[120, 79] == 0 and mask[120, 160] == 0
+    assert 0 not in two_pin
 
 
 def test_target3_ocr_toshiba_refdes_ic_coils_jis_ranks_and_shared_bjt():

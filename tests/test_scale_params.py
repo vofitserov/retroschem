@@ -68,11 +68,11 @@ def test_scaling_at_alpha_one_with_2x_stroke():
 def test_area_power_two():
     ref = param("ref_stroke_w")
     with use_scale(ScaleContext(stroke_w=2.0 * ref)):
-        with override_params({"alpha_vec": 1.0}):
-            assert px("vec_opamp_tri_max_area") == pytest.approx(3600.0)  # kind=area -> 4x
-            assert area(100.0, "vec") == pytest.approx(400.0)
-            assert scaled(100.0, "vec", power=2) == pytest.approx(400.0)
-            assert px(100.0, "vec") == pytest.approx(200.0)
+        with override_params({"alpha_text_rm": 1.0}):
+            assert px("text_rm_min_box_area") == pytest.approx(320.0)  # kind=area -> 4x
+            assert area(100.0, "text_rm") == pytest.approx(400.0)
+            assert scaled(100.0, "text_rm", power=2) == pytest.approx(400.0)
+            assert px(100.0, "text_rm") == pytest.approx(200.0)
 
 
 def test_symbol_and_text_bases():
@@ -143,7 +143,6 @@ def test_color_presets_match_legacy_expressions():
         "highlight_loose": (((r - g) >= 18) & (r >= 95)) | (((r - b) >= 22) & (r >= 135) & (g >= 85)),
         "ic_red_pink": (r - g >= 24) & (r - b >= 20) & (r >= 105),
         "red_ink_text": (r - np.maximum(g, b) >= 30) & (r >= 100),
-        "ic_pink_halftone": (r - g) >= 12,
         "red_ink_dc_voltage": (r - np.maximum(g, b) >= 35) & (r >= 110),
         "pale_highlighter": ((r - b) >= 24) & (r >= 165) & (g >= 115),
     }
@@ -160,11 +159,11 @@ def test_color_presets_match_legacy_expressions():
 
 def test_color_params_are_overridable():
     bgr = _rand_bgr(1)
-    base = color.chromatic_mask(bgr, "ic_pink_halftone")
-    with override_params({"color_ic_halftone_min_rg": 200}):
-        tighter = color.chromatic_mask(bgr, "ic_pink_halftone")
+    base = color.chromatic_mask(bgr, "ic_red_pink")
+    with override_params({"color_ic_min_rg": 200}):
+        tighter = color.chromatic_mask(bgr, "ic_red_pink")
     assert tighter.sum() < base.sum()
-    assert np.array_equal(color.chromatic_mask(bgr, "ic_pink_halftone"), base)
+    assert np.array_equal(color.chromatic_mask(bgr, "ic_red_pink"), base)
 
 
 def test_scale_module_exports():

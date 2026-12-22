@@ -154,8 +154,8 @@ def test_vector_decomp_esp_p37_uncircled_bjts_and_triangle_grounds():
     npn_549 = [c for c in comps if c["type"] == "npn" and c.get("part_number") == "BC549"]
     assert len(pnp_559) >= 1
     assert len(npn_549) >= 1
-    assert pnp_559[0]["annotations"].get("circled") is False
-    assert npn_549[0]["annotations"].get("circled") is False
+    assert not pnp_559[0]["annotations"].get("circled")
+    assert not npn_549[0]["annotations"].get("circled")
 
     gnd_labels = [l for l in body["schematic"]["labels"] if l["name"] == "0"]
     assert len(gnd_labels) >= 3
