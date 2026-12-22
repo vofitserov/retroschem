@@ -1,6 +1,6 @@
 """
 Focused unit & integration verification tests for Issue 1:
-1. Zero downscaling in `_preprocess_vintage_image`, `extract_local_ocr_for_elements`,
+1. Zero downscaling in `_preprocess_vintage_image`, `extract_ocr_tokens`,
    and inside our 100% RapidOCR-free native ONNX `SchematicOCREngine` (`YoloTextDetector`).
 2. Vintage semiconductor/IC/diode OCR repair (`25C`->`2SC`, `IS2473`->`1S2473`, `ERCO1-02`->`ERC01-02`,
    `DeW06A`->`W06A`, `SA725`->`2SA725`, `25AB16`->`2SA816`), detached `x2`/`x4` merging,
@@ -30,7 +30,7 @@ from backend.vector_decomp.ocr_annotator import (
     _repair_noisy_refdes_pair,
     annotate_large_sheet_elements,
     classify_text_token,
-    extract_local_ocr_for_elements,
+    extract_ocr_tokens,
     parse_shared_legend,
 )
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
@@ -51,12 +51,12 @@ def test_preprocess_vintage_image_never_downscales_large_schematics():
     assert binary.shape == (2400, 3200)
 
 
-def test_schematic_ocr_engine_and_local_crops_never_downscale():
+def test_schematic_ocr_engine_and_native_crops_never_downscale():
     """
     Verify our 100% RapidOCR-free native ONNX `SchematicOCREngine` (`YoloTextDetector`)
     enforces `no_downscale is True` and that `_pad_crop_for_native_ocr` +
-    `extract_local_ocr_for_elements` NEVER downscale crops (even on non-multiple-of-32
-    dims or giant 1200+ DPI med_span > 140px).
+    `extract_ocr_tokens` NEVER downscale crops (even on non-multiple-of-32 dims or
+    large 1500x1900 canvases).
     """
     assert SchematicOCREngine.no_downscale is True
     eng = _get_ocr_engine()
@@ -91,64 +91,43 @@ def test_schematic_ocr_engine_and_local_crops_never_downscale():
         assert ph % 32 == 0 and pw % 32 == 0
 
     # Spy on `SchematicOCREngine.detect_boxes` & `YoloTextDetector.detect` during
-    # `extract_local_ocr_for_elements` on a giant-DPI sheet (med_span=180 > 140)
+    # `extract_ocr_tokens` on a large 1500x1900 canvas
     canvas = np.full((1500, 1900), 255, dtype=np.uint8)
     cv2.rectangle(canvas, (300, 400), (480, 480), 0, 3)
     cv2.rectangle(canvas, (700, 400), (880, 480), 0, 3)
     cv2.rectangle(canvas, (1100, 400), (1280, 480), 0, 3)
     cv2.putText(canvas, "2SC1312", (310, 370), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 0, 2, cv2.LINE_AA)
     cv2.putText(canvas, "ERC01-02", (710, 370), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 0, 2, cv2.LINE_AA)
-
-    elements = [
-        DetectedElement(id="e1", comp_type="npn", bbox=(300, 400, 180, 180), cx=390.0, cy=490.0, confidence=0.95),
-        DetectedElement(id="e2", comp_type="diode", bbox=(700, 400, 180, 180), cx=790.0, cy=490.0, confidence=0.95),
-        DetectedElement(id="e3", comp_type="res", bbox=(1100, 400, 180, 80), cx=1190.0, cy=440.0, confidence=0.95),
-    ]
+    binary = (canvas < 200).astype(np.uint8) * 255
 
     detect_boxes_shapes: List[Tuple[int, int]] = []
     yolo_detect_shapes: List[Tuple[int, int]] = []
-    workers = _get_ocr_worker_engines(2)
-    originals = []
-    for w_eng in workers:
-        orig_db = w_eng.detect_boxes
-        orig_yd = w_eng.detector.detect
-        originals.append((w_eng, orig_db, orig_yd))
+    orig_db = eng.detect_boxes
+    orig_yd = eng.detector.detect
 
-        def _make_db_spy(fn):
-            def _spy(img, *args, **kwargs):
-                detect_boxes_shapes.append((int(img.shape[0]), int(img.shape[1])))
-                return fn(img, *args, **kwargs)
-            return _spy
+    def _db_spy(img, *args, **kwargs):
+        detect_boxes_shapes.append((int(img.shape[0]), int(img.shape[1])))
+        return orig_db(img, *args, **kwargs)
 
-        def _make_yd_spy(fn):
-            def _spy(img, *args, **kwargs):
-                yolo_detect_shapes.append((int(img.shape[0]), int(img.shape[1])))
-                return fn(img, *args, **kwargs)
-            return _spy
+    def _yd_spy(img, *args, **kwargs):
+        yolo_detect_shapes.append((int(img.shape[0]), int(img.shape[1])))
+        return orig_yd(img, *args, **kwargs)
 
-        w_eng.detect_boxes = _make_db_spy(orig_db)
-        w_eng.detector.detect = _make_yd_spy(orig_yd)
+    eng.detect_boxes = _db_spy
+    eng.detector.detect = _yd_spy
 
     try:
-        toks = extract_local_ocr_for_elements(
-            canvas,
-            None,
-            elements,
-            target_tile_px=960,
-            max_workers=2,
-        )
+        toks, _ = extract_ocr_tokens(canvas, binary, is_dense_sheet=False)
     finally:
-        for w_eng, orig_db, orig_yd in originals:
-            w_eng.detect_boxes = orig_db
-            w_eng.detector.detect = orig_yd
+        eng.detect_boxes = orig_db
+        eng.detector.detect = orig_yd
 
-    assert detect_boxes_shapes, "Expected SchematicOCREngine.detect_boxes to run on synthetic high-DPI crop"
+    assert detect_boxes_shapes, "Expected SchematicOCREngine.detect_boxes to run on synthetic high-DPI canvas"
     assert yolo_detect_shapes == detect_boxes_shapes, (
-        "Expected YoloTextDetector.detect to receive identical native-resolution crops as detect_boxes"
+        "Expected YoloTextDetector.detect to receive identical native-resolution images as detect_boxes"
     )
-    # Elements span x=[300..1280], y=[400..580]; crops must stay at full native scale (never shrunk!)
-    assert max(w for _, w in yolo_detect_shapes) >= 600 and max(h for h, _ in yolo_detect_shapes) >= 350, (
-        f"Unexpectedly small/downscaled crop shapes passed to YoloTextDetector.detect: {yolo_detect_shapes}"
+    assert max(w for _, w in yolo_detect_shapes) >= 1900 and max(h for h, _ in yolo_detect_shapes) >= 1500, (
+        f"Unexpectedly small/downscaled image shapes passed to YoloTextDetector.detect: {yolo_detect_shapes}"
     )
     assert "rapidocr_onnxruntime" not in sys.modules
     texts = {t.text.upper() for t in toks}

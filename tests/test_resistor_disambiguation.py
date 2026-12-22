@@ -16,8 +16,8 @@ Disambiguation (`backend/vector_decomp/ocr_annotator.py`):
      and fractional wattage parentheticals (`1.5M(1/2)`, `150(5W)`).
    - Context-aware European RKM sub-ohm values (`R47` -> `0.47`, `R22` -> `0.22`) beside
      high-series RefDeses (`R721`, `R105`) without affecting low-series `R1..R99` stages.
-4. Color-aware red-ink DC bias voltage rejection (`bgr` kwarg on `extract_ocr_tokens` and
-   `extract_local_ocr_for_elements`) on synthetic red-on-white & real Yamaha/Toshiba crops.
+4. Color-aware red-ink DC bias voltage rejection (`bgr` kwarg on `extract_ocr_tokens`)
+   on synthetic red-on-white & real Yamaha/Toshiba crops.
 5. Joint dual-token `(RefDes, Value)` stack scoring & explicit-unit resistor value preference.
 6. Real-world integration gates on Pioneer SX-550 (`pioneer_sx550.png`) and Yamaha CR-620 tiles.
 """
@@ -36,12 +36,10 @@ from backend.cv_pipeline import _preprocess_vintage_image, extract_schematic_fro
 from backend.models import CVOptions
 from backend.vector_decomp.ocr_annotator import (
     _E24_BARE_RES_VALS,
-    _dedup_local_tokens,
     _extract_tokens_from_raw_box,
     annotate_elements_with_ocr,
     annotate_large_sheet_elements,
     classify_text_token,
-    extract_local_ocr_for_elements,
     extract_ocr_tokens,
 )
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
@@ -253,12 +251,7 @@ def test_anti_same_id_duplication_overlapping_vs_distinct_tokens():
     seam-clipped duplicate ('R220' + overlapping '220'), while ALLOWING it when two physically
     separate OCR tokens exist ('R220' above and a distinct '220' below).
     """
-    # 1. Overlapping seam-clipped duplicate ('R220' covering '220') -> deduped AND blocked in solver
-    t_ref = AnnotatedTextToken("R220", "R220", 130.0, 82.0, (100, 72, 60, 20), 0.86, "refdes", "res")
-    t_clip = AnnotatedTextToken("220", "220", 138.0, 82.0, (116, 72, 44, 20), 0.89, "value", None, 220.0)
-    deduped = _dedup_local_tokens([t_clip, t_ref])
-    assert len(deduped) == 1 and deduped[0].role == "refdes" and deduped[0].text == "R220"
-
+    # 1. Overlapping seam-clipped duplicate ('R220' covering '220') -> blocked in solver
     el_ov = DetectedElement(id="r_ov", comp_type="res", bbox=(105, 100, 50, 22), cx=130.0, cy=111.0)
     t_ref2 = AnnotatedTextToken("R220", "R220", 130.0, 82.0, (100, 72, 60, 20), 0.86, "refdes", "res")
     t_clip2 = AnnotatedTextToken("220", "220", 138.0, 82.0, (116, 72, 44, 20), 0.89, "value", None, 220.0)
@@ -399,13 +392,6 @@ def test_red_ink_dc_bias_voltage_rejection_synthetic_and_real():
         assert rt.role == "other", f"Red DC voltage {rt.text!r} must have role='other', got {rt.role!r}"
         assert getattr(rt, "extra", {}).get("dc_voltage_note") is True
         assert rt.parsed_value is None
-
-    # Also verify extract_local_ocr_for_elements(..., bgr=canvas) filters red DC voltages
-    dummy_el = DetectedElement(id="e1", comp_type="res", bbox=(200, 120, 48, 22), cx=224.0, cy=131.0)
-    local_toks = extract_local_ocr_for_elements(gray, binary, [dummy_el], bgr=canvas, max_workers=1)
-    local_red = [t for t in local_toks if getattr(t, "extra", {}).get("is_red_ink")]
-    assert len(local_red) >= 3, f"Expected >=3 red DC voltage tokens filtered in local OCR, got {local_red}"
-    assert all(t.role == "other" for t in local_red)
 
     # 2. Grayscale control: same text rendered in pure grayscale BGR must NOT be flagged as red ink
     gray_bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)

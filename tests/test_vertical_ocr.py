@@ -65,31 +65,27 @@ def test_clean_vertical_text_crop_erases_intruding_resistor_teeth():
     assert tight.shape[0] <= 32
 
 
-def test_dual_orientation_prefers_domain_zener_over_upside_down_gibberish():
-    class _MockEng:
-        def text_recognizer(self, imgs):
-            # First batch (0°): returns 'WZ 061' (0.72); second batch (180°): returns '190ZM' (0.76)
-            if not hasattr(self, "_called"):
-                self._called = True
-                return [("WZ 061", 0.72)], 0.01
-            return [("190ZM", 0.76)], 0.01
-
+def test_dual_orientation_prefers_domain_zener_over_upside_down_gibberish(monkeypatch):
+    monkeypatch.setattr("backend.vector_decomp.electronics_ocr.is_electronics_ocr_available", lambda: True)
     dummy_crop = np.full((32, 80, 3), 255, dtype=np.uint8)
     cv2.putText(dummy_crop, "WZ 061", (4, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (10, 10, 10), 2)
-    out = recognize_vertical_crops_dual_orientation(_MockEng(), [dummy_crop], classify_text_token)
+
+    # First half (0°): returns 'WZ 061' (0.72); second half (180°): returns '190ZM' (0.76)
+    monkeypatch.setattr(
+        "backend.vector_decomp.electronics_ocr.recognize_general_ocr_crops",
+        lambda imgs, **kwargs: [("WZ 061", 0.72), ("190ZM", 0.76)],
+    )
+    out = recognize_vertical_crops_dual_orientation(None, [dummy_crop], classify_text_token)
     assert len(out) == 1
     assert out[0][0] == "WZ 061"
 
     # Reverse case: if 0° reads upside-down gibberish '190ZM' (0.76) and 180° reads 'WZ 061' (0.72),
     # domain-scored dual-orientation MUST pick 'WZ 061'!
-    class _MockUpsideDownEng:
-        def text_recognizer(self, imgs):
-            if not hasattr(self, "_called"):
-                self._called = True
-                return [("190ZM", 0.76)], 0.01
-            return [("WZ 061", 0.72)], 0.01
-
-    out2 = recognize_vertical_crops_dual_orientation(_MockUpsideDownEng(), [dummy_crop], classify_text_token)
+    monkeypatch.setattr(
+        "backend.vector_decomp.electronics_ocr.recognize_general_ocr_crops",
+        lambda imgs, **kwargs: [("190ZM", 0.76), ("WZ 061", 0.72)],
+    )
+    out2 = recognize_vertical_crops_dual_orientation(None, [dummy_crop], classify_text_token)
     assert out2[0][0] == "WZ 061"
 
 

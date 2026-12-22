@@ -1,12 +1,12 @@
 """
 Centralized Tunable OCR Recall Configuration (`OCRRecallConfig`).
 
-Holds every detection, multi-scale, vertical-pass, electronics-OCR rescue,
-short-token verification, connected-component residual proposal, and
-`no_text_bin` safety-guard parameter for `ocr_annotator.py` and `vertical_ocr.py`.
+Holds every detection, short-token verification, connected-component residual
+proposal, `no_text_bin` safety-guard, and text-remover parameter for the OCR
+and text-removal pipeline.
 
 Runtime resolution order:
-  1. Explicit `config` kwarg passed to `extract_ocr_tokens` / `extract_local_ocr_for_elements`.
+  1. Explicit `config` kwarg passed to `extract_ocr_tokens`.
   2. Active override set via `ocr_recall_config_override(cfg)` (used during parameter sweeps / tests).
   3. Tuned JSON file at `backend/vector_decomp/ocr_recall_tuned.json` (if present on disk).
   4. Built-in legacy baseline defaults (`OCRRecallConfig()`).
@@ -30,53 +30,20 @@ TUNED_CONFIG_PATH: Path = Path(__file__).resolve().parent / "ocr_recall_tuned.js
 
 @dataclass
 class OCRRecallConfig:
-    """All tunable OCR recall parameters across DBNet H/V, upscale, eOCR rescue, and CC proposals."""
+    """All tunable OCR recall and text-removal parameters."""
 
-    # --- 1. Horizontal DBNet Detection & Recognition ---
-    det_db_thresh: float = 0.30          # DBNet pixel probability threshold (RapidOCR default: 0.30)
-    det_db_box_thresh: float = 0.36      # DBNet polygon box threshold
-    det_db_unclip_ratio: float = 1.60    # DBNet box expansion ratio
-    det_text_score: float = 0.35         # Minimum final RapidOCR CRNN score (without rescue)
-    det_keep_raw_score: float = 0.12     # Keep low-conf/CJK boxes down to this score for eOCR rescue
+    # --- 1. Detection Score Gate ---
+    det_text_score: float = 0.35                 # Minimum box score threshold for CC overlap masking
 
-    # --- 2. Vertical 90° CW DBNet Detection & Recognition ---
-    vert_det_db_thresh: float = 0.30
-    vert_box_thresh: float = 0.34
-    vert_unclip_ratio: float = 1.60
-    vert_text_score: float = 0.35
-    vert_min_aspect: float = 0.55        # Min rw/rh in 90° CW space (lowered to ~0.40 for 1-2 char vert labels)
-    always_run_vertical_pass: bool = False
-    run_vertical_on_dense_tiles: bool = False
-    vert_whiten_h_min_score: float = 0.45  # Min score of 0° horizontal box before whitening in 90° CW pass
-    vert_whiten_h_inset: int = 0           # Shrink whitened 0° box inward to protect grazed vertical glyphs
-
-    # --- 3. Multi-Scale Upscaled Pass (for tiny numbers, pin numbers, subscripts) ---
-    enable_upscale_pass: bool = False
-    upscale_factor: float = 1.50
-    upscale_max_dim: int = 1920
-    upscale_db_thresh: float = 0.24
-    upscale_box_thresh: float = 0.28
-    upscale_unclip_ratio: float = 1.75
-    upscale_run_vertical: bool = False
-    upscale_local_crops: bool = False
-
-    # --- 4. Short-Token, Single-Char & Bare-Number Retention ---
-    single_char_min_score: float = 0.72          # RapidOCR-only acceptance threshold for 1-char tokens
+    # --- 2. Short-Token, Single-Char & Bare-Number Retention ---
+    single_char_min_score: float = 0.72          # Acceptance threshold for 1-char tokens
     single_char_eocr_min_score: float = 0.72     # Verified electronics_ocr acceptance threshold for 1-char tokens
-    bare_num_min_score: float = 0.48             # RapidOCR-only acceptance threshold for bare unitless E24 ints
+    bare_num_min_score: float = 0.48             # Acceptance threshold for bare unitless E24 ints
     bare_num_eocr_min_score: float = 0.65        # Verified electronics_ocr acceptance threshold for bare numbers
     allow_single_digit_tokens: bool = True
     allow_single_letter_tokens: bool = True
 
-    # --- 5. Electronics-OCR General Rescue (low-conf / CJK / empty DBNet boxes) ---
-    enable_electronics_ocr_rescue: bool = False
-    eocr_rescue_trigger_score: float = 0.68      # Trigger eOCR rescue whenever RapidOCR score < this, empty, or non-ASCII
-    eocr_rescue_min_score: float = 0.70          # Min eOCR confidence to upgrade an ASCII box
-    eocr_rescue_empty_min_score: float = 0.82    # Stricter min eOCR confidence when RapidOCR was empty or pure CJK
-    eocr_rescue_upgrade_margin: float = 0.04     # Required score+bonus margin to replace a valid RapidOCR ASCII reading
-    eocr_rescue_vertical: bool = True            # Also apply eOCR dual-orientation rescue on vertical crops
-
-    # --- 6. Wire-Erased Connected-Component Residual Text Proposal Pass ---
+    # --- 3. Wire-Erased Connected-Component Residual Text Proposal Pass ---
     enable_cc_residual_pass: bool = False
     cc_min_wire_len: int = 38
     cc_min_glyph_h: int = 7
@@ -89,16 +56,14 @@ class OCRRecallConfig:
     cc_max_proposals_per_tile: int = 120
     cc_min_score: float = 0.76                   # Min eOCR confidence for multi-char CC residual tokens
     cc_min_score_single: float = 0.82            # Min eOCR confidence for single-digit / single-letter CC proposals
-    cc_cross_check_rapidocr: bool = True         # Allow high-conf RapidOCR agreement boost / verification
     cc_enable_vertical: bool = True
-    cc_enable_local_crops: bool = True
 
-    # --- 7. Safety Guards for Layer 3/4 `no_text_bin` Masking ---
+    # --- 4. Safety Guards for Layer 3/4 `no_text_bin` Masking ---
     erase_single_char_in_no_text_bin: bool = False
     erase_cc_residual_in_no_text_bin: bool = False
     erase_prose_in_no_text_bin: bool = True
 
-    # --- 8. Native YOLOv11n-Text + electronics_ocr Engine Controls ---
+    # --- 5. Native YOLOv11n-Text + electronics_ocr Engine Controls ---
     yolo_text_conf_thresh: float = 0.22
     yolo_text_iou_thresh: float = 0.45
     yolo_text_snap_boxes: bool = True
@@ -106,11 +71,8 @@ class OCRRecallConfig:
     native_eocr_min_score: float = 0.35
     native_eocr_erase_min_score: float = 0.50
     enable_merged_box_split: bool = True
-    enable_component_active_rescan: bool = True
-    component_active_rescan_refdes_min_score: float = 0.86
-    component_active_rescan_value_min_score: float = 0.88
 
-    # --- 9. Wire-Safe & Symbol-Safe Schematic Text Remover Controls ---
+    # --- 6. Wire-Safe & Symbol-Safe Schematic Text Remover Controls ---
     text_remover_erase_upscale: bool = True
     text_remover_erase_safe_single_char: bool = True
     text_remover_erase_safe_cc_residual: bool = True
