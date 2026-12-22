@@ -31,6 +31,7 @@ from .evaluation import (  # noqa: E402
 from .labeling import (  # noqa: E402
     CHECKSET_ADJUDICATE_PROMPT,
     CHECKSET_BASE_PROMPT,
+    COIL_WINDING_RELABEL_PROMPT,
     LABELING_PROMPTS,
     PIN_TABLE,
     TILES1000_ADJ_PROMPT,
@@ -79,6 +80,7 @@ def list_prompts(category: Optional[str] = None) -> List[PromptSpec]:
 __all__ = [
     "CHECKSET_ADJUDICATE_PROMPT",
     "CHECKSET_BASE_PROMPT",
+    "COIL_WINDING_RELABEL_PROMPT",
     "LAYOUT_EVAL_PROMPT_TEMPLATE",
     "OCR_PASS1_PROMPT_TEMPLATE",
     "OCR_PASS2_PROMPT_TEMPLATE",

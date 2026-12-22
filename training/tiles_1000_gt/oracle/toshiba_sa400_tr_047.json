@@ -146,24 +146,6 @@
    "confidence": "high"
   },
   {
-   "id": "E9",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0818,
-   "cy_norm": 0.2557,
-   "bbox_norm": [
-    0.0,
-    0.0,
-    0.1635,
-    0.5115
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E10",
    "type": "cap",
    "refdes": "C803",
@@ -324,6 +306,78 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1392,
+   "cy_norm": 0.035,
+   "bbox_norm": [
+    0.1171,
+    0.0,
+    0.1614,
+    0.0701
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E19",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0552,
+   "cy_norm": 0.1056,
+   "bbox_norm": [
+    0.0327,
+    0.0037,
+    0.0777,
+    0.2074
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E20",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1414,
+   "cy_norm": 0.3261,
+   "bbox_norm": [
+    0.1175,
+    0.1776,
+    0.1654,
+    0.4745
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E21",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0554,
+   "cy_norm": 0.394,
+   "bbox_norm": [
+    0.0327,
+    0.2925,
+    0.0781,
+    0.4954
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -333,21 +387,21 @@
     "E1",
     "E10",
     "E2",
+    "E20",
     "E3",
     "E4",
     "E5",
-    "E6",
-    "E9"
+    "E6"
    ],
    "pin_details": [
     "E1.p1",
     "E10.p0",
     "E2.cathode",
+    "E20.p1",
     "E3.anode",
     "E4.pin",
     "E5.pin",
-    "E6.t1",
-    "E9.sec1"
+    "E6.t1"
    ]
   },
   {
@@ -368,14 +422,14 @@
     "E12",
     "E13",
     "E14",
-    "E9"
+    "E20"
    ],
    "pin_details": [
     "E10.p1",
     "E12.pin",
     "E13.p0",
     "E14.gnd",
-    "E9.t6"
+    "E20.p1"
    ]
   },
   {
@@ -384,13 +438,13 @@
     "E13",
     "E16",
     "E17",
-    "E9"
+    "E20"
    ],
    "pin_details": [
     "E13.p1",
     "E16.pin",
     "E17.t1",
-    "E9.sec2"
+    "E20.p0"
    ]
   },
   {

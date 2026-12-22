@@ -56,24 +56,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "transformer",
-   "refdes": "T101",
-   "value": null,
-   "part_number": "GE10018",
-   "cx_norm": 0.3887,
-   "cy_norm": 0.545,
-   "bbox_norm": [
-    0.361,
-    0.471,
-    0.4165,
-    0.619
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E5",
    "type": "res",
    "refdes": "R103",
@@ -122,24 +104,6 @@
     0.6195,
     0.8535,
     0.645
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E8",
-   "type": "transformer",
-   "refdes": "T102",
-   "value": null,
-   "part_number": "GE10020",
-   "cx_norm": 0.9113,
-   "cy_norm": 0.6723,
-   "bbox_norm": [
-    0.866,
-    0.506,
-    0.9565,
-    0.8385
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -396,6 +360,78 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": "T101",
+   "value": null,
+   "part_number": "GE10018",
+   "cx_norm": 0.3763,
+   "cy_norm": 0.5443,
+   "bbox_norm": [
+    0.3607,
+    0.4685,
+    0.3919,
+    0.62
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "refdes": "T102",
+   "value": null,
+   "part_number": "GE10020",
+   "cx_norm": 0.879,
+   "cy_norm": 0.6281,
+   "bbox_norm": [
+    0.8659,
+    0.5123,
+    0.8921,
+    0.744
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E23",
+   "type": "ind",
+   "refdes": "T102",
+   "value": null,
+   "part_number": "GE10020",
+   "cx_norm": 0.9432,
+   "cy_norm": 0.626,
+   "bbox_norm": [
+    0.9283,
+    0.5109,
+    0.9581,
+    0.7411
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "refdes": "T102",
+   "value": null,
+   "part_number": "GE10020",
+   "cx_norm": 0.9415,
+   "cy_norm": 0.8044,
+   "bbox_norm": [
+    0.9273,
+    0.7712,
+    0.9557,
+    0.8377
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -423,7 +459,7 @@
     "E1.p1",
     "E13.7",
     "E16.p0",
-    "E4.t1",
+    "E4.tap1",
     "E5.p0"
    ]
   },
@@ -435,7 +471,7 @@
    ],
    "pin_details": [
     "E3.p0",
-    "E4.pri1"
+    "E4.p0"
    ]
   },
   {
@@ -488,7 +524,7 @@
     "E10.p0",
     "E13.5",
     "E3.p1",
-    "E4.pri2",
+    "E4.p1",
     "E5.p1"
    ]
   },
@@ -558,7 +594,7 @@
     "E22.p0",
     "E6.p0",
     "E7.p0",
-    "E8.pri1"
+    "E8.p0"
    ]
   },
   {
@@ -573,7 +609,18 @@
     "E15.5",
     "E6.p1",
     "E7.p1",
-    "E8.pri2"
+    "E8.p1"
+   ]
+  },
+  {
+   "net_id": "N14",
+   "members": [
+    "E23",
+    "E24"
+   ],
+   "pin_details": [
+    "E23.tap1",
+    "E24.p1"
    ]
   }
  ]

@@ -218,24 +218,6 @@
    "confidence": "high"
   },
   {
-   "id": "E13",
-   "type": "ind",
-   "refdes": "L6",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0025,
-   "cy_norm": 0.3397,
-   "bbox_norm": [
-    0.0,
-    0.321,
-    0.005,
-    0.3585
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
    "id": "E14",
    "type": "res",
    "refdes": "R2",

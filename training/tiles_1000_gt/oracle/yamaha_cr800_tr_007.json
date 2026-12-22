@@ -128,24 +128,6 @@
    "confidence": "high"
   },
   {
-   "id": "E8",
-   "type": "ind",
-   "refdes": "T105",
-   "value": null,
-   "part_number": "GE6057",
-   "cx_norm": 0.9417,
-   "cy_norm": 0.527,
-   "bbox_norm": [
-    0.9135,
-    0.509,
-    0.97,
-    0.545
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E9",
    "type": "res",
    "refdes": null,
@@ -452,20 +434,56 @@
    "confidence": "high"
   },
   {
+   "id": "E8",
+   "type": "ind",
+   "refdes": "T105",
+   "value": null,
+   "part_number": "GE6057",
+   "cx_norm": 0.941,
+   "cy_norm": 0.527,
+   "bbox_norm": [
+    0.9153,
+    0.5091,
+    0.9668,
+    0.5449
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
    "id": "E26",
-   "type": "transformer",
+   "type": "ind",
    "refdes": "T104",
    "value": null,
    "part_number": "GE6059",
-   "cx_norm": 0.547,
-   "cy_norm": 0.975,
+   "cx_norm": 0.5213,
+   "cy_norm": 0.9768,
    "bbox_norm": [
-    0.501,
-    0.95,
-    0.593,
+    0.5097,
+    0.9535,
+    0.5329,
     1.0
    ],
-   "is_partial_on_border": true,
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "refdes": "T104",
+   "value": null,
+   "part_number": "GE6059",
+   "cx_norm": 0.5702,
+   "cy_norm": 0.9768,
+   "bbox_norm": [
+    0.5578,
+    0.9535,
+    0.5827,
+    1.0
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   },
@@ -475,15 +493,15 @@
    "refdes": "T106",
    "value": null,
    "part_number": "GE6057",
-   "cx_norm": 0.945,
-   "cy_norm": 0.9855,
+   "cx_norm": 0.9477,
+   "cy_norm": 0.9843,
    "bbox_norm": [
-    0.912,
-    0.971,
-    0.978,
+    0.9021,
+    0.9685,
+    0.9934,
     1.0
    ],
-   "is_partial_on_border": true,
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }
@@ -606,7 +624,7 @@
    ],
    "pin_details": [
     "E24.p0",
-    "E26.pri1"
+    "E26.p0"
    ]
   },
   {

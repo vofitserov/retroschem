@@ -445,42 +445,6 @@
    "verify": null
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "bbox_norm": [
-    0.007,
-    0.4275,
-    0.043,
-    0.5535
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.025,
-     "y_norm": 0.428
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.025,
-     "y_norm": 0.553
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.0385,
-     "y_norm": 0.4895
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E16",
    "type": "npn",
    "bbox_norm": [
@@ -849,6 +813,46 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "bbox_norm": [
+    0.0069,
+    0.4269,
+    0.0469,
+    0.5547
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0375,
+     "y_norm": 0.5527
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0375,
+     "y_norm": 0.429
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.0453,
+     "y_norm": 0.4901
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1836,13 +1840,13 @@
    "net_id": "N2",
    "members": [
     "E10.p0",
-    "E15.p0"
+    "E15.p1"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E15.p1",
+    "E15.p0",
     "E19.p0"
    ]
   },
@@ -1921,7 +1925,7 @@
   {
    "net_id": "N13",
    "members": [
-    "E15.t1",
+    "E15.tap1",
     "E17.p1",
     "E18.p1",
     "E20.p1",
@@ -1956,7 +1960,13 @@
   "n_text_disputed": 2,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 367.2
+  "seconds": 367.2,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

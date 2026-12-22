@@ -470,42 +470,6 @@
    "confidence": "high"
   },
   {
-   "id": "E27",
-   "type": "ind",
-   "refdes": "L102",
-   "value": "8.2 mH",
-   "part_number": null,
-   "cx_norm": 0.1812,
-   "cy_norm": 0.3432,
-   "bbox_norm": [
-    0.173,
-    0.3125,
-    0.1895,
-    0.374
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E28",
-   "type": "ind",
-   "refdes": "L103",
-   "value": "8.2 mH",
-   "part_number": null,
-   "cx_norm": 0.2432,
-   "cy_norm": 0.3432,
-   "bbox_norm": [
-    0.235,
-    0.3125,
-    0.2515,
-    0.374
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E29",
    "type": "res",
    "refdes": "R143",
@@ -882,6 +846,42 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E27",
+   "type": "ind",
+   "refdes": "L102",
+   "value": "8.2 mH",
+   "part_number": null,
+   "cx_norm": 0.1813,
+   "cy_norm": 0.3439,
+   "bbox_norm": [
+    0.1731,
+    0.3119,
+    0.1894,
+    0.3759
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "refdes": "L103",
+   "value": "8.2 mH",
+   "part_number": null,
+   "cx_norm": 0.243,
+   "cy_norm": 0.3436,
+   "bbox_norm": [
+    0.2349,
+    0.3109,
+    0.2512,
+    0.3763
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -954,7 +954,7 @@
    ],
    "pin_details": [
     "E21.p1",
-    "E27.p0"
+    "E27.p1"
    ]
   },
   {
@@ -978,7 +978,7 @@
    ],
    "pin_details": [
     "E22.p1",
-    "E28.p0"
+    "E28.p1"
    ]
   },
   {
@@ -997,8 +997,8 @@
     "E10.p1",
     "E23.E",
     "E24.B",
-    "E27.p1",
-    "E28.p1",
+    "E27.p0",
+    "E28.p0",
     "E29.p1",
     "E30.neg",
     "E31.neg"

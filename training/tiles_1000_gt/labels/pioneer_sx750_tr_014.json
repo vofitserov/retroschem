@@ -341,77 +341,6 @@
    "verify": null
   },
   {
-   "id": "E12",
-   "type": "transformer",
-   "bbox_norm": [
-    0.737,
-    0.0,
-    0.8405,
-    0.5915
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.757,
-     "y_norm": 0.164
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.7555,
-     "y_norm": 0.3635
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.8225,
-     "y_norm": 0.21
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.825,
-     "y_norm": 0.359
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.738,
-     "y_norm": 0.2675
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.7465,
-     "y_norm": 0.197
-    },
-    {
-     "name": "t3",
-     "x_norm": 0.748,
-     "y_norm": 0.3
-    },
-    {
-     "name": "t4",
-     "x_norm": 0.7905,
-     "y_norm": 0.363
-    },
-    {
-     "name": "t5",
-     "x_norm": 0.82,
-     "y_norm": 0.42
-    },
-    {
-     "name": "t6",
-     "x_norm": 0.82,
-     "y_norm": 0.58
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E13",
    "type": "ext_port",
    "bbox_norm": [
@@ -934,6 +863,46 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "bbox_norm": [
+    0.735,
+    0.0,
+    0.7774,
+    0.1413
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7584,
+     "y_norm": 0.0
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7535,
+     "y_norm": 0.1371
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.74,
+     "y_norm": 0.0702
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1865,21 +1834,21 @@
    "net_id": "N3",
    "members": [
     "E10.pin",
-    "E12.pri1",
+    "E12.p1",
     "E9.t2"
    ]
   },
   {
    "net_id": "N4",
    "members": [
-    "E12.sec1",
+    "E12.p1",
     "E7.p1"
    ]
   },
   {
    "net_id": "N5",
    "members": [
-    "E12.t3",
+    "E12.p1",
     "E13.pin",
     "E14.anode",
     "E15.cathode",
@@ -1920,20 +1889,13 @@
   {
    "net_id": "N9",
    "members": [
-    "E12.t5",
+    "E12.p1",
     "E25.t2",
     "E26.pin"
    ]
   },
   {
    "net_id": "N10",
-   "members": [
-    "E12.t6",
-    "E24.gnd"
-   ]
-  },
-  {
-   "net_id": "N11",
    "members": [
     "E25.t1",
     "E29.pin"
@@ -1955,7 +1917,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.965,
-  "seconds": 785.1
+  "seconds": 785.1,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

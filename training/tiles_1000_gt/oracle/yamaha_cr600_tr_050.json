@@ -56,24 +56,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.7135,
-   "cy_norm": 0.0123,
-   "bbox_norm": [
-    0.699,
-    0.0,
-    0.728,
-    0.0245
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E5",
    "type": "ext_port",
    "refdes": null,
@@ -252,6 +234,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.7144,
+   "cy_norm": 0.0113,
+   "bbox_norm": [
+    0.7022,
+    0.0,
+    0.7265,
+    0.0226
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [

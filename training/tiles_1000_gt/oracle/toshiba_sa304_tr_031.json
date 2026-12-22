@@ -20,24 +20,6 @@
    "confidence": "medium"
   },
   {
-   "id": "E2",
-   "type": "transformer",
-   "refdes": "T06",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.6442,
-   "cy_norm": 0.0278,
-   "bbox_norm": [
-    0.5855,
-    0.0,
-    0.703,
-    0.0555
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E3",
    "type": "res",
    "refdes": "R49",
@@ -234,6 +216,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "refdes": "T06",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6442,
+   "cy_norm": 0.0277,
+   "bbox_norm": [
+    0.5862,
+    0.0,
+    0.7022,
+    0.0554
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [

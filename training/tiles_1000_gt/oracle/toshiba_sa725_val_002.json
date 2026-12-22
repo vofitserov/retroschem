@@ -236,24 +236,6 @@
    "confidence": "high"
   },
   {
-   "id": "E14",
-   "type": "ind",
-   "refdes": "L101",
-   "value": "2.2µH",
-   "part_number": null,
-   "cx_norm": 0.5895,
-   "cy_norm": 0.4188,
-   "bbox_norm": [
-    0.5294,
-    0.3929,
-    0.6496,
-    0.4446
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E15",
    "type": "cap",
    "refdes": "C102",
@@ -344,42 +326,6 @@
    "confidence": "high"
   },
   {
-   "id": "E20",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.9615,
-   "cy_norm": 0.71,
-   "bbox_norm": [
-    0.923,
-    0.684,
-    1.0,
-    0.736
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E21",
-   "type": "ind",
-   "refdes": "L103",
-   "value": "2.2µH",
-   "part_number": null,
-   "cx_norm": 0.7717,
-   "cy_norm": 0.7934,
-   "bbox_norm": [
-    0.7478,
-    0.7318,
-    0.7957,
-    0.8551
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E22",
    "type": "crystal",
    "refdes": "Z102",
@@ -446,6 +392,42 @@
     0.9585,
     0.647,
     0.991
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": "L101",
+   "value": "2.2µH",
+   "part_number": null,
+   "cx_norm": 0.5894,
+   "cy_norm": 0.4187,
+   "bbox_norm": [
+    0.5279,
+    0.3929,
+    0.6508,
+    0.4445
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E20",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9615,
+   "cy_norm": 0.7099,
+   "bbox_norm": [
+    0.9229,
+    0.684,
+    1.0,
+    0.7358
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -606,17 +588,6 @@
   },
   {
    "net_id": "N14",
-   "members": [
-    "E21",
-    "E23"
-   ],
-   "pin_details": [
-    "E21.p1",
-    "E23.p1"
-   ]
-  },
-  {
-   "net_id": "N15",
    "members": [
     "E23",
     "E25"

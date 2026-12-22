@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GE00010",
-   "cx_norm": 0.64,
-   "cy_norm": 0.408,
-   "bbox_norm": [
-    0.595,
-    0.2875,
-    0.685,
-    0.5285
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "ext_port",
    "refdes": null,
@@ -144,6 +126,60 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE00010",
+   "cx_norm": 0.6706,
+   "cy_norm": 0.3336,
+   "bbox_norm": [
+    0.6564,
+    0.2947,
+    0.6849,
+    0.3725
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE00010",
+   "cx_norm": 0.6082,
+   "cy_norm": 0.4684,
+   "bbox_norm": [
+    0.5949,
+    0.4286,
+    0.6216,
+    0.5082
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE00010",
+   "cx_norm": 0.6718,
+   "cy_norm": 0.4657,
+   "bbox_norm": [
+    0.6578,
+    0.4262,
+    0.6858,
+    0.5052
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -155,23 +191,24 @@
    ],
    "pin_details": [
     "E2.pin",
-    "E3.sec1"
+    "E3.p1"
    ]
   },
   {
    "net_id": "N2",
    "members": [
     "E1",
-    "E3",
+    "E10",
     "E4",
-    "E5"
+    "E5",
+    "E9"
    ],
    "pin_details": [
     "E1.neg",
-    "E3.pri2",
-    "E3.t2",
+    "E10.p0",
     "E4.pin",
-    "E5.neg"
+    "E5.neg",
+    "E9.p1"
    ]
   },
   {
@@ -182,7 +219,7 @@
     "E6"
    ],
    "pin_details": [
-    "E3.sec2",
+    "E3.p0",
     "E5.pos",
     "E6.pin"
    ]

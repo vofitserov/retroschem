@@ -380,50 +380,6 @@
    "verify": null
   },
   {
-   "id": "E14",
-   "type": "ind",
-   "bbox_norm": [
-    0.5294,
-    0.3929,
-    0.6496,
-    0.4446
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.5305,
-     "y_norm": 0.4233
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.6487,
-     "y_norm": 0.4263
-    }
-   ],
-   "refdes": "L101",
-   "value": "2.2µH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Horizontal 3-loop inductor labeled L101 with value 2.2µH."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 2.2ΕH/2.2µH"
-    ]
-   }
-  },
-  {
    "id": "E15",
    "type": "cap",
    "bbox_norm": [
@@ -569,76 +525,6 @@
    "verify": null
   },
   {
-   "id": "E20",
-   "type": "ind",
-   "bbox_norm": [
-    0.923,
-    0.684,
-    1.0,
-    0.736
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.923,
-     "y_norm": 0.7085
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E21",
-   "type": "ind",
-   "bbox_norm": [
-    0.7478,
-    0.7318,
-    0.7957,
-    0.8551
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.777,
-     "y_norm": 0.731
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.777,
-     "y_norm": 0.858
-    }
-   ],
-   "refdes": "L103",
-   "value": "2.2µH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Vertical coiled inductor symbol with two full loops; refdes and value text to its left are clipped at the crop edge."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 2.2ΕH/2.2µH"
-    ]
-   }
-  },
-  {
    "id": "E22",
    "type": "crystal",
    "bbox_norm": [
@@ -764,6 +650,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "bbox_norm": [
+    0.5279,
+    0.3929,
+    0.6508,
+    0.4445
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.53,
+     "y_norm": 0.4235
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.6484,
+     "y_norm": 0.4261
+    }
+   ],
+   "refdes": "L101",
+   "value": "2.2µH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E20",
+   "type": "ind",
+   "bbox_norm": [
+    0.9229,
+    0.684,
+    1.0,
+    0.7358
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9246,
+     "y_norm": 0.7112
+    },
+    {
+     "name": "p1",
+     "x_norm": 1.0,
+     "y_norm": 0.7212
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1178,7 +1134,7 @@
    "orientation": "H",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E21",
+   "owner_component_id": "E20",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T26"
@@ -1194,7 +1150,7 @@
    "orientation": "H",
    "category": "value",
    "type": "text",
-   "owner_component_id": "E21",
+   "owner_component_id": "E20",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T27"
@@ -1449,13 +1405,6 @@
   {
    "net_id": "N14",
    "members": [
-    "E21.p1",
-    "E23.p1"
-   ]
-  },
-  {
-   "net_id": "N15",
-   "members": [
     "E23.p0",
     "E25.gnd"
    ]
@@ -1476,7 +1425,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 256.6
+  "seconds": 256.6,
+  "coil_relabel": {
+   "prev_ind": 3,
+   "prev_transformer": 0,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "val",
  "held_out_reason": null

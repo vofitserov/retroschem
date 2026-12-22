@@ -1004,37 +1004,6 @@
    "verify": null
   },
   {
-   "id": "E34",
-   "type": "transformer",
-   "bbox_norm": [
-    0.927,
-    0.4975,
-    1.0,
-    0.667
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.9415,
-     "y_norm": 0.4995
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.9415,
-     "y_norm": 0.6645
-    }
-   ],
-   "refdes": "T102",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E35",
    "type": "res",
    "bbox_norm": [
@@ -1388,6 +1357,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E34",
+   "type": "ind",
+   "bbox_norm": [
+    0.9263,
+    0.4976,
+    0.9708,
+    0.6683
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9319,
+     "y_norm": 0.5005
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9319,
+     "y_norm": 0.6649
+    }
+   ],
+   "refdes": "T102",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E47",
+   "type": "ind",
+   "bbox_norm": [
+    0.994,
+    0.5889,
+    1.0,
+    0.6513
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 1.0,
+     "y_norm": 0.6496
+    },
+    {
+     "name": "p1",
+     "x_norm": 1.0,
+     "y_norm": 0.5902
+    }
+   ],
+   "refdes": "T102",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -2434,14 +2473,14 @@
    "members": [
     "E32.C",
     "E33.p0",
-    "E34.pri1"
+    "E34.p0"
    ]
   },
   {
    "net_id": "N27",
    "members": [
     "E33.p1",
-    "E34.pri2"
+    "E34.p1"
    ]
   }
  ],
@@ -2460,7 +2499,13 @@
   "n_text_disputed": 3,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 1940.5
+  "seconds": 1940.5,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

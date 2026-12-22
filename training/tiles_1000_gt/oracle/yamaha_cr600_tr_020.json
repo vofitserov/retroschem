@@ -236,42 +236,6 @@
    "confidence": "high"
   },
   {
-   "id": "E14",
-   "type": "ind",
-   "refdes": "L105",
-   "value": null,
-   "part_number": "GE6062",
-   "cx_norm": 0.759,
-   "cy_norm": 0.3113,
-   "bbox_norm": [
-    0.7225,
-    0.2965,
-    0.7955,
-    0.326
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E15",
-   "type": "transformer",
-   "refdes": "T106",
-   "value": null,
-   "part_number": "GE6030",
-   "cx_norm": 0.3992,
-   "cy_norm": 0.351,
-   "bbox_norm": [
-    0.3265,
-    0.306,
-    0.472,
-    0.396
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E16",
    "type": "res",
    "refdes": "R199",
@@ -432,6 +396,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": "L105",
+   "value": null,
+   "part_number": "GE6062",
+   "cx_norm": 0.7591,
+   "cy_norm": 0.3114,
+   "bbox_norm": [
+    0.7226,
+    0.2966,
+    0.7956,
+    0.3261
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "T106",
+   "value": null,
+   "part_number": "GE6030",
+   "cx_norm": 0.4032,
+   "cy_norm": 0.3509,
+   "bbox_norm": [
+    0.3872,
+    0.3077,
+    0.4192,
+    0.3941
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E25",
+   "type": "ind",
+   "refdes": "T106",
+   "value": null,
+   "part_number": "GE6030",
+   "cx_norm": 0.4516,
+   "cy_norm": 0.3509,
+   "bbox_norm": [
+    0.4352,
+    0.3077,
+    0.468,
+    0.3941
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -451,9 +469,9 @@
    "members": [
     "E11",
     "E12",
-    "E15",
     "E17",
     "E2",
+    "E25",
     "E3",
     "E4",
     "E5",
@@ -464,9 +482,9 @@
    "pin_details": [
     "E11.pos",
     "E12.p0",
-    "E15.sec2",
     "E17.p0",
     "E2.p0",
+    "E25.p0",
     "E3.p1",
     "E4.p1",
     "E5.neg",
@@ -498,18 +516,18 @@
    ],
    "pin_details": [
     "E12.p1",
-    "E15.pri2"
+    "E15.p1"
    ]
   },
   {
    "net_id": "N5",
    "members": [
     "E13",
-    "E15"
+    "E25"
    ],
    "pin_details": [
     "E13.cathode",
-    "E15.sec1"
+    "E25.p1"
    ]
   },
   {

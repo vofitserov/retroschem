@@ -110,24 +110,6 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
-   "type": "transformer",
-   "refdes": "T301",
-   "value": null,
-   "part_number": "GE6067",
-   "cx_norm": 0.8808,
-   "cy_norm": 0.4193,
-   "bbox_norm": [
-    0.8245,
-    0.355,
-    0.937,
-    0.4835
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E8",
    "type": "ext_port",
    "refdes": null,
@@ -139,24 +121,6 @@
     0.276,
     0.4305,
     0.2955,
-    0.4495
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E9",
-   "type": "ind",
-   "refdes": "L302",
-   "value": "33μH",
-   "part_number": null,
-   "cx_norm": 0.3305,
-   "cy_norm": 0.4383,
-   "bbox_norm": [
-    0.302,
-    0.427,
-    0.359,
     0.4495
    ],
    "is_partial_on_border": false,
@@ -432,6 +396,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "refdes": "T301",
+   "value": null,
+   "part_number": "GE6067",
+   "cx_norm": 0.8506,
+   "cy_norm": 0.4176,
+   "bbox_norm": [
+    0.8323,
+    0.3539,
+    0.8688,
+    0.4814
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E25",
+   "type": "ind",
+   "refdes": "T301",
+   "value": null,
+   "part_number": "GE6067",
+   "cx_norm": 0.9186,
+   "cy_norm": 0.4222,
+   "bbox_norm": [
+    0.9004,
+    0.3593,
+    0.9369,
+    0.485
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": "L302",
+   "value": "33μH",
+   "part_number": null,
+   "cx_norm": 0.332,
+   "cy_norm": 0.4398,
+   "bbox_norm": [
+    0.3005,
+    0.4262,
+    0.3636,
+    0.4534
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -454,7 +472,7 @@
    ],
    "pin_details": [
     "E2.pin",
-    "E7.pri1"
+    "E7.p0"
    ]
   },
   {
@@ -473,7 +491,7 @@
     "E4.p0",
     "E5.p0",
     "E6.p0",
-    "E7.pri2"
+    "E7.p1"
    ]
   },
   {
@@ -486,7 +504,7 @@
    "pin_details": [
     "E10.C",
     "E4.p1",
-    "E7.t1"
+    "E7.tap1"
    ]
   },
   {
@@ -592,14 +610,14 @@
    "members": [
     "E18",
     "E21",
-    "E3",
-    "E7"
+    "E25",
+    "E3"
    ],
    "pin_details": [
     "E18.p0",
     "E21.p0",
-    "E3.p1",
-    "E7.sec2"
+    "E25.p0",
+    "E3.p1"
    ]
   },
   {

@@ -9,37 +9,6 @@
  "model_name": "Toshiba SA-500",
  "components": [
   {
-   "id": "E1",
-   "type": "ind",
-   "bbox_norm": [
-    0.491,
-    0.606,
-    0.584,
-    0.638
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.491,
-     "y_norm": 0.631
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.584,
-     "y_norm": 0.631
-    }
-   ],
-   "refdes": "L05",
-   "value": "560μ",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E2",
    "type": "res",
    "bbox_norm": [
@@ -155,37 +124,6 @@
    ],
    "refdes": "C12",
    "value": "0.01",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E6",
-   "type": "ind",
-   "bbox_norm": [
-    0.9105,
-    0.724,
-    0.936,
-    0.796
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.921,
-     "y_norm": 0.725
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.921,
-     "y_norm": 0.796
-    }
-   ],
-   "refdes": "L07",
-   "value": "560μ",
    "part_number": null,
    "label": null,
    "is_partial_on_border": false,
@@ -445,37 +383,6 @@
    "is_partial_on_border": false,
    "plus_mark": null,
    "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E13",
-   "type": "ind",
-   "bbox_norm": [
-    0.9885,
-    0.7715,
-    1.0,
-    0.844
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.995,
-     "y_norm": 0.77
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.995,
-     "y_norm": 0.843
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "medium",
    "agreed_by": "both",
    "verify": null
   },
@@ -1178,6 +1085,111 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "bbox_norm": [
+    0.4889,
+    0.6048,
+    0.5846,
+    0.6407
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4909,
+     "y_norm": 0.63
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5826,
+     "y_norm": 0.6274
+    }
+   ],
+   "refdes": "L05",
+   "value": "560μ",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E6",
+   "type": "ind",
+   "bbox_norm": [
+    0.9107,
+    0.723,
+    0.9363,
+    0.7991
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.919,
+     "y_norm": 0.7252
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.921,
+     "y_norm": 0.7991
+    }
+   ],
+   "refdes": "L07",
+   "value": "560μ",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "bbox_norm": [
+    0.9887,
+    0.7721,
+    1.0,
+    0.8453
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.995,
+     "y_norm": 0.7721
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.995,
+     "y_norm": 0.8453
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -2414,7 +2426,13 @@
   "n_text_disputed": 1,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 533.9
+  "seconds": 533.9,
+  "coil_relabel": {
+   "prev_ind": 3,
+   "prev_transformer": 0,
+   "new_ind": 3,
+   "rejected_hints": 0
+  }
  },
  "split": "eval",
  "held_out_reason": "gemini_eval_subset"

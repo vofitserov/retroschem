@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.4775,
-   "cy_norm": 0.0315,
-   "bbox_norm": [
-    0.433,
-    0.011,
-    0.522,
-    0.052
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "res",
    "refdes": "R759",
@@ -464,6 +446,24 @@
     0.941,
     0.073,
     0.992
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4775,
+   "cy_norm": 0.0308,
+   "bbox_norm": [
+    0.436,
+    0.0126,
+    0.519,
+    0.0491
    ],
    "is_partial_on_border": false,
    "winding_count": null,

@@ -24,15 +24,6 @@
       "part_number": null
     },
     {
-      "cls": "transformer",
-      "ymin": 231,
-      "xmin": 636,
-      "ymax": 562,
-      "xmax": 678,
-      "refdes": "T2",
-      "part_number": null
-    },
-    {
       "cls": "njf",
       "ymin": 243,
       "xmin": 421,
@@ -66,24 +57,6 @@
       "ymax": 297,
       "xmax": 730,
       "refdes": "C5",
-      "part_number": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 267,
-      "xmin": 162,
-      "ymax": 426,
-      "xmax": 224,
-      "refdes": "T1",
-      "part_number": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 269,
-      "xmin": 962,
-      "ymax": 406,
-      "xmax": 1000,
-      "refdes": "T4",
       "part_number": null
     },
     {
@@ -186,15 +159,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 468,
-      "xmin": 734,
-      "ymax": 527,
-      "xmax": 760,
-      "refdes": "L1",
-      "part_number": null
-    },
-    {
       "cls": "res",
       "ymin": 549,
       "xmin": 838,
@@ -294,24 +258,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 853,
-      "xmin": 389,
-      "ymax": 996,
-      "xmax": 425,
-      "refdes": "T3",
-      "part_number": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 876,
-      "xmin": 877,
-      "ymax": 937,
-      "xmax": 901,
-      "refdes": "L2",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 879,
       "xmin": 618,
@@ -382,6 +328,241 @@
       "xmax": 644,
       "refdes": null,
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 251,
+      "xmin": 638,
+      "ymax": 374,
+      "xmax": 662,
+      "refdes": "T2",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.6398,
+        0.2526
+      ],
+      "p1": [
+        0.6398,
+        0.3721
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 279,
+      "xmin": 162,
+      "ymax": 417,
+      "xmax": 186,
+      "refdes": "T1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.1713,
+        0.2803
+      ],
+      "p1": [
+        0.1713,
+        0.4156
+      ],
+      "taps": [
+        [
+          0.1624,
+          0.3495
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 279,
+      "xmin": 200,
+      "ymax": 417,
+      "xmax": 223,
+      "refdes": "T1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.2147,
+        0.4156
+      ],
+      "p1": [
+        0.2147,
+        0.2803
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 279,
+      "xmin": 962,
+      "ymax": 400,
+      "xmax": 985,
+      "refdes": "T4",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.9662,
+        0.2806
+      ],
+      "p1": [
+        0.9662,
+        0.3982
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 310,
+      "xmin": 995,
+      "ymax": 350,
+      "xmax": 1000,
+      "refdes": "T4",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        1.0,
+        0.3487
+      ],
+      "p1": [
+        1.0,
+        0.3105
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 431,
+      "xmin": 636,
+      "ymax": 479,
+      "xmax": 662,
+      "refdes": "T2",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.6376,
+        0.4333
+      ],
+      "p1": [
+        0.6376,
+        0.4767
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 468,
+      "xmin": 735,
+      "ymax": 529,
+      "xmax": 760,
+      "refdes": "L1",
+      "value": "2.2µH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.747,
+        0.4698
+      ],
+      "p1": [
+        0.747,
+        0.5281
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 496,
+      "xmin": 636,
+      "ymax": 563,
+      "xmax": 662,
+      "refdes": "T2",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.6586,
+        0.5607
+      ],
+      "p1": [
+        0.6586,
+        0.4985
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 877,
+      "xmin": 877,
+      "ymax": 938,
+      "xmax": 898,
+      "refdes": "L2",
+      "value": "2.2µH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.891,
+        0.9373
+      ],
+      "p1": [
+        0.8908,
+        0.8779
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 856,
+      "xmin": 402,
+      "ymax": 996,
+      "xmax": 426,
+      "refdes": "T3",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.424,
+        0.9941
+      ],
+      "p1": [
+        0.424,
+        0.8578
+      ],
+      "taps": []
     }
   ]
 }

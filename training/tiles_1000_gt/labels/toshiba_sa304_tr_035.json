@@ -9,32 +9,6 @@
  "model_name": "Toshiba SA-304",
  "components": [
   {
-   "id": "E1",
-   "type": "ind",
-   "bbox_norm": [
-    0.622,
-    0.0,
-    0.652,
-    0.0565
-   ],
-   "pins": [
-    {
-     "name": "p1",
-     "x_norm": 0.636,
-     "y_norm": 0.056
-    }
-   ],
-   "refdes": "L002",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E2",
    "type": "varcap",
    "bbox_norm": [
@@ -113,52 +87,6 @@
    }
   },
   {
-   "id": "E4",
-   "type": "transformer",
-   "bbox_norm": [
-    0.4745,
-    0.0,
-    0.582,
-    0.376
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.577,
-     "y_norm": 0.0425
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.5775,
-     "y_norm": 0.1885
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.578,
-     "y_norm": 0.242
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.5785,
-     "y_norm": 0.312
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.4775,
-     "y_norm": 0.0265
-    }
-   ],
-   "refdes": "L001",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E5",
    "type": "gnd",
    "bbox_norm": [
@@ -183,6 +111,146 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "bbox_norm": [
+    0.4821,
+    0.0,
+    0.5164,
+    0.0281
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.506,
+     "y_norm": 0.0
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.484,
+     "y_norm": 0.0251
+    }
+   ],
+   "refdes": "L001",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "bbox_norm": [
+    0.6219,
+    0.0,
+    0.6517,
+    0.0562
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6368,
+     "y_norm": 0.0538
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.6439,
+     "y_norm": 0.0
+    }
+   ],
+   "refdes": "L002",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E6",
+   "type": "ind",
+   "bbox_norm": [
+    0.5358,
+    0.0397,
+    0.5714,
+    0.1913
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5682,
+     "y_norm": 0.1883
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5682,
+     "y_norm": 0.0428
+    }
+   ],
+   "refdes": "L001",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "bbox_norm": [
+    0.5403,
+    0.239,
+    0.574,
+    0.3148
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5708,
+     "y_norm": 0.3112
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5708,
+     "y_norm": 0.2433
+    }
+   ],
+   "refdes": "L001",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -277,7 +345,7 @@
    "orientation": "H",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E4",
+   "owner_component_id": "E7",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T6"
@@ -295,8 +363,8 @@
   {
    "net_id": "N1",
    "members": [
-    "E1.p1",
-    "E4.pri2"
+    "E1.p0",
+    "E6.p0"
    ]
   },
   {
@@ -323,7 +391,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 345.4
+  "seconds": 345.4,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 4,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

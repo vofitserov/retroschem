@@ -116,6 +116,7 @@ class GComp(BaseModel):
     part_number: Optional[str] = Field(default=None, description="Printed part number (2SC1815, 1S1555, HA1137, STK-0050). Null if none.")
     label: Optional[str] = Field(default=None, description="ext_port only: terminal label text printed at the post (e.g. 'A', '12', 'L-IN', 'B+'). Null otherwise.")
     plus_mark_yx: Optional[List[int]] = Field(default=None, description="polcap only: [y, x] of the printed '+' polarity mark, if drawn.")
+    loop_bulge_side: Optional[Literal["L", "R", "T", "B"]] = Field(default=None, description="ind only: side where the semicircular coil loops bulge outward ('L'/'R' for vertical, 'T'/'B' for horizontal).")
     is_partial_on_border: bool = Field(default=False, description="True only if the symbol itself is cut off by the tile edge.")
     confidence: Literal["high", "medium", "low"] = "high"
 
@@ -175,6 +176,7 @@ class ZoomRead(BaseModel):
     value: Optional[str] = None
     part_number: Optional[str] = None
     plus_mark_yx: Optional[List[int]] = None
+    loop_bulge_side: Optional[Literal["L", "R", "T", "B"]] = None
 
 
 class NetsOut(BaseModel):
@@ -369,6 +371,7 @@ def comp_from_g(c: GComp, src: str) -> Optional[Dict[str, Any]]:
         "refdes": _clean_str(c.refdes), "value": _clean_str(c.value),
         "part_number": _clean_str(c.part_number), "label": _clean_str(c.label),
         "plus_mark": {"x_norm": round(pm[0], 4), "y_norm": round(pm[1], 4)} if pm else None,
+        "loop_bulge_side": c.loop_bulge_side if c.type == "ind" else None,
         "is_partial_on_border": bool(c.is_partial_on_border), "confidence": c.confidence, "src": src,
     }
 
@@ -376,7 +379,7 @@ def comp_from_g(c: GComp, src: str) -> Optional[Dict[str, Any]]:
 def comp_to_g(c: Dict[str, Any], cid: str) -> Dict[str, Any]:
     d: Dict[str, Any] = {"id": cid, "type": c["type"], "box_2d": to_g_box(c["bbox_norm"]),
                          "pins": [{"name": p["name"], "yx": to_g_pt(p["x_norm"], p["y_norm"])} for p in c["pins"]]}
-    for k in ("refdes", "value", "part_number", "label"):
+    for k in ("refdes", "value", "part_number", "label", "loop_bulge_side"):
         if c.get(k):
             d[k] = c[k]
     if c.get("is_partial_on_border"):
@@ -424,7 +427,7 @@ def avg_comp(x: Dict[str, Any], y: Dict[str, Any]) -> Dict[str, Any]:
     xn = {p["name"] for p in x["pins"]}
     pins += [q for q in y["pins"] if q["name"] not in xn]
     out["pins"] = pins
-    for k in ("refdes", "value", "part_number", "label", "plus_mark"):
+    for k in ("refdes", "value", "part_number", "label", "plus_mark", "loop_bulge_side"):
         out[k] = x.get(k) or y.get(k)
     out["is_partial_on_border"] = bool(x["is_partial_on_border"] or y["is_partial_on_border"])
     return out
@@ -582,6 +585,8 @@ def zoom_verify(tile: Dict[str, Any], img, c: Dict[str, Any], k: int, raw: Path,
         zv = getattr(z, k2)
         if zv and not c.get(k2):
             c[k2] = zv.strip()
+    if c["type"] == "ind" and getattr(z, "loop_bulge_side", None):
+        c["loop_bulge_side"] = z.loop_bulge_side
     if c["type"] == "polcap" and z.plus_mark_yx:
         pm = pt_from_g(z.plus_mark_yx)
         if pm:
@@ -973,6 +978,8 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
     for c in finals:
         o = {k: c.get(k) for k in ("id", "type", "bbox_norm", "pins", "refdes", "value", "part_number", "label",
                                    "is_partial_on_border", "plus_mark", "confidence", "agreed_by", "verify")}
+        if c.get("loop_bulge_side"):
+            o["loop_bulge_side"] = c["loop_bulge_side"]
         if c.get("adjudication"):
             o["adjudication"] = c["adjudication"]
         comps_out.append(o)
@@ -1130,9 +1137,12 @@ def yolo_lines(label: Dict[str, Any]) -> List[str]:
     def sq(x: float, y: float, px: float) -> List[float]:
         return [x - px / W, y - px / H, x + px / W, y + px / H]
 
+    IND_PIN_NAMES = ("p0", "p1", "tap1", "tap2")
+
     for c in label["components"]:
         t = c["type"]
-        if t == "other" or t not in CLASS_TO_ID:
+        # Class 4 ('transformer') is retired — every coil wire is emitted as independent 4-keypoint 'ind'.
+        if t in ("other", "transformer") or t not in CLASS_TO_ID:
             continue
         pins = {p["name"]: (p["x_norm"], p["y_norm"]) for p in c["pins"]}
         b = list(c["bbox_norm"])
@@ -1144,6 +1154,8 @@ def yolo_lines(label: Dict[str, Any]) -> List[str]:
         elif t == "opamp":
             roles = {(p.get("role") or p["name"]): (p["x_norm"], p["y_norm"]) for p in c["pins"]}
             kp = [roles.get(n) for n in CLASS_PIN_NAMES["opamp"]]
+        elif t == "ind":
+            kp = [pins.get(n) for n in IND_PIN_NAMES]
         else:
             kp = [pins.get(n) for n in CLASS_PIN_NAMES.get(t, ())]
         # bbox must contain its keypoints

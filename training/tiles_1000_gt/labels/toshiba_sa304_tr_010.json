@@ -239,37 +239,6 @@
    "verify": null
   },
   {
-   "id": "E8",
-   "type": "ind",
-   "bbox_norm": [
-    0.0795,
-    0.4475,
-    0.098,
-    0.5045
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.0885,
-     "y_norm": 0.4475
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.0885,
-     "y_norm": 0.5045
-    }
-   ],
-   "refdes": "L04",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E9",
    "type": "diode",
    "bbox_norm": [
@@ -307,47 +276,6 @@
     ],
     "result": "zoom_confirmed"
    }
-  },
-  {
-   "id": "E10",
-   "type": "transformer",
-   "bbox_norm": [
-    0.3675,
-    0.44,
-    0.4575,
-    0.563
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.368,
-     "y_norm": 0.443
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.368,
-     "y_norm": 0.5595
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.4565,
-     "y_norm": 0.4845
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.4565,
-     "y_norm": 0.553
-    }
-   ],
-   "refdes": "IT01",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
   },
   {
    "id": "E11",
@@ -986,6 +914,111 @@
    "confidence": "medium",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "bbox_norm": [
+    0.0794,
+    0.4473,
+    0.0989,
+    0.5064
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0887,
+     "y_norm": 0.448
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.089,
+     "y_norm": 0.5058
+    }
+   ],
+   "refdes": "L04",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "bbox_norm": [
+    0.3686,
+    0.4409,
+    0.4045,
+    0.5617
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.3693,
+     "y_norm": 0.4441
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3693,
+     "y_norm": 0.5588
+    }
+   ],
+   "refdes": "IT01",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E33",
+   "type": "ind",
+   "bbox_norm": [
+    0.4191,
+    0.4821,
+    0.4576,
+    0.5552
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4569,
+     "y_norm": 0.5524
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4569,
+     "y_norm": 0.485
+    }
+   ],
+   "refdes": "IT01",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1842,7 +1875,7 @@
   {
    "net_id": "N7",
    "members": [
-    "E10.pri1",
+    "E10.p0",
     "E2.p1",
     "E6.D",
     "E9.anode"
@@ -1852,7 +1885,7 @@
    "net_id": "N8",
    "members": [
     "E1.p0",
-    "E10.pri2",
+    "E10.p1",
     "E19.p0",
     "E2.p0",
     "E9.cathode"
@@ -1882,19 +1915,19 @@
   {
    "net_id": "N12",
    "members": [
-    "E10.sec1",
     "E11.pin",
     "E12.pin",
-    "E13.p0"
+    "E13.p0",
+    "E33.p1"
    ]
   },
   {
    "net_id": "N13",
    "members": [
-    "E10.sec2",
     "E16.pin",
     "E17.pin",
-    "E22.gnd"
+    "E22.gnd",
+    "E33.p0"
    ]
   },
   {
@@ -1936,7 +1969,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.981,
-  "seconds": 377.2
+  "seconds": 377.2,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 3,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

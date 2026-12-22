@@ -200,24 +200,6 @@
    "confidence": "high"
   },
   {
-   "id": "E12",
-   "type": "ind",
-   "refdes": "L301",
-   "value": "47mH",
-   "part_number": "GE6062",
-   "cx_norm": 0.7955,
-   "cy_norm": 0.1082,
-   "bbox_norm": [
-    0.777,
-    0.091,
-    0.814,
-    0.1255
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E13",
    "type": "cap",
    "refdes": null,
@@ -230,24 +212,6 @@
     0.145,
     0.615,
     0.1745
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E14",
-   "type": "transformer",
-   "refdes": "T303",
-   "value": null,
-   "part_number": "GE6030",
-   "cx_norm": 0.651,
-   "cy_norm": 0.1605,
-   "bbox_norm": [
-    0.621,
-    0.1065,
-    0.681,
-    0.2145
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -468,6 +432,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": "L301",
+   "value": "47mH",
+   "part_number": "GE6062",
+   "cx_norm": 0.7958,
+   "cy_norm": 0.1089,
+   "bbox_norm": [
+    0.77,
+    0.0921,
+    0.8216,
+    0.1258
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": "T303",
+   "value": null,
+   "part_number": "GE6030",
+   "cx_norm": 0.6317,
+   "cy_norm": 0.1603,
+   "bbox_norm": [
+    0.6209,
+    0.1069,
+    0.6425,
+    0.2138
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E27",
+   "type": "ind",
+   "refdes": "T303",
+   "value": null,
+   "part_number": "GE6030",
+   "cx_norm": 0.6696,
+   "cy_norm": 0.1603,
+   "bbox_norm": [
+    0.6584,
+    0.1069,
+    0.6809,
+    0.2138
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -540,7 +558,7 @@
    "pin_details": [
     "E10.p1",
     "E13.p1",
-    "E14.pri2"
+    "E14.p1"
    ]
   },
   {
@@ -551,18 +569,18 @@
    ],
    "pin_details": [
     "E13.p0",
-    "E14.pri1"
+    "E14.p0"
    ]
   },
   {
    "net_id": "N8",
    "members": [
     "E11",
-    "E14"
+    "E27"
    ],
    "pin_details": [
     "E11.cathode",
-    "E14.sec1"
+    "E27.p1"
    ]
   },
   {
@@ -574,7 +592,7 @@
    ],
    "pin_details": [
     "E11.anode",
-    "E12.p0",
+    "E12.p1",
     "E3.p1"
    ]
   },
@@ -589,7 +607,7 @@
     "E4"
    ],
    "pin_details": [
-    "E12.p1",
+    "E12.p0",
     "E17.cathode",
     "E18.p1",
     "E19.pin",

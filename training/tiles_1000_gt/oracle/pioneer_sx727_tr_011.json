@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.4002,
-   "cy_norm": 0.0985,
-   "bbox_norm": [
-    0.3515,
-    0.0025,
-    0.449,
-    0.1945
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "ext_port",
    "refdes": null,
@@ -198,6 +180,78 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4004,
+   "cy_norm": 0.0217,
+   "bbox_norm": [
+    0.3594,
+    0.0034,
+    0.4414,
+    0.04
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4,
+   "cy_norm": 0.0798,
+   "bbox_norm": [
+    0.3586,
+    0.059,
+    0.4414,
+    0.1006
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4,
+   "cy_norm": 0.1231,
+   "bbox_norm": [
+    0.3586,
+    0.1006,
+    0.4414,
+    0.1457
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4,
+   "cy_norm": 0.1755,
+   "bbox_norm": [
+    0.3586,
+    0.1566,
+    0.4414,
+    0.1945
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -209,32 +263,33 @@
    ],
    "pin_details": [
     "E1.pin",
-    "E3.pri1"
+    "E3.p1"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E3",
+    "E13",
     "E5"
    ],
    "pin_details": [
-    "E3.t2",
+    "E13.p0",
     "E5.pin"
    ]
   },
   {
    "net_id": "N3",
    "members": [
+    "E12",
+    "E13",
     "E2",
-    "E3",
     "E4",
     "E6"
    ],
    "pin_details": [
+    "E12.p1",
+    "E13.p0",
     "E2.pin",
-    "E3.sec1",
-    "E3.sec2",
     "E4.pin",
     "E6.pin"
    ]

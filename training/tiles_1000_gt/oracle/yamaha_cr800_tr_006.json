@@ -524,24 +524,6 @@
    "confidence": "high"
   },
   {
-   "id": "E30",
-   "type": "transformer",
-   "refdes": "T102",
-   "value": null,
-   "part_number": "GE6058",
-   "cx_norm": 0.5722,
-   "cy_norm": 0.968,
-   "bbox_norm": [
-    0.517,
-    0.936,
-    0.6275,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E31",
    "type": "diode",
    "refdes": "D118",
@@ -590,6 +572,42 @@
     0.9602,
     0.1229,
     0.9922
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E30",
+   "type": "ind",
+   "refdes": "T102",
+   "value": null,
+   "part_number": "GE6058",
+   "cx_norm": 0.5382,
+   "cy_norm": 0.9726,
+   "bbox_norm": [
+    0.5187,
+    0.9452,
+    0.5577,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E34",
+   "type": "ind",
+   "refdes": "T102",
+   "value": null,
+   "part_number": "GE6058",
+   "cx_norm": 0.6076,
+   "cy_norm": 0.9709,
+   "bbox_norm": [
+    0.5882,
+    0.9419,
+    0.6269,
+    1.0
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -818,19 +836,19 @@
    ],
    "pin_details": [
     "E29.p0",
-    "E30.pri1",
+    "E30.p0",
     "E32.p0"
    ]
   },
   {
    "net_id": "N20",
    "members": [
-    "E30",
-    "E31"
+    "E31",
+    "E34"
    ],
    "pin_details": [
-    "E30.sec1",
-    "E31.anode"
+    "E31.anode",
+    "E34.p1"
    ]
   }
  ]

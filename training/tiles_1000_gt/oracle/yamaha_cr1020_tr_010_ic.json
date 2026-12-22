@@ -146,24 +146,6 @@
    "confidence": "high"
   },
   {
-   "id": "E9",
-   "type": "ind",
-   "refdes": "L601",
-   "value": "2.0μH",
-   "part_number": null,
-   "cx_norm": 0.055,
-   "cy_norm": 0.5075,
-   "bbox_norm": [
-    0.0215,
-    0.493,
-    0.0885,
-    0.522
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E10",
    "type": "res",
    "refdes": "R633",
@@ -320,6 +302,24 @@
     0.9441,
     0.152,
     0.967
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": "L601",
+   "value": "2.0μH",
+   "part_number": null,
+   "cx_norm": 0.055,
+   "cy_norm": 0.5073,
+   "bbox_norm": [
+    0.0219,
+    0.493,
+    0.0881,
+    0.5217
    ],
    "is_partial_on_border": false,
    "winding_count": null,

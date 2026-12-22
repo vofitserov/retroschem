@@ -61,67 +61,6 @@
    "verify": null
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "bbox_norm": [
-    0.9045,
-    0.4915,
-    0.9755,
-    0.7075
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.905,
-     "y_norm": 0.5025
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.9735,
-     "y_norm": 0.502
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.9055,
-     "y_norm": 0.5725
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.9735,
-     "y_norm": 0.572
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.906,
-     "y_norm": 0.632
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.9735,
-     "y_norm": 0.6315
-    },
-    {
-     "name": "t3",
-     "x_norm": 0.907,
-     "y_norm": 0.6965
-    },
-    {
-     "name": "t4",
-     "x_norm": 0.974,
-     "y_norm": 0.696
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": "GE 3000",
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E4",
    "type": "ext_port",
    "bbox_norm": [
@@ -198,6 +137,146 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "bbox_norm": [
+    0.9037,
+    0.492,
+    0.9738,
+    0.5185
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9725,
+     "y_norm": 0.5028
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9047,
+     "y_norm": 0.5028
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "B",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "bbox_norm": [
+    0.9044,
+    0.5559,
+    0.9734,
+    0.5835
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9056,
+     "y_norm": 0.5716
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9722,
+     "y_norm": 0.5716
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "bbox_norm": [
+    0.9047,
+    0.6187,
+    0.9731,
+    0.6457
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9719,
+     "y_norm": 0.6306
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9059,
+     "y_norm": 0.6306
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "B",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "bbox_norm": [
+    0.9066,
+    0.6798,
+    0.9747,
+    0.708
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9078,
+     "y_norm": 0.6961
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9734,
+     "y_norm": 0.6961
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -441,30 +520,30 @@
    "net_id": "N1",
    "members": [
     "E1.pin",
-    "E3.pri2",
-    "E3.t2"
+    "E3.p0",
+    "E8.p0"
    ]
   },
   {
    "net_id": "N2",
    "members": [
     "E2.pin",
-    "E3.sec1"
+    "E7.p0"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E3.t1",
-    "E4.pin"
+    "E4.pin",
+    "E8.p1"
    ]
   },
   {
    "net_id": "N4",
    "members": [
-    "E3.pri1",
-    "E3.t3",
-    "E5.pin"
+    "E3.p1",
+    "E5.pin",
+    "E9.p0"
    ]
   }
  ],
@@ -483,7 +562,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 96.4
+  "seconds": 96.4,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 4,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

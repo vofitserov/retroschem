@@ -416,24 +416,6 @@
    "confidence": "high"
   },
   {
-   "id": "E24",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GA60574",
-   "cx_norm": 0.5272,
-   "cy_norm": 0.874,
-   "bbox_norm": [
-    0.4615,
-    0.748,
-    0.593,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E25",
    "type": "ext_port",
    "refdes": null,
@@ -504,6 +486,42 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.4801,
+   "cy_norm": 0.7956,
+   "bbox_norm": [
+    0.4612,
+    0.7493,
+    0.499,
+    0.842
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E29",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA60574",
+   "cx_norm": 0.5729,
+   "cy_norm": 0.794,
+   "bbox_norm": [
+    0.5532,
+    0.7476,
+    0.5925,
+    0.8403
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -552,7 +570,7 @@
     "E16.cathode",
     "E21.p0",
     "E23.pin",
-    "E24.pri2",
+    "E24.p1",
     "E4.p0"
    ]
   },
@@ -583,29 +601,29 @@
    "pin_details": [
     "E18.p1",
     "E19.pin",
-    "E24.pri1"
+    "E24.p0"
    ]
   },
   {
    "net_id": "N6",
    "members": [
     "E20",
-    "E24"
+    "E29"
    ],
    "pin_details": [
     "E20.pin",
-    "E24.sec1"
+    "E29.p1"
    ]
   },
   {
    "net_id": "N7",
    "members": [
-    "E24",
-    "E25"
+    "E25",
+    "E29"
    ],
    "pin_details": [
-    "E24.sec2",
-    "E25.pin"
+    "E25.pin",
+    "E29.p0"
    ]
   },
   {

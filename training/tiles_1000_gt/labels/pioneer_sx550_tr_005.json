@@ -35,57 +35,6 @@
    "verify": null
   },
   {
-   "id": "E2",
-   "type": "transformer",
-   "bbox_norm": [
-    0.249,
-    0.0095,
-    0.341,
-    0.24
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.2525,
-     "y_norm": 0.014
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.25,
-     "y_norm": 0.2275
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.339,
-     "y_norm": 0.015
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.339,
-     "y_norm": 0.083
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.339,
-     "y_norm": 0.1565
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.326,
-     "y_norm": 0.2285
-    }
-   ],
-   "refdes": "T2",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E3",
    "type": "ext_port",
    "bbox_norm": [
@@ -110,50 +59,6 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
-  },
-  {
-   "id": "E4",
-   "type": "ind",
-   "bbox_norm": [
-    0.4957,
-    0.1414,
-    0.5596,
-    0.171
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.495,
-     "y_norm": 0.156
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.56,
-     "y_norm": 0.156
-    }
-   ],
-   "refdes": "L5",
-   "value": "2.2ΙH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Horizontal looped inductor coil labeled L5 and 2.2uH."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 2.2μH/2.2ΙH"
-    ]
-   }
   },
   {
    "id": "E5",
@@ -578,6 +483,146 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.3095,
+    0.0133,
+    0.3406,
+    0.0874
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.3304,
+     "y_norm": 0.0854
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3304,
+     "y_norm": 0.0152
+    }
+   ],
+   "refdes": "T2",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "bbox_norm": [
+    0.2605,
+    0.0128,
+    0.2916,
+    0.2279
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.2659,
+     "y_norm": 0.0147
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.2659,
+     "y_norm": 0.2259
+    }
+   ],
+   "refdes": "T2",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "bbox_norm": [
+    0.4952,
+    0.1414,
+    0.5598,
+    0.1709
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.496,
+     "y_norm": 0.1591
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.559,
+     "y_norm": 0.1591
+    }
+   ],
+   "refdes": "L5",
+   "value": "2.2ΙH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E19",
+   "type": "ind",
+   "bbox_norm": [
+    0.3079,
+    0.1562,
+    0.339,
+    0.2288
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.3266,
+     "y_norm": 0.2279
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3281,
+     "y_norm": 0.1581
+    }
+   ],
+   "refdes": "T2",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -656,7 +701,7 @@
    "orientation": "H",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E2",
+   "owner_component_id": "E18",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T5"
@@ -1107,13 +1152,13 @@
    "net_id": "N1",
    "members": [
     "E1.pin",
-    "E2.sec1"
+    "E2.p1"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E2.t1",
+    "E19.p1",
     "E3.pin",
     "E4.p0"
    ]
@@ -1129,9 +1174,9 @@
   {
    "net_id": "N4",
    "members": [
-    "E2.pri2",
-    "E2.sec2",
-    "E2.t2",
+    "E18.p1",
+    "E19.p0",
+    "E2.p0",
     "E5.p1",
     "E6.p1",
     "E7.pin",
@@ -1202,7 +1247,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.939,
-  "seconds": 475.0
+  "seconds": 475.0,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 4,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

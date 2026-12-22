@@ -146,24 +146,6 @@
    "confidence": "high"
   },
   {
-   "id": "E9",
-   "type": "ind",
-   "refdes": "L702",
-   "value": "3μH",
-   "part_number": null,
-   "cx_norm": 0.465,
-   "cy_norm": 0.1537,
-   "bbox_norm": [
-    0.429,
-    0.138,
-    0.501,
-    0.1695
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E10",
    "type": "res",
    "refdes": "R742",
@@ -288,6 +270,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": "L702",
+   "value": "3μH",
+   "part_number": null,
+   "cx_norm": 0.4658,
+   "cy_norm": 0.1539,
+   "bbox_norm": [
+    0.4276,
+    0.1378,
+    0.504,
+    0.17
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -309,7 +309,7 @@
     "E5.p0",
     "E6.pin",
     "E7.p0",
-    "E9.p0"
+    "E9.p1"
    ]
   },
   {
@@ -320,7 +320,7 @@
    ],
    "pin_details": [
     "E4.p1",
-    "E9.p1"
+    "E9.p0"
    ]
   },
   {

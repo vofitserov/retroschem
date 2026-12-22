@@ -977,21 +977,21 @@
    "id": "E31",
    "type": "ind",
    "bbox_norm": [
-    0.559,
-    0.908,
-    0.631,
-    0.94
+    0.5606,
+    0.9088,
+    0.63,
+    0.9397
    ],
    "pins": [
     {
      "name": "p0",
-     "x_norm": 0.5595,
-     "y_norm": 0.926
+     "x_norm": 0.5622,
+     "y_norm": 0.9259
     },
     {
      "name": "p1",
-     "x_norm": 0.6305,
-     "y_norm": 0.926
+     "x_norm": 0.6287,
+     "y_norm": 0.9253
     }
    ],
    "refdes": "L10",
@@ -1000,9 +1000,13 @@
    "label": null,
    "is_partial_on_border": false,
    "plus_mark": null,
+   "loop_bulge_side": "T",
    "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -2338,7 +2342,13 @@
   "n_text_disputed": 2,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.906,
-  "seconds": 586.9
+  "seconds": 586.9,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

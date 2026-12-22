@@ -38,24 +38,6 @@
    "confidence": "medium"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.3905,
-   "cy_norm": 0.0355,
-   "bbox_norm": [
-    0.366,
-    0.0,
-    0.415,
-    0.071
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "res",
    "refdes": "R107",
@@ -88,24 +70,6 @@
     0.099
    ],
    "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E6",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.9115,
-   "cy_norm": 0.164,
-   "bbox_norm": [
-    0.866,
-    0.0,
-    0.957,
-    0.328
-   ],
-   "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
   },
@@ -432,6 +396,42 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3786,
+   "cy_norm": 0.0352,
+   "bbox_norm": [
+    0.365,
+    0.0,
+    0.3922,
+    0.0703
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E6",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8791,
+   "cy_norm": 0.1083,
+   "bbox_norm": [
+    0.8663,
+    0.0,
+    0.892,
+    0.2166
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -551,11 +551,11 @@
     "E13.5",
     "E4.p1",
     "E5.p1",
-    "E6.pri2"
+    "E6.p1"
    ]
   },
   {
-   "net_id": "N11",
+   "net_id": "N10",
    "members": [
     "E11",
     "E13",
@@ -582,7 +582,7 @@
    ]
   },
   {
-   "net_id": "N12",
+   "net_id": "N11",
    "members": [
     "E21",
     "E22"
@@ -593,7 +593,7 @@
    ]
   },
   {
-   "net_id": "N13",
+   "net_id": "N12",
    "members": [
     "E22",
     "E23"
@@ -604,7 +604,7 @@
    ]
   },
   {
-   "net_id": "N14",
+   "net_id": "N13",
    "members": [
     "E22",
     "E24"

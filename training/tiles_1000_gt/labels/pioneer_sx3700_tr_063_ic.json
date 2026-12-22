@@ -302,37 +302,6 @@
    "verify": null
   },
   {
-   "id": "E10",
-   "type": "ind",
-   "bbox_norm": [
-    0.3555,
-    0.176,
-    0.4305,
-    0.21
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.3555,
-     "y_norm": 0.194
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.4305,
-     "y_norm": 0.194
-    }
-   ],
-   "refdes": "L2",
-   "value": "2.2µH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E11",
    "type": "gnd",
    "bbox_norm": [
@@ -443,37 +412,6 @@
    ],
    "refdes": "C17",
    "value": "0.047",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E15",
-   "type": "ind",
-   "bbox_norm": [
-    0.576,
-    0.212,
-    0.65,
-    0.245
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.576,
-     "y_norm": 0.2295
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.65,
-     "y_norm": 0.2295
-    }
-   ],
-   "refdes": "L1",
-   "value": "2.2µH",
    "part_number": null,
    "label": null,
    "is_partial_on_border": false,
@@ -609,37 +547,6 @@
    ],
    "refdes": null,
    "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E21",
-   "type": "ind",
-   "bbox_norm": [
-    0.258,
-    0.3885,
-    0.334,
-    0.422
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.258,
-     "y_norm": 0.407
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.334,
-     "y_norm": 0.407
-    }
-   ],
-   "refdes": "L3",
-   "value": "2.2µH",
    "part_number": null,
    "label": null,
    "is_partial_on_border": false,
@@ -1270,6 +1177,111 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "bbox_norm": [
+    0.3556,
+    0.1763,
+    0.429,
+    0.2104
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.3581,
+     "y_norm": 0.1943
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4273,
+     "y_norm": 0.1943
+    }
+   ],
+   "refdes": "L2",
+   "value": "2.2µH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "bbox_norm": [
+    0.5767,
+    0.2117,
+    0.6493,
+    0.2458
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5792,
+     "y_norm": 0.2297
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.6468,
+     "y_norm": 0.2297
+    }
+   ],
+   "refdes": "L1",
+   "value": "2.2µH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E21",
+   "type": "ind",
+   "bbox_norm": [
+    0.2588,
+    0.388,
+    0.333,
+    0.4227
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.2613,
+     "y_norm": 0.4066
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3314,
+     "y_norm": 0.4066
+    }
+   ],
+   "refdes": "L3",
+   "value": "2.2µH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -2840,7 +2852,13 @@
   "n_text_disputed": 1,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.896,
-  "seconds": 577.8
+  "seconds": 577.8,
+  "coil_relabel": {
+   "prev_ind": 3,
+   "prev_transformer": 0,
+   "new_ind": 3,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

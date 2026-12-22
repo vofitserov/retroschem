@@ -308,24 +308,6 @@
    "confidence": "high"
   },
   {
-   "id": "E18",
-   "type": "ind",
-   "refdes": "L702",
-   "value": "3μH",
-   "part_number": null,
-   "cx_norm": 0.4922,
-   "cy_norm": 0.8596,
-   "bbox_norm": [
-    0.4506,
-    0.843,
-    0.5338,
-    0.8762
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E19",
    "type": "res",
    "refdes": "R742",
@@ -374,6 +356,24 @@
     0.9565,
     0.4175,
     0.9815
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "refdes": "L702",
+   "value": "3μH",
+   "part_number": null,
+   "cx_norm": 0.4922,
+   "cy_norm": 0.8584,
+   "bbox_norm": [
+    0.4507,
+    0.8413,
+    0.5337,
+    0.8755
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -508,7 +508,7 @@
     "E14.p0",
     "E16.p0",
     "E17.pin",
-    "E18.p0",
+    "E18.p1",
     "E19.p0",
     "E8.p1"
    ]
@@ -521,7 +521,7 @@
    ],
    "pin_details": [
     "E14.p1",
-    "E18.p1"
+    "E18.p0"
    ]
   },
   {

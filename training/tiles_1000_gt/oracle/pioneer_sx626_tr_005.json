@@ -74,24 +74,6 @@
    "confidence": "high"
   },
   {
-   "id": "E5",
-   "type": "ind",
-   "refdes": "T1",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.3797,
-   "cy_norm": 0.382,
-   "bbox_norm": [
-    0.351,
-    0.276,
-    0.4085,
-    0.488
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E6",
    "type": "varcap",
    "refdes": "TC1",
@@ -380,24 +362,6 @@
    "confidence": "high"
   },
   {
-   "id": "E22",
-   "type": "ind",
-   "refdes": "L5",
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.4237,
-   "cy_norm": 0.7565,
-   "bbox_norm": [
-    0.3765,
-    0.739,
-    0.471,
-    0.774
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E23",
    "type": "cap",
    "refdes": "C2",
@@ -470,20 +434,56 @@
    "confidence": "high"
   },
   {
+   "id": "E5",
+   "type": "ind",
+   "refdes": "T1",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.372,
+   "cy_norm": 0.413,
+   "bbox_norm": [
+    0.3523,
+    0.3382,
+    0.3917,
+    0.4877
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E22",
+   "type": "ind",
+   "refdes": "L5",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.4224,
+   "cy_norm": 0.7556,
+   "bbox_norm": [
+    0.3799,
+    0.7368,
+    0.4648,
+    0.7744
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
    "id": "E27",
    "type": "ind",
    "refdes": "T4",
    "value": null,
    "part_number": null,
-   "cx_norm": 0.8125,
-   "cy_norm": 0.9457,
+   "cx_norm": 0.8017,
+   "cy_norm": 0.9789,
    "bbox_norm": [
-    0.784,
-    0.8915,
-    0.841,
+    0.7847,
+    0.9578,
+    0.8187,
     1.0
    ],
-   "is_partial_on_border": true,
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }
@@ -497,7 +497,7 @@
    ],
    "pin_details": [
     "E4.pin",
-    "E5.t1"
+    "E5.tap1"
    ]
   },
   {

@@ -520,37 +520,6 @@
    }
   },
   {
-   "id": "E18",
-   "type": "ind",
-   "bbox_norm": [
-    0.2785,
-    0.573,
-    0.353,
-    0.601
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.2785,
-     "y_norm": 0.59
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.353,
-     "y_norm": 0.59
-    }
-   ],
-   "refdes": "L104",
-   "value": "22mH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E19",
    "type": "ext_port",
    "bbox_norm": [
@@ -705,37 +674,6 @@
     ],
     "result": "zoom_confirmed"
    }
-  },
-  {
-   "id": "E24",
-   "type": "ind",
-   "bbox_norm": [
-    0.2785,
-    0.7975,
-    0.3535,
-    0.8245
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.2785,
-     "y_norm": 0.8145
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.3535,
-     "y_norm": 0.8145
-    }
-   ],
-   "refdes": "L105",
-   "value": "22mH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
   },
   {
    "id": "E25",
@@ -1038,6 +976,76 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "bbox_norm": [
+    0.2776,
+    0.5732,
+    0.3538,
+    0.6003
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.2783,
+     "y_norm": 0.5966
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3531,
+     "y_norm": 0.5966
+    }
+   ],
+   "refdes": "L104",
+   "value": "22mH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "bbox_norm": [
+    0.2776,
+    0.7968,
+    0.3542,
+    0.8245
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.2783,
+     "y_norm": 0.8214
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3531,
+     "y_norm": 0.8214
+    }
+   ],
+   "refdes": "L105",
+   "value": "22mH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -2573,7 +2581,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 234.1
+  "seconds": 234.1,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 0,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "val",
  "held_out_reason": null

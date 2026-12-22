@@ -580,50 +580,6 @@
    "verify": null
   },
   {
-   "id": "E18",
-   "type": "ind",
-   "bbox_norm": [
-    0.4506,
-    0.843,
-    0.5338,
-    0.8762
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.4506,
-     "y_norm": 0.8574
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.5338,
-     "y_norm": 0.8574
-    }
-   ],
-   "refdes": "L702",
-   "value": "3μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Horizontal inductor coil with two upward loops connected to horizontal leads on the left and right, labeled L701 below."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 3δH/3μH"
-    ]
-   }
-  },
-  {
    "id": "E19",
    "type": "res",
    "bbox_norm": [
@@ -710,6 +666,41 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "bbox_norm": [
+    0.4507,
+    0.8413,
+    0.5337,
+    0.8755
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5337,
+     "y_norm": 0.8576
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4507,
+     "y_norm": 0.8576
+    }
+   ],
+   "refdes": "L702",
+   "value": "3μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "B",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1744,7 +1735,7 @@
     "E14.p0",
     "E16.p0",
     "E17.pin",
-    "E18.p0",
+    "E18.p1",
     "E19.p0",
     "E8.p1"
    ]
@@ -1753,7 +1744,7 @@
    "net_id": "N11",
    "members": [
     "E14.p1",
-    "E18.p1"
+    "E18.p0"
    ]
   },
   {
@@ -1780,7 +1771,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.771,
-  "seconds": 1043.7
+  "seconds": 1043.7,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

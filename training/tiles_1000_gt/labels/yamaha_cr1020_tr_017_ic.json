@@ -97,50 +97,6 @@
    "verify": null
   },
   {
-   "id": "E4",
-   "type": "ind",
-   "bbox_norm": [
-    0.1784,
-    0.0462,
-    0.2447,
-    0.0749
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.1784,
-     "y_norm": 0.0608
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.2447,
-     "y_norm": 0.062
-    }
-   ],
-   "refdes": "L601",
-   "value": "2.0ΙH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "ind",
-      "obs": "Horizontal three-arch coiled inductor symbol with two lower loops."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "value 2.0μH/2.0μ"
-    ]
-   }
-  },
-  {
    "id": "E5",
    "type": "res",
    "bbox_norm": [
@@ -628,6 +584,41 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "bbox_norm": [
+    0.1773,
+    0.0459,
+    0.2461,
+    0.0756
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1783,
+     "y_norm": 0.0603
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.2448,
+     "y_norm": 0.0616
+    }
+   ],
+   "refdes": "L601",
+   "value": "2.0ΙH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1690,7 +1681,13 @@
   "n_text_disputed": 1,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 217.2
+  "seconds": 217.2,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

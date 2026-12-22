@@ -213,72 +213,6 @@
    "verify": null
   },
   {
-   "id": "E7",
-   "type": "transformer",
-   "bbox_norm": [
-    0.542,
-    0.0,
-    0.6605,
-    0.441
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.5425,
-     "y_norm": 0.117
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.5425,
-     "y_norm": 0.291
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.6595,
-     "y_norm": 0.0255
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.6595,
-     "y_norm": 0.1015
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.66,
-     "y_norm": 0.153
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.66,
-     "y_norm": 0.2095
-    },
-    {
-     "name": "t3",
-     "x_norm": 0.66,
-     "y_norm": 0.2915
-    },
-    {
-     "name": "t4",
-     "x_norm": 0.6585,
-     "y_norm": 0.3465
-    },
-    {
-     "name": "t5",
-     "x_norm": 0.6585,
-     "y_norm": 0.4285
-    }
-   ],
-   "refdes": "T901",
-   "value": null,
-   "part_number": "PT-6019",
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E8",
    "type": "gnd",
    "bbox_norm": [
@@ -583,6 +517,156 @@
    "confidence": "medium",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "bbox_norm": [
+    0.621,
+    0.0,
+    0.6609,
+    0.1122
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6592,
+     "y_norm": 0.1
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.658,
+     "y_norm": 0.0
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.6592,
+     "y_norm": 0.0243
+    }
+   ],
+   "refdes": "T901",
+   "value": null,
+   "part_number": "PT-6019",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "bbox_norm": [
+    0.5428,
+    0.0351,
+    0.6004,
+    0.3656
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.5445,
+     "y_norm": 0.1169
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5445,
+     "y_norm": 0.2899
+    }
+   ],
+   "refdes": "T901",
+   "value": null,
+   "part_number": "PT-6019",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E19",
+   "type": "ind",
+   "bbox_norm": [
+    0.621,
+    0.1325,
+    0.6609,
+    0.3075
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6592,
+     "y_norm": 0.2919
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.6592,
+     "y_norm": 0.1514
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.6592,
+     "y_norm": 0.2088
+    }
+   ],
+   "refdes": "T901",
+   "value": null,
+   "part_number": "PT-6019",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E20",
+   "type": "ind",
+   "bbox_norm": [
+    0.6198,
+    0.3305,
+    0.6598,
+    0.4399
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.658,
+     "y_norm": 0.4278
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.658,
+     "y_norm": 0.346
+    }
+   ],
+   "refdes": "T901",
+   "value": null,
+   "part_number": "PT-6019",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1129,7 +1213,7 @@
    "orientation": "H",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E7",
+   "owner_component_id": "E20",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T34"
@@ -1145,7 +1229,7 @@
    "orientation": "H",
    "category": "part_number",
    "type": "text",
-   "owner_component_id": "E7",
+   "owner_component_id": "E20",
    "agreed_by": "both",
    "confidence": "high",
    "id": "T35"
@@ -1358,10 +1442,10 @@
    "net_id": "N1",
    "members": [
     "E1.pin",
+    "E18.p0",
     "E2.cathode",
     "E3.p0",
-    "E4.p0",
-    "E7.pri1"
+    "E4.p0"
    ]
   },
   {
@@ -1369,8 +1453,8 @@
    "members": [
     "E10.p1",
     "E11.pin",
+    "E18.p1",
     "E4.p1",
-    "E7.pri2",
     "E9.cathode"
    ]
   },
@@ -1393,35 +1477,35 @@
    "net_id": "N5",
    "members": [
     "E5.t1",
-    "E7.sec1"
+    "E7.tap1"
    ]
   },
   {
    "net_id": "N6",
    "members": [
     "E5.t2",
-    "E7.sec2"
+    "E7.p0"
    ]
   },
   {
    "net_id": "N7",
    "members": [
-    "E5.t3",
-    "E7.t1"
+    "E19.p1",
+    "E5.t3"
    ]
   },
   {
    "net_id": "N8",
    "members": [
-    "E5.t4",
-    "E7.t2"
+    "E19.tap1",
+    "E5.t4"
    ]
   },
   {
    "net_id": "N9",
    "members": [
-    "E5.t5",
-    "E7.t3"
+    "E19.p0",
+    "E5.t5"
    ]
   },
   {
@@ -1437,14 +1521,14 @@
     "E12.t1",
     "E13.t1",
     "E14.t1",
-    "E7.t4"
+    "E20.p1"
    ]
   },
   {
    "net_id": "N12",
    "members": [
     "E15.t1",
-    "E7.t5"
+    "E20.p0"
    ]
   },
   {
@@ -1472,7 +1556,13 @@
   "n_text_disputed": 1,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 893.4
+  "seconds": 893.4,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 4,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

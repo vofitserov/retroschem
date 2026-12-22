@@ -254,24 +254,6 @@
    "confidence": "high"
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.025,
-   "cy_norm": 0.4905,
-   "bbox_norm": [
-    0.007,
-    0.4275,
-    0.043,
-    0.5535
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E16",
    "type": "npn",
    "refdes": "Q105",
@@ -486,6 +468,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0269,
+   "cy_norm": 0.4908,
+   "bbox_norm": [
+    0.0069,
+    0.4269,
+    0.0469,
+    0.5547
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -508,7 +508,7 @@
    ],
    "pin_details": [
     "E10.p0",
-    "E15.p0"
+    "E15.p1"
    ]
   },
   {
@@ -518,7 +518,7 @@
     "E19"
    ],
    "pin_details": [
-    "E15.p1",
+    "E15.p0",
     "E19.p0"
    ]
   },
@@ -654,7 +654,7 @@
     "E9"
    ],
    "pin_details": [
-    "E15.t1",
+    "E15.tap1",
     "E17.p1",
     "E18.p1",
     "E20.p1",

@@ -2,24 +2,6 @@
  "tile_summary": "tiles_1000 Gemini audited label v1.0",
  "elements": [
   {
-   "id": "E1",
-   "type": "ind",
-   "refdes": "L3",
-   "value": "2.2µH",
-   "part_number": null,
-   "cx_norm": 0.0825,
-   "cy_norm": 0.0488,
-   "bbox_norm": [
-    0.0645,
-    0.036,
-    0.1005,
-    0.0615
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E2",
    "type": "cap",
    "refdes": "C21",
@@ -950,6 +932,24 @@
     0.972,
     0.9365,
     0.996
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "refdes": "L3",
+   "value": "2.2µH",
+   "part_number": null,
+   "cx_norm": 0.0822,
+   "cy_norm": 0.0515,
+   "bbox_norm": [
+    0.0654,
+    0.035,
+    0.099,
+    0.0681
    ],
    "is_partial_on_border": false,
    "winding_count": null,

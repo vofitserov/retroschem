@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.3117,
-   "cy_norm": 0.1687,
-   "bbox_norm": [
-    0.2865,
-    0.0425,
-    0.337,
-    0.295
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "varcap",
    "refdes": "C001",
@@ -270,6 +252,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3117,
+   "cy_norm": 0.1686,
+   "bbox_norm": [
+    0.2866,
+    0.0412,
+    0.3369,
+    0.2961
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -284,7 +284,7 @@
    ],
    "pin_details": [
     "E1.p0",
-    "E3.p0",
+    "E3.p1",
     "E4.p0",
     "E5.p0",
     "E7.p0"
@@ -301,7 +301,7 @@
    ],
    "pin_details": [
     "E11.gnd",
-    "E3.p1",
+    "E3.p0",
     "E4.p1",
     "E5.p1",
     "E7.p1"

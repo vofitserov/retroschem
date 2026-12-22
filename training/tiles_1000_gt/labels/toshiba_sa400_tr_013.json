@@ -154,52 +154,6 @@
    }
   },
   {
-   "id": "E5",
-   "type": "transformer",
-   "bbox_norm": [
-    0.5835,
-    0.0,
-    0.7335,
-    0.082
-   ],
-   "pins": [
-    {
-     "name": "t1",
-     "x_norm": 0.614,
-     "y_norm": 0.0195
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.65,
-     "y_norm": 0.076
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.7225,
-     "y_norm": 0.076
-    },
-    {
-     "name": "pri1",
-     "x_norm": 0.645,
-     "y_norm": 0.0
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.71,
-     "y_norm": 0.0
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E6",
    "type": "gnd",
    "bbox_norm": [
@@ -452,6 +406,46 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "bbox_norm": [
+    0.6182,
+    0.0,
+    0.6695,
+    0.079
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6452,
+     "y_norm": 0.0
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.6452,
+     "y_norm": 0.0757
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.6193,
+     "y_norm": 0.0206
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -730,7 +724,7 @@
    "net_id": "N6",
    "members": [
     "E11.p0",
-    "E5.t1",
+    "E5.tap1",
     "E8.p1"
    ]
   },
@@ -738,13 +732,13 @@
    "net_id": "N7",
    "members": [
     "E1.p1",
-    "E5.pri2"
+    "E5.p1"
    ]
   },
   {
    "net_id": "N8",
    "members": [
-    "E5.sec2",
+    "E5.p1",
     "E6.gnd"
    ]
   },
@@ -771,7 +765,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.933,
-  "seconds": 212.9
+  "seconds": 212.9,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

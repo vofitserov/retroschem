@@ -182,24 +182,6 @@
    "confidence": "high"
   },
   {
-   "id": "E11",
-   "type": "ind",
-   "refdes": "L105",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0275,
-   "cy_norm": 0.3125,
-   "bbox_norm": [
-    0.0,
-    0.296,
-    0.055,
-    0.329
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E12",
    "type": "res",
    "refdes": "R157",
@@ -918,6 +900,24 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E11",
+   "type": "ind",
+   "refdes": "L105",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0266,
+   "cy_norm": 0.3142,
+   "bbox_norm": [
+    0.0,
+    0.2966,
+    0.0531,
+    0.3318
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -952,7 +952,7 @@
     "E12"
    ],
    "pin_details": [
-    "E11.p1",
+    "E11.p0",
     "E12.p0"
    ]
   },

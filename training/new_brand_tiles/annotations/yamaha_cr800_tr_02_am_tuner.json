@@ -126,30 +126,6 @@
       "coil_pin_count": null
     },
     {
-      "cls": "transformer",
-      "ymin": 446,
-      "xmin": 895,
-      "ymax": 574,
-      "xmax": 983,
-      "refdes": "T302",
-      "value": null,
-      "part_number": "GE6013",
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 447,
-      "xmin": 436,
-      "ymax": 574,
-      "xmax": 526,
-      "refdes": "T301",
-      "value": null,
-      "part_number": "GE6067",
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
       "cls": "npn",
       "ymin": 476,
       "xmin": 302,
@@ -172,18 +148,6 @@
       "part_number": null,
       "coil_has_middle_tap": null,
       "coil_pin_count": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 516,
-      "xmin": 40,
-      "ymax": 543,
-      "xmax": 91,
-      "refdes": "L302",
-      "value": "33uH",
-      "part_number": null,
-      "coil_has_middle_tap": false,
-      "coil_pin_count": 2
     },
     {
       "cls": "cap",
@@ -460,6 +424,131 @@
       "part_number": null,
       "coil_has_middle_tap": null,
       "coil_pin_count": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 448,
+      "xmin": 443,
+      "ymax": 572,
+      "xmax": 473,
+      "refdes": "T301",
+      "value": null,
+      "part_number": "GE6067",
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.4599,
+        0.45
+      ],
+      "p1": [
+        0.4585,
+        0.5697
+      ],
+      "taps": [
+        [
+          0.4458,
+          0.5196
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 454,
+      "xmin": 497,
+      "ymax": 574,
+      "xmax": 524,
+      "refdes": "T301",
+      "value": null,
+      "part_number": "GE6067",
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.5175,
+        0.5719
+      ],
+      "p1": [
+        0.5175,
+        0.4555
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 450,
+      "xmin": 897,
+      "ymax": 552,
+      "xmax": 925,
+      "refdes": "T302",
+      "value": null,
+      "part_number": "GE6013",
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.9042,
+        0.4527
+      ],
+      "p1": [
+        0.9042,
+        0.5496
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 448,
+      "xmin": 947,
+      "ymax": 572,
+      "xmax": 977,
+      "refdes": "T302",
+      "value": null,
+      "part_number": "GE6013",
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.9641,
+        0.5716
+      ],
+      "p1": [
+        0.9641,
+        0.4483
+      ],
+      "taps": [
+        [
+          0.9744,
+          0.5202
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 516,
+      "xmin": 39,
+      "ymax": 544,
+      "xmax": 91,
+      "refdes": "L302",
+      "value": "33uH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.0399,
+        0.5325
+      ],
+      "p1": [
+        0.0904,
+        0.5325
+      ],
+      "taps": []
     }
   ]
 }

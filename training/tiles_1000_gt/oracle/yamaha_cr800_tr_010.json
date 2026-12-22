@@ -434,24 +434,6 @@
    "confidence": "high"
   },
   {
-   "id": "E25",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GE 30007",
-   "cx_norm": 0.4995,
-   "cy_norm": 0.9183,
-   "bbox_norm": [
-    0.453,
-    0.8365,
-    0.546,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E26",
    "type": "ext_port",
    "refdes": null,
@@ -486,6 +468,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E25",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 30007",
+   "cx_norm": 0.4995,
+   "cy_norm": 0.8553,
+   "bbox_norm": [
+    0.4538,
+    0.8373,
+    0.5453,
+    0.8732
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 30007",
+   "cx_norm": 0.4987,
+   "cy_norm": 0.9194,
+   "bbox_norm": [
+    0.4538,
+    0.9011,
+    0.5436,
+    0.9376
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E29",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 30007",
+   "cx_norm": 0.4995,
+   "cy_norm": 0.9854,
+   "bbox_norm": [
+    0.4538,
+    0.9708,
+    0.5453,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -508,14 +544,14 @@
     "E1",
     "E2",
     "E23",
-    "E25",
+    "E28",
     "E3"
    ],
    "pin_details": [
     "E1.p1",
     "E2.p1",
     "E23.pin",
-    "E25.sec2",
+    "E28.p1",
     "E3.p1"
    ]
   },
@@ -647,35 +683,36 @@
    "net_id": "N13",
    "members": [
     "E24",
-    "E25"
+    "E28"
    ],
    "pin_details": [
     "E24.pin",
-    "E25.sec1"
+    "E28.p0"
    ]
   },
   {
    "net_id": "N14",
    "members": [
-    "E25",
-    "E26"
+    "E26",
+    "E29"
    ],
    "pin_details": [
-    "E25.t1",
-    "E26.pin"
+    "E26.pin",
+    "E29.p0"
    ]
   },
   {
    "net_id": "N15",
    "members": [
     "E25",
-    "E27"
+    "E27",
+    "E29"
    ],
    "pin_details": [
-    "E25.pri1",
-    "E25.pri2",
-    "E25.t2",
-    "E27.pin"
+    "E25.p0",
+    "E25.p1",
+    "E27.pin",
+    "E29.p1"
    ]
   }
  ]

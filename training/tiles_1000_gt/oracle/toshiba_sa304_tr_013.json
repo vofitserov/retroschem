@@ -200,24 +200,6 @@
    "confidence": "high"
   },
   {
-   "id": "E12",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.997,
-   "cy_norm": 0.4536,
-   "bbox_norm": [
-    0.994,
-    0.404,
-    1.0,
-    0.5031
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E13",
    "type": "res",
    "refdes": "R16",
@@ -860,6 +842,24 @@
     0.832,
     0.9995,
     0.8595
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.997,
+   "cy_norm": 0.4536,
+   "bbox_norm": [
+    0.994,
+    0.404,
+    1.0,
+    0.5032
    ],
    "is_partial_on_border": false,
    "winding_count": null,

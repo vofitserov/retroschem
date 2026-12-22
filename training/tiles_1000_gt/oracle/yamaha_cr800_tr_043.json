@@ -452,24 +452,6 @@
    "confidence": "high"
   },
   {
-   "id": "E26",
-   "type": "ind",
-   "refdes": "L701",
-   "value": "3μH",
-   "part_number": null,
-   "cx_norm": 0.4778,
-   "cy_norm": 0.7002,
-   "bbox_norm": [
-    0.4362,
-    0.6825,
-    0.5193,
-    0.7179
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E27",
    "type": "res",
    "refdes": "R759",
@@ -682,6 +664,24 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E26",
+   "type": "ind",
+   "refdes": "L701",
+   "value": "3μH",
+   "part_number": null,
+   "cx_norm": 0.4775,
+   "cy_norm": 0.7002,
+   "bbox_norm": [
+    0.436,
+    0.6819,
+    0.519,
+    0.7185
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

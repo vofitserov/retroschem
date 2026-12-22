@@ -24,24 +24,6 @@
       "part_number": null
     },
     {
-      "cls": "transformer",
-      "ymin": 456,
-      "xmin": 817,
-      "ymax": 645,
-      "xmax": 939,
-      "refdes": null,
-      "part_number": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 610,
-      "xmin": 139,
-      "ymax": 800,
-      "xmax": 260,
-      "refdes": "T102",
-      "part_number": "RT7111"
-    },
-    {
       "cls": "cap",
       "ymin": 666,
       "xmin": 362,
@@ -58,6 +40,108 @@
       "xmax": 792,
       "refdes": "R117",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 451,
+      "xmin": 819,
+      "ymax": 601,
+      "xmax": 876,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.8391,
+        0.4511
+      ],
+      "p1": [
+        0.8375,
+        0.601
+      ],
+      "taps": [
+        [
+          0.8196,
+          0.5272
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 450,
+      "xmin": 889,
+      "ymax": 601,
+      "xmax": 938,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.9161,
+        0.601
+      ],
+      "p1": [
+        0.9178,
+        0.4497
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 610,
+      "xmin": 139,
+      "ymax": 761,
+      "xmax": 189,
+      "refdes": "T102",
+      "value": null,
+      "part_number": "RT7111",
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.1596,
+        0.6111
+      ],
+      "p1": [
+        0.1567,
+        0.7595
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 610,
+      "xmin": 200,
+      "ymax": 758,
+      "xmax": 260,
+      "refdes": "T102",
+      "value": null,
+      "part_number": "RT7111",
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.2402,
+        0.7562
+      ],
+      "p1": [
+        0.2434,
+        0.6111
+      ],
+      "taps": [
+        [
+          0.2595,
+          0.6829
+        ]
+      ]
     }
   ]
 }

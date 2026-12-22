@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "ind",
-   "refdes": "T05",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.5742,
-   "cy_norm": 0.7843,
-   "bbox_norm": [
-    0.5285,
-    0.768,
-    0.62,
-    0.8005
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "res",
    "refdes": "R32",
@@ -218,24 +200,6 @@
    "confidence": "high"
   },
   {
-   "id": "E13",
-   "type": "transformer",
-   "refdes": "04",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0393,
-   "cy_norm": 0.95,
-   "bbox_norm": [
-    0.0175,
-    0.9,
-    0.061,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
    "id": "E14",
    "type": "cap",
    "refdes": "C11",
@@ -270,6 +234,42 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": "T05",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5744,
+   "cy_norm": 0.7833,
+   "bbox_norm": [
+    0.5294,
+    0.7676,
+    0.6194,
+    0.7991
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": "04",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0388,
+   "cy_norm": 0.9506,
+   "bbox_norm": [
+    0.0179,
+    0.9011,
+    0.0598,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -282,7 +282,7 @@
    ],
    "pin_details": [
     "E1.anode",
-    "E13.sec1",
+    "E13.p1",
     "E6.cathode"
    ]
   },

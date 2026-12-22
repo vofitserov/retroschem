@@ -6,24 +6,6 @@
   "adjusted_count": 0,
   "objects": [
     {
-      "cls": "ind",
-      "ymin": 327,
-      "xmin": 125,
-      "ymax": 386,
-      "xmax": 153,
-      "refdes": "L1",
-      "part_number": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 327,
-      "xmin": 175,
-      "ymax": 387,
-      "xmax": 203,
-      "refdes": "L2",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 320,
       "xmin": 214,
@@ -69,24 +51,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 327,
-      "xmin": 567,
-      "ymax": 385,
-      "xmax": 595,
-      "refdes": "L3",
-      "part_number": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 327,
-      "xmin": 608,
-      "ymax": 386,
-      "xmax": 636,
-      "refdes": "L4",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 319,
       "xmin": 641,
@@ -129,15 +93,6 @@
       "ymax": 370,
       "xmax": 902,
       "refdes": "C5",
-      "part_number": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 327,
-      "xmin": 926,
-      "ymax": 385,
-      "xmax": 954,
-      "refdes": "L6",
       "part_number": null
     },
     {
@@ -303,15 +258,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 817,
-      "xmin": 692,
-      "ymax": 876,
-      "xmax": 722,
-      "refdes": "L5",
-      "part_number": null
-    },
-    {
       "cls": "cap",
       "ymin": 814,
       "xmin": 748,
@@ -391,6 +337,144 @@
       "xmax": 853,
       "refdes": null,
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 324,
+      "xmin": 125,
+      "ymax": 385,
+      "xmax": 153,
+      "refdes": "L1",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.1353,
+        0.3244
+      ],
+      "p1": [
+        0.1367,
+        0.3845
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 326,
+      "xmin": 176,
+      "ymax": 388,
+      "xmax": 203,
+      "refdes": "L2",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.1907,
+        0.3875
+      ],
+      "p1": [
+        0.1907,
+        0.3268
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 325,
+      "xmin": 567,
+      "ymax": 386,
+      "xmax": 595,
+      "refdes": "L3",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.5763,
+        0.3256
+      ],
+      "p1": [
+        0.577,
+        0.3857
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 326,
+      "xmin": 608,
+      "ymax": 387,
+      "xmax": 636,
+      "refdes": "L4",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.623,
+        0.3863
+      ],
+      "p1": [
+        0.622,
+        0.3268
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 324,
+      "xmin": 925,
+      "ymax": 384,
+      "xmax": 955,
+      "refdes": "L6",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.9373,
+        0.3244
+      ],
+      "p1": [
+        0.938,
+        0.3836
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 814,
+      "xmin": 694,
+      "ymax": 876,
+      "xmax": 722,
+      "refdes": "L5",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.7082,
+        0.8746
+      ],
+      "p1": [
+        0.7075,
+        0.8145
+      ],
+      "taps": []
     }
   ]
 }

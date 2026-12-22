@@ -9,83 +9,6 @@
  "model_name": "Pioneer SX-750",
  "components": [
   {
-   "id": "E1",
-   "type": "ind",
-   "bbox_norm": [
-    0.7835,
-    0.0,
-    0.8155,
-    0.054
-   ],
-   "pins": [
-    {
-     "name": "p1",
-     "x_norm": 0.7965,
-     "y_norm": 0.053
-    }
-   ],
-   "refdes": "L2",
-   "value": "100μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E2",
-   "type": "transformer",
-   "bbox_norm": [
-    0.8505,
-    0.367,
-    0.9485,
-    0.7335
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.852,
-     "y_norm": 0.4765
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.852,
-     "y_norm": 0.6365
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.9475,
-     "y_norm": 0.369
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.9475,
-     "y_norm": 0.498
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.9445,
-     "y_norm": 0.617
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.9445,
-     "y_norm": 0.7315
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E3",
    "type": "gnd",
    "bbox_norm": [
@@ -110,6 +33,146 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E1",
+   "type": "ind",
+   "bbox_norm": [
+    0.7843,
+    0.0,
+    0.8155,
+    0.0523
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7992,
+     "y_norm": 0.0
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.797,
+     "y_norm": 0.0484
+    }
+   ],
+   "refdes": "L2",
+   "value": "100μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.9143,
+    0.3672,
+    0.9477,
+    0.5008
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9391,
+     "y_norm": 0.4979
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9391,
+     "y_norm": 0.3691
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "bbox_norm": [
+    0.852,
+    0.4747,
+    0.8845,
+    0.6403
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.8579,
+     "y_norm": 0.4757
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.8579,
+     "y_norm": 0.6384
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "bbox_norm": [
+    0.912,
+    0.6152,
+    0.945,
+    0.7333
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9368,
+     "y_norm": 0.7314
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9368,
+     "y_norm": 0.6171
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -286,16 +349,16 @@
    "net_id": "N1",
    "members": [
     "E1.p1",
-    "E2.pri1"
+    "E4.p0"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E2.pri2",
-    "E2.sec2",
-    "E2.t2",
-    "E3.gnd"
+    "E2.p0",
+    "E3.gnd",
+    "E4.p1",
+    "E5.p0"
    ]
   }
  ],
@@ -314,7 +377,13 @@
   "n_text_disputed": 2,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 46.7
+  "seconds": 46.7,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 4,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

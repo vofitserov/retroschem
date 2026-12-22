@@ -547,13 +547,13 @@
    "refdes": "L10",
    "value": "2.2μH",
    "part_number": null,
-   "cx_norm": 0.595,
-   "cy_norm": 0.924,
+   "cx_norm": 0.5953,
+   "cy_norm": 0.9243,
    "bbox_norm": [
-    0.559,
-    0.908,
-    0.631,
-    0.94
+    0.5606,
+    0.9088,
+    0.63,
+    0.9397
    ],
    "is_partial_on_border": false,
    "winding_count": null,

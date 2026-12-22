@@ -290,24 +290,6 @@
    "confidence": "medium"
   },
   {
-   "id": "E17",
-   "type": "ind",
-   "refdes": "L003",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.039,
-   "cy_norm": 0.3947,
-   "bbox_norm": [
-    0.0,
-    0.3795,
-    0.078,
-    0.41
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E18",
    "type": "ext_port",
    "refdes": null,
@@ -576,6 +558,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "refdes": "L003",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0385,
+   "cy_norm": 0.3933,
+   "bbox_norm": [
+    0.0,
+    0.3796,
+    0.077,
+    0.4071
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [

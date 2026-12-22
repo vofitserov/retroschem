@@ -308,24 +308,6 @@
    "confidence": "high"
   },
   {
-   "id": "E18",
-   "type": "ind",
-   "refdes": "L1",
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.5497,
-   "cy_norm": 0.7027,
-   "bbox_norm": [
-    0.513,
-    0.6875,
-    0.5865,
-    0.718
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E19",
    "type": "res",
    "refdes": "R37",
@@ -432,6 +414,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "refdes": "L1",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.5498,
+   "cy_norm": 0.7028,
+   "bbox_norm": [
+    0.5129,
+    0.6875,
+    0.5867,
+    0.7181
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [

@@ -164,24 +164,6 @@
    "confidence": "high"
   },
   {
-   "id": "E10",
-   "type": "ind",
-   "refdes": "L202",
-   "value": "22μH",
-   "part_number": null,
-   "cx_norm": 0.3397,
-   "cy_norm": 0.605,
-   "bbox_norm": [
-    0.3195,
-    0.5525,
-    0.36,
-    0.6575
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E11",
    "type": "cap",
    "refdes": "C205",
@@ -446,6 +428,24 @@
     0.9315,
     0.1115,
     0.953
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": "L202",
+   "value": "22μH",
+   "part_number": null,
+   "cx_norm": 0.34,
+   "cy_norm": 0.605,
+   "bbox_norm": [
+    0.3199,
+    0.5556,
+    0.3601,
+    0.6544
    ],
    "is_partial_on_border": false,
    "winding_count": null,

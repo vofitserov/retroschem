@@ -287,87 +287,6 @@
    }
   },
   {
-   "id": "E10",
-   "type": "transformer",
-   "bbox_norm": [
-    0.038,
-    0.44,
-    0.156,
-    1.0
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.038,
-     "y_norm": 0.445
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.038,
-     "y_norm": 0.551
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.156,
-     "y_norm": 0.445
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.156,
-     "y_norm": 0.735
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.156,
-     "y_norm": 0.591
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.156,
-     "y_norm": 0.852
-    },
-    {
-     "name": "t3",
-     "x_norm": 0.156,
-     "y_norm": 0.995
-    },
-    {
-     "name": "t4",
-     "x_norm": 0.038,
-     "y_norm": 0.676
-    },
-    {
-     "name": "t5",
-     "x_norm": 0.038,
-     "y_norm": 0.751
-    },
-    {
-     "name": "t6",
-     "x_norm": 0.038,
-     "y_norm": 0.875
-    },
-    {
-     "name": "t7",
-     "x_norm": 0.038,
-     "y_norm": 0.965
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": "PT-7018",
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": null,
-   "adjudication": {
-    "why": [
-     "part_number PT-7018/PT-701B"
-    ]
-   }
-  },
-  {
    "id": "E11",
    "type": "cap",
    "bbox_norm": [
@@ -693,6 +612,191 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "bbox_norm": [
+    0.0371,
+    0.4451,
+    0.0754,
+    0.5564
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0371,
+     "y_norm": 0.4483
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0371,
+     "y_norm": 0.5525
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E21",
+   "type": "ind",
+   "bbox_norm": [
+    0.118,
+    0.4451,
+    0.1582,
+    0.7393
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1582,
+     "y_norm": 0.7353
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.1582,
+     "y_norm": 0.4483
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.1562,
+     "y_norm": 0.5906
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E22",
+   "type": "ind",
+   "bbox_norm": [
+    0.0371,
+    0.6741,
+    0.0762,
+    0.8768
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0371,
+     "y_norm": 0.6781
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0371,
+     "y_norm": 0.8728
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.0391,
+     "y_norm": 0.752
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E23",
+   "type": "ind",
+   "bbox_norm": [
+    0.118,
+    0.8474,
+    0.1582,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1582,
+     "y_norm": 0.996
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.1582,
+     "y_norm": 0.8506
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "bbox_norm": [
+    0.0371,
+    0.9626,
+    0.0762,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0371,
+     "y_norm": 0.9658
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0586,
+     "y_norm": 1.0
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -992,7 +1096,7 @@
   {
    "net_id": "N1",
    "members": [
-    "E10.sec1",
+    "E21.p1",
     "E3.pin",
     "E4.p0",
     "E5.anode",
@@ -1002,8 +1106,8 @@
   {
    "net_id": "N2",
    "members": [
-    "E10.t1",
     "E11.p0",
+    "E21.tap1",
     "E4.p1",
     "E7.pin",
     "E8.gnd"
@@ -1012,10 +1116,10 @@
   {
    "net_id": "N3",
    "members": [
-    "E10.sec2",
     "E11.p1",
     "E12.anode",
     "E13.pin",
+    "E21.p0",
     "E9.cathode"
    ]
   },
@@ -1036,10 +1140,10 @@
   {
    "net_id": "N6",
    "members": [
-    "E10.t2",
     "E14.pin",
     "E15.t1",
-    "E18.p0"
+    "E18.p0",
+    "E23.p1"
    ]
   },
   {
@@ -1060,9 +1164,9 @@
   {
    "net_id": "N9",
    "members": [
-    "E10.t3",
     "E18.p1",
-    "E19.pin"
+    "E19.pin",
+    "E23.p0"
    ]
   }
  ],
@@ -1081,7 +1185,13 @@
   "n_text_disputed": 2,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 375.6
+  "seconds": 375.6,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 5,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

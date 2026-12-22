@@ -263,37 +263,6 @@
    "verify": null
   },
   {
-   "id": "E10",
-   "type": "ind",
-   "bbox_norm": [
-    0.3725,
-    0.383,
-    0.415,
-    0.4535
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.382,
-     "y_norm": 0.383
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.382,
-     "y_norm": 0.4535
-    }
-   ],
-   "refdes": "L402",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E11",
    "type": "gnd",
    "bbox_norm": [
@@ -971,6 +940,41 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "bbox_norm": [
+    0.3734,
+    0.3844,
+    0.3984,
+    0.4519
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.3827,
+     "y_norm": 0.3857
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3827,
+     "y_norm": 0.4507
+    }
+   ],
+   "refdes": "L402",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1685,7 +1689,13 @@
   "n_text_disputed": 1,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 185.2
+  "seconds": 185.2,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

@@ -290,24 +290,6 @@
    "confidence": "high"
   },
   {
-   "id": "E17",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0927,
-   "cy_norm": 0.9052,
-   "bbox_norm": [
-    0.047,
-    0.8105,
-    0.1385,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E18",
    "type": "ext_port",
    "refdes": null,
@@ -450,18 +432,72 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.122,
+   "cy_norm": 0.8518,
+   "bbox_norm": [
+    0.1081,
+    0.8122,
+    0.1359,
+    0.8915
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E26",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0595,
+   "cy_norm": 0.9731,
+   "bbox_norm": [
+    0.0466,
+    0.9462,
+    0.0725,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E27",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.1236,
+   "cy_norm": 0.9723,
+   "bbox_norm": [
+    0.1097,
+    0.9446,
+    0.1375,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
   {
    "net_id": "N1",
    "members": [
-    "E17",
+    "E26",
     "E4",
     "E5"
    ],
    "pin_details": [
-    "E17.pri1",
+    "E26.p0",
     "E4.pin",
     "E5.pin"
    ]
@@ -489,7 +525,7 @@
    "pin_details": [
     "E15.pin",
     "E16.B",
-    "E17.sec1"
+    "E17.p1"
    ]
   },
   {

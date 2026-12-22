@@ -40,72 +40,6 @@
    "verify": null
   },
   {
-   "id": "E2",
-   "type": "transformer",
-   "bbox_norm": [
-    0.0815,
-    0.0,
-    0.2155,
-    0.524
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.0865,
-     "y_norm": 0.1405
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.0865,
-     "y_norm": 0.3405
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.1865,
-     "y_norm": 0.0785
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.1865,
-     "y_norm": 0.194
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.0865,
-     "y_norm": 0.308
-    },
-    {
-     "name": "t4",
-     "x_norm": 0.1865,
-     "y_norm": 0.1625
-    },
-    {
-     "name": "t5",
-     "x_norm": 0.1865,
-     "y_norm": 0.3365
-    },
-    {
-     "name": "t6",
-     "x_norm": 0.1865,
-     "y_norm": 0.5055
-    },
-    {
-     "name": "t7",
-     "x_norm": 0.217,
-     "y_norm": 0.533
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": "GA61082",
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E3",
    "type": "other",
    "bbox_norm": [
@@ -249,6 +183,191 @@
     "why": [
      "only A"
     ]
+   }
+  },
+  {
+   "id": "E2",
+   "type": "ind",
+   "bbox_norm": [
+    0.1576,
+    0.0,
+    0.1886,
+    0.0492
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1864,
+     "y_norm": 0.047
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.1637,
+     "y_norm": 0.0
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GA61082",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E6",
+   "type": "ind",
+   "bbox_norm": [
+    0.0873,
+    0.0,
+    0.1201,
+    0.1103
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1113,
+     "y_norm": 0.0
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0895,
+     "y_norm": 0.1088
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GA61082",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "bbox_norm": [
+    0.158,
+    0.1096,
+    0.1895,
+    0.2788
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1877,
+     "y_norm": 0.2765
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.1877,
+     "y_norm": 0.1118
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.1869,
+     "y_norm": 0.1953
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GA61082",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "bbox_norm": [
+    0.0873,
+    0.17,
+    0.1205,
+    0.5113
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.0895,
+     "y_norm": 0.1729
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.0895,
+     "y_norm": 0.5084
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.0908,
+     "y_norm": 0.3474
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GA61082",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "bbox_norm": [
+    0.1594,
+    0.3339,
+    0.1912,
+    0.5069
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.1895,
+     "y_norm": 0.5039
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.1895,
+     "y_norm": 0.3362
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GA61082",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
    }
   }
  ],
@@ -753,33 +872,33 @@
   {
    "net_id": "N2",
    "members": [
-    "E2.sec2",
     "E3.t4",
-    "E3.t8"
+    "E3.t8",
+    "E7.tap1"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E2.t5",
-    "E3.t5"
+    "E3.t5",
+    "E9.p1"
    ]
   },
   {
    "net_id": "N4",
    "members": [
-    "E2.t6",
     "E3.t7",
     "E5.t1",
-    "E5.t2"
+    "E5.t2",
+    "E9.p0"
    ]
   },
   {
    "net_id": "N5",
    "members": [
-    "E2.t7",
     "E4.t2",
-    "E5.t3"
+    "E5.t3",
+    "E9.p0"
    ]
   }
  ],
@@ -798,7 +917,13 @@
   "n_text_disputed": 0,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.692,
-  "seconds": 533.5
+  "seconds": 533.5,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 5,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

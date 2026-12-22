@@ -955,37 +955,6 @@
    "verify": null
   },
   {
-   "id": "E32",
-   "type": "ind",
-   "bbox_norm": [
-    0.9215,
-    0.385,
-    0.9525,
-    0.4505
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.936,
-     "y_norm": 0.384
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.936,
-     "y_norm": 0.4515
-    }
-   ],
-   "refdes": "L5",
-   "value": "18µH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E33",
    "type": "ic",
    "bbox_norm": [
@@ -1374,50 +1343,6 @@
    "verify": null
   },
   {
-   "id": "E42",
-   "type": "transformer",
-   "bbox_norm": [
-    0.8919,
-    0.5376,
-    0.9982,
-    0.6787
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.926,
-     "y_norm": 0.563
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.925,
-     "y_norm": 0.661
-    }
-   ],
-   "refdes": "T6",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "adjudicated",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "transformer",
-      "obs": "Shielded IF can / LC tank (capacitor in parallel with inductor) inside a dashed box labeled T6."
-     }
-    ],
-    "result": "zoom_confirmed"
-   },
-   "adjudication": {
-    "why": [
-     "type ind/transformer"
-    ]
-   }
-  },
-  {
    "id": "E43",
    "type": "gnd",
    "bbox_norm": [
@@ -1598,37 +1523,6 @@
     ],
     "result": "zoom_confirmed"
    }
-  },
-  {
-   "id": "E49",
-   "type": "ind",
-   "bbox_norm": [
-    0.6295,
-    0.6515,
-    0.6605,
-    0.718
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.644,
-     "y_norm": 0.6505
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.644,
-     "y_norm": 0.719
-    }
-   ],
-   "refdes": "L4",
-   "value": "22µH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
   },
   {
    "id": "E50",
@@ -1834,6 +1728,111 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E32",
+   "type": "ind",
+   "bbox_norm": [
+    0.9203,
+    0.3832,
+    0.9519,
+    0.4501
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9356,
+     "y_norm": 0.3832
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9356,
+     "y_norm": 0.4494
+    }
+   ],
+   "refdes": "L5",
+   "value": "18µH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E42",
+   "type": "ind",
+   "bbox_norm": [
+    0.9562,
+    0.5612,
+    0.9864,
+    0.6612
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9695,
+     "y_norm": 0.5626
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9695,
+     "y_norm": 0.6597
+    }
+   ],
+   "refdes": "T6",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E49",
+   "type": "ind",
+   "bbox_norm": [
+    0.6296,
+    0.651,
+    0.6601,
+    0.7161
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6432,
+     "y_norm": 0.651
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.6432,
+     "y_norm": 0.7158
+    }
+   ],
+   "refdes": "L4",
+   "value": "22µH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -3940,7 +3939,7 @@
     "E32.p1",
     "E33.9",
     "E41.p0",
-    "E42.pri1"
+    "E42.p0"
    ]
   },
   {
@@ -3949,7 +3948,7 @@
     "E31.p1",
     "E33.10",
     "E41.p1",
-    "E42.pri2",
+    "E42.p1",
     "E50.p0"
    ]
   },
@@ -4059,7 +4058,13 @@
   "n_text_disputed": 3,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 465.1
+  "seconds": 465.1,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 1,
+   "new_ind": 3,
+   "rejected_hints": 0
+  }
  },
  "split": "val",
  "held_out_reason": null

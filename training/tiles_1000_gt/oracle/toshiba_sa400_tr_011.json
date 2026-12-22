@@ -56,24 +56,6 @@
    "confidence": "high"
   },
   {
-   "id": "E4",
-   "type": "transformer",
-   "refdes": "L701",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.6065,
-   "cy_norm": 0.3395,
-   "bbox_norm": [
-    0.5365,
-    0.161,
-    0.6765,
-    0.518
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E5",
    "type": "gnd",
    "refdes": null,
@@ -234,6 +216,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E4",
+   "type": "ind",
+   "refdes": "L701",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5614,
+   "cy_norm": 0.2428,
+   "bbox_norm": [
+    0.5406,
+    0.1634,
+    0.5821,
+    0.3223
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E14",
+   "type": "ind",
+   "refdes": "L701",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6503,
+   "cy_norm": 0.2443,
+   "bbox_norm": [
+    0.6284,
+    0.1634,
+    0.6723,
+    0.3253
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L701",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6506,
+   "cy_norm": 0.4717,
+   "bbox_norm": [
+    0.6296,
+    0.4269,
+    0.6716,
+    0.5165
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -245,17 +281,17 @@
    ],
    "pin_details": [
     "E3.gnd",
-    "E4.pri2"
+    "E4.p1"
    ]
   },
   {
    "net_id": "N2",
    "members": [
-    "E4",
+    "E14",
     "E5"
    ],
    "pin_details": [
-    "E4.sec2",
+    "E14.p0",
     "E5.gnd"
    ]
   },
@@ -263,13 +299,13 @@
    "net_id": "N3",
    "members": [
     "E1",
-    "E2",
-    "E4"
+    "E14",
+    "E2"
    ],
    "pin_details": [
     "E1.pin",
-    "E2.p0",
-    "E4.sec1"
+    "E14.p1",
+    "E2.p0"
    ]
   },
   {
@@ -286,22 +322,22 @@
   {
    "net_id": "N5",
    "members": [
-    "E4",
+    "E15",
     "E7"
    ],
    "pin_details": [
-    "E4.t1",
+    "E15.p1",
     "E7.pin"
    ]
   },
   {
    "net_id": "N6",
    "members": [
-    "E4",
+    "E15",
     "E8"
    ],
    "pin_details": [
-    "E4.t2",
+    "E15.p0",
     "E8.pin"
    ]
   },

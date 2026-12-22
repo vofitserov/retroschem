@@ -308,24 +308,6 @@
    "confidence": "high"
   },
   {
-   "id": "E18",
-   "type": "ind",
-   "refdes": "L104",
-   "value": "22mH",
-   "part_number": null,
-   "cx_norm": 0.3157,
-   "cy_norm": 0.587,
-   "bbox_norm": [
-    0.2785,
-    0.573,
-    0.353,
-    0.601
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E19",
    "type": "ext_port",
    "refdes": null,
@@ -410,24 +392,6 @@
     0.6593,
     0.5925,
     0.6922
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E24",
-   "type": "ind",
-   "refdes": "L105",
-   "value": "22mH",
-   "part_number": null,
-   "cx_norm": 0.316,
-   "cy_norm": 0.811,
-   "bbox_norm": [
-    0.2785,
-    0.7975,
-    0.3535,
-    0.8245
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -610,6 +574,42 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "refdes": "L104",
+   "value": "22mH",
+   "part_number": null,
+   "cx_norm": 0.3157,
+   "cy_norm": 0.5867,
+   "bbox_norm": [
+    0.2776,
+    0.5732,
+    0.3538,
+    0.6003
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "refdes": "L105",
+   "value": "22mH",
+   "part_number": null,
+   "cx_norm": 0.3159,
+   "cy_norm": 0.8106,
+   "bbox_norm": [
+    0.2776,
+    0.7968,
+    0.3542,
+    0.8245
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

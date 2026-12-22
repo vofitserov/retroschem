@@ -24,15 +24,6 @@
       "part_number": null
     },
     {
-      "cls": "transformer",
-      "ymin": 270,
-      "xmin": 135,
-      "ymax": 413,
-      "xmax": 230,
-      "refdes": "T301",
-      "part_number": "GE10023"
-    },
-    {
       "cls": "cap",
       "ymin": 279,
       "xmin": 650,
@@ -283,6 +274,57 @@
       "xmax": 679,
       "refdes": "R307",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 274,
+      "xmin": 128,
+      "ymax": 409,
+      "xmax": 163,
+      "refdes": "T301",
+      "value": null,
+      "part_number": "GE10023",
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.137,
+        0.2753
+      ],
+      "p1": [
+        0.137,
+        0.407
+      ],
+      "taps": [
+        [
+          0.132,
+          0.3458
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 344,
+      "xmin": 203,
+      "ymax": 408,
+      "xmax": 229,
+      "refdes": "T301",
+      "value": null,
+      "part_number": "GE10023",
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.2277,
+        0.4066
+      ],
+      "p1": [
+        0.2277,
+        0.3462
+      ],
+      "taps": []
     }
   ]
 }

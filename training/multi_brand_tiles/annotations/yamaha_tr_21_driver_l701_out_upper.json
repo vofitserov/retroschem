@@ -24,15 +24,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 293,
-      "xmin": 154,
-      "ymax": 321,
-      "xmax": 218,
-      "refdes": "L701",
-      "part_number": null
-    },
-    {
       "cls": "res",
       "ymin": 414,
       "xmin": 72,
@@ -76,6 +67,29 @@
       "xmax": 595,
       "refdes": "C739",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 293,
+      "xmin": 153,
+      "ymax": 320,
+      "xmax": 217,
+      "refdes": "L701",
+      "value": "3μH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.154,
+        0.3093
+      ],
+      "p1": [
+        0.216,
+        0.3093
+      ],
+      "taps": []
     }
   ]
 }

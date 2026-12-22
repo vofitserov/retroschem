@@ -110,24 +110,6 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.8542,
-   "cy_norm": 0.0267,
-   "bbox_norm": [
-    0.839,
-    0.0,
-    0.8695,
-    0.0535
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E8",
    "type": "cap",
    "refdes": "C10",
@@ -338,6 +320,24 @@
     0.3445,
     0.989,
     0.389
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.8542,
+   "cy_norm": 0.0253,
+   "bbox_norm": [
+    0.84,
+    0.0,
+    0.8685,
+    0.0505
    ],
    "is_partial_on_border": false,
    "winding_count": null,

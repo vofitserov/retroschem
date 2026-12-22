@@ -110,24 +110,6 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
-   "type": "ind",
-   "refdes": "L05",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0597,
-   "cy_norm": 0.777,
-   "bbox_norm": [
-    0.0175,
-    0.7615,
-    0.102,
-    0.7925
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E8",
    "type": "cap",
    "refdes": "C08",
@@ -308,24 +290,6 @@
    "confidence": "high"
   },
   {
-   "id": "E18",
-   "type": "transformer",
-   "refdes": "IT01",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.1155,
-   "cy_norm": 0.9605,
-   "bbox_norm": [
-    0.099,
-    0.921,
-    0.132,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
    "id": "E19",
    "type": "res",
    "refdes": "R02",
@@ -450,6 +414,24 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "refdes": "L05",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.0594,
+   "cy_norm": 0.7774,
+   "bbox_norm": [
+    0.0159,
+    0.7618,
+    0.1029,
+    0.7931
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [

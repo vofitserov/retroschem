@@ -84,47 +84,6 @@
    }
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "bbox_norm": [
-    0.282,
-    0.2495,
-    0.4635,
-    0.483
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.2825,
-     "y_norm": 0.311
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.2825,
-     "y_norm": 0.4685
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.462,
-     "y_norm": 0.37
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.463,
-     "y_norm": 0.4685
-    }
-   ],
-   "refdes": "T5",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E4",
    "type": "res",
    "bbox_norm": [
@@ -692,37 +651,6 @@
    "verify": null
   },
   {
-   "id": "E22",
-   "type": "ind",
-   "bbox_norm": [
-    0.6265,
-    0.7575,
-    0.74,
-    0.795
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.6265,
-     "y_norm": 0.777
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.74,
-     "y_norm": 0.777
-    }
-   ],
-   "refdes": "L3",
-   "value": "2.2μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E23",
    "type": "res",
    "bbox_norm": [
@@ -752,6 +680,111 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "bbox_norm": [
+    0.343,
+    0.308,
+    0.383,
+    0.475
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.345,
+     "y_norm": 0.312
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.345,
+     "y_norm": 0.471
+    }
+   ],
+   "refdes": "T5",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "bbox_norm": [
+    0.387,
+    0.365,
+    0.427,
+    0.473
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.425,
+     "y_norm": 0.469
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.425,
+     "y_norm": 0.369
+    }
+   ],
+   "refdes": "T5",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E22",
+   "type": "ind",
+   "bbox_norm": [
+    0.631,
+    0.757,
+    0.736,
+    0.795
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.633,
+     "y_norm": 0.778
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.734,
+     "y_norm": 0.778
+    }
+   ],
+   "refdes": "L3",
+   "value": "2.2μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -1384,20 +1417,20 @@
    "net_id": "N6",
    "members": [
     "E1.p1",
-    "E3.pri1"
+    "E3.p0"
    ]
   },
   {
    "net_id": "N7",
    "members": [
     "E23.p1",
-    "E3.pri2"
+    "E3.p1"
    ]
   },
   {
    "net_id": "N8",
    "members": [
-    "E3.sec1",
+    "E24.p1",
     "E4.p0"
    ]
   },
@@ -1405,7 +1438,7 @@
    "net_id": "N9",
    "members": [
     "E21.gnd",
-    "E3.sec2"
+    "E24.p0"
    ]
   },
   {
@@ -1492,7 +1525,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 347.9
+  "seconds": 347.9,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 1,
+   "new_ind": 3,
+   "rejected_hints": 0
+  }
  },
  "split": "eval",
  "held_out_reason": "gemini_eval_subset"

@@ -164,24 +164,6 @@
    "confidence": "high"
   },
   {
-   "id": "E10",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GA6252",
-   "cx_norm": 0.9383,
-   "cy_norm": 0.369,
-   "bbox_norm": [
-    0.9225,
-    0.186,
-    0.954,
-    0.552
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E11",
    "type": "other",
    "refdes": null,
@@ -212,6 +194,42 @@
     0.568,
     0.928,
     0.585
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA6252",
+   "cx_norm": 0.938,
+   "cy_norm": 0.2723,
+   "bbox_norm": [
+    0.923,
+    0.1865,
+    0.9529,
+    0.3581
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GA6252",
+   "cx_norm": 0.9359,
+   "cy_norm": 0.4683,
+   "bbox_norm": [
+    0.9216,
+    0.3825,
+    0.9502,
+    0.5541
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -288,7 +306,7 @@
     "E4"
    ],
    "pin_details": [
-    "E10.pri1",
+    "E10.p0",
     "E11.t2",
     "E4.pin"
    ]
@@ -318,23 +336,23 @@
   {
    "net_id": "N9",
    "members": [
-    "E10",
-    "E11"
+    "E11",
+    "E13"
    ],
    "pin_details": [
-    "E10.t2",
-    "E11.t1"
+    "E11.t1",
+    "E13.tap1"
    ]
   },
   {
    "net_id": "N10",
    "members": [
-    "E10",
-    "E11"
+    "E11",
+    "E13"
    ],
    "pin_details": [
-    "E10.sec1",
-    "E11.t3"
+    "E11.t3",
+    "E13.p0"
    ]
   },
   {
@@ -344,21 +362,21 @@
     "E11"
    ],
    "pin_details": [
-    "E10.t1",
+    "E10.tap1",
     "E11.t4"
    ]
   },
   {
    "net_id": "N12",
    "members": [
-    "E10",
     "E11",
-    "E12"
+    "E12",
+    "E13"
    ],
    "pin_details": [
-    "E10.sec2",
     "E11.t5",
-    "E12.t2"
+    "E12.t2",
+    "E13.p1"
    ]
   },
   {
@@ -368,7 +386,7 @@
     "E11"
    ],
    "pin_details": [
-    "E10.pri2",
+    "E10.p1",
     "E11.t6"
    ]
   },

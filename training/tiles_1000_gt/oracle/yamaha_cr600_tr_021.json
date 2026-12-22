@@ -308,24 +308,6 @@
    "confidence": "high"
   },
   {
-   "id": "E18",
-   "type": "ind",
-   "refdes": "L105",
-   "value": null,
-   "part_number": "GE6062",
-   "cx_norm": 0.089,
-   "cy_norm": 0.3113,
-   "bbox_norm": [
-    0.0525,
-    0.296,
-    0.1255,
-    0.3265
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E19",
    "type": "ext_port",
    "refdes": null,
@@ -664,6 +646,24 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E18",
+   "type": "ind",
+   "refdes": "L105",
+   "value": null,
+   "part_number": "GE6062",
+   "cx_norm": 0.089,
+   "cy_norm": 0.3112,
+   "bbox_norm": [
+    0.0525,
+    0.2959,
+    0.1255,
+    0.3265
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }

@@ -110,24 +110,6 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
-   "type": "transformer",
-   "refdes": "IT01",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.4055,
-   "cy_norm": 0.4537,
-   "bbox_norm": [
-    0.2805,
-    0.369,
-    0.5305,
-    0.5385
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E8",
    "type": "polcap",
    "refdes": "C18",
@@ -612,6 +594,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "refdes": "IT01",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3441,
+   "cy_norm": 0.4541,
+   "bbox_norm": [
+    0.3231,
+    0.3717,
+    0.3651,
+    0.5366
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E35",
+   "type": "ind",
+   "refdes": "IT01",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4634,
+   "cy_norm": 0.4525,
+   "bbox_norm": [
+    0.4408,
+    0.3695,
+    0.4859,
+    0.5355
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E36",
+   "type": "ind",
+   "refdes": "IT01",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3982,
+   "cy_norm": 0.488,
+   "bbox_norm": [
+    0.3782,
+    0.4482,
+    0.4183,
+    0.5279
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -701,7 +737,7 @@
     "E9"
    ],
    "pin_details": [
-    "E7.pri1",
+    "E7.p0",
     "E9.C"
    ]
   },
@@ -755,22 +791,22 @@
    "net_id": "N13",
    "members": [
     "E13",
-    "E7"
+    "E36"
    ],
    "pin_details": [
     "E13.p0",
-    "E7.t1"
+    "E36.p0"
    ]
   },
   {
    "net_id": "N14",
    "members": [
     "E3",
-    "E7"
+    "E35"
    ],
    "pin_details": [
     "E3.cathode",
-    "E7.sec1"
+    "E35.p1"
    ]
   },
   {
@@ -803,11 +839,11 @@
    "net_id": "N17",
    "members": [
     "E14",
-    "E7"
+    "E35"
    ],
    "pin_details": [
     "E14.anode",
-    "E7.sec2"
+    "E35.p0"
    ]
   },
   {

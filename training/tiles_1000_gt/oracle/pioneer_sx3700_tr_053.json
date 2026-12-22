@@ -344,24 +344,6 @@
    "confidence": "high"
   },
   {
-   "id": "E20",
-   "type": "ind",
-   "refdes": "L2",
-   "value": "2.2μH",
-   "part_number": null,
-   "cx_norm": 0.7835,
-   "cy_norm": 0.8634,
-   "bbox_norm": [
-    0.7495,
-    0.8471,
-    0.8175,
-    0.8797
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E21",
    "type": "ext_port",
    "refdes": null,
@@ -430,24 +412,6 @@
     0.923
    ],
    "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E25",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.9852,
-   "cy_norm": 0.8985,
-   "bbox_norm": [
-    0.9705,
-    0.882,
-    1.0,
-    0.915
-   ],
-   "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
   },
@@ -554,6 +518,42 @@
     0.976,
     0.972,
     0.998
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E20",
+   "type": "ind",
+   "refdes": "L2",
+   "value": "2.2μH",
+   "part_number": null,
+   "cx_norm": 0.7836,
+   "cy_norm": 0.8635,
+   "bbox_norm": [
+    0.7483,
+    0.8469,
+    0.8189,
+    0.88
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E25",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9853,
+   "cy_norm": 0.8981,
+   "bbox_norm": [
+    0.9706,
+    0.8817,
+    1.0,
+    0.9144
    ],
    "is_partial_on_border": false,
    "winding_count": null,

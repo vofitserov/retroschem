@@ -18,18 +18,6 @@
       "coil_pin_count": null
     },
     {
-      "cls": "transformer",
-      "ymin": 221,
-      "xmin": 86,
-      "ymax": 876,
-      "xmax": 169,
-      "refdes": "PT-7018",
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
       "cls": "diode",
       "ymin": 264,
       "xmin": 611,
@@ -316,6 +304,141 @@
       "part_number": null,
       "coil_has_middle_tap": null,
       "coil_pin_count": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 225,
+      "xmin": 85,
+      "ymax": 326,
+      "xmax": 111,
+      "refdes": "PT-7018",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.0864,
+        0.228
+      ],
+      "p1": [
+        0.0864,
+        0.323
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 224,
+      "xmin": 141,
+      "ymax": 488,
+      "xmax": 169,
+      "refdes": "PT-7018",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.1671,
+        0.485
+      ],
+      "p1": [
+        0.1671,
+        0.227
+      ],
+      "taps": [
+        [
+          0.1671,
+          0.357
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 428,
+      "xmin": 85,
+      "ymax": 610,
+      "xmax": 113,
+      "refdes": "PT-7018",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.0868,
+        0.431
+      ],
+      "p1": [
+        0.0868,
+        0.607
+      ],
+      "taps": [
+        [
+          0.0868,
+          0.497
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 580,
+      "xmin": 142,
+      "ymax": 843,
+      "xmax": 170,
+      "refdes": "PT-7018",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.1671,
+        0.84
+      ],
+      "p1": [
+        0.1671,
+        0.583
+      ],
+      "taps": [
+        [
+          0.1678,
+          0.713
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 684,
+      "xmin": 85,
+      "ymax": 861,
+      "xmax": 113,
+      "refdes": "PT-7018",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.0868,
+        0.687
+      ],
+      "p1": [
+        0.0868,
+        0.858
+      ],
+      "taps": [
+        [
+          0.0868,
+          0.751
+        ]
+      ]
     }
   ]
 }

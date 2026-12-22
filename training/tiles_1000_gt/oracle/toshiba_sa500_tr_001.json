@@ -110,17 +110,17 @@
    "confidence": "high"
   },
   {
-   "id": "E7",
+   "id": "E8",
    "type": "ind",
-   "refdes": "L03",
+   "refdes": "L02",
    "value": null,
    "part_number": null,
-   "cx_norm": 0.804,
-   "cy_norm": 0.9745,
+   "cx_norm": 0.6164,
+   "cy_norm": 0.9734,
    "bbox_norm": [
-    0.7895,
-    0.949,
-    0.8185,
+    0.6021,
+    0.9469,
+    0.6308,
     1.0
    ],
    "is_partial_on_border": true,
@@ -128,17 +128,17 @@
    "confidence": "high"
   },
   {
-   "id": "E8",
+   "id": "E7",
    "type": "ind",
-   "refdes": "L02",
+   "refdes": "L03",
    "value": null,
    "part_number": null,
-   "cx_norm": 0.6165,
-   "cy_norm": 0.975,
+   "cx_norm": 0.8039,
+   "cy_norm": 0.9734,
    "bbox_norm": [
-    0.602,
-    0.95,
-    0.631,
+    0.7896,
+    0.9469,
+    0.8183,
     1.0
    ],
    "is_partial_on_border": true,

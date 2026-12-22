@@ -6,48 +6,12 @@
   "adjusted_count": 0,
   "objects": [
     {
-      "cls": "transformer",
-      "ymin": 254,
-      "xmin": 123,
-      "ymax": 353,
-      "xmax": 187,
-      "refdes": "GE30007",
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 407,
-      "xmin": 121,
-      "ymax": 496,
-      "xmax": 187,
-      "refdes": "GE30007",
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
       "cls": "gnd",
       "ymin": 491,
       "xmin": 268,
       "ymax": 518,
       "xmax": 297,
       "refdes": null,
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 672,
-      "xmin": 76,
-      "ymax": 804,
-      "xmax": 226,
-      "refdes": "GE00005",
       "value": null,
       "part_number": null,
       "coil_has_middle_tap": null,
@@ -64,18 +28,6 @@
       "part_number": null,
       "coil_has_middle_tap": null,
       "coil_pin_count": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 285,
-      "xmin": 394,
-      "ymax": 382,
-      "xmax": 429,
-      "refdes": null,
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": true,
-      "coil_pin_count": 3
     },
     {
       "cls": "varcap",
@@ -342,30 +294,6 @@
       "coil_pin_count": null
     },
     {
-      "cls": "transformer",
-      "ymin": 292,
-      "xmin": 892,
-      "ymax": 389,
-      "xmax": 967,
-      "refdes": null,
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": null,
-      "coil_pin_count": null
-    },
-    {
-      "cls": "ind",
-      "ymin": 463,
-      "xmin": 889,
-      "ymax": 512,
-      "xmax": 916,
-      "refdes": null,
-      "value": null,
-      "part_number": null,
-      "coil_has_middle_tap": false,
-      "coil_pin_count": 2
-    },
-    {
       "cls": "cap",
       "ymin": 622,
       "xmin": 885,
@@ -556,6 +484,273 @@
       "part_number": null,
       "coil_has_middle_tap": null,
       "coil_pin_count": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 260,
+      "xmin": 123,
+      "ymax": 292,
+      "xmax": 186,
+      "refdes": "GE30007",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "B",
+      "rotation": "R90",
+      "p0": [
+        0.1842,
+        0.2747
+      ],
+      "p1": [
+        0.1258,
+        0.2737
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 324,
+      "xmin": 123,
+      "ymax": 356,
+      "xmax": 185,
+      "refdes": "GE30007",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.1258,
+        0.3406
+      ],
+      "p1": [
+        0.1833,
+        0.3416
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 286,
+      "xmin": 401,
+      "ymax": 383,
+      "xmax": 429,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 4,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.417,
+        0.3832
+      ],
+      "p1": [
+        0.417,
+        0.2858
+      ],
+      "taps": [
+        [
+          0.4019,
+          0.3353
+        ],
+        [
+          0.4267,
+          0.3353
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 294,
+      "xmin": 893,
+      "ymax": 387,
+      "xmax": 918,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.9042,
+        0.2944
+      ],
+      "p1": [
+        0.9029,
+        0.3869
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 296,
+      "xmin": 940,
+      "ymax": 388,
+      "xmax": 966,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": true,
+      "coil_pin_count": 3,
+      "loop_bulge_side": "L",
+      "rotation": "R180",
+      "p0": [
+        0.9536,
+        0.388
+      ],
+      "p1": [
+        0.9555,
+        0.2955
+      ],
+      "taps": [
+        [
+          0.9655,
+          0.3224
+        ]
+      ]
+    },
+    {
+      "cls": "ind",
+      "ymin": 410,
+      "xmin": 122,
+      "ymax": 443,
+      "xmax": 185,
+      "refdes": "GE30007",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "B",
+      "rotation": "R90",
+      "p0": [
+        0.1825,
+        0.4253
+      ],
+      "p1": [
+        0.1233,
+        0.4253
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 472,
+      "xmin": 122,
+      "ymax": 504,
+      "xmax": 184,
+      "refdes": "GE30007",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.1233,
+        0.4892
+      ],
+      "p1": [
+        0.1825,
+        0.4892
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 463,
+      "xmin": 890,
+      "ymax": 514,
+      "xmax": 915,
+      "refdes": null,
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.9002,
+        0.4639
+      ],
+      "p1": [
+        0.9007,
+        0.5124
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 684,
+      "xmin": 113,
+      "ymax": 718,
+      "xmax": 225,
+      "refdes": "GE00005",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "B",
+      "rotation": "R90",
+      "p0": [
+        0.2233,
+        0.6949
+      ],
+      "p1": [
+        0.1146,
+        0.6949
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 750,
+      "xmin": 83,
+      "ymax": 782,
+      "xmax": 152,
+      "refdes": "GE00005",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.0854,
+        0.7717
+      ],
+      "p1": [
+        0.1504,
+        0.7717
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 750,
+      "xmin": 170,
+      "ymax": 782,
+      "xmax": 225,
+      "refdes": "GE00005",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.1721,
+        0.7717
+      ],
+      "p1": [
+        0.2225,
+        0.7717
+      ],
+      "taps": []
     }
   ]
 }

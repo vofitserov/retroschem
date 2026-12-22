@@ -496,43 +496,6 @@
    }
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "bbox_norm": [
-    0.0,
-    0.8177,
-    0.0032,
-    0.8528
-   ],
-   "pins": [],
-   "refdes": "L6",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "medium",
-   "agreed_by": "B",
-   "verify": {
-    "zoom_reads": [
-     {
-      "type": "not_a_component",
-      "obs": "Only tiny cut-off fragments on the left edge next to rotated text 'L6'; no component symbol is visible."
-     },
-     {
-      "type": "ind",
-      "obs": "Right edge of a vertical inductor coil symbol is visible at the left border of the crop next to the rotated label L6, with its leads clipped off beyond the left"
-     }
-    ],
-    "result": "confirmed_by_second_zoom"
-   },
-   "adjudication": {
-    "why": [
-     "only B"
-    ]
-   }
-  },
-  {
    "id": "E16",
    "type": "res",
    "bbox_norm": [
@@ -1076,7 +1039,7 @@
    "orientation": "V-up",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E15",
+   "owner_component_id": null,
    "agreed_by": "both",
    "confidence": "high",
    "id": "T29"
@@ -1375,7 +1338,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 168.1
+  "seconds": 168.1,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 0,
+   "rejected_hints": 0
+  }
  },
  "split": "val",
  "held_out_reason": null

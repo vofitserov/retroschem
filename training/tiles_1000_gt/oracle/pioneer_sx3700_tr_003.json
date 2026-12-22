@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "refdes": "L1 L2",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.6132,
-   "cy_norm": 0.6493,
-   "bbox_norm": [
-    0.571,
-    0.5941,
-    0.6555,
-    0.7046
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "varcap",
    "refdes": "VC1",
@@ -254,24 +236,6 @@
    "confidence": "high"
   },
   {
-   "id": "E15",
-   "type": "ind",
-   "refdes": "L101",
-   "value": "100",
-   "part_number": null,
-   "cx_norm": 0.5145,
-   "cy_norm": 0.9665,
-   "bbox_norm": [
-    0.499,
-    0.933,
-    0.53,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E16",
    "type": "res",
    "refdes": "R47",
@@ -306,6 +270,42 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": "L1 L2",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5892,
+   "cy_norm": 0.6485,
+   "bbox_norm": [
+    0.5696,
+    0.5936,
+    0.6087,
+    0.7034
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E15",
+   "type": "ind",
+   "refdes": "L101",
+   "value": "100",
+   "part_number": null,
+   "cx_norm": 0.5146,
+   "cy_norm": 0.9664,
+   "bbox_norm": [
+    0.4991,
+    0.9328,
+    0.53,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -317,7 +317,7 @@
    ],
    "pin_details": [
     "E2.pin",
-    "E3.pri1"
+    "E3.p0"
    ]
   },
   {
@@ -327,7 +327,7 @@
     "E7"
    ],
    "pin_details": [
-    "E3.pri2",
+    "E3.p1",
     "E7.pin"
    ]
   },
@@ -342,7 +342,7 @@
    ],
    "pin_details": [
     "E1.G",
-    "E3.sec1",
+    "E3.p0",
     "E4.p0",
     "E5.p0",
     "E6.p0"
@@ -374,8 +374,8 @@
    "pin_details": [
     "E10.gnd",
     "E12.p1",
-    "E3.sec2",
-    "E3.t1",
+    "E3.p1",
+    "E3.tap1",
     "E4.p1",
     "E5.p1",
     "E6.p1",

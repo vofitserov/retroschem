@@ -146,24 +146,6 @@
    "confidence": "high"
   },
   {
-   "id": "E9",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GE 00010",
-   "cx_norm": 0.0922,
-   "cy_norm": 0.3987,
-   "bbox_norm": [
-    0.046,
-    0.2875,
-    0.1385,
-    0.51
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E10",
    "type": "ext_port",
    "refdes": null,
@@ -378,6 +360,60 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 00010",
+   "cx_norm": 0.1217,
+   "cy_norm": 0.3327,
+   "bbox_norm": [
+    0.1078,
+    0.292,
+    0.1356,
+    0.3733
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E22",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 00010",
+   "cx_norm": 0.0595,
+   "cy_norm": 0.4668,
+   "bbox_norm": [
+    0.0459,
+    0.4245,
+    0.0731,
+    0.5092
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E23",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 00010",
+   "cx_norm": 0.123,
+   "cy_norm": 0.4657,
+   "bbox_norm": [
+    0.1091,
+    0.424,
+    0.1369,
+    0.5075
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -391,7 +427,7 @@
    "pin_details": [
     "E7.pin",
     "E8.B",
-    "E9.sec1"
+    "E9.p1"
    ]
   },
   {
@@ -404,8 +440,9 @@
     "E14",
     "E15",
     "E17",
-    "E3",
-    "E9"
+    "E22",
+    "E23",
+    "E3"
    ],
    "pin_details": [
     "E10.pin",
@@ -415,9 +452,9 @@
     "E14.p1",
     "E15.p1",
     "E17.p1",
-    "E3.neg",
-    "E9.pri2",
-    "E9.t2"
+    "E22.p1",
+    "E23.p0",
+    "E3.neg"
    ]
   },
   {
@@ -432,7 +469,7 @@
     "E13.pos",
     "E16.p1",
     "E18.pin",
-    "E9.sec2"
+    "E9.p0"
    ]
   },
   {

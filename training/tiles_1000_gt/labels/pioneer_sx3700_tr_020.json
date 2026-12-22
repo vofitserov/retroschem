@@ -252,37 +252,6 @@
    "verify": null
   },
   {
-   "id": "E9",
-   "type": "ind",
-   "bbox_norm": [
-    0.74,
-    0.1005,
-    0.7715,
-    0.17
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.7525,
-     "y_norm": 0.1005
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.7525,
-     "y_norm": 0.17
-    }
-   ],
-   "refdes": "L6",
-   "value": "2.2μH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E10",
    "type": "res",
    "bbox_norm": [
@@ -830,37 +799,6 @@
     ],
     "result": "zoom_confirmed"
    }
-  },
-  {
-   "id": "E26",
-   "type": "ind",
-   "bbox_norm": [
-    0.931,
-    0.3415,
-    0.963,
-    0.434
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.945,
-     "y_norm": 0.3415
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.945,
-     "y_norm": 0.434
-    }
-   ],
-   "refdes": "L9",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
   },
   {
    "id": "E27",
@@ -1615,6 +1553,76 @@
    "confidence": "medium",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "bbox_norm": [
+    0.7409,
+    0.1003,
+    0.7712,
+    0.1717
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7524,
+     "y_norm": 0.1003
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7524,
+     "y_norm": 0.1717
+    }
+   ],
+   "refdes": "L6",
+   "value": "2.2μH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E26",
+   "type": "ind",
+   "bbox_norm": [
+    0.9322,
+    0.3414,
+    0.9625,
+    0.4397
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9452,
+     "y_norm": 0.3434
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9452,
+     "y_norm": 0.4378
+    }
+   ],
+   "refdes": "L9",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -3825,7 +3833,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 650.9
+  "seconds": 650.9,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 0,
+   "new_ind": 2,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

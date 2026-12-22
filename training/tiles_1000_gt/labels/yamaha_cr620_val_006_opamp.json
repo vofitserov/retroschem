@@ -433,37 +433,6 @@
    }
   },
   {
-   "id": "E13",
-   "type": "ind",
-   "bbox_norm": [
-    0.0,
-    0.321,
-    0.005,
-    0.3585
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.0,
-     "y_norm": 0.32
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.0,
-     "y_norm": 0.36
-    }
-   ],
-   "refdes": "L6",
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "medium",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E14",
    "type": "res",
    "bbox_norm": [
@@ -1182,7 +1151,7 @@
    "orientation": "V-up",
    "category": "refdes",
    "type": "text",
-   "owner_component_id": "E13",
+   "owner_component_id": null,
    "agreed_by": "both",
    "confidence": "high",
    "id": "T26"
@@ -1645,7 +1614,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 231.0
+  "seconds": 231.0,
+  "coil_relabel": {
+   "prev_ind": 1,
+   "prev_transformer": 0,
+   "new_ind": 0,
+   "rejected_hints": 0
+  }
  },
  "split": "val",
  "held_out_reason": null

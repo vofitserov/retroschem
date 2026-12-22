@@ -74,24 +74,6 @@
    "confidence": "high"
   },
   {
-   "id": "E5",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.6015,
-   "cy_norm": 0.8063,
-   "bbox_norm": [
-    0.5425,
-    0.6125,
-    0.6605,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E6",
    "type": "other",
    "refdes": "J901",
@@ -198,6 +180,60 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6412,
+   "cy_norm": 0.6977,
+   "bbox_norm": [
+    0.6221,
+    0.6125,
+    0.6604,
+    0.7829
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E12",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5716,
+   "cy_norm": 0.8532,
+   "bbox_norm": [
+    0.5428,
+    0.7064,
+    0.6004,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6407,
+   "cy_norm": 0.8899,
+   "bbox_norm": [
+    0.621,
+    0.8028,
+    0.6604,
+    0.977
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -214,7 +250,7 @@
     "E2.pin",
     "E3.cathode",
     "E4.p0",
-    "E5.sec1",
+    "E5.tap1",
     "E8.p0"
    ]
   },
@@ -249,29 +285,29 @@
     "E6"
    ],
    "pin_details": [
-    "E5.t1",
+    "E5.tap1",
     "E6.t2"
    ]
   },
   {
    "net_id": "N6",
    "members": [
-    "E5",
+    "E13",
     "E6"
    ],
    "pin_details": [
-    "E5.t3",
+    "E13.tap1",
     "E6.t5"
    ]
   },
   {
    "net_id": "N7",
    "members": [
-    "E5",
+    "E13",
     "E6"
    ],
    "pin_details": [
-    "E5.t4",
+    "E13.p0",
     "E6.t4"
    ]
   },

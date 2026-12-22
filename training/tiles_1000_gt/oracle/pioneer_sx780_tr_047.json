@@ -182,24 +182,6 @@
    "confidence": "high"
   },
   {
-   "id": "E11",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.0236,
-   "cy_norm": 0.4965,
-   "bbox_norm": [
-    0.0,
-    0.4091,
-    0.0471,
-    0.5839
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "medium"
-  },
-  {
    "id": "E12",
    "type": "res",
    "refdes": "R63",
@@ -212,24 +194,6 @@
     0.4585,
     0.8115,
     0.5225
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E13",
-   "type": "transformer",
-   "refdes": "F4",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.3805,
-   "cy_norm": 0.5292,
-   "bbox_norm": [
-    0.259,
-    0.445,
-    0.502,
-    0.6135
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -486,6 +450,78 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "medium"
+  },
+  {
+   "id": "E13",
+   "type": "ind",
+   "refdes": "F4",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.315,
+   "cy_norm": 0.5292,
+   "bbox_norm": [
+    0.298,
+    0.4824,
+    0.332,
+    0.5761
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "refdes": "F4",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.3671,
+   "cy_norm": 0.5286,
+   "bbox_norm": [
+    0.3508,
+    0.4824,
+    0.3834,
+    0.5748
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E29",
+   "type": "ind",
+   "refdes": "F4",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4738,
+   "cy_norm": 0.5286,
+   "bbox_norm": [
+    0.4579,
+    0.4824,
+    0.4897,
+    0.5748
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E30",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.5135,
+   "cy_norm": 0.5292,
+   "bbox_norm": [
+    0.4962,
+    0.4824,
+    0.5309,
+    0.5761
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -544,34 +580,12 @@
    ],
    "pin_details": [
     "E1.p1",
-    "E13.t1",
+    "E13.tap1",
     "E7.p1"
    ]
   },
   {
    "net_id": "N6",
-   "members": [
-    "E11",
-    "E13"
-   ],
-   "pin_details": [
-    "E11.sec1",
-    "E13.pri1"
-   ]
-  },
-  {
-   "net_id": "N7",
-   "members": [
-    "E11",
-    "E14"
-   ],
-   "pin_details": [
-    "E11.sec2",
-    "E14.p0"
-   ]
-  },
-  {
-   "net_id": "N8",
    "members": [
     "E14",
     "E16",
@@ -584,7 +598,7 @@
    ]
   },
   {
-   "net_id": "N9",
+   "net_id": "N7",
    "members": [
     "E16",
     "E21"
@@ -595,7 +609,7 @@
    ]
   },
   {
-   "net_id": "N10",
+   "net_id": "N8",
    "members": [
     "E17",
     "E22"
@@ -606,44 +620,44 @@
    ]
   },
   {
-   "net_id": "N11",
+   "net_id": "N9",
    "members": [
-    "E13",
-    "E18"
+    "E18",
+    "E29"
    ],
    "pin_details": [
-    "E13.t3",
-    "E18.gnd"
+    "E18.gnd",
+    "E29.p1"
    ]
   },
   {
-   "net_id": "N12",
+   "net_id": "N10",
    "members": [
     "E12",
-    "E13",
-    "E15"
+    "E15",
+    "E29"
    ],
    "pin_details": [
     "E12.p0",
-    "E13.sec1",
-    "E15.gnd"
+    "E15.gnd",
+    "E29.p0"
    ]
   },
   {
-   "net_id": "N13",
+   "net_id": "N11",
    "members": [
     "E12",
-    "E13",
+    "E30",
     "E4"
    ],
    "pin_details": [
     "E12.p1",
-    "E13.t2",
+    "E30.tap1",
     "E4.p1"
    ]
   },
   {
-   "net_id": "N14",
+   "net_id": "N12",
    "members": [
     "E23",
     "E26"
@@ -654,7 +668,7 @@
    ]
   },
   {
-   "net_id": "N15",
+   "net_id": "N13",
    "members": [
     "E19",
     "E23",
@@ -667,7 +681,7 @@
    ]
   },
   {
-   "net_id": "N16",
+   "net_id": "N14",
    "members": [
     "E19",
     "E20"
@@ -678,7 +692,7 @@
    ]
   },
   {
-   "net_id": "N17",
+   "net_id": "N15",
    "members": [
     "E20",
     "E24",

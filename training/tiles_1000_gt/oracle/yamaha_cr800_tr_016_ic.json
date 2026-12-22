@@ -470,42 +470,6 @@
    "confidence": "medium"
   },
   {
-   "id": "E27",
-   "type": "ind",
-   "refdes": "T106",
-   "value": null,
-   "part_number": "GE6057",
-   "cx_norm": 0.6155,
-   "cy_norm": 0.3175,
-   "bbox_norm": [
-    0.597,
-    0.3,
-    0.634,
-    0.335
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E28",
-   "type": "ind",
-   "refdes": "L107",
-   "value": "47mH",
-   "part_number": null,
-   "cx_norm": 0.721,
-   "cy_norm": 0.3175,
-   "bbox_norm": [
-    0.702,
-    0.3,
-    0.74,
-    0.335
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E29",
    "type": "diode",
    "refdes": "D119",
@@ -554,24 +518,6 @@
     0.3074,
     0.2607,
     0.4172
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E32",
-   "type": "transformer",
-   "refdes": "T104",
-   "value": null,
-   "part_number": "GE6059",
-   "cx_norm": 0.3553,
-   "cy_norm": 0.3415,
-   "bbox_norm": [
-    0.322,
-    0.2855,
-    0.3885,
-    0.3975
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -1116,6 +1062,78 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E27",
+   "type": "ind",
+   "refdes": "T106",
+   "value": null,
+   "part_number": "GE6057",
+   "cx_norm": 0.6159,
+   "cy_norm": 0.3174,
+   "bbox_norm": [
+    0.5949,
+    0.2999,
+    0.6368,
+    0.3349
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "refdes": "L107",
+   "value": "47mH",
+   "part_number": null,
+   "cx_norm": 0.7214,
+   "cy_norm": 0.3174,
+   "bbox_norm": [
+    0.7006,
+    0.2999,
+    0.7422,
+    0.3349
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E32",
+   "type": "ind",
+   "refdes": "T104",
+   "value": null,
+   "part_number": "GE6059",
+   "cx_norm": 0.3338,
+   "cy_norm": 0.3409,
+   "bbox_norm": [
+    0.3222,
+    0.2862,
+    0.3455,
+    0.3957
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E63",
+   "type": "ind",
+   "refdes": "T104",
+   "value": null,
+   "part_number": "GE6059",
+   "cx_norm": 0.3762,
+   "cy_norm": 0.3418,
+   "bbox_norm": [
+    0.3635,
+    0.2862,
+    0.389,
+    0.3974
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -1305,7 +1323,7 @@
     "E34"
    ],
    "pin_details": [
-    "E32.pri2",
+    "E32.p1",
     "E34.p1"
    ]
   },
@@ -1320,7 +1338,7 @@
    ],
    "pin_details": [
     "E25.p0",
-    "E32.pri1",
+    "E32.p0",
     "E34.p0",
     "E44.p0",
     "E50.pos"
@@ -1436,7 +1454,7 @@
    ],
    "pin_details": [
     "E26.C",
-    "E27.p0",
+    "E27.p1",
     "E36.p0",
     "E41.p0",
     "E45.p0",
@@ -1456,8 +1474,8 @@
    "pin_details": [
     "E15.p1",
     "E22.p0",
-    "E27.p1",
-    "E28.p0",
+    "E27.p0",
+    "E28.p1",
     "E36.p1",
     "E37.p0"
    ]
@@ -1472,7 +1490,7 @@
    ],
    "pin_details": [
     "E16.p1",
-    "E28.p1",
+    "E28.p0",
     "E37.p1",
     "E38.B"
    ]

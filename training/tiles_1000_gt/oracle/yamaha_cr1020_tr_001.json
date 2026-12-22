@@ -38,24 +38,6 @@
    "confidence": "high"
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "GE 3000",
-   "cx_norm": 0.94,
-   "cy_norm": 0.5995,
-   "bbox_norm": [
-    0.9045,
-    0.4915,
-    0.9755,
-    0.7075
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E4",
    "type": "ext_port",
    "refdes": null,
@@ -108,6 +90,78 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "cx_norm": 0.9387,
+   "cy_norm": 0.5052,
+   "bbox_norm": [
+    0.9037,
+    0.492,
+    0.9738,
+    0.5185
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "cx_norm": 0.9389,
+   "cy_norm": 0.5697,
+   "bbox_norm": [
+    0.9044,
+    0.5559,
+    0.9734,
+    0.5835
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "cx_norm": 0.9389,
+   "cy_norm": 0.6322,
+   "bbox_norm": [
+    0.9047,
+    0.6187,
+    0.9731,
+    0.6457
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "cx_norm": 0.9406,
+   "cy_norm": 0.6939,
+   "bbox_norm": [
+    0.9066,
+    0.6798,
+    0.9747,
+    0.708
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -115,46 +169,48 @@
    "net_id": "N1",
    "members": [
     "E1",
-    "E3"
+    "E3",
+    "E8"
    ],
    "pin_details": [
     "E1.pin",
-    "E3.pri2",
-    "E3.t2"
+    "E3.p0",
+    "E8.p0"
    ]
   },
   {
    "net_id": "N2",
    "members": [
     "E2",
-    "E3"
+    "E7"
    ],
    "pin_details": [
     "E2.pin",
-    "E3.sec1"
+    "E7.p0"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E3",
-    "E4"
+    "E4",
+    "E8"
    ],
    "pin_details": [
-    "E3.t1",
-    "E4.pin"
+    "E4.pin",
+    "E8.p1"
    ]
   },
   {
    "net_id": "N4",
    "members": [
     "E3",
-    "E5"
+    "E5",
+    "E9"
    ],
    "pin_details": [
-    "E3.pri1",
-    "E3.t3",
-    "E5.pin"
+    "E3.p1",
+    "E5.pin",
+    "E9.p0"
    ]
   }
  ]

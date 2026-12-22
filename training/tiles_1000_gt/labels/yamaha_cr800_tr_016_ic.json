@@ -901,68 +901,6 @@
    }
   },
   {
-   "id": "E27",
-   "type": "ind",
-   "bbox_norm": [
-    0.597,
-    0.3,
-    0.634,
-    0.335
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.594,
-     "y_norm": 0.312
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.6375,
-     "y_norm": 0.312
-    }
-   ],
-   "refdes": "T106",
-   "value": null,
-   "part_number": "GE6057",
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
-   "id": "E28",
-   "type": "ind",
-   "bbox_norm": [
-    0.702,
-    0.3,
-    0.74,
-    0.335
-   ],
-   "pins": [
-    {
-     "name": "p0",
-     "x_norm": 0.699,
-     "y_norm": 0.312
-    },
-    {
-     "name": "p1",
-     "x_norm": 0.743,
-     "y_norm": 0.312
-    }
-   ],
-   "refdes": "L107",
-   "value": "47mH",
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E29",
    "type": "diode",
    "bbox_norm": [
@@ -1075,57 +1013,6 @@
     ],
     "result": "zoom_confirmed"
    }
-  },
-  {
-   "id": "E32",
-   "type": "transformer",
-   "bbox_norm": [
-    0.322,
-    0.2855,
-    0.3885,
-    0.3975
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.333,
-     "y_norm": 0.2865
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.3245,
-     "y_norm": 0.314
-    },
-    {
-     "name": "pri2",
-     "x_norm": 0.333,
-     "y_norm": 0.3965
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.376,
-     "y_norm": 0.2865
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.3845,
-     "y_norm": 0.314
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.376,
-     "y_norm": 0.3965
-    }
-   ],
-   "refdes": "T104",
-   "value": null,
-   "part_number": "GE6059",
-   "label": null,
-   "is_partial_on_border": false,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
   },
   {
    "id": "E33",
@@ -2084,6 +1971,156 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E27",
+   "type": "ind",
+   "bbox_norm": [
+    0.5949,
+    0.2999,
+    0.6368,
+    0.3349
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6368,
+     "y_norm": 0.3035
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5949,
+     "y_norm": 0.3035
+    }
+   ],
+   "refdes": "T106",
+   "value": null,
+   "part_number": "GE6057",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "B",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": "Single horizontal winding of T106 in parallel with C172, loops bulging down"
+   }
+  },
+  {
+   "id": "E28",
+   "type": "ind",
+   "bbox_norm": [
+    0.7006,
+    0.2999,
+    0.7422,
+    0.3349
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.7422,
+     "y_norm": 0.3035
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7006,
+     "y_norm": 0.3035
+    }
+   ],
+   "refdes": "L107",
+   "value": "47mH",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "B",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": "Single horizontal inductor L107 in parallel with C174, loops bulging down"
+   }
+  },
+  {
+   "id": "E32",
+   "type": "ind",
+   "bbox_norm": [
+    0.3222,
+    0.2862,
+    0.3455,
+    0.3957
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.3327,
+     "y_norm": 0.2862
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.3327,
+     "y_norm": 0.3932
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.3235,
+     "y_norm": 0.3147
+    }
+   ],
+   "refdes": "T104",
+   "value": null,
+   "part_number": "GE6059",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E63",
+   "type": "ind",
+   "bbox_norm": [
+    0.3635,
+    0.2862,
+    0.389,
+    0.3974
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.378,
+     "y_norm": 0.3946
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.378,
+     "y_norm": 0.2862
+    },
+    {
+     "name": "tap1",
+     "x_norm": 0.3881,
+     "y_norm": 0.3168
+    }
+   ],
+   "refdes": "T104",
+   "value": null,
+   "part_number": "GE6059",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "L",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -3998,7 +4035,7 @@
   {
    "net_id": "N16",
    "members": [
-    "E32.pri2",
+    "E32.p1",
     "E34.p1"
    ]
   },
@@ -4006,7 +4043,7 @@
    "net_id": "N17",
    "members": [
     "E25.p0",
-    "E32.pri1",
+    "E32.p0",
     "E34.p0",
     "E44.p0",
     "E50.pos"
@@ -4074,7 +4111,7 @@
    "net_id": "N24",
    "members": [
     "E26.C",
-    "E27.p0",
+    "E27.p1",
     "E36.p0",
     "E41.p0",
     "E45.p0",
@@ -4086,8 +4123,8 @@
    "members": [
     "E15.p1",
     "E22.p0",
-    "E27.p1",
-    "E28.p0",
+    "E27.p0",
+    "E28.p1",
     "E36.p1",
     "E37.p0"
    ]
@@ -4096,7 +4133,7 @@
    "net_id": "N26",
    "members": [
     "E16.p1",
-    "E28.p1",
+    "E28.p0",
     "E37.p1",
     "E38.B"
    ]
@@ -4144,7 +4181,13 @@
   "n_text_disputed": 7,
   "net_source": "adjudicated",
   "net_pair_jaccard_ab": 0.99,
-  "seconds": 720.4
+  "seconds": 720.4,
+  "coil_relabel": {
+   "prev_ind": 2,
+   "prev_transformer": 1,
+   "new_ind": 4,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

@@ -290,24 +290,6 @@
    "confidence": "high"
   },
   {
-   "id": "E17",
-   "type": "transformer",
-   "refdes": "T201-",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.939,
-   "cy_norm": 0.425,
-   "bbox_norm": [
-    0.878,
-    0.335,
-    1.0,
-    0.515
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E18",
    "type": "ext_port",
    "refdes": null,
@@ -374,24 +356,6 @@
     0.4855,
     0.356,
     0.5115
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
-   "id": "E22",
-   "type": "transformer",
-   "refdes": "T201-1",
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.4795,
-   "cy_norm": 0.5132,
-   "bbox_norm": [
-    0.4265,
-    0.4384,
-    0.5326,
-    0.588
    ],
    "is_partial_on_border": false,
    "winding_count": null,
@@ -594,6 +558,42 @@
    "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E17",
+   "type": "ind",
+   "refdes": "T201-",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.9786,
+   "cy_norm": 0.4071,
+   "bbox_norm": [
+    0.9616,
+    0.3642,
+    0.9956,
+    0.4499
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E22",
+   "type": "ind",
+   "refdes": "T201-1",
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.4547,
+   "cy_norm": 0.5091,
+   "bbox_norm": [
+    0.4388,
+    0.4686,
+    0.4707,
+    0.5496
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
@@ -682,7 +682,7 @@
     "E13.p1",
     "E14.cathode",
     "E15.p1",
-    "E22.pri1",
+    "E22.p1",
     "E24.cathode",
     "E25.p0"
    ]
@@ -694,7 +694,7 @@
     "E26"
    ],
    "pin_details": [
-    "E22.pri2",
+    "E22.p0",
     "E26.p0"
    ]
   },
@@ -706,7 +706,7 @@
     "E8"
    ],
    "pin_details": [
-    "E17.pri1",
+    "E17.p0",
     "E19.p0",
     "E8.p1"
    ]
@@ -720,7 +720,7 @@
    ],
    "pin_details": [
     "E16.p1",
-    "E17.pri2",
+    "E17.p1",
     "E19.p1"
    ]
   },

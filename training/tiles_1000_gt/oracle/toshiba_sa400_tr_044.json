@@ -164,24 +164,6 @@
    "confidence": "high"
   },
   {
-   "id": "E10",
-   "type": "transformer",
-   "refdes": null,
-   "value": null,
-   "part_number": "PT-7018",
-   "cx_norm": 0.097,
-   "cy_norm": 0.72,
-   "bbox_norm": [
-    0.038,
-    0.44,
-    0.156,
-    1.0
-   ],
-   "is_partial_on_border": true,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E11",
    "type": "cap",
    "refdes": "C802",
@@ -360,20 +342,110 @@
    "is_partial_on_border": true,
    "winding_count": null,
    "confidence": "high"
+  },
+  {
+   "id": "E10",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "cx_norm": 0.0562,
+   "cy_norm": 0.5008,
+   "bbox_norm": [
+    0.0371,
+    0.4451,
+    0.0754,
+    0.5564
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E21",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "cx_norm": 0.1381,
+   "cy_norm": 0.5922,
+   "bbox_norm": [
+    0.118,
+    0.4451,
+    0.1582,
+    0.7393
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E22",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "cx_norm": 0.0567,
+   "cy_norm": 0.7754,
+   "bbox_norm": [
+    0.0371,
+    0.6741,
+    0.0762,
+    0.8768
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E23",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "cx_norm": 0.1381,
+   "cy_norm": 0.9237,
+   "bbox_norm": [
+    0.118,
+    0.8474,
+    0.1582,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E24",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": "PT-7018",
+   "cx_norm": 0.0567,
+   "cy_norm": 0.9813,
+   "bbox_norm": [
+    0.0371,
+    0.9626,
+    0.0762,
+    1.0
+   ],
+   "is_partial_on_border": false,
+   "winding_count": null,
+   "confidence": "high"
   }
  ],
  "connections": [
   {
    "net_id": "N1",
    "members": [
-    "E10",
+    "E21",
     "E3",
     "E4",
     "E5",
     "E6"
    ],
    "pin_details": [
-    "E10.sec1",
+    "E21.p1",
     "E3.pin",
     "E4.p0",
     "E5.anode",
@@ -383,15 +455,15 @@
   {
    "net_id": "N2",
    "members": [
-    "E10",
     "E11",
+    "E21",
     "E4",
     "E7",
     "E8"
    ],
    "pin_details": [
-    "E10.t1",
     "E11.p0",
+    "E21.tap1",
     "E4.p1",
     "E7.pin",
     "E8.gnd"
@@ -400,17 +472,17 @@
   {
    "net_id": "N3",
    "members": [
-    "E10",
     "E11",
     "E12",
     "E13",
+    "E21",
     "E9"
    ],
    "pin_details": [
-    "E10.sec2",
     "E11.p1",
     "E12.anode",
     "E13.pin",
+    "E21.p0",
     "E9.cathode"
    ]
   },
@@ -439,16 +511,16 @@
   {
    "net_id": "N6",
    "members": [
-    "E10",
     "E14",
     "E15",
-    "E18"
+    "E18",
+    "E23"
    ],
    "pin_details": [
-    "E10.t2",
     "E14.pin",
     "E15.t1",
-    "E18.p0"
+    "E18.p0",
+    "E23.p1"
    ]
   },
   {
@@ -478,14 +550,14 @@
   {
    "net_id": "N9",
    "members": [
-    "E10",
     "E18",
-    "E19"
+    "E19",
+    "E23"
    ],
    "pin_details": [
-    "E10.t3",
     "E18.p1",
-    "E19.pin"
+    "E19.pin",
+    "E23.p0"
    ]
   }
  ]

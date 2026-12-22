@@ -60,15 +60,6 @@
       "part_number": "IG02980"
     },
     {
-      "cls": "ind",
-      "ymin": 431,
-      "xmin": 858,
-      "ymax": 460,
-      "xmax": 923,
-      "refdes": "L701",
-      "part_number": null
-    },
-    {
       "cls": "polcap",
       "ymin": 511,
       "xmin": 117,
@@ -166,6 +157,29 @@
       "xmax": 286,
       "refdes": "C735",
       "part_number": null
+    },
+    {
+      "cls": "ind",
+      "ymin": 431,
+      "xmin": 856,
+      "ymax": 459,
+      "xmax": 922,
+      "refdes": "L701",
+      "value": "3μH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.8558,
+        0.4491
+      ],
+      "p1": [
+        0.9219,
+        0.4491
+      ],
+      "taps": []
     }
   ]
 }

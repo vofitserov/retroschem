@@ -61,52 +61,6 @@
    "verify": null
   },
   {
-   "id": "E3",
-   "type": "transformer",
-   "bbox_norm": [
-    0.4495,
-    0.211,
-    0.576,
-    1.0
-   ],
-   "pins": [
-    {
-     "name": "pri1",
-     "x_norm": 0.455,
-     "y_norm": 0.213
-    },
-    {
-     "name": "sec1",
-     "x_norm": 0.56,
-     "y_norm": 0.363
-    },
-    {
-     "name": "t1",
-     "x_norm": 0.57,
-     "y_norm": 0.755
-    },
-    {
-     "name": "sec2",
-     "x_norm": 0.56,
-     "y_norm": 0.858
-    },
-    {
-     "name": "t2",
-     "x_norm": 0.56,
-     "y_norm": 0.986
-    }
-   ],
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "label": null,
-   "is_partial_on_border": true,
-   "plus_mark": null,
-   "confidence": "high",
-   "agreed_by": "both",
-   "verify": null
-  },
-  {
    "id": "E4",
    "type": "ext_port",
    "bbox_norm": [
@@ -183,6 +137,41 @@
    "confidence": "high",
    "agreed_by": "both",
    "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "bbox_norm": [
+    0.4507,
+    0.211,
+    0.4817,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.4513,
+     "y_norm": 0.214
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4662,
+     "y_norm": 1.0
+    }
+   ],
+   "refdes": null,
+   "value": "120V",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "R",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
   }
  ],
  "texts": [
@@ -360,34 +349,34 @@
    "net_id": "N1",
    "members": [
     "E1.pin",
-    "E3.pri1"
+    "E3.p0"
    ]
   },
   {
    "net_id": "N2",
    "members": [
     "E2.pin",
-    "E3.sec1"
+    "E3.p0"
    ]
   },
   {
    "net_id": "N3",
    "members": [
-    "E3.t1",
+    "E3.p1",
     "E4.pin"
    ]
   },
   {
    "net_id": "N4",
    "members": [
-    "E3.sec2",
+    "E3.p1",
     "E5.pin"
    ]
   },
   {
    "net_id": "N5",
    "members": [
-    "E3.t2",
+    "E3.p1",
     "E6.pin"
    ]
   }
@@ -407,7 +396,13 @@
   "n_text_disputed": 0,
   "net_source": "both",
   "net_pair_jaccard_ab": 1.0,
-  "seconds": 101.9
+  "seconds": 101.9,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 1,
+   "rejected_hints": 0
+  }
  },
  "split": "train",
  "held_out_reason": null

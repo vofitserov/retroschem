@@ -96,15 +96,6 @@
       "part_number": null
     },
     {
-      "cls": "ind",
-      "ymin": 313,
-      "xmin": 603,
-      "ymax": 344,
-      "xmax": 646,
-      "refdes": "L3",
-      "part_number": null
-    },
-    {
       "cls": "res",
       "ymin": 346,
       "xmin": 740,
@@ -147,15 +138,6 @@
       "ymax": 461,
       "xmax": 767,
       "refdes": null,
-      "part_number": null
-    },
-    {
-      "cls": "transformer",
-      "ymin": 485,
-      "xmin": 721,
-      "ymax": 573,
-      "xmax": 798,
-      "refdes": "T5",
       "part_number": null
     },
     {
@@ -259,12 +241,95 @@
     },
     {
       "cls": "ind",
+      "ymin": 314,
+      "xmin": 603,
+      "ymax": 345,
+      "xmax": 646,
+      "refdes": "L3",
+      "value": "18μH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.6032,
+        0.331
+      ],
+      "p1": [
+        0.6457,
+        0.331
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 487,
+      "xmin": 724,
+      "ymax": 518,
+      "xmax": 791,
+      "refdes": "T5",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.7247,
+        0.5018
+      ],
+      "p1": [
+        0.7896,
+        0.5018
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
+      "ymin": 540,
+      "xmin": 724,
+      "ymax": 572,
+      "xmax": 791,
+      "refdes": "T5",
+      "value": null,
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "T",
+      "rotation": "R270",
+      "p0": [
+        0.7252,
+        0.5559
+      ],
+      "p1": [
+        0.7896,
+        0.5559
+      ],
+      "taps": []
+    },
+    {
+      "cls": "ind",
       "ymin": 756,
       "xmin": 455,
-      "ymax": 819,
-      "xmax": 474,
+      "ymax": 816,
+      "xmax": 473,
       "refdes": "L4",
-      "part_number": null
+      "value": "22μH",
+      "part_number": null,
+      "coil_has_middle_tap": false,
+      "coil_pin_count": 2,
+      "loop_bulge_side": "R",
+      "rotation": "R0",
+      "p0": [
+        0.4628,
+        0.7565
+      ],
+      "p1": [
+        0.4624,
+        0.8154
+      ],
+      "taps": []
     }
   ]
 }

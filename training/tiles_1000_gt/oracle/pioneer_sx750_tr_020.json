@@ -74,24 +74,6 @@
    "confidence": "high"
   },
   {
-   "id": "E5",
-   "type": "ind",
-   "refdes": null,
-   "value": null,
-   "part_number": null,
-   "cx_norm": 0.6098,
-   "cy_norm": 0.8115,
-   "bbox_norm": [
-    0.586,
-    0.7685,
-    0.6335,
-    0.8545
-   ],
-   "is_partial_on_border": false,
-   "winding_count": null,
-   "confidence": "high"
-  },
-  {
    "id": "E6",
    "type": "res",
    "refdes": "R22",
@@ -178,6 +160,24 @@
     1.0
    ],
    "is_partial_on_border": true,
+   "winding_count": null,
+   "confidence": "high"
+  },
+  {
+   "id": "E5",
+   "type": "ind",
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "cx_norm": 0.6009,
+   "cy_norm": 0.8115,
+   "bbox_norm": [
+    0.5861,
+    0.769,
+    0.6157,
+    0.854
+   ],
+   "is_partial_on_border": false,
    "winding_count": null,
    "confidence": "high"
   }
