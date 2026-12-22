@@ -1475,3 +1475,287 @@ def get_magnetic_core_obstacles(
             obstacles.append((ix0, iy0, ix1, iy1, None, None))
 
     return obstacles
+
+
+def _attach_extra_ind_spine_taps(
+    trace: Any,
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+) -> int:
+    """
+    Rare 5+ pin coil fallback (3+ middle taps beyond NN's 4-keypoint `(p0, p1, tap1, tap2)`
+    capacity): when a 4-pin `ind` (already carrying `tap1` & `tap2`) has an additional traced
+    wire terminating perpendicularly on its interior spine between `p0` and `p1` away from
+    existing taps, attach it as `TAP3+` (with computed fractional `t` and local `"L"`/`"R"` side),
+    rebuild `custom_pins`/`custom_bbox`, and bind its `PinTouch` before schematic projection.
+    """
+    from ..vintage_library import build_tapped_ind_custom_pins, transform_point, transform_side
+    from .wire_mask import PinTouch
+
+    if not trace.traced_segments or not comp_elements:
+        return 0
+
+    attached_total = 0
+    for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
+        if el.comp_type != "ind" or comp.type != "ind":
+            continue
+        el_ann = el.annotations or {}
+        existing_taps = list(el_ann.get("coil_taps") or [])
+        if len(existing_taps) < 2:
+            # 2-pin and 3-pin coils are already within NN's 4-kpt capacity; only fire for 5+ pin fallback
+            continue
+
+        rot = str(comp.rotation or el.rotation or "R0").upper()
+        if rot not in ("R0", "R90", "R180", "R270"):
+            continue
+        is_horiz = rot in ("R90", "R270")
+        perp_orient = "V" if is_horiz else "H"
+
+        bx, by, bw, bh = el.bbox
+        coil_thick = float(max(6, bh if is_horiz else bw))
+        coil_len = float(max(12, bw if is_horiz else bh))
+
+        # Locate end leads p0 -> p1
+        p0_port = next((p for p in (el.ports or ()) if str(p.get("name", "")).lower() in ("p0", "1") and "x" in p and "y" in p), None)
+        p1_port = next((p for p in (el.ports or ()) if str(p.get("name", "")).lower() in ("p1", "2") and "x" in p and "y" in p), None)
+        if p0_port is not None and p1_port is not None:
+            p0 = (float(p0_port["x"]), float(p0_port["y"]))
+            p1 = (float(p1_port["x"]), float(p1_port["y"]))
+        else:
+            ux_r, uy_r = transform_point(0, 1, rot)
+            p0 = (el.cx - 0.5 * coil_len * ux_r, el.cy - 0.5 * coil_len * uy_r)
+            p1 = (el.cx + 0.5 * coil_len * ux_r, el.cy + 0.5 * coil_len * uy_r)
+
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        span = math.hypot(dx, dy)
+        if span < 12.0:
+            continue
+        ux, uy = dx / span, dy / span
+        bx_n, by_n = uy, -ux  # Canonical local "R" bulge normal across R0/R90/R180/R270
+
+        # Nets already claimed by explicit keypoints on this coil
+        touches = trace.comp_touches.get(c_idx, [])
+        claimed_nets: Set[str] = {
+            t.net_name for t in touches if t.from_keypoint and t.net_name
+        }
+        # Existing tap fractions & coordinates
+        ex_tap_info: List[Tuple[float, str, float, float]] = []
+        for et in existing_taps:
+            et_t = float(et.get("t", et.get("tap_fraction", 0.5)))
+            et_side = str(et.get("side", "R")).upper()
+            et_x = float(et.get("x", p0[0] + et_t * dx))
+            et_y = float(et.get("y", p0[1] + et_t * dy))
+            ex_tap_info.append((et_t, et_side, et_x, et_y))
+
+        wall_tol = max(12.0, 0.42 * coil_thick)
+        min_seg_len = max(10.0, 0.30 * coil_thick)
+        min_end_clear = max(8.0, 0.10 * span)
+
+        # Gather all perpendicular segments approaching either side of the coil body
+        approaches: List[Dict[str, Any]] = []
+        for seg in trace.traced_segments:
+            if seg.orient != perp_orient or not seg.net_name:
+                continue
+            if perp_orient == "H":
+                seg_len = abs(seg.x2 - seg.x1)
+                if seg_len < min_seg_len:
+                    continue
+                sy = 0.5 * (seg.y1 + seg.y2)
+                if sy < by or sy > by + bh:
+                    continue
+                x_lo, x_hi = min(seg.x1, seg.x2), max(seg.x1, seg.x2)
+                # Skip single continuous pass-through wire crossing both sides
+                if x_lo < bx - 4.0 and x_hi > bx + bw + 4.0:
+                    continue
+                if x_lo < bx - 4.0 and (bx - wall_tol) <= x_hi <= (bx + 0.70 * bw):
+                    near_pt, far_pt = (x_hi, sy), (x_lo, sy)
+                    wall_gap = max(0.0, bx - x_hi)
+                elif x_hi > bx + bw + 4.0 and (bx + 0.30 * bw) <= x_lo <= (bx + bw + wall_tol):
+                    near_pt, far_pt = (x_lo, sy), (x_hi, sy)
+                    wall_gap = max(0.0, x_lo - (bx + bw))
+                else:
+                    continue
+            else:
+                seg_len = abs(seg.y2 - seg.y1)
+                if seg_len < min_seg_len:
+                    continue
+                sx = 0.5 * (seg.x1 + seg.x2)
+                if sx < bx or sx > bx + bw:
+                    continue
+                y_lo, y_hi = min(seg.y1, seg.y2), max(seg.y1, seg.y2)
+                if y_lo < by - 4.0 and y_hi > by + bh + 4.0:
+                    continue
+                if y_lo < by - 4.0 and (by - wall_tol) <= y_hi <= (by + 0.70 * bh):
+                    near_pt, far_pt = (sx, y_hi), (sx, y_lo)
+                    wall_gap = max(0.0, by - y_hi)
+                elif y_hi > by + bh + 4.0 and (by + 0.30 * bh) <= y_lo <= (by + bh + wall_tol):
+                    near_pt, far_pt = (sx, y_lo), (sx, y_hi)
+                    wall_gap = max(0.0, y_lo - (by + bh))
+                else:
+                    continue
+
+            t_raw = ((near_pt[0] - p0[0]) * ux + (near_pt[1] - p0[1]) * uy) / span
+            if not (0.12 <= t_raw <= 0.88):
+                continue
+            if (
+                math.hypot(near_pt[0] - p0[0], near_pt[1] - p0[1]) < min_end_clear
+                or math.hypot(near_pt[0] - p1[0], near_pt[1] - p1[1]) < min_end_clear
+            ):
+                continue
+            out_x, out_y = far_pt[0] - near_pt[0], far_pt[1] - near_pt[1]
+            local_side = "R" if (out_x * bx_n + out_y * by_n) > 0.0 else "L"
+            approaches.append({
+                "seg": seg,
+                "net_name": seg.net_name,
+                "near_pt": near_pt,
+                "t_raw": t_raw,
+                "t": max(0.10, min(0.90, t_raw)),
+                "local_side": local_side,
+                "world_side": transform_side(local_side, rot),
+                "wall_gap": wall_gap,
+                "seg_len": seg_len,
+            })
+
+        if not approaches:
+            continue
+
+        # Filter out pass-through wires split across the body mask (same net exiting both sides at same t)
+        new_cands: List[Dict[str, Any]] = []
+        seen_nets: Set[str] = set(claimed_nets)
+        for cand in sorted(approaches, key=lambda a: (a["wall_gap"], -a["seg_len"])):
+            net_nm = cand["net_name"]
+            if net_nm in seen_nets:
+                continue
+            is_pass_through = any(
+                other is not cand
+                and other["net_name"] == net_nm
+                and other["local_side"] != cand["local_side"]
+                and abs(other["t_raw"] - cand["t_raw"]) <= 0.07
+                for other in approaches
+            )
+            if is_pass_through:
+                continue
+            # Ensure clear separation from every existing tap
+            nx, ny = cand["near_pt"]
+            too_close = False
+            for et_t, et_side, et_x, et_y in ex_tap_info:
+                if et_side == cand["local_side"] and abs(cand["t_raw"] - et_t) < 0.08:
+                    too_close = True
+                    break
+                if math.hypot(nx - et_x, ny - et_y) < min_end_clear:
+                    too_close = True
+                    break
+            if too_close:
+                continue
+            seen_nets.add(net_nm)
+            ex_tap_info.append((cand["t_raw"], cand["local_side"], nx, ny))
+            new_cands.append(cand)
+            if len(existing_taps) + len(new_cands) >= 4:
+                break
+
+        if not new_cands:
+            continue
+
+        # Merge existing taps + new spine taps in monotonic axial order p0 -> p1
+        combined: List[Dict[str, Any]] = []
+        for idx_e, et in enumerate(existing_taps):
+            entry = dict(et)
+            entry["_orig_name"] = str(et.get("name") or f"tap{idx_e + 1}")
+            entry["_is_new"] = False
+            combined.append(entry)
+        for cand in new_cands:
+            nx, ny = cand["near_pt"]
+            combined.append({
+                "name": "",
+                "t": round(float(cand["t"]), 3),
+                "side": cand["local_side"],
+                "world_side": cand["world_side"],
+                "x": round(float(nx), 1),
+                "y": round(float(ny), 1),
+                "conf": 0.85,
+                "source": "spine_wire_fallback",
+                "_orig_name": None,
+                "_is_new": True,
+                "_net_name": cand["net_name"],
+            })
+
+        combined.sort(key=lambda item: float(item.get("t", 0.5)))
+
+        # Build rename map for any existing taps whose axial index shifted
+        rename_map: Dict[str, str] = {}
+        final_taps: List[Dict[str, Any]] = []
+        for idx_f, item in enumerate(combined):
+            new_name = f"tap{idx_f + 1}"
+            orig_nm = item.get("_orig_name")
+            if orig_nm and orig_nm != new_name:
+                rename_map[orig_nm] = new_name
+            item["name"] = new_name
+            final_taps.append({
+                k: v for k, v in item.items() if not k.startswith("_")
+            })
+
+        # Update existing tap port names & append new spine-fallback port(s)
+        new_ports: List[Dict[str, Any]] = []
+        for p in (el.ports or ()):
+            p_copy = dict(p)
+            pn = str(p_copy.get("name", ""))
+            if pn in rename_map:
+                p_copy["name"] = rename_map[pn]
+            new_ports.append(p_copy)
+        for item in combined:
+            if item.get("_is_new"):
+                new_ports.append({
+                    "name": item["name"],
+                    "x": item["x"],
+                    "y": item["y"],
+                    "conf": item["conf"],
+                    "side": item["world_side"],
+                    "lead_exit_dir": item["world_side"],
+                    "local_side": item["side"],
+                    "tap_fraction": item["t"],
+                    "is_middle_tap": True,
+                    "source": "spine_wire_fallback",
+                })
+        el.ports = new_ports
+
+        # Sync existing PinTouches & add new PinTouch(es) for spine-fallback tap(s)
+        if rename_map:
+            for t_obj in touches:
+                if t_obj.port_name in rename_map:
+                    t_obj.port_name = rename_map[t_obj.port_name]
+        for item in combined:
+            if item.get("_is_new"):
+                net_nm = str(item["_net_name"])
+                touches.append(
+                    PinTouch(
+                        x=float(item["x"]),
+                        y=float(item["y"]),
+                        net_name=net_nm,
+                        port_name=str(item["name"]),
+                        side=str(item["world_side"]),
+                        dist=0,
+                        from_keypoint=True,
+                    )
+                )
+                trace.net_to_comp_indices.setdefault(net_nm, set()).add(c_idx)
+        trace.comp_touches[c_idx] = touches
+
+        # Update annotations & rebuild custom_pins / custom_bbox for 5+ pin rendering & SPICE
+        cpins, cbbox = build_tapped_ind_custom_pins(final_taps)
+        comp.custom_pins = cpins
+        comp.custom_bbox = cbbox
+        if comp.annotations is None:
+            comp.annotations = {}
+        for tgt_ann in (el.annotations, comp.annotations, el.vector_evidence):
+            if tgt_ann is not None:
+                tgt_ann["is_tapped_coil"] = True
+                tgt_ann["has_center_tap"] = True
+                tgt_ann["coil_taps"] = [dict(t) for t in final_taps]
+
+        attached_total += len(new_cands)
+
+    return attached_total
+
+
+attach_extra_ind_spine_taps = _attach_extra_ind_spine_taps
+

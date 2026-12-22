@@ -8,10 +8,11 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
+from .common.geometry import UnionFind
 from .common.part_registry import lookup_part_spice_model
-from .models import ComponentModel, NetInfo, SchematicModel, WireModel
+from .models import ComponentModel, JunctionModel, NetInfo, NetLabelModel, SchematicModel, WireModel
 from .vintage_library import (
     SYMBOL_LIBRARY,
     SymbolDef,
@@ -34,32 +35,7 @@ from .vintage_library import (
 
 
 Point = Tuple[int, int]
-
-
-class _UnionFind:
-    def __init__(self) -> None:
-        self.parent: Dict[Point, Point] = {}
-
-    def add(self, p: Point) -> None:
-        if p not in self.parent:
-            self.parent[p] = p
-
-    def find(self, p: Point) -> Point:
-        self.add(p)
-        root = p
-        while self.parent[root] != root:
-            root = self.parent[root]
-        curr = p
-        while curr != root:
-            nxt = self.parent[curr]
-            self.parent[curr] = root
-            curr = nxt
-        return root
-
-    def union(self, a: Point, b: Point) -> None:
-        ra, rb = self.find(a), self.find(b)
-        if ra != rb:
-            self.parent[rb] = ra
+_UnionFind = UnionFind
 
 
 def point_on_segment(p: Point, w: WireModel, tol: int = 2) -> bool:
@@ -93,17 +69,27 @@ class ExtractedTopology:
     nets: List[NetInfo] = field(default_factory=list)
 
 
-def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
-    """
-    Build electrical connectivity from wires, junctions, labels, and component pins.
-    Respects LTspice rule: orthogonal crossing wires do NOT connect unless a
-    junction, wire endpoint, pin, or net label exists at the intersection.
-    """
-    uf = _UnionFind()
+def _build_point_net_index(
+    components: Sequence[ComponentModel],
+    wires: Sequence[WireModel],
+    junctions: Sequence[JunctionModel],
+    labels: Sequence[NetLabelModel],
+    *,
+    include_nc_pins: bool = True,
+) -> Tuple[
+    Dict[Point, str],
+    Dict[str, List[Point]],
+    Dict[str, List[Dict]],
+    Dict[Point, List[Tuple[ComponentModel, str]]],
+    Dict[Point, List[str]],
+    Set[Point],
+]:
+    """Core O(P + W) spatial Union-Find net builder shared by `extract_topology` and `extract_point_to_net`."""
+    uf: UnionFind[Point] = UnionFind()
 
     # 1. Add all wire endpoints and connect endpoints of each wire
     wire_endpoints: Set[Point] = set()
-    for w in schematic.wires:
+    for w in wires:
         p1 = (int(w.x1), int(w.y1))
         p2 = (int(w.x2), int(w.y2))
         uf.union(p1, p2)
@@ -114,21 +100,22 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
     comp_pins_world: Dict[str, List[Dict]] = {}
     all_pin_points: Dict[Point, List[Tuple[ComponentModel, str]]] = defaultdict(list)
     nc_candidate_points: Set[Point] = set()
-    for comp in schematic.components:
+    for comp in components:
         wpins = get_component_world_pins(comp)
         comp_pins_world[comp.id] = wpins
         for p in wpins:
             pt = (int(p["x"]), int(p["y"]))
             if p.get("connected") is False:
-                # Intentional NC pin: only enters connectivity graph if physically wired/labeled
-                nc_candidate_points.add(pt)
+                if include_nc_pins:
+                    # Intentional NC pin: only enters connectivity graph if physically wired/labeled
+                    nc_candidate_points.add(pt)
                 continue
             uf.add(pt)
             all_pin_points[pt].append((comp, p["name"]))
 
     # 3. Collect all label / flag points
     label_points: Dict[Point, List[str]] = defaultdict(list)
-    for lbl in schematic.labels:
+    for lbl in labels:
         pt = (int(lbl.x), int(lbl.y))
         uf.add(pt)
         norm = "0" if is_ground_label(lbl.name) else lbl.name.strip()
@@ -136,7 +123,7 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
 
     # 4. Collect all explicit junctions
     junction_points: Set[Point] = set()
-    for j in schematic.junctions:
+    for j in junctions:
         pt = (int(j.x), int(j.y))
         uf.add(pt)
         junction_points.add(pt)
@@ -148,7 +135,7 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
     horiz_by_y: Dict[int, List[Tuple[int, int, Point]]] = defaultdict(list)
     vert_by_x: Dict[int, List[Tuple[int, int, Point]]] = defaultdict(list)
     diag_wires: List[Tuple[WireModel, Point]] = []
-    for w in schematic.wires:
+    for w in wires:
         x1, y1, x2, y2 = int(w.x1), int(w.y1), int(w.x2), int(w.y2)
         p1 = (x1, y1)
         if y1 == y2:
@@ -199,7 +186,7 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
     for pt, names in label_points.items():
         for name in names:
             label_name_to_pts[name].append(pt)
-    for name, pts in label_name_to_pts.items():
+    for pts in label_name_to_pts.values():
         for other in pts[1:]:
             uf.union(pts[0], other)
 
@@ -222,11 +209,11 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
     # Deterministic ordering of roots by (y, x)
     sorted_roots = sorted(root_to_points.keys(), key=lambda p: (p[1], p[0]))
     for r in sorted_roots:
-        labels = root_to_labels.get(r, [])
-        if "0" in labels:
+        lbls = root_to_labels.get(r, [])
+        if "0" in lbls:
             net_name = "0"
-        elif labels:
-            net_name = labels[0]
+        elif lbls:
+            net_name = lbls[0]
         else:
             while f"N{auto_idx:03d}" in used_names:
                 auto_idx += 1
@@ -242,6 +229,45 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
         for pt in pts:
             point_to_net[pt] = net_name
         net_to_points[net_name].extend(pts)
+
+    return point_to_net, net_to_points, comp_pins_world, all_pin_points, label_points, points_touching_wire
+
+
+def extract_point_to_net(
+    components: Sequence[ComponentModel],
+    wires: Sequence[WireModel],
+    junctions: Sequence[JunctionModel],
+    labels: Sequence[NetLabelModel],
+    *,
+    include_nc_pins: bool = False,
+) -> Dict[Point, str]:
+    """Lightweight O(P + W) point-to-net map matching `extract_topology(...).point_to_net`."""
+    point_to_net, _, _, _, _, _ = _build_point_net_index(
+        components, wires, junctions, labels, include_nc_pins=include_nc_pins
+    )
+    return point_to_net
+
+
+def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
+    """
+    Build electrical connectivity from wires, junctions, labels, and component pins.
+    Respects LTspice rule: orthogonal crossing wires do NOT connect unless a
+    junction, wire endpoint, pin, or net label exists at the intersection.
+    """
+    (
+        point_to_net,
+        net_to_points,
+        comp_pins_world,
+        all_pin_points,
+        label_points,
+        points_touching_wire,
+    ) = _build_point_net_index(
+        schematic.components,
+        schematic.wires,
+        schematic.junctions,
+        schematic.labels,
+        include_nc_pins=True,
+    )
 
     # 8. Map every component pin to its net and identify unconnected pins
     component_pin_nets: Dict[str, Dict[str, str]] = {}
