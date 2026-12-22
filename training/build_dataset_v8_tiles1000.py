@@ -63,6 +63,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.self_improve.golden_eval import load_golden_exclusions
+from training.pipeline.config import load_all_exclusions
 from backend.vision_model.schema import (
     CAP_PLUS_CLASS_ID,
     CLASS_NAMES,
@@ -268,6 +269,66 @@ def load_strict_leakage_guards() -> Dict[str, Any]:
             if xyxy and len(xyxy) == 4 and sc:
                 blocked_rects.setdefault(sc, []).append(tuple(int(v) for v in xyxy))
 
+    # Consume unified zero-leakage exclusions (golden_eval + eval20 + ocr_val + frozen coil_bench!)
+    all_excl = load_all_exclusions(training_root=REPO_ROOT / "training")
+    blocked_tile_ids.update(all_excl.get("excluded_tile_ids") or ())
+    blocked_shas.update(all_excl.get("excluded_sha256s") or ())
+    for sid, rects in (all_excl.get("exclusion_rects_by_schematic") or {}).items():
+        for bx, by, bw, bh in rects or ():
+            blocked_rects.setdefault(str(sid), []).append((int(bx), int(by), int(bx + bw), int(by + bh)))
+
+    # Track frozen coil_bench exclusions separately so we ALSO exclude coil_bench from `val`
+    # (preventing YOLO `best.pt` checkpoint selection from touching ANY coil_bench tile!).
+    coil_bench_tile_ids: Set[str] = set()
+    coil_bench_shas: Set[str] = set()
+    coil_bench_rects: Dict[str, List[Tuple[int, int, int, int]]] = {}
+    cb_man_p = _resolve_data_path("training/coil_bench/manifest.json")
+    if cb_man_p.is_file():
+        cb_man = json.loads(cb_man_p.read_text(encoding="utf-8"))
+        cb_excl = cb_man.get("exclusions") or {}
+        for tid in cb_excl.get("all_excluded_tile_ids") or ():
+            if tid:
+                coil_bench_tile_ids.add(str(tid))
+                blocked_tile_ids.add(str(tid))
+        cb_excl_shas = cb_excl.get("excluded_image_sha256s") or {}
+        if isinstance(cb_excl_shas, dict):
+            for sha in cb_excl_shas.keys():
+                if sha:
+                    coil_bench_shas.add(str(sha))
+                    blocked_shas.add(str(sha))
+        elif isinstance(cb_excl_shas, list):
+            for sha in cb_excl_shas:
+                if sha:
+                    coil_bench_shas.add(str(sha))
+                    blocked_shas.add(str(sha))
+        for sid, rects in (cb_excl.get("exclusion_rects_by_schematic") or {}).items():
+            for bx, by, bw, bh in rects or ():
+                r_xyxy = (int(bx), int(by), int(bx + bw), int(by + bh))
+                coil_bench_rects.setdefault(str(sid), []).append(r_xyxy)
+                blocked_rects.setdefault(str(sid), []).append(r_xyxy)
+        for t in cb_man.get("tiles") or ():
+            for k in ("tile_id", "source_tile_id"):
+                tid = str(t.get(k) or "").strip()
+                if tid:
+                    coil_bench_tile_ids.add(tid)
+                    blocked_tile_ids.add(tid)
+            if t.get("image_sha256"):
+                coil_bench_shas.add(str(t["image_sha256"]))
+                blocked_shas.add(str(t["image_sha256"]))
+            ip = t.get("image_path")
+            if ip:
+                rp = _resolve_data_path(ip)
+                if rp.is_file():
+                    h_cb = _sha256_file(rp)
+                    coil_bench_shas.add(h_cb)
+                    blocked_shas.add(h_cb)
+            xyxy = t.get("native_xyxy")
+            sid = str(t.get("schematic_id") or "").strip()
+            if sid and isinstance(xyxy, list) and len(xyxy) == 4:
+                r_xyxy = tuple(int(v) for v in xyxy)
+                coil_bench_rects.setdefault(sid, []).append(r_xyxy)
+                blocked_rects.setdefault(sid, []).append(r_xyxy)
+
     return {
         "blocked_shas": blocked_shas,
         "blocked_tile_ids": blocked_tile_ids,
@@ -276,6 +337,9 @@ def load_strict_leakage_guards() -> Dict[str, Any]:
         "val_shas": val_shas,
         "eval_tile_ids": eval_tile_ids,
         "val_tile_ids": val_tile_ids,
+        "coil_bench_tile_ids": coil_bench_tile_ids,
+        "coil_bench_shas": coil_bench_shas,
+        "coil_bench_rects": coil_bench_rects,
         "gt_manifest": gt_man,
     }
 
@@ -471,8 +535,10 @@ def _inward_unit_vec(comp_type: str, px: float, py: float, bx0: float, by0: floa
     return (0.0, 1.0 if py < icy else -1.0)
 
 
+# NOTE: `ind` is intentionally EXCLUDED from padding so tightly spaced adjacent
+# 2W/3W/4W transformer windings (gaps down to 3-7px) never bleed into each other!
 _PAD_PASSIVE_SEMI_TYPES: Set[str] = {
-    "res", "cap", "ind", "diode", "zener", "varres", "varcap",
+    "res", "cap", "diode", "zener", "varres", "varcap",
 }
 
 
@@ -492,12 +558,15 @@ def convert_gt_label_to_objects(
         "ext_ports": [],
         "bjts": [],
         "inds": [],
+        "ind_tapped": [],
+        "ind_4pin": [],
         "classes": set(),
     }
 
     for c in label.get("components", []):
         t = str(c.get("type") or "").strip().lower()
-        if t == "other" or t not in CLASS_TO_ID:
+        # Retire class 4 (`transformer`): every coil wire is labeled independently as `ind` (ID 3)
+        if t in ("other", "transformer") or t not in CLASS_TO_ID:
             continue
         if not _should_keep_partial(c, W, H):
             continue
@@ -603,6 +672,11 @@ def convert_gt_label_to_objects(
             meta["crystals"].append((x0, y0, x1, y1))
         elif t == "ind" and not c.get("is_partial_on_border"):
             meta["inds"].append((x0, y0, x1, y1))
+            n_vis_ind = sum(1 for _, _, kv in kpts[:NUM_KEYPOINTS] if kv > 0)
+            if n_vis_ind >= 3:
+                meta["ind_tapped"].append((x0, y0, x1, y1))
+            if n_vis_ind >= 4:
+                meta["ind_4pin"].append((x0, y0, x1, y1))
         elif t in ("npn", "pnp") and not c.get("is_partial_on_border"):
             meta["bjts"].append((x0, y0, x1, y1))
         elif t == "ext_port":
@@ -777,9 +851,12 @@ def extract_zoom_crop(
         return None
     fcx = 0.5 * (focus_xyxy[0] + focus_xyxy[2])
     fcy = 0.5 * (focus_xyxy[1] + focus_xyxy[3])
-    j_lim = max(20.0, cs * 0.22)
-    cx = fcx + rng.uniform(-j_lim, j_lim)
-    cy = fcy + rng.uniform(-j_lim, j_lim)
+    fw = max(1.0, focus_xyxy[2] - focus_xyxy[0])
+    fh = max(1.0, focus_xyxy[3] - focus_xyxy[1])
+    j_lim_x = max(0.0, min(max(20.0, cs * 0.22), 0.5 * cs - 0.5 * fw - 12.0))
+    j_lim_y = max(0.0, min(max(20.0, cs * 0.22), 0.5 * cs - 0.5 * fh - 12.0))
+    cx = fcx + (rng.uniform(-j_lim_x, j_lim_x) if j_lim_x > 1.0 else 0.0)
+    cy = fcy + (rng.uniform(-j_lim_y, j_lim_y) if j_lim_y > 1.0 else 0.0)
     x0 = int(round(max(0.0, min(float(W - cs), cx - 0.5 * cs))))
     y0 = int(round(max(0.0, min(float(H - cs), cy - 0.5 * cs))))
     x1, y1 = x0 + cs, y0 + cs
@@ -1940,7 +2017,13 @@ def _draw_specialist_circled_ic_scene(seed: int) -> Tuple[np.ndarray, List[str],
                     cv2.line(img, (cx_bar, int(y_start)), (cx_bar, int(y_start + span)), ink, max(2, sw))
                 ix0, iy0 = icx - loop_d * 0.75, y_start - 6
                 ix1, iy1 = icx + loop_d * 0.75, y_start + span + 6
-                kpts_i = [(icx, y_start - 4, 2), (icx, y_start + span + 4, 2), (0.0, 0.0, 0), (0.0, 0.0, 0)]
+                # Enforce canonical right-hand rule `b = (d_y, -d_x)`:
+                #   side > 0 -> bulge RIGHT (+x) -> R0:   p0 top,    p1 bottom
+                #   side < 0 -> bulge LEFT  (-x) -> R180: p0 bottom, p1 top
+                if side > 0:
+                    kpts_i = [(icx, y_start - 4, 2), (icx, y_start + span + 4, 2), (0.0, 0.0, 0), (0.0, 0.0, 0)]
+                else:
+                    kpts_i = [(icx, y_start + span + 4, 2), (icx, y_start - 4, 2), (0.0, 0.0, 0), (0.0, 0.0, 0)]
             else:
                 x_start = icx - 0.5 * span
                 cv2.line(img, (int(max(4, x_start - 28)), int(icy)), (int(x_start), int(icy)), ink, sw)
@@ -1957,7 +2040,13 @@ def _draw_specialist_circled_ic_scene(seed: int) -> Tuple[np.ndarray, List[str],
                     cv2.line(img, (int(x_start), cy_bar), (int(x_start + span), cy_bar), ink, max(2, sw))
                 ix0, iy0 = x_start - 6, icy - loop_d * 0.75
                 ix1, iy1 = x_start + span + 6, icy + loop_d * 0.75
-                kpts_i = [(x_start - 4, icy, 2), (x_start + span + 4, icy, 2), (0.0, 0.0, 0), (0.0, 0.0, 0)]
+                # Enforce canonical right-hand rule `b = (d_y, -d_x)`:
+                #   side < 0 -> bulge UP   (-y) -> R270: p0 left,  p1 right
+                #   side > 0 -> bulge DOWN (+y) -> R90:  p0 right, p1 left
+                if side < 0:
+                    kpts_i = [(x_start - 4, icy, 2), (x_start + span + 4, icy, 2), (0.0, 0.0, 0), (0.0, 0.0, 0)]
+                else:
+                    kpts_i = [(x_start + span + 4, icy, 2), (x_start - 4, icy, 2), (0.0, 0.0, 0), (0.0, 0.0, 0)]
             objs.append({"cid": CLASS_TO_ID["ind"], "xyxy": (ix0, iy0, ix1, iy1), "kpts": kpts_i})
             occupied.append((ix0 - 16, iy0 - 16, ix1 + 16, iy1 + 16))
             break
@@ -2016,6 +2105,7 @@ def _worker_patched_synth(task: Tuple[int, str, str, str]) -> Tuple[str, List[in
         sd.draw_pcb_border_and_distractors = orig_border
 
     H, W = img.shape[:2]
+    anns = [a for a in anns if a.class_id != 4]
     lines = sd.format_yolo_pose_lines(anns, W, H)
     cids = [a.class_id for a in anns]
     for px, py in captured_plus:
@@ -2023,6 +2113,294 @@ def _worker_patched_synth(task: Tuple[int, str, str, str]) -> Tuple[str, List[in
             lines.append(_format_yolo_line(CAP_PLUS_CLASS_ID, px, py, 16.0, 16.0, W, H, [(px, py, 2)]))
             cids.append(CAP_PLUS_CLASS_ID)
 
+    cv2.imwrite(img_out, img, [int(cv2.IMWRITE_PNG_COMPRESSION), 3])
+    Path(lbl_out).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return Path(img_out).stem, cids
+
+
+def _worker_coil_specialist(task: Tuple[int, str, str, Optional[str]]) -> Tuple[str, List[int]]:
+    """Generate one coil-specialist synthetic scene (2/3/4-pin windings, all 4 rotations,
+    2W/3W iron/ferrite/slug/air transformers, ZERO class 4 `transformer`)."""
+    seed, img_out, lbl_out, archetype = task
+    import training.synth_dataset as sd
+
+    img, anns = sd.generate_coil_specialist_sample(seed, archetype=archetype, apply_augmentations=True)
+    anns = [a for a in anns if a.class_id != 4]
+    H, W = img.shape[:2]
+    lines = sd.format_yolo_pose_lines(anns, W, H)
+    cids = [a.class_id for a in anns]
+    cv2.imwrite(img_out, img, [int(cv2.IMWRITE_PNG_COMPRESSION), 3])
+    Path(lbl_out).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return Path(img_out).stem, cids
+
+
+def _draw_specialist_long_tapped_coil_scene(seed: int) -> Tuple[np.ndarray, List[str], List[int]]:
+    """
+    Generate realistic 1024x1024 vintage Pioneer/Yamaha/Toshiba long multi-tap power & IF
+    transformer scenes matching real 140-440px winding lengths (`26-48px` width, 6-14 loops,
+    all 4 canonical right-hand-rule rotations R0/R90/R180/R270):
+      - Teaches crisp `tap1`/`tap2` visibility separation on tall/wide 3-pin (1 tap, tap2=0)
+        and 4-pin (2 well-separated taps) power/IF transformer windings.
+      - Includes realistic iron double-bar, ferrite dashed, and air cores, perpendicular
+        spine-exit tap wires, nearby text/wire distractors, and labeled contrast passives.
+      - Strictly ZERO class 4 (`transformer`) boxes and ZERO unlabeled `cap_plus` marks.
+    """
+    import training.synth_dataset as sd
+
+    rng = random.Random(seed)
+    W = rng.choice([960, 1024, 1120])
+    H = rng.choice([960, 1024, 1120])
+    is_gray = rng.random() < 0.45
+    paper = rng.randint(243, 255)
+    if (not is_gray) and rng.random() < 0.35:
+        img = np.full((H, W, 3), (paper - rng.randint(4, 10), paper - rng.randint(1, 4), paper), dtype=np.uint8)
+    else:
+        img = np.full((H, W, 3), paper, dtype=np.uint8)
+    ink_v = rng.randint(0, 28)
+    ink = (ink_v, ink_v, ink_v)
+    # 45% crisp thin-stroke 1px manuals (matching Yamaha CR-600 / fine vintage prints), 35% 2px, 20% 3px
+    sw = rng.choices([1, 2, 3], weights=[0.45, 0.35, 0.20])[0]
+    is_thin_scan = (sw == 1)
+
+    objs: List[Dict[str, Any]] = []
+    occupied: List[Tuple[float, float, float, float]] = []
+
+    def _hit(x0: float, y0: float, x1: float, y1: float, pad: float = 20.0) -> bool:
+        return any(max(x0 - pad, ox0) < min(x1 + pad, ox1) and max(y0 - pad, oy0) < min(y1 + pad, oy1) for ox0, oy0, ox1, oy1 in occupied)
+
+    def _render_custom_long_winding(
+        cx: float,
+        cy: float,
+        rot_deg: int,
+        L: float,
+        n_loops: int,
+        amp: float,
+        n_taps: int,
+        coil_style: str,
+        lead_style: str,
+        *,
+        end_clustered_4p: bool = False,
+    ) -> Optional[Tuple[float, float, float, float]]:
+        ld = sd.LocalDraw(img, cx, cy, rot_deg=rot_deg, ink=ink)
+        if n_taps == 1:
+            tsides = [-1.0 if rng.random() < 0.85 else 1.0]
+        elif n_taps == 2:
+            tsides = [-1.0, -1.0] if rng.random() < 0.90 else [-1.0, 1.0]
+        else:
+            tsides = []
+        side_stub = rng.uniform(7.0, 13.0) if not is_thin_scan else rng.uniform(6.0, 10.0)
+
+        # Support BOTH wide-spaced 4-pin taps AND end-clustered multi-voltage primary taps (e.g. t=0.62, 0.82)
+        if n_taps == 2 and end_clustered_4p and n_loops >= 6:
+            orig_choose = sd._choose_tap_cusps
+            def _clustered_choose(nl: int, nt: int, r_: random.Random, *, prefer_center: bool = True):
+                if nt == 2 and nl >= 6:
+                    if r_.random() < 0.5:
+                        # Clustered toward p1 end (like 100V/110V/120V/220V primary taps)
+                        k2 = r_.randint(max(3, int(round(0.74 * nl))), nl - 1)
+                        k1 = max(2, k2 - r_.choice([1, 2]))
+                    else:
+                        # Clustered toward p0 end
+                        k1 = r_.randint(1, max(2, int(round(0.26 * nl))))
+                        k2 = min(nl - 1, k1 + r_.choice([1, 2]))
+                    return [k1, k2] if k1 < k2 else [1, nl - 1]
+                return orig_choose(nl, nt, r_, prefer_center=prefer_center)
+            sd._choose_tap_cusps = _clustered_choose
+            try:
+                sym = sd._render_single_winding_on_ld(
+                    ld, x_spine=0.0, y_center=0.0, L=L, n_loops=n_loops, amp=amp,
+                    coil_style=coil_style, lead_style=lead_style, n_taps=n_taps,
+                    tap_sides=tsides, stroke=sw, rng=rng, stub=rng.uniform(5.0, 9.0), side_stub=side_stub,
+                )
+            finally:
+                sd._choose_tap_cusps = orig_choose
+        else:
+            sym = sd._render_single_winding_on_ld(
+                ld, x_spine=0.0, y_center=0.0, L=L, n_loops=n_loops, amp=amp,
+                coil_style=coil_style, lead_style=lead_style, n_taps=n_taps,
+                tap_sides=tsides, stroke=sw, rng=rng, stub=rng.uniform(5.0, 9.0), side_stub=side_stub,
+            )
+
+        # Extend clean external lead wires from every pin so taps look identical to real schematic connections!
+        for (px, py), (dx, dy) in zip(sym.pins, sym.pin_dirs):
+            wlen = rng.uniform(50.0, 145.0)
+            ex = max(8.0, min(float(W - 8), px + dx * wlen))
+            ey = max(8.0, min(float(H - 8), py + dy * wlen))
+            cv2.line(img, (int(round(px)), int(round(py))), (int(round(ex)), int(round(ey))), ink, sw, cv2.LINE_AA)
+            if rng.random() < 0.45:
+                lbl = rng.choice(["1", "2", "3", "4", "5", "6", "7", "8", "12V", "24V", "35V", "CT", "0V", "AC", "B+"])
+                tx = int(max(8, min(W - 44, ex + (8 if dx >= 0 else -34))))
+                ty = int(max(18, min(H - 8, ey + (14 if dy >= 0 else -6))))
+                cv2.putText(img, lbl, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, rng.uniform(0.45, 0.65), ink, max(1, sw - 1), cv2.LINE_AA)
+
+        kpts: List[Tuple[float, float, int]] = []
+        for k in range(NUM_KEYPOINTS):
+            if k < len(sym.pins):
+                kpts.append((float(sym.pins[k][0]), float(sym.pins[k][1]), KPT_VIS_VISIBLE))
+            else:
+                kpts.append((0.0, 0.0, KPT_VIS_UNUSED))
+        objs.append({"cid": CLASS_TO_ID["ind"], "xyxy": (sym.x1, sym.y1, sym.x2, sym.y2), "kpts": kpts})
+        return (sym.x1, sym.y1, sym.x2, sym.y2)
+
+    _add_winding = _render_custom_long_winding
+
+    # 1. Place ONE realistic large multi-winding power/IF transformer (vertical R0<->R180 OR horizontal R90<->R270!)
+    #    50% long power transformer (180-440px, 2W/3W, wide & end-clustered 4-pin taps!)
+    #    50% tightly-packed slender 3-winding IF/discriminator transformer (100-200px, amp 10-17px, tight gap -> kills false taps from neighboring windings!)
+    base_rot = rng.choice([0, 90, 180, 270])
+    is_vert = base_rot in (0, 180)
+    c_style = rng.choices(["semicircular", "cursive", "tight_scalloped", "elongated_if"], weights=[0.36, 0.28, 0.20, 0.16])[0]
+    tight_3w_if = rng.random() < 0.45
+    if tight_3w_if:
+        amp = rng.uniform(10.5, 17.5)
+        core_style = rng.choices(["ferrite_dashed", "tuning_slug", "iron_double", "air"], weights=[0.35, 0.25, 0.25, 0.15])[0]
+        core_gap = rng.uniform(11.0, 22.0)
+        L_pri = rng.uniform(115.0, 210.0)
+        n_pri = max(5, min(11, int(round(L_pri / rng.uniform(15.0, 24.0)))))
+        t_pri = rng.choices([0, 1, 2], weights=[0.20, 0.62, 0.18])[0]
+        n_sec = 2
+    else:
+        amp = rng.uniform(15.0, 27.0) if not is_thin_scan else rng.uniform(12.0, 22.0)
+        core_style = rng.choices(["iron_double", "ferrite_dashed", "tuning_slug", "air"], weights=[0.52, 0.22, 0.14, 0.12])[0]
+        core_gap = rng.uniform(20.0, 36.0) if core_style != "air" else rng.uniform(14.0, 24.0)
+        L_pri = rng.uniform(195.0, 440.0)
+        n_pri = max(6, min(16, int(round(L_pri / rng.uniform(20.0, 32.0)))))
+        t_pri = rng.choices([0, 1, 2], weights=[0.12, 0.40, 0.48])[0]
+        n_sec = rng.choices([1, 2], weights=[0.55, 0.45])[0]
+    half_gap = 0.5 * core_gap
+    if n_pri < 4:
+        t_pri = min(t_pri, 1)
+
+    tx_cx = rng.uniform(0.32 * W, 0.68 * W) if is_vert else rng.uniform(0.46 * W, 0.54 * W)
+    tx_cy = rng.uniform(0.46 * H, 0.54 * H) if is_vert else rng.uniform(0.32 * H, 0.68 * H)
+
+    ld_asm = sd.LocalDraw(img, tx_cx, tx_cy, rot_deg=base_rot, ink=ink)
+    # Left side: 1 long primary winding (bulges +lx toward core -> rot = base_rot)
+    px_l, py_l = ld_asm.pt(-(half_gap + amp), 0.0)
+    b_pri = _add_winding(px_l, py_l, base_rot, L_pri, n_pri, amp, t_pri, c_style, "side_exit", end_clustered_4p=(rng.random() < 0.48))
+    asm_boxes = [b_pri] if b_pri else []
+
+    # Right side: either 1 long secondary OR 2 stacked secondaries (3-winding transformer!)
+    sec_rot = (base_rot + 180) % 360
+    if n_sec == 1:
+        L_sec = L_pri * rng.uniform(0.68, 1.02)
+        n_s = max(4, min(15, int(round(L_sec / rng.uniform(20.0, 32.0)))))
+        t_sec = rng.choices([0, 1, 2], weights=[0.18, 0.46, 0.36])[0]
+        if n_s < 4:
+            t_sec = min(t_sec, 1)
+        px_r, py_r = ld_asm.pt(+(half_gap + amp), rng.uniform(-0.12 * L_pri, 0.12 * L_pri))
+        b_s = _add_winding(px_r, py_r, sec_rot, L_sec, n_s, amp, t_sec, c_style, "side_exit", end_clustered_4p=(rng.random() < 0.45))
+        if b_s:
+            asm_boxes.append(b_s)
+    else:
+        gap_s = rng.uniform(16.0, 34.0) if tight_3w_if else rng.uniform(26.0, 44.0)
+        # Include asymmetric stacked secondaries (1 longer 3-pin + 1 short 45-70px 2-pin auxiliary winding!)
+        if tight_3w_if and rng.random() < 0.65:
+            L_s1 = max(90.0, L_pri * rng.uniform(0.60, 0.78))
+            L_s2 = max(42.0, L_pri * rng.uniform(0.24, 0.38))
+            n_s1 = max(4, min(9, int(round(L_s1 / rng.uniform(16.0, 24.0)))))
+            n_s2 = max(3, min(5, int(round(L_s2 / rng.uniform(13.0, 18.0)))))
+            t_s1 = rng.choices([0, 1], weights=[0.25, 0.75])[0]
+            t_s2 = 0  # clean 2-pin auxiliary winding directly beside 3-pin winding!
+        else:
+            L_s1 = max(68.0, 0.5 * (L_pri - gap_s) * rng.uniform(0.82, 1.05))
+            L_s2 = max(68.0, 0.5 * (L_pri - gap_s) * rng.uniform(0.82, 1.05))
+            n_s1 = max(3, min(8, int(round(L_s1 / rng.uniform(18.0, 28.0)))))
+            n_s2 = max(3, min(8, int(round(L_s2 / rng.uniform(18.0, 28.0)))))
+            t_s1 = rng.choices([0, 1, 2], weights=[0.32, 0.54, 0.14])[0] if n_s1 >= 4 else rng.choices([0, 1], weights=[0.55, 0.45])[0]
+            t_s2 = rng.choices([0, 1, 2], weights=[0.32, 0.54, 0.14])[0] if n_s2 >= 4 else rng.choices([0, 1], weights=[0.55, 0.45])[0]
+        y_s1 = -0.5 * (L_s2 + gap_s)
+        y_s2 = +0.5 * (L_s1 + gap_s)
+        for ys, Ls, ns, ts in ((y_s1, L_s1, n_s1, t_s1), (y_s2, L_s2, n_s2, t_s2)):
+            px_r, py_r = ld_asm.pt(+(half_gap + amp), ys)
+            b_s = _add_winding(px_r, py_r, sec_rot, Ls, ns, amp, ts, c_style, "side_exit", end_clustered_4p=(rng.random() < 0.40))
+            if b_s:
+                asm_boxes.append(b_s)
+
+    # Draw core bars cleanly inside core gap
+    core_lo, core_hi = -0.5 * L_pri - 4.0, +0.5 * L_pri + 4.0
+    if core_style == "iron_double":
+        sep = max(3.5, min(7.0, 0.22 * core_gap))
+        ld_asm.line(-sep, core_lo, -sep, core_hi, thickness=max(2, sw))
+        ld_asm.line(+sep, core_lo, +sep, core_hi, thickness=max(2, sw))
+    elif core_style == "ferrite_dashed":
+        pos = core_lo
+        while pos < core_hi:
+            e = min(core_hi, pos + 14.0)
+            ld_asm.line(0.0, pos, 0.0, e, thickness=max(2, sw))
+            pos = e + 9.0
+    elif core_style == "tuning_slug":
+        ld_asm.line(0.0, core_lo, 0.0, core_hi, thickness=max(2, sw))
+        ld_asm.line(-6.0, core_lo + 14.0, +6.0, core_lo + 2.0, thickness=max(1, sw))
+
+    if asm_boxes:
+        ax0 = min(b[0] for b in asm_boxes) - 85.0
+        ay0 = min(b[1] for b in asm_boxes) - 85.0
+        ax1 = max(b[2] for b in asm_boxes) + 85.0
+        ay1 = max(b[3] for b in asm_boxes) + 85.0
+        occupied.append((ax0, ay0, ax1, ay1))
+
+    # 2. Add 2-3 medium/long standalone coils (95-240px, strongly emphasizing 3-pin with tap2=0 + 2-pin!)
+    rots_standalone = [0, 90, 180, 270]
+    rng.shuffle(rots_standalone)
+    placed_s = 0
+    for rot_s in rots_standalone:
+        if placed_s >= 3:
+            break
+        L_s = rng.uniform(95.0, 230.0)
+        amp_s = rng.uniform(14.0, 23.0)
+        n_ls = max(4, min(10, int(round(L_s / rng.uniform(20.0, 28.0)))))
+        t_s = rng.choices([0, 1, 2], weights=[0.30, 0.56, 0.14])[0]
+        is_vs = rot_s in (0, 180)
+        fw = (amp_s + 26.0) if is_vs else (0.5 * L_s + 24.0)
+        fh = (0.5 * L_s + 24.0) if is_vs else (amp_s + 26.0)
+        for _ in range(18):
+            scx = rng.uniform(fw + 50, W - fw - 50)
+            scy = rng.uniform(fh + 50, H - fh - 50)
+            if _hit(scx - fw, scy - fh, scx + fw, scy + fh, pad=36.0):
+                continue
+            b_st = _add_winding(
+                scx, scy, rot_s, L_s, n_ls, amp_s, t_s,
+                rng.choice(["semicircular", "cursive", "tight_scalloped", "elongated_if"]),
+                rng.choice(["axial", "side_exit"]),
+            )
+            if b_st:
+                occupied.append((b_st[0] - 42, b_st[1] - 42, b_st[2] + 42, b_st[3] + 42))
+                placed_s += 1
+            break
+
+    # 3. Add 2-4 contrast passives (res/cap/diode) in remaining empty space
+    for _ in range(rng.randint(2, 4)):
+        for _ in range(10):
+            pcx, pcy = rng.uniform(90, W - 90), rng.uniform(90, H - 90)
+            if _hit(pcx - 44, pcy - 44, pcx + 44, pcy + 44, pad=18.0):
+                continue
+            kind = rng.choice(["res", "cap", "diode"])
+            ori = rng.choice(["H", "V"])
+            if kind == "res":
+                sym = sd.render_res(img, pcx, pcy, ori, "pioneer", sw, ink, rng)
+            elif kind == "cap":
+                sym = sd.render_cap(img, pcx, pcy, ori, "pioneer", sw, ink, rng)
+            else:
+                sym = sd.render_diode_or_zener(img, pcx, pcy, ori, False, "pioneer", sw, ink, rng)
+            kpts_c = [(float(sym.pins[k][0]), float(sym.pins[k][1]), 2) if k < len(sym.pins) else (0.0, 0.0, 0) for k in range(NUM_KEYPOINTS)]
+            objs.append({"cid": CLASS_TO_ID[sym.comp_type], "xyxy": (sym.x1, sym.y1, sym.x2, sym.y2), "kpts": kpts_c})
+            occupied.append((sym.x1 - 18, sym.y1 - 18, sym.x2 + 18, sym.y2 + 18))
+            break
+
+    if (not is_thin_scan) and rng.random() < 0.40:
+        img = cv2.GaussianBlur(img, (3, 3), rng.uniform(0.35, 0.75))
+    noise = np.random.default_rng(seed).normal(0, rng.uniform(1.5, 4.5) if not is_thin_scan else rng.uniform(0.8, 2.5), img.shape)
+    img = np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+    if is_gray:
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        img = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+    return img, _objs_to_yolo_lines(objs, W, H), [o["cid"] for o in objs]
+
+
+def _worker_long_coil_specialist(task: Tuple[int, str, str]) -> Tuple[str, List[int]]:
+    seed, img_out, lbl_out = task
+    img, lines, cids = _draw_specialist_long_tapped_coil_scene(seed)
     cv2.imwrite(img_out, img, [int(cv2.IMWRITE_PNG_COMPRESSION), 3])
     Path(lbl_out).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     return Path(img_out).stem, cids
@@ -2098,17 +2476,34 @@ def _worker_real_tile(task: Tuple[Dict[str, Any], str, str, str, bool, int]) -> 
     extra_copies = 0
     if CRYSTAL_CLASS_ID in cls_set:
         extra_copies = max(extra_copies, 4)
-    if 10 in cls_set or 12 in cls_set or 3 in cls_set:  # njf, nmos, ind
+    if 10 in cls_set or 12 in cls_set or 15 in cls_set:  # njf, nmos, ic (keeps slim Yamaha SIP ICs sharp!)
         extra_copies = max(extra_copies, 3)
-    if 7 in cls_set or 14 in cls_set or 15 in cls_set or len(meta["diag_diodes"]) >= 2:  # zener, opamp, ic, bridge
+    if 7 in cls_set or 14 in cls_set or len(meta["diag_diodes"]) >= 2:  # zener, opamp, bridge
         extra_copies = max(extra_copies, 2)
-    if 21 in cls_set or 20 in cls_set or 4 in cls_set or 9 in cls_set:  # varcap, varres, transformer, pnp
+    if 21 in cls_set or 20 in cls_set or 9 in cls_set:  # varcap, varres, pnp
         extra_copies = max(extra_copies, 1)
 
     for k in range(extra_copies):
         use_notxt = (k % 2 == 1)
         src_p = no_txt_path if use_notxt else ip
         _emit_link(f"gt_ov{k}_{tid}", src_p, lbl_text, base_cids, "gt_rare_ov")
+
+    # 3b. Rigid 90/180/270-deg rotated full-tile copies of EVERY real coil-bearing train tile!
+    # Rigid rotation (det=+1) preserves screen-space right-hand-rule handedness `b = (d_y, -d_x)`
+    # across all 4 orientations (balancing rare R90, 3-pin, and 4-pin real coils to 25/25/25/25%).
+    if meta.get("inds"):
+        for rot_k in (1, 2, 3):
+            src_im = bgr if (rot_k == 2) else no_txt
+            r_im, r_objs = _rotate_image_and_objs(src_im, objs, rot_k)
+            rH, rW = r_im.shape[:2]
+            r_lines = _objs_to_yolo_lines(r_objs, rW, rH)
+            _emit_img(
+                f"gt_rotcoil_{tid}_r{rot_k}",
+                r_im,
+                "\n".join(r_lines) + ("\n" if r_lines else ""),
+                [o["cid"] for o in r_objs],
+                "gt_rot_coil",
+            )
 
     # 4. Multi-scale jittered zoom crops around every real train crystal (normal 540..760 AND tight 384..460 -> 20-30% rel size!)
     for ci, cbox in enumerate(meta["crystals"]):
@@ -2174,9 +2569,57 @@ def _worker_real_tile(task: Tuple[Dict[str, Any], str, str, str, bool, int]) -> 
             c_lines = _objs_to_yolo_lines(c_objs, cW, cH)
             _emit_img(f"gt_zbjt_{tid}", c_im, "\n".join(c_lines) + "\n", [o["cid"] for o in c_objs], "gt_zoom_bjt")
 
-    # 9. Zoomed inductor (`ind`) crops (up to 2 per tile with real coils -> boosts RF/IF coil recall!)
+    # 9. Zoomed inductor (`ind`) crops:
+    #    - 9a. Rare 4-pin real coils: emit ALL 4 rigid rotations (0/90/180/270) of zoomed crops
+    #          (plus subtle stroke-thinning on thick scans so 1px crisp manuals generalize cleanly!)
+    def _maybe_thin_thick_scan(im: np.ndarray) -> np.ndarray:
+        g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) if im.ndim == 3 else im
+        ink_m = (g < 140).astype(np.uint8)
+        n_ink = int(ink_m.sum())
+        if n_ink < 50:
+            return im
+        eroded = cv2.erode(ink_m, np.ones((2, 2), np.uint8))
+        # Only thin genuine thick-stroke scans (>=42% ink survives 2x2 erosion) so 1px lines stay crisp!
+        if float(eroded.sum()) / float(n_ink) >= 0.42:
+            return cv2.dilate(im, np.ones((2, 2), np.uint8))
+        return im
+
+    for f4i, f4box in enumerate(meta.get("ind_4pin", [])):
+        span_4p = max(f4box[2] - f4box[0], f4box[3] - f4box[1])
+        for rot_k in (0, 1, 2, 3):
+            cs = max(rng.choice([480, 576, 640]), int(math.ceil(span_4p * 1.25)))
+            src_im = bgr if (rot_k % 2 == 0) else no_txt
+            res = extract_zoom_crop(src_im, objs, f4box, cs, rng)
+            if res is None:
+                continue
+            c_im, c_objs = _rotate_image_and_objs(res[0], res[1], rot_k)
+            if rot_k in (1, 3):
+                c_im = _maybe_thin_thick_scan(c_im)
+            cH, cW = c_im.shape[:2]
+            c_lines = _objs_to_yolo_lines(c_objs, cW, cH)
+            _emit_img(f"gt_zind4p_{tid}_{f4i}_r{rot_k}", c_im, "\n".join(c_lines) + "\n", [o["cid"] for o in c_objs], "gt_zoom_ind_4pin")
+
+    #    - 9b. 3-pin tapped real coils (up to 3 per tile, 2 distinct rigid rotations each -> sharp tap1=2, tap2=0!)
+    tapped_3p = [b for b in meta.get("ind_tapped", []) if b not in meta.get("ind_4pin", [])]
+    for t3i, t3box in enumerate(tapped_3p[:3]):
+        span_3p = max(t3box[2] - t3box[0], t3box[3] - t3box[1])
+        rots_3p = rng.sample([0, 1, 2, 3], k=2)
+        for ri_3, rot_k in enumerate(rots_3p):
+            cs = max(rng.choice([480, 608]), int(math.ceil(span_3p * 1.25)))
+            src_im = no_txt if (ri_3 % 2 == 0) else bgr
+            res = extract_zoom_crop(src_im, objs, t3box, cs, rng)
+            if res is not None:
+                c_im, c_objs = _rotate_image_and_objs(res[0], res[1], rot_k)
+                if ri_3 == 1 and rng.random() < 0.50:
+                    c_im = _maybe_thin_thick_scan(c_im)
+                cH, cW = c_im.shape[:2]
+                c_lines = _objs_to_yolo_lines(c_objs, cW, cH)
+                _emit_img(f"gt_zind3p_{tid}_{t3i}_r{rot_k}", c_im, "\n".join(c_lines) + "\n", [o["cid"] for o in c_objs], "gt_zoom_ind_3pin")
+
+    #    - 9c. General real `ind` crops (up to 2 per tile with real coils)
     for idi, ibox in enumerate(meta.get("inds", [])[:2]):
-        cs = rng.choice([480, 608])
+        span_i = max(ibox[2] - ibox[0], ibox[3] - ibox[1])
+        cs = max(rng.choice([480, 608]), int(math.ceil(span_i * 1.25)))
         src_im = no_txt if rng.random() < 0.55 else bgr
         res = extract_zoom_crop(src_im, objs, ibox, cs, rng)
         if res is not None:
@@ -2341,13 +2784,16 @@ def ingest_hard_negatives(
 def verify_dataset_v8(out_dir: Path, guards: Dict[str, Any]) -> Dict[str, Any]:
     blocked_shas = guards["blocked_shas"]
     eval_shas = guards["eval_shas"]
-    val_shas = guards["val_shas"]
+    coil_bench_shas = guards.get("coil_bench_shas") or set()
+    val_blocked_shas = eval_shas | coil_bench_shas
 
     errors: List[str] = []
     train_leak_hits = 0
     val_eval_leak_hits = 0
     bad_lines = 0
     cls_counts: Dict[str, Counter] = {"train": Counter(), "val": Counter()}
+    ind_pin_counts: Dict[str, Counter] = {"train": Counter(), "val": Counter()}
+    ind_rot_counts: Dict[str, Counter] = {"train": Counter(), "val": Counter()}
     img_counts: Dict[str, int] = {"train": 0, "val": 0}
     empty_counts: Dict[str, int] = {"train": 0, "val": 0}
 
@@ -2364,9 +2810,9 @@ def verify_dataset_v8(out_dir: Path, guards: Dict[str, Any]) -> Dict[str, Any]:
             if sp == "train" and sha in blocked_shas:
                 train_leak_hits += 1
                 errors.append(f"LEAKAGE in train: {ip.name}")
-            if sp == "val" and sha in eval_shas:
+            if sp == "val" and sha in val_blocked_shas:
                 val_eval_leak_hits += 1
-                errors.append(f"EVAL LEAKAGE in val: {ip.name}")
+                errors.append(f"EVAL/COIL_BENCH LEAKAGE in val: {ip.name}")
             lp = lbl_dir / f"{ip.stem}.txt"
             if not lp.is_file():
                 errors.append(f"Missing label file: {lp}")
@@ -2389,8 +2835,33 @@ def verify_dataset_v8(out_dir: Path, guards: Dict[str, Any]) -> Dict[str, Any]:
                     bad_lines += 1
                     continue
                 cls_counts[sp][cid] += 1
+                if cid == 3:
+                    # Audit ind pin-count (2/3/4) & 4-way orientation distribution
+                    vis = [int(round(vals[4 + 3 * k + 2])) for k in range(NUM_KEYPOINTS)]
+                    n_vis = sum(1 for v in vis if v > 0)
+                    ind_pin_counts[sp][n_vis] += 1
+                    if vis[0] > 0 and vis[1] > 0:
+                        dx = vals[4 + 3] - vals[4 + 0]
+                        dy = vals[4 + 4] - vals[4 + 1]
+                        if abs(dx) >= abs(dy):
+                            rot = "R270" if dx >= 0.0 else "R90"
+                        else:
+                            rot = "R0" if dy >= 0.0 else "R180"
+                        ind_rot_counts[sp][rot] += 1
 
-    passed = (train_leak_hits == 0 and val_eval_leak_hits == 0 and bad_lines == 0 and len(errors) == 0)
+    if cls_counts["train"][4] != 0 or cls_counts["val"][4] != 0:
+        errors.append(
+            f"Retired class 4 (transformer) MUST have 0 lines, got train={cls_counts['train'][4]} val={cls_counts['val'][4]}"
+        )
+
+    passed = (
+        train_leak_hits == 0
+        and val_eval_leak_hits == 0
+        and bad_lines == 0
+        and cls_counts["train"][4] == 0
+        and cls_counts["val"][4] == 0
+        and len(errors) == 0
+    )
     return {
         "passed": passed,
         "train_images": img_counts["train"],
@@ -2403,6 +2874,10 @@ def verify_dataset_v8(out_dir: Path, guards: Dict[str, Any]) -> Dict[str, Any]:
         "errors": errors[:20],
         "class_counts_train": {str(i): int(cls_counts["train"][i]) for i in range(NUM_CLASSES)},
         "class_counts_val": {str(i): int(cls_counts["val"][i]) for i in range(NUM_CLASSES)},
+        "ind_pin_counts_train": {str(k): int(v) for k, v in sorted(ind_pin_counts["train"].items())},
+        "ind_pin_counts_val": {str(k): int(v) for k, v in sorted(ind_pin_counts["val"].items())},
+        "ind_rot_counts_train": dict(sorted(ind_rot_counts["train"].items())),
+        "ind_rot_counts_val": dict(sorted(ind_rot_counts["val"].items())),
     }
 
 
@@ -2430,9 +2905,13 @@ def build_dataset_v8(
     *,
     n_spec_crystal: int = 280,
     n_spec_bridge: int = 80,
-    n_spec_extport: int = 100,
+    n_spec_extport: int = 120,
     n_spec_circled_ic: int = 160,
     n_spec_hn: int = 110,
+    n_spec_coil: int = 200,
+    n_spec_coil_val: int = 16,
+    n_spec_long_coil: int = 240,
+    n_spec_long_coil_val: int = 20,
     n_synth_rare: int = 240,
     n_synth_val: int = 44,
     workers: int = 8,
@@ -2450,10 +2929,53 @@ def build_dataset_v8(
     gt_labels_dir = str(_resolve_data_path("training/tiles_1000_gt/labels"))
     tiles_img_dir = str(_resolve_data_path("training/tiles_1000/images"))
 
-    train_tiles = [t for t in gt_man["tiles"] if t.get("split") == "train"]
-    val_tiles = [t for t in gt_man["tiles"] if t.get("split") == "val"]
+    raw_train_tiles = [t for t in gt_man["tiles"] if t.get("split") == "train"]
+    raw_val_tiles = [t for t in gt_man["tiles"] if t.get("split") == "val"]
     eval_tiles = [t for t in gt_man["tiles"] if t.get("split") == "eval"]
-    print(f"[Build v8] tiles_1000_gt splits: train={len(train_tiles)}, val={len(val_tiles)}, eval(HELD-OUT)={len(eval_tiles)}")
+
+    # Strict zero-leakage filtering (excludes golden_eval, eval20, val80, port_bench, AND frozen coil_bench!)
+    train_tiles: List[Dict[str, Any]] = []
+    excluded_train_ids: List[str] = []
+    for t in raw_train_tiles:
+        tid = str(t["tile_id"])
+        sha = str(t.get("image_sha256") or "")
+        sc = str(t.get("schematic_id") or "")
+        xyxy = t.get("native_xyxy")
+        if (
+            tid in guards["blocked_tile_ids"]
+            or (sha and sha in guards["blocked_shas"])
+            or (sc and xyxy and len(xyxy) == 4 and _is_rect_blocked(sc, xyxy, guards["blocked_rects"]))
+        ):
+            excluded_train_ids.append(tid)
+            continue
+        train_tiles.append(t)
+
+    # Also filter val tiles overlapping frozen coil_bench so checkpoint selection stays 100% blind to coil_bench!
+    val_tiles: List[Dict[str, Any]] = []
+    excluded_val_cb_ids: List[str] = []
+    cb_ids = guards["coil_bench_tile_ids"]
+    cb_shas = guards["coil_bench_shas"]
+    cb_rects = guards["coil_bench_rects"]
+    for t in raw_val_tiles:
+        tid = str(t["tile_id"])
+        sha = str(t.get("image_sha256") or "")
+        sc = str(t.get("schematic_id") or "")
+        xyxy = t.get("native_xyxy")
+        if (
+            tid in cb_ids
+            or (sha and sha in cb_shas)
+            or (sc and xyxy and len(xyxy) == 4 and _is_rect_blocked(sc, xyxy, cb_rects))
+        ):
+            excluded_val_cb_ids.append(tid)
+            continue
+        val_tiles.append(t)
+
+    print(
+        f"[Build v8] tiles_1000_gt splits: train={len(train_tiles)}/{len(raw_train_tiles)} "
+        f"(excluded={len(excluded_train_ids)}: {excluded_train_ids}), "
+        f"val={len(val_tiles)}/{len(raw_val_tiles)} (coil_bench_excluded={len(excluded_val_cb_ids)}), "
+        f"eval(HELD-OUT)={len(eval_tiles)}"
+    )
 
     # Belt-and-suspenders check before even writing
     for t in train_tiles:
@@ -2462,8 +2984,8 @@ def build_dataset_v8(
 
     source_counts: Counter = Counter()
 
-    # 1. Real audited tiles_1000_gt (train + val) -> View A (raw) + View B (no_text_gray) + train oversampling & zoom crops
-    print("[Build v8] Step 1/4: Converting 900 train + 80 val tiles_1000_gt (raw + no_text_gray + rare/zoom crops)...")
+    # 1. Real audited tiles_1000_gt (train + val) -> View A (raw) + View B (no_text_gray) + rotated coils + zoom crops
+    print(f"[Build v8] Step 1/5: Converting {len(train_tiles)} train + {len(val_tiles)} val tiles_1000_gt (raw + no_text_gray + rotated coils + zoom crops)...")
     real_tasks = [
         (t, gt_labels_dir, tiles_img_dir, str(out_dir), True, seed + i)
         for i, t in enumerate(train_tiles)
@@ -2510,7 +3032,7 @@ def build_dataset_v8(
     source_counts["spec_erased_badge_hn"] = n_spec_hn
 
     # 4. Patched `synth_dataset` scenes for rare classes absent in tiles_1000_gt (`pjf`, `pmos`, `voltage`, `antenna`)
-    print("[Build v8] Step 4/4: Generating patched 26-class rare-class synth scenes...")
+    print("[Build v8] Step 4/5: Generating patched 26-class rare-class synth scenes...")
     archs = ["pioneer", "yamaha", "mixed_dense", "classic_gif"]
     synth_tasks: List[Tuple[int, str, str, str]] = [
         (seed + 60000 + i, str(out_dir / "images/train" / f"syn8_tr_{i:04d}.png"), str(out_dir / "labels/train" / f"syn8_tr_{i:04d}.txt"), archs[i % len(archs)])
@@ -2524,17 +3046,49 @@ def build_dataset_v8(
             pass
     source_counts["synth_rare26_train"] = n_synth_rare
 
+    # 5. Coil-specialist synthetic scenes (compact + realistic long 140-440px multi-tap power/IF transformers!)
+    print(f"[Build v8] Step 5/5: Generating {n_spec_coil}+{n_spec_long_coil} train and {n_spec_coil_val}+{n_spec_long_coil_val} val coil-specialist scenes...")
+    coil_spec_tasks: List[Tuple[int, str, str, Optional[str]]] = [
+        (seed + 80000 + i, str(out_dir / "images/train" / f"spec_coil_tr_{i:04d}.png"), str(out_dir / "labels/train" / f"spec_coil_tr_{i:04d}.txt"), archs[i % len(archs)])
+        for i in range(n_spec_coil)
+    ] + [
+        (seed + 90000 + i, str(out_dir / "images/val" / f"spec_coil_va_{i:04d}.png"), str(out_dir / "labels/val" / f"spec_coil_va_{i:04d}.txt"), archs[i % len(archs)])
+        for i in range(n_spec_coil_val)
+    ]
+    with ProcessPoolExecutor(max_workers=max(1, workers)) as ex:
+        for _stem, _cids in ex.map(_worker_coil_specialist, coil_spec_tasks, chunksize=6):
+            pass
+    long_coil_tasks: List[Tuple[int, str, str]] = [
+        (seed + 95000 + i, str(out_dir / "images/train" / f"spec_longcoil_tr_{i:04d}.png"), str(out_dir / "labels/train" / f"spec_longcoil_tr_{i:04d}.txt"))
+        for i in range(n_spec_long_coil)
+    ] + [
+        (seed + 99000 + i, str(out_dir / "images/val" / f"spec_longcoil_va_{i:04d}.png"), str(out_dir / "labels/val" / f"spec_longcoil_va_{i:04d}.txt"))
+        for i in range(n_spec_long_coil_val)
+    ]
+    with ProcessPoolExecutor(max_workers=max(1, workers)) as ex:
+        for _stem, _cids in ex.map(_worker_long_coil_specialist, long_coil_tasks, chunksize=6):
+            pass
+    source_counts["spec_coil_train"] = n_spec_coil
+    source_counts["spec_coil_val"] = n_spec_coil_val
+    source_counts["spec_long_coil_train"] = n_spec_long_coil
+    source_counts["spec_long_coil_val"] = n_spec_long_coil_val
+
     write_data_yaml(out_dir)
 
     print("[Build v8] Running strict post-build zero-leakage & integrity audit...")
     audit = verify_dataset_v8(out_dir, guards)
     audit["source_counts"] = dict(source_counts)
     audit["hn_stats"] = hn_stats
+    audit["excluded_train_tile_ids"] = excluded_train_ids
+    audit["excluded_val_coil_bench_tile_ids"] = excluded_val_cb_ids
     audit["elapsed_s"] = round(time.perf_counter() - t0, 1)
     (out_dir / "dataset_summary.json").write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
 
     print(f"\n[Build v8 Done] passed={audit['passed']} train={audit['train_images']} val={audit['val_images']} "
-          f"train_empty={audit['train_empty_images']} leak_hits={audit['train_leak_hits']} bad_lines={audit['bad_label_lines']} ({audit['elapsed_s']}s)")
+          f"train_empty={audit['train_empty_images']} leak_hits={audit['train_leak_hits']} val_leak={audit['val_eval_leak_hits']} "
+          f"bad_lines={audit['bad_label_lines']} ({audit['elapsed_s']}s)")
+    print(f"Ind pin counts: train={audit['ind_pin_counts_train']}  val={audit['ind_pin_counts_val']}")
+    print(f"Ind rotations : train={audit['ind_rot_counts_train']}  val={audit['ind_rot_counts_val']}")
     print("Per-class train / val counts:")
     for i, nm in enumerate(CLASS_NAMES):
         print(f"  {i:2d} {nm:12s}: train={audit['class_counts_train'][str(i)]:6d}  val={audit['class_counts_val'][str(i)]:5d}")
@@ -2548,9 +3102,13 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR)
     ap.add_argument("--spec-crystal", type=int, default=280)
     ap.add_argument("--spec-bridge", type=int, default=80)
-    ap.add_argument("--spec-extport", type=int, default=100)
+    ap.add_argument("--spec-extport", type=int, default=120)
     ap.add_argument("--spec-circled-ic", type=int, default=160)
     ap.add_argument("--spec-hn", type=int, default=110)
+    ap.add_argument("--spec-coil", type=int, default=200)
+    ap.add_argument("--spec-coil-val", type=int, default=16)
+    ap.add_argument("--spec-long-coil", type=int, default=240)
+    ap.add_argument("--spec-long-coil-val", type=int, default=20)
     ap.add_argument("--synth-rare", type=int, default=240)
     ap.add_argument("--synth-val", type=int, default=44)
     ap.add_argument("--workers", type=int, default=8)
@@ -2563,6 +3121,10 @@ def main() -> None:
         n_spec_extport=args.spec_extport,
         n_spec_circled_ic=args.spec_circled_ic,
         n_spec_hn=args.spec_hn,
+        n_spec_coil=args.spec_coil,
+        n_spec_coil_val=args.spec_coil_val,
+        n_spec_long_coil=args.spec_long_coil,
+        n_spec_long_coil_val=args.spec_long_coil_val,
         n_synth_rare=args.synth_rare,
         n_synth_val=args.synth_val,
         workers=args.workers,

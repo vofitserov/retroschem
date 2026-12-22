@@ -33,8 +33,10 @@ if TYPE_CHECKING:
 # 2-pin component classes whose span directly calibrates schematic symbol scale
 _SCALE_PROBE_CLASSES = frozenset({"res", "cap", "polcap", "diode"})
 
-# 2-pin symmetric classes whose keypoints (p0, p1) may flip order between adjacent tiles
-_SYMMETRIC_TWO_PIN_CLASSES = frozenset({"res", "cap", "ind"})
+# 2-pin symmetric classes whose keypoints (p0, p1) may flip order between adjacent tiles.
+# NOTE: `ind` is intentionally EXCLUDED because directed `p0 -> p1` encodes 4-way loop-bulge
+# orientation (R0/R90/R180/R270) via the right-hand rule and also carries tap1/tap2 keypoints.
+_SYMMETRIC_TWO_PIN_CLASSES = frozenset({"res", "cap"})
 
 # Default candidate crop scales (in native pixels) for symbol-scale probing
 _DEFAULT_PROBE_SCALES: Tuple[int, int] = (800, 1100)
@@ -886,8 +888,9 @@ def _align_keypoints_to_anchor(
 ) -> Dict[str, VisionKeypoint]:
     """
     Align a candidate detection's keypoints to the anchor's pin names.
-    Handles symmetric 2-pin components (res/cap/ind) whose p0/p1 labels may swap
+    Handles symmetric 2-pin components (res/cap) whose p0/p1 labels may swap
     across overlapping tiles by selecting the minimum-distance pairing.
+    Directed `ind` windings (p0, p1, tap1, tap2) are kept in exact named order.
     """
     if (
         comp_type in _SYMMETRIC_TWO_PIN_CLASSES
