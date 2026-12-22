@@ -106,13 +106,13 @@ def test_vision_geometry_fusion_keypoints_and_junctions():
     vres = VisionResult(
         detections=[
             VisionDetection(
-                class_id=4, comp_type="transformer", bbox=(178, 178, 94, 104), cx=225.0, cy=230.0,
+                class_id=3, comp_type="ind", bbox=(178, 178, 36, 104), cx=196.0, cy=230.0,
                 confidence=0.91, rotation="R0",
                 keypoints=[
-                    VisionKeypoint("pri1", 180.0, 195.0, 0.99),
-                    VisionKeypoint("pri2", 180.0, 265.0, 0.99),
-                    VisionKeypoint("sec1", 270.0, 195.0, 0.98),
-                    VisionKeypoint("sec2", 270.0, 265.0, 0.98),
+                    VisionKeypoint("p0", 186.0, 180.0, 0.99),
+                    VisionKeypoint("p1", 186.0, 280.0, 0.99),
+                    VisionKeypoint("tap1", 178.0, 230.0, 0.95),
+                    VisionKeypoint("tap2", 0.0, 0.0, 0.02),
                 ],
             ),
             VisionDetection(
@@ -144,14 +144,15 @@ def test_vision_geometry_fusion_keypoints_and_junctions():
     assert fused.vision_active is True
 
     by_type = {e.comp_type: e for e in fused.elements}
-    assert sorted(by_type) == ["diode", "npn", "transformer"]
+    assert sorted(by_type) == ["diode", "ind", "npn"]
 
-    # Transformer carries exact 4 YOLO pose pins + inferred winding_count / default core
-    tx = by_type["transformer"]
-    assert tx.annotations.get("winding_count") == 2
-    assert tx.annotations.get("core_type") == "air"
-    assert len(tx.ports) == 4
-    assert all(p["source"] == "vision" for p in tx.ports)
+    # Tapped coil winding carries exact 3 YOLO pose pins (`p0`, `p1`, `tap`) + structured `coil_taps`
+    coil = by_type["ind"]
+    assert coil.annotations.get("is_tapped_coil") is True
+    assert len(coil.annotations.get("coil_taps", [])) == 1
+    assert coil.annotations["coil_taps"][0]["side"] == "L"
+    assert len(coil.ports) == 3
+    assert all(p["source"] == "vision" for p in coil.ports)
 
     # Transistor keeps 3 exact YOLO B/C/E pins
     q = by_type["npn"]

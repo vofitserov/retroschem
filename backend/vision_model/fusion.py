@@ -163,10 +163,10 @@ def _filter_and_dedup_vision_detections(
 
     filtered = merge_collinear_ic_detections(filtered, 0, 0)
 
-    # Sort descending by confidence; prioritize unified transformers & wide ICs (NOT low-conf crystals!)
+    # Sort descending by confidence; prioritize wide ICs (NOT low-conf crystals!)
     filtered.sort(
         key=lambda d: (
-            1 if (d.comp_type in ("transformer", "ic") and d.confidence >= 0.35) else 0,
+            1 if (d.comp_type == "ic" and d.confidence >= 0.35) else 0,
             d.confidence,
         ),
         reverse=True,
@@ -186,14 +186,9 @@ def _filter_and_dedup_vision_detections(
             pfam = _family_of(prev.comp_type)
             p_area = float(max(1, prev.bbox[2] * prev.bbox[3]))
 
-            # Unified transformer absorbs overlapping individual inductor coils inside its bbox
-            if prev.comp_type == "transformer" and det.comp_type == "ind" and (contain >= 0.42 or iou >= 0.25):
-                suppressed = True
-                break
-
-            # Confident IC / transformer absorbs overlapping lower-conf false-positive crystal
+            # Confident IC absorbs overlapping lower-conf false-positive crystal
             if (
-                prev.comp_type in ("ic", "transformer")
+                prev.comp_type == "ic"
                 and prev.confidence >= 0.35
                 and det.comp_type == "crystal"
                 and det.confidence < prev.confidence
@@ -226,7 +221,7 @@ def _filter_and_dedup_vision_detections(
                     suppressed = True
                     break
 
-            same_fam = (dfam == pfam)
+            same_fam = (dfam == pfam) and ({det.comp_type, prev.comp_type} != {"ind", "transformer"})
             max_dim = float(max(det.bbox[2], det.bbox[3], prev.bbox[2], prev.bbox[3], 1))
             if same_fam:
                 is_cap_pair = det.comp_type in ("cap", "polcap") and prev.comp_type in ("cap", "polcap")
@@ -265,13 +260,278 @@ def _filter_and_dedup_vision_detections(
     return list(zip(kept, alt_class))
 
 
+_IND_TAP_MIN_CONF: float = 0.30
+
+
+def compute_ind_tap_geometry(
+    rotation: str,
+    p0: Tuple[float, float],
+    p1: Tuple[float, float],
+    tap_xy: Tuple[float, float],
+) -> Dict[str, Any]:
+    """
+    Compute fractional axial position `t` along `p0 -> p1`, signed lateral offset
+    along the canonical right-hand-rule bulge normal `b = (u_y, -u_x)`, local R0
+    exit side (`"R"` = bulge side `dx=48`, `"L"` = spine side `dx=-16`), and
+    world exit side (`"L"|"R"|"T"|"B"`) across all 4 rigid rotations (`R0/R90/R180/R270`).
+    """
+    from backend.vintage_library import transform_point, transform_side
+
+    rot = str(rotation or "R0").upper()
+    if rot not in ("R0", "R90", "R180", "R270"):
+        rot = "R0"
+    dx = float(p1[0]) - float(p0[0])
+    dy = float(p1[1]) - float(p0[1])
+    span = math.hypot(dx, dy)
+    if span >= 2.0:
+        ux, uy = dx / span, dy / span
+    else:
+        tx_u, ty_u = transform_point(0, 1, rot)
+        ux, uy = float(tx_u), float(ty_u)
+        span = 1.0
+    # Canonical bulge normal matches `transform_point(1, 0, rot)` for all 4 rotations:
+    #   R0: (+1, 0), R90: (0, +1), R180: (-1, 0), R270: (0, -1).
+    bx, by = uy, -ux
+    rx = float(tap_xy[0]) - float(p0[0])
+    ry = float(tap_xy[1]) - float(p0[1])
+    t_raw = (rx * ux + ry * uy) / span
+    lat_px = rx * bx + ry * by
+    local_side = "R" if lat_px > 0.0 else "L"
+    world_side = transform_side(local_side, rot)
+    return {
+        "t_raw": t_raw,
+        "t": max(0.10, min(0.90, t_raw)),
+        "lat_px": lat_px,
+        "local_side": local_side,
+        "world_side": world_side,
+        "span": span,
+        "ux": ux,
+        "uy": uy,
+        "bx": bx,
+        "by": by,
+    }
+
+
+def _build_ind_ports_and_taps(
+    det: VisionDetection,
+    *,
+    end_min_conf: float = 0.20,
+    tap_min_conf: float = _IND_TAP_MIN_CONF,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str]:
+    """
+    Convert an `ind` VisionDetection's `(p0, p1, tap1, tap2)` keypoints into
+    normalized ports and `coil_taps` metadata (with local R0 `"L"`/`"R"` exit sides).
+    """
+    from backend.vision_model.schema import infer_port_side
+    from backend.vintage_library import transform_point
+
+    rot = str(det.rotation or "R0").upper()
+    if rot not in ("R0", "R90", "R180", "R270"):
+        rot = "R90" if det.bbox[2] > det.bbox[3] * 1.15 else "R0"
+    axis = "H" if rot in ("R90", "R270") else "V"
+
+    kp_by_name = {kp.name: kp for kp in (det.keypoints or ())}
+    kp0 = kp_by_name.get("p0")
+    kp1 = kp_by_name.get("p1")
+
+    ports: List[Dict[str, Any]] = []
+    for pname, kp in (("p0", kp0), ("p1", kp1)):
+        if kp is not None and float(kp.conf) >= end_min_conf:
+            ports.append({
+                "name": pname,
+                "x": float(kp.x),
+                "y": float(kp.y),
+                "conf": float(kp.conf),
+                "side": infer_port_side(kp.x, kp.y, det.bbox),
+                "source": "vision",
+            })
+
+    # Reference p0 -> p1 endpoints for tap axial fraction & bulge-normal side projection
+    if (
+        kp0 is not None
+        and kp1 is not None
+        and float(kp0.conf) >= end_min_conf
+        and float(kp1.conf) >= end_min_conf
+        and math.hypot(float(kp1.x) - float(kp0.x), float(kp1.y) - float(kp0.y)) >= 4.0
+    ):
+        ref_p0 = (float(kp0.x), float(kp0.y))
+        ref_p1 = (float(kp1.x), float(kp1.y))
+    else:
+        bx, by, bw, bh = det.bbox
+        ux_r, uy_r = transform_point(0, 1, rot)
+        half_span = 0.5 * float(bh if axis == "V" else bw)
+        ref_p0 = (det.cx - ux_r * half_span, det.cy - uy_r * half_span)
+        ref_p1 = (det.cx + ux_r * half_span, det.cy + uy_r * half_span)
+
+    raw_taps: List[Dict[str, Any]] = []
+    for tk_name in ("tap1", "tap2"):
+        tk = kp_by_name.get(tk_name)
+        if tk is None or float(tk.conf) < tap_min_conf:
+            continue
+        geom = compute_ind_tap_geometry(rot, ref_p0, ref_p1, (float(tk.x), float(tk.y)))
+        t_raw = float(geom["t_raw"])
+        span = float(geom["span"])
+        # Reject degenerate taps collapsed onto either end lead
+        if not (0.08 <= t_raw <= 0.92):
+            continue
+        min_end_d = max(4.0, 0.08 * span)
+        if (
+            math.hypot(float(tk.x) - ref_p0[0], float(tk.y) - ref_p0[1]) < min_end_d
+            or math.hypot(float(tk.x) - ref_p1[0], float(tk.y) - ref_p1[1]) < min_end_d
+        ):
+            continue
+        raw_taps.append({
+            "x": float(tk.x),
+            "y": float(tk.y),
+            "conf": float(tk.conf),
+            "t_raw": t_raw,
+            "t": float(geom["t"]),
+            "side": str(geom["local_side"]),
+            "world_side": str(geom["world_side"]),
+            "lat_px": float(geom["lat_px"]),
+        })
+
+    # Order axially from p0 -> p1 and deduplicate near-identical same-side taps
+    raw_taps.sort(key=lambda item: (item["t_raw"], -item["conf"]))
+    dedup_taps: List[Dict[str, Any]] = []
+    for cand in raw_taps:
+        dup_idx: Optional[int] = None
+        for idx_e, ex in enumerate(dedup_taps):
+            if ex["side"] == cand["side"] and abs(ex["t_raw"] - cand["t_raw"]) < 0.06:
+                dup_idx = idx_e
+                break
+        if dup_idx is not None:
+            if cand["conf"] > dedup_taps[dup_idx]["conf"]:
+                dedup_taps[dup_idx] = cand
+        else:
+            dedup_taps.append(cand)
+
+    coil_taps_meta: List[Dict[str, Any]] = []
+    for idx_t, tap in enumerate(dedup_taps):
+        t_name = "tap" if len(dedup_taps) == 1 else f"tap{idx_t + 1}"
+        ports.append({
+            "name": t_name,
+            "x": round(tap["x"], 1),
+            "y": round(tap["y"], 1),
+            "conf": round(tap["conf"], 4),
+            "side": tap["world_side"],
+            "lead_exit_dir": tap["world_side"],
+            "local_side": tap["side"],
+            "tap_fraction": round(tap["t"], 3),
+            "lat_px": round(tap["lat_px"], 2),
+            "is_middle_tap": True,
+            "source": "vision",
+        })
+        coil_taps_meta.append({
+            "name": t_name,
+            "t": round(tap["t"], 3),
+            "side": tap["side"],
+            "world_side": tap["world_side"],
+            "x": round(tap["x"], 1),
+            "y": round(tap["y"], 1),
+            "conf": round(tap["conf"], 4),
+            "lat_px": round(tap["lat_px"], 2),
+        })
+
+    return ports, coil_taps_meta, axis
+
+
+def _refine_ind_tap_sides_pixel(
+    binary: np.ndarray,
+    elements: Sequence[DetectedElement],
+    stroke_w: float,
+) -> None:
+    """
+    For NN-detected `ind` middle taps whose keypoint sits nearly on the `p0 -> p1`
+    spine chord (`|lat_px| <= 3.5px`), probe perpendicular exiting wire ink just
+    outside the coil body along `+b` (local `"R"`) vs `-b` (local `"L"`) so the
+    local exit side matches the physical tap wire direction cleanly.
+    """
+    if binary is None or binary.size == 0:
+        return
+    from backend.vintage_library import transform_point, transform_side
+
+    bin_u8 = (binary > 0).astype(np.uint8)
+    h, w = bin_u8.shape[:2]
+    sw = max(1.5, float(stroke_w))
+    half_band = max(3, int(round(1.8 * sw)))
+
+    def _probe_dir_ink(px: float, py: float, dx_u: int, dy_u: int, bx: int, by: int, bw: int, bh: int) -> float:
+        # Start just outside the bbox edge along `(dx_u, dy_u)` and measure straight ink continuity
+        reach = max(14, min(36, int(round(0.70 * min(bw, bh) + 12))))
+        if dx_u != 0:
+            x_edge = (bx + bw) if dx_u > 0 else bx
+            x0 = x_edge + 1 if dx_u > 0 else max(0, x_edge - reach)
+            x1 = min(w, x_edge + 1 + reach) if dx_u > 0 else x_edge
+            y0, y1 = max(0, int(round(py)) - half_band), min(h, int(round(py)) + half_band + 1)
+            if x1 - x0 < 5 or y1 <= y0:
+                return 0.0
+            strip = bin_u8[y0:y1, x0:x1]
+            # Check continuity of the strongest horizontal row inside the narrow corridor
+            row_means = strip.mean(axis=1)
+            return float(row_means.max()) if row_means.size else 0.0
+        y_edge = (by + bh) if dy_u > 0 else by
+        y0 = y_edge + 1 if dy_u > 0 else max(0, y_edge - reach)
+        y1 = min(h, y_edge + 1 + reach) if dy_u > 0 else y_edge
+        x0, x1 = max(0, int(round(px)) - half_band), min(w, int(round(px)) + half_band + 1)
+        if y1 - y0 < 5 or x1 <= x0:
+            return 0.0
+        strip = bin_u8[y0:y1, x0:x1]
+        col_means = strip.mean(axis=0)
+        return float(col_means.max()) if col_means.size else 0.0
+
+    for el in elements:
+        if el.comp_type != "ind":
+            continue
+        taps = (el.annotations or {}).get("coil_taps")
+        if not taps:
+            continue
+        rot = str(el.rotation or "R0").upper()
+        if rot not in ("R0", "R90", "R180", "R270"):
+            continue
+        bx, by, bw, bh = el.bbox
+        rx_u, ry_u = transform_point(1, 0, rot)   # local "R" (bulge) world dir
+        lx_u, ly_u = -rx_u, -ry_u                 # local "L" (spine) world dir
+
+        for tap in taps:
+            lat_px = abs(float(tap.get("lat_px", 99.0)))
+            if lat_px > 3.5:
+                continue
+            tx = float(tap.get("x", el.cx))
+            ty = float(tap.get("y", el.cy))
+            sc_r = _probe_dir_ink(tx, ty, rx_u, ry_u, bx, by, bw, bh)
+            sc_l = _probe_dir_ink(tx, ty, lx_u, ly_u, bx, by, bw, bh)
+            new_local: Optional[str] = None
+            if sc_r >= 0.42 and sc_r >= sc_l + 0.20:
+                new_local = "R"
+            elif sc_l >= 0.42 and sc_l >= sc_r + 0.20:
+                new_local = "L"
+            if new_local is not None and new_local != tap.get("side"):
+                new_world = transform_side(new_local, rot)
+                tap["side"] = new_local
+                tap["world_side"] = new_world
+                tname = str(tap.get("name", ""))
+                for p in el.ports or ():
+                    if p.get("is_middle_tap") and str(p.get("name", "")) == tname:
+                        p["side"] = new_world
+                        p["lead_exit_dir"] = new_world
+                        p["local_side"] = new_local
+        if el.vector_evidence is not None and "coil_taps" in el.annotations:
+            el.vector_evidence["coil_taps"] = [dict(t) for t in el.annotations["coil_taps"]]
+
+
 def _vision_det_to_element(
     det: VisionDetection,
     alt: Optional[Tuple[str, float]],
     vg: VectorGraph,
 ) -> DetectedElement:
     """Convert a VisionDetection (with exact YOLO pose pin keypoints) into a DetectedElement."""
-    ports = det.to_ports(min_conf=0.20)
+    ind_taps: List[Dict[str, Any]] = []
+    ind_axis: Optional[str] = None
+    if det.comp_type == "ind":
+        ports, ind_taps, ind_axis = _build_ind_ports_and_taps(det, end_min_conf=0.20, tap_min_conf=_IND_TAP_MIN_CONF)
+    else:
+        ports = det.to_ports(min_conf=0.20)
     if not ports and vg.wire_segments:
         ports = find_ports_for_bbox(det.bbox, vg.wire_segments, margin=12)
 
@@ -290,7 +550,18 @@ def _vision_det_to_element(
         ann["vision_alt_class"] = alt[0]
         ann["vision_alt_conf"] = round(float(alt[1]), 4)
 
-    if det.comp_type == "varres":
+    if det.comp_type == "ind":
+        if ind_axis:
+            ann["winding_axis"] = ind_axis
+            ev["winding_axis"] = ind_axis
+        if ind_taps:
+            ann["is_tapped_coil"] = True
+            ann["has_center_tap"] = True
+            ann["coil_taps"] = [dict(t) for t in ind_taps]
+            ev["is_tapped_coil"] = True
+            ev["has_center_tap"] = True
+            ev["coil_taps"] = [dict(t) for t in ind_taps]
+    elif det.comp_type == "varres":
         w_port = next((p for p in ports if str(p.get("name", "")).upper() == "W"), None)
         var_info: Dict[str, Any] = {
             "kind": "wiper_pot" if w_port is not None else "diag_arrow",
@@ -382,15 +653,6 @@ def _infer_missing_structural_metadata(el: DetectedElement, vg: VectorGraph) -> 
             best_pins = max(best_pins, len(wire_ports), len(el.ports), 4)
         ev["pin_count"] = best_pins
         ann["pin_count"] = best_pins
-
-    if el.comp_type == "transformer":
-        if "winding_count" not in ann:
-            w_cnt = max(2, len(el.ports) // 2)
-            ev["winding_count"] = w_cnt
-            ann["winding_count"] = w_cnt
-        if "core_type" not in ann:
-            ev["core_type"] = "air"
-            ann["core_type"] = "air"
 
 
 # ---------------------------------------------------------------------------
@@ -1517,6 +1779,7 @@ def fuse_vision_and_vector_geometry(
         _xtal_sw = float(getattr(vg, "avg_stroke_width", 2.4) or 2.4)
         _rescue_3pin_piezo_crystals_pixel(binary, fused_elements, _xtal_sw)
         _verify_crystal_terminals_pixel(binary, fused_elements, _xtal_sw)
+        _refine_ind_tap_sides_pixel(binary, fused_elements, _xtal_sw)
 
     # 4d. Attach confident native YOLO `cap_plus` polarity marks to adjacent caps/polcaps
     cap_plus_stats = _attach_vision_cap_plus_marks(

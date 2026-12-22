@@ -1905,23 +1905,36 @@ def extract_tiled_layered(
             cd["y"] = int(cd["y"]) + Ty
             if sb and len(sb) == 4:
                 cd["source_bbox"] = [int(sb[0] + job.x0), int(sb[1] + job.y0), int(sb[2]), int(sb[3])]
-            # Shift IC pin pixel coordinates into global sheet coordinates
+            # Shift IC pin & coil tap pixel coordinates into global sheet coords, and namespace magnetic groups per tile
             ann_c = cd.get("annotations")
-            if isinstance(ann_c, dict) and ann_c.get("ic_pins"):
+            if isinstance(ann_c, dict) and (ann_c.get("ic_pins") or ann_c.get("magnetic_group_id") or ann_c.get("coil_taps")):
                 ann_c = dict(ann_c)
-                shifted_pins = []
-                for ip in ann_c["ic_pins"]:
-                    gp = dict(ip)
-                    if "x" in gp:
-                        gp["x"] = round(float(gp["x"]) + job.x0, 1)
-                    if "y" in gp:
-                        gp["y"] = round(float(gp["y"]) + job.y0, 1)
-                    if "port_x" in gp:
-                        gp["port_x"] = round(float(gp["port_x"]) + job.x0, 1)
-                    if "port_y" in gp:
-                        gp["port_y"] = round(float(gp["port_y"]) + job.y0, 1)
-                    shifted_pins.append(gp)
-                ann_c["ic_pins"] = shifted_pins
+                if ann_c.get("ic_pins"):
+                    shifted_pins = []
+                    for ip in ann_c["ic_pins"]:
+                        gp = dict(ip)
+                        if "x" in gp:
+                            gp["x"] = round(float(gp["x"]) + job.x0, 1)
+                        if "y" in gp:
+                            gp["y"] = round(float(gp["y"]) + job.y0, 1)
+                        if "port_x" in gp:
+                            gp["port_x"] = round(float(gp["port_x"]) + job.x0, 1)
+                        if "port_y" in gp:
+                            gp["port_y"] = round(float(gp["port_y"]) + job.y0, 1)
+                        shifted_pins.append(gp)
+                    ann_c["ic_pins"] = shifted_pins
+                if ann_c.get("coil_taps"):
+                    shifted_taps = []
+                    for tp in ann_c["coil_taps"]:
+                        gtp = dict(tp)
+                        if "x" in gtp:
+                            gtp["x"] = round(float(gtp["x"]) + job.x0, 1)
+                        if "y" in gtp:
+                            gtp["y"] = round(float(gtp["y"]) + job.y0, 1)
+                        shifted_taps.append(gtp)
+                    ann_c["coil_taps"] = shifted_taps
+                if ann_c.get("magnetic_group_id"):
+                    ann_c["magnetic_group_id"] = f"T{out['idx']}_{ann_c['magnetic_group_id']}"
                 cd["annotations"] = ann_c
             components.append(ComponentModel(**cd))
             comp_owner_tile.append(out["idx"])
