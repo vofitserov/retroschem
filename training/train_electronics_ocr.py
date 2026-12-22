@@ -56,6 +56,7 @@ _ARCH_PRESETS: Dict[str, Tuple[Tuple[int, int, int, int, int], int]] = {
     "v2": ((32, 64, 96, 128, 128), 96),
     "v3": ((32, 64, 96, 128, 128), 96),
     "v4": ((32, 64, 96, 128, 128), 96),
+    "v5": ((32, 64, 96, 128, 128), 96),
 }
 
 
@@ -612,7 +613,8 @@ def _resolve_val_crop_path(img_ref: str, base_dir: Path) -> Optional[Path]:
     p = Path(img_ref)
     if p.is_absolute():
         return p if p.exists() else None
-    for cand in (REPO_ROOT / p, base_dir / p):
+    main_repo = Path("/Users/vofitserov/CircutConverter")
+    for cand in (REPO_ROOT / p, base_dir / p, main_repo / p):
         if cand.exists():
             return cand
     return None
@@ -959,7 +961,8 @@ def main() -> None:
         type=Path,
         default=REPO_ROOT / "training" / "self_improve_staging" / "candidates" / "electronics_ocr_candidate.onnx",
     )
-    parser.add_argument("--arch", type=str, default="v4", choices=["v1", "v2", "v3", "v4"])
+    parser.add_argument("--arch", type=str, default="v5", choices=["v1", "v2", "v3", "v4", "v5"])
+    parser.add_argument("--real-val-weight", type=float, default=0.45, help="Weight of real_val exact_match in checkpoint selection.")
     parser.add_argument("--epochs", type=int, default=28)
     parser.add_argument("--batch-size", type=int, default=96)
     parser.add_argument("--lr", type=float, default=1.6e-3)
@@ -1179,7 +1182,9 @@ def main() -> None:
                     else None
                 )
                 if rv is not None and rv["count"] >= 20:
-                    sc = 0.45 * rv["exact_match"] + 0.15 * rv["char_accuracy"] + 0.40 * sv["exact_match"]
+                    rw = float(np.clip(args.real_val_weight, 0.1, 0.85))
+                    sw = max(0.05, 1.0 - rw - 0.15)
+                    sc = rw * rv["exact_match"] + 0.15 * rv["char_accuracy"] + sw * sv["exact_match"]
                 else:
                     sc = sv["exact_match"]
                 if sc > ep_best_score:
