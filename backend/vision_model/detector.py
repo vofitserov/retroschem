@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import math
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -224,6 +224,149 @@ def _compute_iou_matrix(boxes_a: np.ndarray, boxes_b: np.ndarray) -> np.ndarray:
     )
     union = area_a[:, None] + area_b[None, :] - inter
     return np.where(union > 1e-6, inter / union, 0.0)
+
+
+def _compute_iou_and_contain_matrices(
+    boxes_xyxy: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute pairwise `(iou_mat, contain_mat, areas)` for (N, 4) xyxy boxes."""
+    n = len(boxes_xyxy)
+    if n == 0:
+        empty = np.zeros((0, 0), dtype=np.float32)
+        return empty, empty, np.zeros((0,), dtype=np.float32)
+    x1 = np.maximum(boxes_xyxy[:, None, 0], boxes_xyxy[None, :, 0])
+    y1 = np.maximum(boxes_xyxy[:, None, 1], boxes_xyxy[None, :, 1])
+    x2 = np.minimum(boxes_xyxy[:, None, 2], boxes_xyxy[None, :, 2])
+    y2 = np.minimum(boxes_xyxy[:, None, 3], boxes_xyxy[None, :, 3])
+    inter = np.maximum(0.0, x2 - x1) * np.maximum(0.0, y2 - y1)
+    areas = np.maximum(
+        1e-6,
+        np.maximum(0.0, boxes_xyxy[:, 2] - boxes_xyxy[:, 0])
+        * np.maximum(0.0, boxes_xyxy[:, 3] - boxes_xyxy[:, 1]),
+    )
+    union = areas[:, None] + areas[None, :] - inter
+    iou_mat = np.where(union > 1e-6, inter / union, 0.0)
+    contain_mat = inter / np.minimum(areas[:, None], areas[None, :])
+    return iou_mat, contain_mat, areas
+
+
+CRYSTAL_SUPPRESSED_TYPES: FrozenSet[str] = frozenset(
+    {"cap", "polcap", "opamp", "opamp2", "ind"}
+)
+
+
+def compute_crystal_cross_class_suppressed(
+    comp_types: Sequence[str],
+    scores: Sequence[float],
+    boxes_xyxy: np.ndarray,
+    *,
+    iou_mat: Optional[np.ndarray] = None,
+    contain_mat: Optional[np.ndarray] = None,
+    areas: Optional[np.ndarray] = None,
+) -> List[bool]:
+    """
+    Shared cross-class crystal conflict resolution used by both
+    `VisionDetector._postprocess_raw` and `fusion._filter_and_dedup_vision_detections`.
+
+    Returns a boolean suppression mask aligned with `(comp_types, scores, boxes_xyxy)`:
+      1. Confident `ic` (>= 0.35) suppresses overlapping lower-conf `crystal`
+         (`contain >= 0.45` or `iou >= 0.25`).
+      2. Higher-conf `cap`/`polcap` suppresses same-size lower-conf `crystal`
+         (`area_cap > 0.55 * area_xtal` and (`iou >= 0.45` or `contain >= 0.68`)).
+      3. Surviving confident `crystal` (>= 0.28) that strictly encloses a much smaller
+         sub-box in `CRYSTAL_SUPPRESSED_TYPES` (`area_sub <= 0.55 * area_xtal`,
+         `contain >= 0.65`, `score_xtal >= score_sub - 0.35`) suppresses that sub-box.
+      4. Surviving confident `crystal` (>= 0.28) suppresses overlapping lower- or
+         equal-conf detections in `CRYSTAL_SUPPRESSED_TYPES`
+         (`iou >= 0.22` or `contain >= 0.55`).
+    """
+    n = len(comp_types)
+    suppressed = [False] * n
+    if n <= 1 or "crystal" not in comp_types:
+        return suppressed
+
+    if iou_mat is None or contain_mat is None or areas is None:
+        iou_mat, contain_mat, areas = _compute_iou_and_contain_matrices(boxes_xyxy)
+
+    # Pass 1: Confident IC absorbs overlapping lower-conf false crystal
+    for a in range(n):
+        if comp_types[a] != "ic" or float(scores[a]) < 0.35:
+            continue
+        score_a = float(scores[a])
+        for b in range(n):
+            if a == b or suppressed[b] or comp_types[b] != "crystal":
+                continue
+            if float(scores[b]) < score_a and (
+                contain_mat[a, b] >= 0.45 or iou_mat[a, b] >= 0.25
+            ):
+                suppressed[b] = True
+
+    # Pass 2: Higher-conf cap/polcap suppresses same-size lower-conf false crystal
+    for a in range(n):
+        if suppressed[a] or comp_types[a] not in ("cap", "polcap"):
+            continue
+        score_a = float(scores[a])
+        for b in range(n):
+            if a == b or suppressed[b] or comp_types[b] != "crystal":
+                continue
+            score_b = float(scores[b])
+            if (
+                (score_a > score_b or (score_a == score_b and score_b < 0.28))
+                and areas[a] > 0.55 * areas[b]
+                and (iou_mat[a, b] >= 0.45 or contain_mat[a, b] >= 0.68)
+            ):
+                suppressed[b] = True
+
+    # Pass 3: Surviving confident crystal (>= 0.28) evicts enclosed sub-box OR overlapping sub-type
+    for x in range(n):
+        if suppressed[x] or comp_types[x] != "crystal":
+            continue
+        score_x = float(scores[x])
+        if score_x < 0.28:
+            continue
+        for p in range(n):
+            if p == x or suppressed[p] or comp_types[p] not in CRYSTAL_SUPPRESSED_TYPES:
+                continue
+            score_p = float(scores[p])
+            if (
+                areas[p] <= 0.55 * areas[x]
+                and contain_mat[x, p] >= 0.65
+                and score_x >= score_p - 0.35
+            ):
+                suppressed[p] = True
+                continue
+            if score_x >= score_p and (
+                iou_mat[x, p] >= 0.22 or contain_mat[x, p] >= 0.55
+            ):
+                suppressed[p] = True
+
+    return suppressed
+
+
+def suppress_crystal_cross_class_conflicts(
+    detections: Sequence[VisionDetection],
+) -> List[VisionDetection]:
+    """Filter `VisionDetection` list using the shared crystal cross-class conflict rules."""
+    if len(detections) <= 1 or not any(d.comp_type == "crystal" for d in detections):
+        return list(detections)
+    boxes_xyxy = np.array(
+        [
+            [
+                float(d.bbox[0]),
+                float(d.bbox[1]),
+                float(d.bbox[0] + d.bbox[2]),
+                float(d.bbox[1] + d.bbox[3]),
+            ]
+            for d in detections
+        ],
+        dtype=np.float32,
+    )
+    suppressed = compute_crystal_cross_class_suppressed(
+        [d.comp_type for d in detections],
+        [float(d.confidence) for d in detections],
+        boxes_xyxy,
+    )
+    return [d for d, sup in zip(detections, suppressed) if not sup]
 
 
 def _nms_single(
@@ -854,96 +997,37 @@ class VisionDetector:
 
         # Sort purely by descending confidence so a lower-conf false-positive `crystal`
         # NEVER overrides a higher-conf same-size `polcap`/`cap` or overlapping `ic`!
-        _xtal_suppressed_types = frozenset({"cap", "polcap", "opamp", "opamp2", "ind"})
         comp_indices_kept.sort(key=lambda i: float(scores[i]), reverse=True)
         final_comp_indices: List[int] = []
         if comp_indices_kept:
             cand_boxes = boxes[comp_indices_kept]
-            iou_mat = _compute_iou_matrix(cand_boxes, cand_boxes)
-            # Precompute pairwise box containment `inter / min(area_a, area_b)`
-            x1_c = np.maximum(cand_boxes[:, None, 0], cand_boxes[None, :, 0])
-            y1_c = np.maximum(cand_boxes[:, None, 1], cand_boxes[None, :, 1])
-            x2_c = np.minimum(cand_boxes[:, None, 2], cand_boxes[None, :, 2])
-            y2_c = np.minimum(cand_boxes[:, None, 3], cand_boxes[None, :, 3])
-            inter_c = np.maximum(0.0, x2_c - x1_c) * np.maximum(0.0, y2_c - y1_c)
-            areas_c = np.maximum(1e-6, (cand_boxes[:, 2] - cand_boxes[:, 0]) * (cand_boxes[:, 3] - cand_boxes[:, 1]))
-            min_areas_c = np.minimum(areas_c[:, None], areas_c[None, :])
-            contain_mat = inter_c / min_areas_c
-
-            suppressed = [False] * len(comp_indices_kept)
-            # Pre-pass 1: suppress low-conf false `crystal` detections overlapping a real higher-conf `ic`
-            for a in range(len(comp_indices_kept)):
-                cid_a = int(cids[comp_indices_kept[a]])
-                cname_a = ID_TO_CLASS.get(cid_a, "")
-                if cname_a != "ic" or float(scores[comp_indices_kept[a]]) < 0.35:
-                    continue
-                for b in range(len(comp_indices_kept)):
-                    if a == b or suppressed[b]:
-                        continue
-                    if (
-                        int(cids[comp_indices_kept[b]]) == CRYSTAL_CLASS_ID
-                        and float(scores[comp_indices_kept[b]]) < float(scores[comp_indices_kept[a]])
-                        and (contain_mat[a, b] >= 0.45 or iou_mat[a, b] >= 0.25)
-                    ):
-                        suppressed[b] = True
-
-            # Pre-pass 2: a surviving confident `crystal` (>= 0.28) that strictly encloses a much smaller
-            # internal plate `cap`/`polcap`/`opamp`/`ind` (e.g. Z101 10.7MM enclosing plate-cap `c2`!)
-            # suppresses that contained sub-box even if the sub-box had slightly higher raw confidence.
-            for x in range(len(comp_indices_kept)):
-                if suppressed[x]:
-                    continue
-                idx_x = comp_indices_kept[x]
-                if int(cids[idx_x]) != CRYSTAL_CLASS_ID or float(scores[idx_x]) < 0.28:
-                    continue
-                score_x = float(scores[idx_x])
-                for p in range(len(comp_indices_kept)):
-                    if p == x or suppressed[p]:
-                        continue
-                    idx_p = comp_indices_kept[p]
-                    cname_p = ID_TO_CLASS.get(int(cids[idx_p]), "")
-                    if (
-                        cname_p in _xtal_suppressed_types
-                        and areas_c[p] <= 0.55 * areas_c[x]
-                        and contain_mat[x, p] >= 0.65
-                        and score_x >= float(scores[idx_p]) - 0.35
-                    ):
-                        suppressed[p] = True
+            iou_mat, contain_mat, areas_c = _compute_iou_and_contain_matrices(cand_boxes)
+            cand_cnames = [ID_TO_CLASS.get(int(cids[i]), "") for i in comp_indices_kept]
+            cand_scores = [float(scores[i]) for i in comp_indices_kept]
+            suppressed = compute_crystal_cross_class_suppressed(
+                cand_cnames,
+                cand_scores,
+                cand_boxes,
+                iou_mat=iou_mat,
+                contain_mat=contain_mat,
+                areas=areas_c,
+            )
 
             for a in range(len(comp_indices_kept)):
                 if suppressed[a]:
                     continue
                 idx_a = comp_indices_kept[a]
                 cid_a = int(cids[idx_a])
-                cname_a = ID_TO_CLASS.get(cid_a, "")
-                score_a = float(scores[idx_a])
+                cname_a = cand_cnames[a]
                 final_comp_indices.append(idx_a)
                 for b in range(a + 1, len(comp_indices_kept)):
                     if suppressed[b]:
                         continue
                     idx_b = comp_indices_kept[b]
                     cid_b = int(cids[idx_b])
-                    cname_b = ID_TO_CLASS.get(cid_b, "")
+                    cname_b = cand_cnames[b]
                     # Never let an ext_port detection suppress a core circuit symbol (0..21)
                     if cid_a == EXT_PORT_CLASS_ID and cid_b != EXT_PORT_CLASS_ID:
-                        continue
-                    # Higher-conf crystal (>= 0.28) suppresses overlapping cap/polcap/opamp/opamp2/ind
-                    if (
-                        cid_a == CRYSTAL_CLASS_ID
-                        and score_a >= 0.28
-                        and cname_b in _xtal_suppressed_types
-                        and (iou_mat[a, b] >= 0.22 or contain_mat[a, b] >= 0.55)
-                    ):
-                        suppressed[b] = True
-                        continue
-                    # Higher-conf cap/polcap suppresses same-size lower-conf false-positive crystal
-                    if (
-                        cname_a in ("cap", "polcap")
-                        and cid_b == CRYSTAL_CLASS_ID
-                        and areas_c[a] > 0.55 * areas_c[b]
-                        and (iou_mat[a, b] >= 0.45 or contain_mat[a, b] >= 0.68)
-                    ):
-                        suppressed[b] = True
                         continue
                     # Deduplicate stacked identical cap/polcap detections on blurry scans
                     if (
@@ -1367,6 +1451,7 @@ class VisionDetector:
                 conf_threshold=conf_threshold,
                 junction_conf_threshold=junction_conf_threshold,
                 crossing_conf_threshold=crossing_conf_threshold,
+                cap_plus_conf_threshold=cap_plus_conf_threshold,
                 iou_threshold=iou_threshold,
                 jc_iou_threshold=jc_iou_threshold,
             )
@@ -1390,6 +1475,7 @@ class VisionDetector:
                 conf_threshold=conf_threshold,
                 junction_conf_threshold=junction_conf_threshold,
                 crossing_conf_threshold=crossing_conf_threshold,
+                cap_plus_conf_threshold=cap_plus_conf_threshold,
                 iou_threshold=iou_threshold,
                 jc_iou_threshold=jc_iou_threshold,
                 force_tiling=False,
@@ -1460,6 +1546,7 @@ class VisionDetector:
                     conf_threshold=conf_threshold,
                     junction_conf_threshold=junction_conf_threshold,
                     crossing_conf_threshold=crossing_conf_threshold,
+                    cap_plus_conf_threshold=cap_plus_conf_threshold,
                     iou_threshold=iou_threshold,
                     jc_iou_threshold=jc_iou_threshold,
                 )
