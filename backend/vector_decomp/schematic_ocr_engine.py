@@ -30,8 +30,13 @@ try:
 except ImportError:  # pragma: no cover - runtime .venv always includes onnxruntime
     ort = None  # type: ignore[assignment]
 
+from ..ocr.primitives import (
+    RE_CLEAN_REFDES as _RE_CLEAN_REFDES,
+    electronics_domain_bonus,
+    extract_wire_erased_roi_mask as _extract_wire_erased_roi_mask,
+    to_gray_uint8 as _to_gray_uint8,
+)
 from .electronics_ocr import (
-    _electronics_token_grammar_bonus,
     is_electronics_ocr_available,
     recognize_general_dual_orientation,
     recognize_general_ocr_crops,
@@ -74,11 +79,6 @@ DEFAULT_COARSE_MIN_IMAGE_RATIO: float = 2.0
 DEFAULT_COARSE_MAX_IMAGE_RATIO: float = 5.0
 DEFAULT_COARSE_MIN_BOX_RATIO: float = 0.21
 DEFAULT_COARSE_MIN_DIM_RATIO: float = 0.0375
-
-_RE_CLEAN_REFDES = re.compile(
-    r"^(?:VR|RV|TC|VC|IC|ZD|TR|CR|[RCQLDTUJXZS])[1-9]\d{0,3}[A-DLR]?$",
-    re.IGNORECASE,
-)
 
 # ---------------------------------------------------------------------------
 # Thread-safe ONNX Session Cache & Weights Override (for Gate Eval / Promotion)
@@ -288,20 +288,6 @@ def _to_rgb_uint8(img: np.ndarray) -> np.ndarray:
     return rgb
 
 
-def _to_gray_uint8(img: np.ndarray) -> np.ndarray:
-    if img.ndim == 2:
-        gray = img
-    elif img.ndim == 3 and img.shape[2] == 4:
-        gray = cv2.cvtColor(img, cv2.COLOR_BGRA2GRAY)
-    elif img.ndim == 3 and img.shape[2] == 1:
-        gray = img[:, :, 0]
-    else:
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    if gray.dtype != np.uint8:
-        gray = np.clip(gray, 0, 255).astype(np.uint8)
-    return gray
-
-
 def _pad_tile_to_square(
     rgb: np.ndarray,
     target_h: int,
@@ -368,65 +354,8 @@ def _letterbox_rgb(
 
 # ---------------------------------------------------------------------------
 # Ink-Guided Clipped-Glyph Box Snapping (`snap_and_expand_text_box`)
+# (_extract_wire_erased_roi_mask is imported from backend.ocr.primitives)
 # ---------------------------------------------------------------------------
-
-def _extract_wire_erased_roi_mask(
-    roi_gray: np.ndarray,
-    char_h: float,
-) -> np.ndarray:
-    """
-    Build a binary uint8 mask (1 = candidate text ink, 0 = paper/wires) for a
-    local grayscale ROI around a detected text box. Removes long straight H/V
-    schematic wires while preserving thin glyph strokes and minus signs.
-    """
-    rh, rw = roi_gray.shape[:2]
-    if rh < 4 or rw < 4:
-        return np.zeros((rh, rw), dtype=np.uint8)
-
-    bg = float(np.percentile(roi_gray, 90))
-    thr = min(215, max(120, int(round(bg - 32.0))))
-    bw = (roi_gray < thr).astype(np.uint8)
-    if int(bw.sum()) < 4:
-        return bw
-
-    # Morphologically identify straight H/V wire runs strictly longer than any single glyph
-    wire_len = max(24, int(round(1.65 * max(10.0, char_h))))
-    wire_mask = np.zeros_like(bw)
-    if rw >= wire_len:
-        kh = cv2.getStructuringElement(cv2.MORPH_RECT, (wire_len, 1))
-        wire_mask |= cv2.morphologyEx(bw, cv2.MORPH_OPEN, kh)
-    if rh >= wire_len:
-        kv = cv2.getStructuringElement(cv2.MORPH_RECT, (1, wire_len))
-        wire_mask |= cv2.morphologyEx(bw, cv2.MORPH_OPEN, kv)
-
-    if int(wire_mask.sum()) > 0:
-        # Remove only pure wire pixels (1px core), preserving crossing/adjacent glyph ink
-        bw = np.where(wire_mask > 0, np.uint8(0), bw)
-
-    # Also prune thin border-touching wire stubs spanning most of the ROI
-    n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-    if n_lbl <= 1:
-        return bw
-    cleaned = bw.copy()
-    for cid in range(1, n_lbl):
-        cx = int(stats[cid, cv2.CC_STAT_LEFT])
-        cy = int(stats[cid, cv2.CC_STAT_TOP])
-        cw = int(stats[cid, cv2.CC_STAT_WIDTH])
-        ch = int(stats[cid, cv2.CC_STAT_HEIGHT])
-        touch_h = (cx <= 0) or (cx + cw >= rw)
-        touch_v = (cy <= 0) or (cy + ch >= rh)
-        # Long thin horizontal wire stub touching ROI side
-        if touch_h and cw >= max(16, int(0.75 * rw)) and ch <= max(4, int(0.20 * char_h)):
-            cleaned[labels == cid] = 0
-        # Long thin vertical wire stub touching ROI top/bottom
-        elif touch_v and ch >= max(16, int(0.75 * rh)) and cw <= max(4, int(0.20 * char_h)):
-            cleaned[labels == cid] = 0
-        # Giant non-text schematic symbol component touching outer ROI boundary
-        elif (touch_h or touch_v) and (cw > max(32, int(1.6 * char_h)) or ch > max(32, int(1.6 * char_h))):
-            # Keep only if it overlaps heavily with interior — handled below; giant border-touching blob is symbol
-            if cw * ch > int(2.6 * max(16.0, char_h) * max(16.0, char_h)):
-                cleaned[labels == cid] = 0
-    return cleaned
 
 
 def _bbox_intersects_any(
@@ -1127,8 +1056,8 @@ def _pick_best_sub_view(
     if t_strip == t_raw:
         return t_strip, max(c_strip, c_raw)
 
-    s_strip = c_strip + _electronics_token_grammar_bonus(t_strip)
-    s_raw = c_raw + _electronics_token_grammar_bonus(t_raw)
+    s_strip = c_strip + electronics_domain_bonus(t_strip, compact=True)
+    s_raw = c_raw + electronics_domain_bonus(t_raw, compact=True)
     if _RE_CLEAN_REFDES.fullmatch(re.sub(r"\s+", "", t_strip)):
         s_strip += 0.06
     if _RE_CLEAN_REFDES.fullmatch(re.sub(r"\s+", "", t_raw)):
@@ -1256,86 +1185,56 @@ class SchematicOCREngine:
         out_scores: List[float] = [0.0] * n
         out_dirs: List[str] = [d.orientation for d in boxes]
 
-        # 1. Batched Horizontal recognition
-        if h_crops:
-            h_res = recognize_general_ocr_crops(
-                h_crops,
+        def _run_oriented_pass(
+            indices: List[int],
+            crops: List[np.ndarray],
+            *,
+            dual_orient: bool,
+        ) -> None:
+            if not crops:
+                return
+            fn = recognize_general_dual_orientation if dual_orient else recognize_general_ocr_crops
+            first_res = fn(
+                crops,
                 strip_borders=strip_borders,
                 weights_path=self.ocr_weights_path,
                 batch_size=bs,
             )
-            raw_retry_pos: List[int] = []
-            raw_retry_crops: List[np.ndarray] = []
-            for local_idx, (orig_idx, (txt, sc)) in enumerate(zip(h_indices, h_res)):
+            retry_pos: List[int] = []
+            retry_crops: List[np.ndarray] = []
+            for local_idx, (orig_idx, item) in enumerate(zip(indices, first_res)):
+                txt = item[0]
+                sc = float(item[1])
                 out_texts[orig_idx] = txt
-                out_scores[orig_idx] = float(sc)
-                out_dirs[orig_idx] = "H"
+                out_scores[orig_idx] = sc
+                out_dirs[orig_idx] = item[2] if dual_orient else "H"
                 # Multi-view raw check on subscripts or low-conf/empty stripped reads
-                if strip_borders and (
-                    boxes[orig_idx].is_subscript
-                    or not txt
-                    or float(sc) < 0.78
-                ):
-                    raw_retry_pos.append(orig_idx)
-                    raw_retry_crops.append(h_crops[local_idx])
+                if strip_borders and (boxes[orig_idx].is_subscript or not txt or sc < 0.78):
+                    retry_pos.append(orig_idx)
+                    retry_crops.append(crops[local_idx])
 
-            if raw_retry_crops:
-                raw_res = recognize_general_ocr_crops(
-                    raw_retry_crops,
+            if retry_crops:
+                raw_res = fn(
+                    retry_crops,
                     strip_borders=False,
                     weights_path=self.ocr_weights_path,
                     batch_size=bs,
                 )
-                for orig_idx, (t_raw, c_raw) in zip(raw_retry_pos, raw_res):
+                for orig_idx, item in zip(retry_pos, raw_res):
+                    t_raw, c_raw = item[0], float(item[1])
                     best_t, best_c = _pick_best_sub_view(
-                        out_texts[orig_idx],
-                        out_scores[orig_idx],
-                        t_raw,
-                        float(c_raw),
+                        out_texts[orig_idx], out_scores[orig_idx], t_raw, c_raw
                     )
+                    if dual_orient and best_t == t_raw and (
+                        best_t != out_texts[orig_idx] or best_c > out_scores[orig_idx]
+                    ):
+                        out_dirs[orig_idx] = item[2]
                     out_texts[orig_idx] = best_t
                     out_scores[orig_idx] = best_c
 
-        # 2. Batched Vertical dual-orientation (`V` bottom-to-top vs `V_DOWN` top-to-bottom)
-        if v_crops_90cw:
-            v_res = recognize_general_dual_orientation(
-                v_crops_90cw,
-                strip_borders=strip_borders,
-                weights_path=self.ocr_weights_path,
-                batch_size=bs,
-            )
-            v_retry_pos: List[int] = []
-            v_retry_crops: List[np.ndarray] = []
-            for local_idx, (orig_idx, (txt, sc, vdir)) in enumerate(zip(v_indices, v_res)):
-                out_texts[orig_idx] = txt
-                out_scores[orig_idx] = float(sc)
-                out_dirs[orig_idx] = vdir
-                if strip_borders and (
-                    boxes[orig_idx].is_subscript
-                    or not txt
-                    or float(sc) < 0.78
-                ):
-                    v_retry_pos.append(orig_idx)
-                    v_retry_crops.append(v_crops_90cw[local_idx])
-
-            if v_retry_crops:
-                v_raw_res = recognize_general_dual_orientation(
-                    v_retry_crops,
-                    strip_borders=False,
-                    weights_path=self.ocr_weights_path,
-                    batch_size=bs,
-                )
-                for orig_idx, (t_raw, c_raw, dir_raw) in zip(v_retry_pos, v_raw_res):
-                    best_t, best_c = _pick_best_sub_view(
-                        out_texts[orig_idx],
-                        out_scores[orig_idx],
-                        t_raw,
-                        float(c_raw),
-                    )
-                    if best_t == t_raw and (best_t != out_texts[orig_idx] or best_c > out_scores[orig_idx]):
-                        out_dirs[orig_idx] = dir_raw
-                    out_texts[orig_idx] = best_t
-                    out_scores[orig_idx] = best_c
+        # 1. Batched Horizontal recognition + 2. Batched Vertical dual-orientation (`V` vs `V_DOWN`)
+        _run_oriented_pass(h_indices, h_crops, dual_orient=False)
+        _run_oriented_pass(v_indices, v_crops_90cw, dual_orient=True)
 
         return [
             (boxes[i], out_texts[i], out_scores[i], out_dirs[i])

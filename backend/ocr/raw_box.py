@@ -10,12 +10,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from ..common.part_registry import E24_BARE_RES_VALS, E24_TWO_DIGIT
 from ..vector_decomp.ocr_recall_config import OCRRecallConfig
 from ..vector_decomp.schema import AnnotatedTextToken
 from .parts import _KNOWN_PART_HINTS
 from .common import (
-    _E24_BARE_RES_VALS,
-    _E24_BASE_MANTISSAS,
     _RE_ANT_BARE,
     _RE_REFDES,
     _STRICT_SINGLE_SCHEMATIC_LETTERS,
@@ -27,11 +26,11 @@ from .common import (
     _set_token_extra,
     _strip_edge_noise,
 )
+from .primitives import electronics_domain_bonus, erase_long_wires
 from .repair import _repair_part_number_ocr, _split_glued_refdes_value
 from .classify import (
     _is_prose_banner,
     _match_part_number,
-    _quick_domain_bonus,
     classify_text_token,
     parse_shared_legend,
 )
@@ -118,13 +117,13 @@ def _split_glued_resistor_e24(s_clean: str) -> str:
     NOT E24: 'R6430K' -> 'R6 430K', 'R6411K' -> 'R64 11K' (keeps 'R220K' intact as value '220K').
     """
     m_glued_dec = re.fullmatch(r"([Rr][1-9]\d{0,2})([1-9])\.(\d)([KkMm])", s_clean)
-    if m_glued_dec and int(m_glued_dec.group(2) + m_glued_dec.group(3)) in _E24_BASE_MANTISSAS:
+    if m_glued_dec and int(m_glued_dec.group(2) + m_glued_dec.group(3)) in E24_TWO_DIGIT:
         return f"{m_glued_dec.group(1)} {m_glued_dec.group(2)}.{m_glued_dec.group(3)}{m_glued_dec.group(4)}"
     m_glued_int = re.fullmatch(r"([Rr])([1-9]\d{2,5})([KkMm])", s_clean)
     if m_glued_int:
         d_all = m_glued_int.group(2)
         u_all = m_glued_int.group(3)
-        if not (len(d_all) <= 3 and int(d_all) in _E24_BARE_RES_VALS):
+        if not (len(d_all) <= 3 and int(d_all) in E24_BARE_RES_VALS):
             # Prefer longest valid E24 suffix (3 digits before 2 digits before 1 digit)
             for v_len in (3, 2, 1):
                 r_len = len(d_all) - v_len
@@ -134,7 +133,7 @@ def _split_glued_resistor_e24(s_clean: str) -> str:
                 if v_part.startswith("0"):
                     continue
                 v_int = int(v_part)
-                valid_v = (v_int in _E24_BARE_RES_VALS) or (v_len == 1 and v_int >= 1)
+                valid_v = (v_int in E24_BARE_RES_VALS) or (v_len == 1 and v_int >= 1)
                 if valid_v:
                     return f"{m_glued_int.group(1)}{r_part} {v_part}{u_all}"
     return s_clean
@@ -745,15 +744,13 @@ def _find_ink_valley_split(
     if axis == "x":
         long_k = max(16, int(round(0.82 * cw)))
         if long_k < cw:
-            h_line = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (long_k, 1)))
-            bw = cv2.bitwise_and(bw, cv2.bitwise_not(h_line))
+            bw, _ = erase_long_wires(bw, h_len=long_k, v_len=0)
         proj = bw.sum(axis=0)
         short_len = ch
     else:
         long_k = max(16, int(round(0.82 * ch)))
         if long_k < ch:
-            v_line = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, long_k)))
-            bw = cv2.bitwise_and(bw, cv2.bitwise_not(v_line))
+            bw, _ = erase_long_wires(bw, h_len=0, v_len=long_k)
         proj = bw.sum(axis=1)
         short_len = cw
 
@@ -861,7 +858,7 @@ def _merged_split_trigger(txt: str, sc: float, long_side: int, short_side: int) 
         if glued is not None and glued[0] is not None:
             return "known_pair"
 
-    q_bonus = _quick_domain_bonus(txt)
+    q_bonus = electronics_domain_bonus(txt)
     if (q_bonus < 0.20 or float(sc) < 0.72) and long_side >= max(42, int(round(2.45 * short_side))):
         return "weak_wide"
     return None
@@ -949,10 +946,10 @@ def _eval_merged_split_pair(
     ib = classify_text_token(tb_s)
     ra = ia.get("role", "other")
     rb = ib.get("role", "other")
-    ba = _quick_domain_bonus(ta_s)
-    bb = _quick_domain_bonus(tb_s)
+    ba = electronics_domain_bonus(ta_s)
+    bb = electronics_domain_bonus(tb_s)
     _, orig_txt, orig_sc, _, orig_meta = orig_item
-    orig_bonus = _quick_domain_bonus(orig_txt)
+    orig_bonus = electronics_domain_bonus(orig_txt)
 
     valid_roles = ("refdes", "value", "part_number", "net")
     if trigger == "known_pair":

@@ -7,24 +7,21 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 
-from ..vintage_library import VINTAGE_MODELS, format_si_value, parse_spice_value
+from ..common.part_registry import E24_BARE_RES_VALS, E24_TWO_DIGIT, match_part_number
+from ..vintage_library import format_si_value, parse_spice_value
 from ..vector_decomp.schema import AnnotatedTextToken
-from .parts import _DISPLAY_CASE_PARTS, _KNOWN_PART_HINTS, _PART_FAMILY_RULES
 from .common import (
     _CAP_VOLT_RATINGS,
-    _E24_BARE_RES_VALS,
-    _E24_BASE_MANTISSAS,
     _PROSE_STOPWORDS,
     _RE_ANT_BARE,
     _RE_NET_LABEL,
     _RE_REFDES,
-    _RE_SHORT_NUM_OR_VOLT,
-    _VALID_SINGLE_SCHEMATIC_LETTERS,
     _canonicalize_refdes,
     _has_ascii_alnum,
     _load_ocr_normalizations,
     _strip_edge_noise,
 )
+from .primitives import electronics_domain_bonus as _quick_domain_bonus
 from .repair import _parse_refdes_sequence, _repair_noisy_refdes_pair, _repair_part_number_ocr
 
 
@@ -35,14 +32,14 @@ def _build_e24_confusion_map() -> Dict[int, int]:
     protected = {int(v) for v in norm.get("e24_protected_mantissas", ())}
     unique_map: Dict[int, int] = {}
     for m in range(10, 100):
-        if m in _E24_BASE_MANTISSAS or m in protected:
+        if m in E24_TWO_DIGIT or m in protected:
             continue
         s = str(m)
         hits = set()
         for i, ch in enumerate(s):
             for rep in conf.get(ch, ()):
                 cand = int(s[:i] + rep + s[i + 1 :])
-                if cand in _E24_BASE_MANTISSAS:
+                if cand in E24_TWO_DIGIT:
                     hits.add(cand)
         if len(hits) == 1:
             unique_map[m] = next(iter(hits))
@@ -64,56 +61,7 @@ def _match_part_number(token_str: str) -> Optional[Tuple[str, str, Optional[str]
     repaired = _repair_part_number_ocr(token_str)
     if not repaired or len(repaired) < 3:
         return None
-
-    # 1. Exact lookup in curated knowledge base (also strip single hyphenated JIS hFE gain-rank for lookup!)
-    _m_jis_sfx = re.fullmatch(r"(2[S5][ABCDKJ]\d{3,4}[A-Z]?)(-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B))", repaired)
-    lookup_key = _m_jis_sfx.group(1) if _m_jis_sfx else repaired
-    hint: Optional[str] = _KNOWN_PART_HINTS.get(repaired) or _KNOWN_PART_HINTS.get(lookup_key)
-    if hint is None:
-        # Try stripping 1-2 char alphabetic/package grade suffix (e.g. BC547B -> BC547, 2SK30AW -> 2SK30A)
-        for trim in (1, 2):
-            if len(lookup_key) - trim >= 4 and lookup_key[:-trim] in _KNOWN_PART_HINTS:
-                suf = lookup_key[-trim:]
-                if re.fullmatch(r"[A-Z-]{1,2}", suf):
-                    hint = _KNOWN_PART_HINTS[lookup_key[:-trim]]
-                    break
-
-    # 2. Regex family rules
-    if hint is None:
-        for pat, fam_hint in _PART_FAMILY_RULES:
-            if pat.fullmatch(repaired):
-                hint = fam_hint
-                break
-
-    if hint is None:
-        return None
-
-    # Preserve exact display casing for special parts like uA741 / uPC16C
-    display = _DISPLAY_CASE_PARTS.get(repaired, repaired)
-    if display.startswith("UA741"):
-        display = "uA741" + display[5:]
-
-    # Resolve matching SPICE model in VINTAGE_MODELS (if available)
-    spice_model: Optional[str] = None
-    up_disp = display.upper()
-    up_disp_base = _m_jis_sfx.group(1) if _m_jis_sfx else up_disp
-    if up_disp_base in ("LM741", "UA741", "MC1741"):
-        spice_model = "uA741"
-    else:
-        for mk in VINTAGE_MODELS:
-            mku = mk.upper()
-            if mku == up_disp or mku == up_disp_base:
-                spice_model = mk
-                break
-        if spice_model is None:
-            for mk in VINTAGE_MODELS:
-                mku = mk.upper()
-                if up_disp_base.startswith(mku) and 1 <= len(up_disp_base) - len(mku) <= 2:
-                    if re.fullmatch(r"[A-Z-]{1,2}", up_disp_base[len(mku):]):
-                        spice_model = mk
-                        break
-
-    return display, hint, spice_model
+    return match_part_number(repaired)
 
 
 def _format_normalized_value(val: float, raw_unit: str, comp_hint: Optional[str]) -> str:
@@ -584,7 +532,7 @@ def _strip_fusible_resistor_bare(st: _ValueState, t_norm: str) -> None:
     if m_fus_bare:
         stem_b = m_fus_bare.group(1).replace("I", "1").replace("l", "1")
         if stem_b.isdigit():
-            if int(stem_b) in _E24_BARE_RES_VALS:
+            if int(stem_b) in E24_BARE_RES_VALS:
                 st.val_cand = stem_b
                 st.is_power_res = True
                 st.extra["resistor_type"] = "fusible"
@@ -620,7 +568,7 @@ def _strip_jp_wattage_prefix(st: _ValueState) -> Optional[Dict[str, Any]]:
         else:
             jp_tail = f"0.{jp_tail[1:]}"
     # Bare integer tails must be standard E24
-    if jp_valid_tail and ((not jp_tail.isdigit()) or (int(jp_tail) in _E24_BARE_RES_VALS)):
+    if jp_valid_tail and ((not jp_tail.isdigit()) or (int(jp_tail) in E24_BARE_RES_VALS)):
         st.val_cand = jp_tail
         st.is_power_res = True
         st.extra["wattage"] = f"{m_jp_pwr.group(1)}W"
@@ -758,7 +706,7 @@ def _reject_parsed_fragment(st: _ValueState, val: float) -> Optional[Dict[str, A
     if val > 1000.0:
         return _token_result(val_cand)
     iv = int(val_cand)
-    if iv not in _E24_BARE_RES_VALS:
+    if iv not in E24_BARE_RES_VALS:
         return _token_result(val_cand, extra={"bare_int": iv, "clipped_refdes_candidate": True})
     st.extra["bare_int"] = iv
     st.extra["is_bare_e24"] = True
@@ -1091,36 +1039,3 @@ def classify_token_category(tok: AnnotatedTextToken) -> str:
     if re.fullmatch(r"\d{1,2}", txt_u):
         return "external_connection"
     return "label"
-
-
-def _quick_domain_bonus(raw_txt: str) -> float:
-    raw = (raw_txt or "").strip()
-    if not raw:
-        return -0.50
-    cands = [raw]
-    compact = re.sub(r"\s+", "", raw)
-    if compact and compact != raw:
-        cands.append(compact)
-    parts = [p for p in re.split(r"\s+", raw) if p]
-    if len(parts) >= 2:
-        cands.extend(parts)
-    best = 0.0
-    for c in cands:
-        info = classify_text_token(c)
-        role = info.get("role", "other")
-        hint = info.get("comp_hint")
-        if role in ("part_number", "multi_refdes"):
-            best = max(best, 0.48)
-        elif role == "refdes":
-            best = max(best, 0.38)
-        elif role == "value":
-            best = max(best, 0.36 if hint is not None else 0.18)
-        elif role == "net":
-            best = max(best, 0.22)
-        else:
-            cu = c.strip().upper()
-            if _RE_SHORT_NUM_OR_VOLT.fullmatch(cu):
-                best = max(best, 0.14)
-            elif cu in _VALID_SINGLE_SCHEMATIC_LETTERS:
-                best = max(best, 0.10)
-    return best

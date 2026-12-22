@@ -35,6 +35,14 @@ try:
 except ImportError:  # pragma: no cover - runtime .venv always includes onnxruntime
     ort = None  # type: ignore[assignment]
 
+from ..ocr.primitives import (
+    RE_VALID_REFDES as _RE_VALID_REFDES,
+    electronics_domain_bonus,
+    recognize_dual_orientation_batch,
+    strip_crop_borders_smooth,
+    to_gray_uint8,
+)
+
 DEFAULT_WEIGHTS_PATH: Path = (
     Path(__file__).resolve().parent.parent / "vision_model" / "weights" / "electronics_ocr.onnx"
 )
@@ -45,13 +53,6 @@ DEFAULT_MIN_WIDTH: int = 24
 DEFAULT_MAX_WIDTH: int = 384
 DEFAULT_WIDTH_STRIDE: int = 4
 
-_TWO_LETTER_PREFIXES: Set[str] = {"VR", "RV", "TC", "VC", "IC", "ZD", "TR", "CR"}
-_RE_VALID_REFDES = re.compile(
-    r"^(VR|RV|TC|VC|IC|ZD|TR|CR|[RCQLDTUJ])([1-9]\d{0,2})([A-DLR])?$"
-)
-_RE_GENERAL_REFDES = re.compile(
-    r"^(?:VR|RV|TC|VC|IC|ZD|TR|CR|[RCQLDTUJXZS])[1-9]\d{0,3}[A-DLR]?$"
-)
 _RE_DEFINITE_VALUE_OR_PART = re.compile(
     r"^(?:"
     r"[+-]?\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?|[KMPUNVΩ]|PF|UF|NF|MF|μF|KHZ|MHZ|W)?|"
@@ -60,37 +61,6 @@ _RE_DEFINITE_VALUE_OR_PART = re.compile(
     r")$",
     re.IGNORECASE,
 )
-_RE_GENERAL_PART = re.compile(
-    r"^(?:"
-    r"2S[ABCDKJ]\d{2,4}[A-Z0-9-]*|3SK\d+[A-Z0-9-]*|1[SN]\d{3,4}[A-Z0-9-]*|"
-    r"HA\d{4,5}[A-Z0-9-]*|TA\d{4}[A-Z0-9-]*|LA\d{4}[A-Z0-9-]*|"
-    r"[Uμ]PC\d{3,4}[A-Z0-9-]*|AN\d{3,4}[A-Z0-9-]*|STK-?\d{3,4}[A-Z0-9-]*|"
-    r"LM\d{3,4}[A-Z0-9-]*|NE\d{3,4}[A-Z0-9-]*|RC\d{4}[A-Z0-9-]*|TL\d{3}[A-Z0-9-]*|"
-    r"BC\d{3}[A-Z]*|BD\d{3}[A-Z]*|2N\d{3,4}[A-Z]*|WZ-?\d+[A-Z]*|02Z\d+[A-Z]*|"
-    r"RD\d+[A-Z0-9-]*|EQA\d+-\d+[A-Z]*|STV\d+[A-Z]*|W\d{2}[A-Z]"
-    r")$",
-    re.IGNORECASE,
-)
-_RE_GENERAL_VOLTAGE_OR_CURRENT = re.compile(
-    r"^[+-]?\d+(?:\.\d+)?(?:V|MV|MA|UA|μA|A|W|HZ|KHZ|MHZ)$",
-    re.IGNORECASE,
-)
-_RE_GENERAL_VALUE = re.compile(
-    r"^(?:"
-    r"\d+(?:\.\d+)?/\d+(?:\.\d+)?[V]?|"
-    r"\d+(?:\.\d+)?(?:[KMPUNΩ]|PF|UF|NF|MF|μF|K\([A-C]\))|"
-    r"0\.\d+"
-    r")$",
-    re.IGNORECASE,
-)
-_RE_GENERAL_NUMBER = re.compile(r"^[+-]?\d{1,4}(?:\.\d{1,3})?$")
-_GENERAL_NET_TAGS: Set[str] = {
-    "GND", "IN", "OUT", "+B", "-B", "B+", "B-", "T.P.", "TP", "NC", "COM",
-    "VCC", "VEE", "VDD", "VSS", "AC", "DC", "AM", "FM", "IF", "RF", "AF",
-    "CH", "AUX", "MIC", "TAPE", "PHONO", "MONO", "STEREO", "REC", "PB",
-    "ANT", "OSC", "DET", "AGC", "AFC", "MPX", "SW", "SP", "PWR",
-}
-_GENERAL_SINGLE_LETTERS: Set[str] = set("BECGDSLRAKP")
 
 # Thread-safe lazy session cache + optional runtime weights override (for eval / atomic promotion)
 _CACHE_LOCK = threading.RLock()
@@ -223,17 +193,13 @@ def _to_tight_grayscale_crop(
 ) -> Optional[np.ndarray]:
     if crop is None or not isinstance(crop, np.ndarray) or crop.size == 0:
         return None
-    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-    if gray.dtype != np.uint8:
-        gray = np.clip(gray, 0, 255).astype(np.uint8)
+    gray = to_gray_uint8(crop)
     h, w = gray.shape[:2]
     if h < 5 or w < 4:
         return None
 
     paper = int(np.clip(round(float(np.percentile(gray, 90))), 205, 255))
     if strip_borders:
-        from .subscript_refdes import strip_crop_borders_smooth
-
         clean = strip_crop_borders_smooth(gray)
         if clean is None or clean.size == 0:
             clean = gray
@@ -388,19 +354,14 @@ def _infer_probs_batched(
 # Public Runtime API
 # ---------------------------------------------------------------------------
 
-def recognize_electronics_crops(
+def _recognize_crops_greedy(
     crops_gray: Sequence[np.ndarray],
     *,
+    strip_borders: bool = False,
     weights_path: Optional[Union[str, Path]] = None,
     batch_size: int = 32,
-    strip_borders: bool = False,
 ) -> List[Tuple[str, float]]:
-    """
-    Batched dynamic-width recognition of vintage electronics text crops
-    (RefDes, nominal values, part numbers).
-
-    Returns a list aligned 1-to-1 with `crops_gray` of `(decoded_text, mean_peak_conf)`.
-    """
+    """Shared batched dynamic-width greedy CTC crop recognizer."""
     if not crops_gray:
         return []
     probs_list, meta = _infer_probs_batched(
@@ -414,44 +375,28 @@ def recognize_electronics_crops(
 
     vocab: Sequence[str] = meta["vocab"]
     blank_idx = int(meta.get("blank_idx", 0))
-    results: List[Tuple[str, float]] = []
-    for p_tv in probs_list:
-        if p_tv is None:
-            results.append(("", 0.0))
-        else:
-            results.append(_greedy_ctc_decode_probs(p_tv, vocab, blank_idx=blank_idx))
-    return results
+    return [
+        ("", 0.0) if p_tv is None else _greedy_ctc_decode_probs(p_tv, vocab, blank_idx=blank_idx)
+        for p_tv in probs_list
+    ]
+
+
+def recognize_electronics_crops(
+    crops_gray: Sequence[np.ndarray],
+    *,
+    weights_path: Optional[Union[str, Path]] = None,
+    batch_size: int = 32,
+    strip_borders: bool = False,
+) -> List[Tuple[str, float]]:
+    """Batched dynamic-width recognition of vintage electronics text crops (defaults to ``strip_borders=False``)."""
+    return _recognize_crops_greedy(
+        crops_gray, strip_borders=strip_borders, weights_path=weights_path, batch_size=batch_size
+    )
 
 
 def _electronics_token_grammar_bonus(text: str) -> float:
-    """
-    Lightweight domain grammar prior for disambiguating 0 deg ('V', bottom-to-top)
-    vs 180 deg ('V_DOWN', top-to-bottom) vertical schematic text readings.
-    """
-    if not text:
-        return -0.25
-    compact = re.sub(r"\s+", "", text).upper()
-    if not compact:
-        return -0.25
-    if _RE_GENERAL_PART.fullmatch(compact):
-        return 0.20
-    if _RE_GENERAL_REFDES.fullmatch(compact):
-        return 0.18
-    if _RE_GENERAL_VOLTAGE_OR_CURRENT.fullmatch(compact):
-        return 0.18
-    if _RE_GENERAL_VALUE.fullmatch(compact):
-        return 0.16
-    if compact in _GENERAL_NET_TAGS:
-        return 0.15
-    if _RE_GENERAL_NUMBER.fullmatch(compact):
-        return 0.08
-    if len(compact) == 1 and compact in _GENERAL_SINGLE_LETTERS:
-        return 0.06
-    if any(ch.isalnum() for ch in compact):
-        if compact[0] in ("/", ",", ")", ":") or compact[-1] in ("/", ",", "("):
-            return -0.06
-        return 0.02
-    return -0.15
+    """Compact domain grammar prior delegating to ``backend.ocr.primitives.electronics_domain_bonus``."""
+    return electronics_domain_bonus(text, compact=True)
 
 
 def recognize_general_ocr_crops(
@@ -461,39 +406,10 @@ def recognize_general_ocr_crops(
     weights_path: Optional[Union[str, Path]] = None,
     batch_size: int = 32,
 ) -> List[Tuple[str, float]]:
-    """
-    General-purpose batched dynamic-width schematic OCR recognition covering ALL
-    electronics text classes: RefDes (including lowered subscripts), single digits
-    & pin numbers (`0..9`, `1..24`), bare numbers, signed voltages (`-30V`, `+12.4V`),
-    single terminal letters (`B`, `E`, `C`, `L`, `R`), net tags (`GND`, `+B`, `T.P.`),
-    nominal values (`100K`, `47/25`, `0.01`, `56P`), and part numbers (`2SC1312`,
-    `uPC577H`, `HA1137`).
-
-    Defaults to `strip_borders=True` to remove clipped wires/symbol teeth before
-    recognition while gracefully preserving tiny single-character crops.
-
-    Returns a list aligned 1-to-1 with `crops_gray` of `(decoded_text, confidence)`.
-    """
-    if not crops_gray:
-        return []
-    probs_list, meta = _infer_probs_batched(
-        crops_gray,
-        weights_path=weights_path,
-        batch_size=batch_size,
-        strip_borders=strip_borders,
+    """General-purpose batched dynamic-width schematic OCR (defaults to ``strip_borders=True``)."""
+    return _recognize_crops_greedy(
+        crops_gray, strip_borders=strip_borders, weights_path=weights_path, batch_size=batch_size
     )
-    if meta is None:
-        return [("", 0.0)] * len(crops_gray)
-
-    vocab: Sequence[str] = meta["vocab"]
-    blank_idx = int(meta.get("blank_idx", 0))
-    results: List[Tuple[str, float]] = []
-    for p_tv in probs_list:
-        if p_tv is None:
-            results.append(("", 0.0))
-        else:
-            results.append(_greedy_ctc_decode_probs(p_tv, vocab, blank_idx=blank_idx))
-    return results
 
 
 def recognize_general_dual_orientation(
@@ -503,54 +419,16 @@ def recognize_general_dual_orientation(
     weights_path: Optional[Union[str, Path]] = None,
     batch_size: int = 32,
 ) -> List[Tuple[str, float, str]]:
-    """
-    Recognize upright-rotated vertical crops (`crops_gray_90cw`, i.e. rotated 90 deg CW
-    for bottom-to-top `"V"` reading) while ALSO testing the 180 deg flip (`"V_DOWN"`,
-    top-to-bottom reading) in ONE single batched ONNX forward pass.
-
-    Selects between `"V"` (0 deg) and `"V_DOWN"` (180 deg) by combining true CRNN
-    confidence with an electronics token grammar bonus (plus a mild +0.03 drafting
-    prior for `"V"` on symmetric digits like `100`, `8`, `0`).
-
-    Returns a list aligned 1-to-1 with `crops_gray_90cw` of
-    `(decoded_text, confidence, direction)` where `direction` is `"V"` or `"V_DOWN"`.
-    """
-    n = len(crops_gray_90cw)
-    if n == 0:
-        return []
-
-    crops_180: List[np.ndarray] = []
-    for crop in crops_gray_90cw:
-        if crop is None or not isinstance(crop, np.ndarray) or crop.size == 0:
-            crops_180.append(crop)
-        else:
-            crops_180.append(cv2.rotate(crop, cv2.ROTATE_180))
-
-    combined = list(crops_gray_90cw) + crops_180
-    decoded_all = recognize_general_ocr_crops(
-        combined,
+    """Recognize upright-rotated vertical crops across ``'V'`` (0°) and ``'V_DOWN'`` (180°) in one batch."""
+    return recognize_dual_orientation_batch(
+        crops_gray_90cw,
+        recognize_general_ocr_crops,
+        bonus_fn=_electronics_token_grammar_bonus,
+        prefer_0deg_prior=0.03,
         strip_borders=strip_borders,
         weights_path=weights_path,
         batch_size=batch_size,
     )
-    if len(decoded_all) != 2 * n:
-        return [("", 0.0, "V")] * n
-
-    out: List[Tuple[str, float, str]] = []
-    for i in range(n):
-        t0, c0 = decoded_all[i]
-        t180, c180 = decoded_all[n + i]
-        if not t0 and not t180:
-            out.append(("", 0.0, "V"))
-            continue
-        # Mild +0.03 drafting prior for standard bottom-to-top ("V") on symmetric numbers
-        s0 = (c0 + _electronics_token_grammar_bonus(t0) + 0.03) if t0 else -1.0
-        s180 = (c180 + _electronics_token_grammar_bonus(t180)) if t180 else -1.0
-        if s180 > s0:
-            out.append((t180, c180, "V_DOWN"))
-        else:
-            out.append((t0, c0, "V"))
-    return out
 
 
 def _validate_and_decode_refdes(
