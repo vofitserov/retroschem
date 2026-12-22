@@ -1,116 +1,158 @@
-"""Shared red/pink chromatic (highlighter / red-ink) colour masks.
+"""Generic HSV/chroma non-neutral-ink detection for color-annotated schematics.
 
-Before this module the same idea was re-implemented at 8 call sites with 6
-different threshold sets. Every call site now uses a named preset that reproduces
-its exact former expression (operators and thresholds), so masks are
-bit-identical. Thresholds are exposed as `ScaleParams` in group "color"
-(never scaled) so a tuner can move or merge them.
+Separates ANY colored annotation, shading, or highlighter ink (red, pink, blue,
+green, orange, yellow, cyan, magenta) from neutral black/gray schematic ink and
+white/slightly-aged paper using hue-agnostic HSV chroma, saturation, and value
+thresholds.
 
-A preset is an OR of clauses; a clause is an AND of terms `(feature, op, param)`.
-Features (computed in int16 from a BGR array, any leading shape `(..., 3)`):
-
-    "r-g", "r-b", "r-maxgb" (= R - max(G, B)), "r", "g", "b", "gray"
-
-`"gray"` needs the caller's grayscale image (or is derived with cv2.cvtColor).
+Provides three sensitivity levels (`"strict"`, `"default"`, `"loose"`) via
+`non_neutral_ink_mask(...)` and preserves backwards-compatible preset name
+mapping in `chromatic_mask(bgr, preset=...)` for existing callers.
 """
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 
 from .scale import param
 
-Term = Tuple[str, str, str]  # (feature, op, param name)
-Clause = List[Term]
-
-PRESETS: Dict[str, List[Clause]] = {
-    # diode_verifier._clean_ink_mask + vertical_ocr red/pink highlighter strip:
-    #   (R-G >= 18 & R >= 95) | (R-B >= 22 & R >= 135 & G >= 85)
-    "highlight_loose": [
-        [("r-g", ">=", "color_hl_red_min_rg"), ("r", ">=", "color_hl_red_min_r")],
-        [("r-b", ">=", "color_hl_pink_min_rb"), ("r", ">=", "color_hl_pink_min_r"), ("g", ">=", "color_hl_pink_min_g")],
-    ],
-    # ic_pin_extractor._strip_chromatic_red_pink: R-G >= 24 & R-B >= 20 & R >= 105
-    "ic_red_pink": [
-        [("r-g", ">=", "color_ic_min_rg"), ("r-b", ">=", "color_ic_min_rb"), ("r", ">=", "color_ic_min_r")],
-    ],
-    # graph_tracer._build_dot_ink_mask: R-B > 35 & R-G > 25 & gray > 62
-    "dot_chromatic": [
-        [("r-b", ">", "color_dot_min_rb"), ("r-g", ">", "color_dot_min_rg"), ("gray", ">", "color_dot_min_gray")],
-    ],
-    # text_remover._compute_local_red_ink_mask: R-max(G,B) >= 30 & R >= 100
-    "red_ink_text": [
-        [("r-maxgb", ">=", "color_txt_min_r_maxgb"), ("r", ">=", "color_txt_min_r")],
-    ],
-    # ocr.preprocess red-ink DC-voltage callout test: R-max(G,B) >= 35 & R >= 110
-    "red_ink_dc_voltage": [
-        [("r-maxgb", ">=", "color_dcv_min_r_maxgb"), ("r", ">=", "color_dcv_min_r")],
-    ],
-    # ocr.extract._cc_strip_pale_highlighter: R-B >= 24 & R >= 165 & G >= 115
-    "pale_highlighter": [
-        [("r-b", ">=", "color_pale_min_rb"), ("r", ">=", "color_pale_min_r"), ("g", ">=", "color_pale_min_g")],
-    ],
+# Sensitivity -> (min_chroma, min_saturation, min_value)
+#   chroma     = max(R, G, B) - min(R, G, B)    in [0, 255]
+#   saturation = chroma / max(1, max(R, G, B))  in [0.0, 1.0]
+#   value      = max(R, G, B)                   in [0, 255]
+SENSITIVITY_LEVELS: Dict[str, Tuple[int, float, int]] = {
+    "loose": (26, 0.14, 95),
+    "default": (34, 0.18, 100),
+    "strict": (42, 0.22, 105),
 }
 
+# Backwards-compatible mapping from legacy red/pink preset names to generic
+# non-neutral-ink sensitivity levels (keeps existing call sites untouched).
+PRESET_TO_SENSITIVITY: Dict[str, str] = {
+    "highlight_loose": "loose",
+    "pale_highlighter": "loose",
+    "ic_red_pink": "default",
+    "red_ink_text": "default",
+    "dot_chromatic": "strict",
+    "red_ink_dc_voltage": "strict",
+}
 
-def _feature(name: str, bgr: np.ndarray, cache: Dict[str, np.ndarray], gray: Optional[np.ndarray]) -> np.ndarray:
-    hit = cache.get(name)
-    if hit is not None:
-        return hit
-    if name in ("b", "g", "r"):
-        out = bgr[..., {"b": 0, "g": 1, "r": 2}[name]].astype(np.int16)
-    elif name == "r-g":
-        out = _feature("r", bgr, cache, gray) - _feature("g", bgr, cache, gray)
-    elif name == "r-b":
-        out = _feature("r", bgr, cache, gray) - _feature("b", bgr, cache, gray)
-    elif name == "r-maxgb":
-        out = _feature("r", bgr, cache, gray) - np.maximum(_feature("g", bgr, cache, gray), _feature("b", bgr, cache, gray))
-    elif name == "gray":
-        if gray is not None and gray.shape[:2] == bgr.shape[:2]:
-            out = gray
-        else:
-            import cv2
+# Retained alias for callers/tests inspecting supported preset names.
+PRESETS: Dict[str, str] = PRESET_TO_SENSITIVITY
 
-            out = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+
+def non_neutral_ink_mask(
+    bgr: np.ndarray,
+    sensitivity: str = "default",
+    *,
+    gray: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Boolean mask of non-neutral (colored) pixels across ANY hue.
+
+    Accepts any BGR array of shape `(..., 3)` (full 2D images, patches, or
+    `(N, 3)` foreground pixel lists) and returns a boolean mask of shape
+    `bgr.shape[:-1]`.
+
+    Neutral black ink, gray anti-aliased strokes, white paper, and mild
+    warm/sepia scan tinting are excluded; red, pink, blue, green, orange,
+    cyan, yellow, and purple highlights or annotations are detected.
+    """
+    if sensitivity not in SENSITIVITY_LEVELS:
+        raise KeyError(
+            f"unknown sensitivity {sensitivity!r}; expected one of {tuple(SENSITIVITY_LEVELS)}"
+        )
+    if bgr.size == 0:
+        return np.zeros(bgr.shape[:-1], dtype=np.bool_)
+
+    min_chroma, min_sat, min_val = SENSITIVITY_LEVELS[sensitivity]
+
+    b = bgr[..., 0].astype(np.int16)
+    g = bgr[..., 1].astype(np.int16)
+    r = bgr[..., 2].astype(np.int16)
+
+    v = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    chroma = v - mn
+
+    # HSV saturation S = chroma / max(1, V) >= min_sat expressed without division
+    # in int32 for speed and exactness on arbitrary (..., 3) shapes.
+    sat_scale = 1000
+    min_sat_scaled = int(round(min_sat * sat_scale))
+    mask = (
+        (chroma >= min_chroma)
+        & (v >= min_val)
+        & (chroma.astype(np.int32) * sat_scale >= min_sat_scaled * v.astype(np.int32))
+    )
+
+    if gray is not None and gray.shape == mask.shape:
+        # Optional luminance floor (e.g. dot-vs-crossing ink): never strip very dark ink.
+        mask = mask & (gray > 62)
+
+    return mask
+
+
+def chromatic_mask(
+    bgr: np.ndarray,
+    preset: str = "default",
+    *,
+    gray: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Boolean mask of chromatic (non-neutral) pixels.
+
+    Accepts either a generic sensitivity level (`"strict"`, `"default"`, `"loose"`)
+    or any legacy preset name (`"highlight_loose"`, `"ic_red_pink"`, `"dot_chromatic"`,
+    `"red_ink_text"`, `"red_ink_dc_voltage"`, `"pale_highlighter"`).
+    """
+    if preset in SENSITIVITY_LEVELS:
+        sens = preset
+    elif preset in PRESET_TO_SENSITIVITY:
+        sens = PRESET_TO_SENSITIVITY[preset]
     else:
-        raise KeyError(f"unknown colour feature {name!r}")
-    cache[name] = out
-    return out
-
-
-def _cmp(a: np.ndarray, op: str, t: float) -> np.ndarray:
-    if op == ">=":
-        return a >= t
-    if op == ">":
-        return a > t
-    if op == "<":
-        return a < t
-    if op == "<=":
-        return a <= t
-    raise KeyError(op)
-
-
-def chromatic_mask(bgr: np.ndarray, preset: str, *, gray: Optional[np.ndarray] = None) -> np.ndarray:
-    """Boolean mask of pixels matching the named red/pink preset (shape `bgr.shape[:-1]`)."""
-    cache: Dict[str, np.ndarray] = {}
-    result: Optional[np.ndarray] = None
-    for clause in PRESETS[preset]:
-        cm: Optional[np.ndarray] = None
-        for feat, op, pname in clause:
-            term = _cmp(_feature(feat, bgr, cache, gray), op, param(pname))
-            cm = term if cm is None else (cm & term)
-        assert cm is not None
-        result = cm if result is None else (result | cm)
-    assert result is not None
-    return result
+        raise KeyError(f"unknown chromatic preset {preset!r}")
+    return non_neutral_ink_mask(bgr, sensitivity=sens, gray=gray)
 
 
 def dark_ink_mask(bgr: np.ndarray) -> np.ndarray:
-    """Genuinely dark (near-black) ink: R, G and B all `< color_dark_ink_max` (re-admitted inside red bands)."""
+    """Genuinely dark (near-black) ink: R, G and B all `< color_dark_ink_max`."""
     t = param("color_dark_ink_max")
-    return (bgr[..., 2].astype(np.int16) < t) & (bgr[..., 1].astype(np.int16) < t) & (bgr[..., 0].astype(np.int16) < t)
+    return (
+        (bgr[..., 2].astype(np.int16) < t)
+        & (bgr[..., 1].astype(np.int16) < t)
+        & (bgr[..., 0].astype(np.int16) < t)
+    )
 
 
-__all__ = ["PRESETS", "chromatic_mask", "dark_ink_mask"]
+def extract_clean_black_ink(
+    binary: np.ndarray,
+    bgr: Optional[np.ndarray] = None,
+    *,
+    sensitivity: str = "loose",
+) -> np.ndarray:
+    """Return a clean `{0, 1}` uint8 neutral-ink mask.
+
+    When a color `bgr` image matching `binary.shape[:2]` is supplied, strips
+    non-neutral highlight/annotation ink of ANY hue while re-admitting genuinely
+    dark black strokes (`dark_ink_mask`) inside highlighted regions.
+    """
+    mask = (binary > 0).astype(np.uint8)
+    if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != binary.shape[:2]:
+        return mask
+    is_colored = non_neutral_ink_mask(bgr, sensitivity=sensitivity)
+    if np.any(is_colored):
+        mask = mask.copy()
+        mask[is_colored] = 0
+        mask[dark_ink_mask(bgr)] = 1
+    return mask
+
+
+__all__ = [
+    "PRESETS",
+    "PRESET_TO_SENSITIVITY",
+    "SENSITIVITY_LEVELS",
+    "chromatic_mask",
+    "dark_ink_mask",
+    "extract_clean_black_ink",
+    "non_neutral_ink_mask",
+]

@@ -133,37 +133,62 @@ def _rand_bgr(seed: int = 0) -> np.ndarray:
     return rng.integers(0, 256, size=(64, 80, 3), dtype=np.uint8)
 
 
-def test_color_presets_match_legacy_expressions():
+def test_color_presets_and_non_neutral_ink_mask():
     bgr = _rand_bgr()
     b = bgr[:, :, 0].astype(np.int16)
     g = bgr[:, :, 1].astype(np.int16)
     r = bgr[:, :, 2].astype(np.int16)
     gray = (bgr.mean(axis=2)).astype(np.uint8)
-    legacy = {
-        "highlight_loose": (((r - g) >= 18) & (r >= 95)) | (((r - b) >= 22) & (r >= 135) & (g >= 85)),
-        "ic_red_pink": (r - g >= 24) & (r - b >= 20) & (r >= 105),
-        "red_ink_text": (r - np.maximum(g, b) >= 30) & (r >= 100),
-        "red_ink_dc_voltage": (r - np.maximum(g, b) >= 35) & (r >= 110),
-        "pale_highlighter": ((r - b) >= 24) & (r >= 165) & (g >= 115),
-    }
-    for name, want in legacy.items():
+
+    # Generic HSV/chroma non_neutral_ink_mask across sensitivity levels (strict <= default <= loose)
+    m_strict = color.non_neutral_ink_mask(bgr, "strict")
+    m_default = color.non_neutral_ink_mask(bgr, "default")
+    m_loose = color.non_neutral_ink_mask(bgr, "loose")
+    assert m_strict.dtype == np.bool_ and m_strict.shape == bgr.shape[:2]
+    assert np.all(m_strict <= m_default) and np.all(m_default <= m_loose)
+
+    # Backwards-compatible legacy preset names map cleanly to generic sensitivities
+    for name, expected_sens in color.PRESET_TO_SENSITIVITY.items():
         got = color.chromatic_mask(bgr, name)
+        want = color.non_neutral_ink_mask(bgr, expected_sens)
         assert got.dtype == np.bool_ and np.array_equal(got, want), name
-    dot_want = ((r - b) > 35) & ((r - g) > 25) & (gray > 62)
-    assert np.array_equal(color.chromatic_mask(bgr, "dot_chromatic", gray=gray), dot_want)
+
+    dot_got = color.chromatic_mask(bgr, "dot_chromatic", gray=gray)
+    dot_want = color.non_neutral_ink_mask(bgr, "strict", gray=gray)
+    assert np.array_equal(dot_got, dot_want)
+    assert not np.any(dot_got & (gray <= 62))
+
+    # Hue-agnostic: red, pink, blue, green, orange all detected; neutral black/gray/white rejected
+    swatches = np.array([
+        [30, 30, 210],    # red
+        [145, 140, 240],  # pink
+        [210, 70, 35],    # blue
+        [50, 190, 55],    # green
+        [40, 150, 245],   # orange
+        [15, 15, 15],     # black
+        [140, 140, 140],  # neutral gray
+        [250, 250, 250],  # white paper
+        [230, 248, 255],  # mild aged cream paper
+    ], dtype=np.uint8)
+    got_sw = color.non_neutral_ink_mask(swatches, "default")
+    assert list(got_sw) == [True, True, True, True, True, False, False, False, False]
+
     assert np.array_equal(color.dark_ink_mask(bgr), (r < 115) & (g < 115) & (b < 115))
     # (N, 3) pixel lists work too (ocr.preprocess passes foreground pixels)
     fg = bgr.reshape(-1, 3)
-    assert np.array_equal(color.chromatic_mask(fg, "red_ink_dc_voltage"), legacy["red_ink_dc_voltage"].reshape(-1))
+    assert np.array_equal(
+        color.chromatic_mask(fg, "red_ink_dc_voltage"),
+        color.non_neutral_ink_mask(bgr, "strict").reshape(-1),
+    )
 
 
 def test_color_params_are_overridable():
     bgr = _rand_bgr(1)
-    base = color.chromatic_mask(bgr, "ic_red_pink")
-    with override_params({"color_ic_min_rg": 200}):
-        tighter = color.chromatic_mask(bgr, "ic_red_pink")
+    base = color.dark_ink_mask(bgr)
+    with override_params({"color_dark_ink_max": 40}):
+        tighter = color.dark_ink_mask(bgr)
     assert tighter.sum() < base.sum()
-    assert np.array_equal(color.chromatic_mask(bgr, "ic_red_pink"), base)
+    assert np.array_equal(color.dark_ink_mask(bgr), base)
 
 
 def test_scale_module_exports():

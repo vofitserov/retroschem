@@ -32,7 +32,8 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
-from ..common.scale import px as _spx
+from ..common.scale import current_scale, param, px as _spx
+from ..ocr.classify import classify_text_token
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
 import logging
@@ -139,9 +140,11 @@ class ExternalPort:
 
 
 # ---------------------------------------------------------------------------
-# Port Label Grammar & Normalization
+# Port Label Grammar & Normalization (Generic — Delegates to ocr.classify)
 # ---------------------------------------------------------------------------
 
+# Universal global power/ground rail names that may repeat across distinct ports
+# without unique _1/_2 SPICE suffix disambiguation.
 _GLOBAL_PORT_NAMES: Set[str] = {
     "GND",
     "0",
@@ -152,16 +155,18 @@ _GLOBAL_PORT_NAMES: Set[str] = {
     "VSS",
     "+B",
     "-B",
-    "+B1",
-    "+B2",
-    "+BR",
-    "+BFM",
     "B+",
     "B-",
 }
 
-# Known external port / signal / terminal tags on vintage audio & analog schematics
-_KNOWN_PORT_TAGS: Set[str] = {
+# Generic power/ground rail syntax (+B, -B, +B1, +BR, B+, VCC, VDD, VEE, VSS, GND, EARTH)
+_POWER_RAIL_RE = re.compile(
+    r"^(?:[+-]B[A-Z0-9]{0,4}|B[+-]|VCC|VDD|VEE|VSS|GND|EARTH)$",
+    re.IGNORECASE,
+)
+
+# Minimal universal electronics I/O & test-point tags (accepted even on un-posted boundary wires)
+_CORE_IO_TAGS: Set[str] = {
     "IN",
     "OUT",
     "INPUT",
@@ -172,97 +177,157 @@ _KNOWN_PORT_TAGS: Set[str] = {
     "VDD",
     "VEE",
     "VSS",
-    "+B",
-    "-B",
-    "+B1",
-    "+B2",
-    "+BR",
-    "+BFM",
-    "-B1",
-    "-B2",
-    "B+",
-    "B-",
-    "MUT",
-    "MUTE",
-    "MET",
-    "SMET",
-    "S.MET",
-    "IND",
-    "FM",
-    "AM",
-    "AM-EXT",
-    "AMEXT",
     "ANT",
+    "TP",
+    "AC",
+    "DC",
     "RF",
     "IF",
     "AF",
-    "AC",
-    "DC",
-    "AL",
-    "AR",
-    "L",
-    "R",
-    "LCH",
-    "RCH",
-    "L-CH",
-    "R-CH",
+    "AUDIO",
+    "VIDEO",
+    "CLK",
+    "RST",
     "AUX",
-    "PHONO",
-    "TAPE",
     "MIC",
-    "REC",
-    "PB",
-    "MON",
+    "LINE",
+    "SPK",
     "PRE",
     "MAIN",
-    "SP",
-    "SPK",
-    "TP",
-    "T.P",
-    "T.P.",
-    "OSC",
-    "DET",
-    "MPX",
-    "STEREO",
     "MONO",
+    "STEREO",
     "E",
     "G",
+    "L",
+    "R",
 }
 
-# Patterns that clearly belong to component RefDes / values / DC bias voltages (NOT external port labels!)
-_REJECT_COMP_VALUE_RE = re.compile(
-    r"^(?:"
-    r"[RCQLDT]\d{1,4}[A-Z]?"            # Standard component RefDes R15, C20, Q4, L3, D1, T5
-    r"|VR\d+|TR\d+|IC\d+|SW\d+|CF\d+"   # Multi-char RefDes
-    r"|2S[ABCD]\d+[A-Z]*"               # JIS transistors
-    r"|(?:HA|LA|TA|UPC|RC|STK|BA|AN|LM|NE|TL|CA|MC)\d+[A-Z0-9-]*"  # ICs
-    r"|1S\d+|1N\d+"                     # Diodes
-    r"|[+-]?\d+(?:\.\d+)?\s*[VKMPUFHNµμΩ]"  # Values / DC voltages (5.6V, 10K, 100P, 18uH, -19.2V)
-    r"|\d+(?:\.\d+)?/\d+(?:\.\d+)?"     # Electrolytic cap ratings (10/16, 4.7/35, 1/50)
-    r"|0\.\d+"                          # Decimal cap values (0.047, 0.01)
-    r")$",
+# Universal component RefDes pattern (strictly standard IEEE/IEC RefDes prefixes — no vendor part prefixes!)
+_COMPONENT_REFDES_RE = re.compile(
+    r"^(?:[RCQLDTUYZFX]\d{1,4}[A-Z]?|(?:VR|TR|IC|SW|CF|ZD|CR|RV|VC|TC)\d{1,4}[A-Z]?)$",
     re.IGNORECASE,
 )
+_COMPONENT_REFDES_PREFIXES: Set[str] = {
+    "R", "C", "Q", "L", "D", "T", "U", "Y", "Z", "F", "X",
+    "VR", "TR", "IC", "SW", "CF", "ZD", "CR", "RV", "VC", "TC",
+}
+_VOLTAGE_CALLOUT_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?\s*V$", re.IGNORECASE)
+_DECIMAL_VAL_RE = re.compile(r"^[+-]?\d*\.\d+$")
 
-# Valid alphanumeric connector / board terminal IDs (N901, J301, P14, TP1, CN2, X1)
+# Valid alphanumeric connector / board terminal IDs (N901, J301, P14, TP1, CN2, K1)
 _TERMINAL_ID_RE = re.compile(r"^(?:N\d{2,4}|J\d{2,4}|P\d{1,3}|TP\d{1,3}|CN\d{1,3}|K\d{1,3})$", re.IGNORECASE)
 _BARE_PIN_NUM_RE = re.compile(r"^(\d{1,3})$")
-_IMPEDANCE_RE = re.compile(r"^(300|75|50|600|8|4)\s*(?:Ω|OHM|OHMS)?$", re.IGNORECASE)
+_IMPEDANCE_UNIT_RE = re.compile(r"^(300|75|50|600)\s*(?:Ω|Ω|OHM|OHMS)$", re.IGNORECASE)
 # Short board-terminal alphanumeric tags (e.g. A1, B1, E1, M1, P1) excluding standard component RefDes prefixes
 _SHORT_PORT_ALNUM_RE = re.compile(r"^[ABEHMNPVWXY]\d$", re.IGNORECASE)
-# Short 1-3 letter board-terminal tags allowed ONLY beside confirmed terminal posts (excluding words/units/noise)
-_SHORT_PORT_REJECT_WORDS: Set[str] = {
+# Units and common English schematic prose words never accepted as standalone signal tags
+_SI_UNIT_WORDS: Set[str] = {
+    "V", "K", "M", "P", "U", "F", "H", "W", "A", "R",
+    "OHM", "OHMS", "KHZ", "MHZ", "GHZ", "PF", "NF", "UF", "MH", "UH", "MA", "MV", "KV", "DB", "HZ",
+}
+_SHORT_PORT_REJECT_WORDS: Set[str] = _SI_UNIT_WORDS | {
     "OR", "TO", "BY", "OF", "AT", "ON", "NO", "NC", "OK", "IS", "AS", "AN", "IF",
-    "OHM", "KHZ", "MHZ", "GHZ", "PF", "NF", "UF", "MH", "UH", "MA", "MV", "KV", "DB", "HZ",
+    "OFF", "SEE", "FIG", "ALL", "USE", "FOR", "THE", "AND", "NOT", "MAX", "MIN", "TYP", "NOTE",
     "DC", "AC", "GND", "VCC", "VDD", "VEE", "VSS",
 }
 _SINGLE_CHAR_PORT_ALLOWED: Set[str] = {"A", "E", "G", "H", "L", "N", "R", "V", "W", "Y"}
+
+
+def _is_global_port_name(name: str) -> bool:
+    up = (name or "").strip().upper()
+    return up in _GLOBAL_PORT_NAMES or bool(_POWER_RAIL_RE.fullmatch(up))
+
+
+def _resolve_symbol_px(elements: Sequence[DetectedElement]) -> float:
+    """Resolve current drawing symbol scale (`symbol_px`) from ScaleContext, elements, or reference default."""
+    spx = current_scale().symbol_px
+    if spx is not None and spx > 0.0:
+        return float(spx)
+    spans = [
+        float(max(el.bbox[2], el.bbox[3]))
+        for el in elements
+        if el.comp_type not in ("gnd", "ic", "opamp", "opamp2", "ext_port")
+        and max(el.bbox[2], el.bbox[3]) > 0
+    ]
+    if spans:
+        return float(np.median(spans))
+    return float(param("ref_symbol_px"))
+
+
+def _is_rejected_component_token(
+    compact: str,
+    *,
+    allow_bare_impedance: bool = True,
+    allow_short_terminal_tag: bool = False,
+) -> bool:
+    """Return True if `compact` is a component RefDes, value, voltage callout, or semiconductor part number.
+
+    Delegates part-number / value / RefDes classification to `backend.ocr.classify.classify_text_token()`
+    rather than maintaining a parallel vendor regex list.
+    """
+    if not compact:
+        return True
+    if _VOLTAGE_CALLOUT_RE.fullmatch(compact) or _DECIMAL_VAL_RE.fullmatch(compact):
+        return True
+    if _COMPONENT_REFDES_RE.fullmatch(compact):
+        return True
+
+    # Allow bare pin numbers (1..99, 0, 300, 75) to be judged by the pin-number rule
+    # even though E24 values like "27"/"47"/"300" also classify as bare-int values.
+    if _BARE_PIN_NUM_RE.fullmatch(compact):
+        return False
+    if allow_bare_impedance and _IMPEDANCE_UNIT_RE.fullmatch(compact):
+        return False
+    if _TERMINAL_ID_RE.fullmatch(compact):
+        return False
+
+    info = classify_text_token(compact)
+    role = info.get("role", "other")
+    hint = info.get("comp_hint")
+    extra = info.get("extra") or {}
+
+    if role == "part_number":
+        return True
+    if role == "value":
+        if extra.get("is_bare_e24") and compact.isdigit():
+            return False
+        return True
+    if role in ("refdes", "multi_refdes"):
+        # Allow un-numbered signal word "ANT" and short alphanumeric terminal tags like "B1"
+        if hint == "antenna" and not any(ch.isdigit() for ch in compact):
+            return False
+        if allow_short_terminal_tag and _SHORT_PORT_ALNUM_RE.fullmatch(compact):
+            return False
+        return True
+    return False
+
+
+def _is_valid_signal_tag(tag_raw: str) -> bool:
+    """Return True if `tag_raw` is a clean short alphabetic/dotted/hyphenated signal tag (not a unit/stopword/part)."""
+    t = tag_raw.strip().upper()
+    if not t:
+        return False
+    parts = [p for p in re.split(r"[\s.\-]+", t) if p]
+    if not parts or len(parts) > 2:
+        return False
+    if any(not p.isalpha() for p in parts):
+        return False
+    joined = "".join(parts)
+    if not (2 <= len(joined) <= 6):
+        return False
+    if joined in _SHORT_PORT_REJECT_WORDS or any(p in _SHORT_PORT_REJECT_WORDS for p in parts if len(p) >= 2):
+        return False
+    if _is_rejected_component_token(joined, allow_bare_impedance=False, allow_short_terminal_tag=False):
+        return False
+    return True
 
 
 def _sanitize_spice_label(text: str) -> str:
     """Produce a compact whitespace-free SPICE/LTspice-safe label name."""
     s = text.strip().upper()
     s = s.replace("Ω", "OHM").replace("Ω", "OHM")
+    # Convert interior hyphens between word parts (e.g. "AM-EXT" -> "AM_EXT") while keeping rail signs (+B/-B/B+)
+    s = re.sub(r"(?<=[A-Z0-9])-(?=[A-Z0-9])", "_", s)
     s = re.sub(r"[^A-Z0-9_+-]+", "_", s)
     s = re.sub(r"_+", "_", s).strip("_")
     return s
@@ -278,7 +343,7 @@ def _normalize_port_label(
     """
     Parse raw OCR text near a terminal post or boundary wire into
     `(pin_number, clean_label_name)`. Returns `(None, None)` if the text looks
-    like a component RefDes, component value, DC voltage, or noise.
+    like a component RefDes, component value, part number, DC voltage, or noise.
     """
     if not raw_text:
         return None, None
@@ -288,31 +353,38 @@ def _normalize_port_label(
     if not cleaned:
         return None, None
 
-    # Special case: "300 (75)" or "300/75" antenna terminal
-    m_ant = re.match(r"^300\s*[\(/]?\s*75\)?$", cleaned, re.IGNORECASE)
-    if m_ant:
-        return "75", "ANT_75"
-
-    # Special case: "T.P. 31" / "TP 31" / "T.P.31"
+    # Universal test-point notation: "T.P. 31" / "TP 31" / "T.P.31"
     m_tp = re.match(r"^T\.?\s*P\.?\s*(\d{1,3})$", cleaned, re.IGNORECASE)
     if m_tp:
         num = m_tp.group(1)
         return num, f"TP_{num}"
 
-    # Reject obvious component values, RefDes, DC voltages, part numbers
+    # Explicit RF/audio characteristic impedance label (e.g. "300Ω", "75Ω") when requested
+    if allow_bare_impedance:
+        m_imp = _IMPEDANCE_UNIT_RE.fullmatch(cleaned)
+        if m_imp:
+            num = m_imp.group(1)
+            return num, f"ANT_{num}"
+
     compact = cleaned.replace(" ", "")
-    if _REJECT_COMP_VALUE_RE.match(compact):
-        # Allow explicit "300Ω" / "75Ω" antenna impedance labels when requested
-        if allow_bare_impedance:
-            m_imp = re.match(r"^(300|75)\s*(?:Ω|Ω|OHM)$", cleaned, re.IGNORECASE)
-            if m_imp:
-                num = m_imp.group(1)
-                return num, f"ANT_{num}"
+
+    # Power rail patterns: +B, -B, +B1, +BR, B+, VCC, VDD, VEE, VSS, GND, EARTH
+    # (never fuse space-separated tokens like "+B 02" into "+B02")
+    if " " not in cleaned and _POWER_RAIL_RE.fullmatch(compact):
+        up = compact.upper()
+        return None, ("GND" if up == "EARTH" else up)
+
+    # Reject component values, RefDes, DC voltages, and semiconductor/IC part numbers
+    if _is_rejected_component_token(
+        compact,
+        allow_bare_impedance=allow_bare_impedance,
+        allow_short_terminal_tag=allow_short_terminal_tag,
+    ):
         return None, None
 
     # Bare terminal number: 1..99 (or 300/75 for antenna posts).
-    # Strictly reject leading-zero multi-digit fragments like "047" or "010" (clipped "0.047" / "0.010" caps!).
-    m_num = _BARE_PIN_NUM_RE.match(compact)
+    # Strictly reject leading-zero multi-digit fragments like "047" or "010" (clipped decimal caps!).
+    m_num = _BARE_PIN_NUM_RE.fullmatch(compact)
     if m_num:
         num_str = m_num.group(1)
         if len(num_str) > 1 and num_str.startswith("0"):
@@ -326,75 +398,80 @@ def _normalize_port_label(
             return "0", "PIN_0"
         return None, None
 
-    # Alphanumeric terminal ID: N901..N999, J301, P14, TP1 (must have no internal whitespace so "K 15" isn't misread as K15!)
-    if " " not in cleaned and _TERMINAL_ID_RE.match(compact):
+    # Alphanumeric terminal ID: N901..N999, J301, P14, TP1 (no internal whitespace so "K 15" isn't misread as K15)
+    if " " not in cleaned and _TERMINAL_ID_RE.fullmatch(compact):
         up = compact.upper()
         return up, up
 
-    # Compound: "<num> <TAG>" or "<TAG> <num>" (e.g. "25 S.MET", "26 MUT", "MUT 27", "20 MET", "28 IND")
+    # Generic compound: "<num> <TAG>" or "<TAG> <num>" (e.g. "25 S.MET", "26 MUT", "MUT 27", "12 AUX")
     m_num_tag = re.match(r"^(\d{1,2})\s+([A-Z][A-Z0-9.\-]{0,7})$", cleaned, re.IGNORECASE)
     if m_num_tag:
         num_str, tag_raw = m_num_tag.group(1), m_num_tag.group(2).upper()
-        if not (len(num_str) > 1 and num_str.startswith("0")):
+        if not (len(num_str) > 1 and num_str.startswith("0")) and not _is_rejected_component_token(
+            tag_raw, allow_bare_impedance=False, allow_short_terminal_tag=False
+        ):
             tag_key = tag_raw.replace(".", "")
-            if tag_raw in _KNOWN_PORT_TAGS or tag_key in _KNOWN_PORT_TAGS:
+            if tag_key in _CORE_IO_TAGS or (allow_short_terminal_tag and _is_valid_signal_tag(tag_raw)):
                 return num_str, f"{num_str}_{_sanitize_spice_label(tag_key)}"
-            # Even if a trailing tag was partially clipped at a micro-crop edge (e.g. "25 S.M"),
-            # preserve the pin number cleanly as long as the tag isn't a unit (V/K/M/P/U/F/H/W)!
-            if tag_key not in ("V", "K", "M", "P", "U", "UF", "PF", "NF", "MH", "UH", "W", "A", "MA", "HZ", "KHZ", "MHZ"):
+            # Even if a trailing tag was partially clipped at a micro-crop edge, preserve the pin number
+            # cleanly as long as the trailing fragment is not an SI unit!
+            if tag_key not in _SI_UNIT_WORDS:
                 return num_str, f"PIN_{num_str}"
-    m_tag_num = re.match(r"^([A-Z][A-Z0-9.\-]{0,7})\s+(\d{1,2})$", cleaned, re.IGNORECASE)
+
+    m_tag_num = re.match(r"^([A-Z][A-Z0-9.\-]{1,7})\s+(\d{1,2})$", cleaned, re.IGNORECASE)
     if m_tag_num:
         tag_raw, num_str = m_tag_num.group(1).upper(), m_tag_num.group(2)
-        if not (len(num_str) > 1 and num_str.startswith("0")):
+        if not (len(num_str) > 1 and num_str.startswith("0")) and not _is_rejected_component_token(
+            tag_raw, allow_bare_impedance=False, allow_short_terminal_tag=False
+        ):
             tag_key = tag_raw.replace(".", "")
-            if tag_raw in _KNOWN_PORT_TAGS or tag_key in _KNOWN_PORT_TAGS:
+            if tag_key not in _COMPONENT_REFDES_PREFIXES and (
+                tag_key in _CORE_IO_TAGS or (allow_short_terminal_tag and _is_valid_signal_tag(tag_raw))
+            ):
                 return num_str, f"{_sanitize_spice_label(tag_key)}_{num_str}"
 
-    # Fused number+tag without space like "25SMET" or "26MUT" or "MUT27"
-    m_fused1 = re.match(r"^(\d{1,2})(MUT|MET|SMET|IND|ANT|IN|OUT|FM|AM)$", compact, re.IGNORECASE)
-    if m_fused1:
-        num_str, tag_k = m_fused1.group(1), m_fused1.group(2).upper()
-        return num_str, f"{num_str}_{tag_k}"
-    m_fused2 = re.match(r"^(MUT|MET|SMET|IND|ANT|IN|OUT|FM|AM)(\d{1,2})$", compact, re.IGNORECASE)
-    if m_fused2:
-        tag_k, num_str = m_fused2.group(1).upper(), m_fused2.group(2)
-        return num_str, f"{tag_k}_{num_str}"
+    # Generic fused "<num><TAG>" or "<TAG><num>" without space (excluding units, RefDes, and part numbers)
+    if " " not in cleaned:
+        m_fused1 = re.fullmatch(r"(\d{1,2})([A-Z]{2,5})", compact, re.IGNORECASE)
+        if m_fused1:
+            num_str, tag_k = m_fused1.group(1), m_fused1.group(2).upper()
+            if not (len(num_str) > 1 and num_str.startswith("0")) and (
+                tag_k in _CORE_IO_TAGS or (allow_short_terminal_tag and _is_valid_signal_tag(tag_k))
+            ):
+                return num_str, f"{num_str}_{tag_k}"
+        m_fused2 = re.fullmatch(r"([A-Z]{2,5})(\d{1,2})", compact, re.IGNORECASE)
+        if m_fused2:
+            tag_k, num_str = m_fused2.group(1).upper(), m_fused2.group(2)
+            if (
+                not (len(num_str) > 1 and num_str.startswith("0"))
+                and tag_k not in _COMPONENT_REFDES_PREFIXES
+                and (tag_k in _CORE_IO_TAGS or (allow_short_terminal_tag and _is_valid_signal_tag(tag_k)))
+            ):
+                return num_str, f"{tag_k}_{num_str}"
 
-    # Power rail patterns: +B, -B, +BR, +BFM, +12V_IN, -16V_OUT, +B1, +B2
-    m_rail = re.match(r"^([+-]B[A-Z0-9]{0,4}|B[+-]|VCC|VDD|VEE|VSS|GND|EARTH)$", compact, re.IGNORECASE)
-    if m_rail:
-        up = m_rail.group(1).upper()
-        return None, ("GND" if up == "EARTH" else up)
-
-    # Known signal/port tags: "L CH", "R CH", "AM-EXT", "FM", "AM", "AL", "AR", "IN", "OUT", "E", "G"
     up_sp = cleaned.upper()
     up_ns = compact.upper().replace(".", "")
-    if up_sp in ("L CH", "L-CH", "LCH"):
-        return None, "L_CH"
-    if up_sp in ("R CH", "R-CH", "RCH"):
-        return None, "R_CH"
-    if up_sp in ("AM-EXT", "AM EXT", "AMEXT"):
-        return None, "AM_EXT"
-    if up_sp in _KNOWN_PORT_TAGS or up_ns in _KNOWN_PORT_TAGS:
+
+    # Universal core I/O & ground tags (also valid on boundary-exiting wires)
+    if up_sp in _CORE_IO_TAGS or up_ns in _CORE_IO_TAGS:
         if len(up_ns) == 1:
             if not allow_single_letter_ground:
                 return None, None
             if up_ns in ("G", "E", "L", "R"):
                 return (up_ns if up_ns == "G" else None), up_ns
             return None, None
-        return None, _sanitize_spice_label(up_sp)
+        return None, _sanitize_spice_label(up_ns if up_ns == "TP" else up_sp)
 
-    # General short board-terminal labels beside confirmed hollow/circled terminal posts
-    # (e.g. A, Y, H, V, W, N, AB, VR, FB, MO, BL, DX, LO, A1, B1) — strictly excluding
-    # RefDes, values, units, and common English schematic words.
-    if allow_short_terminal_tag and " " not in cleaned:
-        if len(up_ns) == 1 and up_ns in _SINGLE_CHAR_PORT_ALLOWED:
-            return None, up_ns
-        if 2 <= len(up_ns) <= 3 and up_ns.isalpha() and up_ns not in _SHORT_PORT_REJECT_WORDS:
-            return None, up_ns
-        if _SHORT_PORT_ALNUM_RE.match(up_ns):
-            return None, up_ns
+    # Generic short signal/terminal labels beside confirmed hollow/circled terminal posts
+    # (e.g. A, Y, H, V, W, N, AL, AR, FM, AM, AM-EXT, L CH, R CH, AFC, VR, AB, A1, B1)
+    if allow_short_terminal_tag:
+        if " " not in cleaned:
+            if len(up_ns) == 1 and up_ns in _SINGLE_CHAR_PORT_ALLOWED:
+                return (up_ns if up_ns == "G" else None), up_ns
+            if _SHORT_PORT_ALNUM_RE.fullmatch(up_ns):
+                return None, up_ns
+        if _is_valid_signal_tag(cleaned):
+            return None, _sanitize_spice_label(cleaned)
 
     return None, None
 
@@ -405,6 +482,8 @@ def _normalize_port_label(
 
 def _element_exclusion_boxes(
     elements: Sequence[DetectedElement],
+    *,
+    symbol_px: float = 67.5,
 ) -> Tuple[
     List[Tuple[int, int, int, int]],
     List[Tuple[int, int, int, int]],
@@ -413,8 +492,8 @@ def _element_exclusion_boxes(
 ]:
     """
     Return:
-      - comp_boxes: bboxes `(bx, by, bw, bh)` of real circuit components (reject terminal candidates inside)
-      - mag_boxes: bboxes of transformers/inductors (reject corner shield rings!)
+      - comp_boxes: bboxes `(bx, by, bw, bh)` of real circuit components (including crystal/ind)
+      - mag_boxes: bboxes of large inductors/crystals/shield cans (padded exclusion for corner rings!)
       - ic_boxes: bboxes of ICs & op-amps (reject circled IC pin badges around perimeter!)
       - ic_badges: `(cx, cy, radius)` circles of extracted IC/op-amp pin badges
     """
@@ -422,14 +501,20 @@ def _element_exclusion_boxes(
     mag_boxes: List[Tuple[int, int, int, int]] = []
     ic_boxes: List[Tuple[int, int, int, int]] = []
     ic_badges: List[Tuple[float, float, float]] = []
+    shield_min_dim = max(36.0, 0.72 * symbol_px)
     for el in elements:
         if el.comp_type == "gnd":
             continue
         bx, by, bw, bh = el.bbox
-        if el.comp_type == "ind" and min(bw, bh) >= 50:
-            mag_boxes.append((bx, by, bw, bh))
+        if el.comp_type == "crystal":
+            # Exclude crystal / ceramic filter bodies directly (both interior and tight rim)
+            comp_boxes.append((bx, by, bw, bh))
+            if min(bw, bh) >= shield_min_dim:
+                mag_boxes.append((bx, by, bw, bh))
         elif el.comp_type == "ind":
             comp_boxes.append((bx, by, bw, bh))
+            if min(bw, bh) >= shield_min_dim:
+                mag_boxes.append((bx, by, bw, bh))
         elif el.comp_type in ("ic", "opamp", "opamp2"):
             ic_boxes.append((bx, by, bw, bh))
             comp_boxes.append((bx, by, bw, bh))
@@ -448,12 +533,18 @@ def _near_ic_perimeter_or_badge(
     y: float,
     ic_boxes: Sequence[Tuple[int, int, int, int]],
     ic_badges: Sequence[Tuple[float, float, float]],
+    *,
+    symbol_px: float = 67.5,
 ) -> bool:
+    badge_pad = max(12.0, 0.24 * symbol_px)
     for bcx, bcy, br in ic_badges:
-        if math.hypot(x - bcx, y - bcy) <= max(28.0, br + 16.0):
+        if math.hypot(x - bcx, y - bcy) <= max(0.40 * symbol_px, br + badge_pad):
             return True
+    large_ic_min = max(120.0, 1.75 * symbol_px)
+    large_ic_pad = max(16.0, 0.33 * symbol_px)
+    small_ic_pad = max(8.0, min(10.0, 0.15 * symbol_px))
     for bx, by, bw, bh in ic_boxes:
-        pad = 22.0 if min(bw, bh) >= 120 else 10.0
+        pad = large_ic_pad if min(bw, bh) >= large_ic_min else small_ic_pad
         if (bx - pad) <= x <= (bx + bw + pad) and (by - pad) <= y <= (by + bh + pad):
             return True
     return False
@@ -507,7 +598,7 @@ def _is_solid_dot_not_hollow_post(
 
 
 def _gnd_exclusion_boxes(elements: Sequence[DetectedElement]) -> List[Tuple[int, int, int, int]]:
-    """Return bboxes of detected GND symbols (to reject GND hatch rings and '77' OCR artifacts)."""
+    """Return bboxes of detected GND symbols (for scale-relative geometric exclusion)."""
     out: List[Tuple[int, int, int, int]] = []
     for el in elements:
         if el.comp_type == "gnd":
@@ -517,29 +608,17 @@ def _gnd_exclusion_boxes(elements: Sequence[DetectedElement]) -> List[Tuple[int,
     return out
 
 
-def _is_gnd_hatch_77(
-    pnum: Optional[str],
-    lname: Optional[str],
+def _point_near_gnd_box(
     x: float,
     y: float,
     gnd_boxes: Sequence[Tuple[int, int, int, int]],
+    *,
+    margin_frac: float = 0.30,
 ) -> bool:
-    """Return True if a candidate port label is a GND 3-bar hatch stroke misread as '77'/'777'."""
-    if not gnd_boxes:
-        return False
-    p_s = (pnum or "").strip()
-    l_s = (lname or "").strip().upper()
-    is_77_like = (
-        p_s in ("77", "777")
-        or l_s in ("PIN_77", "PIN_777", "77", "777")
-        or l_s.startswith("77_")
-        or l_s.startswith("PIN_77_")
-    )
-    if not is_77_like:
-        return False
+    """Return True if `(x, y)` lies on or within `margin_frac * max(gw, gh)` of a detected GND symbol."""
     for gx, gy, gw, gh in gnd_boxes:
-        gcx, gcy = gx + 0.5 * gw, gy + 0.5 * gh
-        if math.hypot(x - gcx, y - gcy) <= max(160.0, 4.0 * max(gw, gh)):
+        pad = max(6.0, margin_frac * float(max(gw, gh)))
+        if (gx - pad) <= x <= (gx + gw + pad) and (gy - pad) <= y <= (gy + gh + pad):
             return True
     return False
 
@@ -701,6 +780,8 @@ def _detect_circled_number_posts(
     ic_badges: Sequence[Tuple[float, float, float]],
     gnd_boxes: Sequence[Tuple[int, int, int, int]],
     existing_cands: Sequence[Dict[str, Any]],
+    *,
+    symbol_px: float = 67.5,
 ) -> List[Dict[str, Any]]:
     """
     Detect circled-number board terminal posts (e.g. `⑦`, `⑧`, `⑨`, `⑩`, `⑪`, `52`)
@@ -710,6 +791,9 @@ def _detect_circled_number_posts(
     all component / IC / badge / GND boxes.
     """
     added: List[Dict[str, Any]] = []
+    max_tok_dim = max(32.0, 0.56 * symbol_px)
+    max_circled_r = max(18.0, 0.35 * symbol_px)
+    mag_pad = max(12.0, 0.24 * symbol_px)
     for tok in ocr_tokens:
         if tok.assigned_element_id is not None or float(tok.score) < 0.50:
             continue
@@ -722,14 +806,14 @@ def _detect_circled_number_posts(
         if not (1 <= val <= 99):
             continue
         tbx, tby, tbw, tbh = tok.bbox
-        if max(tbw, tbh) > 38 or min(tbw, tbh) < 5:
+        if max(tbw, tbh) > max_tok_dim or min(tbw, tbh) < 5:
             continue
         cx, cy = float(tok.cx), float(tok.cy)
         if (
             _point_in_boxes(cx, cy, comp_boxes, pad=4.0)
-            or _point_in_boxes(cx, cy, mag_boxes, pad=16.0)
-            or (gnd_boxes and _point_in_boxes(cx, cy, gnd_boxes, pad=14.0))
-            or _near_ic_perimeter_or_badge(cx, cy, ic_boxes, ic_badges)
+            or _point_in_boxes(cx, cy, mag_boxes, pad=mag_pad)
+            or (gnd_boxes and _point_near_gnd_box(cx, cy, gnd_boxes, margin_frac=0.30))
+            or _near_ic_perimeter_or_badge(cx, cy, ic_boxes, ic_badges, symbol_px=symbol_px)
         ):
             continue
         if any(math.hypot(cx - float(ec["cx"]), cy - float(ec["cy"])) <= max(14.0, float(ec["r"]) * 1.4) for ec in existing_cands):
@@ -739,8 +823,8 @@ def _detect_circled_number_posts(
 
         span = max(float(tbw), float(tbh))
         r_lo = max(9.5, 0.55 * span)
-        # Cap at 23.5px so 52-60px rotary switch position circles (r=26..30px) are never misclassified
-        r_hi = min(23.5, max(r_lo + 3.0, 1.25 * span))
+        # Scale-relative radius ceiling so oversized rotary-switch contact circles are rejected
+        r_hi = min(max_circled_r, max(r_lo + 3.0, 1.25 * span))
         if r_hi < r_lo:
             continue
         best_r: Optional[Tuple[float, float]] = None
@@ -827,6 +911,8 @@ def _detect_terminal_post_candidates(
     comp_boxes: Sequence[Tuple[int, int, int, int]],
     mag_boxes: Sequence[Tuple[int, int, int, int]],
     ocr_tokens: Sequence[AnnotatedTextToken],
+    *,
+    symbol_px: float = 67.5,
 ) -> List[Dict[str, Any]]:
     """
     Detect candidate hollow circular (`○`) and hollow square (`□`) terminal posts
@@ -834,8 +920,11 @@ def _detect_terminal_post_candidates(
     components, meters, and transformer corner rings.
     """
     h, w = bin_u8.shape[:2]
+    ref_sym = float(param("ref_symbol_px"))
+    sym_scale = max(0.75, symbol_px / max(1.0, ref_sym))
     min_r = 4.0
-    max_r = min(36.0, max(20.0, stroke_w * 9.0))
+    max_r = min(36.0 * sym_scale, max(20.0 * sym_scale, stroke_w * 9.0))
+    max_sq_r = min(20.0 * sym_scale, max(14.0 * sym_scale, stroke_w * 5.0))
 
     # Build quick OCR text bboxes (for rejecting hollow letters 'O', '0', 'D', 'P', '8')
     text_boxes = [
@@ -891,19 +980,14 @@ def _detect_terminal_post_candidates(
             if in_text:
                 continue
 
-            # Check crisp hollow square terminal pad (`□`) first: a clean square hole has
-            # 4 approxPolyDP vertices and high rect_fill (>= 0.86), whereas circles have rect_fill ~0.785.
-            # Cap square_pad size strictly (`<= 40px`) so 60px ceramic filter boxes (CF102/CF103/CF104)
-            # are NEVER misclassified as square terminal pads OR circular terminal posts!
+            # Distinguish hollow square/rectangular contours (rect_fill >= 0.85) from hollow
+            # circles (rect_fill <= ~0.785): compact 4-vertex squares within max_sq_r are square
+            # terminal pads; larger square/rectangular component bodies never fall through to circles.
             rect_fill = area / float(max(1, bw * bh))
             approx = cv2.approxPolyDP(cnt, 0.06 * perim, True)
-            max_sq_r = min(20.0, max(14.0, stroke_w * 5.0))
-            if len(approx) == 4 and rect_fill >= 0.86 and aspect <= 1.25 and min(bw, bh) >= 7:
-                if r_outer <= max_sq_r and max(bw, bh) <= 40:
+            if rect_fill >= 0.85:
+                if len(approx) == 4 and aspect <= 1.25 and min(bw, bh) >= 7 and r_outer <= max_sq_r:
                     raw_cands.append((cx, cy, r_outer, "square_pad", rect_fill))
-            elif rect_fill >= 0.84 and min(bw, bh) >= 36:
-                # Large hollow square/rectangular component body (e.g. ceramic filter box) — NEVER a circular post!
-                continue
             elif circ >= 0.58:
                 # Confirm crisp hollow circle ring (tolerant of 1-2px stipple graze inside contour
                 # because _verify_hollow_ring strictly enforces ring_cov >= 0.78 & interior_fill <= 0.16!)
@@ -1166,6 +1250,7 @@ def _match_label_for_terminal(
     enable_local_ocr: bool,
     ocr_budget: List[int],
     claimed_tok_pts: Optional[List[Tuple[float, float]]] = None,
+    symbol_px: float = 67.5,
 ) -> Tuple[Optional[str], Optional[str], str, float]:
     """
     Find & normalize the pin number / port label adjacent to terminal `(cx, cy, r)`.
@@ -1181,14 +1266,16 @@ def _match_label_for_terminal(
                 return True
         return False
 
+    claimed_tol = max(14.0, 0.27 * symbol_px)
+
     def _near_claimed_pt(tx: float, ty: float) -> bool:
         if not claimed_tok_pts:
             return False
-        return any(math.hypot(tx - px, ty - py) <= 18.0 for px, py in claimed_tok_pts)
+        return any(math.hypot(tx - px, ty - py) <= claimed_tol for px, py in claimed_tok_pts)
 
     # Gather candidate OCR tokens around (cx, cy)
-    search_r = max(78.0, r * 6.5)
-    strip_r = max(180.0, r * 14.0) if is_strip_terminal else search_r
+    search_r = max(1.15 * symbol_px, r * 6.5)
+    strip_r = max(2.65 * symbol_px, r * 14.0) if is_strip_terminal else search_r
 
     near_toks: List[Tuple[float, str, float, float, float, int, bool]] = []  # (dist, text, score, tx, ty, tidx, is_val)
     for tidx, tok in enumerate(ocr_tokens):
@@ -1230,9 +1317,9 @@ def _match_label_for_terminal(
     def _pick_best(
         cands: List[Tuple[float, str, float, float, float, int, bool]],
     ) -> Tuple[Optional[str], Optional[str], str, float, float, Tuple[int, ...], Tuple[Tuple[float, float], ...]]:
-        # Evaluate single tokens AND tightly paired compound tokens (e.g. "25" + "S.MET", "T.P." + "31", "300" + "(75)")
+        # Evaluate single tokens AND tightly paired compound tokens (e.g. "25" + "S.MET", "T.P." + "31")
         scored: List[Tuple[float, Optional[str], str, str, float, float, Tuple[int, ...], Tuple[Tuple[float, float], ...]]] = []
-        short_tag_max_d = max(54.0, r * 5.2)
+        short_tag_max_d = strip_r if is_strip_terminal else max(0.80 * symbol_px, r * 5.2)
         # Single tokens
         for d, txt, sc, tx, ty, tidx, is_val_tok in cands:
             allow_short = (d <= short_tag_max_d and sc >= 0.55)
@@ -1241,11 +1328,11 @@ def _match_label_for_terminal(
                 # Strong preference for a pin number centered INSIDE a circled-number terminal post
                 inside_bonus = 45.0 if (pnum is not None and d <= max(8.0, r * 0.65)) else 0.0
                 t_up = txt.strip().upper().replace(".", "")
-                is_known = t_up in _KNOWN_PORT_TAGS
-                is_multi_tag = (not pnum) and (2 <= len(t_up) <= 4)
-                # Balanced preference: numeric pins & known/multi-char port tags tie cleanly by distance,
+                is_core = (t_up in _CORE_IO_TAGS) or bool(_POWER_RAIL_RE.fullmatch(t_up))
+                is_multi_tag = (not pnum) and (2 <= len(t_up) <= 6)
+                # Balanced preference: numeric pins & core/multi-char port tags tie cleanly by distance,
                 # while OCR tokens classified as component values get a mild tie-break penalty (+8px).
-                num_bonus = 6.0 if (pnum is not None or is_known) else (4.0 if is_multi_tag else 0.0)
+                num_bonus = 6.0 if (pnum is not None or is_core) else (4.0 if is_multi_tag else 0.0)
                 val_pen = 8.0 if is_val_tok else 0.0
                 rank = d + val_pen - inside_bonus - num_bonus - 10.0 * sc
                 scored.append((rank, pnum, lname, txt, sc, d, (tidx,) if tidx >= 0 else (), ((tx, ty),)))
@@ -1255,23 +1342,33 @@ def _match_label_for_terminal(
             d1, t1, s1, x1, y1, ti1, _ = cands[i]
             for j in range(i + 1, n_c):
                 d2, t2, s2, x2, y2, ti2, _ = cands[j]
-                if math.hypot(x1 - x2, y1 - y2) > max(105.0, r * 7.2):
+                if math.hypot(x1 - x2, y1 - y2) > max(1.55 * symbol_px, r * 7.2):
                     continue
-                # Never fuse two unrelated bare pin numbers (e.g. "4" + "5" -> "45") unless "300" + "75"!
+                # Never fuse two unrelated bare pin numbers (e.g. "4" + "5" -> "45")
                 t1_c, t2_c = t1.strip().strip("()."), t2.strip().strip("().")
-                if t1_c.isdigit() and t2_c.isdigit() and {t1_c, t2_c} != {"300", "75"}:
+                if t1_c.isdigit() and t2_c.isdigit():
+                    continue
+                # Only pair two non-numeric tokens when they sit on the SAME horizontal text line
+                # (prevents vertically stacked column labels like "B" above "FM" from fusing!).
+                has_digit_part = t1_c.isdigit() or t2_c.isdigit()
+                same_h_line = abs(y1 - y2) <= max(12.0, r * 0.85)
+                if not has_digit_part and not same_h_line:
                     continue
                 # Order left-to-right or top-to-bottom
                 if abs(y1 - y2) <= max(20.0, r * 1.5):
                     comb = f"{t1} {t2}" if x1 <= x2 else f"{t2} {t1}"
                 else:
                     comb = f"{t1} {t2}" if y1 <= y2 else f"{t2} {t1}"
-                pnum, lname = _normalize_port_label(comb)
-                if lname is not None:
-                    d_pair = min(d1, d2)
+                d_pair = min(d1, d2)
+                pnum, lname = _normalize_port_label(
+                    comb, allow_short_terminal_tag=(d_pair <= short_tag_max_d)
+                )
+                # Require the compound pair to actually preserve BOTH pieces (never award a
+                # compound bonus when the trailing token was discarded into a bare PIN_N!)
+                if lname is not None and not (pnum is not None and lname == f"PIN_{pnum}"):
                     sc_pair = 0.5 * (s1 + s2)
                     tids = tuple(t for t in (ti1, ti2) if t >= 0)
-                    # Strong preference for rich compound labels ("25 S.MET", "26 MUT", "T.P. 31", "300 (75)")
+                    # Strong preference for rich compound labels ("25 S.MET", "26 MUT", "T.P. 31")
                     rank = d_pair - 40.0 - 10.0 * sc_pair
                     scored.append((rank, pnum, lname, comb, sc_pair, d_pair, tids, ((x1, y1), (x2, y2))))
 
@@ -1490,9 +1587,12 @@ def _detect_boundary_wire_ports(
             if pnum is not None and lname == f"PIN_{pnum}":
                 if d_along > min(along_max, 84.0) or d_perp > min(perp_max, 38.0):
                     continue
-            # Reject GND 3-bar hatch strokes misread as '77' / '777'
-            if _is_gnd_hatch_77(pnum, lname, tok.cx, tok.cy, gnd_boxes) or _is_gnd_hatch_77(pnum, lname, bx, by, gnd_boxes):
-                continue
+            # Reject non-GND tokens or boundary tips sitting on a detected GND symbol
+            if gnd_boxes and lname.upper() not in ("GND", "EARTH"):
+                if _point_near_gnd_box(tok.cx, tok.cy, gnd_boxes, margin_frac=0.35) or _point_near_gnd_box(
+                    bx, by, gnd_boxes, margin_frac=0.30
+                ):
+                    continue
             # Reject single-digit '1'/'0' noise on arbitrary boundary wires (often stray vertical bars)
             if pnum in ("0", "1") and len(tok.text.strip()) <= 2:
                 continue
@@ -1526,8 +1626,11 @@ def _detect_boundary_wire_ports(
                     # Never fabricate a bare `PIN_XX` port from local edge-crop noise!
                     if pnum is not None and lname == f"PIN_{pnum}":
                         continue
-                    if _is_gnd_hatch_77(pnum, lname, gx, gy, gnd_boxes) or _is_gnd_hatch_77(pnum, lname, bx, by, gnd_boxes):
-                        continue
+                    if gnd_boxes and lname.upper() not in ("GND", "EARTH"):
+                        if _point_near_gnd_box(gx, gy, gnd_boxes, margin_frac=0.35) or _point_near_gnd_box(
+                            bx, by, gnd_boxes, margin_frac=0.30
+                        ):
+                            continue
                     if comp_boxes and _point_in_boxes(gx, gy, comp_boxes, pad=16.0):
                         continue
                     d_euc = math.hypot(gx - bx, gy - by)
@@ -1630,38 +1733,44 @@ def detect_external_edge_ports(
     if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
         wire_bin[dotted_mask > 0] = 0
 
-    comp_boxes, mag_boxes, ic_boxes, ic_badges = _element_exclusion_boxes(elements)
+    sym_px = _resolve_symbol_px(elements)
+    comp_boxes, mag_boxes, ic_boxes, ic_badges = _element_exclusion_boxes(elements, symbol_px=sym_px)
     gnd_boxes = _gnd_exclusion_boxes(elements)
-    # Filter out GND hatch / DC bias voltage tokens before terminal matching
+    # Filter out GND hatch / DC bias voltage tokens and OCR artifacts sitting directly on detected GND symbols
     clean_ocr_tokens = [
         t for t in ocr_tokens
         if not (getattr(t, "extra", None) or {}).get("gnd_hatch_artifact")
         and not (getattr(t, "extra", None) or {}).get("dc_voltage_note")
         and not (getattr(t, "extra", None) or {}).get("dc_voltage_callout")
+        and not (
+            gnd_boxes
+            and (t.text or "").strip().upper() not in ("GND", "EARTH", "0V")
+            and _point_near_gnd_box(float(t.cx), float(t.cy), gnd_boxes, margin_frac=0.35)
+        )
     ]
     cands = _detect_terminal_post_candidates(
-        bin_u8, wire_bin, sw, comp_boxes, mag_boxes, clean_ocr_tokens
+        bin_u8, wire_bin, sw, comp_boxes, mag_boxes, clean_ocr_tokens, symbol_px=sym_px
     )
     # Reject solid black junction dots (`●`) hollowed out by adaptive thresholding in `bin_u8`
-    # and candidates sitting directly on detected 3-bar GND symbols!
+    # and candidates sitting directly on detected GND symbols!
     cands = [
         c
         for c in cands
         if not _is_solid_dot_not_hollow_post(gray, bin_u8, float(c["cx"]), float(c["cy"]), float(c["r"]))
-        and not (gnd_boxes and _point_in_boxes(float(c["cx"]), float(c["cy"]), gnd_boxes, pad=12.0))
+        and not (gnd_boxes and _point_near_gnd_box(float(c["cx"]), float(c["cy"]), gnd_boxes, margin_frac=0.30))
     ]
-    # Reject kissing coil-loop chains (2+ small r<9.5 circles spaced <3.2*r center-to-center,
-    # e.g. inductor windings at the bottom of pioneer_sx750_val_001_ic)
+    # Reject kissing coil-loop chains (2+ compact circles spaced <3.2*r center-to-center)
+    coil_r_cap = max(8.5, min(11.0, 0.14 * sym_px))
     if len(cands) >= 2:
         _coil_chain_drop: Set[int] = set()
         for i in range(len(cands)):
-            if float(cands[i]["r"]) >= 9.5:
+            if float(cands[i]["r"]) >= coil_r_cap:
                 continue
             close_same = [
                 j
                 for j in range(len(cands))
                 if j != i
-                and float(cands[j]["r"]) < 9.5
+                and float(cands[j]["r"]) < coil_r_cap
                 and math.hypot(float(cands[i]["cx"]) - float(cands[j]["cx"]), float(cands[i]["cy"]) - float(cands[j]["cy"]))
                 <= 3.2 * max(float(cands[i]["r"]), float(cands[j]["r"]))
             ]
@@ -1675,7 +1784,7 @@ def detect_external_edge_ports(
         cands = [
             c
             for c in cands
-            if not _near_ic_perimeter_or_badge(float(c["cx"]), float(c["cy"]), ic_boxes, ic_badges)
+            if not _near_ic_perimeter_or_badge(float(c["cx"]), float(c["cy"]), ic_boxes, ic_badges, symbol_px=sym_px)
         ]
 
     # Also detect circled-number board terminal posts (`⑦`, `⑧`, `52`) whose interior digit
@@ -1683,6 +1792,7 @@ def detect_external_edge_ports(
     circled_cands = _detect_circled_number_posts(
         gray, bin_u8, wire_bin, sw, clean_ocr_tokens,
         comp_boxes, mag_boxes, ic_boxes, ic_badges, gnd_boxes, cands,
+        symbol_px=sym_px,
     )
     if circled_cands:
         cands.extend(circled_cands)
@@ -1695,6 +1805,7 @@ def detect_external_edge_ports(
     #     at least 1 real attached electrical wire, and zero overlap with existing
     #     circuit component bodies, GND symbols, coils, or IC/op-amp pin badges.
     if vision_ext_ports:
+        max_vis_r = max(28.0, 0.48 * sym_px)
         for vdet in vision_ext_ports:
             vconf = float(getattr(vdet, "confidence", 0.0) or 0.0)
             if vconf < 0.35:
@@ -1704,7 +1815,7 @@ def detect_external_edge_ports(
                 continue
             vcx = float(getattr(vdet, "cx", vbx + 0.5 * vbw))
             vcy = float(getattr(vdet, "cy", vby + 0.5 * vbh))
-            vr = max(5.0, min(32.0, 0.5 * max(float(vbw), float(vbh))))
+            vr = max(5.0, min(max_vis_r, 0.5 * max(float(vbw), float(vbh))))
 
             # Use predicted pin keypoint `(kp.x, kp.y)` when confident and inside/near bbox
             vpx, vpy = vcx, vcy
@@ -1717,12 +1828,12 @@ def detect_external_edge_ports(
                 if kconf >= 0.30 and math.hypot(kx - vcx, ky - vcy) <= max(12.0, vr * 1.4):
                     vpx, vpy = kx, ky
 
-            # Never turn an existing component body (transistor, meter, coil, GND, IC/opamp badge) into a port
+            # Never turn an existing component body (transistor, meter, coil, crystal, GND, IC/opamp badge) into a port
             if (
                 _point_in_boxes(vcx, vcy, comp_boxes, pad=4.0)
                 or _point_in_boxes(vcx, vcy, mag_boxes, pad=max(14.0, vr * 1.4))
-                or (gnd_boxes and _point_in_boxes(vcx, vcy, gnd_boxes, pad=12.0))
-                or _near_ic_perimeter_or_badge(vcx, vcy, ic_boxes, ic_badges)
+                or (gnd_boxes and _point_near_gnd_box(vcx, vcy, gnd_boxes, margin_frac=0.30))
+                or _near_ic_perimeter_or_badge(vcx, vcy, ic_boxes, ic_badges, symbol_px=sym_px)
             ):
                 continue
 
@@ -1815,14 +1926,7 @@ def detect_external_edge_ports(
     edge_margin_x = max(56.0, w * 0.14)
     edge_margin_y = max(56.0, h * 0.14)
     # Scale-relative radius floor for collinear board-edge columns / terminal strips
-    # (scales with component size so compact 7-9px columns on dense 1024px scans are cleanly grouped!)
-    _reg_spans = [
-        max(el.bbox[2], el.bbox[3])
-        for el in elements
-        if el.comp_type not in ("gnd", "ic", "opamp", "opamp2", "ext_port") and max(el.bbox[2], el.bbox[3]) > 0
-    ]
-    _med_comp_span = float(np.median(_reg_spans)) if _reg_spans else 0.0
-    min_col_r = max(6.5, min(8.5, 0.16 * _med_comp_span)) if _med_comp_span > 0.0 else 7.5
+    min_col_r = max(6.5, min(8.5, 0.14 * sym_px))
     strip_indices: Set[int] = set()
     board_col_indices: Set[int] = set()
     for i in range(len(cands)):
@@ -2019,6 +2123,7 @@ def detect_external_edge_ports(
             enable_local_ocr=enable_local_ocr,
             ocr_budget=ocr_budget,
             claimed_tok_pts=claimed_tok_pts,
+            symbol_px=sym_px,
         )
 
         # Circled-number post fallback: preserve its interior digit if label matching didn't claim it
@@ -2026,13 +2131,9 @@ def detect_external_edge_ports(
             cnum = str(c["circled_num"]).strip()
             pnum, lname, raw_t, ocr_sc = cnum, f"PIN_{cnum}", cnum, 0.88
 
-        # Never emit a GND hatch stroke misread as PIN_77 / 77_R
-        if _is_gnd_hatch_77(pnum, lname, cx, cy, gnd_boxes):
-            pnum, lname, raw_t, ocr_sc = None, None, "", 0.0
-
         # Standalone interior circles (unless fused hollow post with YOLO >= 0.55 or circled-number)
         # NEVER get an unlabeled EXT_N fallback, and require a rich terminal label (explicit terminal
-        # ID like N901/TP1/TP, known multi-char port tag, or >=2-digit pin) so stray single digits
+        # ID like N901/TP1/TP, core multi-char port tag, rail, or >=2-digit pin) so stray single digits
         # ('1'..'9') near interior components never spawn fake ports!
         if standalone_interior and not is_fused_post:
             if lname is None:
@@ -2041,8 +2142,12 @@ def detect_external_edge_ports(
             is_bare_1letter = (len(lname) == 1 and r < 12.0)
             if is_bare_1digit or is_bare_1letter:
                 continue
-            # Compact r<10 standalone 1-wire posts require an explicit known multi-char port tag (e.g. TP)
-            if r < 10.0 and (lname not in _KNOWN_PORT_TAGS and not _TERMINAL_ID_RE.match(lname)):
+            # Compact r<10 standalone 1-wire posts require an explicit core multi-char port/rail/ID tag
+            if r < 10.0 and (
+                lname not in _CORE_IO_TAGS
+                and not _POWER_RAIL_RE.fullmatch(lname)
+                and not _TERMINAL_ID_RE.fullmatch(lname)
+            ):
                 continue
 
         # Border, terminal-strip, anchored collinear board-column, and fused hollow posts keep EXT_N fallback
@@ -2112,11 +2217,12 @@ def detect_external_edge_ports(
     # Sort deterministically (top-to-bottom bands, left-to-right)
     ports.sort(key=lambda p: (int(p.y // 32), int(p.x)))
 
-    # Deduplicate tightly stacked ports within 20px (preferring higher confidence / named posts)
+    # Deduplicate tightly stacked ports within scale-relative radius (preferring higher confidence / named posts)
+    dedup_r = max(16.0, 0.30 * sym_px)
     if len(ports) >= 2:
         dedup_ports: List[ExternalPort] = []
         for p in sorted(ports, key=lambda ep: (1 if ep.kind == "terminal_post" else 0, ep.confidence), reverse=True):
-            if any(math.hypot(p.center_x - q.center_x, p.center_y - q.center_y) <= 20.0 for q in dedup_ports):
+            if any(math.hypot(p.center_x - q.center_x, p.center_y - q.center_y) <= dedup_r for q in dedup_ports):
                 continue
             dedup_ports.append(p)
         ports = sorted(dedup_ports, key=lambda p: (int(p.y // 32), int(p.x)))
@@ -2127,13 +2233,12 @@ def detect_external_edge_ports(
     counts: Dict[str, int] = defaultdict(int)
     for p in ports:
         p.base_label = p.label_name
-        key = p.label_name.upper()
-        if key not in _GLOBAL_PORT_NAMES:
-            counts[key] += 1
+        if not _is_global_port_name(p.label_name):
+            counts[p.label_name.upper()] += 1
     seen_idx: Dict[str, int] = defaultdict(int)
     for p in ports:
         key = p.label_name.upper()
-        if key not in _GLOBAL_PORT_NAMES and counts[key] > 1:
+        if not _is_global_port_name(p.label_name) and counts[key] > 1:
             seen_idx[key] += 1
             p.label_name = f"{p.label_name}_{seen_idx[key]}"
 

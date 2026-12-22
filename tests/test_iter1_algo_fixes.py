@@ -7,7 +7,7 @@ import numpy as np
 from backend.erc_validator import run_erc
 from backend.models import ComponentModel, SchematicModel, WireModel
 from backend.netlist import generate_spice_netlist
-from backend.vector_decomp.external_ports import _is_gnd_hatch_77, detect_external_edge_ports
+from backend.vector_decomp.external_ports import _point_near_gnd_box, detect_external_edge_ports
 from backend.vector_decomp.graph_tracer import GraphTraceResult, PinTouch, _assign_2pin_along_world_axis
 from backend.vector_decomp.ic_pin_extractor import (
     _fit_opamp_triangle_geom,
@@ -180,12 +180,12 @@ def test_unique_refdes_enforcement_in_ocr_annotator():
 
 
 def test_gnd_hatch_77_rejection_and_interior_fake_ext_port_guards():
-    """Target 2: GND '77' hatch strokes and large hollow interior squares must never become ext_ports."""
+    """Target 2: GND symbol regions (geometric exclusion) and large hollow interior squares must never become ext_ports."""
     gnd_boxes = [(300, 300, 26, 20)]
-    assert _is_gnd_hatch_77("77", "PIN_77", 315.0, 320.0, gnd_boxes) is True
-    assert _is_gnd_hatch_77("777", None, 310.0, 310.0, gnd_boxes) is True
-    assert _is_gnd_hatch_77("77", "PIN_77", 900.0, 900.0, gnd_boxes) is False
-    assert _is_gnd_hatch_77("12", "PIN_12", 315.0, 320.0, gnd_boxes) is False
+    # Geometric GND exclusion rejects ANY OCR artifact sitting on/near a GND symbol regardless of string
+    assert _point_near_gnd_box(315.0, 320.0, gnd_boxes) is True
+    assert _point_near_gnd_box(310.0, 310.0, gnd_boxes) is True
+    assert _point_near_gnd_box(900.0, 900.0, gnd_boxes) is False
 
     # Build a synthetic schematic image containing:
     #  - a 62x62 hollow interior square box (like ceramic filter CF102) at center (400, 400)

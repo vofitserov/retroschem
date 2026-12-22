@@ -609,47 +609,37 @@ def _discover_dip_interior_digit_pins(
     gray: np.ndarray,
     binary: np.ndarray,
     frame: Tuple[int, int, int, int],
+    *,
+    populated_sides: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Discover printed interior pin numbers along the clean inner perimeter bands
-    of a rectangular DIP/SIP IC box (top/bottom for horizontal DIP, left/right
-    for vertical DIP) and recognize all of them in a single batched CRNN call.
+    Discover printed interior pin numbers along the inner perimeter bands
+    of a rectangular IC box and assign each interior digit strictly to its
+    nearest populated wall regardless of box aspect ratio, recognizing all
+    crops in a single batched CRNN call.
 
-    Captures even unwired NC pins (e.g. Pioneer HA1137 pin 15) and pin columns
-    where exterior DC voltage text crowds the wire.
+    When `populated_sides` is omitted/empty, scans all 4 inner bands (T/B/L/R)
+    and assigns every digit to its strictly closest wall. When `populated_sides`
+    is supplied (e.g. from detected exterior/NN leads), restricts to those
+    populated walls so corner pin digits on a 2-sided DIP are never dumped onto
+    an unwired orthogonal end wall.
     """
     ih, iw = gray.shape[:2]
     x0, y0, bw, bh = frame
     x1, y1 = x0 + bw, y0 + bh
-    horiz = bw >= bh
-    near_square = (max(bw, bh) / float(max(1, min(bw, bh)))) <= 1.35
 
+    active_walls = set(populated_sides) if populated_sides else {"T", "B", "L", "R"}
     band_entries: List[Tuple[str, float, float, np.ndarray]] = []  # (side, gx, gy, gray_crop)
 
-    if near_square:
-        # Compact 4-sided square IC (e.g. Pioneer TA7061AP): scan all 4 inner bands and
-        # assign each interior digit to its strictly closest wall (T/B/L/R) so L/R pins
-        # near the corners are never dumped onto T/B!
-        band_h = max(22, min(42, int(bh * 0.30)))
-        band_w = max(22, min(42, int(bw * 0.30)))
-        sides_spec = [
-            ("T", x0 + 6, y0 + 5, x1 - 6, min(y1 - 6, y0 + band_h), float(y0)),
-            ("B", x0 + 6, max(y0 + 6, y1 - band_h), x1 - 6, y1 - 5, float(y1)),
-            ("L", x0 + 5, y0 + 6, min(x1 - 6, x0 + band_w), y1 - 6, float(x0)),
-            ("R", max(x0 + 6, x1 - band_w), y0 + 6, x1 - 5, y1 - 6, float(x1)),
-        ]
-    elif horiz:
-        band_h = max(22, min(46, int(bh * 0.32)))
-        sides_spec = [
-            ("T", x0 + 6, y0 + 5, x1 - 6, min(y1 - 6, y0 + band_h), float(y0)),
-            ("B", x0 + 6, max(y0 + 6, y1 - band_h), x1 - 6, y1 - 5, float(y1)),
-        ]
-    else:
-        band_w = max(22, min(48, int(bw * 0.32)))
-        sides_spec = [
-            ("L", x0 + 5, y0 + 6, min(x1 - 6, x0 + band_w), y1 - 6, float(x0)),
-            ("R", max(x0 + 6, x1 - band_w), y0 + 6, x1 - 5, y1 - 6, float(x1)),
-        ]
+    band_h = max(22, min(46, int(bh * 0.30)))
+    band_w = max(22, min(46, int(bw * 0.30)))
+    all_sides_spec = [
+        ("T", x0 + 6, y0 + 5, x1 - 6, min(y1 - 6, y0 + band_h), float(y0)),
+        ("B", x0 + 6, max(y0 + 6, y1 - band_h), x1 - 6, y1 - 5, float(y1)),
+        ("L", x0 + 5, y0 + 6, min(x1 - 6, x0 + band_w), y1 - 6, float(x0)),
+        ("R", max(x0 + 6, x1 - band_w), y0 + 6, x1 - 5, y1 - 6, float(x1)),
+    ]
+    sides_spec = [spec for spec in all_sides_spec if spec[0] in active_walls]
 
     for side, xa, ya, xb, yb, border_coord in sides_spec:
         xa_c, ya_c = max(0, xa), max(0, ya)
@@ -662,7 +652,7 @@ def _discover_dip_interior_digit_pins(
 
         # Merge two-digit pairs (e.g. `1 5` -> `15`) horizontally while keeping adjacent pins separate
         is_tb = side in ("T", "B")
-        merge_kx = 7 if (horiz and not near_square) else 5
+        merge_kx = 7 if is_tb else 5
         merged = cv2.dilate(sub_bin, np.ones((3, merge_kx), np.uint8))
         n_lbl, _, stats, cents = cv2.connectedComponentsWithStats(merged, connectivity=8)
 
@@ -673,18 +663,25 @@ def _discover_dip_interior_digit_pins(
             area = int(stats[lid, cv2.CC_STAT_AREA])
             lx = int(stats[lid, cv2.CC_STAT_LEFT])
             ly = int(stats[lid, cv2.CC_STAT_TOP])
-            # Filter out tiny specks, long internal schematic words (`HA1137`), or frame-touching artifacts
+            # Filter out tiny specks, long internal part names, or frame-touching artifacts
             if ch < 9 or cw < 6 or area < 35:
                 continue
             if cw > 56 or ch > max(38, band_max_h):
                 continue
             cx = xa_c + float(cents[lid][0])
             cy = ya_c + float(cents[lid][1])
-            if near_square:
-                # Only keep glyph on the wall it is strictly closest to!
-                d_walls = {"T": abs(cy - y0), "B": abs(y1 - cy), "L": abs(cx - x0), "R": abs(x1 - cx)}
-                if min(d_walls, key=lambda k: d_walls[k]) != side:
-                    continue
+            # Assign every interior digit strictly to its nearest populated wall regardless of aspect ratio.
+            d_walls = {
+                s: (
+                    abs(cy - y0) if s == "T"
+                    else abs(y1 - cy) if s == "B"
+                    else abs(cx - x0) if s == "L"
+                    else abs(x1 - cx)
+                )
+                for s in active_walls
+            }
+            if min(d_walls, key=lambda k: d_walls[k]) != side:
+                continue
             # Undo dilation padding to crop the crisp raw glyph
             gx0 = max(xa_c, xa_c + lx - 2)
             gy0 = max(ya_c, ya_c + ly - 2)
@@ -979,13 +976,13 @@ def _fit_opamp_triangle_geom(
     best_fb_score = -1e9
     for va_c, vb_c, vp_c, adir_c in fb_cands:
         covs = _measure_triangle_wall_coverage(binary, va_c, vb_c, vp_c)
-        # Aspect-aware consistency prior: tall boxes (`bh >= 1.25*bw`, e.g. Yamaha uPC-16C)
-        # strongly favor vertical-base R/L op-amps; wide boxes (`bw >= 1.35*bh`) favor U/D.
-        asp_bonus = 0.0
-        if adir_c in ("R", "L") and bh >= 1.25 * max(1, bw):
-            asp_bonus = 0.14
-        elif adir_c in ("U", "D") and bw >= 1.35 * max(1, bh):
-            asp_bonus = 0.14
+        # Smooth, symmetric geometric shape prior: standard isosceles op-amp triangles
+        # have base >= altitude (equilateral ratio = 2/sqrt(3) ≈ 1.155); smoothly prefer
+        # orientations whose base lies along the longer bbox axis with no step cliffs.
+        base_len_c = float(bh) if adir_c in ("R", "L") else float(bw)
+        alt_len_c = float(bw) if adir_c in ("R", "L") else float(bh)
+        base_ratio = base_len_c / max(1.0, alt_len_c)
+        shape_prior = 0.12 * max(0.0, min(1.0, (base_ratio - 1.0) / 0.5))
         # Slight tie-break toward stronger flat-base edge ink
         edge_bonus = 0.0
         if adir_c == "R" and left_ink > right_ink * 1.15:
@@ -996,7 +993,7 @@ def _fit_opamp_triangle_geom(
             edge_bonus = 0.06
         elif adir_c == "U" and bot_ink > top_ink * 1.15:
             edge_bonus = 0.06
-        sc_c = float(min(covs)) + 0.65 * (sum(covs) / 3.0) + 0.25 * float(covs[0]) + asp_bonus + edge_bonus
+        sc_c = float(min(covs)) + 0.65 * (sum(covs) / 3.0) + 0.25 * float(covs[0]) + shape_prior + edge_bonus
         if sc_c > best_fb_score:
             best_fb_score = sc_c
             best_fb = (va_c, vb_c, vp_c, adir_c, covs)
@@ -1895,22 +1892,32 @@ def _fit_dip_pin_sequence(
 ) -> None:
     """
     Complete and validate pin numbers along opposing parallel DIP IC sides
-    (T/B for horizontal DIP, L/R for vertical DIP, or single-row SIP) using
-    maximum-agreement arithmetic progression fitting over OCR-read digits.
+    (or single-row SIP) using maximum-agreement arithmetic progression fitting
+    over OCR-read digits.
+
+    Gated purely on populated-side geometry: requires 0 orthogonal populated sides
+    (so 3-sided and 4-sided ICs of ANY aspect ratio are never forced into a 2-sided
+    DIP progression), and 2-sided DIP pairing requires >=2 pins on both opposing sides.
     """
-    bx, by, bw, bh = frame
-    # Never run 2-sided DIP arithmetic sequence filling on compact 4-sided square ICs
-    # (e.g. Pioneer TA7061AP where pins sit on all 4 sides L/R/T/B!).
-    active_sides = {ld["side"] for ld in leads}
-    if (max(bw, bh) / float(max(1, min(bw, bh)))) <= 1.35 and len(active_sides) >= 3:
+    _ = frame
+    t_leads = sorted([ld for ld in leads if ld["side"] == "T"], key=lambda d: d["x"])
+    b_leads = sorted([ld for ld in leads if ld["side"] == "B"], key=lambda d: d["x"])
+    l_leads = sorted([ld for ld in leads if ld["side"] == "L"], key=lambda d: d["y"])
+    r_leads = sorted([ld for ld in leads if ld["side"] == "R"], key=lambda d: d["y"])
+
+    tb_pop = int(bool(t_leads)) + int(bool(b_leads))
+    lr_pop = int(bool(l_leads)) + int(bool(r_leads))
+
+    if tb_pop > 0 and lr_pop > 0:
         return
-    horiz = bw >= bh
-    if horiz:
-        side_a = sorted([ld for ld in leads if ld["side"] == "T"], key=lambda d: d["x"])
-        side_b = sorted([ld for ld in leads if ld["side"] == "B"], key=lambda d: d["x"])
+    if tb_pop > 0:
+        horiz = True
+        side_a, side_b = t_leads, b_leads
+    elif lr_pop > 0:
+        horiz = False
+        side_a, side_b = l_leads, r_leads
     else:
-        side_a = sorted([ld for ld in leads if ld["side"] == "L"], key=lambda d: d["y"])
-        side_b = sorted([ld for ld in leads if ld["side"] == "R"], key=lambda d: d["y"])
+        return
 
     na, nb = len(side_a), len(side_b)
     if na == 0 and nb == 0:
@@ -2588,7 +2595,8 @@ def _detect_nn_pin_circular_badge(
         return False, 0.0, None
 
     roi_b = (clean_bin[ry0:ry1, rx0:rx1] > 0).astype(np.uint8) * 255
-    dil_k = 5 if (forced_radius or d_min) >= 36.0 else 3
+    ref_d = float(forced_radius) if forced_radius is not None else d_min
+    dil_k = max(3, min(7, int(round(0.08 * ref_d)) | 1))
     roi_dil = cv2.dilate(roi_b, np.ones((dil_k, dil_k), dtype=np.uint8))
     lcx, lcy = px - rx0, py - ry0
     rh, rw = roi_dil.shape[:2]
@@ -2615,13 +2623,14 @@ def _detect_nn_pin_circular_badge(
             best_qmin = q_min
             best_r = r_c
 
+    # Smooth badge-scale factor in [0, 1] replacing hard pixel radius cliffs:
+    # compact rings require tighter coverage; larger circled badges tolerate thinner stroke/rim gaps.
+    r_t = max(0.0, min(1.0, (best_r - 12.0) / 14.0))
     if forced_radius is not None:
         min_cov_req, min_quad_req = 0.54, 0.30
-    elif best_r >= 20.0:
-        # Large Toshiba circled badges (r=20..55px) never occur on plain DIP wall leads
-        min_cov_req, min_quad_req = 0.68, 0.33
     else:
-        min_cov_req, min_quad_req = 0.78, 0.50
+        min_cov_req = 0.78 - 0.10 * r_t
+        min_quad_req = 0.50 - 0.17 * r_t
     if best_cov < min_cov_req or best_qmin < min_quad_req:
         return False, 0.0, None
 
@@ -2632,29 +2641,29 @@ def _detect_nn_pin_circular_badge(
     patch = gray[iy0:iy1, ix0:ix1]
     if patch.size == 0 or float(np.percentile(patch, 75)) < 165.0:
         return False, 0.0, None
-    # On an un-forced check, also verify the inner annulus (0.62*R..0.80*R) is predominantly bright paper
-    # rather than a thick straight IC frame wall + perpendicular wire running straight through `(px, py)`.
-    if forced_radius is None and best_r < 24.0:
+    # On un-forced compact checks, verify the inner annulus (0.70*R) is predominantly bright paper
+    # rather than a straight IC frame wall + perpendicular wire running straight through `(px, py)`.
+    if forced_radius is None and r_t < 0.85:
         ann_r = 0.70 * best_r
         axs = np.round(lcx + ann_r * cos_a).astype(np.int32)
         ays = np.round(lcy + ann_r * sin_a).astype(np.int32)
         aval = (axs >= 0) & (axs < rw) & (ays >= 0) & (ays < rh)
         if int(aval.sum()) >= 16:
             ann_ink = float((roi_b[ays[aval], axs[aval]] > 0).mean())
-            if ann_ink > 0.34:
+            if ann_ink > (0.34 + 0.14 * r_t):
                 return False, 0.0, None
 
-    # Build clean circular-masked crop (`0.85 * R` for large Toshiba badges so leading `'1'`
-    # in two-digit badges `13/15/16` is NEVER clipped, white paper outside for strip_borders=False OCR)
+    # Build clean circular-masked crop (smoothly widens from 0.80*R to 0.85*R on larger badges so
+    # leading '1' in two-digit badges is never clipped; white paper outside for strip_borders=False OCR)
     r_crop = int(math.ceil(best_r)) + 2
     cy0, cy1 = max(0, int(round(py)) - r_crop), min(ih, int(round(py)) + r_crop + 1)
     cx0, cx1 = max(0, int(round(px)) - r_crop), min(iw, int(round(px)) + r_crop + 1)
     raw_c = gray[cy0:cy1, cx0:cx1].copy()
-    outer_r = round(float(max(7.0, min(75.0, best_r + (2.5 if best_r >= 24.0 else 1.5)))), 1)
+    outer_r = round(float(max(7.0, best_r + 1.5 + 1.0 * r_t)), 1)
     if raw_c.size == 0:
         return True, outer_r, None
     yy, xx = np.ogrid[cy0:cy1, cx0:cx1]
-    r_mask = max(4.0, best_r * (0.85 if best_r >= 24.0 else 0.80))
+    r_mask = max(4.0, best_r * (0.80 + 0.05 * r_t))
     outside = ((xx - px) ** 2 + (yy - py) ** 2) > (r_mask * r_mask)
     raw_c[outside] = 255
     return True, outer_r, raw_c
@@ -3162,22 +3171,43 @@ def _nn_rect_badge_leads(
     return (fx0_r, fy0_r, fbw_r, fbh_r), rec_leads, None, True
 
 
+def _estimate_nn_pin_pitch(parsed: Sequence[Dict[str, Any]]) -> float:
+    """Estimate median nearest-neighbor spacing between detected IC pin centers."""
+    n = len(parsed)
+    if n < 2:
+        return 0.0
+    pts = [(float(ld["x"]), float(ld["y"])) for ld in parsed]
+    nn_dists: List[float] = []
+    for i in range(n):
+        best = min(
+            math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])
+            for j in range(n)
+            if j != i
+        )
+        if best > 2.0:
+            nn_dists.append(best)
+    return float(np.median(nn_dists)) if nn_dists else 0.0
+
+
 def _refine_large_nn_badges(
     ctx: _NNPinCtx,
     parsed: Sequence[Dict[str, Any]],
     med_r: float,
 ) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], Optional[_TriInfo], bool]]:
     """
-    For large circled pin badges (`med_r >= 26px`), re-derive every badge from local white-circle
-    components on the NN-established IC perimeter (exact centers/radii, exit wires, interior OCR).
+    For circled pin badges that are prominent relative to pin pitch & IC span, re-derive
+    every badge from local white-circle components on the NN-established IC perimeter
+    (exact centers/radii, exit wires, interior OCR) using purely `med_r`- and IC-span-relative
+    dimensions (scale-invariant across DPIs).
     Returns a complete result, or None to continue with the NN badges as detected.
     """
     fx0, fy0, fx1, fy1 = ctx.fx0, ctx.fy0, ctx.fx1, ctx.fy1
     iw, ih = ctx.iw, ctx.ih
+    min_ic_span = float(min(ctx.fw, ctx.fh))
     is_tri_like_init = _is_triangle_like(ctx.element)
     px_xs = [float(ld["x"]) for ld in parsed]
     px_ys = [float(ld["y"]) for ld in parsed]
-    pad_b = int(round(max(210.0, med_r * 4.4)))
+    pad_b = int(round(max(med_r * 4.4, 0.35 * min_ic_span)))
     rx0_b = max(0, int(round(min(fx0, min(px_xs)))) - pad_b)
     ry0_b = max(0, int(round(min(fy0, min(px_ys)))) - pad_b)
     rx1_b = min(iw, int(round(max(fx1, max(px_xs)))) + pad_b)
@@ -3185,12 +3215,12 @@ def _refine_large_nn_badges(
     roi_g_b = ctx.gray[ry0_b:ry1_b, rx0_b:rx1_b]
     roi_b_b = (ctx.clean_bin[ry0_b:ry1_b, rx0_b:rx1_b] > 0).astype(np.uint8) * 255
     rh_b, rw_b = roi_b_b.shape[:2]
-    if rh_b < 60 or rw_b < 60:
+    if rh_b < max(32, int(round(med_r * 2.0))) or rw_b < max(32, int(round(med_r * 2.0))):
         return None
-    md_dim = max(38, min(62, int(round(med_r * 1.25))))
-    md_area = max(650, int(round(md_dim * md_dim * 0.36)))
-    d_lo = max(24, int(round(med_r * 1.25)))
-    d_hi = min(145, int(round(med_r * 2.75)))
+    md_dim = max(12, int(round(med_r * 1.25)))
+    md_area = max(64, int(round(md_dim * md_dim * 0.36)))
+    d_lo = max(10, int(round(med_r * 1.25)))
+    d_hi = max(d_lo + 8, int(round(med_r * 2.75)))
     loc_circles = _find_white_circle_badges(
         roi_g_b, roi_b_b, rx0_b, ry0_b, md_dim, md_area, d_lo, d_hi
     )
@@ -3199,17 +3229,17 @@ def _refine_large_nn_badges(
 
     # Keep radius-consistent circles lying on the NN-established IC hull
     rm_c = float(np.median([c[2] for c in loc_circles]))
-    loc_circles = [c for c in loc_circles if abs(c[2] - rm_c) <= max(8.0, 0.30 * rm_c)]
+    loc_circles = [c for c in loc_circles if abs(c[2] - rm_c) <= max(6.0, 0.30 * rm_c)]
     nn_min_x, nn_max_x = min(float(fx0), min(px_xs)), max(float(fx1), max(px_xs))
     nn_min_y, nn_max_y = min(float(fy0), min(px_ys)), max(float(fy1), max(px_ys))
-    margin_c = max(rm_c * 2.65, 130.0)
+    margin_c = max(rm_c * 2.70, 0.22 * min_ic_span)
     loc_circles = [
         c
         for c in loc_circles
         if (nn_min_x - margin_c <= c[0] <= nn_max_x + margin_c)
         and (nn_min_y - margin_c <= c[1] <= nn_max_y + margin_c)
     ]
-    nn_best_c = _match_nn_pins_to_circles(parsed, loc_circles, max(24.0, 1.35 * rm_c))
+    nn_best_c = _match_nn_pins_to_circles(parsed, loc_circles, max(12.0, 1.35 * rm_c))
     if len(nn_best_c) < 2:
         return None
     c_ocr = _recognize_isolated_pin_crops([c[3] for c in loc_circles], max_pin=ctx.max_p, strip_borders=False)
@@ -3241,8 +3271,8 @@ def _rescan_nn_badges_at_median_radius(
                 ld["badge_radius"] = float(r2)
                 b_crop = crop2
                 cur_r = float(r2)
-            elif med_r >= 22.0:
-                # High-res badge IC: enforce uniform badge radius for kissing-badge masking
+            elif len(parsed) >= 4 and med_r >= max(12.0, 0.05 * float(min(ctx.fw, ctx.fh))):
+                # Enforce uniform median badge radius for kissing-badge masking on multi-badge ICs
                 ld["badge_radius"] = round(float(med_r), 1)
                 cur_r = float(med_r)
                 r_crop = int(math.ceil(med_r)) + 2
@@ -3617,7 +3647,17 @@ def _extract_leads_from_vision_ic_pins(
 
     if has_badges:
         med_r = float(np.median(badge_radii))
-        if med_r >= 26.0 and min(ctx.fw, ctx.fh) >= 180:
+        min_span = float(min(ctx.fw, ctx.fh))
+        nn_pitch = _estimate_nn_pin_pitch(parsed)
+        # Trigger white-circle badge refinement via scale-invariant pin-pitch & IC-span ratios
+        # (badges prominent relative to pitch on an IC spanning >= 6 badge radii, above 10px raster floor).
+        is_large_badge_ic = (
+            len(badge_radii) >= 3
+            and med_r >= 10.0
+            and min_span >= 6.0 * med_r
+            and (nn_pitch <= 0.0 or med_r >= 0.25 * nn_pitch)
+        )
+        if is_large_badge_ic:
             refined = _refine_large_nn_badges(ctx, parsed, med_r)
             if refined is not None:
                 return refined
@@ -3876,7 +3916,10 @@ def _complete_nn_rect_ic_leads(
         _reverify_dip_unconnected_leads(lead_bin_ic, leads)
     if _nn_dip_needs_hybrid_completion(leads, frame):
         ext_leads = _detect_rect_perimeter_leads(lead_bin_ic, frame)
-        int_digits = _discover_dip_interior_digit_pins(gray, clean_bin, frame)
+        pop_sides = {ld["side"] for ld in ext_leads} | {ld["side"] for ld in leads}
+        int_digits = _discover_dip_interior_digit_pins(
+            gray, clean_bin, frame, populated_sides=(pop_sides or None)
+        )
         leg_leads = _fuse_rect_leads_and_interior_digits(ext_leads, int_digits, frame)
         _reverify_dip_unconnected_leads(clean_bin, leg_leads)
         if leg_leads:
@@ -3992,7 +4035,10 @@ def _extract_legacy_rect_ic_leads(
     frame = _snap_ic_frame_cached(clean_bin, bbox, snap_cache)[0] if snap_bbox else bbox
     lead_bin = _mask_exterior_alpha_text_for_ic(clean_bin, frame, tokens)
     ext_leads = _detect_rect_perimeter_leads(lead_bin, frame)
-    int_digits = _discover_dip_interior_digit_pins(gray, clean_bin, frame)
+    pop_sides = {ld["side"] for ld in ext_leads}
+    int_digits = _discover_dip_interior_digit_pins(
+        gray, clean_bin, frame, populated_sides=(pop_sides or None)
+    )
     leads = _fuse_rect_leads_and_interior_digits(ext_leads, int_digits, frame)
     _reverify_dip_unconnected_leads(clean_bin, leads)
     return frame, leads
@@ -4117,7 +4163,7 @@ def _match_rect_ic_pin_cands(
     """Greedy nearest pin-digit assignment for each unlabeled rectangular-IC lead."""
     fx0, fy0, fbw, fbh = frame
     fx1, fy1 = fx0 + fbw, fy0 + fbh
-    near_sq_ic = (max(fbw, fbh) / float(max(1, min(fbw, fbh)))) <= 1.35
+    populated_sides = {ld["side"] for ld in leads} or {"T", "B", "L", "R"}
     for ld in leads:
         if ld.get("ocr_pin") is not None:
             continue
@@ -4130,10 +4176,18 @@ def _match_rect_ic_pin_cands(
         best_pin: Optional[int] = None
         best_d = 1e9
         for pval, px, py in pin_cands:
-            # On compact square ICs an interior digit belongs to its closest wall.
-            if near_sq_ic and (fx0 <= px <= fx1 and fy0 <= py <= fy1):
-                d_w = {"T": abs(py - fy0), "B": abs(fy1 - py), "L": abs(px - fx0), "R": abs(fx1 - px)}
-                if d_w[side] > 1.25 * min(d_w.values()):
+            # Assign every interior digit strictly to its closest populated wall regardless of aspect ratio.
+            if fx0 <= px <= fx1 and fy0 <= py <= fy1:
+                d_w = {
+                    s: (
+                        abs(py - fy0) if s == "T"
+                        else abs(fy1 - py) if s == "B"
+                        else abs(px - fx0) if s == "L"
+                        else abs(fx1 - px)
+                    )
+                    for s in populated_sides
+                }
+                if side in d_w and d_w[side] > 1.25 * min(d_w.values()):
                     continue
             if side in ("T", "B"):
                 along, perp = abs(px - lx), abs(py - ly)
@@ -4202,14 +4256,11 @@ def _match_opamp_pin_cands(
     if not (unlabeled_idxs and dedup_cands):
         return
 
-    # When >= 2 digits sit inside the triangle (e.g. TA7060), don't penalize inward tokens.
-    inside_digit_cnt = sum(
-        1
-        for _, px, py in dedup_cands
-        if (fx0 + 4.0) <= px <= (fx1 - 4.0) and (fy0 + 4.0) <= py <= (fy1 - 4.0)
-    )
-    has_interior_op_digits = inside_digit_cnt >= 2
-    max_op_d = max(62.0 if has_interior_op_digits else 52.0, min(84.0, 0.30 * float(max(fbw, fbh))))
+    # Smooth wall-proximity cost (no step switch): exterior digits incur 0 inward penalty,
+    # interior digits hugging the wall within `wall_band` incur minimal penalty, and deeper
+    # interior distractors incur a smooth linear cost proportional to inward depth.
+    max_op_d = max(58.0, min(84.0, 0.30 * float(max(fbw, fbh))))
+    wall_band = max(10.0, 0.08 * float(min(fbw, fbh)))
     n_u = len(unlabeled_idxs)
     n_c = len(dedup_cands)
     big_m = 1e6
@@ -4224,17 +4275,17 @@ def _match_opamp_pin_cands(
             d = math.hypot(px - lx, py - ly)
             if d > max_op_d:
                 continue
-            pen = 0.0
-            if not has_interior_op_digits:
-                # Gentle directional preference along sloped walls: tokens outside the wall win
-                if sd == "B" and py < ly - 10.0:
-                    pen += 14.0
-                elif sd == "T" and py > ly + 10.0:
-                    pen += 14.0
-                elif sd == "L" and px > lx + 14.0:
-                    pen += 14.0
-                elif sd == "R" and px < lx - 14.0:
-                    pen += 14.0
+            if sd == "B":
+                inward_d = max(0.0, ly - py)
+            elif sd == "T":
+                inward_d = max(0.0, py - ly)
+            elif sd == "L":
+                inward_d = max(0.0, px - lx)
+            elif sd == "R":
+                inward_d = max(0.0, lx - px)
+            else:
+                inward_d = 0.0
+            pen = 0.35 * max(0.0, inward_d - wall_band)
             cost[r_i, c_i] = d + pen
 
     row_ind, col_ind = linear_sum_assignment(cost)
