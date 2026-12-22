@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from backend.common.geometry import iou_cover_xywh
 from backend.vector_decomp.diode_verifier import (
     detect_diagonal_bridge_diodes,
     reconcile_diodes_and_polcaps_pixel,
@@ -90,21 +91,10 @@ def _family_of(comp_type: str) -> str:
 
 def _bbox_metrics(b1: BBox, b2: BBox) -> Tuple[float, float, float]:
     """Return (iou, min_area_containment, center_distance) between two (x, y, w, h) bboxes."""
-    x1, y1, w1, h1 = b1
-    x2, y2, w2, h2 = b2
-    ix0 = max(x1, x2)
-    iy0 = max(y1, y2)
-    ix1 = min(x1 + w1, x2 + w2)
-    iy1 = min(y1 + h1, y2 + h2)
-    inter = float(max(0, ix1 - ix0) * max(0, iy1 - iy0))
-    a1 = float(max(1, w1 * h1))
-    a2 = float(max(1, w2 * h2))
-    iou = inter / max(1.0, a1 + a2 - inter)
-    contain = inter / max(1.0, min(a1, a2))
-    c1x, c1y = x1 + 0.5 * w1, y1 + 0.5 * h1
-    c2x, c2y = x2 + 0.5 * w2, y2 + 0.5 * h2
-    cdist = math.hypot(c1x - c2x, c1y - c2y)
-    return iou, contain, cdist
+    iou, cov1, cov2 = iou_cover_xywh(b1, b2)
+    c1x, c1y = b1[0] + 0.5 * b1[2], b1[1] + 0.5 * b1[3]
+    c2x, c2y = b2[0] + 0.5 * b2[2], b2[1] + 0.5 * b2[3]
+    return iou, max(cov1, cov2), math.hypot(c1x - c2x, c1y - c2y)
 
 
 # ---------------------------------------------------------------------------

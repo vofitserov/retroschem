@@ -712,6 +712,79 @@ def _probe_terminal_wires(
     return found
 
 
+def sample_circular_ring_coverage(
+    bin_u8: np.ndarray,
+    cx: float,
+    cy: float,
+    r: float,
+    *,
+    band: float = 0.0,
+    n_ang: Optional[int] = None,
+    min_valid: int = 0,
+    mean_over_valid: bool = False,
+) -> Tuple[float, float, int]:
+    """Sample circular rim ink coverage around `(cx, cy)` at radius `r`.
+
+    Returns `(ring_cov, min_quadrant_cov, n_valid)`.
+    When `band > 0`, ORs five radial rings in `r + [-band, -0.5*band, 0, +0.5*band, +band]`.
+    When `mean_over_valid=True`, `ring_cov` averages over in-bounds samples only.
+    """
+    h, w = bin_u8.shape[:2]
+    n = int(n_ang) if n_ang is not None else max(32, min(72, int(round(2.0 * math.pi * r))))
+    angles = np.linspace(0.0, 2.0 * math.pi, n, endpoint=False)
+    cos_a = np.cos(angles)
+    sin_a = np.sin(angles)
+
+    offsets = (-band, -0.5 * band, 0.0, 0.5 * band, band) if band > 0.0 else (0.0,)
+    hit = np.zeros(n, dtype=np.bool_)
+    any_valid = np.zeros(n, dtype=np.bool_)
+    for dr in offsets:
+        rr = max(1.0, r + dr) if band > 0.0 else r
+        xs = np.round(cx + rr * cos_a).astype(np.int32)
+        ys = np.round(cy + rr * sin_a).astype(np.int32)
+        valid = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
+        any_valid |= valid
+        if np.any(valid):
+            vi = np.nonzero(valid)[0]
+            hit[vi] |= (bin_u8[ys[vi], xs[vi]] > 0)
+    n_valid = int(any_valid.sum())
+    if n_valid < min_valid or (mean_over_valid and n_valid == 0):
+        return 0.0, 0.0, n_valid
+    ring_cov = float(np.mean(hit[any_valid])) if mean_over_valid else float(np.mean(hit))
+    q_step = max(1, n // 4)
+    q_min = min(float(np.mean(hit[q * q_step : (q + 1) * q_step])) for q in range(4))
+    return ring_cov, q_min, n_valid
+
+
+def measure_circular_interior_hollowness(
+    bin_u8: np.ndarray,
+    cx: float,
+    cy: float,
+    r_in: float,
+    *,
+    gray: Optional[np.ndarray] = None,
+    min_disk_px: int = 4,
+) -> Tuple[bool, float, float]:
+    """Measure foreground ink fill and optional 75th-pct gray brightness inside disk `r_in`.
+
+    Returns `(valid_disk, interior_fill, p75_gray)`.
+    """
+    h, w = bin_u8.shape[:2]
+    ri = int(math.ceil(r_in))
+    x0, x1 = max(0, int(round(cx)) - ri), min(w, int(round(cx)) + ri + 1)
+    y0, y1 = max(0, int(round(cy)) - ri), min(h, int(round(cy)) + ri + 1)
+    if x1 <= x0 or y1 <= y0:
+        return False, 1.0, 0.0
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    disk = ((xx - cx) ** 2 + (yy - cy) ** 2) <= (r_in * r_in)
+    dcnt = int(np.sum(disk))
+    if dcnt < min_disk_px:
+        return False, 1.0, 0.0
+    p75 = float(np.percentile(gray[y0:y1, x0:x1][disk], 75)) if gray is not None else 255.0
+    fill = float(np.sum((bin_u8[y0:y1, x0:x1] > 0) & disk)) / float(dcnt)
+    return True, fill, p75
+
+
 def _verify_circled_number_ring(
     gray: np.ndarray,
     bin_u8: np.ndarray,
@@ -726,43 +799,17 @@ def _verify_circled_number_ring(
     bright paper moat inside (`p75_gray >= 165`, NEVER a solid black dot!), and moderate
     interior digit ink (`interior_fill <= 0.56`).
     """
-    h, w = bin_u8.shape[:2]
-    n_ang = max(32, min(72, int(round(2.0 * math.pi * r))))
-    angles = np.linspace(0.0, 2.0 * math.pi, n_ang, endpoint=False)
-    cos_a = np.cos(angles)
-    sin_a = np.sin(angles)
-
     band = max(1.8, min(4.2, stroke_w * 0.85))
-    hit = np.zeros(n_ang, dtype=np.bool_)
-    for dr in (-band, -0.5 * band, 0.0, 0.5 * band, band):
-        rr = max(1.0, r + dr)
-        xs = np.round(cx + rr * cos_a).astype(np.int32)
-        ys = np.round(cy + rr * sin_a).astype(np.int32)
-        valid = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
-        if np.any(valid):
-            vi = np.nonzero(valid)[0]
-            hit[vi] |= (bin_u8[ys[vi], xs[vi]] > 0)
-    ring_cov = float(np.mean(hit))
-    q_step = max(1, n_ang // 4)
-    q_min = min(float(np.mean(hit[q * q_step : (q + 1) * q_step])) for q in range(4))
+    ring_cov, q_min, _ = sample_circular_ring_coverage(bin_u8, cx, cy, r, band=band)
     if ring_cov < 0.80 or q_min < 0.65:
         return False, ring_cov, 1.0
 
     r_in = max(2.0, r - max(2.0, stroke_w * 0.90))
-    ri = int(math.ceil(r_in))
-    x0, x1 = max(0, int(round(cx)) - ri), min(w, int(round(cx)) + ri + 1)
-    y0, y1 = max(0, int(round(cy)) - ri), min(h, int(round(cy)) + ri + 1)
-    if x1 <= x0 or y1 <= y0:
+    ok_disk, interior_fill, p75 = measure_circular_interior_hollowness(
+        bin_u8, cx, cy, r_in, gray=gray, min_disk_px=9
+    )
+    if not ok_disk or p75 < 165.0:
         return False, ring_cov, 1.0
-    yy, xx = np.ogrid[y0:y1, x0:x1]
-    disk = ((xx - cx) ** 2 + (yy - cy) ** 2) <= (r_in * r_in)
-    dcnt = int(np.sum(disk))
-    if dcnt < 9:
-        return False, ring_cov, 1.0
-    disk_g = gray[y0:y1, x0:x1][disk]
-    if float(np.percentile(disk_g, 75)) < 165.0:
-        return False, ring_cov, 1.0
-    interior_fill = float(np.sum((bin_u8[y0:y1, x0:x1] > 0) & disk)) / float(dcnt)
     if interior_fill > 0.56:
         return False, ring_cov, interior_fill
     return True, ring_cov, interior_fill
@@ -864,39 +911,17 @@ def _verify_hollow_ring(
     ink coverage (`>= 0.78`) and an empty white interior (`fill < 0.16`, NEVER
     a transistor envelope with base bar/arrows or a meter with arrow!).
     """
-    h, w = bin_u8.shape[:2]
-    n_ang = max(32, min(72, int(round(2.0 * math.pi * r))))
-    angles = np.linspace(0.0, 2.0 * math.pi, n_ang, endpoint=False)
-    cos_a = np.cos(angles)
-    sin_a = np.sin(angles)
-
     band = max(1.5, min(4.0, stroke_w * 0.75))
-    hit = np.zeros(n_ang, dtype=np.bool_)
-    for dr in (-band, -0.5 * band, 0.0, 0.5 * band, band):
-        rr = max(1.0, r + dr)
-        xs = np.round(cx + rr * cos_a).astype(np.int32)
-        ys = np.round(cy + rr * sin_a).astype(np.int32)
-        valid = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
-        if np.any(valid):
-            vi = np.nonzero(valid)[0]
-            hit[vi] |= (bin_u8[ys[vi], xs[vi]] > 0)
-    ring_cov = float(np.mean(hit))
+    ring_cov, _, _ = sample_circular_ring_coverage(bin_u8, cx, cy, r, band=band)
     if ring_cov < 0.78:
         return False, ring_cov, 1.0
 
-    # Strict hollow interior disk check
     r_in = max(1.5, r - max(1.5, stroke_w * 0.85))
-    ri = int(math.ceil(r_in))
-    x0, x1 = max(0, int(round(cx)) - ri), min(w, int(round(cx)) + ri + 1)
-    y0, y1 = max(0, int(round(cy)) - ri), min(h, int(round(cy)) + ri + 1)
-    if x1 <= x0 or y1 <= y0:
+    ok_disk, interior_fill, _ = measure_circular_interior_hollowness(
+        bin_u8, cx, cy, r_in, min_disk_px=4
+    )
+    if not ok_disk:
         return False, ring_cov, 1.0
-    yy, xx = np.ogrid[y0:y1, x0:x1]
-    disk = ((xx - cx) ** 2 + (yy - cy) ** 2) <= (r_in * r_in)
-    dcnt = int(np.sum(disk))
-    if dcnt < 4:
-        return False, ring_cov, 1.0
-    interior_fill = float(np.sum((bin_u8[y0:y1, x0:x1] > 0) & disk)) / float(dcnt)
     max_fill = 0.20 if ring_cov >= 0.90 else 0.16
     if interior_fill > max_fill:
         return False, ring_cov, interior_fill

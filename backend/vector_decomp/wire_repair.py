@@ -93,41 +93,41 @@ def estimate_wire_stroke_width(binary: np.ndarray) -> float:
     return stroke_width(binary, percentile=65, offset=-0.6, lo=1.0, hi=6.0, default=1.8, mask_size=5)
 
 
-def _find_2d_stipple_dot_ids(
-    tiny_ids: List[int],
-    tiny_pts: List[Tuple[float, float]],
+def find_2d_stipple_dot_ids(
+    tiny_ids: Sequence[int],
+    tiny_pts: Sequence[Tuple[float, float]],
     radius: float = 26.0,
+    *,
+    min_neighbors: int = 4,
+    min_span: float = 7.0,
+    min_total: int = 6,
 ) -> Set[int]:
     """
     Identify tiny dot CCs belonging to a 2D halftone stipple shading cloud
-    (>= 4 tiny dots within `radius` spanning >= 7px in BOTH X and Y) so 2D stipple
-    is never mistaken for a 1D dotted enclosure line.
+    (>= `min_neighbors` tiny dots within `radius` spanning >= `min_span` px in BOTH X and Y)
+    so 2D stipple is cleanly stripped in preprocessing and never mistaken for a 1D dotted line.
     """
-    if len(tiny_ids) < 6:
+    if len(tiny_ids) < min_total:
         return set()
-    cell = radius
-    grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
-    for idx, (cx, cy) in enumerate(tiny_pts):
-        grid[(int(cx // cell), int(cy // cell))].append(idx)
+    from scipy.spatial import cKDTree
 
+    pts = np.asarray(tiny_pts, dtype=np.float32)
+    tree = cKDTree(pts)
+    nbr_lists = tree.query_ball_point(pts, r=float(radius))
     stipple_ids: Set[int] = set()
-    r2 = radius * radius
-    for idx, (cx, cy) in enumerate(tiny_pts):
-        gx, gy = int(cx // cell), int(cy // cell)
-        nbr_xs = [cx]
-        nbr_ys = [cy]
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                for j in grid.get((gx + dx, gy + dy), ()):
-                    if j == idx:
-                        continue
-                    nx, ny = tiny_pts[j]
-                    if (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy) <= r2:
-                        nbr_xs.append(nx)
-                        nbr_ys.append(ny)
-        if len(nbr_xs) >= 4 and (max(nbr_xs) - min(nbr_xs)) >= 7.0 and (max(nbr_ys) - min(nbr_ys)) >= 7.0:
+    for idx, js in enumerate(nbr_lists):
+        if len(js) < min_neighbors:
+            continue
+        sub = pts[js]
+        if (
+            float(sub[:, 0].max() - sub[:, 0].min()) >= min_span
+            and float(sub[:, 1].max() - sub[:, 1].min()) >= min_span
+        ):
             stipple_ids.add(tiny_ids[idx])
     return stipple_ids
+
+
+_find_2d_stipple_dot_ids = find_2d_stipple_dot_ids
 
 
 def _rle_bool(arr: np.ndarray) -> List[Tuple[bool, int, int, int]]:
@@ -1455,6 +1455,718 @@ def _normalize_comp_touches(
     return out
 
 
+_UnconnectedPin = Tuple[int, float, float, float, float, Optional[str], Optional[str], bool]
+_SegRecord = Tuple[int, str, float, float, float, Any]
+
+
+def _make_repaired_segment(
+    orient: str,
+    coord: float,
+    a: float,
+    b: float,
+    hw: float,
+    connects_seg_ids: Tuple[int, ...],
+    reason: str,
+    ink_support: float,
+) -> RepairedWireSegment:
+    """Build an axis-aligned `RepairedWireSegment` spanning `min(a, b)..max(a, b)`."""
+    lo, hi = min(a, b), max(a, b)
+    if orient == "H":
+        return RepairedWireSegment("H", lo, coord, hi, coord, hw, connects_seg_ids, reason, round(ink_support, 3))
+    return RepairedWireSegment("V", coord, lo, coord, hi, hw, connects_seg_ids, reason, round(ink_support, 3))
+
+
+@dataclass
+class _WireRepairCtx:
+    """Shared state and geometric safety verifiers for Pass-2 wire & pin repair."""
+
+    h: int
+    w: int
+    sw: float
+    bin_u8: np.ndarray
+    gray: Optional[np.ndarray]
+    dotted_mask: Optional[np.ndarray]
+    text_mask: Optional[np.ndarray]
+    comp_body_mask: Optional[np.ndarray]
+    el_masks: Optional[Sequence[np.ndarray]]
+    comp_elements: Sequence[DetectedElement]
+    seg_records: List[_SegRecord]
+    seg_hw: Dict[int, float]
+    seg_by_id: Dict[int, Tuple[str, float, float, float, Any]]
+    touches_norm: Dict[int, List[Tuple[float, float, Any, Optional[str]]]]
+    anchored_nets: Set[Any]
+    floating_seg_ids: Set[int]
+    max_gap_px: float
+    half_band: int
+    flank_off: int
+    lat_tol: float
+    pad_roi: int
+    res: WireRepairResult = field(default_factory=WireRepairResult)
+    dynamic_segs: List[_SegRecord] = field(default_factory=list)
+    next_virt_id: int = -1
+    repaired_pin_keys: Set[Tuple[int, Optional[str], int, int]] = field(default_factory=set)
+    repaired_floating_set: Set[int] = field(default_factory=set)
+    added_union_pairs: Set[Tuple[int, int]] = field(default_factory=set)
+
+    def add_virtual_segment(self, orient: str, coord: float, a: float, b: float, net_id: Any) -> None:
+        self.dynamic_segs.append((self.next_virt_id, orient, coord, min(a, b), max(a, b), net_id))
+        self.next_virt_id -= 1
+
+    def foreign_body_hit(
+        self,
+        orient: str,
+        coord: float,
+        a: float,
+        b: float,
+        own_c_idxs: Set[int],
+        trim_start: float = 0.0,
+        trim_end: float = 0.0,
+    ) -> bool:
+        """Check component body mask excluding `own_c_idxs` (when starting/ending at a pin)."""
+        if self.el_masks is not None and len(self.el_masks) == len(self.comp_elements):
+            lo_b, hi_b = min(a, b), max(a, b)
+            for oc_idx, el in enumerate(self.comp_elements):
+                if oc_idx in own_c_idxs:
+                    continue
+                ebx, eby, ebw, ebh = el.bbox
+                if orient == "H":
+                    if coord < eby - 3 or coord > eby + ebh + 3 or hi_b < ebx - 3 or lo_b > ebx + ebw + 3:
+                        continue
+                else:
+                    if coord < ebx - 3 or coord > ebx + ebw + 3 or hi_b < eby - 3 or lo_b > eby + ebh + 3:
+                        continue
+                if _bridge_hits_mask(
+                    self.el_masks[oc_idx], orient, coord, a, b, pad=0, trim_start=trim_start, trim_end=trim_end
+                ):
+                    return True
+            return False
+        return _bridge_hits_mask(
+            self.comp_body_mask,
+            orient,
+            coord,
+            a,
+            b,
+            pad=0,
+            trim_start=max(trim_start, 6.0 if own_c_idxs else 0.0),
+            trim_end=max(trim_end, 6.0 if own_c_idxs else 0.0),
+        )
+
+    def is_bare_4way_crossing(
+        self,
+        soft_patch: np.ndarray,
+        rx0: int,
+        ry0: int,
+        orient: str,
+        coord: float,
+        cross_pos: float,
+        out_dir: float,
+        perp_lo: float,
+        perp_hi: float,
+    ) -> bool:
+        """Return True if approaching a perpendicular wire creates a forbidden bare 4-way crossing."""
+        if not (perp_lo < coord - max(4.0, self.sw * 1.5) and perp_hi > coord + max(4.0, self.sw * 1.5)):
+            return False
+        far_a = cross_pos + out_dir * max(4.0, self.sw * 1.6)
+        far_b = cross_pos + out_dir * max(14.0, self.sw * 4.5)
+        far_ink, _, _ = _measure_corridor_soft_ink(
+            soft_patch, rx0, ry0, orient, coord, far_a, far_b, half_band=self.half_band, flank_off=self.flank_off
+        )
+        if far_ink < 0.45:
+            return False
+        cx_i = int(round(cross_pos if orient == "H" else coord))
+        cy_i = int(round(coord if orient == "H" else cross_pos))
+        dot_r = max(3, int(round(self.sw * 1.25)) + 1)
+        x0_d, x1_d = max(0, cx_i - dot_r), min(self.w, cx_i + dot_r + 1)
+        y0_d, y1_d = max(0, cy_i - dot_r), min(self.h, cy_i + dot_r + 1)
+        if x1_d <= x0_d or y1_d <= y0_d:
+            return True
+        diag_off = max(2, int(round(self.sw * 0.95)) + 1)
+        diag_hits = 0
+        for ddx, ddy in ((-diag_off, -diag_off), (-diag_off, diag_off), (diag_off, -diag_off), (diag_off, diag_off)):
+            px_d, py_d = cx_i + ddx, cy_i + ddy
+            if 0 <= px_d < self.w and 0 <= py_d < self.h and self.bin_u8[py_d, px_d] > 0:
+                diag_hits += 1
+        return diag_hits < 3
+
+    def can_accept_bridge_ink(
+        self,
+        soft_patch: np.ndarray,
+        rx0: int,
+        ry0: int,
+        orient: str,
+        coord: float,
+        a: float,
+        b: float,
+        *,
+        is_both_anchored_diff_nets: bool,
+        allow_small_white_gap: bool,
+    ) -> Tuple[bool, float]:
+        """Verify soft-threshold ink support along a proposed bridge corridor."""
+        gap = abs(b - a)
+        if gap <= 2.0:
+            return True, 1.0
+        ink_f, max_blank, flank_d = _measure_corridor_soft_ink(
+            soft_patch, rx0, ry0, orient, coord, a, b, half_band=self.half_band, flank_off=self.flank_off
+        )
+        if flank_d > 0.52 and gap > 14.0:
+            return False, ink_f
+
+        if is_both_anchored_diff_nets:
+            if ink_f >= 0.84 and max_blank <= max(3, int(round(self.sw * 1.5))):
+                return True, ink_f
+            return False, ink_f
+
+        if gap <= 12.0:
+            if ink_f >= 0.50:
+                return True, ink_f
+            if allow_small_white_gap and not _has_parallel_cap_plates(self.bin_u8, orient, coord, a, b, self.sw):
+                return True, max(ink_f, 0.35)
+            return False, ink_f
+
+        if gap <= 18.0 and allow_small_white_gap and ink_f >= 0.28:
+            if not _has_parallel_cap_plates(self.bin_u8, orient, coord, a, b, self.sw):
+                return True, ink_f
+
+        if ink_f >= 0.70 and max_blank <= max(8, int(round(gap * 0.28))):
+            return True, ink_f
+        return False, ink_f
+
+
+def _collect_unconnected_pins(
+    comp_elements: Sequence[DetectedElement],
+    touches_norm: Mapping[int, Sequence[Tuple[float, float, Any, Optional[str]]]],
+    sw: float,
+) -> List[_UnconnectedPin]:
+    """Identify component pins that have no Pass-1 traced wire touch."""
+    unconnected_pins: List[_UnconnectedPin] = []
+    dir_vecs = {"L": (-1.0, 0.0), "R": (1.0, 0.0), "T": (0.0, -1.0), "B": (0.0, 1.0)}
+
+    for c_idx, el in enumerate(comp_elements):
+        if el.comp_type == "gnd":
+            continue
+        bx, by, bw, bh = el.bbox
+        tlist = touches_norm.get(c_idx, ())
+        touched_pnames = {tp[3] for tp in tlist if tp[3]}
+
+        cand_ports: List[Dict[str, Any]] = []
+        if el.ports:
+            for p in el.ports:
+                if "x" in p and "y" in p and p.get("connected") is not False:
+                    cand_ports.append(p)
+        elif el.comp_type in ("res", "cap", "polcap", "ind", "diode", "zener", "voltage", "current"):
+            if bw >= bh:
+                cand_ports = [
+                    {"name": "p0", "side": "L", "x": float(bx), "y": float(el.cy)},
+                    {"name": "p1", "side": "R", "x": float(bx + bw), "y": float(el.cy)},
+                ]
+            else:
+                cand_ports = [
+                    {"name": "p0", "side": "T", "x": float(el.cx), "y": float(by)},
+                    {"name": "p1", "side": "B", "x": float(el.cx), "y": float(by + bh)},
+                ]
+
+        is_multi_pin = el.comp_type in ("ic", "opamp", "opamp2") and len(cand_ports) >= 4
+        match_r = (
+            max(8.0, min(14.0, sw * 3.2))
+            if is_multi_pin
+            else max(12.0, min(22.0, 0.30 * max(float(bw), float(bh))))
+        )
+
+        for p in cand_ports:
+            px, py = float(p["x"]), float(p["y"])
+            pname = p.get("name")
+            pside = p.get("side")
+            is_kp = p.get("source") in ("vision", "ic_pin_extractor")
+
+            already_hit = bool(pname and pname in touched_pnames) or any(
+                math.hypot(tx - px, ty - py) <= match_r for tx, ty, _, _ in tlist
+            )
+            if already_hit:
+                continue
+
+            if pside in dir_vecs:
+                dx, dy = dir_vecs[pside]
+            else:
+                vx, vy = px - el.cx, py - el.cy
+                if abs(vx) >= abs(vy):
+                    dx, dy = (1.0 if vx >= 0 else -1.0), 0.0
+                else:
+                    dx, dy = 0.0, (1.0 if vy >= 0 else -1.0)
+            unconnected_pins.append((c_idx, px, py, dx, dy, pname, pside, is_kp))
+    return unconnected_pins
+
+
+def _pass_2a_try_straight_pin_reconnect(
+    ctx: _WireRepairCtx,
+    pin: _UnconnectedPin,
+    orient: str,
+    coord: float,
+    start_pos: float,
+    step_dir: float,
+) -> bool:
+    """Try straight collinear/perpendicular ray reconnection from one unconnected pin to nearest wire.
+
+    Returns True when the pin is reconnected or blocked by a bare 4-way crossing (stopping L-bend).
+    """
+    c_idx, px, py, _, _, pname, pside, is_kp = pin
+    pkey = (c_idx, pname, int(round(px)), int(round(py)))
+    comp_nets = {tp[2] for tp in ctx.touches_norm.get(c_idx, []) if tp[2] is not None}
+
+    best_cand: Optional[Tuple[float, int, float, float, Any]] = None
+    for sid, s_orient, s_coord, s_lo, s_hi, s_net in ctx.seg_records:
+        if s_orient == orient:
+            if abs(s_coord - coord) > ctx.lat_tol:
+                continue
+            if step_dir > 0:
+                if s_hi < start_pos - 4.0:
+                    continue
+                t_pos = max(start_pos, s_lo)
+                d_along = t_pos - start_pos
+            else:
+                if s_lo > start_pos + 4.0:
+                    continue
+                t_pos = min(start_pos, s_hi)
+                d_along = start_pos - t_pos
+            if 0.0 <= d_along <= ctx.max_gap_px:
+                score = d_along + 0.5 * abs(s_coord - coord)
+                if best_cand is None or score < best_cand[0]:
+                    best_cand = (score, sid, s_coord, t_pos, s_net)
+        else:
+            if not (s_lo - ctx.lat_tol <= coord <= s_hi + ctx.lat_tol):
+                continue
+            d_along = (s_coord - start_pos) * step_dir
+            if 0.0 <= d_along <= ctx.max_gap_px:
+                score = d_along + 1.5
+                if best_cand is None or score < best_cand[0]:
+                    best_cand = (score, sid, coord, s_coord, s_net)
+
+    if best_cand is None:
+        return False
+
+    _, sid, tgt_coord, tgt_pos, tgt_net = best_cand
+    use_coord = tgt_coord if abs(tgt_coord - coord) <= ctx.lat_tol else coord
+    if _bridge_hits_mask(ctx.dotted_mask, orient, use_coord, start_pos, tgt_pos, pad=0, trim_start=2.0, trim_end=2.0):
+        return False
+    if ctx.foreign_body_hit(orient, use_coord, start_pos, tgt_pos, {c_idx}, trim_start=4.0, trim_end=2.0):
+        return False
+    if _bridge_crosses_foreign_segment(
+        orient, use_coord, start_pos, tgt_pos, {tgt_net}, ctx.dynamic_segs, cross_tol=max(2.5, ctx.sw)
+    ):
+        return False
+
+    rx0 = max(0, int(math.floor(min(px, tgt_pos if orient == "H" else use_coord))) - ctx.pad_roi)
+    rx1 = min(ctx.w, int(math.ceil(max(px, tgt_pos if orient == "H" else use_coord))) + ctx.pad_roi)
+    ry0 = max(0, int(math.floor(min(py, use_coord if orient == "H" else tgt_pos))) - ctx.pad_roi)
+    ry1 = min(ctx.h, int(math.ceil(max(py, use_coord if orient == "H" else tgt_pos))) + ctx.pad_roi)
+    soft_patch = _extract_local_soft_ink(ctx.gray, ctx.bin_u8, rx0, ry0, rx1, ry1, ctx.dotted_mask, ctx.text_mask)
+
+    t_orient, _, t_lo, t_hi, _ = ctx.seg_by_id[sid]
+    if t_orient != orient and ctx.is_bare_4way_crossing(
+        soft_patch, rx0, ry0, orient, use_coord, tgt_pos, step_dir, t_lo, t_hi
+    ):
+        return True
+
+    same_comp_short = (tgt_net in comp_nets) and len(ctx.comp_elements[c_idx].ports) <= 2
+    ok_ink, ink_sup = ctx.can_accept_bridge_ink(
+        soft_patch,
+        rx0,
+        ry0,
+        orient,
+        use_coord,
+        start_pos,
+        tgt_pos,
+        is_both_anchored_diff_nets=False,
+        allow_small_white_gap=(not same_comp_short),
+    )
+    if not (ok_ink and (not same_comp_short or ink_sup >= 0.80)):
+        return False
+
+    if abs(tgt_pos - start_pos) >= 3.0:
+        rseg = _make_repaired_segment(
+            orient, use_coord, start_pos, tgt_pos, max(1.0, ctx.sw * 0.5), (sid,), "unconnected_pin_to_wire", ink_sup
+        )
+        r_idx: Optional[int] = len(ctx.res.added_segments)
+        ctx.res.added_segments.append(rseg)
+        ctx.add_virtual_segment(orient, use_coord, start_pos, tgt_pos, tgt_net)
+    else:
+        r_idx = None
+
+    ctx.res.reconnected_pin_links.append(
+        RepairedPinLink(
+            comp_idx=c_idx,
+            x=px,
+            y=py,
+            seg_id=sid,
+            repaired_seg_idx=r_idx,
+            port_name=pname,
+            side=pside,
+            dist=int(round(abs(tgt_pos - start_pos))),
+            from_keypoint=is_kp,
+        )
+    )
+    ctx.repaired_pin_keys.add(pkey)
+    if sid in ctx.floating_seg_ids:
+        ctx.repaired_floating_set.add(sid)
+        ctx.anchored_nets.add(tgt_net)
+    return True
+
+
+def _pass_2a_try_l_bend_pin_reconnect(
+    ctx: _WireRepairCtx,
+    pin: _UnconnectedPin,
+    orient: str,
+    coord: float,
+    start_pos: float,
+    step_dir: float,
+) -> None:
+    """Pass 2A-L: 1-bend orthogonal faint-lead trace from an unconnected pin to an existing wire."""
+    c_idx, px, py, _, _, pname, pside, is_kp = pin
+    pkey = (c_idx, pname, int(round(px)), int(round(py)))
+
+    rx0 = max(0, int(math.floor(px - ctx.max_gap_px - 16)))
+    rx1 = min(ctx.w, int(math.ceil(px + ctx.max_gap_px + 16)))
+    ry0 = max(0, int(math.floor(py - ctx.max_gap_px - 16)))
+    ry1 = min(ctx.h, int(math.ceil(py + ctx.max_gap_px + 16)))
+    if rx1 <= rx0 or ry1 <= ry0:
+        return
+    soft_patch = _extract_local_soft_ink(ctx.gray, ctx.bin_u8, rx0, ry0, rx1, ry1, ctx.dotted_mask, ctx.text_mask)
+
+    leg1_end = start_pos
+    blank_run = 0
+    for step in range(2, int(round(ctx.max_gap_px)) + 1):
+        pos = start_pos + step_dir * step
+        if orient == "H":
+            lx = int(round(pos)) - rx0
+            ly = int(round(coord)) - ry0
+            if lx < 0 or lx >= (rx1 - rx0) or ly < 0 or ly >= (ry1 - ry0):
+                break
+            hit = bool(np.any(soft_patch[max(0, ly - ctx.half_band):min(ry1 - ry0, ly + ctx.half_band + 1), lx]))
+        else:
+            lx = int(round(coord)) - rx0
+            ly = int(round(pos)) - ry0
+            if lx < 0 or lx >= (rx1 - rx0) or ly < 0 or ly >= (ry1 - ry0):
+                break
+            hit = bool(np.any(soft_patch[ly, max(0, lx - ctx.half_band):min(rx1 - rx0, lx + ctx.half_band + 1)]))
+        if hit:
+            leg1_end = pos
+            blank_run = 0
+        else:
+            blank_run += 1
+            if blank_run > max(4, int(round(ctx.sw * 2.0))):
+                break
+
+    if abs(leg1_end - start_pos) < 8.0:
+        return
+    if _bridge_hits_mask(ctx.dotted_mask, orient, coord, start_pos, leg1_end, pad=0, trim_start=2.0):
+        return
+    if ctx.foreign_body_hit(orient, coord, start_pos, leg1_end, {c_idx}, trim_start=4.0):
+        return
+
+    perp_orient = "V" if orient == "H" else "H"
+    for p_dir in (-1.0, 1.0):
+        best_l: Optional[Tuple[float, int, float, Any]] = None
+        for sid, s_orient, s_coord, s_lo, s_hi, s_net in ctx.seg_records:
+            if s_orient == perp_orient:
+                if abs(s_coord - leg1_end) > ctx.lat_tol:
+                    continue
+                t_p = max(coord, s_lo) if p_dir > 0 else min(coord, s_hi)
+                d_p = (t_p - coord) * p_dir
+            else:
+                if not (s_lo - ctx.lat_tol <= leg1_end <= s_hi + ctx.lat_tol):
+                    continue
+                t_p = s_coord
+                d_p = (t_p - coord) * p_dir
+            if 4.0 <= d_p <= ctx.max_gap_px and (best_l is None or d_p < best_l[0]):
+                best_l = (d_p, sid, t_p, s_net)
+
+        if best_l is None:
+            continue
+        d_p, sid, tgt_p, tgt_net = best_l
+        if _bridge_crosses_foreign_segment(
+            orient, coord, start_pos, leg1_end, {tgt_net}, ctx.dynamic_segs, cross_tol=max(2.5, ctx.sw)
+        ):
+            continue
+        if _bridge_crosses_foreign_segment(
+            perp_orient, leg1_end, coord, tgt_p, {tgt_net}, ctx.dynamic_segs, cross_tol=max(2.5, ctx.sw)
+        ):
+            continue
+        if _bridge_hits_mask(ctx.dotted_mask, perp_orient, leg1_end, coord, tgt_p, pad=0, trim_end=2.0):
+            continue
+        if ctx.foreign_body_hit(perp_orient, leg1_end, coord, tgt_p, {c_idx}, trim_end=2.0):
+            continue
+
+        ink1, blk1, _ = _measure_corridor_soft_ink(
+            soft_patch, rx0, ry0, orient, coord, start_pos, leg1_end, half_band=ctx.half_band, flank_off=ctx.flank_off
+        )
+        ink2, blk2, flk2 = _measure_corridor_soft_ink(
+            soft_patch, rx0, ry0, perp_orient, leg1_end, coord, tgt_p, half_band=ctx.half_band, flank_off=ctx.flank_off
+        )
+        if ink1 >= 0.78 and ink2 >= 0.78 and blk1 <= 5 and blk2 <= 5 and flk2 <= 0.50:
+            hw = max(1.0, ctx.sw * 0.5)
+            seg1 = _make_repaired_segment(orient, coord, start_pos, leg1_end, hw, (sid,), "unconnected_pin_l_bend", ink1)
+            seg2 = _make_repaired_segment(perp_orient, leg1_end, coord, tgt_p, hw, (sid,), "unconnected_pin_l_bend", ink2)
+            r_idx = len(ctx.res.added_segments)
+            ctx.res.added_segments.extend((seg1, seg2))
+            ctx.add_virtual_segment(orient, coord, start_pos, leg1_end, tgt_net)
+            ctx.add_virtual_segment(perp_orient, leg1_end, coord, tgt_p, tgt_net)
+            ctx.res.reconnected_pin_links.append(
+                RepairedPinLink(
+                    comp_idx=c_idx,
+                    x=px,
+                    y=py,
+                    seg_id=sid,
+                    repaired_seg_idx=r_idx,
+                    port_name=pname,
+                    side=pside,
+                    dist=int(round(abs(leg1_end - start_pos) + d_p)),
+                    from_keypoint=is_kp,
+                )
+            )
+            ctx.repaired_pin_keys.add(pkey)
+            if sid in ctx.floating_seg_ids:
+                ctx.repaired_floating_set.add(sid)
+                ctx.anchored_nets.add(tgt_net)
+            return
+
+
+def _pass_2a_pin_reconnect(ctx: _WireRepairCtx, unconnected_pins: Sequence[_UnconnectedPin]) -> None:
+    """Pass 2A: reconnect unconnected component pins via straight ray or 1-bend L-trace."""
+    for pin in unconnected_pins:
+        c_idx, px, py, dx, dy, pname, _, _ = pin
+        pkey = (c_idx, pname, int(round(px)), int(round(py)))
+        if pkey in ctx.repaired_pin_keys:
+            continue
+        orient = "H" if abs(dx) > 0.5 else "V"
+        coord = py if orient == "H" else px
+        start_pos = px if orient == "H" else py
+        step_dir = 1.0 if (dx if orient == "H" else dy) >= 0 else -1.0
+        if _pass_2a_try_straight_pin_reconnect(ctx, pin, orient, coord, start_pos, step_dir):
+            continue
+        _pass_2a_try_l_bend_pin_reconnect(ctx, pin, orient, coord, start_pos, step_dir)
+
+
+def _collect_dead_wire_tips(
+    ctx: _WireRepairCtx,
+) -> List[Tuple[int, str, float, float, float, Any, bool]]:
+    """Find unconnected dead-end wire tips (floating tips ordered first)."""
+    tip_tol = max(6.0, ctx.sw * 2.5)
+    all_pin_pts: List[Tuple[float, float]] = [
+        (float(p["x"]), float(p["y"]))
+        for el in ctx.comp_elements
+        for p in el.ports
+        if "x" in p and "y" in p
+    ]
+    pin_tol = max(10.0, ctx.sw * 3.5)
+
+    dead_tips: List[Tuple[int, str, float, float, float, Any, bool]] = []
+    for sid, orient, coord, lo, hi, nid in ctx.seg_records:
+        is_fl = sid in ctx.floating_seg_ids
+        for tip_pos, out_dir in ((lo, -1.0), (hi, 1.0)):
+            tx = tip_pos if orient == "H" else coord
+            ty = coord if orient == "H" else tip_pos
+            connected_other = False
+            for osid, o_or, o_c, o_lo, o_hi, _ in ctx.seg_records:
+                if osid == sid:
+                    continue
+                d = (
+                    math.hypot(tx - min(max(tx, o_lo), o_hi), ty - o_c)
+                    if o_or == "H"
+                    else math.hypot(tx - o_c, ty - min(max(ty, o_lo), o_hi))
+                )
+                if d <= tip_tol:
+                    connected_other = True
+                    break
+            if connected_other:
+                continue
+            if (not is_fl) and any(math.hypot(tx - ppx, ty - ppy) <= pin_tol for ppx, ppy in all_pin_pts):
+                continue
+            dead_tips.append((sid, orient, coord, tip_pos, out_dir, nid, is_fl))
+
+    dead_tips.sort(key=lambda t: (0 if t[6] else 1, t[0]))
+    return dead_tips
+
+
+def _pass_2b_bridge_broken_wires(ctx: _WireRepairCtx) -> None:
+    """Pass 2B: bridge floating and dead-end wire tips to collinear or perpendicular target wires."""
+    for sid, orient, coord, tip_pos, out_dir, nid, is_fl in _collect_dead_wire_tips(ctx):
+        best_tgt: Optional[Tuple[float, int, str, float, float, Any]] = None
+        for osid, o_or, o_c, o_lo, o_hi, o_net in ctx.seg_records:
+            if osid == sid or o_net == nid:
+                continue
+            if o_or == orient:
+                if abs(o_c - coord) > ctx.lat_tol:
+                    continue
+                if out_dir > 0:
+                    if o_lo < tip_pos - 2.0:
+                        continue
+                    d_g = o_lo - tip_pos
+                    t_pos = o_lo
+                else:
+                    if o_hi > tip_pos + 2.0:
+                        continue
+                    d_g = tip_pos - o_hi
+                    t_pos = o_hi
+                if 1.0 <= d_g <= ctx.max_gap_px:
+                    sc = d_g + 0.5 * abs(o_c - coord)
+                    if best_tgt is None or sc < best_tgt[0]:
+                        best_tgt = (sc, osid, "collinear", 0.5 * (coord + o_c), t_pos, o_net)
+            else:
+                if not (o_lo - ctx.lat_tol <= coord <= o_hi + ctx.lat_tol):
+                    continue
+                d_g = (o_c - tip_pos) * out_dir
+                if 1.0 <= d_g <= ctx.max_gap_px:
+                    sc = d_g + 2.0
+                    if best_tgt is None or sc < best_tgt[0]:
+                        best_tgt = (sc, osid, "perp", coord, o_c, o_net)
+
+        if best_tgt is None:
+            continue
+
+        _, osid, tgt_kind, use_coord, tgt_pos, o_net = best_tgt
+        pair_key = (min(sid, osid), max(sid, osid))
+        if pair_key in ctx.added_union_pairs:
+            continue
+
+        both_anchored = (nid in ctx.anchored_nets) and (o_net in ctx.anchored_nets)
+        if both_anchored and tgt_kind != "collinear":
+            continue
+
+        if _bridge_hits_mask(ctx.dotted_mask, orient, use_coord, tip_pos, tgt_pos, pad=0, trim_start=1.5, trim_end=1.5):
+            continue
+        if ctx.foreign_body_hit(orient, use_coord, tip_pos, tgt_pos, set(), trim_start=1.0, trim_end=1.0):
+            continue
+        if _bridge_crosses_foreign_segment(
+            orient, use_coord, tip_pos, tgt_pos, {nid, o_net}, ctx.dynamic_segs, cross_tol=max(2.5, ctx.sw)
+        ):
+            continue
+
+        p_lo_x = min(tip_pos, tgt_pos) if orient == "H" else use_coord
+        p_hi_x = max(tip_pos, tgt_pos) if orient == "H" else use_coord
+        p_lo_y = use_coord if orient == "H" else min(tip_pos, tgt_pos)
+        p_hi_y = use_coord if orient == "H" else max(tip_pos, tgt_pos)
+        rx0 = max(0, int(math.floor(p_lo_x)) - ctx.pad_roi)
+        rx1 = min(ctx.w, int(math.ceil(p_hi_x)) + ctx.pad_roi)
+        ry0 = max(0, int(math.floor(p_lo_y)) - ctx.pad_roi)
+        ry1 = min(ctx.h, int(math.ceil(p_hi_y)) + ctx.pad_roi)
+        soft_patch = _extract_local_soft_ink(ctx.gray, ctx.bin_u8, rx0, ry0, rx1, ry1, ctx.dotted_mask, ctx.text_mask)
+
+        if tgt_kind == "perp":
+            _, _, t_lo, t_hi, _ = ctx.seg_by_id[osid]
+            if ctx.is_bare_4way_crossing(soft_patch, rx0, ry0, orient, use_coord, tgt_pos, out_dir, t_lo, t_hi):
+                continue
+
+        ok_ink, ink_sup = ctx.can_accept_bridge_ink(
+            soft_patch,
+            rx0,
+            ry0,
+            orient,
+            use_coord,
+            tip_pos,
+            tgt_pos,
+            is_both_anchored_diff_nets=both_anchored,
+            allow_small_white_gap=(is_fl or (osid in ctx.floating_seg_ids)) and (tgt_kind == "collinear"),
+        )
+        if not ok_ink:
+            continue
+
+        hw = max(1.0, 0.5 * (ctx.seg_hw.get(sid, ctx.sw * 0.5) + ctx.seg_hw.get(osid, ctx.sw * 0.5)))
+        rseg = _make_repaired_segment(
+            orient,
+            use_coord,
+            tip_pos,
+            tgt_pos,
+            hw,
+            (sid, osid),
+            "floating_tip_to_wire" if is_fl else "faint_gap_bridge",
+            ink_sup,
+        )
+        ctx.res.added_segments.append(rseg)
+        ctx.res.segment_unions.append((sid, osid))
+        ctx.added_union_pairs.add(pair_key)
+        ctx.add_virtual_segment(orient, use_coord, tip_pos, tgt_pos, o_net if is_fl else nid)
+        if is_fl:
+            ctx.repaired_floating_set.add(sid)
+        if osid in ctx.floating_seg_ids:
+            ctx.repaired_floating_set.add(osid)
+
+
+def _pass_2c_long_gaps(ctx: _WireRepairCtx, unconnected_pins: Sequence[_UnconnectedPin]) -> None:
+    """Pass 2C: recover direct faint wires (long gaps) between pairs of unconnected facing pins."""
+    rem_pins = [
+        p for p in unconnected_pins
+        if (p[0], p[5], int(round(p[1])), int(round(p[2]))) not in ctx.repaired_pin_keys
+    ]
+    max_pin_pair_gap = max(ctx.max_gap_px, 110.0)
+    for i in range(len(rem_pins)):
+        c1, x1, y1, dx1, dy1, pn1, ps1, kp1 = rem_pins[i]
+        k1 = (c1, pn1, int(round(x1)), int(round(y1)))
+        if k1 in ctx.repaired_pin_keys:
+            continue
+        for j in range(i + 1, len(rem_pins)):
+            c2, x2, y2, dx2, dy2, pn2, ps2, kp2 = rem_pins[j]
+            if c2 == c1:
+                continue
+            k2 = (c2, pn2, int(round(x2)), int(round(y2)))
+            if k2 in ctx.repaired_pin_keys:
+                continue
+            if abs(dx1) > 0.5 and abs(dx2) > 0.5 and (dx1 * dx2 < 0) and abs(y1 - y2) <= ctx.lat_tol:
+                if (x2 - x1) * dx1 <= 2.0 or abs(x2 - x1) > max_pin_pair_gap:
+                    continue
+                orient, coord, a_p, b_p = "H", 0.5 * (y1 + y2), x1, x2
+            elif abs(dy1) > 0.5 and abs(dy2) > 0.5 and (dy1 * dy2 < 0) and abs(x1 - x2) <= ctx.lat_tol:
+                if (y2 - y1) * dy1 <= 2.0 or abs(y2 - y1) > max_pin_pair_gap:
+                    continue
+                orient, coord, a_p, b_p = "V", 0.5 * (x1 + x2), y1, y2
+            else:
+                continue
+
+            if _bridge_hits_mask(ctx.dotted_mask, orient, coord, a_p, b_p, pad=0, trim_start=2.0, trim_end=2.0):
+                continue
+            if ctx.foreign_body_hit(orient, coord, a_p, b_p, {c1, c2}, trim_start=4.0, trim_end=4.0):
+                continue
+            if _bridge_crosses_foreign_segment(
+                orient, coord, a_p, b_p, set(), ctx.dynamic_segs, cross_tol=max(2.5, ctx.sw)
+            ):
+                continue
+
+            rx0 = max(0, int(math.floor(min(x1, x2))) - ctx.pad_roi)
+            rx1 = min(ctx.w, int(math.ceil(max(x1, x2))) + ctx.pad_roi)
+            ry0 = max(0, int(math.floor(min(y1, y2))) - ctx.pad_roi)
+            ry1 = min(ctx.h, int(math.ceil(max(y1, y2))) + ctx.pad_roi)
+            soft_patch = _extract_local_soft_ink(ctx.gray, ctx.bin_u8, rx0, ry0, rx1, ry1, ctx.dotted_mask, ctx.text_mask)
+            ink_f, max_blank, flank_d = _measure_corridor_soft_ink(
+                soft_patch, rx0, ry0, orient, coord, a_p, b_p, half_band=ctx.half_band, flank_off=ctx.flank_off
+            )
+            if ink_f >= 0.76 and max_blank <= max(6, int(round(abs(b_p - a_p) * 0.22))) and flank_d <= 0.50:
+                rseg = _make_repaired_segment(
+                    orient, coord, a_p, b_p, max(1.0, ctx.sw * 0.5), (), "pin_to_pin_faint_wire", ink_f
+                )
+                r_idx = len(ctx.res.added_segments)
+                ctx.res.added_segments.append(rseg)
+                ctx.add_virtual_segment(orient, coord, a_p, b_p, f"__repaired_{r_idx}")
+                ctx.res.reconnected_pin_links.append(RepairedPinLink(c1, x1, y1, None, r_idx, pn1, ps1, 0, kp1))
+                ctx.res.reconnected_pin_links.append(RepairedPinLink(c2, x2, y2, None, r_idx, pn2, ps2, 0, kp2))
+                ctx.repaired_pin_keys.add(k1)
+                ctx.repaired_pin_keys.add(k2)
+                break
+
+
+def _pass_2c_verify(ctx: _WireRepairCtx) -> WireRepairResult:
+    """Finalize repair telemetry counts on `ctx.res`."""
+    res = ctx.res
+    res.repaired_floating_wires = len(ctx.repaired_floating_set)
+    res.reconnected_pins = len(res.reconnected_pin_links)
+    res.stats = {
+        "floating_segments_before": len(ctx.floating_seg_ids),
+        "unconnected_pins_before": res.unconnected_pins_before,
+        "added_segments": len(res.added_segments),
+        "segment_unions": len(res.segment_unions),
+        "repaired_floating_wires": res.repaired_floating_wires,
+        "reconnected_pins": res.reconnected_pins,
+    }
+    return res
+
+
 def repair_disconnected_wires_and_pins(
     traced_segments: Sequence[Any],
     comp_elements: Sequence[DetectedElement],
@@ -1482,35 +2194,31 @@ def repair_disconnected_wires_and_pins(
     `dotted_mask` and OCR text boxes), and strictly refuses to bridge across any
     foreign wire segment or through any component body.
     """
-    res = WireRepairResult()
     if binary is None or binary.size == 0:
-        return res
+        return WireRepairResult()
 
     h, w = binary.shape[:2]
     sw = max(1.0, float(stroke_w))
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
     text_mask = _build_text_exclusion_mask((h, w), ocr_tokens)
 
-    # Normalize existing segments -> (seg_id, orient, coord, lo, hi, net_id)
-    seg_records: List[Tuple[int, str, float, float, float, Any]] = []
+    seg_records: List[_SegRecord] = []
     seg_hw: Dict[int, float] = {}
     seg_by_id: Dict[int, Tuple[str, float, float, float, Any]] = {}
     for seg in traced_segments:
         sid = int(seg.id)
         orient, coord, lo, hi, hw = _segment_endpoints_and_axis(seg)
-        if seg_net_map is not None and sid in seg_net_map:
-            nid = seg_net_map[sid]
-        else:
-            nid = getattr(seg, "net_name", "") or f"__seg_{sid}"
+        nid = seg_net_map[sid] if (seg_net_map is not None and sid in seg_net_map) else (
+            getattr(seg, "net_name", "") or f"__seg_{sid}"
+        )
         seg_records.append((sid, orient, coord, lo, hi, nid))
         seg_hw[sid] = hw
         seg_by_id[sid] = (orient, coord, lo, hi, nid)
 
     touches_norm = _normalize_comp_touches(comp_touches)
 
-    # Build set of anchored nets (nets connected to >=1 component pin or external port or GND)
     anchored_nets: Set[Any] = {"0"}
-    for c_idx, tlist in touches_norm.items():
+    for tlist in touches_norm.values():
         for _, _, nid, _ in tlist:
             if nid is not None and nid != "":
                 anchored_nets.add(nid)
@@ -1519,726 +2227,45 @@ def repair_disconnected_wires_and_pins(
             ex = float(ep["cx"]) if isinstance(ep, dict) else float(ep.x)
             ey = float(ep["cy"]) if isinstance(ep, dict) else float(ep.y)
             for sid, orient, coord, lo, hi, nid in seg_records:
-                if orient == "H":
-                    d = math.hypot(ex - min(max(ex, lo), hi), ey - coord)
-                else:
-                    d = math.hypot(ex - coord, ey - min(max(ey, lo), hi))
+                d = (
+                    math.hypot(ex - min(max(ex, lo), hi), ey - coord)
+                    if orient == "H"
+                    else math.hypot(ex - coord, ey - min(max(ey, lo), hi))
+                )
                 if d <= 36.0:
                     anchored_nets.add(nid)
 
-    # Identify floating segments (0 attached pins and 0 ports/labels)
-    floating_seg_ids: Set[int] = set()
-    for sid, orient, coord, lo, hi, nid in seg_records:
-        if nid not in anchored_nets:
-            floating_seg_ids.add(sid)
-    res.floating_seg_ids = sorted(floating_seg_ids)
+    floating_seg_ids: Set[int] = {sid for sid, _, _, _, _, nid in seg_records if nid not in anchored_nets}
+    unconnected_pins = _collect_unconnected_pins(comp_elements, touches_norm, sw)
 
-    # 1. Identify unconnected component pins
-    # Each entry: (comp_idx, px, py, dx, dy, pname, pside, from_kp)
-    unconnected_pins: List[Tuple[int, float, float, float, float, Optional[str], Optional[str], bool]] = []
-    dir_vecs = {"L": (-1.0, 0.0), "R": (1.0, 0.0), "T": (0.0, -1.0), "B": (0.0, 1.0)}
+    ctx = _WireRepairCtx(
+        h=h,
+        w=w,
+        sw=sw,
+        bin_u8=bin_u8,
+        gray=gray,
+        dotted_mask=dotted_mask,
+        text_mask=text_mask,
+        comp_body_mask=comp_body_mask,
+        el_masks=el_masks,
+        comp_elements=comp_elements,
+        seg_records=seg_records,
+        seg_hw=seg_hw,
+        seg_by_id=seg_by_id,
+        touches_norm=touches_norm,
+        anchored_nets=anchored_nets,
+        floating_seg_ids=floating_seg_ids,
+        max_gap_px=max_gap_px,
+        half_band=max(2, int(round(sw * 1.1))),
+        flank_off=max(5, int(round(sw * 2.4)) + 1),
+        lat_tol=max(6.0, sw * 2.5),
+        pad_roi=max(24, int(round(max_gap_px * 0.35))),
+        dynamic_segs=list(seg_records),
+    )
+    ctx.res.floating_seg_ids = sorted(floating_seg_ids)
+    ctx.res.unconnected_pins_before = len(unconnected_pins)
 
-    for c_idx, el in enumerate(comp_elements):
-        if el.comp_type == "gnd":
-            continue
-        bx, by, bw, bh = el.bbox
-        tlist = touches_norm.get(c_idx, [])
-        touched_pnames = {tp[3] for tp in tlist if tp[3]}
-
-        # Collect expected pins
-        cand_ports: List[Dict[str, Any]] = []
-        if el.ports:
-            for p in el.ports:
-                if "x" in p and "y" in p:
-                    if p.get("connected") is False:
-                        continue
-                    cand_ports.append(p)
-        else:
-            # Synthesize default 2-pin axial ports when ports are absent
-            if el.comp_type in ("res", "cap", "polcap", "ind", "diode", "zener", "voltage", "current"):
-                if bw >= bh:
-                    cand_ports = [
-                        {"name": "p0", "side": "L", "x": float(bx), "y": float(el.cy)},
-                        {"name": "p1", "side": "R", "x": float(bx + bw), "y": float(el.cy)},
-                    ]
-                else:
-                    cand_ports = [
-                        {"name": "p0", "side": "T", "x": float(el.cx), "y": float(by)},
-                        {"name": "p1", "side": "B", "x": float(el.cx), "y": float(by + bh)},
-                    ]
-
-        # Compute tight pin-match radius (smaller on multi-pin ICs to avoid adjacent-pin masking)
-        is_multi_pin = (el.comp_type in ("ic", "opamp", "opamp2") and len(cand_ports) >= 4)
-        if is_multi_pin:
-            match_r = max(8.0, min(14.0, sw * 3.2))
-        else:
-            match_r = max(12.0, min(22.0, 0.30 * max(float(bw), float(bh))))
-
-        for p in cand_ports:
-            px, py = float(p["x"]), float(p["y"])
-            pname = p.get("name")
-            pside = p.get("side")
-            is_kp = p.get("source") in ("vision", "ic_pin_extractor")
-
-            already_hit = False
-            if pname and pname in touched_pnames:
-                already_hit = True
-            else:
-                for tx, ty, _, _ in tlist:
-                    if math.hypot(tx - px, ty - py) <= match_r:
-                        already_hit = True
-                        break
-            if already_hit:
-                continue
-
-            if pside in dir_vecs:
-                dx, dy = dir_vecs[pside]
-            else:
-                vx, vy = px - el.cx, py - el.cy
-                if abs(vx) >= abs(vy):
-                    dx, dy = (1.0 if vx >= 0 else -1.0), 0.0
-                else:
-                    dx, dy = 0.0, (1.0 if vy >= 0 else -1.0)
-            unconnected_pins.append((c_idx, px, py, dx, dy, pname, pside, is_kp))
-
-    res.unconnected_pins_before = len(unconnected_pins)
-
-    # Helper to check component body mask excluding own component (when starting/ending at a pin)
-    def _foreign_body_hit(
-        orient: str,
-        coord: float,
-        a: float,
-        b: float,
-        own_c_idxs: Set[int],
-        trim_start: float = 0.0,
-        trim_end: float = 0.0,
-    ) -> bool:
-        if el_masks is not None and len(el_masks) == len(comp_elements):
-            lo_b, hi_b = min(a, b), max(a, b)
-            for oc_idx, el in enumerate(comp_elements):
-                if oc_idx in own_c_idxs:
-                    continue
-                ebx, eby, ebw, ebh = el.bbox
-                # Quick bbox reject
-                if orient == "H":
-                    if coord < eby - 3 or coord > eby + ebh + 3 or hi_b < ebx - 3 or lo_b > ebx + ebw + 3:
-                        continue
-                else:
-                    if coord < ebx - 3 or coord > ebx + ebw + 3 or hi_b < eby - 3 or lo_b > eby + ebh + 3:
-                        continue
-                if _bridge_hits_mask(el_masks[oc_idx], orient, coord, a, b, pad=0, trim_start=trim_start, trim_end=trim_end):
-                    return True
-            return False
-        return _bridge_hits_mask(
-            comp_body_mask,
-            orient,
-            coord,
-            a,
-            b,
-            pad=0,
-            trim_start=max(trim_start, 6.0 if own_c_idxs else 0.0),
-            trim_end=max(trim_end, 6.0 if own_c_idxs else 0.0),
-        )
-
-    # Track already-repaired pins & bridged floating segments
-    repaired_pin_keys: Set[Tuple[int, Optional[str], int, int]] = set()
-    repaired_floating_set: Set[int] = set()
-    added_union_pairs: Set[Tuple[int, int]] = set()
-
-    # Keep dynamic list of all active segments (existing + newly added) for foreign-crossing checks
-    dynamic_segs: List[Tuple[int, str, float, float, float, Any]] = list(seg_records)
-    next_virt_id = -1
-
-    half_band = max(2, int(round(sw * 1.1)))
-    flank_off = max(5, int(round(sw * 2.4)) + 1)
-    lat_tol = max(6.0, sw * 2.5)
-    pad_roi = max(24, int(round(max_gap_px * 0.35)))
-
-    def _is_bare_4way_crossing(
-        soft_patch: np.ndarray,
-        rx0: int,
-        ry0: int,
-        orient: str,
-        coord: float,
-        cross_pos: float,
-        out_dir: float,
-        perp_lo: float,
-        perp_hi: float,
-    ) -> bool:
-        """
-        Return True if approaching a perpendicular wire `s_perp` (which continues on
-        BOTH sides of `coord`) would create a forbidden bare 4-way crossing because
-        wire ink continues straight past `cross_pos` WITHOUT a solid junction dot.
-        """
-        if not (perp_lo < coord - max(4.0, sw * 1.5) and perp_hi > coord + max(4.0, sw * 1.5)):
-            return False  # L-corner at endpoint of s_perp is fine
-        far_a = cross_pos + out_dir * max(4.0, sw * 1.6)
-        far_b = cross_pos + out_dir * max(14.0, sw * 4.5)
-        far_ink, _, _ = _measure_corridor_soft_ink(
-            soft_patch, rx0, ry0, orient, coord, far_a, far_b, half_band=half_band, flank_off=flank_off
-        )
-        if far_ink < 0.45:
-            return False  # Wire cleanly terminates in a T-junction on s_perp!
-        # Ink continues straight through s_perp — only allow union if a SOLID junction dot sits at the crossing!
-        cx_i = int(round(cross_pos if orient == "H" else coord))
-        cy_i = int(round(coord if orient == "H" else cross_pos))
-        dot_r = max(3, int(round(sw * 1.25)) + 1)
-        x0_d, x1_d = max(0, cx_i - dot_r), min(w, cx_i + dot_r + 1)
-        y0_d, y1_d = max(0, cy_i - dot_r), min(h, cy_i + dot_r + 1)
-        if x1_d <= x0_d or y1_d <= y0_d:
-            return True
-        # Check diagonal corners at (±dot_r_in, ±dot_r_in): a bare '+' has empty diagonals, a solid dot fills them!
-        diag_off = max(2, int(round(sw * 0.95)) + 1)
-        diag_hits = 0
-        for ddx, ddy in ((-diag_off, -diag_off), (-diag_off, diag_off), (diag_off, -diag_off), (diag_off, diag_off)):
-            px_d, py_d = cx_i + ddx, cy_i + ddy
-            if 0 <= px_d < w and 0 <= py_d < h and bin_u8[py_d, px_d] > 0:
-                diag_hits += 1
-        return diag_hits < 3
-
-    def _can_accept_bridge_ink(
-        soft_patch: np.ndarray,
-        rx0: int,
-        ry0: int,
-        orient: str,
-        coord: float,
-        a: float,
-        b: float,
-        *,
-        is_both_anchored_diff_nets: bool,
-        allow_small_white_gap: bool,
-    ) -> Tuple[bool, float]:
-        gap = abs(b - a)
-        if gap <= 2.0:
-            return True, 1.0
-        ink_f, max_blank, flank_d = _measure_corridor_soft_ink(
-            soft_patch, rx0, ry0, orient, coord, a, b, half_band=half_band, flank_off=flank_off
-        )
-        # Reject solid dark blocks / dense text strips
-        if flank_d > 0.52 and gap > 14.0:
-            return False, ink_f
-
-        if is_both_anchored_diff_nets:
-            # Strictest guard: ONLY join two already-anchored distinct nets if unbroken faint wire ink exists!
-            if ink_f >= 0.84 and max_blank <= max(3, int(round(sw * 1.5))):
-                return True, ink_f
-            return False, ink_f
-
-        # Normal faint/broken wire recovery for floating tips & unconnected pins
-        if gap <= 12.0:
-            if ink_f >= 0.50:
-                return True, ink_f
-            if allow_small_white_gap and not _has_parallel_cap_plates(bin_u8, orient, coord, a, b, sw):
-                return True, max(ink_f, 0.35)
-            return False, ink_f
-
-        if gap <= 18.0 and allow_small_white_gap and ink_f >= 0.28:
-            if not _has_parallel_cap_plates(bin_u8, orient, coord, a, b, sw):
-                return True, ink_f
-
-        # Medium/long faint gap (12..max_gap_px): requires clear soft-threshold wire continuity!
-        if ink_f >= 0.70 and max_blank <= max(8, int(round(gap * 0.28))):
-            return True, ink_f
-        return False, ink_f
-
-    # ------------------------------------------------------------------
-    # Pass 2A: Reconnect Unconnected Component Pins -> Nearest Wire Segment
-    # (straight collinear ray AND 1-bend orthogonal faint-lead trace!)
-    # ------------------------------------------------------------------
-    for c_idx, px, py, dx, dy, pname, pside, is_kp in unconnected_pins:
-        pkey = (c_idx, pname, int(round(px)), int(round(py)))
-        if pkey in repaired_pin_keys:
-            continue
-
-        orient = "H" if abs(dx) > 0.5 else "V"
-        coord = py if orient == "H" else px
-        start_pos = px if orient == "H" else py
-        step_dir = 1.0 if (dx if orient == "H" else dy) >= 0 else -1.0
-        comp_nets = {tp[2] for tp in touches_norm.get(c_idx, []) if tp[2] is not None}
-
-        # Find nearest wire segment along the pin's outward ray within max_gap_px
-        best_cand: Optional[Tuple[float, int, float, float, Any]] = None  # (dist, seg_id, target_coord, target_pos, target_net)
-        for sid, s_orient, s_coord, s_lo, s_hi, s_net in seg_records:
-            if s_orient == orient:
-                # Collinear wire segment
-                if abs(s_coord - coord) > lat_tol:
-                    continue
-                if step_dir > 0:
-                    if s_hi < start_pos - 4.0:
-                        continue
-                    t_pos = max(start_pos, s_lo)
-                    d_along = t_pos - start_pos
-                else:
-                    if s_lo > start_pos + 4.0:
-                        continue
-                    t_pos = min(start_pos, s_hi)
-                    d_along = start_pos - t_pos
-                if 0.0 <= d_along <= max_gap_px:
-                    score = d_along + 0.5 * abs(s_coord - coord)
-                    if best_cand is None or score < best_cand[0]:
-                        best_cand = (score, sid, s_coord, t_pos, s_net)
-            else:
-                # Perpendicular wire segment right across the ray!
-                if not (s_lo - lat_tol <= coord <= s_hi + lat_tol):
-                    continue
-                d_along = (s_coord - start_pos) * step_dir
-                if 0.0 <= d_along <= max_gap_px:
-                    score = d_along + 1.5
-                    if best_cand is None or score < best_cand[0]:
-                        best_cand = (score, sid, coord, s_coord, s_net)
-
-        if best_cand is not None:
-            _, sid, tgt_coord, tgt_pos, tgt_net = best_cand
-            use_coord = tgt_coord if abs(tgt_coord - coord) <= lat_tol else coord
-            # Strict safety checks: no dotted_mask, no foreign component body, no foreign wire crossing
-            if _bridge_hits_mask(dotted_mask, orient, use_coord, start_pos, tgt_pos, pad=0, trim_start=2.0, trim_end=2.0):
-                best_cand = None
-            elif _foreign_body_hit(orient, use_coord, start_pos, tgt_pos, {c_idx}, trim_start=4.0, trim_end=2.0):
-                best_cand = None
-            elif _bridge_crosses_foreign_segment(
-                orient, use_coord, start_pos, tgt_pos, {tgt_net}, dynamic_segs, cross_tol=max(2.5, sw)
-            ):
-                best_cand = None
-
-            if best_cand is not None:
-                rx0 = max(0, int(math.floor(min(px, tgt_pos if orient == "H" else use_coord))) - pad_roi)
-                rx1 = min(w, int(math.ceil(max(px, tgt_pos if orient == "H" else use_coord))) + pad_roi)
-                ry0 = max(0, int(math.floor(min(py, use_coord if orient == "H" else tgt_pos))) - pad_roi)
-                ry1 = min(h, int(math.ceil(max(py, use_coord if orient == "H" else tgt_pos))) + pad_roi)
-                soft_patch = _extract_local_soft_ink(gray, bin_u8, rx0, ry0, rx1, ry1, dotted_mask, text_mask)
-
-                # Refuse to short onto a perpendicular wire if faint ink continues straight across (bare 4-way crossing!)
-                t_orient, _, t_lo, t_hi, _ = seg_by_id[sid]
-                if t_orient != orient and _is_bare_4way_crossing(
-                    soft_patch, rx0, ry0, orient, use_coord, tgt_pos, step_dir, t_lo, t_hi
-                ):
-                    continue
-
-                # Never allow blind white-gap jump onto a net already connected to the SAME 2-pin component!
-                same_comp_short = (tgt_net in comp_nets) and len(comp_elements[c_idx].ports) <= 2
-                ok_ink, ink_sup = _can_accept_bridge_ink(
-                    soft_patch,
-                    rx0,
-                    ry0,
-                    orient,
-                    use_coord,
-                    start_pos,
-                    tgt_pos,
-                    is_both_anchored_diff_nets=False,
-                    allow_small_white_gap=(not same_comp_short),
-                )
-                if ok_ink and (not same_comp_short or ink_sup >= 0.80):
-                    if abs(tgt_pos - start_pos) >= 3.0:
-                        if orient == "H":
-                            rseg = RepairedWireSegment(
-                                orient="H",
-                                x1=min(start_pos, tgt_pos),
-                                y1=use_coord,
-                                x2=max(start_pos, tgt_pos),
-                                y2=use_coord,
-                                hw=max(1.0, sw * 0.5),
-                                connects_seg_ids=(sid,),
-                                reason="unconnected_pin_to_wire",
-                                ink_support=round(ink_sup, 3),
-                            )
-                        else:
-                            rseg = RepairedWireSegment(
-                                orient="V",
-                                x1=use_coord,
-                                y1=min(start_pos, tgt_pos),
-                                x2=use_coord,
-                                y2=max(start_pos, tgt_pos),
-                                hw=max(1.0, sw * 0.5),
-                                connects_seg_ids=(sid,),
-                                reason="unconnected_pin_to_wire",
-                                ink_support=round(ink_sup, 3),
-                            )
-                        r_idx = len(res.added_segments)
-                        res.added_segments.append(rseg)
-                        dynamic_segs.append(
-                            (next_virt_id, orient, use_coord, min(start_pos, tgt_pos), max(start_pos, tgt_pos), tgt_net)
-                        )
-                        next_virt_id -= 1
-                    else:
-                        r_idx = None
-
-                    res.reconnected_pin_links.append(
-                        RepairedPinLink(
-                            comp_idx=c_idx,
-                            x=px,
-                            y=py,
-                            seg_id=sid,
-                            repaired_seg_idx=r_idx,
-                            port_name=pname,
-                            side=pside,
-                            dist=int(round(abs(tgt_pos - start_pos))),
-                            from_keypoint=is_kp,
-                        )
-                    )
-                    repaired_pin_keys.add(pkey)
-                    if sid in floating_seg_ids:
-                        repaired_floating_set.add(sid)
-                        anchored_nets.add(tgt_net)
-                    continue
-
-        # Pass 2A-L: 1-bend orthogonal faint-lead trace from unconnected pin!
-        # Walk outward along soft-ink from (px, py) up to max_gap_px, then check perpendicular leg to a wire!
-        rx0 = max(0, int(math.floor(px - max_gap_px - 16)))
-        rx1 = min(w, int(math.ceil(px + max_gap_px + 16)))
-        ry0 = max(0, int(math.floor(py - max_gap_px - 16)))
-        ry1 = min(h, int(math.ceil(py + max_gap_px + 16)))
-        if rx1 <= rx0 or ry1 <= ry0:
-            continue
-        soft_patch = _extract_local_soft_ink(gray, bin_u8, rx0, ry0, rx1, ry1, dotted_mask, text_mask)
-
-        # Trace leg 1 along (dx, dy) while continuous soft ink persists
-        leg1_end = start_pos
-        blank_run = 0
-        for step in range(2, int(round(max_gap_px)) + 1):
-            pos = start_pos + step_dir * step
-            if orient == "H":
-                lx = int(round(pos)) - rx0
-                ly = int(round(coord)) - ry0
-                if lx < 0 or lx >= (rx1 - rx0) or ly < 0 or ly >= (ry1 - ry0):
-                    break
-                hit = bool(np.any(soft_patch[max(0, ly - half_band):min(ry1 - ry0, ly + half_band + 1), lx]))
-            else:
-                lx = int(round(coord)) - rx0
-                ly = int(round(pos)) - ry0
-                if lx < 0 or lx >= (rx1 - rx0) or ly < 0 or ly >= (ry1 - ry0):
-                    break
-                hit = bool(np.any(soft_patch[ly, max(0, lx - half_band):min(rx1 - rx0, lx + half_band + 1)]))
-            if hit:
-                leg1_end = pos
-                blank_run = 0
-            else:
-                blank_run += 1
-                if blank_run > max(4, int(round(sw * 2.0))):
-                    break
-
-        if abs(leg1_end - start_pos) < 8.0:
-            continue
-        if _bridge_hits_mask(dotted_mask, orient, coord, start_pos, leg1_end, pad=0, trim_start=2.0):
-            continue
-        if _foreign_body_hit(orient, coord, start_pos, leg1_end, {c_idx}, trim_start=4.0):
-            continue
-
-        # Check perpendicular leg 2 from corner (leg1_end, coord) in both +/- directions to an existing wire
-        perp_orient = "V" if orient == "H" else "H"
-        found_l_bridge = False
-        for p_dir in (-1.0, 1.0):
-            best_l: Optional[Tuple[float, int, float, Any]] = None
-            for sid, s_orient, s_coord, s_lo, s_hi, s_net in seg_records:
-                if s_orient == perp_orient:
-                    if abs(s_coord - leg1_end) > lat_tol:
-                        continue
-                    t_p = max(coord, s_lo) if p_dir > 0 else min(coord, s_hi)
-                    d_p = (t_p - coord) * p_dir
-                else:
-                    if not (s_lo - lat_tol <= leg1_end <= s_hi + lat_tol):
-                        continue
-                    t_p = s_coord
-                    d_p = (t_p - coord) * p_dir
-                if 4.0 <= d_p <= max_gap_px:
-                    if best_l is None or d_p < best_l[0]:
-                        best_l = (d_p, sid, t_p, s_net)
-
-            if best_l is None:
-                continue
-            d_p, sid, tgt_p, tgt_net = best_l
-            if _bridge_crosses_foreign_segment(orient, coord, start_pos, leg1_end, {tgt_net}, dynamic_segs, cross_tol=max(2.5, sw)):
-                continue
-            if _bridge_crosses_foreign_segment(perp_orient, leg1_end, coord, tgt_p, {tgt_net}, dynamic_segs, cross_tol=max(2.5, sw)):
-                continue
-            if _bridge_hits_mask(dotted_mask, perp_orient, leg1_end, coord, tgt_p, pad=0, trim_end=2.0):
-                continue
-            if _foreign_body_hit(perp_orient, leg1_end, coord, tgt_p, {c_idx}, trim_end=2.0):
-                continue
-
-            ink1, blk1, _ = _measure_corridor_soft_ink(soft_patch, rx0, ry0, orient, coord, start_pos, leg1_end, half_band=half_band, flank_off=flank_off)
-            ink2, blk2, flk2 = _measure_corridor_soft_ink(soft_patch, rx0, ry0, perp_orient, leg1_end, coord, tgt_p, half_band=half_band, flank_off=flank_off)
-            if ink1 >= 0.78 and ink2 >= 0.78 and blk1 <= 5 and blk2 <= 5 and flk2 <= 0.50:
-                # Emit both orthogonal legs
-                if orient == "H":
-                    seg1 = RepairedWireSegment("H", min(start_pos, leg1_end), coord, max(start_pos, leg1_end), coord, max(1.0, sw * 0.5), (sid,), "unconnected_pin_l_bend", round(ink1, 3))
-                    seg2 = RepairedWireSegment("V", leg1_end, min(coord, tgt_p), leg1_end, max(coord, tgt_p), max(1.0, sw * 0.5), (sid,), "unconnected_pin_l_bend", round(ink2, 3))
-                else:
-                    seg1 = RepairedWireSegment("V", coord, min(start_pos, leg1_end), coord, max(start_pos, leg1_end), max(1.0, sw * 0.5), (sid,), "unconnected_pin_l_bend", round(ink1, 3))
-                    seg2 = RepairedWireSegment("H", min(coord, tgt_p), leg1_end, max(coord, tgt_p), leg1_end, max(1.0, sw * 0.5), (sid,), "unconnected_pin_l_bend", round(ink2, 3))
-                r_idx = len(res.added_segments)
-                res.added_segments.append(seg1)
-                res.added_segments.append(seg2)
-                dynamic_segs.append((next_virt_id, orient, coord, min(start_pos, leg1_end), max(start_pos, leg1_end), tgt_net))
-                next_virt_id -= 1
-                dynamic_segs.append((next_virt_id, perp_orient, leg1_end, min(coord, tgt_p), max(coord, tgt_p), tgt_net))
-                next_virt_id -= 1
-                res.reconnected_pin_links.append(
-                    RepairedPinLink(
-                        comp_idx=c_idx,
-                        x=px,
-                        y=py,
-                        seg_id=sid,
-                        repaired_seg_idx=r_idx,
-                        port_name=pname,
-                        side=pside,
-                        dist=int(round(abs(leg1_end - start_pos) + d_p)),
-                        from_keypoint=is_kp,
-                    )
-                )
-                repaired_pin_keys.add(pkey)
-                if sid in floating_seg_ids:
-                    repaired_floating_set.add(sid)
-                    anchored_nets.add(tgt_net)
-                found_l_bridge = True
-                break
-        if found_l_bridge:
-            continue
-
-    # ------------------------------------------------------------------
-    # Pass 2B: Floating Wire Tips & Dead-End Wire Tips -> Target Wire / Pin
-    # ------------------------------------------------------------------
-    # Identify dead-end tips on traced segments
-    tip_tol = max(6.0, sw * 2.5)
-    all_pin_pts: List[Tuple[float, float]] = [
-        (float(p["x"]), float(p["y"]))
-        for el in comp_elements
-        for p in el.ports
-        if "x" in p and "y" in p
-    ]
-
-    dead_tips: List[Tuple[int, str, float, float, float, Any, bool]] = []
-    # (seg_id, orient, coord, tip_pos, out_dir, net_id, is_floating)
-    for sid, orient, coord, lo, hi, nid in seg_records:
-        is_fl = sid in floating_seg_ids
-        for tip_pos, out_dir in ((lo, -1.0), (hi, 1.0)):
-            tx = tip_pos if orient == "H" else coord
-            ty = coord if orient == "H" else tip_pos
-            # Check if another segment already connects at this tip
-            connected_other = False
-            for osid, o_or, o_c, o_lo, o_hi, _ in seg_records:
-                if osid == sid:
-                    continue
-                if o_or == "H":
-                    d = math.hypot(tx - min(max(tx, o_lo), o_hi), ty - o_c)
-                else:
-                    d = math.hypot(tx - o_c, ty - min(max(ty, o_lo), o_hi))
-                if d <= tip_tol:
-                    connected_other = True
-                    break
-            if connected_other:
-                continue
-            # Skip non-floating tips already sitting directly on a component pin
-            if (not is_fl) and any(math.hypot(tx - ppx, ty - ppy) <= max(10.0, sw * 3.5) for ppx, ppy in all_pin_pts):
-                continue
-            dead_tips.append((sid, orient, coord, tip_pos, out_dir, nid, is_fl))
-
-    # Process floating tips first so floating segments anchor cleanly
-    dead_tips.sort(key=lambda t: (0 if t[6] else 1, t[0]))
-
-    for sid, orient, coord, tip_pos, out_dir, nid, is_fl in dead_tips:
-        # Find nearest collinear OR perpendicular wire segment along out_dir within max_gap_px
-        best_tgt: Optional[Tuple[float, int, str, float, float, Any]] = None
-        # (score, tgt_sid, tgt_kind, use_coord, tgt_pos, tgt_net)
-        for osid, o_or, o_c, o_lo, o_hi, o_net in seg_records:
-            if osid == sid or o_net == nid:
-                continue
-            if o_or == orient:
-                if abs(o_c - coord) > lat_tol:
-                    continue
-                if out_dir > 0:
-                    if o_lo < tip_pos - 2.0:
-                        continue
-                    d_g = o_lo - tip_pos
-                    t_pos = o_lo
-                else:
-                    if o_hi > tip_pos + 2.0:
-                        continue
-                    d_g = tip_pos - o_hi
-                    t_pos = o_hi
-                if 1.0 <= d_g <= max_gap_px:
-                    sc = d_g + 0.5 * abs(o_c - coord)
-                    if best_tgt is None or sc < best_tgt[0]:
-                        best_tgt = (sc, osid, "collinear", 0.5 * (coord + o_c), t_pos, o_net)
-            else:
-                # Perpendicular segment forming L-corner or T-junction
-                if not (o_lo - lat_tol <= coord <= o_hi + lat_tol):
-                    continue
-                d_g = (o_c - tip_pos) * out_dir
-                if 1.0 <= d_g <= max_gap_px:
-                    sc = d_g + 2.0
-                    if best_tgt is None or sc < best_tgt[0]:
-                        best_tgt = (sc, osid, "perp", coord, o_c, o_net)
-
-        if best_tgt is None:
-            continue
-
-        _, osid, tgt_kind, use_coord, tgt_pos, o_net = best_tgt
-        pair_key = (min(sid, osid), max(sid, osid))
-        if pair_key in added_union_pairs:
-            continue
-
-        both_anchored = (nid in anchored_nets) and (o_net in anchored_nets)
-        # Never blindly L-join two different already-anchored nets unless strictly collinear faint break
-        if both_anchored and tgt_kind != "collinear":
-            continue
-
-        # Strict safety checks
-        if _bridge_hits_mask(dotted_mask, orient, use_coord, tip_pos, tgt_pos, pad=0, trim_start=1.5, trim_end=1.5):
-            continue
-        if _foreign_body_hit(orient, use_coord, tip_pos, tgt_pos, set(), trim_start=1.0, trim_end=1.0):
-            continue
-        if _bridge_crosses_foreign_segment(
-            orient, use_coord, tip_pos, tgt_pos, {nid, o_net}, dynamic_segs, cross_tol=max(2.5, sw)
-        ):
-            continue
-
-        p_lo_x = min(tip_pos, tgt_pos) if orient == "H" else use_coord
-        p_hi_x = max(tip_pos, tgt_pos) if orient == "H" else use_coord
-        p_lo_y = use_coord if orient == "H" else min(tip_pos, tgt_pos)
-        p_hi_y = use_coord if orient == "H" else max(tip_pos, tgt_pos)
-        rx0 = max(0, int(math.floor(p_lo_x)) - pad_roi)
-        rx1 = min(w, int(math.ceil(p_hi_x)) + pad_roi)
-        ry0 = max(0, int(math.floor(p_lo_y)) - pad_roi)
-        ry1 = min(h, int(math.ceil(p_hi_y)) + pad_roi)
-        soft_patch = _extract_local_soft_ink(gray, bin_u8, rx0, ry0, rx1, ry1, dotted_mask, text_mask)
-
-        # Refuse to short onto a perpendicular foreign wire at a bare 4-way crossing!
-        if tgt_kind == "perp":
-            _, _, t_lo, t_hi, _ = seg_by_id[osid]
-            if _is_bare_4way_crossing(soft_patch, rx0, ry0, orient, use_coord, tgt_pos, out_dir, t_lo, t_hi):
-                continue
-
-        ok_ink, ink_sup = _can_accept_bridge_ink(
-            soft_patch,
-            rx0,
-            ry0,
-            orient,
-            use_coord,
-            tip_pos,
-            tgt_pos,
-            is_both_anchored_diff_nets=both_anchored,
-            allow_small_white_gap=(is_fl or (osid in floating_seg_ids)) and (tgt_kind == "collinear"),
-        )
-        if not ok_ink:
-            continue
-
-        if orient == "H":
-            rseg = RepairedWireSegment(
-                orient="H",
-                x1=min(tip_pos, tgt_pos),
-                y1=use_coord,
-                x2=max(tip_pos, tgt_pos),
-                y2=use_coord,
-                hw=max(1.0, 0.5 * (seg_hw.get(sid, sw * 0.5) + seg_hw.get(osid, sw * 0.5))),
-                connects_seg_ids=(sid, osid),
-                reason="floating_tip_to_wire" if is_fl else "faint_gap_bridge",
-                ink_support=round(ink_sup, 3),
-            )
-        else:
-            rseg = RepairedWireSegment(
-                orient="V",
-                x1=use_coord,
-                y1=min(tip_pos, tgt_pos),
-                x2=use_coord,
-                y2=max(tip_pos, tgt_pos),
-                hw=max(1.0, 0.5 * (seg_hw.get(sid, sw * 0.5) + seg_hw.get(osid, sw * 0.5))),
-                connects_seg_ids=(sid, osid),
-                reason="floating_tip_to_wire" if is_fl else "faint_gap_bridge",
-                ink_support=round(ink_sup, 3),
-            )
-
-        res.added_segments.append(rseg)
-        res.segment_unions.append((sid, osid))
-        added_union_pairs.add(pair_key)
-        dynamic_segs.append(
-            (next_virt_id, orient, use_coord, min(tip_pos, tgt_pos), max(tip_pos, tgt_pos), o_net if is_fl else nid)
-        )
-        next_virt_id -= 1
-        if is_fl:
-            repaired_floating_set.add(sid)
-        if osid in floating_seg_ids:
-            repaired_floating_set.add(osid)
-
-    # ------------------------------------------------------------------
-    # Pass 2C: Direct Unconnected-Pin to Unconnected-Pin Faint Wire Recovery
-    # (when a faint gray wire between two pins produced ZERO Pass-1 segments)
-    # ------------------------------------------------------------------
-    rem_pins = [
-        p for p in unconnected_pins
-        if (p[0], p[5], int(round(p[1])), int(round(p[2]))) not in repaired_pin_keys
-    ]
-    max_pin_pair_gap = max(max_gap_px, 110.0)
-    for i in range(len(rem_pins)):
-        c1, x1, y1, dx1, dy1, pn1, ps1, kp1 = rem_pins[i]
-        k1 = (c1, pn1, int(round(x1)), int(round(y1)))
-        if k1 in repaired_pin_keys:
-            continue
-        for j in range(i + 1, len(rem_pins)):
-            c2, x2, y2, dx2, dy2, pn2, ps2, kp2 = rem_pins[j]
-            if c2 == c1:
-                continue
-            k2 = (c2, pn2, int(round(x2)), int(round(y2)))
-            if k2 in repaired_pin_keys:
-                continue
-            # Check collinear facing pair
-            if abs(dx1) > 0.5 and abs(dx2) > 0.5 and (dx1 * dx2 < 0) and abs(y1 - y2) <= lat_tol:
-                if (x2 - x1) * dx1 <= 2.0 or abs(x2 - x1) > max_pin_pair_gap:
-                    continue
-                orient = "H"
-                coord = 0.5 * (y1 + y2)
-                a_p, b_p = x1, x2
-            elif abs(dy1) > 0.5 and abs(dy2) > 0.5 and (dy1 * dy2 < 0) and abs(x1 - x2) <= lat_tol:
-                if (y2 - y1) * dy1 <= 2.0 or abs(y2 - y1) > max_pin_pair_gap:
-                    continue
-                orient = "V"
-                coord = 0.5 * (x1 + x2)
-                a_p, b_p = y1, y2
-            else:
-                continue
-
-            if _bridge_hits_mask(dotted_mask, orient, coord, a_p, b_p, pad=0, trim_start=2.0, trim_end=2.0):
-                continue
-            if _foreign_body_hit(orient, coord, a_p, b_p, {c1, c2}, trim_start=4.0, trim_end=4.0):
-                continue
-            if _bridge_crosses_foreign_segment(orient, coord, a_p, b_p, set(), dynamic_segs, cross_tol=max(2.5, sw)):
-                continue
-
-            rx0 = max(0, int(math.floor(min(x1, x2))) - pad_roi)
-            rx1 = min(w, int(math.ceil(max(x1, x2))) + pad_roi)
-            ry0 = max(0, int(math.floor(min(y1, y2))) - pad_roi)
-            ry1 = min(h, int(math.ceil(max(y1, y2))) + pad_roi)
-            soft_patch = _extract_local_soft_ink(gray, bin_u8, rx0, ry0, rx1, ry1, dotted_mask, text_mask)
-            ink_f, max_blank, flank_d = _measure_corridor_soft_ink(
-                soft_patch, rx0, ry0, orient, coord, a_p, b_p, half_band=half_band, flank_off=flank_off
-            )
-            if ink_f >= 0.76 and max_blank <= max(6, int(round(abs(b_p - a_p) * 0.22))) and flank_d <= 0.50:
-                if orient == "H":
-                    rseg = RepairedWireSegment("H", min(a_p, b_p), coord, max(a_p, b_p), coord, max(1.0, sw * 0.5), (), "pin_to_pin_faint_wire", round(ink_f, 3))
-                else:
-                    rseg = RepairedWireSegment("V", coord, min(a_p, b_p), coord, max(a_p, b_p), max(1.0, sw * 0.5), (), "pin_to_pin_faint_wire", round(ink_f, 3))
-                r_idx = len(res.added_segments)
-                res.added_segments.append(rseg)
-                virt_net = f"__repaired_{r_idx}"
-                dynamic_segs.append((next_virt_id, orient, coord, min(a_p, b_p), max(a_p, b_p), virt_net))
-                next_virt_id -= 1
-                res.reconnected_pin_links.append(
-                    RepairedPinLink(c1, x1, y1, None, r_idx, pn1, ps1, 0, kp1)
-                )
-                res.reconnected_pin_links.append(
-                    RepairedPinLink(c2, x2, y2, None, r_idx, pn2, ps2, 0, kp2)
-                )
-                repaired_pin_keys.add(k1)
-                repaired_pin_keys.add(k2)
-                break
-
-    res.repaired_floating_wires = len(repaired_floating_set)
-    res.reconnected_pins = len(res.reconnected_pin_links)
-    res.stats = {
-        "floating_segments_before": len(floating_seg_ids),
-        "unconnected_pins_before": res.unconnected_pins_before,
-        "added_segments": len(res.added_segments),
-        "segment_unions": len(res.segment_unions),
-        "repaired_floating_wires": res.repaired_floating_wires,
-        "reconnected_pins": res.reconnected_pins,
-    }
-    return res
+    _pass_2a_pin_reconnect(ctx, unconnected_pins)
+    _pass_2b_bridge_broken_wires(ctx)
+    _pass_2c_long_gaps(ctx, unconnected_pins)
+    return _pass_2c_verify(ctx)

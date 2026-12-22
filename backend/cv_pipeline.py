@@ -32,7 +32,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 from PIL import Image
-from scipy.spatial import cKDTree
 
 # Support ultra-high-resolution vintage service-manual scans (e.g. 10200x13200 = 134.6 MP)
 # without triggering Pillow DecompressionBombWarning.
@@ -394,23 +393,13 @@ def _remove_halftone_stipple_bands(
         cand_ids.append(lbl_id)
         cand_pts.append((float(centroids[lbl_id][0]), float(centroids[lbl_id][1])))
 
-    if len(cand_ids) < 35:
-        return gray_norm, binary
+    from .vector_decomp.wire_repair import find_2d_stipple_dot_ids
 
-    pts = np.asarray(cand_pts, dtype=np.float32)
-    tree = cKDTree(pts)
-    nbr_lists = tree.query_ball_point(pts, r=20.0)
-
-    stipple_ids: List[int] = []
-    for idx, js in enumerate(nbr_lists):
-        if len(js) < 6:
-            continue
-        sub = pts[js]
-        if (float(sub[:, 0].max() - sub[:, 0].min()) >= 8.0) and (
-            float(sub[:, 1].max() - sub[:, 1].min()) >= 8.0
-        ):
-            stipple_ids.append(cand_ids[idx])
-
+    stipple_ids = list(
+        find_2d_stipple_dot_ids(
+            cand_ids, cand_pts, radius=20.0, min_neighbors=6, min_span=8.0, min_total=35
+        )
+    )
     if len(stipple_ids) < 25:
         return gray_norm, binary
 
@@ -442,27 +431,14 @@ def _probe_symbol_span(bgr: np.ndarray) -> Optional[float]:
         return None
     if detector is None or not detector.is_available:
         return None
-    from .vision_model.tiler import _SCALE_PROBE_CLASSES
+    from .vision_model.scale_norm import probe_symbol_span
 
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
     try:
         res = detector.detect(gray, force_tiling=False, auto_scale_tiling=False)
     except Exception:
         return None
-    dets = list(getattr(res, "detections", None) or [])
-    strict = [
-        float(max(d.bbox[2], d.bbox[3]))
-        for d in dets
-        if d.comp_type in _SCALE_PROBE_CLASSES and d.confidence >= 0.30 and max(d.bbox[2], d.bbox[3]) >= 8
-    ]
-    if len(strict) >= 3:
-        return float(np.median(strict))
-    relaxed = [
-        float(max(d.bbox[2], d.bbox[3]))
-        for d in dets
-        if d.comp_type not in ("ic", "opamp", "ext_port") and max(d.bbox[2], d.bbox[3]) >= 8
-    ]
-    return float(np.median(relaxed)) if len(relaxed) >= 3 else None
+    return probe_symbol_span(res)
 
 
 def _symbol_normalization(bgr: np.ndarray, opts: CVOptions) -> Optional[Dict[str, Any]]:

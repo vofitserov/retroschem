@@ -35,8 +35,8 @@ import cv2
 import numpy as np
 
 from .ocr_recall_config import OCRRecallConfig
-from ..common.color import chromatic_mask
-from ..common.geometry import stroke_width
+from ..common.color import chromatic_mask, non_neutral_ink_mask
+from ..common.geometry import iou_cover_xywh, stroke_width
 from ..common.scale import area as _sarea, param as _sp, px as _spx
 import logging
 
@@ -113,9 +113,9 @@ _RE_SIGNED_PLUS_VOLTAGE = re.compile(
 # Clean single-character schematic labels safe to erase when isolated and verified
 _SAFE_SINGLE_DIGITS: Set[str] = set("0123456789")
 _SAFE_SINGLE_LETTERS: Set[str] = {
-    "A", "B", "C", "D", "E", "F", "G", "H", "K", "M", "N", "P", "R", "S", "U", "V", "W", "X", "Y", "Z",
+    "A", "B", "C", "D", "E", "F", "G", "K", "M", "N", "P", "R", "S", "U", "V", "W", "X", "Y", "Z",
 }
-_AMBIGUOUS_SINGLE_CHARS: Set[str] = {"I", "L", "T", "O", "1", "0"}
+_AMBIGUOUS_SINGLE_CHARS: Set[str] = {"I", "L", "T", "O", "H", "1", "0"}
 _RE_REPEAT_DASH_NOISE = re.compile(r"^[\-_=.|~:;]+$")
 
 
@@ -437,11 +437,7 @@ def build_iec_wall_protection_mask(
             border_mask[:, -wb:] = True
             pix = bgr[ry : ry + rh, rx : rx + rw][border_mask & sub]
             if pix.shape[0] >= 12:
-                b_c = pix[:, 0].astype(np.int16)
-                g_c = pix[:, 1].astype(np.int16)
-                r_c = pix[:, 2].astype(np.int16)
-                red_frac = float(np.mean((r_c - np.maximum(g_c, b_c) >= 35) & (r_c >= 110)))
-                if red_frac >= 0.55:
+                if float(np.mean(chromatic_mask(pix, "red_ink_dc_voltage"))) >= float(_sp("color_dcv_majority_frac")):
                     continue
 
         # Protect the FULL outer wall thickness (inward 1px + outward `out_pad` px intersected
@@ -1611,11 +1607,10 @@ def _erase_single_box(
         vis_ink = sub_gray < faint_thr
 
         if sub_bgr is not None and not np.array_equal(sub_bgr[:, :, 0], sub_bgr[:, :, 2]):
-            b_c = sub_bgr[:, :, 0].astype(np.int16)
-            g_c = sub_bgr[:, :, 1].astype(np.int16)
-            r_c = sub_bgr[:, :, 2].astype(np.int16)
-            red_ink = ((r_c - np.maximum(g_c, b_c)) >= 24) & (g_c < int(round(paper_local - 16.0)))
-            vis_ink = vis_ink | red_ink
+            colored_ink = non_neutral_ink_mask(sub_bgr, "loose") & (
+                sub_bgr.min(axis=2) < int(round(paper_local - 16.0))
+            )
+            vis_ink = vis_ink | colored_ink
 
         surv_local = sub_out > 0
         surv_local_dil = cv2.dilate(surv_local.astype(np.uint8) * 255, k3, iterations=1) > 0
@@ -1824,27 +1819,33 @@ def _box_overlaps_any_pass1(
     bw_a = max(1, x1 - x0)
     bh_a = max(1, y1 - y0)
     char_h_a = float(min(bw_a, bh_a))
-    # Expand generously along the reading axis so clipped remnants like '-A' beside 'PA3001'
-    # or 'r' beside 'or' recognize their Pass-1 parent box cleanly, while capping expansion
-    # so giant hallucinated boxes cannot graze distant Pass-1 labels above/below them.
-    mx = int(margin) if margin is not None else min(40, max(8, int(round(0.55 * char_h_a))))
-    my = int(margin) if margin is not None else min(28, max(6, int(round(0.35 * char_h_a))))
-    ax0, ay0, ax1, ay1 = x0 - mx, y0 - my, x1 + mx, y1 + my
+    # Expand generously along each Pass-1 box's reading axis so clipped remnants like '-A'
+    # beside 'PA3001' or 'r' beside 'or' recognize their Pass-1 parent box cleanly, while
+    # keeping cross-axis expansion tight so disjoint symbols directly above/below a label
+    # (e.g. a capacitor plate pair misread as 'H' under '/16') never inherit Pass-1 overlap.
+    along_pad = int(margin) if margin is not None else min(40, max(8, int(round(0.55 * char_h_a))))
+    cross_pad = int(margin) if margin is not None else min(6, max(2, int(round(0.10 * char_h_a))))
+    box_orig = (x0, y0, bw_a, bh_a)
     area_a = float(bw_a * bh_a)
     for px0, py0, px1, py1 in pass1_boxes:
-        ix0 = max(ax0, px0)
-        iy0 = max(ay0, py0)
-        ix1 = min(ax1, px1)
-        iy1 = min(ay1, py1)
-        if ix1 > ix0 and iy1 > iy0:
-            area_p1 = float(max(1, (px1 - px0) * (py1 - py0)))
-            ux0, uy0, ux1, uy1 = max(x0, px0), max(y0, py0), min(x1, px1), min(y1, py1)
-            u_inter = float(max(0, ux1 - ux0) * max(0, uy1 - uy0))
-            if area_a > 3.5 * area_p1 and u_inter / area_a < 0.12:
-                continue
-            inter = float((ix1 - ix0) * (iy1 - iy0))
-            if inter / area_a >= 0.18:
-                return True
+        pw1 = max(0, px1 - px0)
+        ph1 = max(0, py1 - py0)
+        if pw1 <= 0 or ph1 <= 0:
+            continue
+        box_p1 = (px0, py0, pw1, ph1)
+        mx, my = (along_pad, cross_pad) if pw1 >= ph1 else (cross_pad, along_pad)
+        ew, eh = bw_a + 2 * mx, bh_a + 2 * my
+        box_exp = (x0 - mx, y0 - my, ew, eh)
+        _, cov_exp, _ = iou_cover_xywh(box_exp, box_p1)
+        if cov_exp <= 0.0:
+            continue
+        area_p1 = float(pw1 * ph1)
+        _, u_cov_a, _ = iou_cover_xywh(box_orig, box_p1)
+        if area_a > 3.5 * area_p1 and u_cov_a < 0.12:
+            continue
+        inter = cov_exp * float(ew * eh)
+        if inter / area_a >= 0.18:
+            return True
     return False
 
 

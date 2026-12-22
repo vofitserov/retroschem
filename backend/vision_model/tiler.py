@@ -31,8 +31,7 @@ if TYPE_CHECKING:
     from backend.vision_model.detector import VisionDetector
 
 
-# 2-pin component classes whose span directly calibrates schematic symbol scale
-_SCALE_PROBE_CLASSES = frozenset({"res", "cap", "polcap", "diode"})
+from backend.vision_model.scale_norm import _PROBE_CLASSES as _SCALE_PROBE_CLASSES
 
 # 2-pin symmetric classes whose keypoints (p0, p1) may flip order between adjacent tiles.
 # NOTE: `ind` is intentionally EXCLUDED because directed `p0 -> p1` encodes 4-way loop-bulge
@@ -628,10 +627,86 @@ def estimate_symbol_scale_and_plan_tiles(
     tile_size = int(min(max_t, max(min_t, raw_tile)))
 
     # Step 2: Lay out overlapping grid covering full native image
+    rows, cols, windows = compute_tile_windows(
+        img_w, img_h, tile_size, eff_overlap, id_prefix="tile"
+    )
+
+    # Step 3: Measure per-tile Keep-Core ink & edge densities in O(1) via integral maps
+    core_inks: List[float] = []
+    core_edges: List[float] = []
+
+    for win in windows:
+        sy0 = int(round(win.core_y0 * scale))
+        sy1 = max(sy0 + 1, int(round(win.core_y1 * scale)))
+        sx0 = int(round(win.core_x0 * scale))
+        sx1 = max(sx0 + 1, int(round(win.core_x1 * scale)))
+
+        ink_d = _rect_mean_from_integral(ink_ii, sx0, sy0, sx1, sy1)
+        edge_d = _rect_mean_from_integral(edge_ii, sx0, sy0, sx1, sy1)
+        core_inks.append(ink_d)
+        core_edges.append(edge_d)
+
+    # Step 4: Adaptive ink + edge gating (skips blank margins & empty paper, keeps sparse circuits)
+    p90_ink = float(np.percentile(core_inks, 90)) if core_inks else 0.0
+    p90_edge = float(np.percentile(core_edges, 90)) if core_edges else 0.0
+    ink_gate = max(0.003, min(0.032, 0.10 * p90_ink))
+    edge_gate = max(0.004, min(0.035, 0.11 * p90_edge))
+
+    active_count = 0
+    skipped_count = 0
+
+    for win, ink_d, edge_d in zip(windows, core_inks, core_edges):
+        if not skip_empty:
+            is_active = True
+        elif rows == 1 and cols == 1:
+            is_active = bool(ink_d >= 0.001 and edge_d >= 0.001)
+        else:
+            is_active = bool(ink_d >= ink_gate and edge_d >= edge_gate)
+
+        if is_active:
+            active_count += 1
+        else:
+            skipped_count += 1
+
+        win.ink_density = round(float(ink_d), 6)
+        win.edge_density = round(float(edge_d), 6)
+        win.active = is_active
+
+    return LargeSheetTilePlan(
+        img_width=img_w,
+        img_height=img_h,
+        estimated_symbol_px=round(float(est_span), 2),
+        tile_size=tile_size,
+        overlap=eff_overlap,
+        rows=rows,
+        cols=cols,
+        windows=windows,
+        active_count=active_count,
+        skipped_count=skipped_count,
+    )
+
+
+def compute_tile_windows(
+    img_w: int,
+    img_h: int,
+    tile_size: int,
+    overlap: float,
+    *,
+    id_prefix: str = "tile",
+    default_ink_density: float = 0.0,
+    default_edge_density: float = 0.0,
+    default_active: bool = True,
+) -> Tuple[int, int, List[TileWindow]]:
+    """Lay out an overlapping tile grid covering `(img_w, img_h)` with Keep-Core bounds.
+
+    Returns `(rows, cols, windows)`. Single canonical window-grid generator shared by
+    `detector._compute_tile_windows`, `build_large_sheet_tile_plan`, and
+    `build_medium_tile_plan`.
+    """
     tw = min(tile_size, img_w)
     th = min(tile_size, img_h)
-    stride_x = max(64, int(round(tw * (1.0 - eff_overlap))))
-    stride_y = max(64, int(round(th * (1.0 - eff_overlap))))
+    stride_x = max(64, int(round(tw * (1.0 - overlap))))
+    stride_y = max(64, int(round(th * (1.0 - overlap))))
 
     xs: List[int] = []
     x = 0
@@ -653,93 +728,38 @@ def estimate_symbol_scale_and_plan_tiles(
 
     xs = list(dict.fromkeys(xs))
     ys = list(dict.fromkeys(ys))
-    rows = len(ys)
-    cols = len(xs)
+    rows, cols = len(ys), len(xs)
+    inset_x = int(round(tw * overlap * 0.45))
+    inset_y = int(round(th * overlap * 0.45))
 
-    inset_x = int(round(tw * eff_overlap * 0.45))
-    inset_y = int(round(th * eff_overlap * 0.45))
-
-    # Step 3: Measure per-tile Keep-Core ink & edge densities in O(1) via integral maps
-    raw_entries: List[Tuple[int, int, int, int, int, int, int, int, int, int, float, float]] = []
-    core_inks: List[float] = []
-    core_edges: List[float] = []
-
+    windows: List[TileWindow] = []
     for r, y0 in enumerate(ys):
         y1 = min(img_h, y0 + th)
         cy0 = 0 if r == 0 else min(y1 - 1, y0 + inset_y)
         cy1 = img_h if r == rows - 1 else max(cy0 + 1, y1 - inset_y)
-
-        sy0 = int(round(cy0 * scale))
-        sy1 = max(sy0 + 1, int(round(cy1 * scale)))
-
         for c, x0 in enumerate(xs):
             x1 = min(img_w, x0 + tw)
             cx0 = 0 if c == 0 else min(x1 - 1, x0 + inset_x)
             cx1 = img_w if c == cols - 1 else max(cx0 + 1, x1 - inset_x)
-
-            sx0 = int(round(cx0 * scale))
-            sx1 = max(sx0 + 1, int(round(cx1 * scale)))
-
-            ink_d = _rect_mean_from_integral(ink_ii, sx0, sy0, sx1, sy1)
-            edge_d = _rect_mean_from_integral(edge_ii, sx0, sy0, sx1, sy1)
-            core_inks.append(ink_d)
-            core_edges.append(edge_d)
-            raw_entries.append((r, c, x0, y0, x1, y1, cx0, cy0, cx1, cy1, ink_d, edge_d))
-
-    # Step 4: Adaptive ink + edge gating (skips blank margins & empty paper, keeps sparse circuits)
-    p90_ink = float(np.percentile(core_inks, 90)) if core_inks else 0.0
-    p90_edge = float(np.percentile(core_edges, 90)) if core_edges else 0.0
-    ink_gate = max(0.003, min(0.032, 0.10 * p90_ink))
-    edge_gate = max(0.004, min(0.035, 0.11 * p90_edge))
-
-    windows: List[TileWindow] = []
-    active_count = 0
-    skipped_count = 0
-
-    for r, c, x0, y0, x1, y1, cx0, cy0, cx1, cy1, ink_d, edge_d in raw_entries:
-        if not skip_empty:
-            is_active = True
-        elif rows == 1 and cols == 1:
-            is_active = bool(ink_d >= 0.001 and edge_d >= 0.001)
-        else:
-            is_active = bool(ink_d >= ink_gate and edge_d >= edge_gate)
-
-        if is_active:
-            active_count += 1
-        else:
-            skipped_count += 1
-
-        windows.append(
-            TileWindow(
-                tile_id=f"tile_r{r:02d}_c{c:02d}",
-                row=r,
-                col=c,
-                x0=x0,
-                y0=y0,
-                x1=x1,
-                y1=y1,
-                core_x0=cx0,
-                core_y0=cy0,
-                core_x1=cx1,
-                core_y1=cy1,
-                ink_density=round(float(ink_d), 6),
-                edge_density=round(float(edge_d), 6),
-                active=is_active,
+            windows.append(
+                TileWindow(
+                    tile_id=f"{id_prefix}_r{r:02d}_c{c:02d}",
+                    row=r,
+                    col=c,
+                    x0=x0,
+                    y0=y0,
+                    x1=x1,
+                    y1=y1,
+                    core_x0=cx0,
+                    core_y0=cy0,
+                    core_x1=cx1,
+                    core_y1=cy1,
+                    ink_density=default_ink_density,
+                    edge_density=default_edge_density,
+                    active=default_active,
+                )
             )
-        )
-
-    return LargeSheetTilePlan(
-        img_width=img_w,
-        img_height=img_h,
-        estimated_symbol_px=round(float(est_span), 2),
-        tile_size=tile_size,
-        overlap=eff_overlap,
-        rows=rows,
-        cols=cols,
-        windows=windows,
-        active_count=active_count,
-        skipped_count=skipped_count,
-    )
+    return rows, cols, windows
 
 
 def build_medium_tile_plan(
@@ -766,62 +786,16 @@ def build_medium_tile_plan(
         raw_tile = int(round((18.0 * est_span) / 16.0)) * 16
         tile_size = int(min(max_t, max(min_t, raw_tile)))
 
-    tw = min(tile_size, img_w)
-    th = min(tile_size, img_h)
-    stride_x = max(64, int(round(tw * (1.0 - eff_overlap))))
-    stride_y = max(64, int(round(th * (1.0 - eff_overlap))))
-
-    xs: List[int] = []
-    x = 0
-    while True:
-        if x + tw >= img_w:
-            xs.append(max(0, img_w - tw))
-            break
-        xs.append(x)
-        x += stride_x
-
-    ys: List[int] = []
-    y = 0
-    while True:
-        if y + th >= img_h:
-            ys.append(max(0, img_h - th))
-            break
-        ys.append(y)
-        y += stride_y
-
-    xs = list(dict.fromkeys(xs))
-    ys = list(dict.fromkeys(ys))
-    rows, cols = len(ys), len(xs)
-    inset_x = int(round(tw * eff_overlap * 0.45))
-    inset_y = int(round(th * eff_overlap * 0.45))
-
-    windows: List[TileWindow] = []
-    for r, y0 in enumerate(ys):
-        y1 = min(img_h, y0 + th)
-        cy0 = 0 if r == 0 else min(y1 - 1, y0 + inset_y)
-        cy1 = img_h if r == rows - 1 else max(cy0 + 1, y1 - inset_y)
-        for c, x0 in enumerate(xs):
-            x1 = min(img_w, x0 + tw)
-            cx0 = 0 if c == 0 else min(x1 - 1, x0 + inset_x)
-            cx1 = img_w if c == cols - 1 else max(cx0 + 1, x1 - inset_x)
-            windows.append(
-                TileWindow(
-                    tile_id=f"med_r{r:02d}_c{c:02d}",
-                    row=r,
-                    col=c,
-                    x0=x0,
-                    y0=y0,
-                    x1=x1,
-                    y1=y1,
-                    core_x0=cx0,
-                    core_y0=cy0,
-                    core_x1=cx1,
-                    core_y1=cy1,
-                    ink_density=0.1,
-                    edge_density=0.1,
-                    active=True,
-                )
-            )
+    rows, cols, windows = compute_tile_windows(
+        img_w,
+        img_h,
+        tile_size,
+        eff_overlap,
+        id_prefix="med",
+        default_ink_density=0.1,
+        default_edge_density=0.1,
+        default_active=True,
+    )
 
     return LargeSheetTilePlan(
         img_width=img_w,
