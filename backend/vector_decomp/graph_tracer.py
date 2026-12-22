@@ -164,7 +164,6 @@ _VISION_PIN_TO_LTSPICE: Dict[str, Dict[str, str]] = {
     "pmos": {"G": "G", "D": "D", "S": "S"},
     "opamp": {"in_pos": "IN+", "in_neg": "IN-", "out": "OUT"},
     "opamp2": {"in_pos": "IN+", "in_neg": "IN-", "out": "OUT"},
-    "transformer": {"pri1": "P1", "pri2": "P2", "sec1": "S1", "sec2": "S2"},
     "crystal": {"p0": "1", "p1": "2", "gnd": "GND", "1": "1", "2": "2", "3": "GND", "GND": "GND"},
     "ic": {"p0": "IN1", "p1": "IN2", "p2": "OUT1", "p3": "OUT2"},
     "antenna": {"p0": "RF"},
@@ -389,7 +388,7 @@ def _detect_dash_dot_border_tracks(
 ) -> List[Tuple[str, float, float, float]]:
     """
     Detect mechanical dash-dot PCB border tracks (- . - . -) from VectorGraph
-    ``border_segments`` / dashed ``rects`` plus direct periodic dash-dot detection
+    ``border_segments`` plus direct periodic dash-dot detection
     so electrical net tracing NEVER shorts PCB terminals along a module border.
     Returns list of (orient, coord, start, end).
     """
@@ -400,13 +399,6 @@ def _detect_dash_dot_border_tracks(
             tracks.append(("H", 0.5 * (bs.y1 + bs.y2), min(bs.x1, bs.x2), max(bs.x1, bs.x2)))
         elif bs.orient == "V":
             tracks.append(("V", 0.5 * (bs.x1 + bs.x2), min(bs.y1, bs.y2), max(bs.y1, bs.y2)))
-
-    for r in getattr(vg, "rects", []) or []:
-        if r.is_dashed and max(r.w, r.h) >= 80:
-            tracks.append(("H", float(r.y), float(r.x), float(r.x + r.w)))
-            tracks.append(("H", float(r.y + r.h), float(r.x), float(r.x + r.w)))
-            tracks.append(("V", float(r.x), float(r.y), float(r.y + r.h)))
-            tracks.append(("V", float(r.x + r.w), float(r.y), float(r.y + r.h)))
 
     n_lbl, _, stats, centroids = cv2.connectedComponentsWithStats(solid_bin, connectivity=8)
     max_t = max(7, int(round(stroke_w * 2.6)))
@@ -513,7 +505,6 @@ def _is_valid_gnd_element(
     """
     bx, by, bw, bh = el.bbox
     ev = el.vector_evidence or {}
-    style = ev.get("style", "")
     is_vision = ev.get("source") == "vision" or any(p.get("source") == "vision" for p in el.ports)
 
     el_area = max(1, bw * bh)
@@ -525,12 +516,6 @@ def _is_valid_gnd_element(
             inter = (ix1 - ix0) * (iy1 - iy0)
             if inter / float(el_area) >= 0.35:
                 return False
-
-    if not is_vision and style == "bar_stack":
-        if not ev.get("has_top_wire", False):
-            return False
-        if int(ev.get("bar_count", 0)) < 3:
-            return False
 
     h, w = solid_bin.shape
     port = next((p for p in el.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
@@ -662,25 +647,12 @@ def _paint_ic_pin_badges(m: np.ndarray, el: DetectedElement) -> None:
             )
 
 
-def _triangle_body_polygon(el: DetectedElement, vg: VectorGraph) -> np.ndarray:
-    """Op-amp triangle: annotated vertices, else best-overlapping vector triangle, else bbox by rotation."""
+def _triangle_body_polygon(el: DetectedElement) -> np.ndarray:
+    """Op-amp triangle: annotated vertices, else bbox triangle by rotation."""
     bx, by, bw, bh = el.bbox
     tri_verts_ann = (el.annotations or {}).get("tri_vertices")
     if isinstance(tri_verts_ann, (list, tuple)) and len(tri_verts_ann) == 3:
         return np.round(np.asarray(tri_verts_ann, dtype=np.float32)).astype(np.int32)
-    best_tri = None
-    best_ov = 0.0
-    for tri in getattr(vg, "triangles", []) or []:
-        tx, ty, tw, th = tri.bbox
-        ix0, iy0 = max(bx, tx), max(by, ty)
-        ix1, iy1 = min(bx + bw, tx + tw), min(by + bh, ty + th)
-        if ix1 > ix0 and iy1 > iy0:
-            ov = (ix1 - ix0) * (iy1 - iy0) / float(max(1, bw * bh))
-            if ov > best_ov:
-                best_ov = ov
-                best_tri = tri
-    if best_tri is not None and best_ov >= 0.35:
-        return np.round(np.asarray(best_tri.vertices, dtype=np.float32)).astype(np.int32)
     rot = (el.rotation or "R0").upper()
     if rot == "R180":
         return np.array([[bx + bw, by], [bx + bw, by + bh], [bx, int(round(el.cy))]], dtype=np.int32)
@@ -691,9 +663,9 @@ def _triangle_body_polygon(el: DetectedElement, vg: VectorGraph) -> np.ndarray:
     return np.array([[bx, by], [bx, by + bh], [bx + bw, int(round(el.cy))]], dtype=np.int32)
 
 
-def _paint_triangle_body(m: np.ndarray, el: DetectedElement, vg: VectorGraph, stroke_w: float) -> np.ndarray:
+def _paint_triangle_body(m: np.ndarray, el: DetectedElement, stroke_w: float) -> np.ndarray:
     """Filled op-amp triangle, dilated past thick borders, plus circled pin badges."""
-    cv2.fillConvexPoly(m, _triangle_body_polygon(el, vg), 255)
+    cv2.fillConvexPoly(m, _triangle_body_polygon(el), 255)
     # Clear thick triangle borders completely so no sliver can short IN+ to IN-
     dk = max(7, int(math.ceil(stroke_w * 3.2)) | 1)
     dk = min(13, dk | 1)
@@ -703,9 +675,9 @@ def _paint_triangle_body(m: np.ndarray, el: DetectedElement, vg: VectorGraph, st
 
 
 def _paint_round_body(
-    m: np.ndarray, el: DetectedElement, vg: VectorGraph, h: int, w: int, pad_stroke: int
+    m: np.ndarray, el: DetectedElement, h: int, w: int, pad_stroke: int
 ) -> None:
-    """Transistors and voltage/current sources: matched circle, inscribed ellipse, or bbox."""
+    """Transistors and voltage/current sources: inscribed ellipse, circle, or bbox."""
     bx, by, bw, bh = el.bbox
     ctype = el.comp_type
     circled = bool((el.vector_evidence or {}).get("circled", False))
@@ -714,44 +686,12 @@ def _paint_round_body(
         is_tr
         and (bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2))
     )
-    matched_circle = None
-    min_circ_r = max(9.0, 0.34 * max(bw, bh) if is_tr else 9.0)
-    if (not edge_clipped) and (
-        circled or (min(bw, bh) >= 22 and abs(bw - bh) <= max(16, int(0.38 * max(bw, bh))))
-    ):
-        for c in getattr(vg, "circles", []) or []:
-            if not c.is_filled_dot and c.radius >= min_circ_r:
-                if math.hypot(c.cx - el.cx, c.cy - el.cy) <= max(12.0, 0.35 * max(bw, bh)):
-                    if matched_circle is None or c.radius > matched_circle.radius:
-                        matched_circle = c
     if edge_clipped:
         # Tile-edge-clipped transistor: cover the visible bbox so half-circles never
         # leak fake arc segments, leaving external leads intact.
         x0, y0 = max(0, bx), max(0, by)
         x1, y1 = min(w, bx + max(2, bw) + 1), min(h, by + max(2, bh) + 1)
         m[y0:y1, x0:x1] = 255
-    elif matched_circle is not None:
-        rad_c = max(int(math.ceil(matched_circle.radius)) + pad_stroke + 2, int(round(0.46 * min(bw, bh))))
-        cv2.circle(
-            m,
-            (int(round(matched_circle.cx)), int(round(matched_circle.cy))),
-            rad_c,
-            255,
-            -1,
-        )
-        if is_tr:
-            # Also cover the inscribed bbox ellipse so slightly elliptical / stippled
-            # large circles never leave outer ring arcs unmasked.
-            cv2.ellipse(
-                m,
-                (int(round(el.cx)), int(round(el.cy))),
-                (max(2, int(round(0.5 * bw)) + 1), max(2, int(round(0.5 * bh)) + 1)),
-                0,
-                0,
-                360,
-                255,
-                -1,
-            )
     elif is_tr and (circled or (min(bw, bh) >= 24 and abs(bw - bh) <= max(16, int(0.35 * max(bw, bh))))):
         # Tight inscribed ellipse covers the round body without choking exiting leads
         cv2.ellipse(
@@ -951,7 +891,7 @@ def _build_component_body_masks(
 
     - Capacitor / electrolytic plates are fully covered so plates never become fake wires.
     - Op-amp triangles use a stroke-aware dilation so thick edges never bridge pins.
-    - DIP IC & transformer outlines are fully covered so box frames never short pins.
+    - DIP IC outlines are fully covered so box frames never short pins.
     - ext_port bodies stay empty so wires through the terminal post are never severed.
     """
     comp_body_mask = np.zeros((h, w), dtype=np.uint8)
@@ -966,16 +906,16 @@ def _build_component_body_masks(
         if ctype in ("opamp", "opamp2") or (
             ctype == "ic" and str((el.annotations or {}).get("ic_shape") or "").lower() == "triangle"
         ):
-            m = _paint_triangle_body(m, el, vg, stroke_w)
+            m = _paint_triangle_body(m, el, stroke_w)
         elif ctype in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "voltage", "current"):
-            _paint_round_body(m, el, vg, h, w, pad_stroke)
+            _paint_round_body(m, el, h, w, pad_stroke)
         elif ctype in ("cap", "varcap", "polcap"):
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
             two_pin_is_horiz[idx] = is_horiz
             _paint_capacitor_body(m, el, solid_bin, is_horiz, stroke_w, pad_stroke)
-        elif ctype in ("res", "ind", "ind_tapped", "diode", "zener"):
+        elif ctype in ("res", "varres", "ind", "ind_tapped", "diode", "zener"):
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
-            if not _is_tapped_coil(el):
+            if ctype != "varres" and not _is_tapped_coil(el):
                 two_pin_is_horiz[idx] = is_horiz
             _paint_axial_body(m, el, solid_bin, is_horiz, stroke_w, pad_stroke)
         elif ctype == "crystal":
@@ -990,11 +930,6 @@ def _build_component_body_masks(
             _paint_ic_box_body(m, el, solid_bin, stroke_w, pad_stroke)
         elif ctype == "ext_port":
             pass
-        else:  # transformer: cover outer box edges so shafts never short pins
-            m[
-                max(0, by - pad_stroke) : min(h, by + bh + pad_stroke),
-                max(0, bx - pad_stroke) : min(w, bx + bw + pad_stroke),
-            ] = 255
         el_masks.append(m)
         comp_body_mask = cv2.bitwise_or(comp_body_mask, m)
 
@@ -1386,9 +1321,8 @@ def _classify_4way_intersection(
     v_left: float,
     v_right: float,
     stroke_w: float,
-    vg_dot_pts: List[Tuple[float, float, float]],
-    yolo_juncs: List[Tuple[float, float, float]],
-    yolo_crossings: List[Tuple[float, float, float]],
+    yolo_juncs: Sequence[Tuple[float, float, float]],
+    yolo_crossings: Sequence[Tuple[float, float, float]],
 ) -> Tuple[bool, str]:
     """
     Decide whether a verified 4-arm '+' intersection is a TRUE JUNCTION or an
@@ -1396,8 +1330,7 @@ def _classify_4way_intersection(
       1. Analytical Euclidean distance-transform inscribed-circle excess over a bare cross
          (R_bare = sqrt(h_eff^2 + v_eff^2)), centered accurately on the local DT peak (px, py).
       2. Re-centered 4-armpit diagonal ink fill check strictly outside the bare cross rectangle.
-      3. VectorGraph verified solid dot ('kind == "dot"') evidence.
-      4. YOLOv11n-pose junction & crossing confidences.
+      3. YOLOv11n-pose junction & crossing confidences.
     Returns (is_junction, source_tag).
     """
     h, w = solid_bin.shape
@@ -1452,7 +1385,6 @@ def _classify_4way_intersection(
     match_r = max(_spx("trace_match_r_floor"), stroke_w * _sp("trace_match_r_k"))
     j_conf = _best_nearby_conf(yolo_juncs, float(px), float(py), match_r)
     c_conf = _best_nearby_conf(yolo_crossings, float(px), float(py), match_r)
-    vg_dot_conf = _best_nearby_conf(vg_dot_pts, float(px), float(py), max(8.0, stroke_w * 3.0))
 
     # 1. Strong solid black dot in the image (unmistakable circular bulge + >=3/4 armpits).
     #    On medium/thick vintage scans (stroke_w >= 2.0), require solid armpit ink support
@@ -1478,11 +1410,11 @@ def _classify_4way_intersection(
     ):
         return True, "dot_yolo" if j_conf >= 0.35 else "dot_img"
 
-    # 3. Moderate image dot corroborated by YOLO junction or VectorGraph solid dot
+    # 3. Moderate image dot corroborated by YOLO junction
     mod_dt_thr = max(0.85, 0.28 * stroke_w)
     if dt_excess >= mod_dt_thr and armpit_hits >= 2 and has_solid_armpit_support:
-        if (j_conf >= 0.30 or vg_dot_conf > 0.0) and not (c_conf > j_conf + 0.25):
-            return True, "dot_yolo" if j_conf >= 0.30 else "vg_dot"
+        if j_conf >= 0.30 and not (c_conf > j_conf + 0.25):
+            return True, "dot_yolo"
 
     # 4. Crisp 1px GIF small junction dot (3x3 or 5x5 dot on 1px wire: armpits 3-4/4, smaller dt_excess)
     if stroke_w < 1.8 and armpit_hits >= 3 and dt_excess >= 0.65 and c_conf < 0.65:
@@ -1567,41 +1499,6 @@ def _merge_collinear_wire_segments(
                         uf.union(sa.id, sb.id)
 
 
-def _unify_hollow_terminal_circles(
-    trace_segs: List[TraceSegment],
-    vg: VectorGraph,
-    comp_body_mask: np.ndarray,
-    h: int,
-    w: int,
-    uf: _IntUnionFind,
-) -> None:
-    """Step 3b: Unify wires terminating directly on non-component hollow PCB/shield-can terminal rings."""
-    for circ in getattr(vg, "circles", []) or []:
-        if circ.is_filled_dot or not (5.0 <= circ.radius <= 18.0):
-            continue
-        ciy, cix = int(round(circ.cy)), int(round(circ.cx))
-        if not (0 <= ciy < h and 0 <= cix < w) or comp_body_mask[ciy, cix] != 0:
-            continue
-        cr = circ.radius
-        ring_tol = max(7.0, cr * 0.70)
-        align_tol = max(5.5, cr * 0.65)
-        attached: List[int] = []
-        for s in trace_segs:
-            is_h = s.orient == "H"
-            c_axis = s.y1 if is_h else s.x1
-            c_ref = circ.cy if is_h else circ.cx
-            if abs(c_axis - c_ref) > align_tol:
-                continue
-            p_lo, p_hi = (min(s.x1, s.x2), max(s.x1, s.x2)) if is_h else (min(s.y1, s.y2), max(s.y1, s.y2))
-            p_ref = circ.cx if is_h else circ.cy
-            if (abs(p_hi - (p_ref - cr)) <= ring_tol and p_lo < p_ref - cr * 0.5) or (
-                abs(p_lo - (p_ref + cr)) <= ring_tol and p_hi > p_ref + cr * 0.5
-            ):
-                attached.append(s.id)
-        for other_id in attached[1:]:
-            uf.union(attached[0], other_id)
-
-
 def _verify_hv_endpoint_gap(
     solid_bin: np.ndarray,
     is_h_seg: bool,
@@ -1666,7 +1563,6 @@ def _classify_hv_intersections(
     dt: np.ndarray,
     comp_body_mask: np.ndarray,
     stroke_w: float,
-    vg_dot_pts: Sequence[Tuple[float, float, float]],
     y_juncs: Sequence[Tuple[float, float, float]],
     y_cross: Sequence[Tuple[float, float, float]],
     uf: _IntUnionFind,
@@ -1771,15 +1667,15 @@ def _classify_hv_intersections(
                         d_ht, d_hb = min(d_ht, cap_h), min(d_hb, cap_h)
                         d_vl, d_vr = min(d_vl, cap_v), min(d_vr, cap_v)
                         is_junc, src_tag = _classify_4way_intersection(
-                            dot_bin, d_px, d_py, d_rp, d_ht, d_hb, d_vl, d_vr, stroke_w, vg_dot_pts, y_juncs, y_cross
+                            dot_bin, d_px, d_py, d_rp, d_ht, d_hb, d_vl, d_vr, stroke_w, y_juncs, y_cross
                         )
                     else:
                         is_junc, src_tag = _classify_4way_intersection(
-                            solid_bin, px, py, r_peak, h_top, h_bot, v_left, v_right, stroke_w, vg_dot_pts, y_juncs, y_cross
+                            solid_bin, px, py, r_peak, h_top, h_bot, v_left, v_right, stroke_w, y_juncs, y_cross
                         )
                 else:
                     is_junc, src_tag = _classify_4way_intersection(
-                        solid_bin, px, py, r_peak, h_top, h_bot, v_left, v_right, stroke_w, vg_dot_pts, y_juncs, y_cross
+                        solid_bin, px, py, r_peak, h_top, h_bot, v_left, v_right, stroke_w, y_juncs, y_cross
                     )
                 if is_junc:
                     uf.union(hs.id, vs.id)
@@ -2112,93 +2008,20 @@ def _strip_bezel_frames(wire_only_bin: np.ndarray, stroke_w: float) -> None:
     wire_only_bin[bezel_mask > 0] = 0
 
 
-def _select_post_bracketed_walls(
-    raw: np.ndarray,
-    hollow_posts: Sequence[Tuple[float, float, float]],
-    vertical: bool,
-) -> np.ndarray:
-    """Keep only thick bars of `raw` that are locally bracketed by >= 2 collinear hollow terminal posts."""
-    n_cc, lbl, st, _ = cv2.connectedComponentsWithStats(raw, connectivity=8)
-    strip = np.zeros_like(raw)
-    for cid in range(1, n_cc):
-        x0 = int(st[cid, cv2.CC_STAT_LEFT])
-        y0 = int(st[cid, cv2.CC_STAT_TOP])
-        bw = int(st[cid, cv2.CC_STAT_WIDTH])
-        bh = int(st[cid, cv2.CC_STAT_HEIGHT])
-        # "across" = axis perpendicular to the bar, "along" = bar direction
-        if vertical:
-            across0, across_len, along0, along_len = x0, bw, y0, bh
-        else:
-            across0, across_len, along0, along_len = y0, bh, x0, bw
-        across_c = across0 + 0.5 * across_len
-        aligned = [
-            (cy_p if vertical else cx_p)
-            for cx_p, cy_p, _ in hollow_posts
-            if abs((cx_p if vertical else cy_p) - across_c) <= max(12.0, 0.5 * across_len + 6.0)
-            and (along0 - 420.0) <= (cy_p if vertical else cx_p) <= (along0 + along_len + 420.0)
-        ]
-        if (
-            len(aligned) >= 2
-            and 60.0 <= (max(aligned) - min(aligned)) <= 900.0
-            and (min(aligned) - 60.0) <= (along0 + 0.5 * along_len) <= (max(aligned) + 60.0)
-            and min(min(abs(a - along0), abs(a - (along0 + along_len))) for a in aligned) <= 180.0
-        ):
-            sub = lbl[y0 : y0 + bh, x0 : x0 + bw] == cid
-            strip[y0 : y0 + bh, x0 : x0 + bw][sub] = 255
-    return strip
-
-
-def _strip_pcb_boundary_walls(wire_only_bin: np.ndarray, vg: VectorGraph, stroke_w: float) -> None:
-    """
-    In place: erase single-axis thick PCB module-boundary walls (>= 2.15 * stroke) only when
-    >= 2 large hollow terminal posts sit collinearly on and locally bracket that bar.
-    """
-    h, w = wire_only_bin.shape[:2]
-    pcb_thick_k = max(8, int(round(stroke_w * 2.15)))
-    pcb_min_len = max(48, pcb_thick_k * 5)
-    min_post_r = max(14.0, stroke_w * 3.2)
-    hollow_posts = [
-        (float(c.cx), float(c.cy), float(c.radius))
-        for c in (getattr(vg, "circles", []) or [])
-        if (not getattr(c, "is_filled_dot", False)) and min_post_r <= float(getattr(c, "radius", 0.0)) <= 32.0
-    ]
-    if not (len(hollow_posts) >= 2 and h > pcb_min_len + 8 and w > pcb_min_len + 8):
-        return
-    v_pcb_raw = cv2.morphologyEx(
-        wire_only_bin, cv2.MORPH_OPEN, np.ones((pcb_min_len, pcb_thick_k), dtype=np.uint8)
-    )
-    if np.any(v_pcb_raw):
-        v_pcb_strip = _select_post_bracketed_walls(v_pcb_raw, hollow_posts, vertical=True)
-        if np.any(v_pcb_strip):
-            # Dilate only across the wall so wires crossing at terminal posts stay intact.
-            v_pcb_d = cv2.dilate(v_pcb_strip, np.ones((1, 5), dtype=np.uint8))
-            wire_only_bin[v_pcb_d > 0] = 0
-    h_pcb_raw = cv2.morphologyEx(
-        wire_only_bin, cv2.MORPH_OPEN, np.ones((pcb_thick_k, pcb_min_len), dtype=np.uint8)
-    )
-    if np.any(h_pcb_raw):
-        h_pcb_strip = _select_post_bracketed_walls(h_pcb_raw, hollow_posts, vertical=False)
-        if np.any(h_pcb_strip):
-            h_pcb_d = cv2.dilate(h_pcb_strip, np.ones((5, 1), dtype=np.uint8))
-            wire_only_bin[h_pcb_d > 0] = 0
-
-
 def _build_wire_only_mask(
     solid_bin: np.ndarray,
     comp_body_mask: np.ndarray,
     dotted_mask: Optional[np.ndarray],
     gnd_seed_mask: np.ndarray,
-    vg: VectorGraph,
     ocr_tokens: Optional[List[AnnotatedTextToken]],
     stroke_w: float,
 ) -> np.ndarray:
-    """Ink mask with component bodies, dotted outlines, bezels, PCB walls and text remnants removed."""
+    """Ink mask with component bodies, dotted outlines, bezels and text remnants removed."""
     wire_only_bin = solid_bin.copy()
     wire_only_bin[comp_body_mask > 0] = 0
     if dotted_mask is not None and dotted_mask.shape == wire_only_bin.shape:
         wire_only_bin[dotted_mask > 0] = 0
     _strip_bezel_frames(wire_only_bin, stroke_w)
-    _strip_pcb_boundary_walls(wire_only_bin, vg, stroke_w)
     return _strip_floating_text_remnants(
         wire_only_bin, comp_body_mask, gnd_seed_mask, ocr_tokens, stroke_w
     )
@@ -2866,7 +2689,7 @@ def _needs_rim_walk(
     kp_distinct_roots = {state.uf.find(t[2]) for t in state.raw_touches.get(c_idx, [])}
     expected_min_pins = 2 if is_2pin else 3
     return (
-        el.comp_type in ("opamp", "opamp2", "ic", "transformer")
+        el.comp_type in ("opamp", "opamp2", "ic")
         or el.comp_type in _TRANSISTOR_TYPES
         or _is_tapped_coil(el)
         or len(kp_hit_pts) < max(expected_min_pins, len(el.ports))
@@ -3507,7 +3330,7 @@ def _build_trace_masks(
         border_tracks = list(border_tracks) + list(dd_res.tracks)
     gnd_seed_mask = _build_gnd_seed_mask(h, w, valid_gnds, stroke_w)
     wire_only_bin = _build_wire_only_mask(
-        solid_bin, comp_body_mask, dotted_mask, gnd_seed_mask, vg, ocr_tokens, stroke_w
+        solid_bin, comp_body_mask, dotted_mask, gnd_seed_mask, ocr_tokens, stroke_w
     )
     if core_bar_mask is not None and core_bar_mask.shape == wire_only_bin.shape and np.any(core_bar_mask):
         wire_only_bin = wire_only_bin.copy()
@@ -3528,15 +3351,6 @@ def _build_trace_masks(
         gnd_seed_mask=gnd_seed_mask,
         wire_only_bin=wire_only_bin,
     )
-
-
-def _vector_dot_points(vg: VectorGraph) -> List[Tuple[float, float, float]]:
-    """Solid-dot junctions from the vector graph as (x, y, conf=1.0)."""
-    return [
-        (float(j.x), float(j.y), 1.0)
-        for j in (getattr(vg, "junctions", []) or [])
-        if getattr(j, "kind", "dot") == "dot" and getattr(j, "has_dot", True)
-    ]
 
 
 def trace_pin_connectivity(
@@ -3582,12 +3396,11 @@ def trace_pin_connectivity(
     for s in trace_segs:
         uf.add(s.id)
 
-    # 3. Collinear merging, hollow terminal rings, H x V classification, transistor rim tees
+    # 3. Collinear merging, H x V classification, transistor rim tees
     _merge_collinear_wire_segments(h_segs, v_segs, solid_bin, comp_body_mask, border_tracks, stroke_w, uf)
-    _unify_hollow_terminal_circles(trace_segs, vg, comp_body_mask, h, w, uf)
     raw_junctions, raw_crossings, crossing_zones = _classify_hv_intersections(
         h_segs, v_segs, solid_bin, m.dt, comp_body_mask, stroke_w,
-        _vector_dot_points(vg), _normalize_xyc_list(yolo_junctions), _normalize_xyc_list(yolo_crossings),
+        _normalize_xyc_list(yolo_junctions), _normalize_xyc_list(yolo_crossings),
         uf, dot_bin=m.dot_bin, dt_dot=m.dt_dot,
     )
     _recover_transistor_rim_tees(
@@ -4949,14 +4762,11 @@ def _assign_custom_ic_pins(
 
 
 def _assign_named_keypoint_touches(
-    c_idx: int,
     el: DetectedElement,
     comp: ComponentModel,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
-    net_to_comp_set: Dict[str, Set[int]],
     name_map: Dict[str, str],
-    wpin_dir: Dict[str, Tuple[float, float]],
     connected_touch_nets: Set[str],
 ) -> Dict[str, str]:
     """Bind named vision keypoint touches, rejecting dead-end specks."""
@@ -5061,7 +4871,6 @@ def _assign_touches_to_world_pins(
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
     net_to_comp_set: Dict[str, Set[int]],
-    phys_is_horiz: Optional[bool] = None,
     traced_segments: Optional[Sequence[TraceSegment]] = None,
 ) -> Dict[str, str]:
     """
@@ -5070,7 +4879,7 @@ def _assign_touches_to_world_pins(
       - Axial + side-pin components (`varres` with `W`; tapped `ind`/`ind_tapped` with `TAP*`)
       - 2-pin components: the SIGNED world-pin vector `(p1 - p0)` binds left wires to the
         left pin, right to right, top to top, bottom to bottom across all rotations.
-      - 3+ pin components (transistors, 3-pin op-amps, transformers): named vision keypoints
+      - 3+ pin components (transistors, 3-pin op-amps): named vision keypoints
         (filtering dead-end noise specks) + unit-normalized Hungarian geometric assignment.
     """
     if not wpins:
@@ -5123,7 +4932,7 @@ def _assign_touches_to_world_pins(
         wp["name"]: ((wp["x"] - px_mean) / p_rad, (wp["y"] - py_mean) / p_rad) for wp in wpins
     }
     pin_assign = _assign_named_keypoint_touches(
-        c_idx, el, comp, wpins, touches, net_to_comp_set, name_map, wpin_dir, connected_touch_nets
+        el, comp, wpins, touches, name_map, connected_touch_nets
     )
     if len(pin_assign) == len(wpins):
         return pin_assign
@@ -6275,11 +6084,7 @@ def _emit_clean_same_net_junctions(
 #               (used by large_sheet_pipeline.py for 200+ component sheets)
 # ---------------------------------------------------------------------------
 
-# Expose proven internal helpers cleanly for tile-local / large-sheet reuse
-is_global_rail_flag_name = _is_global_rail_flag_name
-extract_trace_wire_segments = _extract_trace_wire_segments
-is_valid_gnd_element = _is_valid_gnd_element
-assign_touches_to_world_pins = _assign_touches_to_world_pins
+# Expose grid-aligned IC geometry builder for layers.py & tests
 build_grid_aligned_ic_geometry = _build_grid_aligned_ic_geometry
 
 
@@ -6678,7 +6483,7 @@ class _WireTrackAligner:
             if comp.type in ("ind", "ind_tapped") and (comp.annotations or {}).get("magnetic_group_id"):
                 continue
             if (comp.custom_pins and not is_inline_transistor(comp)) or comp.type in (
-                "ic", "opamp", "opamp2", "transformer", "ind_tapped"
+                "ic", "opamp", "opamp2", "ind_tapped"
             ):
                 self.lock_comp_pins(comp)
 
@@ -7877,7 +7682,6 @@ def _assign_component_pin_nets(
             wpins,
             trace.comp_touches.get(c_idx, []),
             trace.net_to_comp_indices,
-            phys_is_horiz=trace.two_pin_is_horiz.get(c_idx),
             traced_segments=trace.traced_segments,
         )
     return comp_pin_tnet

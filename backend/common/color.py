@@ -44,10 +44,6 @@ PRESETS: Dict[str, List[Clause]] = {
     "red_ink_text": [
         [("r-maxgb", ">=", "color_txt_min_r_maxgb"), ("r", ">=", "color_txt_min_r")],
     ],
-    # large_sheet.ic_stage._inner_pink_fraction: R-G >= 12
-    "ic_pink_halftone": [
-        [("r-g", ">=", "color_ic_halftone_min_rg")],
-    ],
     # ocr.preprocess red-ink DC-voltage callout test: R-max(G,B) >= 35 & R >= 110
     "red_ink_dc_voltage": [
         [("r-maxgb", ">=", "color_dcv_min_r_maxgb"), ("r", ">=", "color_dcv_min_r")],

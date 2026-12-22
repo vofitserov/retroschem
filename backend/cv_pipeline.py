@@ -6,21 +6,19 @@ Stages:
                optional normalized ROI crop, crease-normalized binarization,
                halftone stipple-band suppression, stroke-preserving despeckle,
                and Hough auto-deskew.
-  Stage 4a   : Local offline pure-ONNX schematic OCR token extraction (`extract_ocr_tokens`)
-               and safe symbol/wire-preserving text masking (`no_text_bin`).
-  Stage 1    : Raster-to-vector decomposition (`vectorize_schematic`) producing
-               a complete `VectorGraph` (orthogonal wires, LSD+skeleton symbol
-               segments, traced polylines, circular arcs, circles, rects,
-               triangles, border segments, and electrical junctions).
-  Stage 2+3  : Optional local ONNX YOLOv11n-pose symbol + pin-keypoint + junction +
-               crossing detection (`VisionDetector`) fused with VectorGraph geometry
-               and pixel-level verifiers via `fuse_vision_and_vector_geometry`.
-  Stage 4b   : Joint weighted global OCR annotation (`annotate_elements_with_ocr`)
-               assigning schematic RefDes, SPICE values, and semiconductor/IC
-               part numbers (including shared multi-device legends).
-  Stage 5    : Deterministic crossing-aware planar wire graph connectivity tracer
+  Layer 1    : Background dotted/dashed outline masking & crossing-wire healing
+               (`layers.extract_background_layer`).
+  Layer 2    : Local offline pure-ONNX schematic OCR token extraction
+               (`extract_ocr_tokens`) and wire-safe text masking (`no_text_bin`).
+  Layer 3    : Local ONNX YOLOv11n-pose symbol + pin-keypoint + junction + crossing
+               detection (`VisionDetector`) fused with pixel-level verifiers via
+               `fuse_vision_and_vector_geometry`.
+  Layer 4    : Deterministic crossing-aware planar wire graph connectivity tracer
                (`graph_tracer.trace_and_project_schematic_topology`) and
                topology-preserving LTspice 16-unit grid projection.
+  Stage 5    : Joint weighted global OCR annotation (`annotate_elements_with_ocr`)
+               assigning schematic RefDes, SPICE values, and semiconductor/IC
+               part numbers (including shared multi-device legends).
 """
 
 from __future__ import annotations
@@ -29,7 +27,6 @@ import base64
 import io
 import math
 import re
-from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
@@ -44,42 +41,17 @@ if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS < 300_000_000:
 
 from .common.scale import param as _sp, use_scale
 from .vision_model.scale_norm import detector_input_rescale
-from .models import (
-    CVOptions,
-    JunctionModel,
-    NetLabelModel,
-    SchematicModel,
-    TextNoteModel,
-)
-from .vector_decomp.external_ports import detect_external_edge_ports
-from .vector_decomp.graph_tracer import (
-    GraphTraceResult,
-    build_grid_aligned_ic_geometry,
-    trace_and_project_schematic_topology,
-)
-from .vector_decomp.ic_pin_extractor import (
-    bind_traced_nets_to_ic_pins,
-    enrich_ic_elements_with_pins,
-)
+from .models import CVOptions, SchematicModel
+from .vector_decomp.graph_tracer import GraphTraceResult
 from .vector_decomp.layers import render_layer_previews, run_layered_decomposition
-from .vector_decomp.ocr_annotator import extract_ocr_tokens
 from .vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from .vector_decomp.vectorizer import render_vector_preview
-from .vintage_library import (
-    SYMBOL_LIBRARY,
-    VINTAGE_MODELS,
-    get_world_pins,
-    normalize_vintage_value,
-    snap_to_grid,
-    transform_point,
-)
+from .vintage_library import snap_to_grid
 
 try:
     from .vision_model.detector import get_detector as _get_vision_detector
-    from .vision_model.schema import VisionResult
 except Exception:  # pragma: no cover - optional vision model package
     _get_vision_detector = None  # type: ignore[assignment]
-    VisionResult = Any  # type: ignore[misc, assignment]
 
 
 def _encode_png_b64(img: np.ndarray) -> str:
@@ -474,7 +446,7 @@ def _probe_symbol_span(bgr: np.ndarray) -> Optional[float]:
     relaxed = [
         float(max(d.bbox[2], d.bbox[3]))
         for d in dets
-        if d.comp_type not in ("ic", "transformer", "opamp", "ext_port") and max(d.bbox[2], d.bbox[3]) >= 8
+        if d.comp_type not in ("ic", "opamp", "ext_port") and max(d.bbox[2], d.bbox[3]) >= 8
     ]
     return float(np.median(relaxed)) if len(relaxed) >= 3 else None
 
@@ -666,47 +638,6 @@ def _preprocess_vintage_image(
     return gray_norm, binary, scale, skew_deg, is_dense_sheet
 
 
-def _place_component_for_center(comp_type: str, rotation: str, cx: float, cy: float) -> Tuple[int, int]:
-    """Compute grid-snapped LTspice (x, y) origin so the component's pins center on (cx, cy)."""
-    pins = get_world_pins(comp_type, 0, 0, rotation)
-    if not pins:
-        return snap_to_grid(cx), snap_to_grid(cy)
-    xs = [p["x"] for p in pins]
-    ys = [p["y"] for p in pins]
-    mid_x = (min(xs) + max(xs)) / 2.0
-    mid_y = (min(ys) + max(ys)) / 2.0
-    return snap_to_grid(cx - mid_x), snap_to_grid(cy - mid_y)
-
-
-def _merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
-    """Build clean component annotations combining OCR metadata and key vector_evidence fields."""
-    ann: Dict[str, Any] = dict(el.annotations or {})
-    ev = dict(el.vector_evidence or {})
-    for key in (
-        "winding_count",
-        "core_type",
-        "core_bar_count",
-        "has_center_tap",
-        "has_shield_can",
-        "pin_count",
-        "ic_shape",
-        "apex_dir",
-        "invert_polarity_flipped",
-        "antenna_type",
-        "loop_count",
-        "circled",
-        "source",
-        "plus_mark",
-        "positive_terminal_side",
-        "variable_symbol",
-    ):
-        if key in ev and key not in ann:
-            ann[key] = ev[key]
-    if ev:
-        ann["vector_evidence"] = ev
-    return ann
-
-
 def _build_diagnostic_previews(
     bgr: np.ndarray,
     gray: np.ndarray,
@@ -810,9 +741,7 @@ def _build_diagnostic_previews(
         is_vision = (el.vector_evidence or {}).get("source") == "vision" or any(
             p.get("source") == "vision" for p in el.ports
         )
-        if el.comp_type == "transformer":
-            col = (210, 80, 235)
-        elif el.comp_type == "antenna":
+        if el.comp_type == "antenna":
             col = (40, 200, 235)
         elif el.comp_type == "ic":
             col = (240, 120, 175)
@@ -971,7 +900,7 @@ def _extract_schematic_from_gif(
     )
     # Separate detector scale: with symbol_norm_nn_native the component detector keeps seeing
     # the image at the size-policy scale (as without normalization) while the pixel stages
-    # (text removal, vectorizer, tracing, OCR) run on the symbol-normalized working image.
+    # (text removal, tracing, OCR) run on the symbol-normalized working image.
     nn_rescale = 1.0
     if sym_norm and sym_norm["applied"] and bool(_sp("symbol_norm_nn_native")):
         nn_rescale = float(pre_info.get("policy_scale", 1.0)) / max(1e-6, float(resize_scale))
@@ -1002,7 +931,6 @@ def _extract_schematic_from_gif(
             use_vision_model=bool(opts.use_vision_model),
             is_dense_sheet=is_dense_sheet,
             min_wire_length=opts.min_wire_length,
-            gap_bridge=opts.gap_bridge,
             resize_scale=resize_scale,
             grid_scale_mult=float(opts.grid_scale),
         )
@@ -1099,13 +1027,7 @@ def _extract_schematic_from_gif(
             "junctions_detected": len(vg.junctions),
             "components_detected": len(components),
             "ocr_tokens_detected": len(ocr_tokens),
-            "vector_primitives_detected": (
-                len(vg.segments)
-                + len(vg.arcs)
-                + len(vg.circles)
-                + len(vg.rects)
-                + len(vg.triangles)
-            ),
+            "vector_primitives_detected": len(vg.segments) + len(vg.rects),
             "vision_model_active": vision_active,
             "vision_model_name": vision_model_name,
             "vision_detections": vision_det_count,

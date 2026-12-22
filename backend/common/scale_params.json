@@ -6,7 +6,6 @@
     "ic_text": {"basis": "text",   "description": "ic_pin_extractor pin-number glyph / badge digit sizes"},
     "ports":   {"basis": "symbol", "description": "external_ports terminal-circle radius gates"},
     "text_rm": {"basis": "stroke", "description": "text_remover absolute guards (stroke basis: text height is measured inside text_remover itself)"},
-    "vec":     {"basis": "stroke", "description": "vectorizer symbol-shape areas"},
     "conf":    {"basis": null,     "description": "confidence thresholds (never scaled)"},
     "color":   {"basis": null,     "description": "red/pink chromatic mask thresholds, see backend/common/color.py (never scaled)"},
     "ref":     {"basis": null,     "description": "reference scale values the legacy literals were tuned at"},
@@ -40,7 +39,6 @@
     "alpha_ic_text": {"default": 0.0, "group": "ic_text", "kind": "alpha", "description": "Scaling exponent of the ic_text group"},
     "alpha_ports":   {"default": 0.0, "group": "ports",   "kind": "alpha", "description": "Scaling exponent of the ports group"},
     "alpha_text_rm": {"default": 0.0, "group": "text_rm", "kind": "alpha", "description": "Scaling exponent of the text_rm group"},
-    "alpha_vec":     {"default": 0.0, "group": "vec",     "kind": "alpha", "description": "Scaling exponent of the vec group"},
 
     "trace_text_dim_floor":   {"default": 28,   "group": "trace", "kind": "px", "where": "graph_tracer._strip_floating_text_remnants", "description": "Floor of max_text_dim: CCs at least this big count as wires and are never removed as text residue"},
     "trace_text_dim_k":       {"default": 9.5,  "group": "trace", "kind": "k",  "where": "graph_tracer._strip_floating_text_remnants", "description": "max_text_dim multiplier on stroke_w"},
@@ -88,9 +86,6 @@
     "text_rm_neck_floor":          {"default": 7,    "group": "text_rm", "kind": "px",   "where": "text_remover._erase_single_box", "description": "Floor of max neck width cut between glyph and wire"},
     "text_rm_neck_k":              {"default": 3.0,  "group": "text_rm", "kind": "k",    "where": "text_remover._erase_single_box", "description": "Neck width multiplier on stroke_w"},
 
-    "vec_opamp_tri_min_area": {"default": 75.0,  "group": "vec", "kind": "area", "where": "vectorizer._extract_filled_triangles", "description": "Min op-amp triangle area"},
-    "vec_opamp_tri_max_area": {"default": 900.0, "group": "vec", "kind": "area", "where": "vectorizer._extract_filled_triangles", "description": "Max op-amp triangle area (rejects 2x-scan op-amps if unscaled)"},
-
     "color_hl_red_min_rg":   {"default": 18,  "group": "color", "kind": "color", "description": "highlight_loose: red clause min R-G (diode_verifier, vertical_ocr)"},
     "color_hl_red_min_r":    {"default": 95,  "group": "color", "kind": "color", "description": "highlight_loose: red clause min R"},
     "color_hl_pink_min_rb":  {"default": 22,  "group": "color", "kind": "color", "description": "highlight_loose: pink clause min R-B"},
@@ -104,8 +99,6 @@
     "color_dot_min_gray":    {"default": 62,  "group": "color", "kind": "color", "description": "dot_chromatic: gray must exceed (not black)"},
     "color_txt_min_r_maxgb": {"default": 30,  "group": "color", "kind": "color", "description": "red_ink_text: min R-max(G,B) (text_remover red-ink glyphs)"},
     "color_txt_min_r":       {"default": 100, "group": "color", "kind": "color", "description": "red_ink_text: min R"},
-    "color_ic_halftone_min_rg": {"default": 12, "group": "color", "kind": "color", "description": "ic_pink_halftone: min R-G (large_sheet ic_stage inner pink fraction)"},
-    "color_ic_pink_frac_min":   {"default": 0.15, "group": "color", "kind": "ratio", "description": "Inner pink fraction that marks a shaded IC package (large_sheet ic_stage)"},
     "color_dcv_min_r_maxgb": {"default": 35,  "group": "color", "kind": "color", "description": "red_ink_dc_voltage: min R-max(G,B) (ocr.preprocess red DC-voltage callouts)"},
     "color_dcv_min_r":       {"default": 110, "group": "color", "kind": "color", "description": "red_ink_dc_voltage: min R"},
     "color_dcv_majority_frac": {"default": 0.55, "group": "color", "kind": "ratio", "description": "Fraction of foreground ink that must be red for a red-ink DC-voltage token"},

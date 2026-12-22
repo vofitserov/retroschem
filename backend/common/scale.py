@@ -253,10 +253,6 @@ def current_scale() -> ScaleContext:
     return ctx if ctx is not None else _DEFAULT_CTX
 
 
-def scale_active() -> bool:
-    return _SCALE_VAR.get() is not None
-
-
 @contextmanager
 def use_scale(ctx: Optional[ScaleContext] = None) -> Iterator[ScaleContext]:
     """Activate `ctx` (or a fresh all-unknown context) for the enclosed block."""
@@ -385,32 +381,6 @@ def context_stroke_width(binary: Optional[np.ndarray]) -> Optional[float]:
     return (2.0 * area_px / perim) if perim > 0 else None
 
 
-def sheet_stroke_width(gray: np.ndarray, *, win: int = 1024, n: int = 3) -> Optional[float]:
-    """`context_stroke_width` for huge sheets: pooled over an `n x n` grid of Otsu-binarised
-    windows, so all tiles share one sheet-level value without a full-sheet pass."""
-    import cv2
-
-    if gray is None or gray.size == 0:
-        return None
-    h, w = gray.shape[:2]
-    tot_a = tot_p = 0.0
-    for iy in range(n):
-        for ix in range(n):
-            cy = int((iy + 0.5) * h / n)
-            cx = int((ix + 0.5) * w / n)
-            y0, x0 = max(0, cy - win // 2), max(0, cx - win // 2)
-            crop = gray[y0 : min(h, y0 + win), x0 : min(w, x0 + win)]
-            if crop.size == 0:
-                continue
-            _, b = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-            if not np.any(b):
-                continue
-            a, p = _area_perimeter(b)
-            tot_a += a
-            tot_p += p
-    return (2.0 * tot_a / tot_p) if tot_p > 0 else None
-
-
 __all__ = [
     "PARAMS_PATH",
     "TUNED_PATH",
@@ -423,7 +393,6 @@ __all__ = [
     "current_params",
     "override_params",
     "current_scale",
-    "scale_active",
     "use_scale",
     "ensure_scale",
     "update_scale",
@@ -435,5 +404,4 @@ __all__ = [
     "median_symbol_span",
     "median_text_height",
     "context_stroke_width",
-    "sheet_stroke_width",
 ]

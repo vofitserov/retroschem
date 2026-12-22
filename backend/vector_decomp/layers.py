@@ -87,7 +87,6 @@ from .ic_pin_extractor import (
 )
 from .ocr_annotator import (
     annotate_elements_with_ocr,
-    classify_text_token,
     classify_token_category,
     extract_ocr_tokens,
 )
@@ -2178,21 +2177,9 @@ def extract_line_layer(
         # Populate 3+-pin custom_pins/custom_bbox for middle-tapped coils (ind + is_tapped_coil)
         if ctype == "ind" and (ann.get("is_tapped_coil") or ann.get("coil_taps")):
             coil_taps = ann.get("coil_taps") or []
-            try:
-                from backend.vintage_library import build_tapped_ind_custom_pins
+            from backend.vintage_library import build_tapped_ind_custom_pins
 
-                cpins, cbbox = build_tapped_ind_custom_pins(coil_taps)
-            except ImportError:
-                cpins = [
-                    {"name": "1", "dx": 16, "dy": 16, "order": 1},
-                    {"name": "2", "dx": 16, "dy": 96, "order": 2},
-                ]
-                if len(coil_taps) >= 2:
-                    cpins.append({"name": "TAP1", "dx": 48, "dy": 48, "order": 3})
-                    cpins.append({"name": "TAP2", "dx": 48, "dy": 64, "order": 4})
-                else:
-                    cpins.append({"name": "TAP", "dx": 48, "dy": 48, "order": 3})
-                cbbox = [0, 16, 48, 96]
+            cpins, cbbox = build_tapped_ind_custom_pins(coil_taps)
             comp.custom_pins = cpins
             comp.custom_bbox = cbbox
         build_grid_aligned_ic_geometry(el, comp, px_to_sch)
@@ -3135,7 +3122,6 @@ def run_layered_decomposition(
     use_vision_model: bool = True,
     is_dense_sheet: bool = False,
     min_wire_length: int = 22,
-    gap_bridge: int = 6,
     resize_scale: float = 1.0,
     grid_scale_mult: float = 1.0,
 ) -> LayeredDecomposition:
@@ -3149,7 +3135,6 @@ def run_layered_decomposition(
             use_vision_model=use_vision_model,
             is_dense_sheet=is_dense_sheet,
             min_wire_length=min_wire_length,
-            gap_bridge=gap_bridge,
             resize_scale=resize_scale,
             grid_scale_mult=grid_scale_mult,
         )
@@ -3164,7 +3149,6 @@ def _run_layered_decomposition(
     use_vision_model: bool,
     is_dense_sheet: bool,
     min_wire_length: int,
-    gap_bridge: int,
     resize_scale: float,
     grid_scale_mult: float,
 ) -> LayeredDecomposition:
@@ -3188,8 +3172,6 @@ def _run_layered_decomposition(
     comp_layer = extract_components_layer(
         bg_layer,
         text_layer,
-        min_wire_length=min_wire_length,
-        gap_bridge=gap_bridge,
         is_dense_sheet=is_dense_sheet,
         use_vision_model=use_vision_model,
         enable_local_ocr=enable_ocr,
@@ -3326,7 +3308,7 @@ def render_layer_previews(decomp: LayeredDecomposition) -> Dict[str, str]:
             col = (35, 165, 245)   # Warm amber-orange for polarized cap
         elif el.comp_type in ("ic", "opamp", "opamp2"):
             col = (225, 95, 180)
-        elif el.comp_type in ("transformer", "ind"):
+        elif el.comp_type == "ind":
             col = (200, 75, 230)
         elif el.comp_type in ("diode", "zener"):
             col = (40, 175, 240)

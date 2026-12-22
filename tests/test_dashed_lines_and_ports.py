@@ -1,7 +1,7 @@
 """
 Comprehensive unit and real-tile tests for:
   1. Dotted, short/medium/bold dashed, and dash-dot non-wire outline suppression
-     (`backend/vector_decomp/wire_repair.py` + `vectorizer.py`),
+     (`backend/vector_decomp/wire_repair.py` + `layers.py` + `graph_tracer.py`),
   2. External edge-pin / board-terminal recognition + pin-number OCR
      (`backend/vector_decomp/external_ports.py`), and
   3. Pass-2 disconnected/floating wire & unconnected-pin targeted local line
@@ -23,10 +23,10 @@ from PIL import Image
 from backend.cv_pipeline import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
-from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment
+from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment, _extract_trace_wire_segments
+from backend.vector_decomp.layers import extract_background_layer
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.vectorizer import _strip_halftone_stipple, vectorize_schematic
 from backend.vector_decomp.wire_repair import (
     DottedDashedResult,
     build_dotted_dashed_outline_mask,
@@ -180,9 +180,9 @@ def _draw_bjt_symbol(img: np.ndarray, cx: int, cy: int, r: int = 18, thickness: 
 def test_dotted_dashed_and_dash_dot_excluded_from_wires_preserving_crossings():
     """
     Verify ALL three non-wire outline types (dotted, short-dashed shield box,
-    dash-dot PCB frame) are 100% masked out of `vg.wire_segments` and `wire_mask`,
-    recorded in `vg.border_segments`, while crossing solid electrical wires and
-    enclosed solid resistor/capacitor symbols remain 100% intact!
+    dash-dot PCB frame) are 100% masked out of Layer-1 `clean_binary` and
+    Layer-4 traced wire segments, recorded in `border_segments`, while crossing
+    solid electrical wires and enclosed solid resistor/capacitor symbols remain 100% intact!
     """
     gray = _blank_canvas(680, 500)
 
@@ -221,30 +221,34 @@ def test_dotted_dashed_and_dash_dot_excluded_from_wires_preserving_crossings():
     # Resistor zigzag interior MUST be 100% untouched
     assert int(np.sum(dd.mask[210:240, 208:266] > 0)) == 0, "Resistor zigzag touched by dotted/dashed mask!"
 
-    # Verify vectorizer cleanly excludes ALL dotted/dashed/dash-dot outlines from wire_segments & wire_mask
-    vg, wire_mask = vectorize_schematic(gray, binary, min_wire_length=18)
-    assert len(vg.border_segments) >= 6
+    # Verify Layer-1 background masking + Layer-4 wire extraction cleanly excludes ALL
+    # dotted/dashed/dash-dot outlines while preserving real solid electrical wires!
+    bg = extract_background_layer(gray, binary)
+    assert len(bg.border_segments) >= 6
+    wire_segs = _extract_trace_wire_segments(bg.clean_binary, bg.dotted_tracks, bg.stroke_width)
 
-    # Zero wire_segments should lie collinearly on any of the dotted/dashed/dash-dot tracks
-    for ws in vg.wire_segments:
+    # Zero wire segments should lie collinearly on any of the dotted/dashed/dash-dot tracks
+    for ws in wire_segs:
         if ws.orient == "H":
             ym = 0.5 * (ws.y1 + ws.y2)
-            assert abs(ym - 60.0) > 5.0, f"Dotted line leaked into wire_segments: {ws}"
-            assert abs(ym - 140.0) > 5.0, f"Top dashed box wall leaked into wire_segments: {ws}"
-            assert abs(ym - 310.0) > 5.0, f"Bottom dashed box wall leaked into wire_segments: {ws}"
-            assert abs(ym - 430.0) > 5.0, f"Dash-dot border leaked into wire_segments: {ws}"
+            assert abs(ym - 60.0) > 5.0, f"Dotted line leaked into wire segments: {ws}"
+            assert abs(ym - 140.0) > 5.0, f"Top dashed box wall leaked into wire segments: {ws}"
+            assert abs(ym - 310.0) > 5.0, f"Bottom dashed box wall leaked into wire segments: {ws}"
+            assert abs(ym - 430.0) > 5.0, f"Dash-dot border leaked into wire segments: {ws}"
         elif ws.orient == "V":
             xm = 0.5 * (ws.x1 + ws.x2)
-            assert abs(xm - 620.0) > 5.0, f"Vertical dotted line leaked into wire_segments: {ws}"
-            assert abs(xm - 120.0) > 5.0, f"Left dashed box wall leaked into wire_segments: {ws}"
-            assert abs(xm - 360.0) > 5.0, f"Right dashed box wall leaked into wire_segments: {ws}"
+            assert abs(xm - 620.0) > 5.0, f"Vertical dotted line leaked into wire segments: {ws}"
+            assert abs(xm - 120.0) > 5.0, f"Left dashed box wall leaked into wire segments: {ws}"
+            assert abs(xm - 360.0) > 5.0, f"Right dashed box wall leaked into wire segments: {ws}"
 
-    # Verify real horizontal & vertical electrical wires ARE present in wire_segments and wire_mask!
-    has_h_wire = any(ws.orient == "H" and abs(0.5 * (ws.y1 + ws.y2) - 225.0) <= 4.0 for ws in vg.wire_segments)
-    has_v_wire = any(ws.orient == "V" and abs(0.5 * (ws.x1 + ws.x2) - 295.0) <= 4.0 for ws in vg.wire_segments)
-    assert has_h_wire, "Real horizontal electrical wire missing from vg.wire_segments!"
-    assert has_v_wire, "Real vertical electrical wire missing from vg.wire_segments!"
-    assert int(np.sum(cv2.bitwise_and(wire_mask, dd.mask) > 0)) == 0, "wire_mask overlaps dotted/dashed outline mask!"
+    # Verify real horizontal & vertical electrical wires ARE present and disjoint from dotted_mask!
+    has_h_wire = any(ws.orient == "H" and abs(0.5 * (ws.y1 + ws.y2) - 225.0) <= 4.0 for ws in wire_segs)
+    has_v_wire = any(ws.orient == "V" and abs(0.5 * (ws.x1 + ws.x2) - 295.0) <= 4.0 for ws in wire_segs)
+    assert has_h_wire, "Real horizontal electrical wire missing from traced wire segments!"
+    assert has_v_wire, "Real vertical electrical wire missing from traced wire segments!"
+    assert int(np.sum(cv2.bitwise_and(bg.clean_binary, bg.dotted_mask) > 0)) == 0, (
+        "clean_binary overlaps dotted/dashed outline mask!"
+    )
 
 
 def test_dotted_dashed_safety_guard_never_strips_real_symbols_or_solid_wires():
@@ -296,38 +300,38 @@ def test_real_tiles_dotted_dashed_suppression_across_three_brands():
     gif_path = REAL_DIR / "te_PhaseShiftOsc-2.gif"
     bgr_gif = cv2.cvtColor(np.array(Image.open(gif_path).convert("RGB")), cv2.COLOR_RGB2BGR)
     _, bin_gif, *_ = _preprocess_vintage_image(bgr_gif, opts)
-    dd_gif = detect_dotted_dashed_outlines(_strip_halftone_stipple(bin_gif))
+    dd_gif = detect_dotted_dashed_outlines(bin_gif)
     assert len(dd_gif.tracks) == 0, f"False dotted/dashed track on clean GIF: {dd_gif.tracks}"
 
     # 2. Pioneer SX-550 AF Muting (`tile_08_af_muting.png`) -> 3-sided dash-dot PCB border caught
     p8 = PIONEER_HIRES_DIR / "tile_08_af_muting.png"
     if p8.exists():
         gray8, bin8, *_ = _preprocess_vintage_image(cv2.imread(str(p8)), opts)
-        dd8 = detect_dotted_dashed_outlines(_strip_halftone_stipple(bin8))
+        dd8 = detect_dotted_dashed_outlines(bin8)
         assert dd8.counts_by_kind["dash_dot"] >= 3
-        vg8, wmask8 = vectorize_schematic(gray8, bin8)
-        assert len(vg8.border_segments) >= 3
-        assert int(np.sum(cv2.bitwise_and(wmask8, dd8.mask) > 0)) == 0
+        bg8 = extract_background_layer(gray8, bin8)
+        assert len(bg8.border_segments) >= 3
+        assert int(np.sum(cv2.bitwise_and(bg8.clean_binary, bg8.dotted_mask) > 0)) == 0
 
     # 3. Pioneer SX-550 FM IF (`tile_05_fm_if_disc.png`) -> T5 vertical dashed shield walls caught
     p5 = PIONEER_HIRES_DIR / "tile_05_fm_if_disc.png"
     if p5.exists():
         _, bin5, *_ = _preprocess_vintage_image(cv2.imread(str(p5)), opts)
-        dd5 = detect_dotted_dashed_outlines(_strip_halftone_stipple(bin5))
+        dd5 = detect_dotted_dashed_outlines(bin5)
         assert dd5.counts_by_kind["dashed"] >= 2
 
     # 4. Toshiba SA-725 (`toshiba_tr_h13_if_t101_top.png`) -> bold module dashed lines + T101 shield walls
     t13 = MULTI_BRAND_DIR / "toshiba_tr_h13_if_t101_top.png"
     if t13.exists():
         _, bin13, *_ = _preprocess_vintage_image(cv2.imread(str(t13)), opts)
-        dd13 = detect_dotted_dashed_outlines(_strip_halftone_stipple(bin13))
+        dd13 = detect_dotted_dashed_outlines(bin13)
         assert dd13.counts_by_kind["dashed"] >= 4
 
     # 5. Yamaha CR-620 (`yamaha_tr_05_if_ic101_t101.png`) -> all 4 walls of T101 dashed box, 0 dotted FPs
     y5 = MULTI_BRAND_DIR / "yamaha_tr_05_if_ic101_t101.png"
     if y5.exists():
         _, bin_y5, *_ = _preprocess_vintage_image(cv2.imread(str(y5)), opts)
-        dd_y5 = detect_dotted_dashed_outlines(_strip_halftone_stipple(bin_y5))
+        dd_y5 = detect_dotted_dashed_outlines(bin_y5)
         assert dd_y5.counts_by_kind["dashed"] == 4
         assert dd_y5.counts_by_kind["dotted"] == 0
 

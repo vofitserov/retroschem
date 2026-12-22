@@ -35,7 +35,6 @@ class DottedDashedResult:
     mask: np.ndarray  # uint8 (H, W), 255 = dotted/dashed outline ink only (preserves crossing wires)
     border_segments: List[VecSegment] = field(default_factory=list)
     tracks: List[Tuple[str, float, float, float]] = field(default_factory=list)  # (orient, coord, lo, hi)
-    erase_spans: List[Tuple[int, int, int, int]] = field(default_factory=list)  # (x1, y1, x2, y2)
     counts_by_kind: Dict[str, int] = field(
         default_factory=lambda: {"dotted": 0, "dashed": 0, "dash_dot": 0}
     )
@@ -267,19 +266,13 @@ def _collect_candidate_tracks(
             if avg_t <= max_dash_t and bh >= max(1.55 * avg_t, avg_t + 2.0):
                 v_dash_seeds.append((float(cv_c[i][0]), max(1.0, avg_t)))
 
-    # 3. Include existing VectorGraph dashed rects / border_segments as hints
+    # 3. Include existing VectorGraph border_segments as hints
     if vg is not None:
         for bs in getattr(vg, "border_segments", []) or []:
             if bs.orient == "H":
                 h_dash_seeds.append((0.5 * (bs.y1 + bs.y2), max(stroke_w, bs.width)))
             elif bs.orient == "V":
                 v_dash_seeds.append((0.5 * (bs.x1 + bs.x2), max(stroke_w, bs.width)))
-        for r in getattr(vg, "rects", []) or []:
-            if getattr(r, "is_dashed", False):
-                h_dash_seeds.append((float(r.y), stroke_w))
-                h_dash_seeds.append((float(r.y + r.h), stroke_w))
-                v_dash_seeds.append((float(r.x), stroke_w))
-                v_dash_seeds.append((float(r.x + r.w), stroke_w))
 
     track_tol = max(3.5, stroke_w * 1.35)
 
@@ -374,7 +367,7 @@ def build_dotted_dashed_outline_mask(
          capsules (e.g. `2SA798`) attached to confirmed parallel H/V dashed walls.
 
     When `return_details=True`, returns a `DottedDashedResult` containing `mask`,
-    `border_segments`, `tracks`, `erase_spans`, and `counts_by_kind`.
+    `border_segments`, `tracks`, and `counts_by_kind`.
     """
     if binary is None or binary.size == 0:
         empty = np.zeros((0, 0), dtype=np.uint8)
@@ -415,7 +408,6 @@ def build_dotted_dashed_outline_mask(
     border_segments: List[VecSegment] = []
     confirmed_tracks: List[Tuple[str, float, float, float]] = []
     confirmed_dashed_tracks: List[Tuple[str, float, float, float, float]] = []  # (orient, coord, lo, hi, dash_t)
-    erase_spans: List[Tuple[int, int, int, int]] = []
     counts_by_kind: Dict[str, int] = {"dotted": 0, "dashed": 0, "dash_dot": 0}
 
     max_dot_dim = max(9, int(round(sw * 2.6)))
@@ -637,14 +629,6 @@ def build_dotted_dashed_outline_mask(
                 else:
                     sub_bin = bin_u8[r0:r1, pa:pb] > 0
                     mask[r0:r1, pa:pb][sub_bin & paint_cols[:, np.newaxis]] = 255
-
-                # Record clean erase spans for non-crossing segments (used by vectorizer sym_only masking)
-                for is_p, s0, s1, slen in _rle_bool(paint_cols):
-                    if is_p and slen >= 1:
-                        if orient == "H":
-                            erase_spans.append((r0 + s0, coord, r0 + s1, coord))
-                        else:
-                            erase_spans.append((coord, r0 + s0, coord, r0 + s1))
 
             def _record_track(kind: str, span_lo: int, span_hi: int, run_indices: Sequence[int], local_t: float) -> None:
                 counts_by_kind[kind] += 1
@@ -1155,7 +1139,6 @@ def build_dotted_dashed_outline_mask(
             mask=mask,
             border_segments=border_segments,
             tracks=confirmed_tracks,
-            erase_spans=erase_spans,
             counts_by_kind=counts_by_kind,
         )
     return mask
@@ -1242,7 +1225,6 @@ def _extract_local_soft_ink(
 def _build_text_exclusion_mask(
     shape: Tuple[int, int],
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
-    binary: np.ndarray,
 ) -> Optional[np.ndarray]:
     """
     Build a tight text-stroke exclusion mask from OCR tokens so Pass-2 never
@@ -1507,7 +1489,7 @@ def repair_disconnected_wires_and_pins(
     h, w = binary.shape[:2]
     sw = max(1.0, float(stroke_w))
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
-    text_mask = _build_text_exclusion_mask((h, w), ocr_tokens, bin_u8)
+    text_mask = _build_text_exclusion_mask((h, w), ocr_tokens)
 
     # Normalize existing segments -> (seg_id, orient, coord, lo, hi, net_id)
     seg_records: List[Tuple[int, str, float, float, float, Any]] = []
