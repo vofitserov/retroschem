@@ -39,11 +39,12 @@ import base64
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import logging
 import math
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -57,6 +58,8 @@ from ..models import (
     TextNoteModel,
     WireModel,
 )
+
+logger = logging.getLogger(__name__)
 
 GRID = 16
 OFFSET = 48.0  # schematic offset (same as layers.extract_line_layer)
@@ -149,8 +152,6 @@ def _run_one_tile(
         comp = L.extract_components_layer(
             bg,
             text,
-            min_wire_length=tile_opts.min_wire_length,
-            gap_bridge=tile_opts.gap_bridge,
             is_dense_sheet=dense,
             use_vision_model=bool(tile_opts.use_vision_model),
             enable_local_ocr=bool(tile_opts.enable_ocr),
@@ -580,8 +581,206 @@ def _pin_points(comps: Sequence[ComponentModel]) -> List[Tuple[int, int]]:
                     continue
                 pts.append((int(p["x"]), int(p["y"])))
         except Exception:
+            logger.warning(
+                "tiled_layered._pin_points: failed to get world pins for %s",
+                getattr(c, "id", c),
+                exc_info=True,
+            )
             continue
     return pts
+
+
+class _SeamWireGuard:
+    """Spatial conflict guard for seam wire stitching backed by ``_GridWireIndex``.
+
+    Computes current wire/pin/junction/label net connected components and checks
+    candidate straight or L-shaped seam bridges against foreign-net wires,
+    foreign pins/junctions/labels, 2-pin component bodies, and IC/op-amp interior
+    obstacle boxes before any segment is appended.
+    """
+
+    def __init__(
+        self,
+        wires: Sequence[Tuple[int, int, int, int]],
+        comps: Sequence[ComponentModel],
+        junctions: Sequence[Tuple[int, int]] = (),
+        labels: Sequence[Tuple[int, int]] = (),
+    ) -> None:
+        from ..vintage_library import get_component_world_pins
+        from .graph_tracer import _GridWireIndex, _get_ic_world_boxes
+
+        self._parent: Dict[Tuple[int, int], Tuple[int, int]] = {}
+        self._group_members: Dict[Tuple[int, int], Set[str]] = {}
+        self._groups_ready: bool = False
+
+        # 1. Union connected wire endpoints and index H/V spans for point-on-wire unioning
+        horiz_by_y: Dict[int, List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
+        vert_by_x: Dict[int, List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
+        wire_endpoints: Set[Tuple[int, int]] = set()
+        for x1, y1, x2, y2 in wires:
+            p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
+            if p1 == p2:
+                continue
+            self._union_pts(p1, p2)
+            wire_endpoints.add(p1)
+            wire_endpoints.add(p2)
+            if p1[1] == p2[1]:
+                lo, hi = (p1[0], p2[0]) if p1[0] <= p2[0] else (p2[0], p1[0])
+                horiz_by_y[p1[1]].append((lo, hi, p1))
+            elif p1[0] == p2[0]:
+                lo, hi = (p1[1], p2[1]) if p1[1] <= p2[1] else (p2[1], p1[1])
+                vert_by_x[p1[0]].append((lo, hi, p1))
+
+        # 2. Collect component pins & 2-pin body spans
+        pin_pts: List[Tuple[int, int]] = []
+        h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+        for comp in comps:
+            try:
+                wpins = get_component_world_pins(comp)
+            except Exception:
+                logger.warning(
+                    "tiled_layered._SeamWireGuard: failed to get world pins for %s",
+                    getattr(comp, "id", comp),
+                    exc_info=True,
+                )
+                continue
+            if len(wpins) == 2 or (comp.type in ("ind", "ind_tapped") and len(wpins) >= 2):
+                p1_w = next((p for p in wpins if str(p.get("name")) == "1"), wpins[0])
+                p2_w = next((p for p in wpins if str(p.get("name")) == "2"), wpins[1])
+                px1, py1 = int(p1_w["x"]), int(p1_w["y"])
+                px2, py2 = int(p2_w["x"]), int(p2_w["y"])
+                if py1 == py2 and abs(px2 - px1) > 4:
+                    h_bodies_by_y[py1].append((min(px1, px2), max(px1, px2)))
+                elif px1 == px2 and abs(py2 - py1) > 4:
+                    v_bodies_by_x[px1].append((min(py1, py2), max(py1, py2)))
+            for p in wpins:
+                if p.get("connected") is False:
+                    continue
+                pt = (int(p["x"]), int(p["y"]))
+                pin_pts.append(pt)
+                self._ensure(pt)
+
+        junc_pts = [(int(x), int(y)) for x, y in junctions]
+        lbl_pts = [(int(x), int(y)) for x, y in labels]
+        for pt in junc_pts:
+            self._ensure(pt)
+        for pt in lbl_pts:
+            self._ensure(pt)
+
+        # 3. Union every special point with any H/V wire it lies on (tol=2, matching extract_topology)
+        special_pts: Set[Tuple[int, int]] = wire_endpoints | set(pin_pts) | set(junc_pts) | set(lbl_pts)
+        for pt in special_pts:
+            px, py = pt
+            for yy in (py - 2, py - 1, py, py + 1, py + 2):
+                for lo, hi, wp1 in horiz_by_y.get(yy, ()):
+                    if lo - 2 <= px <= hi + 2:
+                        self._union_pts(pt, wp1)
+            for xx in (px - 2, px - 1, px, px + 1, px + 2):
+                for lo, hi, wp1 in vert_by_x.get(xx, ()):
+                    if lo - 2 <= py <= hi + 2:
+                        self._union_pts(pt, wp1)
+
+        # 4. Snapshot initial net ids and populate _GridWireIndex
+        for pt in list(self._parent.keys()):
+            r = self._find(pt)
+            self._group_members.setdefault(r, {self._net_id(r)})
+        self._groups_ready = True
+
+        pins_by_y: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+        pins_by_x: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+        for pt in set(pin_pts) | set(junc_pts) | set(lbl_pts):
+            net_s = self._net_id(self._find(pt))
+            pins_by_y[pt[1]].append((pt[0], net_s))
+            pins_by_x[pt[0]].append((pt[1], net_s))
+
+        ic_world_boxes = _get_ic_world_boxes(comps)
+        self.wire_idx = _GridWireIndex(
+            pins_by_y=pins_by_y,
+            pins_by_x=pins_by_x,
+            ic_world_boxes=ic_world_boxes,
+            h_bodies_by_y=h_bodies_by_y,
+            v_bodies_by_x=v_bodies_by_x,
+        )
+        for x1, y1, x2, y2 in wires:
+            p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
+            if p1 == p2 or (p1[0] != p2[0] and p1[1] != p2[1]):
+                continue
+            net_s = self._net_id(self._find(p1))
+            self.wire_idx.index_existing(p1[0], p1[1], p2[0], p2[1], net_s)
+
+    @staticmethod
+    def _net_id(root: Tuple[int, int]) -> str:
+        return f"S{root[0]}_{root[1]}"
+
+    def _ensure(self, pt: Tuple[int, int]) -> None:
+        if pt not in self._parent:
+            self._parent[pt] = pt
+
+    def _find(self, pt: Tuple[int, int]) -> Tuple[int, int]:
+        self._ensure(pt)
+        root = pt
+        while self._parent[root] != root:
+            root = self._parent[root]
+        cur = pt
+        while self._parent[cur] != root:
+            nxt = self._parent[cur]
+            self._parent[cur] = root
+            cur = nxt
+        return root
+
+    def _union_pts(self, a: Tuple[int, int], b: Tuple[int, int]) -> Tuple[int, int]:
+        ra, rb = self._find(a), self._find(b)
+        if ra == rb:
+            return ra
+        if rb < ra:
+            ra, rb = rb, ra
+        self._parent[rb] = ra
+        if self._groups_ready:
+            ma = self._group_members.get(ra, {self._net_id(ra)})
+            mb = self._group_members.pop(rb, {self._net_id(rb)})
+            self._group_members[ra] = ma | mb
+        return ra
+
+    def try_bridge(
+        self,
+        p: Tuple[int, int],
+        q: Tuple[int, int],
+        *,
+        prefer_hv: bool = True,
+    ) -> Optional[List[Tuple[int, int, int, int]]]:
+        """Try direct or L-shaped (`H->V` and `V->H`) orthogonal bridge from `p` to `q`.
+
+        Returns accepted segments (already registered in the index) or `None` if every
+        candidate path would short across a foreign net or intrude into an IC/component body.
+        """
+        px, py = int(p[0]), int(p[1])
+        qx, qy = int(q[0]), int(q[1])
+        if px == qx and py == qy:
+            return None
+        if px == qx or py == qy:
+            candidate_paths: List[List[Tuple[int, int, int, int]]] = [[(px, py, qx, qy)]]
+        else:
+            hv = [(px, py, qx, py), (qx, py, qx, qy)]
+            vh = [(px, py, px, qy), (px, qy, qx, qy)]
+            candidate_paths = [hv, vh] if prefer_hv else [vh, hv]
+
+        rp, rq = self._find((px, py)), self._find((qx, qy))
+        net_p = self._net_id(rp)
+        allowed = self._group_members.get(rp, {net_p}) | self._group_members.get(rq, {self._net_id(rq)})
+
+        for segs in candidate_paths:
+            if any(
+                self.wire_idx.conflicts(sx1, sy1, sx2, sy2, net_p, allowed_nets=allowed)
+                for sx1, sy1, sx2, sy2 in segs
+            ):
+                continue
+            new_root = self._union_pts((px, py), (qx, qy))
+            self._group_members.setdefault(new_root, {self._net_id(new_root)}).add(net_p)
+            for sx1, sy1, sx2, sy2 in segs:
+                self.wire_idx.index_existing(sx1, sy1, sx2, sy2, net_p)
+            return segs
+        return None
 
 
 def _heal_dangling_tips(
@@ -594,7 +793,8 @@ def _heal_dangling_tips(
     band: float,
 ) -> int:
     """Dangling wire tips within `band` of an internal core boundary are joined to the
-    nearest kept pin within HEAL_TOL (L-shaped if needed)."""
+    nearest kept pin within HEAL_TOL (trying both L-elbows, skipping any foreign-net short
+    or IC/component body crossing)."""
     pins = _pin_points(comps)
     pin_set = set(pins)
     ep_count: Dict[Tuple[int, int], int] = defaultdict(int)
@@ -620,6 +820,7 @@ def _heal_dangling_tips(
                     return True
         return False
 
+    guard = _SeamWireGuard(wires, comps, junctions=junctions, labels=labels)
     pin_grid: Dict[Tuple[int, int], List[Tuple[int, int]]] = defaultdict(list)
     for p in pins:
         pin_grid[(p[0] // 64, p[1] // 64)].append(p)
@@ -642,12 +843,10 @@ def _heal_dangling_tips(
                         best = (d, q)
         if best is None:
             continue
-        qx, qy = best[1]
-        if qx != px and qy != py:
-            new_wires.append((px, py, qx, py))
-            new_wires.append((qx, py, qx, qy))
-        else:
-            new_wires.append((px, py, qx, qy))
+        segs = guard.try_bridge((px, py), best[1], prefer_hv=True)
+        if segs is None:
+            continue
+        new_wires.extend(segs)
         added += 1
     wires.extend(new_wires)
     return added
@@ -658,8 +857,16 @@ def _join_unmatched_cut_ends(
     wires: List[Tuple[int, int, int, int]],
     wire_tile: Sequence[int],
     comps: Sequence[ComponentModel],
+    *,
+    junctions: Sequence[Tuple[int, int]] = (),
+    labels: Sequence[Tuple[int, int]] = (),
 ) -> int:
-    """An unpaired cut end is joined (L-shaped) to the nearest wire end of ANOTHER tile or pin within NEAR_TOL."""
+    """An unpaired cut end is joined (trying both L-elbows) to the nearest wire end of ANOTHER
+    tile or pin within NEAR_TOL, strictly skipping any bridge that would short a foreign net
+    or cross an IC/op-amp/component obstacle."""
+    if not unmatched:
+        return 0
+    guard = _SeamWireGuard(wires, comps, junctions=junctions, labels=labels)
     grid: Dict[Tuple[int, int], List[Tuple[int, int, int]]] = defaultdict(list)
     for wi, (x1, y1, x2, y2) in enumerate(wires):
         t = wire_tile[wi] if wi < len(wire_tile) else -1
@@ -682,11 +889,10 @@ def _join_unmatched_cut_ends(
         if best is None:
             continue
         _, qx, qy = best
-        if axis == "x":
-            segs = [(px, py, qx, py), (qx, py, qx, qy)]
-        else:
-            segs = [(px, py, px, qy), (px, qy, qx, qy)]
-        wires.extend(s for s in segs if (s[0], s[1]) != (s[2], s[3]))
+        segs = guard.try_bridge((px, py), (qx, qy), prefer_hv=(axis == "x"))
+        if segs is None:
+            continue
+        wires.extend(segs)
         added += 1
     return added
 
@@ -1007,6 +1213,11 @@ def _rebuild_clean_junctions(
                 if tn:
                     pin_coord_to_tnet[pt] = tn
         except Exception:
+            logger.warning(
+                "tiled_layered._rebuild_clean_junctions: failed to get world pins for %s",
+                getattr(c, "id", c),
+                exc_info=True,
+            )
             continue
     juncs = _emit_clean_same_net_junctions(accepted, pin_coord_to_tnet)
     return juncs, topo
@@ -1682,6 +1893,7 @@ def extract_tiled_layered(
             if detector is not None and not detector.is_available:
                 detector = None
         except Exception:
+            logger.warning("tiled_layered: failed to load vision detector", exc_info=True)
             detector = None
 
     tile_min_px = int(os.environ.get("RETROSCHEM_TILED_MIN", str(TILE_MIN_PX)))
@@ -2025,9 +2237,14 @@ def extract_tiled_layered(
                 others = [abs(e[0] - f[0]) for e in before if e[1] != f[1]]
                 unmatched.append((axis, b, f[0], f[1], 0, min(others) if others else None))
 
-    near_joined = _join_unmatched_cut_ends(unmatched, wires, wire_tile, components) if NEAR_JOIN else 0
+    label_pts = [(int(lb.x), int(lb.y)) for lb in labels]
+    near_joined = (
+        _join_unmatched_cut_ends(unmatched, wires, wire_tile, components, junctions=junctions, labels=label_pts)
+        if NEAR_JOIN
+        else 0
+    )
     band = 0.5 * OVERLAP * plan.tile_size * RS
-    healed = _heal_dangling_tips(wires, components, junctions, [(lb.x, lb.y) for lb in labels], inner_bx, inner_by, band)
+    healed = _heal_dangling_tips(wires, components, junctions, label_pts, inner_bx, inner_by, band)
     wires, jogs_straightened = _straighten_seam_jogs(wires, jog_specs, components, junctions, labels)
 
     prot_pts = list(_pin_points(components)) + [(int(lb.x), int(lb.y)) for lb in labels]
