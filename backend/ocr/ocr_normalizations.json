@@ -1,0 +1,102 @@
+{
+  "_comment": "Declarative OCR glyph/token normalization and cross-family compatibility tables for vintage schematics.",
+  "e24_digit_confusions": {
+    "5": ["6"],
+    "6": ["5"],
+    "8": ["3", "0"],
+    "3": ["8"],
+    "0": ["8"],
+    "1": ["7"],
+    "7": ["1"]
+  },
+  "e24_protected_mantissas": [25, 40, 50, 60, 70, 80, 90],
+  "refdes_prefix_confusions": {
+    "GF": "CF"
+  },
+  "refdes_tail_digit_map": {
+    "S": "5",
+    "s": "5",
+    "O": "0",
+    "o": "0",
+    "T": "7",
+    "t": "7",
+    "I": "1",
+    "i": "1",
+    "Z": "2",
+    "z": "2",
+    "g": "9",
+    "q": "9"
+  },
+  "subscript_digit_confusions": {
+    "s": "5",
+    "S": "5",
+    "t": "1",
+    "T": "1",
+    "i": "1",
+    "I": "1",
+    "l": "1",
+    "L": "1",
+    "e": "6",
+    "b": "6",
+    "r": "7",
+    "n": "7",
+    "o": "0",
+    "O": "0",
+    "q": "0",
+    "Q": "0",
+    "g": "9",
+    "G": "9",
+    "z": "2",
+    "Z": "2",
+    "B": "8"
+  },
+  "diode_refdes_leading_confusions": ["0", "O"],
+  "part_glued_tail_rules": [
+    {
+      "pattern": "(?:OR|0R)$",
+      "min_len": 6,
+      "min_base": 4,
+      "match_mode": "strict_fuzzy",
+      "desc": "glued 'or'/'0R' alternate-part conjunction"
+    },
+    {
+      "pattern": "/[12]$",
+      "min_len": 5,
+      "min_base": 4,
+      "match_mode": "known_or_family",
+      "desc": "dual-package half-section suffix"
+    },
+    {
+      "pattern": "[XKV]$",
+      "min_len": 5,
+      "min_base": 4,
+      "match_mode": "known_exact",
+      "desc": "clipped multiplicity glyph fragment"
+    },
+    {
+      "pattern": "[VKY][2-6]$",
+      "min_len": 7,
+      "min_base": 5,
+      "match_mode": "known_exact",
+      "desc": "OCR-confused 'xN' multiplicity suffix"
+    }
+  ],
+  "cross_family_type_affinity": [
+    {"role": "value", "token_hint": "antenna", "element_type": "res", "weight": 0.92},
+    {"role": "refdes", "token_hint": "antenna", "element_type": "ind", "weight": 1.35},
+    {"role": "value", "token_hint": "zener", "element_type": "voltage", "weight": 1.25},
+    {"role": "value", "token_hint": "voltage", "element_type": "zener", "weight": 1.20}
+  ],
+  "cross_family_refdes_prefix_affinity": [
+    {"prefix": "IC", "element_family": "opamp", "weight": 0.72},
+    {"prefix": "Q", "element_family": "ic", "weight": 0.78},
+    {"prefix": "Q", "element_family": "opamp", "weight": 0.78},
+    {"prefix": "T", "element_family": "crystal", "weight": 0.78}
+  ],
+  "cross_family_family_affinity": [
+    {"role": "part_number", "token_family": "ic", "element_family": "opamp", "weight": 0.85},
+    {"role": "part_number", "token_family": "opamp", "element_family": "ic", "weight": 0.80},
+    {"role": "refdes", "token_family": "ic", "element_family": "opamp", "weight": 0.80},
+    {"role": "refdes", "token_family": "opamp", "element_family": "ic", "weight": 0.80}
+  ]
+}

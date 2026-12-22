@@ -66,7 +66,7 @@ def _whole_box_token(s: str, g: _RawBoxGeom, score: float, **fields: Any) -> Ann
 def _normalize_raw_box_text(s: str) -> str:
     """Normalize vintage-scan OCR artifacts and split glued RefDes+value before token splitting."""
     # Normalize fullwidth parentheses/commas and strip Japanese hFE rank tags like '(Y,GR)', '(E,F)', '(O.Y)', '(GR.BL)'
-    # (Protect Toshiba fusible resistor wattage '(I)' / '(1)' like 'SI00(I)' / 'S100(I)'!)
+    # (Protect fusible resistor wattage '(I)' / '(1)' like 'SI00(I)' / 'S100(I)'!)
     s_clean = s.replace("（", "(").replace("）", ")").replace("，", ",")
     if not re.fullmatch(r"S[0-9Il.]+[KkMmRrΩ]?\([0-9Il/]+[Ww]?\)", s_clean.replace(" ", "")):
         s_clean = re.sub(
@@ -273,7 +273,7 @@ def _special_whole_box_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[
         if pn_m is not None:
             return _part_number_token(s, g, score, pn_m)
 
-    # Low-DPI Pioneer SX-550 comma-prefixed part number like 'G,2SC461', '0.4,25A725', '4,2SA735'
+    # Low-DPI comma-prefixed part number like 'G,2SC461', '0.4,25A725', '4,2SA735'
     if "," in s and " " not in s:
         tail = s.split(",")[-1]
         pn_tail = _match_part_number(_strip_edge_noise(tail))
@@ -568,7 +568,7 @@ def _dedup_raw_ocr_boxes(
         # (e.g. 'Q9' on a 132x80 '18uH') override a clean H reading, and never let a weak
         # empty/CJK eOCR-rescued H box override clean native tall vertical text!
         # Note: RapidOCR's `get_crop_img_list` auto-rotates tall boxes (bh >= 1.5*bw) upright
-        # during the H pass, so do NOT penalize valid tall H-pass detections (e.g. Yamaha '225')!
+        # during the H pass, so do NOT penalize valid tall H-pass detections (e.g. vertical '225')!
         orig_r_sc = float(meta.get("orig_rapid_score", sc))
         orig_r_ascii = bool(meta.get("orig_rapid_has_ascii", True))
         is_weak_eocr_h = bool(

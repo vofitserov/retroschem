@@ -15,40 +15,97 @@ from .common import (
     _RE_REFDES,
     _STD_CAP_P_VALS,
     _canonicalize_refdes,
+    _load_ocr_normalizations,
     _strip_edge_noise,
 )
 
+# Hyphenated known parts & stems derived directly from _KNOWN_PART_HINTS (no hardcoded prefix allowlist).
+_HYPHENATED_KNOWN_PARTS: Tuple[str, ...] = tuple(k for k in _KNOWN_PART_HINTS if "-" in k)
+_HYPHENATED_PART_HEADS: frozenset[str] = frozenset(k.split("-", 1)[0] for k in _HYPHENATED_KNOWN_PARTS)
+
+
+def _compile_glued_tail_rules() -> Tuple[Tuple[re.Pattern[str], int, int, str], ...]:
+    rules = []
+    for entry in _load_ocr_normalizations().get("part_glued_tail_rules", ()):
+        rules.append(
+            (
+                re.compile(entry["pattern"]),
+                int(entry.get("min_len", 5)),
+                int(entry.get("min_base", 4)),
+                str(entry.get("match_mode", "known_exact")),
+            )
+        )
+    return tuple(rules)
+
+
+_PART_GLUED_TAIL_RULES: Tuple[Tuple[re.Pattern[str], int, int, str], ...] = _compile_glued_tail_rules()
+_SUBSCRIPT_DIGIT_TRANS = str.maketrans(_load_ocr_normalizations()["subscript_digit_confusions"])
+
+
+def _pn_is_family_shaped(up: str) -> bool:
+    return any(pat.fullmatch(up) for pat, _ in _PART_FAMILY_RULES)
+
+
+def _is_protected_hyphen_part(up: str) -> bool:
+    """True when a hyphenated token belongs to a known hyphenated part family (exact, stem, or clipped prefix)."""
+    if up in _KNOWN_PART_HINTS:
+        return True
+    if "-" not in up:
+        return False
+    head = up.rsplit("-", 1)[0]
+    if head in _HYPHENATED_PART_HEADS:
+        return True
+    return any(k.startswith(up) for k in _HYPHENATED_KNOWN_PARTS)
+
 
 def _pn_strip_suffixes(up: str) -> str:
-    """Strip multiplicity / half-package / hFE-rank-list / stray trailing suffixes."""
-    # Strip trailing Japanese service manual multiplicity suffix like 'x2', '×2', 'x4', or '-1'
-    # (never strip '-140' on WZ-140, '-320' on BZ-320, '-02' on ERC01-02, '-41' on M4C-41, or '-P'!)
-    if up.startswith(("WZ", "BZ", "ERC", "EQA", "M4", "S1B", "S2B", "STV")):
-        up = re.sub(r"[X×]\d+$", "", up)
-    else:
-        up = re.sub(r"(?:[X×]\d+|-\d)$", "", up)
-    # Strip trailing half-package suffix on dual power ICs like 'STK-463/2' -> 'STK-463'
-    m_stk_half = re.fullmatch(r"(STK-?\d{3,4})/[12]", up)
-    if m_stk_half:
-        up = m_stk_half.group(1)
+    """Strip multiplicity / hFE-rank-list / sub-unit suffixes using lexicon-derived hyphen preservation."""
+    # Always strip trailing multiplicity suffix ('x2', '×2', 'x4').
+    up = re.sub(r"[X×]\d+$", "", up)
+    # Strip trailing single-digit sub-unit suffix ('-1', '-2') ONLY when the hyphen is NOT part of a
+    # known hyphenated part family (derived from _KNOWN_PART_HINTS) and the stripped base is a valid part.
+    if re.search(r"-\d$", up) and not _is_protected_hyphen_part(up):
+        base = up[:-2]
+        if base in _KNOWN_PART_HINTS or _pn_is_family_shaped(base):
+            up = base
     # Strip comma-separated JIS hFE rank lists (e.g. '2SC458C,D' -> '2SC458C', '2SC1815-Y,GR' -> '2SC1815'),
-    # while PRESERVING clean single hyphenated hFE gain-rank suffixes ('2SC1923-O', '2SC1815-GR', '2SA733-P', '2SC496-Y')!
+    # while PRESERVING clean single hyphenated hFE gain-rank suffixes ('2SC1923-O', '2SC1815-GR', '2SA733-P')!
     m_jis_rank_list = re.fullmatch(
         r"(2[S5][ABCDKJ]\d{3,4}[A-Z]?)(?:,(?:Y|GR|BL|O|E|F|R|G|L|P|Q|D|C|B)(?:,[A-Z]{1,2})?|-(?:Y|GR|BL|O|E|F|R|G|L|P|Q|D|C|B),[A-Z]{1,2})",
         up,
     )
     if m_jis_rank_list:
         up = m_jis_rank_list.group(1)
-    # Strip stray trailing hyphen or lone 'X'/'K'/'V' multiplicity fragment (e.g. 'STV3HX' -> 'STV3H',
-    # '2SC1438K' -> '2SC1438', '1S1886V' -> '1S1886' where '×2'/'×4' lost its digit)
     up = up.rstrip("-")
-    if len(up) >= 5 and up not in _KNOWN_PART_HINTS and up[-1] in ("X", "K", "V") and up[:-1] in _KNOWN_PART_HINTS:
-        up = up[:-1]
-    # Strip OCR-confused '×N' multiplicity suffix ('V4'/'K4'/'Y2') ONLY when exact base is in _KNOWN_PART_HINTS
-    # (e.g. '1S1886K4' / '1S1886V4' -> '1S1886')
-    m_mult_ocr = re.fullmatch(r"(.{5,})[VKY]([2-6])", up)
-    if m_mult_ocr and m_mult_ocr.group(1) in _KNOWN_PART_HINTS:
-        up = m_mult_ocr.group(1)
+    return up
+
+
+def _pn_strip_glued_tails(up: str) -> str:
+    """Strip declarative glued tails (alternate-part 'OR'/'0R', half-package '/1'/'/2', clipped multiplicity)
+    only when the resulting base resolves to a verified known or family-shaped part."""
+    if up in _KNOWN_PART_HINTS:
+        return up
+    for pat, min_len, min_base, match_mode in _PART_GLUED_TAIL_RULES:
+        if len(up) < min_len:
+            continue
+        m = pat.search(up)
+        if not m:
+            continue
+        base = up[: m.start()]
+        if len(base) < min_base:
+            continue
+        if match_mode == "known_exact":
+            if base in _KNOWN_PART_HINTS:
+                return base
+        elif match_mode == "known_or_family":
+            if base in _KNOWN_PART_HINTS or _pn_is_family_shaped(base):
+                return base
+        elif match_mode == "strict_fuzzy":
+            if base in _KNOWN_PART_HINTS:
+                return base
+            hit = fuzzy_known_part(base, STRICT)
+            if hit:
+                return hit
     return up
 
 
@@ -77,31 +134,16 @@ def _pn_strip_leading_noise(up: str) -> str:
     return up
 
 
-def _pn_strip_glued_or(up: str) -> str:
-    """Strip a glued resistor-junction 'OR'/'0R' tail on known parts ('WZ1300R' -> 'WZ-130')."""
-    if len(up) >= 6 and up.endswith(("OR", "0R")):
-        hit = fuzzy_known_part(up[:-2], STRICT)
-        if hit:
-            up = hit
-    return up
-
-
 _JIS_RANK = r"(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B)"
 
 
 def _pn_normalize_structure(up: str) -> str:
-    """Generic family-shape normalizations: JIS '25x' -> '2Sx', '15xxxx' -> '1Sxxxx', zener 'WZ140' -> 'WZ-140'."""
+    """Generic JIS family-shape normalizations: '25x' -> '2Sx', '15xxxx'/'ISxxxx' -> '1Sxxxx'."""
     if re.match(r"^25[ABCDKJ][0-9A-Z]{2,5}(?:-[A-Z]{1,2})?$", up):
         up = "2S" + up[2:]
     elif re.fullmatch(r"(?:15|[IL][S5])\d{4}[A-Z]{0,2}", up):
         up = "1S" + up[2:]
-    if re.fullmatch(r"[WB]Z\d{2,3}[A-Z]?", up):
-        up = up[:2] + "-" + up[2:]
     return up
-
-
-def _pn_is_family_shaped(up: str) -> bool:
-    return any(pat.fullmatch(up) for pat, _ in _PART_FAMILY_RULES)
 
 
 def _pn_fuzzy_lexicon(up: str) -> str:
@@ -121,12 +163,13 @@ def _pn_fuzzy_lexicon(up: str) -> str:
     return hit + rank if hit else up
 
 
-# Ordered repair pipeline: generic structural normalizations, then one lexicon-constrained fuzzy snap.
+# Ordered repair pipeline: generic structural normalizations, declarative glued-tail stripping,
+# then one lexicon-constrained fuzzy snap.
 _PART_NUMBER_REPAIR_STEPS = (
     _pn_normalize_glyphs,
     _pn_strip_suffixes,
     _pn_strip_leading_noise,
-    _pn_strip_glued_or,
+    _pn_strip_glued_tails,
     _pn_normalize_structure,
     _pn_fuzzy_lexicon,
 )
@@ -240,11 +283,14 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
     if not s:
         return [], None
     exact, hint = _parse_refdes_sequence(s)
-    if len(exact) >= 2:
+    if len(exact) >= 2 and all(
+        ref[-1].isdigit() or ref[-1] in ("A", "B", "C", "D", "L", "R")
+        for ref in exact
+    ):
         return exact, hint
 
     m = re.fullmatch(
-        r"([QD])([0-9A-Za-z.:?]{1,3})\s*([,~.-])\s*\1([0-9A-Za-z.:?]{1,3})",
+        r"(TR|ZD|CR|[QD])([0-9A-Za-z.:?]{1,3})\s*([,~.-])\s*\1([0-9A-Za-z.:?]{1,3})",
         s,
         re.IGNORECASE,
     )
@@ -253,33 +299,31 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
     pref = m.group(1).upper()
     raw_a, sep, raw_b = m.group(2), m.group(3), m.group(4)
 
-    sub_trans = str.maketrans({
-        "s": "5", "S": "5",
-        "t": "1", "T": "1", "i": "1", "I": "1", "l": "1", "L": "1",
-        "e": "6", "b": "6",
-        "r": "7", "n": "7",
-        "o": "0", "O": "0", "q": "0", "Q": "0",
-        "g": "9", "G": "9",
-        "z": "2", "Z": "2",
-        "B": "8",
-    })
-
     def _to_int_clean(tok: str) -> Optional[int]:
         c = re.sub(r"[^0-9]", "", tok)
         if c and c == re.sub(r"[.:?]", "", tok) and not c.startswith("0"):
             v = int(c)
-            return v if 1 <= v <= 80 else None
+            return v if 1 <= v <= 999 else None
         return None
 
     def _to_int_rep(tok: str) -> Optional[int]:
-        c = re.sub(r"[.:?]", "", tok).translate(sub_trans)
+        c = re.sub(r"[.:?]", "", tok).translate(_SUBSCRIPT_DIGIT_TRANS)
         if c.isdigit() and not c.startswith("0"):
             v = int(c)
-            return v if 1 <= v <= 80 else None
+            return v if 1 <= v <= 999 else None
         return None
 
     ca, cb = _to_int_clean(raw_a), _to_int_clean(raw_b)
     ra, rb = _to_int_rep(raw_a), _to_int_rep(raw_b)
+
+    def _emit_refs(lo: int, hi: int) -> Tuple[List[str], Optional[str]]:
+        out: List[str] = []
+        ref_hint: Optional[str] = None
+        for k in range(lo, hi + 1):
+            c_ref, _, h = _canonicalize_refdes(pref, str(k))
+            out.append(c_ref)
+            ref_hint = h
+        return out, ref_hint or _REFDES_PREFIX_TO_HINT.get(pref)
 
     a: Optional[int] = None
     b: Optional[int] = None
@@ -291,8 +335,7 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
             if b >= 4:
                 a = b - 3
         if a is not None and b is not None and 1 <= a < b <= a + 4:
-            out = [f"{pref}{k}" for k in range(a, b + 1)]
-            return out, _REFDES_PREFIX_TO_HINT.get(pref)
+            return _emit_refs(a, b)
         return [], None
 
     # Comma / dot / dash pair
@@ -310,7 +353,9 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
         a, b = ra, ra + 1
 
     if a is not None and b is not None and 1 <= a < b <= a + 2:
-        return [f"{pref}{a}", f"{pref}{b}"], _REFDES_PREFIX_TO_HINT.get(pref)
+        c_a, _, h_a = _canonicalize_refdes(pref, str(a))
+        c_b, _, _ = _canonicalize_refdes(pref, str(b))
+        return [c_a, c_b], h_a or _REFDES_PREFIX_TO_HINT.get(pref)
     return [], None
 
 

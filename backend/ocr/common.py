@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+import json
 import math
+from pathlib import Path
 import re
 from typing import Any, Dict, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+
+_OCR_NORMALIZATIONS_JSON = Path(__file__).with_name("ocr_normalizations.json")
+
+
+@lru_cache(maxsize=1)
+def _load_ocr_normalizations() -> Dict[str, Any]:
+    """Load declarative OCR normalization and cross-family compatibility tables once."""
+    return json.loads(_OCR_NORMALIZATIONS_JSON.read_text(encoding="utf-8"))
 
 
 # RefDes prefix mapping (order longer prefixes first in regex!)
