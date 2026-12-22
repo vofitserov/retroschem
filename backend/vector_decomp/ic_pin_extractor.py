@@ -1035,17 +1035,6 @@ def _is_isosceles_opamp_triangle(
     return True
 
 
-def _find_opamp_triangle_vertices(
-    binary: np.ndarray,
-    bbox: Tuple[int, int, int, int],
-) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], bool]:
-    """
-    Backwards-compatible wrapper returning `(v_base_a, v_base_b, v_apex, points_right)`.
-    """
-    va, vb, vapex, apex_dir, _, _, _ = _fit_opamp_triangle_geom(binary, bbox)
-    return va, vb, vapex, (apex_dir in ("R", "D"))
-
-
 def _detect_opamp_input_polarities(
     binary: np.ndarray,
     v_base_a: Tuple[float, float],
@@ -2179,22 +2168,6 @@ def _probe_circled_badge_exit_wire(
     )
 
 
-def _has_solid_circle_rim(ring_bin: np.ndarray, cx_l: float, cy_l: float, fr: float) -> bool:
-    """True when >= 78% of 36 rays hit black ink at radius `fr + 1..5.5px`."""
-    rh, rw = ring_bin.shape[:2]
-    hits = 0
-    for k in range(36):
-        ang = 2.0 * math.pi * k / 36.0
-        ca, sa = math.cos(ang), math.sin(ang)
-        for dr in (1.0, 2.5, 4.0, 5.5):
-            px_r = int(round(cx_l + (fr + dr) * ca))
-            py_r = int(round(cy_l + (fr + dr) * sa))
-            if 0 <= px_r < rw and 0 <= py_r < rh and ring_bin[py_r, px_r] > 0:
-                hits += 1
-                break
-    return not (hits / 36.0 < 0.78)
-
-
 def _find_white_circle_badges(
     roi_gray: np.ndarray,
     roi_bin: np.ndarray,
@@ -2204,8 +2177,6 @@ def _find_white_circle_badges(
     max_digit_area: int,
     min_d: int,
     max_d: int,
-    *,
-    check_rim: bool,
 ) -> List[Tuple[float, float, float, np.ndarray]]:
     """
     Find white circular interiors (circled pin badges) in an ROI. Small digit glyphs are
@@ -2256,8 +2227,6 @@ def _find_white_circle_badges(
         if hull_a / max(1.0, math.pi * fr * fr) < 0.76:
             continue
         cx_l, cy_l = sx + float(fcx), sy + float(fcy)
-        if check_rim and not _has_solid_circle_rim(ring_bin, cx_l, cy_l, fr):
-            continue
 
         # Inner 85% disk keeps the leading '1' of two-digit badges without touching the rim.
         r_in = max(6, int(round(fr * 0.85)))
@@ -3201,7 +3170,7 @@ def _refine_large_nn_badges(
     d_lo = max(24, int(round(med_r * 1.25)))
     d_hi = min(145, int(round(med_r * 2.75)))
     loc_circles = _find_white_circle_badges(
-        roi_g_b, roi_b_b, rx0_b, ry0_b, md_dim, md_area, d_lo, d_hi, check_rim=False
+        roi_g_b, roi_b_b, rx0_b, ry0_b, md_dim, md_area, d_lo, d_hi
     )
     if len(loc_circles) < 3:
         return None
@@ -4633,13 +4602,9 @@ def _resolve_ic_without_valid_frame(
         return "keep"
     if has_nn_ic_pins:
         return "keep"
-    # Keep only if confirmed by a part number (attached or interior OCR) or a vector DIP.
-    is_vec_dip = (
-        el.annotations.get("source") != "vision"
-        and int((el.vector_evidence or {}).get("pin_count", 0)) >= 6
-    )
+    # Keep only if confirmed by a part number (attached or interior OCR).
     if (
-        (not el.part_number and not has_interior_ic_tok and not is_vec_dip)
+        (not el.part_number and not has_interior_ic_tok)
         or min(sbw, sbh) < 16
         or max(sbw, sbh) / max(1.0, float(min(sbw, sbh))) > 9.5
     ):

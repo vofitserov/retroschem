@@ -47,16 +47,22 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
 from backend.storage_payments import SchematicStore
 from backend.training_browser import TrainingDataCatalog
-from backend.vector_decomp.cap_polarity_detector import (
-    PLUS_SIDE_TO_POLCAP_ROT,
-    detect_capacitor_plus_marks,
-    suppress_plus_mark_junctions,
-)
+from backend.vector_decomp.cap_polarity_detector import detect_capacitor_plus_marks
 from backend.vector_decomp.ocr_annotator import classify_text_token
-from backend.vector_decomp.schema import DetectedElement
+from backend.vector_decomp.schema import DetectedElement, VectorGraph
 from backend.vector_decomp.subscript_refdes import assign_collision_free_refdes
 from backend.vector_decomp.variable_passive_detector import detect_variable_passives
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
+from backend.vision_model.fusion import (
+    PLUS_SIDE_TO_POLCAP_ROT,
+    _fuse_junctions_and_crossings_typed,
+)
+from backend.vision_model.schema import (
+    VisionCapPlus,
+    VisionCrossing,
+    VisionJunction,
+    VisionResult,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 HIRES_TILES = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires"
@@ -689,19 +695,32 @@ def test_feature3_capacitor_plus_polarity_and_false_junction_suppression_synthet
     assert int(pmask[102, 108]) > 0  # '+' pixel is masked
     assert int(pmask[102, 90]) == 0  # axial lead at x=90 is NOT masked!
 
-    # False junctions & crossings on the 4 '+' marks are suppressed; genuine distant junction survives!
-    fake_juncs = [
-        {"x": 108.0, "y": 102.0, "kind": "dot"},
-        {"x": 248.0, "y": 138.0, "kind": "tee"},
-        {"x": 30.0, "y": 230.0, "kind": "dot"},  # genuine distant junction!
-    ]
-    fake_cross = [
-        (362.0, 102.0, 0.9),
-        (548.0, 102.0, 0.9),
-    ]
-    fj, fc, sup = suppress_plus_mark_junctions(res["plus_marks"], junctions=fake_juncs, crossings=fake_cross)
-    assert sup == 4
-    assert len(fj) == 1 and fj[0]["x"] == 30.0 and fj[0]["y"] == 230.0
+    # False junctions & crossings on the 4 '+' marks are suppressed by fusion's NN `cap_plus`
+    # suppression; genuine distant junction survives!
+    vres_pm = VisionResult(
+        cap_plus_marks=[
+            VisionCapPlus(
+                x=float(pm["x"]),
+                y=float(pm["y"]),
+                confidence=0.90,
+                bbox=tuple(pm["bbox"]),
+            )
+            for pm in res["plus_marks"]
+        ],
+        junctions=[
+            VisionJunction(x=108.0, y=102.0, confidence=0.90),
+            VisionJunction(x=248.0, y=138.0, confidence=0.90),
+            VisionJunction(x=30.0, y=230.0, confidence=0.90),  # genuine distant junction!
+        ],
+        crossings=[
+            VisionCrossing(x=362.0, y=102.0, confidence=0.90),
+            VisionCrossing(x=548.0, y=102.0, confidence=0.90),
+        ],
+    )
+    fj, _, _, fc = _fuse_junctions_and_crossings_typed(
+        vres_pm, VectorGraph(width=w, height=h)
+    )
+    assert len(fj) == 1 and fj[0][0] == 30.0 and fj[0][1] == 230.0
     assert len(fc) == 0
 
 

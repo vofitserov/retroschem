@@ -441,7 +441,7 @@ def _estimate_symbol_span_with_detector(
                         strict_compact_by_patch[p_idx].append(span)
                 elif det.confidence >= 0.25:
                     relaxed_spans.append(span)
-            elif det.comp_type not in ("ic", "transformer", "opamp"):
+            elif det.comp_type not in ("ic", "opamp"):
                 any_comp_spans.append(span)
 
     non_empty_scales = [

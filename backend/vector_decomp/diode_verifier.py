@@ -929,7 +929,6 @@ def reconcile_diodes_and_polcaps_pixel(
         `diode`/`zener` elements whenever pixel analysis gives a clear direction.
       - Upgrades `diode` -> `zener` on verified opposing cathode wings (when
         uncontradicted by plain-diode OCR part numbers) while flipping rotation 180°.
-      - Removes false-positive `vector_fallback` diodes/zeners that fail pixel verification.
 
     Mutates `elements` in place and returns summary stats.
     """
@@ -937,10 +936,8 @@ def reconcile_diodes_and_polcaps_pixel(
         "polcap_to_diode": 0,
         "polcap_to_zener": 0,
         "diode_to_zener": 0,
-        "zener_to_diode": 0,
         "diode_to_polcap": 0,
         "polarity_fixed": 0,
-        "vector_fp_dropped": 0,
     }
     if not elements:
         return stats
@@ -969,9 +966,7 @@ def reconcile_diodes_and_polcaps_pixel(
             ) or (tok.role == "refdes" and hint == "cap"):
                 polcap_toks.append(tok)
 
-    drop_indices: List[int] = []
-
-    for idx, el in enumerate(elements):
+    for el in elements:
         if el.comp_type not in ("polcap", "diode", "zener"):
             continue
         if el.annotations.get("diagonal_bridge_diode"):
@@ -981,7 +976,6 @@ def reconcile_diodes_and_polcaps_pixel(
         el.annotations["pixel_diode_verdict"] = analysis.verdict
         el.annotations["pixel_diode_score"] = round(analysis.score, 2)
 
-        src = str(el.annotations.get("source") or (el.vector_evidence or {}).get("source") or "")
         vis_conf = float(el.annotations.get("vision_conf", el.confidence))
 
         # Nearby OCR context (strictly optional tie-breaker)
@@ -1044,17 +1038,9 @@ def reconcile_diodes_and_polcaps_pixel(
                         stats["polcap_to_diode"] += 1
             continue
 
-        # --- Case B: False-positive `vector_fallback` diode/zener failing pixel verification ---
-        if src == "vector_fallback" and analysis.verdict in ("non_diode", "polcap"):
-            if d_diode_tok > 52.0:
-                drop_indices.append(idx)
-                stats["vector_fp_dropped"] += 1
-                continue
-
-        # --- Case C: Existing `diode` / `zener` polarity & subtype verification ---
+        # --- Case B: Existing `diode` / `zener` polarity & subtype verification ---
         if analysis.verdict in ("diode", "zener") and analysis.cathode_dir is not None:
-            # Verify whether a vector-only or low-conf 'zener' is actually a plain diode,
-            # or a 'diode' has crisp opposing Zener wings!
+            # Verify whether a 'diode' has crisp opposing Zener wings!
             target_type = el.comp_type
             has_plain_diode_pn = False
             if el.part_number:
@@ -1075,15 +1061,6 @@ def reconcile_diodes_and_polcaps_pixel(
                 el.annotations.setdefault("type_refined_from", "diode")
                 target_type = "zener"
                 stats["diode_to_zener"] += 1
-            elif (
-                target_type == "zener"
-                and src == "vector_fallback"
-                and not analysis.has_zener_wings
-                and d_zener_tok > 75.0
-            ):
-                el.annotations.setdefault("type_refined_from", "zener")
-                target_type = "diode"
-                stats["zener_to_diode"] += 1
 
             el.comp_type = target_type
             new_rot = cathode_dir_to_rotation(target_type, analysis.cathode_dir)
@@ -1099,7 +1076,7 @@ def reconcile_diodes_and_polcaps_pixel(
             el.annotations["ports"] = [dict(p) for p in el.ports]
             el.annotations["pixel_verified_diode"] = True
 
-        # --- Case D: Low-conf vision `diode`/`zener` that is unmistakably a parallel-plate polcap ---
+        # --- Case C: Low-conf vision `diode`/`zener` that is unmistakably a parallel-plate polcap ---
         elif (
             analysis.verdict == "polcap"
             and vis_conf < 0.65
@@ -1109,8 +1086,5 @@ def reconcile_diodes_and_polcaps_pixel(
             el.annotations.setdefault("type_refined_from", el.comp_type)
             el.comp_type = "polcap"
             stats["diode_to_polcap"] += 1
-
-    for idx in reversed(drop_indices):
-        elements.pop(idx)
 
     return stats

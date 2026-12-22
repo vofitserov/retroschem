@@ -400,23 +400,6 @@ def infer_rotation_from_keypoints(
                 return _vector_to_rot_from_right(dx, dy)
         return "R0"
 
-    # Transformer: mid(pri1, pri2) -> mid(sec1, sec2)
-    if comp_type == "transformer":
-        p1, p2 = kp_map.get("pri1"), kp_map.get("pri2")
-        s1, s2 = kp_map.get("sec1"), kp_map.get("sec2")
-        pri_pts = [p for p in (p1, p2) if p is not None]
-        sec_pts = [s for s in (s1, s2) if s is not None]
-        if pri_pts and sec_pts:
-            px = sum(p.x for p in pri_pts) / len(pri_pts)
-            py = sum(p.y for p in pri_pts) / len(pri_pts)
-            sx = sum(s.x for s in sec_pts) / len(sec_pts)
-            sy = sum(s.y for s in sec_pts) / len(sec_pts)
-            dx = sx - px
-            dy = sy - py
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_right(dx, dy)
-        return "R90" if h > w * 1.25 else "R0"
-
     # 1-pin ground: terminal keypoint -> bbox center points down in R0
     if comp_type == "gnd":
         k_gnd = kp_map.get("gnd")
@@ -621,10 +604,9 @@ class VisionDetector:
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
 
-        Supports legacy 20-class (`C=36`), 23-class (`C=39`), 24-class (`C=40`,
-        adding `23: ext_port`), and 26-class (`C=42`, adding `24: ic_pin` and
-        `25: crystal`) ONNX weights seamlessly by auto-detecting
-        `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
+        Supports 23-class (`C=39`), 24-class (`C=40`, adding `23: ext_port`), and
+        26-class (`C=42`, adding `24: ic_pin` and `25: crystal`) ONNX weights
+        seamlessly by auto-detecting `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
         """
         arr = np.asarray(raw, dtype=np.float32)
         if arr.ndim == 3:
@@ -645,7 +627,6 @@ class VisionDetector:
                 4 + NUM_CLASSES + kpt_channels,
                 4 + 24 + kpt_channels,
                 4 + 23 + kpt_channels,
-                4 + 20 + kpt_channels,
             }
             if arr.shape[0] in known_cs and arr.shape[1] not in known_cs:
                 preds = arr.T
@@ -890,11 +871,11 @@ class VisionDetector:
             contain_mat = inter_c / min_areas_c
 
             suppressed = [False] * len(comp_indices_kept)
-            # Pre-pass 1: suppress low-conf false `crystal` detections overlapping a real higher-conf `ic`/`transformer`
+            # Pre-pass 1: suppress low-conf false `crystal` detections overlapping a real higher-conf `ic`
             for a in range(len(comp_indices_kept)):
                 cid_a = int(cids[comp_indices_kept[a]])
                 cname_a = ID_TO_CLASS.get(cid_a, "")
-                if cname_a not in ("ic", "transformer") or float(scores[comp_indices_kept[a]]) < 0.35:
+                if cname_a != "ic" or float(scores[comp_indices_kept[a]]) < 0.35:
                     continue
                 for b in range(len(comp_indices_kept)):
                     if a == b or suppressed[b]:
@@ -1435,7 +1416,7 @@ class VisionDetector:
                     relaxed_spans = [
                         float(max(d.bbox[2], d.bbox[3]))
                         for d in probe_res.detections
-                        if d.comp_type not in ("ic", "transformer", "opamp", "ext_port")
+                        if d.comp_type not in ("ic", "opamp", "ext_port")
                         and max(d.bbox[2], d.bbox[3]) >= 8
                     ]
                     if len(relaxed_spans) >= 3:
