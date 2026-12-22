@@ -331,49 +331,6 @@ def test_clip_wire_excluding_hv_holes_and_cuts():
     ]
 
 
-@pytest.mark.parametrize("edge", ["top", "bottom", "left", "right"])
-def test_trim_cap_junction_overhang_all_four_directions(edge: str):
-    """Folded axis-parameterized `_trim_cap_junction_overhang` trims junction overhang on all 4 sides."""
-    sym_bin = np.zeros((160, 160), dtype=np.uint8)
-    bx, by, bw, bh = 50, 50, 40, 40
-    if edge in ("top", "bottom"):
-        # Horizontal plates inside cap + thin vertical wire lead at the overhanging edge
-        if edge == "top":
-            sym_bin[50:55, 69:71] = 255  # 2px pinch lead at top rows 50..54
-            sym_bin[56:60, 52:88] = 255  # wide capacitor plate below pinch
-            jv = SimpleNamespace(x=70.0, y=44.0)
-            kps = [SimpleNamespace(x=70.0, y=50.5), SimpleNamespace(x=70.0, y=89.0)]
-        else:
-            sym_bin[85:90, 69:71] = 255  # 2px pinch lead at bottom rows 85..89
-            sym_bin[80:84, 52:88] = 255  # wide plate above pinch
-            jv = SimpleNamespace(x=70.0, y=96.0)
-            kps = [SimpleNamespace(x=70.0, y=51.0), SimpleNamespace(x=70.0, y=89.5)]
-    else:
-        if edge == "left":
-            sym_bin[69:71, 50:55] = 255  # 2px pinch lead at left cols 50..54
-            sym_bin[52:88, 56:60] = 255  # tall vertical capacitor plate right of pinch
-            jv = SimpleNamespace(x=44.0, y=70.0)
-            kps = [SimpleNamespace(x=50.5, y=70.0), SimpleNamespace(x=89.0, y=70.0)]
-        else:
-            sym_bin[69:71, 85:90] = 255  # 2px pinch lead at right cols 85..89
-            sym_bin[52:88, 80:84] = 255  # tall vertical plate left of pinch
-            jv = SimpleNamespace(x=96.0, y=70.0)
-            kps = [SimpleNamespace(x=51.0, y=70.0), SimpleNamespace(x=89.5, y=70.0)]
-
-    det = SimpleNamespace(bbox=(bx, by, bw, bh), keypoints=kps)
-    layers._trim_cap_junction_overhang(det, sym_bin, [jv])
-
-    nbx, nby, nbw, nbh = det.bbox
-    if edge == "top":
-        assert nby > by and nbh < bh and kps[0].y == pytest.approx(nby + 2.0)
-    elif edge == "bottom":
-        assert nby == by and nbh < bh and kps[1].y == pytest.approx(nby + nbh - 2.0)
-    elif edge == "left":
-        assert nbx > bx and nbw < bw and kps[0].x == pytest.approx(nbx + 2.0)
-    else:
-        assert nbx == bx and nbw < bw and kps[1].x == pytest.approx(nbx + nbw - 2.0)
-
-
 def test_strip_red_annotation_ink_uses_generic_non_neutral_mask():
     """`_strip_red_annotation_ink` strips single-hue chromatic annotations while keeping
     crossing black wires healed, and leaves B&W + multi-colour images untouched."""

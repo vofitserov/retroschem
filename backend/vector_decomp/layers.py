@@ -73,7 +73,6 @@ from ..common.scale import (
     median_text_height,
     update_scale,
 )
-from .diode_verifier import classify_diode_or_polcap, reconcile_diodes_and_polcaps_pixel
 from .external_ports import ExternalPort, detect_external_edge_ports
 from .graph_tracer import (
     GraphTraceResult,
@@ -93,7 +92,7 @@ from .schema import AnnotatedTextToken, DetectedElement, VecJunction, VecRect, V
 from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
 from ..common.color import non_neutral_ink_mask
-from ..common.geometry import auto_grid_scale, encode_png_b64, iou_cover_xywh, iou_xywh, stroke_width
+from ..common.geometry import auto_grid_scale, encode_png_b64, iou_cover_xywh, stroke_width
 import logging
 
 _log = logging.getLogger(__name__)
@@ -1483,232 +1482,6 @@ def extract_text_layer(
 # Layer 3: Components Layer (Symbols + Dot/T Junctions + Crossings + External Ports)
 # ---------------------------------------------------------------------------
 
-_BJT_FET_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
-
-
-def _is_empty_or_erased_bjt_fp(
-    det: Any,
-    sym_bin: np.ndarray,
-    text_mask: Optional[np.ndarray],
-    has_tm: bool,
-) -> bool:
-    """Return True if a BJT/FET detection looks like an empty/text-erased circled IC pin badge."""
-    h, w = sym_bin.shape[:2]
-    bx, by, bw, bh = det.bbox
-    if bw < 12 or bh < 12:
-        return False
-    conf = float(getattr(det, "confidence", 0.0))
-    x0 = max(0, bx + int(round(bw * 0.27)))
-    x1 = min(w, bx + int(round(bw * 0.73)))
-    y0 = max(0, by + int(round(bh * 0.27)))
-    y1 = min(h, by + int(round(bh * 0.73)))
-    if x1 <= x0 or y1 <= y0:
-        return False
-    area = float((x1 - x0) * (y1 - y0))
-    core_ink = float(np.count_nonzero(sym_bin[y0:y1, x0:x1])) / area
-    core_txt = (
-        float(np.count_nonzero(text_mask[y0:y1, x0:x1])) / area
-        if has_tm
-        else 0.0
-    )
-    touches_edge = (
-        bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2)
-    )
-    is_empty_core = core_ink < 0.04
-    is_erased_badge = (
-        core_txt >= 0.06
-        and core_ink <= 0.30
-        and core_txt >= 0.45 * max(core_ink, 1e-6)
-    )
-    is_edge_hollow = touches_edge and conf < 0.38 and core_ink < 0.28
-    is_stretched_erased_badge = False
-    if (
-        has_tm
-        and not (is_empty_core or is_erased_badge or is_edge_hollow)
-        and max(bw, bh) >= int(round(1.35 * min(bw, bh)))
-    ):
-        sq = min(bw, bh)
-        end_squares = (
-            [(bx, by, sq, sq), (bx, by + bh - sq, sq, sq)]
-            if bh >= bw
-            else [(bx, by, sq, sq), (bx + bw - sq, by, sq, sq)]
-        )
-        for sx, sy, sw, sh in end_squares:
-            ex0 = max(0, sx + int(round(sw * 0.25)))
-            ex1 = min(w, sx + int(round(sw * 0.75)))
-            ey0 = max(0, sy + int(round(sh * 0.25)))
-            ey1 = min(h, sy + int(round(sh * 0.75)))
-            if ex1 > ex0 and ey1 > ey0:
-                e_area = float((ex1 - ex0) * (ey1 - ey0))
-                e_ink = float(np.count_nonzero(sym_bin[ey0:ey1, ex0:ex1])) / e_area
-                e_txt = float(np.count_nonzero(text_mask[ey0:ey1, ex0:ex1])) / e_area
-                if e_txt >= 0.10 and e_ink <= 0.14 and e_txt >= 1.2 * max(e_ink, 1e-6):
-                    is_stretched_erased_badge = True
-                    break
-    return bool(is_empty_core or is_erased_badge or is_edge_hollow or is_stretched_erased_badge)
-
-
-def _trim_cap_junction_overhang(det: Any, sym_bin: np.ndarray, juncs_v: Sequence[Any]) -> None:
-    """Trim junction-dot overhang off a cap/polcap edge when a junction sits within <= 14px outside it."""
-    h, w = sym_bin.shape[:2]
-    bx, by, bw, bh = det.bbox
-    if not juncs_v or bw < 16 or bh < 16:
-        return
-    cx_m0, cx_m1 = max(0, bx + int(round(0.15 * bw))), min(w, bx + int(round(0.85 * bw)))
-    cy_m0, cy_m1 = max(0, by + int(round(0.15 * bh))), min(h, by + int(round(0.85 * bh)))
-    pinch_max_w, plate_min_w = max(9, int(round(0.35 * bw))), max(14, int(round(0.55 * bw)))
-    pinch_max_h, plate_min_h = max(9, int(round(0.35 * bh))), max(14, int(round(0.55 * bh)))
-
-    for jv in juncs_v:
-        jx, jy = float(jv.x), float(jv.y)
-        sides = (
-            (True, False, bx <= jx <= bx + bw and 0.0 < (float(by) - jy) <= 14.0 and bh >= 24),
-            (True, True, bx <= jx <= bx + bw and 0.0 < (jy - float(by + bh)) <= 14.0 and bh >= 24),
-            (False, False, by <= jy <= by + bh and 0.0 < (float(bx) - jx) <= 14.0 and bw >= 24),
-            (False, True, by <= jy <= by + bh and 0.0 < (jx - float(bx + bw)) <= 14.0 and bw >= 24),
-        )
-        for is_y, is_hi, matched in sides:
-            if not matched:
-                continue
-            b0, span, limit = (by, bh, h) if is_y else (bx, bw, w)
-            pinch_max, plate_min = (pinch_max_w, plate_min_w) if is_y else (pinch_max_h, plate_min_h)
-            step = -1 if is_hi else 1
-            edge = (b0 + span - 1) if is_hi else b0
-            line_ink = (
-                (lambda c: int(np.count_nonzero(sym_bin[c, cx_m0:cx_m1])))
-                if is_y
-                else (lambda c: int(np.count_nonzero(sym_bin[cy_m0:cy_m1, c])))
-            )
-            pinch: Optional[int] = None
-            for dt in range(min(10, span - 20) + 1):
-                c = edge + step * dt
-                if 0 <= c < limit:
-                    ink = line_ink(c)
-                    if ink <= pinch_max:
-                        pinch = c
-                    elif pinch is not None and ink >= plate_min:
-                        break
-            if pinch is None or pinch == edge:
-                break
-            plate_rng = range(max(0, pinch - 6), pinch) if is_hi else range(pinch + 1, min(limit, pinch + 7))
-            if not any(line_ink(pc) >= plate_min for pc in plate_rng):
-                break
-            new_span = ((pinch + 1) - b0) if is_hi else ((b0 + span) - pinch)
-            if new_span < 20:
-                break
-            new_b0 = b0 if is_hi else pinch
-            if is_y:
-                by, bh = new_b0, new_span
-            else:
-                bx, bw = new_b0, new_span
-            det.bbox = (bx, by, bw, bh)
-            attr = "y" if is_y else "x"
-            lo_f, hi_f = (float(by), float(by + bh)) if is_y else (float(bx), float(bx + bw))
-            for kp in det.keypoints[:2]:
-                val = float(getattr(kp, attr))
-                if is_hi and val > hi_f - 1.0:
-                    setattr(kp, attr, hi_f - 2.0)
-                elif not is_hi and val < lo_f + 1.0:
-                    setattr(kp, attr, lo_f + 2.0)
-            break
-
-
-def _rescue_low_conf_diode_dets(
-    low_diode_cands: Sequence[Any],
-    kept: List[Any],
-    sym_bin: np.ndarray,
-    no_text_gray: np.ndarray,
-    no_text_bgr: Optional[np.ndarray],
-) -> None:
-    """Rescue low-confidence diode/zener detections when pixel geometry confirms a solid/winged diode."""
-    for cand in low_diode_cands:
-        cbx, cby, cbw, cbh = cand.bbox
-        if cbw < 10 or cbh < 10:
-            continue
-        ccx = cbx + 0.5 * cbw
-        ccy = cby + 0.5 * cbh
-        overlaps = False
-        for k in kept:
-            if iou_xywh(cand.bbox, k.bbox) >= 0.20:
-                overlaps = True
-                break
-            kx, ky, kw, kh = k.bbox
-            if kx <= ccx <= kx + kw and ky <= ccy <= ky + kh:
-                overlaps = True
-                break
-        if overlaps:
-            continue
-        try:
-            analysis = classify_diode_or_polcap(
-                sym_bin,
-                cand.bbox,
-                gray=no_text_gray,
-                bgr=no_text_bgr,
-            )
-        except Exception:
-            _log.warning("layers._rescue_low_conf_diode_dets: classify_diode_or_polcap failed", exc_info=True)
-            continue
-        if (
-            analysis.verdict in ("diode", "zener")
-            and (not analysis.has_zero_gap)
-            and analysis.score >= 2.75
-            and analysis.corr >= 0.93
-            and analysis.tri_fill >= 0.90
-            and analysis.lead_score >= 1.50
-        ):
-            cand.comp_type = analysis.verdict
-            cand.confidence = max(float(cand.confidence), 0.34)
-            kept.append(cand)
-
-
-def _filter_and_rescue_text_removed_vision_dets(
-    vision_res: Any,
-    *,
-    sym_bin: np.ndarray,
-    text_mask: Optional[np.ndarray],
-    no_text_gray: np.ndarray,
-    no_text_bgr: Optional[np.ndarray],
-    base_conf: float,
-) -> None:
-    """
-    Post-filter YOLOv11n-pose detections on the text-free canvas:
-      1. Drop empty/text-erased circled-badge false-positive BJTs/FETs.
-      2. Repair collapsed cap/polcap keypoints & trim junction-dot overhang.
-      3. Rescue low-confidence (`0.18 <= conf < base_conf`) `diode`/`zener`
-         detections confirmed by pixel-profile geometry.
-    """
-    dets = list(getattr(vision_res, "detections", None) or [])
-    if not dets:
-        return
-    h, w = sym_bin.shape[:2]
-    has_tm = (
-        text_mask is not None
-        and isinstance(text_mask, np.ndarray)
-        and text_mask.shape[:2] == (h, w)
-    )
-    juncs_v = list(getattr(vision_res, "junctions", None) or ())
-
-    kept: List[Any] = []
-    low_diode_cands: List[Any] = []
-
-    for det in dets:
-        conf = float(getattr(det, "confidence", 0.0))
-        ctype = str(getattr(det, "comp_type", ""))
-        if conf < base_conf:
-            if ctype in ("diode", "zener") and conf >= 0.18:
-                low_diode_cands.append(det)
-            continue
-
-        if ctype in _BJT_FET_TYPES:
-            if _is_empty_or_erased_bjt_fp(det, sym_bin, text_mask, has_tm):
-                continue
-        elif ctype in ("cap", "polcap") and len(getattr(det, "keypoints", None) or ()) >= 2:
-            _trim_cap_junction_overhang(det, sym_bin, juncs_v)
-        kept.append(det)
-
-    _rescue_low_conf_diode_dets(low_diode_cands, kept, sym_bin, no_text_gray, no_text_bgr)
-    vision_res.detections = kept
-
 
 def extract_components_layer(
     bg_layer: BackgroundLayer,
@@ -1774,14 +1547,10 @@ def extract_components_layer(
 
                 vision_res = detect_scale_normalized(text_layer.no_text_gray, _run_detector)
                 if vision_res is not None and getattr(vision_res, "detections", None):
-                    _filter_and_rescue_text_removed_vision_dets(
-                        vision_res,
-                        sym_bin=sym_bin,
-                        text_mask=text_layer.text_mask,
-                        no_text_gray=text_layer.no_text_gray,
-                        no_text_bgr=text_layer.no_text_bgr,
-                        base_conf=base_conf,
-                    )
+                    vision_res.detections = [
+                        det for det in vision_res.detections
+                        if float(getattr(det, "confidence", 0.0)) >= base_conf
+                    ]
         except Exception:
             _log.warning("layers.extract_components_layer: vision detector failed", exc_info=True)
             vision_res = None
@@ -2315,6 +2084,61 @@ def _point_touches_any_wire(pt: Tuple[int, int], wires: Sequence[WireModel]) -> 
     return False
 
 
+def _append_wire_bridges(
+    wires: List[WireModel], segs: Sequence[Tuple[Tuple[int, int], Tuple[int, int]]]
+) -> None:
+    """Append orthogonal/L-elbow bridge wires with collision-free IDs."""
+    if not segs:
+        return
+    next_wid = len(wires) + 1
+    existing_ids = {w.id for w in wires}
+    for p_a, p_b in segs:
+        if p_a == p_b:
+            continue
+        legs = ((p_a, p_b),) if (p_a[0] == p_b[0] or p_a[1] == p_b[1]) else ((p_a, (p_b[0], p_a[1])), ((p_b[0], p_a[1]), p_b))
+        for qa, qb in legs:
+            while f"w{next_wid}" in existing_ids:
+                next_wid += 1
+            wid = f"w{next_wid}"
+            existing_ids.add(wid)
+            wires.append(WireModel(id=wid, x1=qa[0], y1=qa[1], x2=qb[0], y2=qb[1]))
+
+
+def _trim_collinear_wire_tip(
+    op: Tuple[int, int],
+    np_pt: Tuple[int, int],
+    wires: Sequence[WireModel],
+    remove_wire_ids: Set[str],
+) -> None:
+    """If `op` is a dead-end wire tip on a single collinear wire through `np_pt`, trim back to `np_pt`."""
+    at_op = [w for w in wires if _point_touches_any_wire(op, (w,))]
+    if len(at_op) != 1:
+        return
+    w_only = at_op[0]
+    is_ep1, is_ep2 = (w_only.x1, w_only.y1) == op, (w_only.x2, w_only.y2) == op
+    if not ((is_ep1 or is_ep2) and _point_touches_any_wire(np_pt, (w_only,))):
+        return
+    if op[0] != np_pt[0] and op[1] != np_pt[1]:
+        return
+    is_v = op[0] == np_pt[0]
+    ax_c, op_p, np_p = (op[0], op[1], np_pt[1]) if is_v else (op[1], op[0], np_pt[0])
+    for w2 in wires:
+        if w2 is w_only:
+            continue
+        c_lo, c_hi = (min(w2.x1, w2.x2), max(w2.x1, w2.x2)) if is_v else (min(w2.y1, w2.y2), max(w2.y1, w2.y2))
+        p_lo, p_hi = (min(w2.y1, w2.y2), max(w2.y1, w2.y2)) if is_v else (min(w2.x1, w2.x2), max(w2.x1, w2.x2))
+        if c_lo - 2 <= ax_c <= c_hi + 2 and (
+            (op_p < np_p and p_lo < np_p and p_hi >= op_p) or (op_p > np_p and p_hi > np_p and p_lo <= op_p)
+        ):
+            return
+    if is_ep1:
+        w_only.x1, w_only.y1 = np_pt
+    else:
+        w_only.x2, w_only.y2 = np_pt
+    if (w_only.x1, w_only.y1) == (w_only.x2, w_only.y2):
+        remove_wire_ids.add(w_only.id)
+
+
 def _update_component_type_preserving_pins(
     comp: ComponentModel,
     new_type: str,
@@ -2322,10 +2146,9 @@ def _update_component_type_preserving_pins(
     wires: Optional[List[WireModel]] = None,
 ) -> None:
     """
-    Update `comp.type` / `comp.rotation` from Stage 5 OCR refinement (e.g. polcap <-> diode,
-    cap <-> polcap, cap <-> varcap, res <-> varres, diode <-> zener, npn <-> pnp) while
-    shifting `(comp.x, comp.y)` so every wired world pin coordinate remains strictly pinned
-    to Layer 4's traced wires (including when a 2-pin symbol span changes 64u <-> 80u).
+    Update `comp.type` / `comp.rotation` from post-Layer-4 OCR refinement (tiled sheet
+    global assign or direct Stage-5 callers) while shifting `(comp.x, comp.y)` so every
+    wired world pin stays strictly pinned to Layer 4's traced wires.
     """
     if comp.type == new_type and comp.rotation == new_rotation:
         return
@@ -2333,140 +2156,88 @@ def _update_component_type_preserving_pins(
         from backend.vintage_library import build_inline_transistor_custom_pins, is_inline_transistor
 
         if is_inline_transistor(comp) and new_type in ("npn", "pnp", "njf", "pjf"):
-            # Rebuild inline transistor custom_pins/custom_bbox under `new_type` + `new_rotation`
-            # and shift (x, y) so every wired world pin stays pinned to Layer 4's exact coordinates!
             ann = comp.annotations or {}
-            inl_c = bool(ann.get("bjt_inline_c", False))
-            inl_e = bool(ann.get("bjt_inline_e", False))
             old_pins_inl = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
-            new_cpins, new_cbbox = build_inline_transistor_custom_pins(new_type, inline_c=inl_c, inline_e=inl_e)
+            new_cpins, new_cbbox = build_inline_transistor_custom_pins(
+                new_type, inline_c=bool(ann.get("bjt_inline_c", False)), inline_e=bool(ann.get("bjt_inline_e", False))
+            )
             new_pins_inl = get_world_pins(new_type, comp.x, comp.y, new_rotation, custom_pins=new_cpins)
-            # Align by role (B/G -> B, C/D -> C, E/S -> E) so B/C/E stay on identical tracks
             _rmap = {"B": "B", "G": "B", "C": "C", "D": "C", "E": "E", "S": "E"}
             old_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in old_pins_inl}
             new_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in new_pins_inl}
-            if "B" in old_by_r and "B" in new_by_r:
-                dx_i = snap_to_grid(old_by_r["B"][0] - new_by_r["B"][0])
-                dy_i = snap_to_grid(old_by_r["B"][1] - new_by_r["B"][1])
-            else:
-                dx_i, dy_i = 0, 0
-            comp.type = new_type
-            comp.rotation = new_rotation
-            comp.custom_pins = new_cpins
-            comp.custom_bbox = new_cbbox
-            comp.x = int(comp.x) + dx_i
-            comp.y = int(comp.y) + dy_i
-            # Bridge any residual pin shift (e.g. npn <-> njf where G/B offset differs by 16u)
+            dx_i = snap_to_grid(old_by_r["B"][0] - new_by_r["B"][0]) if ("B" in old_by_r and "B" in new_by_r) else 0
+            dy_i = snap_to_grid(old_by_r["B"][1] - new_by_r["B"][1]) if ("B" in old_by_r and "B" in new_by_r) else 0
+            comp.type, comp.rotation, comp.custom_pins, comp.custom_bbox = new_type, new_rotation, new_cpins, new_cbbox
+            comp.x, comp.y = int(comp.x) + dx_i, int(comp.y) + dy_i
             if wires is not None:
-                final_pins_inl = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
-                fin_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in final_pins_inl}
-                next_w = len(wires) + 1
-                for r_key, opt in old_by_r.items():
-                    fpt = fin_by_r.get(r_key)
-                    if fpt is not None and fpt != opt and _point_touches_any_wire(opt, wires):
-                        if opt[0] == fpt[0] or opt[1] == fpt[1]:
-                            wires.append(WireModel(id=f"w{next_w}", x1=opt[0], y1=opt[1], x2=fpt[0], y2=fpt[1]))
-                            next_w += 1
-                        else:
-                            wires.append(WireModel(id=f"w{next_w}", x1=opt[0], y1=opt[1], x2=fpt[0], y2=opt[1]))
-                            next_w += 1
-                            wires.append(WireModel(id=f"w{next_w}", x1=fpt[0], y1=opt[1], x2=fpt[0], y2=fpt[1]))
-                            next_w += 1
+                fin_pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+                fin_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in fin_pins}
+                _append_wire_bridges(
+                    wires,
+                    [
+                        (opt, fpt)
+                        for r_key, opt in old_by_r.items()
+                        if (fpt := fin_by_r.get(r_key)) is not None and fpt != opt and _point_touches_any_wire(opt, wires)
+                    ],
+                )
             return
-        # Multi-pin custom-geometry IC/opamp/tapped-coil keeps its exact pin coordinates
         comp.type = new_type
         return
 
     old_pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
     new_sym = SYMBOL_LIBRARY.get(new_type)
-    if not new_sym or not old_pins:
-        return
-
-    new_pins_raw = get_world_pins(new_type, comp.x, comp.y, new_rotation)
-    if not new_pins_raw:
+    new_pins_raw = get_world_pins(new_type, comp.x, comp.y, new_rotation) if new_sym else []
+    if not new_sym or not old_pins or not new_pins_raw:
         return
 
     if len(new_sym.pins) == len(old_pins):
-        align_old = old_pins
-        align_new = new_pins_raw
+        align_old, align_new = old_pins, new_pins_raw
     elif {comp.type, new_type} == {"res", "varres"} and len(old_pins) >= 2 and len(new_pins_raw) >= 2:
-        # res (2 pins: 1, 2) <-> varres (3 pins: 1, 2, W): keep pins 1 & 2 aligned identically!
-        align_old = old_pins[:2]
-        align_new = new_pins_raw[:2]
+        align_old, align_new = old_pins[:2], new_pins_raw[:2]
     else:
         return
 
-    old_mid_x = 0.5 * (min(p["x"] for p in align_old) + max(p["x"] for p in align_old))
-    old_mid_y = 0.5 * (min(p["y"] for p in align_old) + max(p["y"] for p in align_old))
-    new_mid_x = 0.5 * (min(p["x"] for p in align_new) + max(p["x"] for p in align_new))
-    new_mid_y = 0.5 * (min(p["y"] for p in align_new) + max(p["y"] for p in align_new))
+    dx = snap_to_grid(
+        0.5 * (min(p["x"] for p in align_old) + max(p["x"] for p in align_old))
+        - 0.5 * (min(p["x"] for p in align_new) + max(p["x"] for p in align_new))
+    )
+    dy = snap_to_grid(
+        0.5 * (min(p["y"] for p in align_old) + max(p["y"] for p in align_old))
+        - 0.5 * (min(p["y"] for p in align_new) + max(p["y"] for p in align_new))
+    )
 
-    dx = snap_to_grid(old_mid_x - new_mid_x)
-    dy = snap_to_grid(old_mid_y - new_mid_y)
-
-    # For 3-pin transistor class refinements (e.g. pjf/njf -> npn/pnp where symbol width
-    # shifts 48u <-> 64u and control pin shifts 32u <-> 48u), lock the new symbol's shared
-    # C/E (D/S) track AND control B/G track directly onto the old symbol's wired tracks so
-    # all 3 pins stay collinear on their straight Layer 4 wires with ZERO 16u elbow stubs!
-    _tr_3pin = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
-    if len(align_old) == 3 and comp.type in _tr_3pin and new_type in _tr_3pin:
+    if len(align_old) == 3 and comp.type in TRANSISTOR_TYPES and new_type in TRANSISTOR_TYPES:
         old_by_nm = {str(p["name"]): (int(p["x"]), int(p["y"])) for p in align_old}
         new_by_nm = {str(p["name"]): (int(p["x"]), int(p["y"])) for p in align_new}
-        old_ctrl = "B" if comp.type in ("npn", "pnp") else "G"
-        old_pair = ("C", "E") if comp.type in ("npn", "pnp") else ("D", "S")
-        new_ctrl = "B" if new_type in ("npn", "pnp") else "G"
-        new_pair = ("C", "E") if new_type in ("npn", "pnp") else ("D", "S")
-        if (
-            old_ctrl in old_by_nm
-            and old_pair[0] in old_by_nm
-            and old_pair[1] in old_by_nm
-            and new_ctrl in new_by_nm
-            and new_pair[0] in new_by_nm
-            and new_pair[1] in new_by_nm
-        ):
-            oa, ob, oc = old_by_nm[old_pair[0]], old_by_nm[old_pair[1]], old_by_nm[old_ctrl]
-            na, nb, nc = new_by_nm[new_pair[0]], new_by_nm[new_pair[1]], new_by_nm[new_ctrl]
+        o_c, o_a, o_b = ("B", "C", "E") if comp.type in ("npn", "pnp") else ("G", "D", "S")
+        n_c, n_a, n_b = ("B", "C", "E") if new_type in ("npn", "pnp") else ("G", "D", "S")
+        if {o_c, o_a, o_b} <= old_by_nm.keys() and {n_c, n_a, n_b} <= new_by_nm.keys():
+            oa, ob, oc = old_by_nm[o_a], old_by_nm[o_b], old_by_nm[o_c]
+            na, nb, nc = new_by_nm[n_a], new_by_nm[n_b], new_by_nm[n_c]
             if oa[0] == ob[0] and na[0] == nb[0]:
-                # Vertical C/E & D/S axis: lock X to old C/E track, Y to old B/G track!
-                dx = snap_to_grid(oa[0] - na[0])
-                dy = snap_to_grid(oc[1] - nc[1])
+                dx, dy = snap_to_grid(oa[0] - na[0]), snap_to_grid(oc[1] - nc[1])
             elif oa[1] == ob[1] and na[1] == nb[1]:
-                # Horizontal C/E & D/S axis: lock Y to old C/E track, X to old B/G track!
-                dy = snap_to_grid(oa[1] - na[1])
-                dx = snap_to_grid(oc[0] - nc[0])
+                dx, dy = snap_to_grid(oc[0] - nc[0]), snap_to_grid(oa[1] - na[1])
 
-    # If a Stage 5 type refinement changes pin geometry (e.g. cap 64u <-> res 80u, or
-    # npn <-> nmos/njf), anchor directly onto a single wired pin or emit clean orthogonal
-    # bridges from each wired old pin to its corresponding new pin so Stage 5 NEVER strands
-    # an attached wire endpoint or creates dangling tips!
     bridge_segs: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
     if wires is not None and len(align_old) == len(align_new):
         if len(align_old) == 2:
-            old_pts = sorted(((int(p["x"]), int(p["y"])) for p in align_old))
-            new_raw_pts = sorted(((int(p["x"]), int(p["y"])) for p in align_new))
-            new_mid_pts = [(p[0] + dx, p[1] + dy) for p in new_raw_pts]
-            if set(old_pts) != set(new_mid_pts):
-                w0 = _point_touches_any_wire(old_pts[0], wires)
-                w1 = _point_touches_any_wire(old_pts[1], wires)
-                if w0 and not w1:
-                    dx = old_pts[0][0] - new_raw_pts[0][0]
-                    dy = old_pts[0][1] - new_raw_pts[0][1]
-                elif w1 and not w0:
-                    dx = old_pts[1][0] - new_raw_pts[1][0]
-                    dy = old_pts[1][1] - new_raw_pts[1][1]
+            old_pts = sorted((int(p["x"]), int(p["y"])) for p in align_old)
+            new_raw_pts = sorted((int(p["x"]), int(p["y"])) for p in align_new)
+            if set(old_pts) != {(p[0] + dx, p[1] + dy) for p in new_raw_pts}:
+                w0, w1 = _point_touches_any_wire(old_pts[0], wires), _point_touches_any_wire(old_pts[1], wires)
+                if w0 ^ w1:
+                    k_idx = 0 if w0 else 1
+                    dx, dy = old_pts[k_idx][0] - new_raw_pts[k_idx][0], old_pts[k_idx][1] - new_raw_pts[k_idx][1]
                 elif w0 and w1:
-                    for op, np_raw in zip(old_pts, new_raw_pts):
-                        np_pt = (np_raw[0] + dx, np_raw[1] + dy)
+                    for op, nr in zip(old_pts, new_raw_pts):
+                        np_pt = (nr[0] + dx, nr[1] + dy)
                         if op != np_pt and (op[0] == np_pt[0] or op[1] == np_pt[1]):
                             bridge_segs.append((op, np_pt))
         elif len(align_old) == 3:
             old_pts_3 = [(int(p["x"]), int(p["y"])) for p in align_old]
             new_pts_3 = [(int(p["x"]) + dx, int(p["y"]) + dy) for p in align_new]
-            # Only bridge when the 3-pin coordinate set actually changed (e.g. npn -> nmos/njf).
-            # When the coordinate set is identical (e.g. npn <-> pnp, where C & E swap ends),
-            # every pin stays 100% pinned with ZERO bridge wires (never short C to E!).
             if set(old_pts_3) != set(new_pts_3):
-                # Optimal 1-to-1 nearest-distance pairing across the 6 permutations of 3 pins
                 perms = ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))
                 best_perm = min(
                     perms,
@@ -2477,89 +2248,22 @@ def _update_component_type_preserving_pins(
                 )
                 remove_wire_ids: Set[str] = set()
                 for i in range(3):
-                    op = old_pts_3[i]
-                    np_pt = new_pts_3[best_perm[i]]
-                    if op == np_pt or not _point_touches_any_wire(op, wires):
-                        continue
-                    if abs(op[0] - np_pt[0]) + abs(op[1] - np_pt[1]) > 48:
+                    op, np_pt = old_pts_3[i], new_pts_3[best_perm[i]]
+                    if op == np_pt or not _point_touches_any_wire(op, wires) or abs(op[0] - np_pt[0]) + abs(op[1] - np_pt[1]) > 48:
                         continue
                     exact_stubs = [w for w in wires if {(w.x1, w.y1), (w.x2, w.y2)} == {op, np_pt}]
-                    other_at_op = [w for w in wires if w not in exact_stubs and _point_touches_any_wire(op, (w,))]
-                    if exact_stubs and not other_at_op:
-                        # Old pin was only connected via a stub from np_pt -> drop redundant stub!
-                        for sw in exact_stubs:
-                            remove_wire_ids.add(sw.id)
-                        continue
-                    already_linked = any(
-                        _point_touches_any_wire(op, (w,)) and _point_touches_any_wire(np_pt, (w,))
-                        for w in wires
-                    )
-                    if already_linked:
-                        # If `op` is a dead-end wire tip that only belongs to the single collinear
-                        # wire connecting `op -> np_pt` (with no branch touching the trimmed span),
-                        # trim that endpoint back to `np_pt` so shifting the pin along its wire
-                        # never leaves an orphaned overshoot stub tip.
-                        at_op = [w for w in wires if _point_touches_any_wire(op, (w,))]
-                        if len(at_op) == 1:
-                            w_only = at_op[0]
-                            is_ep1 = (w_only.x1, w_only.y1) == op
-                            is_ep2 = (w_only.x2, w_only.y2) == op
-                            if (is_ep1 or is_ep2) and _point_touches_any_wire(np_pt, (w_only,)):
-                                branch_on_trim = False
-                                for w2 in wires:
-                                    if w2 is w_only:
-                                        continue
-                                    wx_lo, wx_hi = min(w2.x1, w2.x2), max(w2.x1, w2.x2)
-                                    wy_lo, wy_hi = min(w2.y1, w2.y2), max(w2.y1, w2.y2)
-                                    if op[0] == np_pt[0]:
-                                        if wx_lo - 2 <= op[0] <= wx_hi + 2:
-                                            if op[1] < np_pt[1] and wy_lo < np_pt[1] and wy_hi >= op[1]:
-                                                branch_on_trim = True
-                                                break
-                                            if op[1] > np_pt[1] and wy_hi > np_pt[1] and wy_lo <= op[1]:
-                                                branch_on_trim = True
-                                                break
-                                    elif op[1] == np_pt[1]:
-                                        if wy_lo - 2 <= op[1] <= wy_hi + 2:
-                                            if op[0] < np_pt[0] and wx_lo < np_pt[0] and wx_hi >= op[0]:
-                                                branch_on_trim = True
-                                                break
-                                            if op[0] > np_pt[0] and wx_hi > np_pt[0] and wx_lo <= op[0]:
-                                                branch_on_trim = True
-                                                break
-                                if not branch_on_trim:
-                                    if is_ep1:
-                                        w_only.x1, w_only.y1 = np_pt[0], np_pt[1]
-                                    else:
-                                        w_only.x2, w_only.y2 = np_pt[0], np_pt[1]
-                                    if (w_only.x1, w_only.y1) == (w_only.x2, w_only.y2):
-                                        remove_wire_ids.add(w_only.id)
-                        continue
-                    if op[0] == np_pt[0] or op[1] == np_pt[1]:
-                        bridge_segs.append((op, np_pt))
+                    if exact_stubs and not any(_point_touches_any_wire(op, (w,)) for w in wires if w not in exact_stubs):
+                        remove_wire_ids.update(sw.id for sw in exact_stubs)
+                    elif any(_point_touches_any_wire(op, (w,)) and _point_touches_any_wire(np_pt, (w,)) for w in wires):
+                        _trim_collinear_wire_tip(op, np_pt, wires, remove_wire_ids)
                     else:
-                        elbow = (np_pt[0], op[1])
-                        bridge_segs.append((op, elbow))
-                        bridge_segs.append((elbow, np_pt))
+                        bridge_segs.append((op, np_pt))
                 if remove_wire_ids:
                     wires[:] = [w for w in wires if w.id not in remove_wire_ids]
 
-    comp.type = new_type
-    comp.rotation = new_rotation
-    comp.x = int(comp.x + dx)
-    comp.y = int(comp.y + dy)
-
+    comp.type, comp.rotation, comp.x, comp.y = new_type, new_rotation, int(comp.x + dx), int(comp.y + dy)
     if wires is not None and bridge_segs:
-        next_wid = len(wires) + 1
-        existing_ids = {w.id for w in wires}
-        for p_a, p_b in bridge_segs:
-            if p_a == p_b:
-                continue
-            while f"w{next_wid}" in existing_ids:
-                next_wid += 1
-            wid = f"w{next_wid}"
-            existing_ids.add(wid)
-            wires.append(WireModel(id=wid, x1=p_a[0], y1=p_a[1], x2=p_b[0], y2=p_b[1]))
+        _append_wire_bridges(wires, bridge_segs)
 
 
 def ocr_oversized_ic_tokens(
@@ -2633,6 +2337,195 @@ def ocr_oversized_ic_tokens(
     return added
 
 
+def _annotate_component_elements_with_ocr(
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+    comp_layer: ComponentsLayer,
+    circuit_elements: List[DetectedElement],
+    *,
+    is_dense_sheet: bool = False,
+    search_radius: float = 95.0,
+    core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
+    skip_global_assign: bool = False,
+) -> Tuple[int, int]:
+    """
+    Run component-anchored OCR rescues (oversized IC, vertical flanking strip,
+    subscript RefDes) and optionally global proximity OCR association + type
+    reconciliation on `circuit_elements` in place.
+
+    Returns `(rescued_vertical_count, types_refined)`.
+    """
+    tokens_work = copy.deepcopy(text_layer.tokens)
+    rescued_vertical_count = 0
+    types_refined = 0
+    vision_active = bool(comp_layer.fusion_stats.get("vision_active", False))
+
+    if not circuit_elements:
+        return 0, 0
+
+    if core_bbox_px is not None:
+        cx0_p, cy0_p, cx1_p, cy1_p = core_bbox_px
+        rescue_elements = [
+            el for el in circuit_elements
+            if (cx0_p - 24) <= el.cx <= (cx1_p + 24) and (cy0_p - 24) <= el.cy <= (cy1_p + 24)
+        ]
+    else:
+        rescue_elements = circuit_elements
+
+    # 5a2. Downscaled interior display OCR for oversized shaded ICs / op-amps (>=350px)
+    big_ic_boxes = [
+        el.bbox for el in rescue_elements
+        if el.comp_type in ("ic", "opamp", "opamp2") and max(el.bbox[2], el.bbox[3]) >= 350
+    ]
+    if big_ic_boxes:
+        try:
+            ic_toks = ocr_oversized_ic_tokens(bg_layer.orig_gray, bg_layer.orig_bgr, big_ic_boxes, tokens_work)
+            if ic_toks:
+                tokens_work.extend(ic_toks)
+        except Exception:
+            _log.warning("layers.label_circuit_from_layers: oversized IC OCR failed", exc_info=True)
+
+    # 5b. Component-anchored vertical flanking-strip OCR rescue on crisp bg_layer.orig_gray
+    if vision_active and not is_dense_sheet and tokens_work and rescue_elements:
+        try:
+            from .ocr_annotator import _get_ocr_engine
+            from .vertical_ocr import extract_component_anchored_vertical_tokens
+
+            src_rgb = (
+                bg_layer.orig_gray
+                if bg_layer.orig_gray.ndim == 3
+                else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
+            )
+            rescued_v = extract_component_anchored_vertical_tokens(
+                src_rgb,
+                bg_layer.orig_binary,
+                rescue_elements,
+                tokens_work,
+                bgr=bg_layer.orig_bgr,
+                eng=_get_ocr_engine(),
+            )
+            if rescued_v:
+                for rtok in rescued_v:
+                    if not rtok.category:
+                        rtok.category = classify_token_category(rtok)
+                    skip_new = False
+                    filtered_toks: List[AnnotatedTextToken] = []
+                    for ot in tokens_work:
+                        _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
+                        cov = max(cov_r, cov_o)
+                        if cov > 0.0:
+                            if cov >= 0.40 and ot.role == rtok.role:
+                                if (
+                                    (len(ot.text) > len(rtok.text) and ot.text.upper().startswith(rtok.text.upper()))
+                                    or ot.score >= rtok.score + 0.03
+                                    or (len(ot.text) > len(rtok.text) and ot.score >= rtok.score - 0.08)
+                                ):
+                                    skip_new = True
+                                elif rtok.score > ot.score + 0.04 or len(rtok.text) > len(ot.text):
+                                    continue
+                            elif (
+                                cov >= 0.40
+                                and ot.role in ("refdes", "value", "part_number", "net", "multi_refdes")
+                                and ot.score >= 0.70
+                            ):
+                                skip_new = True
+                            elif cov >= 0.55 and ot.role == "other" and ot.score < rtok.score + 0.10:
+                                continue
+                        filtered_toks.append(ot)
+                    if not skip_new:
+                        filtered_toks.append(rtok)
+                        tokens_work = filtered_toks
+                        rescued_vertical_count += 1
+        except Exception:
+            _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
+
+        # 5b2. Component-anchored subscript & constrained-CTC RefDes rescue
+        try:
+            from .ocr_annotator import _get_ocr_engine
+            from .subscript_refdes import rescue_missing_component_refdes
+
+            rescued_ref_toks = rescue_missing_component_refdes(
+                bg_layer.orig_gray,
+                bg_layer.orig_binary,
+                rescue_elements,
+                tokens_work,
+                bgr=bg_layer.orig_bgr,
+                eng=_get_ocr_engine(),
+            )
+            for rtok in rescued_ref_toks:
+                if not rtok.category:
+                    rtok.category = classify_token_category(rtok)
+                skip_new = False
+                filtered_toks_r: List[AnnotatedTextToken] = []
+                for ot in tokens_work:
+                    _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
+                    cov = max(cov_r, cov_o)
+                    if cov > 0.0:
+                        if cov >= 0.45 and ot.role == "refdes":
+                            if ot.score >= rtok.score - 0.04:
+                                skip_new = True
+                            else:
+                                continue
+                        elif (
+                            cov >= 0.40
+                            and ot.role in ("value", "part_number", "net", "multi_refdes")
+                            and ot.score >= 0.70
+                        ):
+                            skip_new = True
+                        elif cov >= 0.55 and ot.role == "other":
+                            continue
+                    filtered_toks_r.append(ot)
+                if not skip_new:
+                    filtered_toks_r.append(rtok)
+                    tokens_work = filtered_toks_r
+                    rescued_vertical_count += 1
+        except Exception:
+            _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
+
+    if skip_global_assign:
+        text_layer.tokens = tokens_work
+        return rescued_vertical_count, 0
+
+    prev_types = [el.comp_type for el in circuit_elements]
+    prev_rots = [el.rotation for el in circuit_elements]
+
+    # 5d. Joint weighted horizontal + vertical proximity OCR assignment
+    annotated_elements, tokens_out, _ = annotate_elements_with_ocr(
+        circuit_elements,
+        tokens_work,
+        search_radius=search_radius,
+    )
+
+    text_layer.tokens = tokens_out
+    cat_c: Counter[str] = Counter()
+    dir_c: Counter[str] = Counter()
+    for t in text_layer.tokens:
+        if not t.category:
+            t.category = classify_token_category(t)
+        cat_c[t.category] += 1
+        dir_c[t.direction] += 1
+    text_layer.counts_by_category = dict(cat_c)
+    text_layer.counts_by_direction = dict(dir_c)
+
+    el_by_id = {e.id: e for e in annotated_elements}
+    for i, el in enumerate(circuit_elements):
+        src_el = el_by_id.get(el.id) if el.id else (annotated_elements[i] if i < len(annotated_elements) else None)
+        if src_el is not None and src_el is not el:
+            el.comp_type = src_el.comp_type
+            el.rotation = src_el.rotation
+            el.refdes = src_el.refdes
+            el.value = src_el.value
+            el.part_number = src_el.part_number
+            el.annotations = dict(src_el.annotations)
+            el.ports = list(src_el.ports)
+        old_t, old_r = prev_types[i], prev_rots[i]
+        if el.comp_type != old_t:
+            types_refined += 1
+            if old_t in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES:
+                el.rotation = rotation_preserving_roles(old_t, old_r, el.comp_type)
+    return rescued_vertical_count, types_refined
+
+
 def label_circuit_from_layers(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
@@ -2644,6 +2537,7 @@ def label_circuit_from_layers(
     search_radius: float = 95.0,
     core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
     skip_global_assign: bool = False,
+    _pre_annotated_counts: Optional[Tuple[int, int]] = None,
 ) -> Tuple[List[ComponentModel], List[NetLabelModel], List[TextNoteModel], Dict[str, Any]]:
     """
     Stage 5 — Proximity Circuit Labeling (strictly AFTER Layers 1-4):
@@ -2659,148 +2553,24 @@ def label_circuit_from_layers(
     comp_elements = line_layer.comp_elements
     circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
     components = line_layer.components
-    tokens_work = copy.deepcopy(text_layer.tokens)
 
     rescued_vertical_count = 0
-    vision_active = bool(comp_layer.fusion_stats.get("vision_active", False))
+    types_refined = 0
 
-    if enable_ocr and circuit_elements:
-        # When running inside a tiled large-sheet worker, only run expensive per-component
-        # OCR rescues on components inside this tile's keep-core (+ small pad).
-        if core_bbox_px is not None:
-            cx0_p, cy0_p, cx1_p, cy1_p = core_bbox_px
-            rescue_elements = [
-                el for el in circuit_elements
-                if (cx0_p - 24) <= el.cx <= (cx1_p + 24) and (cy0_p - 24) <= el.cy <= (cy1_p + 24)
-            ]
-        else:
-            rescue_elements = circuit_elements
-
-        # 5a. Pixel + OCR diode/polcap context refinement
-        reconcile_diodes_and_polcaps_pixel(
-            text_layer.no_text_binary,
-            rescue_elements,
-            gray=text_layer.no_text_gray,
-            bgr=text_layer.no_text_bgr,
-            ocr_tokens=tokens_work,
+    if _pre_annotated_counts is not None:
+        rescued_vertical_count, types_refined = _pre_annotated_counts
+    elif enable_ocr and circuit_elements:
+        rescued_vertical_count, _ = _annotate_component_elements_with_ocr(
+            bg_layer,
+            text_layer,
+            comp_layer,
+            circuit_elements,
+            is_dense_sheet=is_dense_sheet,
+            search_radius=search_radius,
+            core_bbox_px=core_bbox_px,
+            skip_global_assign=skip_global_assign,
         )
-
-        # 5a2. Downscaled interior display OCR for oversized shaded ICs / op-amps (>=350px)
-        big_ic_boxes = [
-            el.bbox for el in rescue_elements
-            if el.comp_type in ("ic", "opamp", "opamp2") and max(el.bbox[2], el.bbox[3]) >= 350
-        ]
-        if big_ic_boxes:
-            try:
-                ic_toks = ocr_oversized_ic_tokens(bg_layer.orig_gray, bg_layer.orig_bgr, big_ic_boxes, tokens_work)
-                if ic_toks:
-                    tokens_work.extend(ic_toks)
-            except Exception:
-                _log.warning("layers.label_circuit_from_layers: oversized IC OCR failed", exc_info=True)
-
-        # 5b. Component-anchored vertical flanking-strip OCR rescue on crisp bg_layer.orig_gray
-        if vision_active and not is_dense_sheet and tokens_work and rescue_elements:
-            try:
-                from .ocr_annotator import _get_ocr_engine
-                from .vertical_ocr import extract_component_anchored_vertical_tokens
-
-                src_rgb = (
-                    bg_layer.orig_gray
-                    if bg_layer.orig_gray.ndim == 3
-                    else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
-                )
-                rescued_v = extract_component_anchored_vertical_tokens(
-                    src_rgb,
-                    bg_layer.orig_binary,
-                    rescue_elements,
-                    tokens_work,
-                    bgr=bg_layer.orig_bgr,
-                    eng=_get_ocr_engine(),
-                )
-                if rescued_v:
-                    for rtok in rescued_v:
-                        if not rtok.category:
-                            rtok.category = classify_token_category(rtok)
-                        skip_new = False
-                        filtered_toks: List[AnnotatedTextToken] = []
-                        for ot in tokens_work:
-                            _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
-                            cov = max(cov_r, cov_o)
-                            if cov > 0.0:
-                                if cov >= 0.40 and ot.role == rtok.role:
-                                    if (
-                                        (len(ot.text) > len(rtok.text) and ot.text.upper().startswith(rtok.text.upper()))
-                                        or ot.score >= rtok.score + 0.03
-                                        or (len(ot.text) > len(rtok.text) and ot.score >= rtok.score - 0.08)
-                                    ):
-                                        skip_new = True
-                                    elif rtok.score > ot.score + 0.04 or len(rtok.text) > len(ot.text):
-                                        continue
-                                elif (
-                                    cov >= 0.40
-                                    and ot.role in ("refdes", "value", "part_number", "net", "multi_refdes")
-                                    and ot.score >= 0.70
-                                ):
-                                    skip_new = True
-                                elif cov >= 0.55 and ot.role == "other" and ot.score < rtok.score + 0.10:
-                                    continue
-                            filtered_toks.append(ot)
-                        if not skip_new:
-                            filtered_toks.append(rtok)
-                            tokens_work = filtered_toks
-                            rescued_vertical_count += 1
-            except Exception:
-                _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
-
-            # 5b2. Component-anchored subscript & constrained-CTC RefDes rescue for ALL components
-            #      still missing a nearby compatible RefDes (horizontal, vertical, transistors, ICs)
-            try:
-                from .ocr_annotator import _get_ocr_engine
-                from .subscript_refdes import rescue_missing_component_refdes
-
-                rescued_ref_toks = rescue_missing_component_refdes(
-                    bg_layer.orig_gray,
-                    bg_layer.orig_binary,
-                    rescue_elements,
-                    tokens_work,
-                    bgr=bg_layer.orig_bgr,
-                    eng=_get_ocr_engine(),
-                )
-                for rtok in rescued_ref_toks:
-                    if not rtok.category:
-                        rtok.category = classify_token_category(rtok)
-                    skip_new = False
-                    filtered_toks_r: List[AnnotatedTextToken] = []
-                    for ot in tokens_work:
-                        _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
-                        cov = max(cov_r, cov_o)
-                        if cov > 0.0:
-                            if cov >= 0.45 and ot.role == "refdes":
-                                if ot.score >= rtok.score - 0.04:
-                                    skip_new = True
-                                else:
-                                    continue
-                            elif (
-                                cov >= 0.40
-                                and ot.role in ("value", "part_number", "net", "multi_refdes")
-                                and ot.score >= 0.70
-                            ):
-                                skip_new = True
-                            elif cov >= 0.55 and ot.role == "other":
-                                continue
-                        filtered_toks_r.append(ot)
-                    if not skip_new:
-                        filtered_toks_r.append(rtok)
-                        tokens_work = filtered_toks_r
-                        rescued_vertical_count += 1
-            except Exception:
-                _log.warning("layers.label_circuit_from_layers: optional step failed", exc_info=True)
-
         if skip_global_assign:
-            # Tiled sheet mode: sheet-level OCR association runs globally after stitching.
-            # Persist rescued vertical/subscript/IC tokens onto text_layer, preserve ext_port
-            # OCR labels, and apply pixel-verified diode/polcap type updates (preserving Layer 4 pins).
-            text_layer.tokens = tokens_work
             for comp, el in zip(components, comp_elements):
                 if comp.type == "ext_port":
                     ann_ep = _merge_element_annotations(el)
@@ -2813,14 +2583,6 @@ def label_circuit_from_layers(
                         ann_ep["refdes_source"] = "none"
                     comp.value = (el.value or ann_ep.get("pin_number") or ann_ep.get("port_label") or "").strip()
                     comp.annotations = ann_ep
-                    continue
-                if el.comp_type != comp.type or el.rotation != comp.rotation:
-                    from backend.vintage_library import is_inline_transistor
-
-                    new_rot = el.rotation
-                    if comp.type in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES and (not comp.custom_pins or is_inline_transistor(comp)):
-                        new_rot = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
-                    _update_component_type_preserving_pins(comp, el.comp_type, new_rot, wires=line_layer.wires)
             bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
             return components, line_layer.labels, [], {
                 "refdes_assigned": 0,
@@ -2831,41 +2593,9 @@ def label_circuit_from_layers(
                 "types_refined": 0,
                 "vertical_tokens_rescued": rescued_vertical_count,
                 "tokens_used": 0,
-                "tokens_total": len(tokens_work),
+                "tokens_total": len(text_layer.tokens),
                 "notes_emitted": 0,
             }
-
-        # 5d. Joint weighted horizontal + vertical proximity OCR assignment
-        annotated_elements, tokens_out, _ = annotate_elements_with_ocr(
-            circuit_elements,
-            tokens_work,
-            search_radius=search_radius,
-        )
-
-        # Update text_layer.tokens in place with assignment metadata & rescued vertical tokens
-        text_layer.tokens = tokens_out
-        cat_c: Counter[str] = Counter()
-        dir_c: Counter[str] = Counter()
-        for t in text_layer.tokens:
-            if not t.category:
-                t.category = classify_token_category(t)
-            cat_c[t.category] += 1
-            dir_c[t.direction] += 1
-        text_layer.counts_by_category = dict(cat_c)
-        text_layer.counts_by_direction = dict(dir_c)
-
-        # Copy annotated fields back onto circuit_elements (1-to-1 ordered; ext_port stays untouched)
-        el_by_id = {e.id: e for e in annotated_elements}
-        for i, el in enumerate(circuit_elements):
-            src_el = el_by_id.get(el.id) if el.id else (annotated_elements[i] if i < len(annotated_elements) else None)
-            if src_el is not None and src_el is not el:
-                el.comp_type = src_el.comp_type
-                el.rotation = src_el.rotation
-                el.refdes = src_el.refdes
-                el.value = src_el.value
-                el.part_number = src_el.part_number
-                el.annotations = dict(src_el.annotations)
-                el.ports = list(src_el.ports)
 
     # 5e. Apply finalized RefDes (two-pass collision-free + source tagging), nominal value,
     #     part_number, SPICE model & refined class onto `line_layer.components` while strictly
@@ -2875,7 +2605,6 @@ def label_circuit_from_layers(
     refdes_assigned = 0
     values_assigned = 0
     part_numbers_assigned = 0
-    types_refined = 0
 
     valid_pairs: List[Tuple[ComponentModel, DetectedElement, Any]] = []
     ext_port_pairs: List[Tuple[ComponentModel, DetectedElement]] = []
@@ -3117,6 +2846,21 @@ def _run_layered_decomposition(
         enable_local_ocr=enable_ocr,
     )
 
+    # Experiment 4a: Reconcile OCR types ahead of Layer 4 wire projection
+    pre_annotated_counts: Optional[Tuple[int, int]] = None
+    if enable_ocr and comp_layer.elements:
+        ordered_for_ocr = sorted(
+            [el for el in comp_layer.elements if el.comp_type != "ext_port"],
+            key=lambda e: (int(e.cy // 40), int(e.cx)),
+        )
+        pre_annotated_counts = _annotate_component_elements_with_ocr(
+            bg_layer,
+            text_layer,
+            comp_layer,
+            ordered_for_ocr,
+            is_dense_sheet=is_dense_sheet,
+        )
+
     # Layer 4: Connected Wire Lines between Component Ports, Junctions, Crossings & External Ports
     line_layer = extract_line_layer(
         bg_layer,
@@ -3139,6 +2883,7 @@ def _run_layered_decomposition(
         line_layer,
         enable_ocr=enable_ocr,
         is_dense_sheet=is_dense_sheet,
+        _pre_annotated_counts=pre_annotated_counts,
     )
 
     return LayeredDecomposition(

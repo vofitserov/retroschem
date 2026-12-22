@@ -363,8 +363,8 @@ def build_dotted_dashed_outline_mask(
          endpoints, clean gaps, and periodic duty cycle < 0.78.
       3. Dash-dot-dash lines (`— · — · —`, `━━ ━ ━━`): alternating long dash +
          floating short dot/dash + long dash along H/V module/PCB border tracks.
-      4. Curved short corner-cap dashes closing rounded dual-transistor dashed
-         capsules (e.g. `2SA798`) attached to confirmed parallel H/V dashed walls.
+      4. Generic stroke-width-parameterized dashed-contour collinear/endpoint
+         closure seeded by confirmed H/V dashed tracks.
 
     When `return_details=True`, returns a `DottedDashedResult` containing `mask`,
     `border_segments`, `tracks`, and `counts_by_kind`.
@@ -990,145 +990,16 @@ def build_dotted_dashed_outline_mask(
 
                     _record_track("dashed", runs[ext_grp[0]][1], runs[ext_grp[-1]][2], ext_grp, med_t)
 
-    # ------------------------------------------------------------------
-    # Detector 4: Curved end-cap dashes closing rounded dashed capsules
-    # (e.g. dual-transistor `2SA798` dashed oval with parallel top/bottom H dashes)
-    # ------------------------------------------------------------------
-    h_dashed = [t for t in confirmed_dashed_tracks if t[0] == "H"]
-    if len(h_dashed) >= 2:
-        for i in range(len(h_dashed)):
-            _, y1, x1a, x1b, t1 = h_dashed[i]
-            for j in range(i + 1, len(h_dashed)):
-                _, y2, x2a, x2b, t2 = h_dashed[j]
-                sep = abs(y2 - y1)
-                if not (24.0 <= sep <= 160.0):
-                    continue
-                if abs(x1a - x2a) > 36.0 or abs(x1b - x2b) > 36.0:
-                    continue
-                ym = 0.5 * (y1 + y2)
-                cap_r = 0.5 * sep
-                lx = 0.5 * (x1a + x2a)
-                rx = 0.5 * (x1b + x2b)
-                # Inspect tiny isolated curved-dash CCs lying right along the left/right semicircle caps
-                for side_x, side_sign in ((lx, -1.0), (rx, 1.0)):
-                    cap_cids: List[int] = []
-                    x0_b = max(0, int(math.floor(side_x - cap_r - 12)))
-                    x1_b = min(w, int(math.ceil(side_x + cap_r + 12)))
-                    y0_b = max(0, int(math.floor(min(y1, y2) - 6)))
-                    y1_b = min(h, int(math.ceil(max(y1, y2) + 6)))
-                    roi_lbl = cc_labels[y0_b:y1_b, x0_b:x1_b]
-                    for cid in np.unique(roi_lbl):
-                        cid_i = int(cid)
-                        if cid_i <= 0 or cid_i in stipple_ids:
-                            continue
-                        cbw = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
-                        cbh = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
-                        carea = int(cc_stats[cid_i, cv2.CC_STAT_AREA])
-                        if max(cbw, cbh) > max(26, int(round(sw * 7.0))) or carea > max(180, int(round(sw * sw * 16))):
-                            continue
-                        cx_c = float(cc_cents[cid_i][0])
-                        cy_c = float(cc_cents[cid_i][1])
-                        if side_sign < 0 and cx_c > side_x + 4.0:
-                            continue
-                        if side_sign > 0 and cx_c < side_x - 4.0:
-                            continue
-                        d_arc = math.hypot(cx_c - side_x, cy_c - ym)
-                        if abs(d_arc - cap_r) <= max(10.0, cap_r * 0.35):
-                            cap_cids.append(cid_i)
-                    if len(cap_cids) >= 2:
-                        for cid_i in cap_cids:
-                            bx = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
-                            by = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
-                            bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
-                            bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
-                            sub = cc_labels[by:by + bh_c, bx:bx + bw_c] == cid_i
-                            mask[by:by + bh_c, bx:bx + bw_c][sub] = 255
-
-    # ------------------------------------------------------------------
-    # Detector 5: Rectangular IF-transformer / shield-can dashed side & bottom wall completion
-    # When a crisp horizontal dashed shield-can cap `('H', y0, xa, xb)` is confirmed (e.g.
-    # Pioneer SX-626 T5 top dashed wall), mask collinear isolated vertical dash CCs descending/
-    # ascending directly from corners `xa` & `xb` (which often break into 2-dash fragments around
-    # hollow terminal posts) plus any matching opposite horizontal dashed closure wall!
-    # ------------------------------------------------------------------
-    max_dash_w_s = max(9, int(round(sw * 2.8)))
-    min_dash_l_s = max(10, int(round(sw * 2.8)))
-    max_dash_l_s = max(56, int(round(sw * 14.0)))
-    for _, y_cap, xa_cap, xb_cap, _ in h_dashed:
-        cap_span = xb_cap - xa_cap
-        if not (56.0 <= cap_span <= 380.0):
-            continue
-        for dy_sign in (+1, -1):
-            y_search_a = int(round(y_cap + 6)) if dy_sign > 0 else max(0, int(round(y_cap - 380)))
-            y_search_b = min(h, int(round(y_cap + 380))) if dy_sign > 0 else max(0, int(round(y_cap - 6)))
-            if y_search_b - y_search_a < 40:
-                continue
-            side_hits: List[List[int]] = [[], []]
-            side_ys: List[float] = []
-            for s_idx, x_corner in enumerate((xa_cap, xb_cap)):
-                xc0 = max(0, int(round(x_corner - 14)))
-                xc1 = min(w, int(round(x_corner + 15)))
-                if xc1 <= xc0:
-                    continue
-                roi_l = cc_labels[y_search_a:y_search_b, xc0:xc1]
-                for cid in np.unique(roi_l):
-                    cid_i = int(cid)
-                    if cid_i <= 0 or cid_i in stipple_ids:
-                        continue
-                    bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
-                    by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
-                    bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
-                    bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
-                    if exclude_mask is not None and np.any(exclude_mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c] > 0):
-                        continue
-                    if not (min_dash_l_s <= bh_c <= max_dash_l_s and bw_c <= max_dash_w_s):
-                        continue
-                    if float(bh_c) / float(max(1, bw_c)) < 2.2:
-                        continue
-                    cc_x = float(cc_cents[cid_i][0])
-                    if abs(cc_x - x_corner) > 12.0:
-                        continue
-                    side_hits[s_idx].append(cid_i)
-                    side_ys.append(float(by_c + bh_c) if dy_sign > 0 else float(by_c))
-            # Require genuine vertical dashes on BOTH left & right shield-can walls (>=2 on one, >=1 on other)
-            if max(len(side_hits[0]), len(side_hits[1])) >= 2 and min(len(side_hits[0]), len(side_hits[1])) >= 1:
-                for lst in side_hits:
-                    for cid_i in lst:
-                        bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
-                        by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
-                        bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
-                        bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
-                        sub = cc_labels[by_c : by_c + bh_c, bx_c : bx_c + bw_c] == cid_i
-                        mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c][sub] = 255
-                # Also mask matching opposite horizontal closure dashes (bottom/top of shield can)
-                if side_ys:
-                    y_far = max(side_ys) if dy_sign > 0 else min(side_ys)
-                    yb0 = max(0, int(round(y_far - 18)))
-                    yb1 = min(h, int(round(y_far + 42 if dy_sign > 0 else y_far + 18)))
-                    xb0 = max(0, int(round(xa_cap - 10)))
-                    xb1 = min(w, int(round(xb_cap + 10)))
-                    if yb1 > yb0 and xb1 > xb0:
-                        bot_cids: List[int] = []
-                        for cid in np.unique(cc_labels[yb0:yb1, xb0:xb1]):
-                            cid_i = int(cid)
-                            if cid_i <= 0 or cid_i in stipple_ids:
-                                continue
-                            bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
-                            by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
-                            bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
-                            bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
-                            if exclude_mask is not None and np.any(exclude_mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c] > 0):
-                                continue
-                            if min_dash_l_s <= bw_c <= max_dash_l_s and bh_c <= max_dash_w_s and float(bw_c) / float(max(1, bh_c)) >= 2.2:
-                                bot_cids.append(cid_i)
-                        if len(bot_cids) >= 2:
-                            for cid_i in bot_cids:
-                                bx_c = int(cc_stats[cid_i, cv2.CC_STAT_LEFT])
-                                by_c = int(cc_stats[cid_i, cv2.CC_STAT_TOP])
-                                bw_c = int(cc_stats[cid_i, cv2.CC_STAT_WIDTH])
-                                bh_c = int(cc_stats[cid_i, cv2.CC_STAT_HEIGHT])
-                                sub = cc_labels[by_c : by_c + bh_c, bx_c : bx_c + bw_c] == cid_i
-                                mask[by_c : by_c + bh_c, bx_c : bx_c + bw_c][sub] = 255
+    _close_confirmed_dashed_contours(
+        mask,
+        confirmed_dashed_tracks,
+        cc_labels,
+        cc_stats,
+        cc_cents,
+        stipple_ids,
+        sw,
+        exclude_mask,
+    )
 
     # Assign clean sequential IDs to border_segments
     for idx, bs in enumerate(border_segments):
@@ -1142,6 +1013,88 @@ def build_dotted_dashed_outline_mask(
             counts_by_kind=counts_by_kind,
         )
     return mask
+
+
+def _close_confirmed_dashed_contours(
+    mask: np.ndarray,
+    tracks: Sequence[Tuple[str, float, float, float, float]],
+    cc_labels: np.ndarray,
+    cc_stats: np.ndarray,
+    cc_cents: np.ndarray,
+    stipple_ids: Set[int],
+    sw: float,
+    exclude_mask: Optional[np.ndarray],
+) -> None:
+    """
+    Generic stroke-width-parameterized dashed-contour collinear/endpoint closure
+    seeded by confirmed H/V dashed tracks (zero fixed template pixel sizes):
+    closes perpendicular corner walls and matching opposite walls from both
+    endpoints of any confirmed dashed track (axis-symmetric across H & V).
+    """
+    if not tracks:
+        return
+    h, w = mask.shape[:2]
+    corner_tol = max(3.5 * sw, 10.0)
+    min_l = max(2.6 * sw, 8.0)
+
+    def _valid_cc(cid_i: int) -> Optional[Tuple[int, int, int, int]]:
+        if cid_i <= 0 or cid_i in stipple_ids:
+            return None
+        bx, by, bw, bh = (int(cc_stats[cid_i, k]) for k in range(4))
+        if exclude_mask is not None and np.any(exclude_mask[by : by + bh, bx : bx + bw] > 0):
+            return None
+        return bx, by, bw, bh
+
+    def _paint(cids: Sequence[int]) -> None:
+        for cid_i in cids:
+            bx, by, bw, bh = (int(cc_stats[cid_i, k]) for k in range(4))
+            mask[by : by + bh, bx : bx + bw][cc_labels[by : by + bh, bx : bx + bw] == cid_i] = 255
+
+    def _roi_cids(orient: str, a0: int, a1: int, p0: int, p1: int) -> List[int]:
+        if a1 <= a0 or p1 <= p0:
+            return []
+        roi = cc_labels[p0:p1, a0:a1] if orient == "H" else cc_labels[a0:a1, p0:p1]
+        return [int(v) for v in np.unique(roi) if int(v) > 0]
+
+    for orient, coord, lo, hi, local_t in tracks:
+        axis_len, perp_len = (w, h) if orient == "H" else (h, w)
+        span = hi - lo
+        if span < max(10.0 * sw, 32.0) or span > 0.75 * float(axis_len):
+            continue
+        max_t, max_l = max(2.8 * sw, local_t * 1.75, 8.0), max(14.0 * sw, 0.45 * span)
+        reach, gap_pad = min(float(perp_len), max(2.2 * span, 20.0 * sw)), max(1.5 * sw, 5.0)
+        for sign in (+1, -1):
+            p_a = int(round(coord + gap_pad)) if sign > 0 else max(0, int(round(coord - reach)))
+            p_b = min(perp_len, int(round(coord + reach))) if sign > 0 else max(0, int(round(coord - gap_pad)))
+            if p_b - p_a < max(10.0 * sw, 32.0):
+                continue
+            side_hits: List[List[int]] = [[], []]
+            far_edges: List[float] = []
+            for s_idx, corner in enumerate((lo, hi)):
+                for cid_i in _roi_cids(orient, max(0, int(corner - corner_tol)), min(axis_len, int(corner + corner_tol) + 1), p_a, p_b):
+                    bb = _valid_cc(cid_i)
+                    if bb is None:
+                        continue
+                    bx, by, bw, bh = bb
+                    perp_d, para_d = (bh, bw) if orient == "H" else (bw, bh)
+                    c_ax = float(cc_cents[cid_i][0 if orient == "H" else 1])
+                    if min_l <= perp_d <= max_l and para_d <= max_t and perp_d >= 2.1 * max(1, para_d) and abs(c_ax - corner) <= corner_tol:
+                        side_hits[s_idx].append(cid_i)
+                        far_edges.append(float((by + bh if sign > 0 else by) if orient == "H" else (bx + bw if sign > 0 else bx)))
+            if max(len(side_hits[0]), len(side_hits[1])) >= 2 and min(len(side_hits[0]), len(side_hits[1])) >= 1:
+                _paint(side_hits[0] + side_hits[1])
+                p_far, band = (max(far_edges) if sign > 0 else min(far_edges)), max(5.0 * sw, 16.0)
+                f_a, f_b = max(0, int(p_far - band)), min(perp_len, int(p_far + (2.0 * band if sign > 0 else band)))
+                opp = [
+                    cid_i
+                    for cid_i in _roi_cids(orient, max(0, int(lo - corner_tol)), min(axis_len, int(hi + corner_tol)), f_a, f_b)
+                    if (bb := _valid_cc(cid_i)) is not None
+                    and min_l <= (bb[2] if orient == "H" else bb[3]) <= max_l
+                    and (bb[3] if orient == "H" else bb[2]) <= max_t
+                    and (bb[2] if orient == "H" else bb[3]) >= 2.1 * max(1, bb[3] if orient == "H" else bb[2])
+                ]
+                if len(opp) >= 2:
+                    _paint(opp)
 
 
 def detect_dotted_dashed_outlines(
