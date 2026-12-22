@@ -849,7 +849,8 @@ class VisionDetector:
         # --- 1. Component detections (class-aware NMS + high-IoU cross-class dedup) ---
         comp_indices_kept: List[int] = []
         for cid in COMPONENT_CLASS_IDS:
-            cls_mask = (cids == cid) & (scores >= comp_thr)
+            cid_thr = max(comp_thr, 0.40) if ID_TO_CLASS.get(cid) in ("ic", "opamp") else comp_thr
+            cls_mask = (cids == cid) & (scores >= cid_thr)
             idx_pool = np.flatnonzero(cls_mask)
             if idx_pool.size == 0:
                 continue
@@ -1506,6 +1507,19 @@ class VisionDetector:
             if force_tiling is not None
             else (max(img_h, img_w) > t_trigger)
         )
+        # Compact wide/short crisp schematics (e.g. 700x300 GIFs with ~40px symbols):
+        # split into overlapping ~360px tiles so YOLO sees symbols at ~1.8x native training scale.
+        if (
+            not use_tiling
+            and force_tiling is None
+            and auto_scale_tiling
+            and tile_size is None
+            and min(img_h, img_w) <= 360
+            and max(img_h, img_w) >= int(1.8 * min(img_h, img_w))
+            and max(img_h, img_w) <= 800
+        ):
+            use_tiling = True
+            t_size = max(320, min(400, min(img_h, img_w) + 60))
 
         all_boxes: List[np.ndarray] = []
         all_scores: List[np.ndarray] = []

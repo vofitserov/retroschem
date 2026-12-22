@@ -392,7 +392,7 @@ def detect_inline_transistor_pins(
                         + (0.5 * (seg.y1 + seg.y2) - cy) * can_vec[1]
                     )
                     min_near_inl = 0.45 * rr if ring is not None else 0.0
-                    in_side_band = (-0.15 * rr <= seg_can_proj <= 1.05 * rr)
+                    in_side_band = (-0.15 * rr <= seg_can_proj <= 0.95 * rr) and (t_can_proj <= 1.00 * rr)
                     diag_rim_exit = (
                         near_proj_from_c >= 0.95 * rr
                         and 0.50 * rr <= seg_can_proj <= 1.40 * rr

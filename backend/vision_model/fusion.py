@@ -138,10 +138,12 @@ def _filter_and_dedup_vision_detections(
         if det.comp_type in ("gnd", "antenna"):
             thr = max(vision_conf_thresh + 0.08, 0.36)
         elif det.comp_type == "ic":
-            # Real DIP/SIP ICs score >= 0.75; rejecting weak <0.45 boxes prevents border wire-loop FPs,
-            # and a tiny <=54px single-circle terminal badge is never a real DIP IC!
-            thr = max(vision_conf_thresh + 0.17, 0.45)
+            # Real DIP/SIP ICs score >= 0.75 on hi-res scans (and 0.41..0.48 on low-DPI dense overviews);
+            # rejecting weak <0.45 compact boxes prevents 3D-package/wire-loop FPs, while elongated
+            # DIP strips (>=3:1 aspect) or dense sheets allow >=0.40.
             bw_i, bh_i = int(det.bbox[2]), int(det.bbox[3])
+            is_elongated_dip = max(bw_i, bh_i) >= 120 and max(bw_i, bh_i) >= 3.0 * max(1, min(bw_i, bh_i))
+            thr = max(vision_conf_thresh + 0.12, 0.40) if (vg.is_dense_sheet or is_elongated_dip) else max(vision_conf_thresh + 0.17, 0.45)
             if max(bw_i, bh_i) < 56 and abs(bw_i - bh_i) <= 14 and det.confidence < 0.85:
                 continue
         if det.confidence < thr:
@@ -1320,6 +1322,52 @@ def _rescue_3pin_piezo_crystals_pixel(
     return len(rescued)
 
 
+def _is_switch_hole_ind_fp(el: DetectedElement, binary: np.ndarray) -> bool:
+    """Reject narrow vision-only `ind` FPs fired on multi-contact slide/toggle switches
+    (e.g. `te_BuckRegulator.gif` 3-contact `on/off` switch): these enclose >= 3 small
+    collinear circular contact holes along the long axis, whereas real coil loops are
+    open semi-circular humps without 3 collinear closed terminal rings."""
+    if el.comp_type != "ind" or binary is None or binary.size == 0:
+        return False
+    ex, ey, ew, eh = (int(v) for v in el.bbox)
+    short_side = min(ew, eh)
+    long_side = max(ew, eh)
+    if short_side < 8 or short_side > 28 or long_side < 2.0 * short_side:
+        return False
+    img_h, img_w = binary.shape[:2]
+    pad = 4
+    x0, y0 = max(0, ex - pad), max(0, ey - pad)
+    x1, y1 = min(img_w, ex + ew + pad), min(img_h, ey + eh + pad)
+    crop = binary[y0:y1, x0:x1]
+    if crop.size == 0:
+        return False
+    inv = (crop == 0).astype(np.uint8) * 255
+    n_cc, _labels, stats, cents = cv2.connectedComponentsWithStats(inv, connectivity=4)
+    ch, cw = crop.shape[:2]
+    is_vert = eh >= ew
+    holes: List[Tuple[float, float]] = []
+    for i in range(1, n_cc):
+        bx, by, bw, bh, area = (int(v) for v in stats[i])
+        if bx == 0 or by == 0 or bx + bw >= cw or by + bh >= ch:
+            continue
+        if not (4 <= area <= 140):
+            continue
+        if max(bw, bh) > 0.60 * short_side:
+            continue
+        if (min(bw, bh) / max(1, max(bw, bh))) < 0.45:
+            continue
+        if (area / max(1, bw * bh)) < 0.55:
+            continue
+        holes.append((float(cents[i][0]), float(cents[i][1])))
+    if len(holes) < 3:
+        return False
+    cross_coords = [h[0] if is_vert else h[1] for h in holes]
+    along_coords = sorted(h[1] if is_vert else h[0] for h in holes)
+    if (max(cross_coords) - min(cross_coords)) > 3.5:
+        return False
+    return (along_coords[-1] - along_coords[0]) >= 0.45 * long_side
+
+
 # ---------------------------------------------------------------------------
 # Public Entry Point
 # ---------------------------------------------------------------------------
@@ -1398,6 +1446,8 @@ def fuse_vision_and_vector_geometry(
     vis_elements: List[DetectedElement] = [
         _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
     ]
+    if binary is not None:
+        vis_elements = [el for el in vis_elements if not _is_switch_hole_ind_fp(el, binary)]
     from ..vector_decomp.transistor_arrow import annotate_transistor_pixels
     from .detector import get_detector
     from .polarity_tta import refine_bjt_polarity

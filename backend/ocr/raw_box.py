@@ -674,6 +674,8 @@ def _should_accept_raw_box_text(
         return False
     if len(stripped_alnum) >= 2:
         return True
+    if meta.get("source") == "cc_residual":
+        return False
 
     ch_u = stripped_alnum.upper()
     is_digit = ch_u.isdigit()
@@ -687,6 +689,9 @@ def _should_accept_raw_box_text(
         eocr_sc = float(meta.get("eocr_score", score))
         if is_digit:
             return eocr_sc >= cfg.single_char_eocr_min_score
+        det_c = float(meta.get("det_conf", 1.0))
+        if det_c > 0.0 and det_c < 0.28:
+            return False
         if ch_u in _VALID_SINGLE_SCHEMATIC_LETTERS:
             return eocr_sc >= cfg.single_char_eocr_min_score
         if ch_u in _STRICT_SINGLE_SCHEMATIC_LETTERS:

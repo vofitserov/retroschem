@@ -1341,7 +1341,7 @@ def _merge_upscale_items(
     it is dropped. When `domain_new_only=True`, non-overlapping scaled-pass boxes are admitted
     only if they are confident non-prose domain tokens (avoids hatching/stipple hallucinations).
     When `skip_coil_native=True`, never replace a native box already flagged as coil-loop gibberish."""
-    native_boxes: List[Tuple[int, float, float, float, float, float, float, bool, bool]] = []
+    native_boxes: List[Tuple[int, float, float, float, float, float, float, bool, bool, str, str]] = []
     for ni, (nb, ntxt, nsc, _, nmeta) in enumerate(raw_ocr_items):
         nxs = [float(p[0]) for p in nb]
         nys = [float(p[1]) for p in nb]
@@ -1349,7 +1349,7 @@ def _merge_upscale_items(
         n_role = classify_text_token(ntxt).get("role", "other") if not n_prose else "prose"
         n_valid = n_role in ("part_number", "refdes", "value", "net")
         n_coil = _is_coil_loop_gibberish(ntxt)
-        native_boxes.append((ni, min(nxs), min(nys), max(nxs), max(nys), float(nsc), _quick_domain_bonus(ntxt), n_valid, n_coil))
+        native_boxes.append((ni, min(nxs), min(nys), max(nxs), max(nys), float(nsc), _quick_domain_bonus(ntxt), n_valid, n_coil, str(ntxt or ""), n_role))
     drop_native_idxs: Set[int] = set()
     added_up_items: List[_RawOcrItem] = []
     for box, txt, sc, tdir, meta in up_items:
@@ -1363,9 +1363,9 @@ def _merge_upscale_items(
         u_valid = u_role in ("part_number", "refdes", "value", "net")
         ub = max(_quick_domain_bonus(txt), 0.30 if u_valid else 0.0)
         blocked = False
-        ov_natives: List[Tuple[int, float, float, bool]] = []
+        ov_natives: List[Tuple[int, float, float, bool, str, str]] = []
         any_coil = False
-        for ni, nx0, ny0, nx1, ny1, nsc, nbonus, nvalid, ncoil in native_boxes:
+        for ni, nx0, ny0, nx1, ny1, nsc, nbonus, nvalid, ncoil, ntxt_s, nrole_s in native_boxes:
             iw = max(0.0, min(ux1, nx1) - max(ux0, nx0))
             ih = max(0.0, min(uy1, ny1) - max(uy0, ny0))
             if iw <= 0.0 or ih <= 0.0:
@@ -1373,7 +1373,7 @@ def _merge_upscale_items(
             inter = iw * ih
             narea = max(1.0, (nx1 - nx0) * (ny1 - ny0))
             if (inter / max(1.0, uarea + narea - inter) >= 0.25) or (inter / max(1.0, min(uarea, narea)) >= 0.50):
-                ov_natives.append((ni, nsc, nbonus, nvalid))
+                ov_natives.append((ni, nsc, nbonus, nvalid, ntxt_s, nrole_s))
                 if ncoil:
                     any_coil = True
         if skip_coil_native and any_coil:
@@ -1382,12 +1382,34 @@ def _merge_upscale_items(
             best_nb = max(x[2] for x in ov_natives)
             best_nsc = max(x[1] for x in ov_natives)
             any_nvalid = any(x[3] for x in ov_natives)
+            # On tiny-font 2x upscale (med_bh < 14.5px), a crisp >=0.95 2x read that
+            # extends a clipped 1x token ('C1'->'C1L') or fixes a 9px bitmap misread
+            # of the same role ('C21'->'C2L') wins over the tiny 1x crop.
+            tiny_2x_upgrade = False
+            if (
+                up_scale >= 1.8
+                and not domain_new_only
+                and u_valid
+                and any_nvalid
+                and len(ov_natives) == 1
+                and ub >= best_nb - 1e-6
+                and float(sc) >= 0.95
+            ):
+                u_cl = re.sub(r"\s+", "", str(txt or "")).upper()
+                n_cl = re.sub(r"\s+", "", ov_natives[0][4]).upper()
+                n_rl = ov_natives[0][5]
+                if u_cl != n_cl and (
+                    (u_cl.startswith(n_cl) and len(u_cl) > len(n_cl))
+                    or (u_role == n_rl and len(u_cl) == len(n_cl) and float(sc) >= best_nsc - 0.02)
+                ):
+                    tiny_2x_upgrade = True
             if (
                 (u_valid and not any_nvalid)
                 or (u_valid and any_nvalid and (ub > best_nb + 1e-6 or float(sc) > best_nsc + 0.04))
+                or tiny_2x_upgrade
                 or ((not u_valid) and (not any_nvalid) and float(sc) > best_nsc + 0.03)
             ):
-                for ni, _, _, _ in ov_natives:
+                for ni, _, _, _, _, _ in ov_natives:
                     drop_native_idxs.add(ni)
             else:
                 blocked = True
@@ -1978,12 +2000,12 @@ def _rescue_left_clipped_part_numbers(
     *,
     removal_boxes: Optional[List[Any]] = None,
 ) -> None:
-    """Rescue horizontal semiconductor part numbers whose prefix was clipped off by
-    YOLOv11n-Text because it touched a stacked RefDes above/below (e.g. 'Q16' touching
-    the 'S' of '2SA816', leaving only bare '816' as role='other').
+    """Rescue horizontal semiconductor part numbers whose prefix or trailing glyph was clipped
+    off by YOLOv11n-Text because it touched a stacked RefDes or diagonal symbol stroke
+    (e.g. '2SA816' clipped to '816', or 'M4C-41' clipped to 'M4C-4' next to a bridge diode arm).
 
-    Strictly pixel-verified by batched `electronics_ocr` on the left-extended crop,
-    requiring `conf >= 0.80` and a `part_number` whose suffix matches the bare digits.
+    Strictly pixel-verified by batched `electronics_ocr` on the extended crop, requiring
+    `conf >= 0.80` (0.85 for right-clipped hyphenated parts) and a matching `part_number`.
     """
     if gray is None or gray.size == 0 or not tokens:
         return
@@ -1994,54 +2016,67 @@ def _rescue_left_clipped_part_numbers(
         and tk.direction == "H"
         and re.match(r"^(?:Q|TR|D|IC)\d", (tk.text or "").strip().upper())
     ]
-    if not semi_refs:
-        return
 
     h, w = gray.shape[:2]
-    cands: List[Tuple[AnnotatedTextToken, str, Tuple[int, int, int, int], np.ndarray]] = []
+    cands: List[Tuple[AnnotatedTextToken, str, str, Tuple[int, int, int, int], np.ndarray]] = []
     for tok in tokens:
         if tok.role != "other" or tok.direction != "H":
             continue
         t_up = (tok.text or tok.raw_text or "").strip().upper()
-        if not re.fullmatch(r"\d{3,4}[A-Z]?", t_up):
-            continue
         tx, ty, tw, th = tok.bbox
         if th < 18 or tw < 18:
             continue
-        best_rf: Optional[AnnotatedTextToken] = None
-        best_gap = 1e9
-        for rf in semi_refs:
-            rx, ry, rw, rh = rf.bbox
-            vgap = max(ty - (ry + rh), ry - (ty + th))
-            if not (-int(0.45 * th) <= vgap <= int(1.4 * th)):
-                continue
-            if not (tx - int(3.2 * th) <= rx < tx - int(0.4 * th)):
-                continue
-            if abs(vgap) < best_gap:
-                best_gap = abs(vgap)
-                best_rf = rf
-        if best_rf is None:
-            continue
-        rx, _, _, _ = best_rf.bbox
-        ex0 = max(0, rx - 4)
-        ey0 = max(0, ty - 3)
-        ex1 = min(w, tx + tw + 4)
-        ey1 = min(h, ty + th + 3)
-        if ex1 - ex0 <= tw + 6 or ey1 <= ey0 + 4:
-            continue
-        # Skip if another horizontal token already occupies the left-prefix span
-        if any(
-            other is not tok
-            and other is not best_rf
-            and other.bbox[0] < tx
-            and (other.bbox[0] + other.bbox[2]) > ex0 + 4
-            and min(other.bbox[1] + other.bbox[3], ey1) - max(other.bbox[1], ey0) >= int(0.45 * th)
-            for other in tokens
+        # Case A: left-clipped bare digits next to a stacked semiconductor RefDes ('816' -> '2SA816')
+        if semi_refs and re.fullmatch(r"\d{3,4}[A-Z]?", t_up):
+            best_rf: Optional[AnnotatedTextToken] = None
+            best_gap = 1e9
+            for rf in semi_refs:
+                rx, ry, rw, rh = rf.bbox
+                vgap = max(ty - (ry + rh), ry - (ty + th))
+                if not (-int(0.45 * th) <= vgap <= int(1.4 * th)):
+                    continue
+                if not (tx - int(3.2 * th) <= rx < tx - int(0.4 * th)):
+                    continue
+                if abs(vgap) < best_gap:
+                    best_gap = abs(vgap)
+                    best_rf = rf
+            if best_rf is not None:
+                rx, _, _, _ = best_rf.bbox
+                ex0 = max(0, rx - 4)
+                ey0 = max(0, ty - 3)
+                ex1 = min(w, tx + tw + 4)
+                ey1 = min(h, ty + th + 3)
+                if (
+                    ex1 - ex0 > tw + 6
+                    and ey1 > ey0 + 4
+                    and not any(
+                        other is not tok
+                        and other is not best_rf
+                        and other.bbox[0] < tx
+                        and (other.bbox[0] + other.bbox[2]) > ex0 + 4
+                        and min(other.bbox[1] + other.bbox[3], ey1) - max(other.bbox[1], ey0) >= int(0.45 * th)
+                        for other in tokens
+                    )
+                ):
+                    sub = gray[ey0:ey1, ex0:ex1]
+                    if sub.size > 0:
+                        cands.append((tok, t_up, "left", (ex0, ey0, ex1, ey1), sub))
+                        continue
+        # Case B: right-clipped hyphenated known part prefix ('M4C-4' -> pixel-verified 'M4C-41')
+        if (
+            len(t_up) >= 4
+            and "-" in t_up
+            and re.fullmatch(r"[A-Z0-9]+-[A-Z0-9]+", t_up)
+            and any(k.startswith(t_up) and len(k) > len(t_up) for k in _KNOWN_PART_HINTS)
         ):
-            continue
-        sub = gray[ey0:ey1, ex0:ex1]
-        if sub.size > 0:
-            cands.append((tok, t_up, (ex0, ey0, ex1, ey1), sub))
+            ex0 = max(0, tx - 3)
+            ey0 = max(0, ty - 3)
+            ex1 = min(w, tx + tw + int(round(0.55 * th)))
+            ey1 = min(h, ty + th + 3)
+            if ex1 - ex0 > tw + 6 and ey1 > ey0 + 4:
+                sub = gray[ey0:ey1, ex0:ex1]
+                if sub.size > 0:
+                    cands.append((tok, t_up, "right", (ex0, ey0, ex1, ey1), sub))
 
     if not cands:
         return
@@ -2049,20 +2084,25 @@ def _rescue_left_clipped_part_numbers(
     try:
         from ..vector_decomp.electronics_ocr import recognize_general_ocr_crops
 
-        preds = recognize_general_ocr_crops([c[3] for c in cands])
+        preds = recognize_general_ocr_crops([c[4] for c in cands])
     except Exception:
         return
 
     from ..vector_decomp.text_remover import TextRemovalBox
 
-    for (tok, t_up, (ex0, ey0, ex1, ey1), _sub), (pred, conf) in zip(cands, preds):
-        if float(conf) < 0.80 or not pred:
+    for (tok, t_up, side, (ex0, ey0, ex1, ey1), _sub), (pred, conf) in zip(cands, preds):
+        min_conf = 0.85 if side == "right" else 0.80
+        if float(conf) < min_conf or not pred:
             continue
         info = classify_text_token(pred)
         if info.get("role") != "part_number":
             continue
         pn_txt = str(info.get("text") or "").strip()
-        if len(pn_txt) <= len(t_up) or not pn_txt.upper().endswith(t_up):
+        if len(pn_txt) <= len(t_up):
+            continue
+        if side == "left" and not pn_txt.upper().endswith(t_up):
+            continue
+        if side == "right" and not pn_txt.upper().startswith(t_up):
             continue
         tok.text = pn_txt
         tok.raw_text = pred
@@ -2084,7 +2124,7 @@ def _rescue_left_clipped_part_numbers(
                     score=float(conf),
                     det_conf=float(conf),
                     direction="H",
-                    source="left_prefix_rescue",
+                    source=f"{side}_prefix_rescue",
                     is_prose=False,
                     is_red_ink=False,
                     has_domain_token=True,

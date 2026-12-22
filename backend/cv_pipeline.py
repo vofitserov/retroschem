@@ -279,8 +279,10 @@ def detect_page_orientation_90(bgr: np.ndarray) -> int:
                 if asp <= 10.0:
                     v_boxes.append((w_val, x0, y0, x1, y1, bw_i))
 
-    # Only rotate 90°/270° when long vertical lines clearly dominate (>= 1.6x horizontal)
-    need_90 = (v_weight >= 1.6 * max(1.0, h_weight)) and (len(v_boxes) >= 6)
+    # Rotate 90°/270° when vertical text clearly outweighs horizontal (>= 1.15x;
+    # upright schematics sit at 0.02-0.20x, while sideways pages sit >= 1.4x) and
+    # the upright OCR readability vote below confirms 90° vs 270°.
+    need_90 = (v_weight >= 1.15 * max(1.0, h_weight)) and (len(v_boxes) >= 6)
     pool = v_boxes if need_90 else h_boxes
     if pool:
         med_line_h = float(np.median([p[5] for p in pool]))

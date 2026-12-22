@@ -813,7 +813,8 @@ def _verify_hollow_ring(
     if dcnt < 4:
         return False, ring_cov, 1.0
     interior_fill = float(np.sum((bin_u8[y0:y1, x0:x1] > 0) & disk)) / float(dcnt)
-    if interior_fill > 0.16:
+    max_fill = 0.20 if ring_cov >= 0.90 else 0.16
+    if interior_fill > max_fill:
         return False, ring_cov, interior_fill
 
     return True, ring_cov, interior_fill

@@ -311,6 +311,11 @@ def _repair_refdes_candidate(t_norm: str) -> Tuple[str, Optional[str]]:
     if m_gf:
         repaired_from = repaired_from or ref_cand
         ref_cand = f"CF{m_gf.group(1)}"
+    # Strip isolated OCR speck dot after single-letter RefDes prefix ('R.225' -> 'R225')
+    m_dot_ref = re.fullmatch(r"([RCLQDTZ])\.([1-9]\d{1,3}[A-Z]?)", ref_cand)
+    if m_dot_ref:
+        repaired_from = repaired_from or ref_cand
+        ref_cand = f"{m_dot_ref.group(1)}{m_dot_ref.group(2)}"
     return ref_cand, repaired_from
 
 

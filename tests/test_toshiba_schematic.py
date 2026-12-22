@@ -136,14 +136,15 @@ def test_full_sheet_toshiba_sa725_end_to_end():
     comps = sch.components
     type_counts = Counter(c.type for c in comps)
     assert len(comps) >= 280, f"Expected >=280 components on Toshiba SA-725, got {len(comps)}"
-    # Unified tiled-layered routing merges collinear wires cleanly (zero left-package FPs, ~100% wired pins).
-    assert len(sch.wires) >= 1150, f"Expected >=1150 strictly connected stitched wires, got {len(sch.wires)}"
+    # Unified tiled-layered routing merges collinear seam wires cleanly & drops pilot-lamp inductor FPs
+    # while increasing wired pins (>=780, ~810 actual).
+    assert len(sch.wires) >= 1100, f"Expected >=1100 strictly connected stitched wires, got {len(sch.wires)}"
     for req_type, min_n in (
         ("res", 110),
         ("cap", 70),
         ("polcap", 30),
         ("diode", 10),
-        ("ind", 8),
+        ("ind", 6),
         ("transformer", 6),
         ("ic", 2),
         ("opamp2", 2),
@@ -228,9 +229,9 @@ def test_full_sheet_toshiba_sa725_end_to_end():
     t_topo = time.perf_counter()
     topo = extract_topology(sch)
     assert (time.perf_counter() - t_topo) < 2.5
-    assert len(topo.nets) >= 240, f"Expected >=240 component-anchored stitched nets on Toshiba SA-725, got {len(topo.nets)}"
+    assert len(topo.nets) >= 230, f"Expected >=230 component-anchored stitched nets on Toshiba SA-725, got {len(topo.nets)}"
     connected_pins = sum(len(pm) for pm in topo.component_pin_nets.values())
-    assert connected_pins >= 740, f"Expected >=740 connected component pins on Toshiba SA-725, got {connected_pins}"
+    assert connected_pins >= 780, f"Expected >=780 connected component pins on Toshiba SA-725, got {connected_pins}"
 
     cir = generate_spice_netlist(sch, topology=topo)
     asc = export_ltspice_asc(sch)

@@ -1262,6 +1262,7 @@ def _opamp_leads_horizontal(
             ("B", v_bot, +1),
         ):
             xs_hits: List[int] = []
+            xs_ring_hits: List[int] = []
             for x in range(max(0, x_min_s), min(iw, x_max_s + 1)):
                 denom_x = ax - v_start[0]
                 t = (x - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
@@ -1309,9 +1310,19 @@ def _opamp_leads_horizontal(
                     flank_l = float(ink[ry_c - 2 : ry_c + 3, max(0, x - 13) : max(0, x - 4)].max()) if x >= 13 else 0.0
                     flank_r = float(ink[ry_c - 2 : ry_c + 3, min(iw, x + 5) : min(iw, x + 14)].max()) if x + 14 <= iw else 0.0
                     if 0.65 * out_raw + 0.35 * out_3 >= 0.90 and 0.15 <= rim_ink <= 0.80 and flank_l > 0 and flank_r > 0:
-                        xs_hits.append(x)
+                        xs_ring_hits.append(x)
 
-            for cx in _cluster_lead_indices(np.array(xs_hits, dtype=np.int32), min_gap=8):
+            # Cluster hollow-circle ring+wire leads separately from direct-touching strokes
+            # (with tight min_gap=3) so an adjacent pin-number digit 4..8px away never merges
+            # with a real wire and pushes cluster width over 16px.
+            ring_cs = _cluster_lead_indices(np.array(xs_ring_hits, dtype=np.int32), min_gap=3)
+            direct_cs = _cluster_lead_indices(np.array(xs_hits, dtype=np.int32), min_gap=3)
+            merged_cs = list(ring_cs)
+            for dc in direct_cs:
+                if not any(abs(dc - rc) <= 18.0 for rc in ring_cs):
+                    merged_cs.append(dc)
+            merged_cs.sort()
+            for cx in merged_cs:
                 denom_x = ax - v_start[0]
                 t = (cx - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
                 y_edge = v_start[1] + t * (ay - v_start[1])
@@ -1400,6 +1411,7 @@ def _opamp_leads_vertical(
             ("R", v_right, +1),
         ):
             ys_hits: List[int] = []
+            ys_ring_hits: List[int] = []
             for y in range(max(0, y_min_s), min(ih, y_max_s + 1)):
                 denom_y = ay - v_start[1]
                 t = (y - v_start[1]) / denom_y if abs(denom_y) > 1e-6 else 0.0
@@ -1443,9 +1455,16 @@ def _opamp_leads_vertical(
                     flank_t = float(ink[max(0, y - 13) : max(0, y - 4), rx_c - 2 : rx_c + 3].max()) if y >= 13 else 0.0
                     flank_b = float(ink[min(ih, y + 5) : min(ih, y + 14), rx_c - 2 : rx_c + 3].max()) if y + 14 <= ih else 0.0
                     if 0.65 * out_raw + 0.35 * out_3 >= 0.90 and 0.15 <= rim_ink <= 0.80 and flank_t > 0 and flank_b > 0:
-                        ys_hits.append(y)
+                        ys_ring_hits.append(y)
 
-            for cy in _cluster_lead_indices(np.array(ys_hits, dtype=np.int32), min_gap=8):
+            ring_cs = _cluster_lead_indices(np.array(ys_ring_hits, dtype=np.int32), min_gap=3)
+            direct_cs = _cluster_lead_indices(np.array(ys_hits, dtype=np.int32), min_gap=3)
+            merged_cs = list(ring_cs)
+            for dc in direct_cs:
+                if not any(abs(dc - rc) <= 18.0 for rc in ring_cs):
+                    merged_cs.append(dc)
+            merged_cs.sort()
+            for cy in merged_cs:
                 denom_y = ay - v_start[1]
                 t = (cy - v_start[1]) / denom_y if abs(denom_y) > 1e-6 else 0.0
                 x_edge = v_start[0] + t * (ax - v_start[0])
@@ -1914,6 +1933,35 @@ def _fit_dip_pin_sequence(
         return (max(pos_diffs) >= 1.65 * med_p), med_p
 
     axis_k = "x" if horiz else "y"
+    # Drop spurious low-confidence sub-pitch NN inserts sitting halfway between two
+    # high-confidence DIP pins spaced by ~1 regular pitch (prevents +1 pin shift on DIPs).
+    drop_ids: Set[int] = set()
+    for s_list in (side_a, side_b):
+        if len(s_list) < 4:
+            continue
+        hi_coords = [float(ld[axis_k]) for ld in s_list if float(ld.get("nn_conf") or 0.0) >= 0.55]
+        if len(hi_coords) < 3:
+            continue
+        hi_diffs = [hi_coords[i + 1] - hi_coords[i] for i in range(len(hi_coords) - 1) if hi_coords[i + 1] - hi_coords[i] > 10.0]
+        if len(hi_diffs) < 2:
+            continue
+        reg_pitch = float(np.median(hi_diffs))
+        for i in range(1, len(s_list) - 1):
+            ld = s_list[i]
+            nnc = ld.get("nn_conf")
+            if nnc is None or float(nnc) >= 0.40 or ld.get("ocr_pin") is not None:
+                continue
+            prev_ld, next_ld = s_list[i - 1], s_list[i + 1]
+            if float(prev_ld.get("nn_conf") or 0.0) >= 0.55 and float(next_ld.get("nn_conf") or 0.0) >= 0.55:
+                span = float(next_ld[axis_k]) - float(prev_ld[axis_k])
+                if span <= 1.35 * reg_pitch:
+                    drop_ids.add(id(ld))
+    if drop_ids:
+        leads[:] = [ld for ld in leads if id(ld) not in drop_ids]
+        side_a = [ld for ld in side_a if id(ld) not in drop_ids]
+        side_b = [ld for ld in side_b if id(ld) not in drop_ids]
+        na, nb = len(side_a), len(side_b)
+
     gap_a, pitch_a = _has_pitch_gap(side_a, axis_k)
     gap_b, pitch_b = _has_pitch_gap(side_b, axis_k)
     if na >= 2 and nb >= 2 and not (gap_a or gap_b):

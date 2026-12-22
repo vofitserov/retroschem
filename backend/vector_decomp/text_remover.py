@@ -1076,6 +1076,7 @@ def _erase_single_box(
     enable_narrow_neck_cut: bool,
     enable_gray_red_whitening: bool,
     is_tiny_overview: bool = False,
+    is_pass2: bool = False,
 ) -> Tuple[int, int]:
     """
     Surgically erase text glyph pixels belonging to `box` from `no_text_bin` (and
@@ -1100,6 +1101,10 @@ def _erase_single_box(
         (not is_single_char)
         and (not box.is_prose)
         and bool(_RE_SIGNED_PLUS_VOLTAGE.fullmatch(raw_s))
+    )
+    allow_infix_plus_erase = (
+        (not is_single_char)
+        and bool(re.search(r"[A-Za-z0-9]\s*\+\s*[A-Za-z0-9]", raw_s))
     )
 
     pad_w = max(28, min(96, int(round(max(1.6 * char_h, min_wire_length * 1.2)))))
@@ -1201,6 +1206,38 @@ def _erase_single_box(
         max_prose_glyph_dim = max(44, int(round(min(bw, bh) * 1.35)))
         max_leak_px = max(4, int(round(0.24 * char_h)))
 
+        # --- GUARD 0: Coaxial 2-plate capacitor symbol ('—| |—' misread as '1P', '11', 'II') ---
+        # Two distinct parallel-plate CCs inside a <=2-char box, one attached to an external wire
+        # entering from one side and the other attached to a collinear external wire exiting the
+        # opposite side, with both plates spanning >=55% of the perpendicular box dimension.
+        if (not box.is_red_ink) and (not box.is_prose) and len(alnum_u) <= 2 and len(uniq_ids) >= 3:
+            _l_ids: Set[int] = set()
+            _r_ids: Set[int] = set()
+            _t_ids: Set[int] = set()
+            _b_ids: Set[int] = set()
+            _edge_tol = max(5, int(round(stroke_w * 2.2)))
+            for _cid_np in uniq_ids:
+                _cid = int(_cid_np)
+                if _cid == 0:
+                    continue
+                _cx = int(cc_stats[_cid, cv2.CC_STAT_LEFT])
+                _cy = int(cc_stats[_cid, cv2.CC_STAT_TOP])
+                _cw = int(cc_stats[_cid, cv2.CC_STAT_WIDTH])
+                _ch = int(cc_stats[_cid, cv2.CC_STAT_HEIGHT])
+                _patch = cc_lbl[_cy : _cy + _ch, _cx : _cx + _cw] == _cid
+                if _ch >= max(12, int(0.55 * bh)) and np.any(_patch & ext_h_dil[_cy : _cy + _ch, _cx : _cx + _cw]):
+                    if _cx <= lbx0 + _edge_tol:
+                        _l_ids.add(_cid)
+                    if (_cx + _cw) >= lbx1 - _edge_tol:
+                        _r_ids.add(_cid)
+                if _cw >= max(12, int(0.55 * bw)) and np.any(_patch & ext_v_dil[_cy : _cy + _ch, _cx : _cx + _cw]):
+                    if _cy <= lby0 + _edge_tol:
+                        _t_ids.add(_cid)
+                    if (_cy + _ch) >= lby1 - _edge_tol:
+                        _b_ids.add(_cid)
+            if (any(a != b for a in _l_ids for b in _r_ids)) or (any(a != b for a in _t_ids for b in _b_ids)):
+                return 0, 0
+
         box_mask_local = np.zeros((wh, ww), dtype=np.bool_)
         box_mask_local[pby0:pby1, pbx0:pbx1] = True
         # Tighter core box mask for black pixels when `tol_x` was expanded for red voltage frames
@@ -1229,15 +1266,20 @@ def _erase_single_box(
 
             # --- GUARD 1: Electrolytic capacitor '+' polarity cross ---
             if is_plus_cross_cc(cc_patch):
-                is_leading_sign = False
+                is_text_plus = False
                 if allow_leading_plus_erase:
                     if not is_vert:
-                        is_leading_sign = cx <= lbx0 + max(6, int(round(0.35 * char_h)))
+                        is_text_plus = cx <= lbx0 + max(6, int(round(0.35 * char_h)))
                     else:
-                        is_leading_sign = (cy <= lby0 + max(6, int(round(0.35 * char_h)))) or (
+                        is_text_plus = (cy <= lby0 + max(6, int(round(0.35 * char_h)))) or (
                             cy1 >= lby1 - max(6, int(round(0.35 * char_h)))
                         )
-                if not is_leading_sign:
+                if (not is_text_plus) and allow_infix_plus_erase:
+                    if not is_vert and bw >= 24:
+                        is_text_plus = (cx >= lbx0 + int(0.15 * bw)) and (cx1 <= lbx1 - int(0.15 * bw))
+                    elif is_vert and bh >= 24:
+                        is_text_plus = (cy >= lby0 + int(0.15 * bh)) and (cy1 <= lby1 - int(0.15 * bh))
+                if not is_text_plus:
                     continue
 
             # --- GUARD 1b: Hollow circular terminal/switch contact ring sitting on a wire ---
@@ -1246,6 +1288,19 @@ def _erase_single_box(
             touches_h = bool(np.any(cc_patch & ext_h_dil[cy:cy1, cx:cx1]))
             touches_v = bool(np.any(cc_patch & ext_v_dil[cy:cy1, cx:cx1]))
             if (touches_h or touches_v) and (not box.is_red_ink) and _is_hollow_terminal_ring(cc_patch):
+                continue
+
+            # --- GUARD 1b2: Non-domain short Pass-2 hallucination attached to circuit wires ---
+            # Prevents Pass-2 2-char symbol hallucinations (e.g. 'TL' inside a JFET/BJT body)
+            # from chewing through wire-connected symbol strokes.
+            if (
+                is_pass2
+                and (not box.overlaps_pass1)
+                and (not box.has_domain_token)
+                and (not box.is_red_ink)
+                and len(alnum_u) <= 2
+                and (touches_h or touches_v)
+            ):
                 continue
 
             # --- GUARD 1c: Wire-attached cursive inductor/transformer coil winding ---
@@ -1645,6 +1700,7 @@ def remove_text_from_schematic(
             enable_narrow_neck_cut=bool(eff_cfg.text_remover_enable_narrow_neck_cut),
             enable_gray_red_whitening=bool(eff_cfg.text_remover_enable_gray_red_whitening),
             is_tiny_overview=is_tiny_overview,
+            is_pass2=is_pass2,
         )
         if eb > 0 or eg > 0:
             erased_boxes.append((box.x0, box.y0, box.x1, box.y1))

@@ -837,7 +837,7 @@ def _diagnose_surviving_box(
         reason = "missed_pass1_newly_revealed"
     elif faint_or_red_unbin:
         reason = "faint_gray_or_red_ink_unbinarized"
-    elif all_tok_upscale and erased_bin_px <= max(6, int(0.35 * orig_bin_px)):
+    elif all_tok_upscale and erased_bin_px <= max(6, int(0.35 * max(1, orig_bin_px - prot_surv_px))):
         reason = "skipped_upscale"
     elif all_tok_cc_res and (not best_yolo) and erased_bin_px <= max(6, int(0.35 * orig_bin_px)):
         reason = "skipped_cc_residual"
