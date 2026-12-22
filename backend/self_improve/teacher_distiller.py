@@ -4,7 +4,7 @@ Strict Multi-Signal Zero-HITL Consensus Gate.
 
 Responsibilities:
   1. `TeacherDistiller`:
-     - Lazily initializes Gemini via `training.generate_yamaha_tiles._build_client()`
+     - Lazily initializes Gemini via `training.pipeline.gemini_client.build_gemini_client()`
        (supporting Vertex AI ADC & `GEMINI_API_KEY`) or accepts an injected
        `teacher_fn` for deterministic testing / custom backends.
      - SHA-256 disk cache (`cache_dir/<sha256>.json`) so identical crops/tiles
@@ -553,7 +553,7 @@ class TeacherDistiller:
             return self._client
         self._client_init_attempted = True
         try:
-            from training.generate_yamaha_tiles import _build_client
+            from training.pipeline.gemini_client import _build_client
 
             sig = inspect.signature(_build_client)
             if "project" in sig.parameters:
@@ -624,7 +624,7 @@ class TeacherDistiller:
 
         b64 = base64.b64encode(png_bytes).decode("ascii")
 
-        # Try interactions API (matches training/generate_yamaha_tiles.py) first,
+        # Try interactions API first,
         # then fall back to standard google-genai `client.models.generate_content`.
         for attempt in range(2):
             try:
@@ -737,14 +737,13 @@ class TeacherDistiller:
             client = self._get_client()
             if client is None:
                 return offline_default
-            prompt = (
-                "You are auditing a zoomed 160x160 crop from a vintage electronics schematic.\n"
-                f"Context hint: kind={meta.get('kind', '')}, student_type={meta.get('comp_type', '')}, "
-                f"student_refdes={meta.get('predicted_refdes', '')}, student_value={meta.get('predicted_value', '')}.\n"
-                "Identify the centered component's exact class (`comp_type`), any clearly printed RefDes "
-                "(do NOT guess or invent unprinted numbers), nominal value, semiconductor/IC part number, "
-                "whether a capacitor '+' polarity mark is printed and on which side (T/B/L/R), and whether "
-                "it is a variable resistor (`varres`) or variable capacitor (`varcap`). Return strict JSON."
+            from training.pipeline.prompts.evaluation import TEACHER_CROP_VERIFY_PROMPT
+
+            prompt = TEACHER_CROP_VERIFY_PROMPT.format(
+                kind=meta.get("kind", ""),
+                comp_type=meta.get("comp_type", ""),
+                predicted_refdes=meta.get("predicted_refdes", ""),
+                predicted_value=meta.get("predicted_value", ""),
             )
             self.calls_used += 1
             raw_result = self._call_gemini_structured(prompt, png_bytes, HardCropVerificationSchema)
@@ -830,14 +829,9 @@ class TeacherDistiller:
             client = self._get_client()
             if client is None:
                 return offline_default
-            prompt = (
-                "You are auditing a vintage analog schematic tile. Detect EVERY visible electronic "
-                "component symbol with tight 0..1000 normalized bounding boxes [ymin, xmin, ymax, xmax].\n"
-                "Use exact classes: res, varres, cap, polcap, varcap, ind, transformer, antenna, "
-                "diode, zener, npn, pnp, njf, pjf, nmos, pmos, opamp, ic, voltage, gnd, cap_plus.\n"
-                "Record visible printed refdes (never invent unprinted numbers), nominal value, "
-                "part_number, and has_plus_mark/plus_side for polarized capacitors. Return strict JSON."
-            )
+            from training.pipeline.prompts.evaluation import TEACHER_TILE_AUDIT_PROMPT
+
+            prompt = TEACHER_TILE_AUDIT_PROMPT
             self.calls_used += 1
             raw_result = self._call_gemini_structured(prompt, png_bytes, HardTileAuditSchema)
             if raw_result is None:

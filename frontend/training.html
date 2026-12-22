@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RetroSchem — Real-Schematic Training Data Explorer</title>
+  <title>RetroSchem — Unified Training Data Explorer</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/css/layered_viewer.css" />
   <link rel="stylesheet" href="/training.css" />
@@ -23,7 +23,7 @@
         </span>
         <span class="brand-text">
           <strong>RetroSchem</strong>
-          <small>Real-Schematic Training Data Explorer &middot; YOLOv11n-Pose</small>
+          <small>Unified Training Data Catalog &middot; Real Schematics &amp; Synthetic Sets</small>
         </span>
       </a>
 
@@ -40,48 +40,94 @@
   </header>
 
   <main id="mainContent" class="page">
-    <!-- Hero & Dataset Overview -->
+    <!-- Hero, Origin Scope Tabs, Brand Explorer & Dataset Overview -->
     <section class="hero-overview" aria-labelledby="trainingHeading">
-      <div class="hero-head">
+      <div class="hero-top-row">
         <div class="hero-copy">
-          <div class="eyebrow">Real Vintage Service Manuals &middot; YOLOv11n-Pose Keypoints &middot; Gemini Audited</div>
+          <div id="heroEyebrow" class="eyebrow">Real Vintage Service Manuals &middot; 14 Schematics &middot; Pioneer &middot; Yamaha &middot; Toshiba</div>
           <h1 id="trainingHeading">Training Data Explorer</h1>
-          <p class="hero-sub">
-            Inspect every real-schematic training tile across Pioneer SX-550, Yamaha CR-620, Toshiba SA-725, DIP/SIP IC tiles, and board-edge external ports. Open any tile to pan, zoom up to 800%, toggle live vector overlays, and audit pin keypoints.
+          <p id="heroSubtitle" class="hero-sub">
+            Browse every labeled real-schematic training tile across Pioneer, Yamaha, and Toshiba models, with synthetically generated datasets kept cleanly separate. Open any tile to inspect YOLO-Pose keypoints, Gemini audits, OCR text boxes, external ports, or live 5-stage conversion layers.
           </p>
         </div>
 
-        <!-- 4-Column KPI Strip -->
-        <div class="kpi-strip" aria-label="Dataset totals">
-          <div class="kpi-card kpi-teal">
-            <span class="kpi-label">Total Real Tiles</span>
-            <strong id="kpiTotalTiles" class="tabular-nums">&mdash;</strong>
-            <span class="kpi-sub">Curated train &amp; val crops</span>
+        <div class="origin-controls">
+          <div id="originTabs" class="origin-tabs" role="tablist" aria-label="Training data origin scope">
+            <button type="button" class="origin-tab active" data-origin="real" role="tab" aria-selected="true">
+              <span class="origin-dot origin-dot-real" aria-hidden="true"></span>
+              <span>Real Schematics</span>
+              <span id="originCountReal" class="origin-tab-count tabular-nums">&mdash;</span>
+            </button>
+            <button type="button" class="origin-tab origin-tab-synth" data-origin="synthetic" role="tab" aria-selected="false">
+              <span class="origin-dot origin-dot-synth" aria-hidden="true"></span>
+              <span>Synthetic Datasets</span>
+              <span id="originCountSynthetic" class="origin-tab-count tabular-nums">&mdash;</span>
+            </button>
+            <button type="button" class="origin-tab" data-origin="all" role="tab" aria-selected="false">
+              <span>All Data</span>
+              <span id="originCountAll" class="origin-tab-count tabular-nums">&mdash;</span>
+            </button>
           </div>
-          <div class="kpi-card kpi-blue">
-            <span class="kpi-label">YOLO-Pose Labels</span>
-            <strong id="kpiYoloLabels" class="tabular-nums">&mdash;</strong>
-            <span class="kpi-sub">20-class boxes &amp; pin keypoints</span>
-          </div>
-          <div class="kpi-card kpi-amber">
-            <span class="kpi-label">Gemini Audited</span>
-            <strong id="kpiGeminiObjects" class="tabular-nums">&mdash;</strong>
-            <span class="kpi-sub">RefDes, values &amp; part #s</span>
-          </div>
-          <div class="kpi-card kpi-purple">
-            <span class="kpi-label">External Ports</span>
-            <strong id="kpiExternalPorts" class="tabular-nums">&mdash;</strong>
-            <span class="kpi-sub">Board-edge pin ground truth</span>
-          </div>
+          <button id="btnRefreshCatalog" type="button" class="btn btn-ghost btn-xs refresh-catalog-btn" title="Rescan training/ datasets and rebuild training/catalog.json">
+            &#8635; Refresh Catalog
+          </button>
+        </div>
+      </div>
+
+      <!-- 5-Column KPI Strip -->
+      <div class="kpi-strip kpi-strip-5" aria-label="Dataset totals">
+        <div class="kpi-card kpi-teal">
+          <span id="kpiTotalLabel" class="kpi-label">Real Schematic Tiles</span>
+          <strong id="kpiTotalTiles" class="tabular-nums">&mdash;</strong>
+          <span id="kpiTotalSub" class="kpi-sub">Train, val &amp; held-out eval</span>
+        </div>
+        <div class="kpi-card kpi-blue">
+          <span class="kpi-label">YOLO-Pose Labels</span>
+          <strong id="kpiYoloLabels" class="tabular-nums">&mdash;</strong>
+          <span class="kpi-sub">26-class boxes &amp; pin keypoints</span>
+        </div>
+        <div class="kpi-card kpi-green">
+          <span class="kpi-label">OCR Text Boxes</span>
+          <strong id="kpiOcrTexts" class="tabular-nums">&mdash;</strong>
+          <span class="kpi-sub">H/V labels, RefDes &amp; subscripts</span>
+        </div>
+        <div class="kpi-card kpi-amber">
+          <span class="kpi-label">Gemini Audited</span>
+          <strong id="kpiGeminiObjects" class="tabular-nums">&mdash;</strong>
+          <span class="kpi-sub">RefDes, values &amp; part #s</span>
+        </div>
+        <div class="kpi-card kpi-purple">
+          <span class="kpi-label">External Ports</span>
+          <strong id="kpiExternalPorts" class="tabular-nums">&mdash;</strong>
+          <span class="kpi-sub">Board-edge pin ground truth</span>
+        </div>
+      </div>
+
+      <!-- Interactive Brand & Receiver Model Explorer -->
+      <div class="explorer-section">
+        <div class="explorer-section-head">
+          <h2 id="brandExplorerHeading" class="explorer-section-title">Explore by Brand &amp; Receiver Model</h2>
+          <span id="brandExplorerHint" class="explorer-section-hint">Click a brand or specific receiver model to filter tiles</span>
+        </div>
+        <div id="brandExplorer" class="brand-explorer-grid" role="group" aria-label="Explore by brand and receiver model">
+          <div class="brand-card-skeleton" aria-hidden="true"></div>
+          <div class="brand-card-skeleton" aria-hidden="true"></div>
+          <div class="brand-card-skeleton" aria-hidden="true"></div>
         </div>
       </div>
 
       <!-- Clickable Quick-Filter Dataset Cards -->
-      <div id="datasetCards" class="dataset-cards" role="group" aria-label="Quick-filter by dataset">
-        <div class="dataset-card-skeleton" aria-hidden="true"></div>
-        <div class="dataset-card-skeleton" aria-hidden="true"></div>
-        <div class="dataset-card-skeleton" aria-hidden="true"></div>
-        <div class="dataset-card-skeleton" aria-hidden="true"></div>
+      <div class="explorer-section">
+        <div class="explorer-section-head">
+          <h2 id="datasetCardsHeading" class="explorer-section-title">Datasets in Current View</h2>
+          <span id="datasetCardsHint" class="explorer-section-hint">Click any dataset card to isolate it</span>
+        </div>
+        <div id="datasetCards" class="dataset-cards" role="group" aria-label="Quick-filter by dataset">
+          <div class="dataset-card-skeleton" aria-hidden="true"></div>
+          <div class="dataset-card-skeleton" aria-hidden="true"></div>
+          <div class="dataset-card-skeleton" aria-hidden="true"></div>
+          <div class="dataset-card-skeleton" aria-hidden="true"></div>
+        </div>
       </div>
     </section>
 
@@ -115,6 +161,13 @@
               <span>Brand</span>
               <select id="filterBrand" name="brand">
                 <option value="">All Brands</option>
+              </select>
+            </label>
+
+            <label class="filter-select-wrap">
+              <span>Model</span>
+              <select id="filterModel" name="model">
+                <option value="">All Models</option>
               </select>
             </label>
 
@@ -249,10 +302,13 @@
               <button type="button" class="seg-tab" data-mode="ports" role="tab" aria-selected="false">
                 External Ports <span id="tabCountPorts" class="tab-count tabular-nums">0</span>
               </button>
+              <button type="button" class="seg-tab" data-mode="ocr" role="tab" aria-selected="false">
+                OCR Text <span id="tabCountOcr" class="tab-count tabular-nums">0</span>
+              </button>
               <button type="button" class="seg-tab" data-mode="pass1" role="tab" aria-selected="false" hidden>
                 Pass 1 PNG
               </button>
-              <button type="button" class="seg-tab" data-mode="pass2" role="tab" aria-selected="false" hidden>
+              <button id="tabBtnPass2" type="button" class="seg-tab" data-mode="pass2" role="tab" aria-selected="false" hidden>
                 Pass 2 PNG
               </button>
             </div>

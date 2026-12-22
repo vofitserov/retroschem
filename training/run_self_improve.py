@@ -8,8 +8,8 @@ Orchestrates the complete closed loop:
   Step 2: Selective budget-capped Teacher distillation + Strict Multi-Signal Consensus Gate
           (skips Gemini API cleanly when `--skip-teacher`, `--dry-run`, or offline while still
           running deterministic physics + pixel-verifier + OCR self-consensus).
-  Step 3: Optional Electronics OCR CRNN dataset harvest & MPS ONNX training (`--train-ocr`).
-  Step 4: Optional 23-class YOLOv11n-pose dataset build & MPS ONNX training (`--train-yolo`).
+  Step 3: Optional Electronics OCR CRNN dataset build & MPS ONNX training (`--train-ocr`).
+  Step 4: Optional 26-class YOLOv11n-pose dataset build & MPS ONNX training (`--train-yolo`).
   Step 5: Frozen Golden Eval comparing active baseline vs candidate weights + strict
           gate-checked auto-promotion (`evaluate_and_promote`) with zero-regression guarantees.
   Step 6: Persist timestamped cycle report under `data/self_improve_runs/cycle_<ts>.json`.
@@ -48,7 +48,7 @@ DEFAULT_STAGING_ROOT: Path = _REPO_ROOT / "training" / "self_improve_staging"
 DEFAULT_RUNS_DIR: Path = _REPO_ROOT / "data" / "self_improve_runs"
 DEFAULT_TRAIN_PYTHON: Path = _REPO_ROOT / ".venv-train" / "bin" / "python"
 DEFAULT_OCR_CANDIDATE: Path = DEFAULT_STAGING_ROOT / "candidates" / "electronics_ocr_candidate.onnx"
-DEFAULT_YOLO_CANDIDATE: Path = DEFAULT_STAGING_ROOT / "candidates" / "yolov11n_pose_v6_candidate.onnx"
+DEFAULT_YOLO_CANDIDATE: Path = DEFAULT_STAGING_ROOT / "candidates" / "yolov11n_pose_v8_iter1.onnx"
 DEFAULT_YOLO_TEXT_CANDIDATE: Path = DEFAULT_STAGING_ROOT / "candidates" / "yolov11n_text_candidate.onnx"
 
 
@@ -337,53 +337,57 @@ def run_self_improve_cycle(
                 except Exception as exc:
                     report["steps"]["teacher_distill"] = {"status": "error", "error": str(exc)}
 
-    # Step 3: Optional Electronics OCR dataset harvest & MPS training
+    # Step 3: Optional Electronics OCR dataset build & MPS training (via unified training/cli.py)
     ocr_cand_path: Optional[Path] = Path(ocr_candidate).resolve() if ocr_candidate is not None else None
     if train_ocr and not eval_only:
         s3a = _run_training_step(
-            "harvest_ocr_dataset",
-            "training/harvest_ocr_dataset.py",
-            train_python=t_py,
+            "build_ocr_dataset",
+            "training/cli.py",
+            train_python=Path(sys.executable),
+            extra_args=["build-dataset", "--model", "ocr"],
             dry_run=dry_run,
         )
         s3b = (
             _run_training_step(
                 "train_electronics_ocr",
-                "training/train_electronics_ocr.py",
+                "training/cli.py",
                 train_python=t_py,
+                extra_args=["train", "--model", "ocr"],
                 dry_run=dry_run,
             )
             if s3a["ok"]
             else {"step": "train_electronics_ocr", "status": "skipped_prev_failed", "ok": False}
         )
-        report["steps"]["train_ocr"] = {"harvest": s3a, "train": s3b}
+        report["steps"]["train_ocr"] = {"build_dataset": s3a, "train": s3b}
         default_ocr_c = stage_dir / "candidates" / "electronics_ocr_candidate.onnx"
         if ocr_cand_path is None and default_ocr_c.is_file():
             ocr_cand_path = default_ocr_c.resolve()
     else:
         report["steps"]["train_ocr"] = {"status": "skipped"}
 
-    # Step 4: Optional 23-class YOLO-pose dataset build & MPS training
+    # Step 4: Optional 26-class YOLO-pose dataset build & MPS training (via unified training/cli.py)
     yolo_cand_path: Optional[Path] = Path(yolo_candidate).resolve() if yolo_candidate is not None else None
     if train_yolo and not eval_only:
         s4a = _run_training_step(
-            "build_dataset_v6_self_improve",
-            "training/build_dataset_v6_self_improve.py",
-            train_python=t_py,
+            "build_pose_dataset",
+            "training/cli.py",
+            train_python=Path(sys.executable),
+            extra_args=["build-dataset", "--model", "pose"],
             dry_run=dry_run,
         )
         s4b = (
             _run_training_step(
-                "train_yolo_v6",
-                "training/train_yolo_v6.py",
+                "train_yolo_pose",
+                "training/cli.py",
                 train_python=t_py,
+                extra_args=["train", "--model", "pose"],
                 dry_run=dry_run,
             )
             if s4a["ok"]
-            else {"step": "train_yolo_v6", "status": "skipped_prev_failed", "ok": False}
+            else {"step": "train_yolo_pose", "status": "skipped_prev_failed", "ok": False}
         )
         report["steps"]["train_yolo"] = {"build_dataset": s4a, "train": s4b}
-        default_yolo_c = stage_dir / "candidates" / "yolov11n_pose_v6_candidate.onnx"
+        default_yolo_c = stage_dir / "candidates" / "yolov11n_pose_v8_iter1.onnx"
         if yolo_cand_path is None and default_yolo_c.is_file():
             yolo_cand_path = default_yolo_c.resolve()
     else:
@@ -395,7 +399,7 @@ def run_self_improve_cycle(
     )
     if eval_staged_candidates:
         staged_ocr = stage_dir / "candidates" / "electronics_ocr_candidate.onnx"
-        staged_yolo = stage_dir / "candidates" / "yolov11n_pose_v6_candidate.onnx"
+        staged_yolo = stage_dir / "candidates" / "yolov11n_pose_v8_iter1.onnx"
         staged_yolo_text = stage_dir / "candidates" / "yolov11n_text_candidate.onnx"
         if ocr_cand_path is None and staged_ocr.is_file():
             ocr_cand_path = staged_ocr.resolve()
@@ -456,7 +460,7 @@ def run_self_improve_cycle(
             "status": "not_found",
         }
 
-    # Evaluate & gate-check 23-class YOLO-pose candidate (if supplied/built)
+    # Evaluate & gate-check 26-class YOLO-pose candidate (if supplied/built)
     if yolo_cand_path is not None and yolo_cand_path.is_file():
         print(f"[self-improve] Evaluating YOLO-pose candidate: {yolo_cand_path.name}", flush=True)
         yolo_pipe_eval = evaluate_pipeline_on_golden_set(
@@ -589,8 +593,8 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--eval-only", action="store_true", help="Skip mining/teacher/training; run Frozen Golden Eval only.")
     p.add_argument("--dry-run", action="store_true", help="Evaluate & check promotion gates without mutating active weights or calling teacher APIs.")
     p.add_argument("--skip-teacher", action="store_true", help="Skip Gemini teacher API calls and run deterministic offline self-consensus.")
-    p.add_argument("--train-ocr", action="store_true", help="Harvest OCR dataset and train candidate Electronics OCR ONNX on MPS.")
-    p.add_argument("--train-yolo", action="store_true", help="Build 23-class dataset v6 and train candidate YOLOv11n-pose ONNX on MPS.")
+    p.add_argument("--train-ocr", action="store_true", help="Build OCR dataset and train candidate Electronics OCR ONNX on MPS via training/cli.py.")
+    p.add_argument("--train-yolo", action="store_true", help="Build 26-class YOLO-pose dataset and train candidate YOLOv11n-pose ONNX on MPS via training/cli.py.")
     p.add_argument("--eval-staged-candidates", action="store_true", help="Auto-discover staged candidate ONNX files in training/self_improve_staging/candidates/.")
     p.add_argument("--skip-hard-negatives", action="store_true", help="Skip Step 1c autonomous hard-negative tile harvesting.")
     p.add_argument("--max-hard-negatives", type=int, default=48, help="Target total hard-negative tiles to harvest in Step 1c.")

@@ -690,12 +690,12 @@ def test_teacher_distiller_cache_budget_and_offline_fallback(tmp_path: Path, mon
     assert dry_crop["teacher_status"] == "offline_skipped"
     assert dry_tile["teacher_status"] == "offline_skipped"
 
-    import training.generate_yamaha_tiles as gyt
+    import training.pipeline.gemini_client as gclient
 
-    def _raise_offline() -> Any:
+    def _raise_offline(*_a: Any, **_kw: Any) -> Any:
         raise RuntimeError("No Vertex/Gemini credentials available in offline CI")
 
-    monkeypatch.setattr(gyt, "_build_client", _raise_offline)
+    monkeypatch.setattr(gclient, "_build_client", _raise_offline)
     d_off = TeacherDistiller(cache_dir=tmp_path / "offline_cache", max_calls_per_run=5, dry_run=False)
     off_crop = d_off.verify_hard_crop(crop_a, {"kind": "ocr_refdes"})
     off_tile = d_off.audit_hard_tile(crop_a, {"tile_id": "t_offline"})

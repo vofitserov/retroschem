@@ -18,7 +18,7 @@ labeled tiles and scores it against the labels:
 
 Label formats
 -------------
-* native  (training/tiles_1000_gt/labels/*.json from tools/label_tiles_1000.py): components with
+* native  (training/tiles_1000_gt/labels/*.json from tools/label_tiles.py): components with
   bbox_norm + named pins, texts, nets of "<comp_id>.<pin>" members.
 * oracle_hires (check_set_v1 / golden style, centers only + component-level connections): only
   component / connection / refdes / value metrics. With --manifest training/check_set_v1/manifest.json

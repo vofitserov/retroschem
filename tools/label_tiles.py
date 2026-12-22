@@ -34,10 +34,10 @@ LABEL FORMAT (all coordinates normalized to the tile image, 0..1):
    nets:[{net_id, members:["<comp_id>.<pin>", ...]}], audit:{...}}
 
 Usage:
-  ./.venv/bin/python tools/label_tiles_1000.py --pilot 30          # pilot subset
-  ./.venv/bin/python tools/label_tiles_1000.py                     # all 1000 (resumable)
-  ./.venv/bin/python tools/label_tiles_1000.py --rebuild           # re-merge from cache, no new calls unless missing
-  ./.venv/bin/python tools/label_tiles_1000.py --export-only       # manifest + oracle + yolo + ocr + overlays
+  ./.venv/bin/python tools/label_tiles.py --pilot 30          # pilot subset
+  ./.venv/bin/python tools/label_tiles.py                     # all tiles (resumable)
+  ./.venv/bin/python tools/label_tiles.py --rebuild           # re-merge from cache, no new calls unless missing
+  ./.venv/bin/python tools/label_tiles.py --export-only       # manifest + oracle + yolo + ocr + overlays
 """
 from __future__ import annotations
 
@@ -182,95 +182,19 @@ class NetsOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Prompts
+# Prompts (sourced from unified `training.pipeline.prompts` registry)
 # ---------------------------------------------------------------------------
 
-PIN_TABLE = """PIN NAMES (use exactly these names):
-- res, cap, varcap, ind: p0, p1 (p0 = the left end for horizontal parts, top end for vertical parts)
-- varres (pot/trimmer): p0, p1 (track ends, same rule) and W (wiper/arrow lead)
-- polcap: pos (the '+' / straight-plate side), neg
-- diode, zener: anode (triangle base side), cathode (bar side)
-- npn, pnp: B, C, E   (emitter = the lead with the arrow)
-- njf, pjf, nmos, pmos: G, D, S
-- opamp (ANY triangular amplifier / triangular IC body, even with numbered pins and no +/- marks): name every lead by its printed pin number when printed, else in_pos / in_neg / out / u1...
-- ic (rectangle / hybrid / multi-pin block): every lead by its printed pin number ("1", "2", ...); unnumbered leads "u1", "u2", ...
-- transformer / IF can: pri1, pri2 = the two ends of the primary (input / left / upper) winding, pri1 being the top (or left) end; sec1, sec2 = the ends of the secondary winding, sec1 top (or left); extra taps / center taps / more windings: t1, t2, ...
-- crystal / ceramic filter: p0, p1 (and gnd for 3-terminal filters)
-- antenna: p0; gnd symbol: gnd (top of the symbol where the wire attaches); voltage source / battery: pos, neg
-- ext_port (board terminal post / connector pin): pin = the point where the circuit wire meets the terminal circle / post outline (not its center)
-- other (lamp, fuse, switch, jack, meter, relay, speaker ...): t1, t2, ...
-A pin point is the END of the component's own lead where it joins the circuit wire (for a resistor: the two ends of the zig-zag/box lead stubs)."""
-
-COMP_PROMPT = """You are an expert analog electronics engineer creating exhaustive, precise ground truth for a cropped tile ({w}x{h} px) of a 1970s {model} stereo receiver service-manual schematic. Coordinates are integers 0..1000 normalized to the tile ([y, x] order; box_2d = [ymin, xmin, ymax, xmax]).
-
-COMPONENTS - list EVERY electronic component symbol, including ones cut by the tile edge (set is_partial_on_border=true for those):
-- Types: res, varres (potentiometer/trimmer: arrow or wiper), cap, varcap (variable/trimmer cap with arrow), polcap (electrolytic: '+' mark or one curved/hollow plate), ind (single coil), transformer (2+ coupled windings, IF can - ONE element), crystal (quartz crystal or ceramic filter/resonator, e.g. X1, CF101, Z101, F1), antenna, diode, zener, npn, pnp, njf, pjf, nmos, pmos, opamp (triangle amplifier symbol, INCLUDING large triangular multi-pin IC blocks such as TH-9015P, HA1201, RC4558 halves), ic (rectangular IC / hybrid module; its refdes and part number are often printed inside the body), gnd (ground symbol, one per symbol), voltage (battery/source), ext_port (board-edge terminal post/connector pin where a wire leaves the board, usually a small circle or square with a label), other (lamp, fuse, switch, jack, meter, relay, speaker, ...).
-- Transistor polarity: arrow on the emitter pointing OUT of the base = npn, pointing IN = pnp. Look closely at every transistor.
-- box_2d: TIGHT around the drawn symbol (body plus its short lead stubs). Never include its refdes/value text in the box.
-- pins: every terminal of the component with its point (see PIN NAMES). Every component must have all its visible pins.
-- refdes / value / part_number / label: copy ONLY text printed next to that component, exactly as printed. Never guess or auto-number.
-- NOT components: text, voltage callouts, junction dots, wire crossings, block outlines, dashed shield boxes, arrows showing signal flow.
-
-{pin_table}
-
-JUNCTIONS: [y, x] of every solid junction dot. CROSSINGS: [y, x] of every place two wires cross WITHOUT a dot (not connected).
-
-NETS: every electrical node inside the tile that joins 2+ component pins, as pin refs '<id>.<pin>'. Follow the wires: a T-junction or a dot connects; a plain crossing does NOT. Include gnd symbols (E9.gnd) and ext_ports. Ignore wires that only leave the tile.
-
-Return JSON matching the schema."""
-
-TEXT_PROMPT = """You are building OCR ground truth from a cropped tile ({w}x{h} px) of a 1970s {model} stereo receiver service-manual schematic. Coordinates are integers 0..1000 normalized to the tile; box_2d = [ymin, xmin, ymax, xmax].
-
-List EVERY printed text string in the tile - one entry per separate label/word group (a refdes like 'R104', a value like '4.7K' or '47/16', a part number like '2SC1815', a voltage callout like '12.5V' or '-0.6', net/terminal labels like 'B+', 'L-CH', 'TO MUTING', pin numbers next to ICs, block titles, notes).
-- text: exactly as printed, character by character. Do not normalize ('4.7K' stays '4.7K', '0.01' stays '0.01', 'μ' stays 'μ'). Strings partly cut by the tile edge: give only the visible characters.
-- box_2d: TIGHT around the characters of that one string.
-- orientation: H (normal), V-up (rotated 90 deg, reads bottom-to-top), V-down (reads top-to-bottom).
-- category: refdes (component reference: R12, C3, Q101, TR5, IC1, VR2, D4, L1, T1, X1, CF1, S1, J1, P1 ...), value (resistance / capacitance / inductance / rating like 4.7K, 0.01, 100P, 47/16, 10μ/25V, 1/2W), part_number (semiconductor / IC type, e.g. 2SC1815, 1S1555, HA1137W, STK-0050), voltage (DC voltage callouts like 12.5V, 0.6, -14V), net-label (signal/terminal/connector labels, pin numbers, arrows text), other (titles, notes, anything else).
-Do not skip small text. Do not list the same string twice.
-Return JSON matching the schema."""
-
-ADJ_PROMPT = """You are adjudicating ground truth for a {w}x{h} px tile of a 1970s {model} receiver schematic. Coordinates are 0..1000 normalized, [y, x] order; box_2d = [ymin, xmin, ymax, xmax].
-Two independent expert labelings (A and B) agreed on the components listed under AGREED (context only, already final). They DISAGREED on the items under DISPUTED: an item seen by only one labeler, or seen by both with a different type / text / pins.
-
-For EVERY disputed item look at the image and decide:
-- keep=false if there is no real component symbol there, or it is a duplicate of an AGREED component or of another kept disputed item.
-- keep=true and give the final corrected `component` (exact type, tight box_2d, all pins with names, refdes/value/part_number exactly as printed, label for ext_ports, plus_mark_yx for polcaps, confidence).
-Check transistor arrow direction (out = npn, in = pnp), '+' marks (polcap), arrows (varres/varcap), crystal vs cap.
-If you see a real component that neither A nor B listed, add it with item_id NEW1, NEW2, ...
-
-{pin_table}
-
-AGREED = {agreed}
-
-DISPUTED = {disputed}
-
-Return JSON matching the schema."""
-
-ZOOM_PROMPT = """This is an enlarged crop from a 1970s {model} service-manual schematic. The TARGET component is approximately inside box_2d {hint} of this crop (0..1000, [ymin, xmin, ymax, xmax]); a previous reader labeled it '{prior_type}'. Neighbouring parts may be visible - describe ONLY the target.
-Look very carefully and report: its exact type (for a bipolar transistor find the small filled arrowhead on the emitter lead: if its pointed TIP points toward the outer end of the lead / away from the vertical base bar it is npn, if the tip points toward the base bar it is pnp; JFET: arrow on the gate; polcap has a '+' mark or curved plate; zener has a bent bar; varres/varcap have an arrow), its tight box_2d in this crop, every pin point in this crop with the PIN NAMES below (IC: every lead by printed pin number), its printed refdes / value / part_number exactly as printed, and the '+' mark position for polcaps. Convention: ANY triangular amplifier / triangular IC body is type opamp (even with numbered pins and no +/- marks; for numbered opamp leads also set role to 'in_pos', 'in_neg', or 'out'); rectangular IC bodies are ic. Use type not_a_component if there is no component symbol at the target.
-
-{pin_table}
-
-Return JSON matching the schema."""
-
-TEXT_ADJ_PROMPT = """You are adjudicating OCR ground truth for a {w}x{h} px tile of a 1970s {model} receiver schematic (0..1000 normalized coordinates, box_2d = [ymin, xmin, ymax, xmax]).
-Two independent readers disagreed on the text items below (different reading, or seen by only one reader). For each item look closely at that spot in the image:
-- keep=false if there is no printed text there or it duplicates another item.
-- keep=true with the final `text` entry: the string exactly as printed, tight box_2d, orientation (H / V-up / V-down), category (refdes / value / part_number / voltage / net-label / other).
-
-ITEMS = {items}
-
-Return JSON matching the schema."""
-
-NET_ADJ_PROMPT = """You are adjudicating the connectivity (netlist) ground truth for a {w}x{h} px tile of a 1970s {model} receiver schematic (0..1000 normalized, [y, x]).
-FINAL COMPONENTS (id, type, refdes, box_2d, pins with [y, x]) = {comps}
-
-Two readers traced nets differently:
-A = {a}
-B = {b}
-
-Trace the wires in the image yourself and return the FINAL nets: every electrical node inside the tile joining 2+ pins, as pin refs '<id>.<pin>' using ONLY the component ids and pin names above. A dot or a T-junction connects; a plain crossing without a dot does NOT. Ignore wires that only leave the tile.
-Return JSON matching the schema."""
+from training.pipeline.gemini_client import build_gemini_client as _build_shared_client
+from training.pipeline.prompts import (
+    PIN_TABLE,
+    TILES1000_ADJ_PROMPT as ADJ_PROMPT,
+    TILES1000_COMP_PROMPT as COMP_PROMPT,
+    TILES1000_NET_ADJ_PROMPT as NET_ADJ_PROMPT,
+    TILES1000_TEXT_ADJ_PROMPT as TEXT_ADJ_PROMPT,
+    TILES1000_TEXT_PROMPT as TEXT_PROMPT,
+    TILES1000_ZOOM_PROMPT as ZOOM_PROMPT,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -289,11 +213,7 @@ def _client():
     global _CLIENT
     with _CLIENT_LOCK:
         if _CLIENT is None:
-            import certifi
-            from google import genai
-
-            os.environ.setdefault("SSL_CERT_FILE", certifi.where())
-            _CLIENT = genai.Client(enterprise=True, project=PROJECT, location="global")
+            _CLIENT = _build_shared_client(project=PROJECT, location="global")
     return _CLIENT
 
 
@@ -1332,7 +1252,7 @@ def export_all(tiles: List[Dict[str, Any]], render: bool = True) -> Dict[str, An
     man = {
         "version": LABEL_VERSION, "frozen": False, "dataset": "tiles_1000_gt",
         "description": "Gemini-audited labels for training/tiles_1000 (2 passes + adjudication + zoom verification). split='eval' tiles (gemini eval subset, check_set_v1, tiles overlapping the frozen golden set) are HELD-OUT: never train on them.",
-        "label_format": "see tools/label_tiles_1000.py docstring", "model": MODEL,
+        "label_format": "see tools/label_tiles.py docstring", "model": MODEL,
         "summary": {"total_tiles": len(entries), "circuit_tiles": len(entries), "hard_negative_tiles": 0,
                     "connection_gt_tiles": len(entries), "splits": dict(split_counts), "missing": len(missing),
                     "ocr_crops": {s: len(r) for s, r in ocr_rows.items()}},

@@ -59,6 +59,19 @@ const CLASS_COLORS = Object.freeze({
   meter: "#38bdf8",
   tube: "#fb7185",
   battery: "#ef4444",
+  // OCR token & 5-class text detector categories
+  refdes: "#38bdf8",
+  value: "#34d399",
+  part_number: "#f59e0b",
+  voltage: "#f43f5e",
+  pin: "#c084fc",
+  label: "#2dd4bf",
+  text_h: "#38bdf8",
+  text_v: "#f59e0b",
+  text_sub_h: "#34d399",
+  text_sub_v: "#f472b6",
+  text_prose: "#94a3b8",
+  other: "#94a3b8",
 });
 
 const YOLO_CLASSES = Object.freeze([
@@ -169,12 +182,34 @@ const KIND_LABELS = Object.freeze({
   circuit: "Circuit",
   hard_negative: "Hard Negative",
   external_ports: "External Ports",
+  ocr_text: "OCR Text",
+  synth_circuit: "Synthetic Circuit",
+  synth_text: "Synthetic Text",
 });
 
 const SPLIT_LABELS = Object.freeze({
   train: "Train",
   val: "Val",
+  eval: "Eval",
 });
+
+const TASK_LABELS = Object.freeze({
+  pose: "26-Class Pose",
+  ocr: "OCR GT",
+  external_ports: "External Ports",
+  text_det: "5-Class Text",
+});
+
+function shortModelLabel(brandName, modelName) {
+  if (!modelName) return "";
+  const m = String(modelName).trim();
+  const b = String(brandName || "").trim();
+  if (!m || m.toLowerCase() === b.toLowerCase()) return "";
+  if (b && m.toLowerCase().startsWith(b.toLowerCase() + " ")) {
+    return m.slice(b.length).trim();
+  }
+  return m.replace(/^Synthetic\s+/i, "");
+}
 
 function classColor(cls) {
   return CLASS_COLORS[String(cls || "").toLowerCase()] || "#60a5fa";
@@ -234,8 +269,10 @@ function svgEl(tag, attrs = {}) {
 const state = {
   summary: null,
   filters: {
+    origin: "real", // "real" | "synthetic" | "all"
     dataset: "",
     brand: "",
+    model: "",
     split: "",
     kind: "",
     cls: "",
@@ -310,8 +347,11 @@ function showToast(msg, ms = 2800, isError = false) {
 
 function readFiltersFromUrl() {
   const params = new URLSearchParams(window.location.search);
+  const rawOrigin = (params.get("origin") || "real").toLowerCase();
+  state.filters.origin = ["real", "synthetic", "all"].includes(rawOrigin) ? rawOrigin : "real";
   state.filters.dataset = params.get("dataset") || "";
   state.filters.brand = params.get("brand") || "";
+  state.filters.model = params.get("model") || "";
   state.filters.split = params.get("split") || "";
   state.filters.kind = params.get("kind") || "";
   state.filters.cls = params.get("cls") || "";
@@ -328,8 +368,12 @@ function readFiltersFromUrl() {
 
 function writeFiltersToUrl(openItemId = null) {
   const params = new URLSearchParams();
+  if (state.filters.origin && state.filters.origin !== "real") {
+    params.set("origin", state.filters.origin);
+  }
   if (state.filters.dataset) params.set("dataset", state.filters.dataset);
   if (state.filters.brand) params.set("brand", state.filters.brand);
+  if (state.filters.model) params.set("model", state.filters.model);
   if (state.filters.split) params.set("split", state.filters.split);
   if (state.filters.kind) params.set("kind", state.filters.kind);
   if (state.filters.cls) params.set("cls", state.filters.cls);
@@ -353,10 +397,37 @@ function writeFiltersToUrl(openItemId = null) {
   window.history.replaceState(null, "", nextUrl);
 }
 
+function populateModelSelectForCurrentBrand() {
+  const models = state.summary?.models || [];
+  const filteredModels = state.filters.brand
+    ? models.filter((m) => m.brand === state.filters.brand)
+    : models;
+  populateSelect(
+    $("filterModel"),
+    state.filters.origin === "synthetic" ? "All Subtypes" : "All Models",
+    filteredModels.map((m) => ({
+      value: m.id,
+      label: `${m.name} (${NUM_FMT.format(m.count || 0)})`,
+    }))
+  );
+  if (state.filters.model && !filteredModels.some((m) => m.id === state.filters.model)) {
+    state.filters.model = "";
+  }
+  $("filterModel").value = state.filters.model;
+}
+
 function syncFilterControls() {
+  // Sync Origin scope tabs
+  for (const tab of $("originTabs").querySelectorAll(".origin-tab")) {
+    const active = tab.dataset.origin === state.filters.origin;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  }
+
   $("filterSearch").value = state.filters.q;
   $("filterDataset").value = state.filters.dataset;
   $("filterBrand").value = state.filters.brand;
+  populateModelSelectForCurrentBrand();
   $("filterSplit").value = state.filters.split;
   $("filterKind").value = state.filters.kind;
   $("filterClass").value = state.filters.cls;
@@ -365,12 +436,25 @@ function syncFilterControls() {
   const hasActive = Boolean(
     state.filters.dataset ||
     state.filters.brand ||
+    state.filters.model ||
     state.filters.split ||
     state.filters.kind ||
     state.filters.cls ||
     state.filters.q.trim()
   );
   $("btnResetFilters").disabled = !hasActive;
+
+  // Sync Brand Explorer active states
+  for (const card of $("brandExplorer").querySelectorAll(".brand-card")) {
+    const isBrandActive = card.dataset.brand === state.filters.brand && state.filters.brand !== "";
+    card.classList.toggle("is-active", isBrandActive);
+    const hdrBtn = card.querySelector(".brand-card-header-btn");
+    if (hdrBtn) hdrBtn.setAttribute("aria-pressed", isBrandActive ? "true" : "false");
+  }
+  for (const chip of $("brandExplorer").querySelectorAll(".model-chip")) {
+    const active = chip.dataset.model === state.filters.model && state.filters.model !== "";
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+  }
 
   // Sync dataset quick-filter card active states
   for (const btn of $("datasetCards").querySelectorAll(".dataset-card")) {
@@ -394,6 +478,10 @@ function renderActiveFilterChips() {
     const br = state.summary?.brands?.find((b) => b.id === state.filters.brand);
     entries.push({ key: "brand", label: `Brand: ${br ? br.name : state.filters.brand}` });
   }
+  if (state.filters.model) {
+    const md = state.summary?.models?.find((m) => m.id === state.filters.model);
+    entries.push({ key: "model", label: `Model: ${md ? md.name : state.filters.model}` });
+  }
   if (state.filters.split) {
     entries.push({ key: "split", label: `Split: ${formatSplit(state.filters.split)}` });
   }
@@ -413,6 +501,7 @@ function renderActiveFilterChips() {
     chip.title = `Remove ${label} filter`;
     chip.addEventListener("click", () => {
       state.filters[key] = "";
+      if (key === "brand") state.filters.model = "";
       state.filters.page = 1;
       syncFilterControls();
       writeFiltersToUrl();
@@ -423,12 +512,13 @@ function renderActiveFilterChips() {
 }
 
 // ---------------------------------------------------------------------------
-// Summary & Dataset Cards
+// Summary, Brand Explorer & Dataset Cards
 // ---------------------------------------------------------------------------
 
-async function loadSummary() {
+async function loadSummary(originOverride = null) {
+  const origin = originOverride || state.filters.origin || "real";
   try {
-    const resp = await fetch("/api/training-data/summary");
+    const resp = await fetch(`/api/training-data/summary?origin=${encodeURIComponent(origin)}`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     state.summary = data;
@@ -441,6 +531,38 @@ async function loadSummary() {
     msg.appendChild(el("strong", "", "Could not load training dataset summary"));
     msg.appendChild(el("p", "muted", String(err.message || err)));
     $("datasetCards").appendChild(msg);
+  }
+}
+
+async function switchOrigin(nextOrigin) {
+  if (!["real", "synthetic", "all"].includes(nextOrigin) || nextOrigin === state.filters.origin) return;
+  state.filters.origin = nextOrigin;
+  state.filters.dataset = "";
+  state.filters.brand = "";
+  state.filters.model = "";
+  state.filters.kind = "";
+  state.filters.split = "";
+  state.filters.page = 1;
+  syncFilterControls();
+  writeFiltersToUrl();
+  await Promise.all([loadSummary(nextOrigin), loadItems()]);
+}
+
+async function refreshCatalogFromServer() {
+  const btn = $("btnRefreshCatalog");
+  btn.disabled = true;
+  btn.textContent = "Refreshing…";
+  try {
+    const resp = await fetch("/api/training-data/catalog/refresh", { method: "POST" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    state.detailCache.clear();
+    await Promise.all([loadSummary(state.filters.origin), loadItems()]);
+    showToast("Training catalog rebuilt from disk", 2600);
+  } catch (err) {
+    showToast(`Catalog refresh failed: ${err.message || err}`, 3600, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "↻ Refresh Catalog";
   }
 }
 
@@ -461,12 +583,135 @@ function populateSelect(selectEl, defaultLabel, options) {
   if (prevValue) selectEl.value = prevValue;
 }
 
+function brandCardAccentClass(brandId, origin) {
+  if (origin === "synthetic" || brandId === "gemini_ic" || brandId === "synthetic") return "brand-synth";
+  if (brandId === "pioneer") return "brand-pioneer";
+  if (brandId === "yamaha") return "brand-yamaha";
+  if (brandId === "toshiba") return "brand-toshiba";
+  return "";
+}
+
+function renderBrandExplorer(brands) {
+  const wrap = $("brandExplorer");
+  wrap.textContent = "";
+  if (!brands || !brands.length) {
+    wrap.appendChild(el("p", "muted", "No brands in current scope."));
+    return;
+  }
+
+  for (const br of brands) {
+    const card = el("div", `brand-card ${brandCardAccentClass(br.id, br.origin)}`);
+    card.dataset.brand = br.id;
+    const isBrandActive = state.filters.brand === br.id;
+    card.classList.toggle("is-active", isBrandActive);
+
+    const hdrBtn = el("button", "brand-card-header-btn");
+    hdrBtn.type = "button";
+    hdrBtn.setAttribute("aria-pressed", isBrandActive ? "true" : "false");
+
+    const titleWrap = el("span", "brand-card-title-wrap");
+    titleWrap.appendChild(el("span", "brand-card-name", br.name || br.id));
+    if (br.origin === "synthetic") {
+      titleWrap.appendChild(el("span", "split-mini-pill origin-pill-synth", "Synthetic"));
+    } else if (state.filters.origin === "all") {
+      titleWrap.appendChild(el("span", "split-mini-pill origin-pill-real", "Real"));
+    }
+    hdrBtn.appendChild(titleWrap);
+    hdrBtn.appendChild(el("span", "brand-card-count tabular-nums", `${NUM_FMT.format(br.count || 0)} tiles`));
+
+    hdrBtn.addEventListener("click", () => {
+      if (state.filters.brand === br.id && !state.filters.model) {
+        state.filters.brand = "";
+      } else {
+        state.filters.brand = br.id;
+        state.filters.model = "";
+      }
+      state.filters.page = 1;
+      syncFilterControls();
+      writeFiltersToUrl();
+      loadItems();
+    });
+    card.appendChild(hdrBtn);
+
+    const models = Array.isArray(br.models) ? br.models : [];
+    if (models.length > 0) {
+      const chipsRow = el("div", "brand-model-chips");
+      for (const m of models) {
+        const chip = el("button", "model-chip");
+        chip.type = "button";
+        chip.dataset.model = m.id;
+        chip.setAttribute("aria-pressed", state.filters.model === m.id ? "true" : "false");
+        const shortName = shortModelLabel(br.name, m.name) || m.name;
+        chip.appendChild(document.createTextNode(shortName));
+        chip.appendChild(el("span", "model-chip-cnt tabular-nums", NUM_FMT.format(m.count || 0)));
+        chip.title = `Filter by ${m.name} (${m.count} tiles)`;
+        chip.addEventListener("click", () => {
+          if (state.filters.model === m.id) {
+            state.filters.model = "";
+          } else {
+            state.filters.brand = br.id;
+            state.filters.model = m.id;
+          }
+          state.filters.page = 1;
+          syncFilterControls();
+          writeFiltersToUrl();
+          loadItems();
+        });
+        chipsRow.appendChild(chip);
+      }
+      card.appendChild(chipsRow);
+    }
+
+    wrap.appendChild(card);
+  }
+}
+
 function renderSummary(data) {
-  $("navTotalTiles").textContent = NUM_FMT.format(data.total_tiles || 0);
+  const origins = data.origins || {};
+  $("originCountReal").textContent = NUM_FMT.format(origins.real ?? 0);
+  $("originCountSynthetic").textContent = NUM_FMT.format(origins.synthetic ?? 0);
+  $("originCountAll").textContent = NUM_FMT.format(origins.all ?? data.total_tiles ?? 0);
+  $("navTotalTiles").textContent = NUM_FMT.format(origins.all ?? data.total_tiles ?? 0);
+
+  // Scope-aware headings & KPI copy
+  const scope = data.origin || state.filters.origin || "real";
+  if (scope === "synthetic") {
+    $("heroEyebrow").textContent = "Synthetically Generated Datasets · Separated from Real Vintage Scans";
+    $("heroSubtitle").textContent =
+      "Inspect programmatically synthesized 26-class schematic scenes, crystal/bridge specialists, 5-class YOLO-Text tiles, and Gemini AI-generated DIP/SIP IC tiles — kept strictly isolated from real schematics.";
+    $("kpiTotalLabel").textContent = "Synthetic Tiles";
+    $("kpiTotalSub").textContent = "Procedural + Gemini AI generated";
+    $("brandExplorerHeading").textContent = "Synthetic Generators & Subtypes";
+    $("brandExplorerHint").textContent = "Click a synthetic source or specialist subtype to filter";
+    $("datasetCardsHeading").textContent = "Synthetic Datasets";
+  } else if (scope === "all") {
+    $("heroEyebrow").textContent = "Unified Training Data Catalog · Real Schematics + Synthetic Datasets";
+    $("heroSubtitle").textContent =
+      "Viewing the combined catalog across all real vintage receiver schematics and synthetically generated datasets. Switch to Real Schematics or Synthetic Datasets above to isolate either source.";
+    $("kpiTotalLabel").textContent = "All Catalog Tiles";
+    $("kpiTotalSub").textContent = `${NUM_FMT.format(origins.real ?? 0)} real + ${NUM_FMT.format(origins.synthetic ?? 0)} synthetic`;
+    $("brandExplorerHeading").textContent = "Brands & Synthetic Sources";
+    $("brandExplorerHint").textContent = "Real receiver brands and synthetic generators labeled separately";
+    $("datasetCardsHeading").textContent = "All Datasets (Real & Synthetic)";
+  } else {
+    $("heroEyebrow").textContent = "Real Vintage Service Manuals · 14 Schematics · Pioneer · Yamaha · Toshiba";
+    $("heroSubtitle").textContent =
+      "Browse every labeled real-schematic training tile across Pioneer, Yamaha, and Toshiba models, with synthetically generated datasets kept cleanly separate. Open any tile to inspect YOLO-Pose keypoints, Gemini audits, OCR text boxes, external ports, or live 5-stage conversion layers.";
+    $("kpiTotalLabel").textContent = "Real Schematic Tiles";
+    $("kpiTotalSub").textContent = "Train, val & held-out eval";
+    $("brandExplorerHeading").textContent = "Explore by Brand & Receiver Model";
+    $("brandExplorerHint").textContent = "Click a brand or specific receiver model to filter tiles";
+    $("datasetCardsHeading").textContent = "Real-Schematic Datasets";
+  }
+
   $("kpiTotalTiles").textContent = NUM_FMT.format(data.total_tiles || 0);
   $("kpiYoloLabels").textContent = NUM_FMT.format(data.total_yolo_labels || 0);
+  $("kpiOcrTexts").textContent = NUM_FMT.format(data.total_ocr_texts || 0);
   $("kpiGeminiObjects").textContent = NUM_FMT.format(data.total_gemini_objects || 0);
   $("kpiExternalPorts").textContent = NUM_FMT.format(data.total_external_ports || 0);
+
+  // Brand & Model Explorer
+  renderBrandExplorer(data.brands || []);
 
   // Dataset quick-filter cards
   const cardsWrap = $("datasetCards");
@@ -487,14 +732,22 @@ function renderSummary(data) {
     }
 
     const splits = el("div", "dataset-card-splits");
+    if (ds.origin === "synthetic") {
+      splits.appendChild(el("span", "split-mini-pill origin-pill-synth", "Synthetic"));
+    } else if (scope === "all") {
+      splits.appendChild(el("span", "split-mini-pill origin-pill-real", "Real"));
+    }
+    if (ds.task && TASK_LABELS[ds.task]) {
+      splits.appendChild(el("span", "split-mini-pill", TASK_LABELS[ds.task]));
+    }
     if ((ds.train || 0) > 0) {
       splits.appendChild(el("span", "split-mini-pill split-train tabular-nums", `${ds.train} train`));
     }
     if ((ds.val || 0) > 0) {
       splits.appendChild(el("span", "split-mini-pill split-val tabular-nums", `${ds.val} val`));
     }
-    if ((ds.train || 0) === 0 && (ds.val || 0) === 0) {
-      splits.appendChild(el("span", "split-mini-pill", "Eval / Reference"));
+    if ((ds.eval || 0) > 0) {
+      splits.appendChild(el("span", "split-mini-pill split-eval tabular-nums", `${ds.eval} eval`));
     }
     btn.appendChild(splits);
 
@@ -521,12 +774,14 @@ function renderSummary(data) {
 
   populateSelect(
     $("filterBrand"),
-    "All Brands",
+    scope === "synthetic" ? "All Generators" : "All Brands",
     (data.brands || []).map((b) => ({
       value: b.id,
       label: `${b.name || b.id} (${NUM_FMT.format(b.count || 0)})`,
     }))
   );
+
+  populateModelSelectForCurrentBrand();
 
   populateSelect(
     $("filterSplit"),
@@ -591,8 +846,10 @@ async function loadItems() {
   renderSkeletons(Math.min(12, state.filters.page_size));
 
   const params = new URLSearchParams();
+  if (state.filters.origin) params.set("origin", state.filters.origin);
   if (state.filters.dataset) params.set("dataset", state.filters.dataset);
   if (state.filters.brand) params.set("brand", state.filters.brand);
+  if (state.filters.model) params.set("model", state.filters.model);
   if (state.filters.split) params.set("split", state.filters.split);
   if (state.filters.kind) params.set("kind", state.filters.kind);
   if (state.filters.cls) params.set("cls", state.filters.cls);
@@ -672,21 +929,35 @@ function buildTileCard(item, index) {
 
   // Top badges overlay
   const topOverlay = el("div", "thumb-overlay-top");
+  const leftBadges = el("div", "thumb-badges-left");
   if (item.brand_name || item.brand) {
-    topOverlay.appendChild(el("span", `badge ${brandBadgeClass(item.brand)}`, item.brand_name || item.brand));
-  } else {
-    topOverlay.appendChild(el("span"));
+    leftBadges.appendChild(el("span", `badge ${brandBadgeClass(item.brand)}`, item.brand_name || item.brand));
   }
+  const shortModel = shortModelLabel(item.brand_name, item.model_name);
+  if (shortModel) {
+    leftBadges.appendChild(el("span", "badge badge-model-mini", shortModel));
+  }
+  topOverlay.appendChild(leftBadges);
 
   const rightBadges = el("div", "thumb-badges-right");
+  if (item.origin === "synthetic" && state.filters.origin === "all") {
+    rightBadges.appendChild(el("span", "badge badge-origin-synth", "Synth"));
+  }
   if (item.split) {
-    const splitCls = item.split === "val" ? "badge-split-val" : "badge-split-train";
+    const splitCls =
+      item.split === "eval"
+        ? "badge-split-eval"
+        : item.split === "val"
+          ? "badge-split-val"
+          : "badge-split-train";
     rightBadges.appendChild(el("span", `badge ${splitCls}`, formatSplit(item.split)));
   }
   if (item.kind === "hard_negative") {
     rightBadges.appendChild(el("span", "badge badge-kind-hn", "Hard Neg"));
   } else if (item.kind === "external_ports") {
     rightBadges.appendChild(el("span", "badge badge-kind-ports", "Ext Ports"));
+  } else if (item.kind === "ocr_text" || item.kind === "synth_text") {
+    rightBadges.appendChild(el("span", "badge badge-kind-ocr", item.kind === "synth_text" ? "5-Cls Text" : "OCR"));
   }
   if (item.has_backup) {
     rightBadges.appendChild(el("span", "badge badge-edited", "Edited"));
@@ -702,6 +973,9 @@ function buildTileCard(item, index) {
     countText = `${pCount} port${pCount === 1 ? "" : "s"}`;
   } else if (item.kind === "hard_negative" && (item.label_count || 0) === 0) {
     countText = "0 labels (HN)";
+  } else if ((item.yolo_label_count || 0) === 0 && (item.ocr_text_count || 0) > 0) {
+    const oCount = item.ocr_text_count || 0;
+    countText = `${oCount} text box${oCount === 1 ? "" : "es"}`;
   } else {
     const lCount = item.yolo_label_count ?? item.label_count ?? 0;
     countText = `${lCount} label${lCount === 1 ? "" : "s"}`;
@@ -727,8 +1001,16 @@ function buildTileCard(item, index) {
   if ((item.gemini_object_count || 0) > 0) {
     submeta.appendChild(el("span", "mono", `· ${item.gemini_object_count} audited`));
   }
+  if ((item.ocr_text_count || 0) > 0 && (item.yolo_label_count || 0) > 0) {
+    submeta.appendChild(el("span", "mono", `· ${item.ocr_text_count} OCR`));
+  }
   if (item.has_pass1_overlay || item.has_pass2_overlay) {
-    const label = item.has_pass1_overlay && item.has_pass2_overlay ? "Pass 1/2" : (item.has_pass2_overlay ? "Pass 2" : "Pass 1");
+    const label =
+      item.has_pass1_overlay && item.has_pass2_overlay
+        ? "Pass 1/2"
+        : item.has_pass2_overlay
+          ? "Audit PNG"
+          : "Pass 1";
     submeta.appendChild(el("span", "overlay-tag-mini", label));
   }
   body.appendChild(submeta);
@@ -1392,10 +1674,12 @@ function chooseDefaultMode(detail) {
   const yoloCount = (detail.yolo_labels || []).length;
   const geminiCount = (detail.gemini_objects || []).length;
   const portCount = (detail.external_ports || []).length;
+  const ocrCount = (detail.ocr_tokens || []).length;
   if (detail.dataset === "external_port_examples" || (portCount > 0 && yoloCount === 0)) {
     return "ports";
   }
   if (yoloCount > 0) return "yolo";
+  if (ocrCount > 0) return "ocr";
   if (geminiCount > 0) return "gemini";
   return "yolo";
 }
@@ -1407,16 +1691,31 @@ function applyInspectorDetail(detail) {
 
   const badges = $("inspectorBadges");
   badges.textContent = "";
+  if (detail.origin === "synthetic") {
+    badges.appendChild(el("span", "badge badge-origin-synth", "Synthetic"));
+  }
   if (detail.brand_name || detail.brand) {
     badges.appendChild(el("span", `badge ${brandBadgeClass(detail.brand)}`, detail.brand_name || detail.brand));
   }
+  const shortModel = shortModelLabel(detail.brand_name, detail.model_name);
+  if (shortModel) {
+    badges.appendChild(el("span", "badge badge-model-mini", shortModel));
+  }
   if (detail.split) {
-    badges.appendChild(el("span", `badge ${detail.split === "val" ? "badge-split-val" : "badge-split-train"}`, formatSplit(detail.split)));
+    const splitCls =
+      detail.split === "eval"
+        ? "badge-split-eval"
+        : detail.split === "val"
+          ? "badge-split-val"
+          : "badge-split-train";
+    badges.appendChild(el("span", `badge ${splitCls}`, formatSplit(detail.split)));
   }
   if (detail.kind === "hard_negative") {
     badges.appendChild(el("span", "badge badge-kind-hn", "Hard Negative"));
   } else if (detail.kind === "external_ports") {
     badges.appendChild(el("span", "badge badge-kind-ports", "External Ports"));
+  } else if (detail.kind === "ocr_text" || detail.kind === "synth_text") {
+    badges.appendChild(el("span", "badge badge-kind-ocr", formatKind(detail.kind)));
   }
   if (detail.width && detail.height) {
     badges.appendChild(el("span", "badge badge-res tabular-nums", `${detail.width}×${detail.height} px`));
@@ -1440,6 +1739,9 @@ function applyInspectorDetail(detail) {
   const pass2Tab = $("layerModeTabs").querySelector('[data-mode="pass2"]');
   pass1Tab.hidden = !detail.overlay_urls?.pass1;
   pass2Tab.hidden = !detail.overlay_urls?.pass2;
+  if (pass2Tab) {
+    pass2Tab.textContent = detail.overlay_urls?.pass1 ? "Pass 2 PNG" : "Audit PNG";
+  }
 
   // Sidebar metadata
   renderSidebarMetadata(detail);
@@ -1463,12 +1765,18 @@ function renderSidebarMetadata(detail) {
   dl.textContent = "";
 
   const fields = [
+    ["Origin", detail.origin === "synthetic" ? "Synthetic Dataset" : "Real Schematic Scan"],
     ["Dataset", detail.dataset_name || detail.dataset || "—"],
-    ["Brand", detail.brand_name || detail.brand || "—"],
+    ["Brand / Model", detail.model_name && detail.model_name !== detail.brand_name
+      ? `${detail.brand_name} · ${detail.model_name}`
+      : (detail.brand_name || detail.brand || "—")],
     ["Split / Kind", `${formatSplit(detail.split)} · ${formatKind(detail.kind)}`],
     ["Resolution", detail.width && detail.height ? `${detail.width} × ${detail.height} px` : "—"],
     ["Source Schematic", basename(detail.source_schematic)],
   ];
+  if (detail.held_out_reason) {
+    fields.push(["Held-Out Reason", detail.held_out_reason]);
+  }
   if (Array.isArray(detail.crop_xywh) && detail.crop_xywh.length === 4) {
     const [cx, cy, cw, ch] = detail.crop_xywh;
     fields.push(["Crop Rect", `(${cx}, ${cy}) ${cw}×${ch}`]);
@@ -1567,7 +1875,7 @@ function syncModeTabsUI() {
   $("overlayControlsBar").hidden = isBakedPng;
 
   // Toggle visibility of mode-specific overlay toggles
-  $("toggleKeypoints").hidden = state.activeMode === "ports";
+  $("toggleKeypoints").hidden = state.activeMode === "ports" || state.activeMode === "ocr";
   const geminiHasJC = (getActiveDataSource()?.gemini_objects || []).some(
     (o) => o.cls === "junction" || o.cls === "crossing"
   );
@@ -1729,6 +2037,7 @@ function getEffectiveTableMode() {
   if (state.activeMode === "pass1" || state.activeMode === "pass2") {
     const d = state.currentDetail;
     if ((d?.gemini_objects || []).length > 0) return "gemini";
+    if ((d?.ocr_tokens || []).length > 0 && (d?.yolo_labels || []).length === 0) return "ocr";
     return "yolo";
   }
   return state.activeMode;
@@ -1748,12 +2057,16 @@ function getCurrentModeItems() {
   if (mode === "yolo") return src.yolo_labels || [];
   if (mode === "gemini") return src.gemini_objects || [];
   if (mode === "ports") return src.external_ports || [];
+  if (mode === "ocr") return state.currentDetail?.ocr_tokens || [];
   return [];
 }
 
 function getItemGroupKey(item, mode) {
   if (mode === "ports") {
     return "ext_port";
+  }
+  if (mode === "ocr") {
+    return String(item.category || "other").toLowerCase();
   }
   return String(item.cls || "unknown");
 }
@@ -1781,6 +2094,7 @@ function updateSidebarForMode() {
     yolo: "YOLO-Pose Labels",
     gemini: "Gemini Audited Objects",
     ports: "External Ports",
+    ocr: "OCR Text Tokens",
   };
   $("labelsTableHeading").textContent = headingMap[mode] || "Labels";
 
@@ -1795,7 +2109,7 @@ function updateSidebarForMode() {
   // Populate right-hand table class filter select
   populateSelect(
     $("tableFilterClass"),
-    mode === "ports" ? "All edges" : "All classes",
+    mode === "ports" ? "All ports" : mode === "ocr" ? "All categories" : "All classes",
     sortedGroups.map(([k, cnt]) => ({ value: k, label: `${k} (${cnt})` }))
   );
   $("tableFilterClass").value = state.tableClass;
@@ -1863,9 +2177,11 @@ function renderLabelsTable() {
   const cols =
     mode === "ports"
       ? ["#", "Pin #", "Label", "Type", "Pin (px)"]
-      : mode === "gemini"
-        ? ["#", "Class", "RefDes / Value / Part #", "BBox (px)"]
-        : ["#", "Class", "BBox (px)", "Pins"];
+      : mode === "ocr"
+        ? ["#", "Text", "Category", "Dir", "BBox (px)"]
+        : mode === "gemini"
+          ? ["#", "Class", "RefDes / Value / Part #", "BBox (px)"]
+          : ["#", "Class", "BBox (px)", "Pins"];
   for (const c of cols) {
     headRow.appendChild(el("th", "", c));
   }
@@ -1886,6 +2202,8 @@ function renderLabelsTable() {
         haystack += `${item.refdes || ""} ${item.value || ""} ${item.part_number || ""}`;
       } else if (mode === "ports") {
         haystack += `${item.pin_number || ""} ${item.label_name || item.label || ""} ${item.edge_side || ""} ${item.kind || ""}`;
+      } else if (mode === "ocr") {
+        haystack += `${item.text || ""} ${item.category || ""} ${item.orientation || ""} ${item.owner_component_id || ""}`;
       } else {
         const kps = getYoloKeypointsPx(item, imgW, imgH);
         haystack += kps.map((k) => k.name).join(" ");
@@ -1931,6 +2249,19 @@ function renderLabelsTable() {
       edgeTd.appendChild(badge);
       tr.appendChild(edgeTd);
       tr.appendChild(el("td", "tbl-bbox tabular-nums", `pin (${Math.round(item.x || 0)}, ${Math.round(item.y || 0)})`));
+    } else if (mode === "ocr") {
+      tr.appendChild(el("td", "tbl-refdes mono", item.text || "—"));
+      const catTd = document.createElement("td");
+      const badge = el("span", "tbl-cls-badge");
+      const dot = el("span", "cls-dot");
+      dot.style.background = classColor(item.category);
+      badge.appendChild(dot);
+      badge.appendChild(document.createTextNode(item.category || "other"));
+      catTd.appendChild(badge);
+      tr.appendChild(catTd);
+      tr.appendChild(el("td", "mono", `${item.orientation || "H"}${item.has_subscript ? " sub" : ""}`));
+      const [x0, y0, bw, bh] = getBBoxPx(item, imgW, imgH);
+      tr.appendChild(el("td", "tbl-bbox tabular-nums", `${Math.round(x0)},${Math.round(y0)} ${Math.round(bw)}×${Math.round(bh)}`));
     } else if (mode === "gemini") {
       const clsTd = document.createElement("td");
       const badge = el("span", "tbl-cls-badge");
@@ -2018,6 +2349,8 @@ function renderSvgOverlay() {
     renderGeminiSvg(svg, src.gemini_objects || [], imgW, imgH);
   } else if (mode === "ports") {
     renderPortsSvg(svg, src.external_ports || [], imgW, imgH);
+  } else if (mode === "ocr") {
+    renderOcrSvg(svg, detail.ocr_tokens || [], imgW, imgH);
   }
 
   // Re-apply current hover/selected highlight
@@ -2376,6 +2709,39 @@ function renderPortsSvg(svg, ports) {
   svg.appendChild(frag);
 }
 
+function renderOcrSvg(svg, tokens, imgW, imgH) {
+  const frag = document.createDocumentFragment();
+  tokens.forEach((tok, arrIdx) => {
+    if (!isItemVisibleOnCanvas(tok, "ocr")) return;
+    const idx = tok.index ?? arrIdx;
+    const cat = String(tok.category || "other").toLowerCase();
+    const color = classColor(cat);
+    const [x0, y0, bw, bh] = getBBoxPx(tok, imgW, imgH);
+
+    const g = svgEl("g", { class: "ov-item", "data-idx": String(idx) });
+    if (state.overlays.boxes) {
+      g.appendChild(svgEl("rect", {
+        class: "ov-box-halo",
+        x: x0, y: y0, width: bw, height: bh, rx: 2,
+      }));
+      g.appendChild(svgEl("rect", {
+        class: "ov-box",
+        x: x0, y: y0, width: bw, height: bh,
+        fill: color, "fill-opacity": "0.14",
+        stroke: color, rx: 2,
+      }));
+    }
+    if (state.overlays.tags) {
+      const dir = tok.orientation === "V" ? "[V] " : "";
+      const txt = tok.text && tok.text !== cat ? `${dir}${tok.text}` : `${dir}${cat}`;
+      g.appendChild(buildTagGroup(x0, y0, txt, color, y0 < 22));
+    }
+    attachSvgItemListeners(g, idx);
+    frag.appendChild(g);
+  });
+  svg.appendChild(frag);
+}
+
 // ---------------------------------------------------------------------------
 // Bidirectional Hover & Click Sync (SVG <-> Right-Hand Table)
 // ---------------------------------------------------------------------------
@@ -2424,6 +2790,10 @@ function describeItem(idx) {
 
   if (mode === "ports") {
     return `External Port #${idx}: pin ${item.pin_number || "—"} · ${item.label_name || item.label || "unnamed"} · pin (${Math.round(item.x || 0)}, ${Math.round(item.y || 0)} px)`;
+  }
+  if (mode === "ocr") {
+    const [x0, y0, bw, bh] = getBBoxPx(item, imgW, imgH);
+    return `OCR #${idx}: "${item.text || ""}" (${item.category || "other"}, ${item.orientation || "H"}) · bbox (${Math.round(x0)}, ${Math.round(y0)}, ${Math.round(bw)}×${Math.round(bh)} px)`;
   }
   if (mode === "gemini") {
     const [x0, y0, bw, bh] = getBBoxPx(item, imgW, imgH);
@@ -2536,8 +2906,8 @@ function getPinNamesForClass(cls) {
 }
 
 function getEditableLayers(detail) {
-  if (!detail) return [];
-  if (Array.isArray(detail.editable_layers) && detail.editable_layers.length > 0) {
+  if (!detail || detail.editable === false) return [];
+  if (Array.isArray(detail.editable_layers)) {
     return detail.editable_layers;
   }
   const layers = [];
@@ -2578,6 +2948,10 @@ function updateTabCountsUI() {
   $("tabCountYolo").textContent = String((src?.yolo_labels || []).length);
   $("tabCountGemini").textContent = String((src?.gemini_objects || []).length);
   $("tabCountPorts").textContent = String((src?.external_ports || []).length);
+  const ocrBadge = $("tabCountOcr");
+  if (ocrBadge) {
+    ocrBadge.textContent = String((state.currentDetail?.ocr_tokens || []).length);
+  }
 }
 
 function formatDraftRawYoloTxt() {
@@ -4302,6 +4676,7 @@ async function copyText(text) {
 function resetAllFilters() {
   state.filters.dataset = "";
   state.filters.brand = "";
+  state.filters.model = "";
   state.filters.split = "";
   state.filters.kind = "";
   state.filters.cls = "";
@@ -4313,6 +4688,14 @@ function resetAllFilters() {
 }
 
 function wireEvents() {
+  // Origin Scope Tabs (Real Schematics | Synthetic Datasets | All Data)
+  $("originTabs").addEventListener("click", (e) => {
+    const tab = e.target.closest(".origin-tab");
+    if (!tab || !tab.dataset.origin) return;
+    switchOrigin(tab.dataset.origin);
+  });
+  $("btnRefreshCatalog").addEventListener("click", refreshCatalogFromServer);
+
   // Prevent form submission reload
   $("filterForm").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -4336,6 +4719,7 @@ function wireEvents() {
   const selectBindings = [
     ["filterDataset", "dataset"],
     ["filterBrand", "brand"],
+    ["filterModel", "model"],
     ["filterSplit", "split"],
     ["filterKind", "kind"],
     ["filterClass", "cls"],
@@ -4343,6 +4727,12 @@ function wireEvents() {
   for (const [id, key] of selectBindings) {
     $(id).addEventListener("change", (e) => {
       state.filters[key] = e.target.value;
+      if (key === "brand") {
+        state.filters.model = "";
+      } else if (key === "model" && e.target.value) {
+        const md = state.summary?.models?.find((m) => m.id === e.target.value);
+        if (md && md.brand) state.filters.brand = md.brand;
+      }
       state.filters.page = 1;
       syncFilterControls();
       writeFiltersToUrl();

@@ -112,31 +112,53 @@ print(json.dumps({
     assert res["heavy_on_import"] == []
     assert res["loaded_after_summary"] is True
     assert res["cv2_after_summary"] is False, "Summary/metadata queries should not need cv2"
-    assert res["total_tiles"] == 236
+    assert res["total_tiles"] >= 5000
     assert res["first_load_ms"] < 300.0, f"First catalog load took {res['first_load_ms']} ms (> 300ms)"
 
 
 # ---------------------------------------------------------------------------
-# 2. GET /api/training-data/summary
+# 2. GET /api/training-data/summary (unified catalog, real vs synthetic separation)
 # ---------------------------------------------------------------------------
 
 def test_summary_endpoint_schema_and_counts(client: TestClient):
+    # Full catalog (origin=all)
     resp = client.get("/api/training-data/summary")
     assert resp.status_code == 200
     data = resp.json()
 
-    assert data["total_tiles"] == 236
-    assert data["total_yolo_labels"] > 1000
-    assert data["total_gemini_objects"] > 1000
+    assert data["origin"] == "all"
+    assert data["origins"]["real"] >= 1400
+    assert data["origins"]["synthetic"] >= 3900
+    assert data["origins"]["all"] == data["origins"]["real"] + data["origins"]["synthetic"] == data["total_tiles"]
+    assert data["total_yolo_labels"] > 100000
+    assert data["total_gemini_objects"] > 15000
     assert data["total_external_ports"] >= 40
+    assert data["total_ocr_texts"] > 50000
 
     ds_by_id = {d["id"]: d for d in data["datasets"]}
-    assert set(ds_by_id.keys()) == {
+    expected_real = {
+        "tiles_1000_gt",
         "multi_brand_tiles",
+        "new_brand_tiles",
         "yamaha_tiles",
-        "gemini_ic_tiles",
+        "gemini_ocr_dataset",
         "external_port_examples",
+        "self_improve_staging",
     }
+    expected_synth = {
+        "gemini_ic_tiles",
+        "synth_pose_circuits",
+        "synth_text_tiles",
+    }
+    assert expected_real.issubset(ds_by_id.keys())
+    assert expected_synth.issubset(ds_by_id.keys())
+
+    assert ds_by_id["tiles_1000_gt"]["count"] == 1000
+    assert ds_by_id["tiles_1000_gt"]["train"] == 900
+    assert ds_by_id["tiles_1000_gt"]["val"] == 80
+    assert ds_by_id["tiles_1000_gt"]["eval"] == 20
+    assert ds_by_id["tiles_1000_gt"]["origin"] == "real"
+
     assert ds_by_id["multi_brand_tiles"]["count"] == 172
     assert ds_by_id["multi_brand_tiles"]["train"] == 150
     assert ds_by_id["multi_brand_tiles"]["val"] == 22
@@ -146,26 +168,44 @@ def test_summary_endpoint_schema_and_counts(client: TestClient):
     assert ds_by_id["yamaha_tiles"]["val"] == 8
 
     assert ds_by_id["gemini_ic_tiles"]["count"] == 12
-    assert ds_by_id["gemini_ic_tiles"]["train"] == 12
-    assert ds_by_id["gemini_ic_tiles"]["val"] == 0
+    assert ds_by_id["gemini_ic_tiles"]["origin"] == "synthetic"
 
     assert ds_by_id["external_port_examples"]["count"] == 8
     assert ds_by_id["external_port_examples"]["val"] == 8
 
-    assert sum(d["count"] for d in data["datasets"]) == data["total_tiles"]
-    assert sum(b["count"] for b in data["brands"]) == data["total_tiles"]
-    assert sum(s["count"] for s in data["splits"]) == data["total_tiles"]
-    assert sum(k["count"] for k in data["kinds"]) == data["total_tiles"]
+    assert ds_by_id["synth_pose_circuits"]["origin"] == "synthetic"
+    assert ds_by_id["synth_pose_circuits"]["count"] >= 1900
+    assert ds_by_id["synth_text_tiles"]["origin"] == "synthetic"
+    assert ds_by_id["synth_text_tiles"]["count"] == 2000
 
-    brands_by_id = {b["id"]: b for b in data["brands"]}
-    assert brands_by_id["pioneer"]["name"] == "Pioneer SX-550"
-    assert brands_by_id["yamaha"]["name"] == "Yamaha CR-620"
-    assert brands_by_id["toshiba"]["name"] == "Toshiba SA-725"
+    # Strict facet sum invariants across all 3 origins
+    for origin_scope in ("all", "real", "synthetic"):
+        sc = client.get("/api/training-data/summary", params={"origin": origin_scope}).json()
+        assert sc["origin"] == origin_scope
+        assert sc["total_tiles"] == sc["origins"][origin_scope]
+        assert sum(d["count"] for d in sc["datasets"]) == sc["total_tiles"]
+        assert sum(b["count"] for b in sc["brands"]) == sc["total_tiles"]
+        assert sum(m["count"] for m in sc["models"]) == sc["total_tiles"]
+        assert sum(s["count"] for s in sc["splits"]) == sc["total_tiles"]
+        assert sum(k["count"] for k in sc["kinds"]) == sc["total_tiles"]
+        assert sum(c["count"] for c in sc["classes"]) == sc["total_yolo_labels"]
 
-    kinds_by_id = {k["id"]: k["count"] for k in data["kinds"]}
-    assert kinds_by_id["external_ports"] == 8
-    assert kinds_by_id["hard_negative"] == 30  # 22 multi_brand + 8 yamaha
-    assert kinds_by_id["circuit"] == 198
+    # Real scope keeps real brands & models cleanly separated from synthetic
+    real_data = client.get("/api/training-data/summary", params={"origin": "real"}).json()
+    real_brands = {b["id"]: b for b in real_data["brands"]}
+    assert set(real_brands.keys()) == {"pioneer", "yamaha", "toshiba"}
+    assert real_brands["pioneer"]["name"] == "Pioneer"
+    assert real_brands["yamaha"]["name"] == "Yamaha"
+    assert real_brands["toshiba"]["name"] == "Toshiba"
+    assert len(real_brands["pioneer"]["models"]) == 6
+    assert len(real_brands["yamaha"]["models"]) == 4
+    assert len(real_brands["toshiba"]["models"]) == 4
+
+    # Synthetic scope excludes real brands
+    synth_data = client.get("/api/training-data/summary", params={"origin": "synthetic"}).json()
+    synth_brands = {b["id"]: b for b in synth_data["brands"]}
+    assert set(synth_brands.keys()) == {"gemini_ic", "synthetic"}
+    assert "pioneer" not in synth_brands
 
     # Canonical 26 classes & pin names from backend.vision_model.schema
     classes = data["classes"]
@@ -179,17 +219,21 @@ def test_summary_endpoint_schema_and_counts(client: TestClient):
 
 
 # ---------------------------------------------------------------------------
-# 3. GET /api/training-data/items (filtering, search, pagination)
+# 3. GET /api/training-data/items (filtering, origin separation, search, pagination)
 # ---------------------------------------------------------------------------
 
 def test_items_pagination_and_item_schema(client: TestClient):
+    summary = client.get("/api/training-data/summary").json()
+    total_all = summary["total_tiles"]
+
     resp = client.get("/api/training-data/items", params={"page": 1, "page_size": 24})
     assert resp.status_code == 200
     body = resp.json()
-    assert body["total"] == 236
+    assert body["total"] == total_all
     assert body["page"] == 1
     assert body["page_size"] == 24
-    assert body["pages"] == 10
+    expected_pages = (total_all + 23) // 24
+    assert body["pages"] == expected_pages
     assert len(body["items"]) == 24
 
     required_keys = {
@@ -197,8 +241,13 @@ def test_items_pagination_and_item_schema(client: TestClient):
         "tile_id",
         "dataset",
         "dataset_name",
+        "origin",
+        "task",
+        "editable",
         "brand",
         "brand_name",
+        "schematic_id",
+        "model_name",
         "split",
         "kind",
         "source_schematic",
@@ -209,6 +258,7 @@ def test_items_pagination_and_item_schema(client: TestClient):
         "yolo_label_count",
         "gemini_object_count",
         "external_port_count",
+        "ocr_text_count",
         "class_counts",
         "part_numbers",
         "refdes_list",
@@ -225,16 +275,17 @@ def test_items_pagination_and_item_schema(client: TestClient):
     assert first["image_url"].endswith("/image?variant=raw")
     assert first["thumb_url"].endswith("/image?variant=raw&thumb=420")
 
-    # Last page has remainder: 236 - 9*24 = 20
-    resp_last = client.get("/api/training-data/items", params={"page": 10, "page_size": 24})
+    # Last page has exact remainder
+    resp_last = client.get("/api/training-data/items", params={"page": expected_pages, "page_size": 24})
     assert resp_last.status_code == 200
-    assert len(resp_last.json()["items"]) == 20
+    expected_rem = total_all - (expected_pages - 1) * 24
+    assert len(resp_last.json()["items"]) == expected_rem
 
     # Out-of-range page returns empty items cleanly
-    resp_oob = client.get("/api/training-data/items", params={"page": 99, "page_size": 24})
+    resp_oob = client.get("/api/training-data/items", params={"page": 999, "page_size": 24})
     assert resp_oob.status_code == 200
     assert resp_oob.json()["items"] == []
-    assert resp_oob.json()["total"] == 236
+    assert resp_oob.json()["total"] == total_all
 
     # page_size > 100 rejected by FastAPI Query validation
     resp_bad = client.get("/api/training-data/items", params={"page_size": 500})
@@ -242,6 +293,23 @@ def test_items_pagination_and_item_schema(client: TestClient):
 
 
 def test_items_filters_and_search(client: TestClient):
+    # Strict origin separation: real vs synthetic
+    r_real = client.get("/api/training-data/items", params={"origin": "real", "page_size": 50})
+    assert r_real.status_code == 200
+    assert r_real.json()["total"] >= 1400
+    assert all(it["origin"] == "real" for it in r_real.json()["items"])
+
+    r_syn = client.get("/api/training-data/items", params={"origin": "synthetic", "page_size": 50})
+    assert r_syn.status_code == 200
+    assert r_syn.json()["total"] >= 3900
+    assert all(it["origin"] == "synthetic" for it in r_syn.json()["items"])
+
+    # Filter by brand + receiver model
+    r_model = client.get("/api/training-data/items", params={"origin": "real", "brand": "yamaha", "model": "yamaha_cr1020"})
+    assert r_model.status_code == 200
+    assert r_model.json()["total"] >= 100
+    assert all(it["brand"] == "yamaha" and it["schematic_id"] == "yamaha_cr1020" for it in r_model.json()["items"])
+
     # Filter by dataset
     r_ep = client.get("/api/training-data/items", params={"dataset": "external_port_examples"})
     assert r_ep.status_code == 200
@@ -261,15 +329,21 @@ def test_items_filters_and_search(client: TestClient):
         assert it["split"] == "val"
         assert it["kind"] == "circuit"
 
-    # Filter by hard_negative
-    r_hn = client.get("/api/training-data/items", params={"kind": "hard_negative", "page_size": 100})
+    # Filter by held-out eval split (tiles_1000_gt)
+    r_eval = client.get("/api/training-data/items", params={"dataset": "tiles_1000_gt", "split": "eval"})
+    assert r_eval.status_code == 200
+    assert r_eval.json()["total"] == 20
+    assert all(it["split"] == "eval" for it in r_eval.json()["items"])
+
+    # Filter by hard_negative on multi_brand_tiles + yamaha_tiles
+    r_hn = client.get("/api/training-data/items", params={"dataset": "multi_brand_tiles", "kind": "hard_negative", "page_size": 100})
     assert r_hn.status_code == 200
-    assert r_hn.json()["total"] == 30
+    assert r_hn.json()["total"] == 22
     assert all(it["label_count"] == 0 for it in r_hn.json()["items"])
 
     # Filter by component class name & numeric ID
-    r_cls_name = client.get("/api/training-data/items", params={"cls": "ic", "page_size": 100})
-    r_cls_id = client.get("/api/training-data/items", params={"cls": "15", "page_size": 100})
+    r_cls_name = client.get("/api/training-data/items", params={"origin": "real", "cls": "ic", "page_size": 100})
+    r_cls_id = client.get("/api/training-data/items", params={"origin": "real", "cls": "15", "page_size": 100})
     assert r_cls_name.status_code == 200
     assert r_cls_id.status_code == 200
     assert r_cls_name.json()["total"] > 0
@@ -281,11 +355,11 @@ def test_items_filters_and_search(client: TestClient):
     assert r_part.json()["total"] >= 2
     assert any(it["item_id"] == "multi_brand_tiles:pioneer_val_01_am_ic_ha1138" for it in r_part.json()["items"])
 
-    # Search by external port label
+    # Search by external port label (matches across external_port_examples + OCR/tiles_1000_gt)
     r_port = client.get("/api/training-data/items", params={"q": "25 S.MET"})
     assert r_port.status_code == 200
-    assert r_port.json()["total"] == 1
-    assert r_port.json()["items"][0]["item_id"] == "external_port_examples:pioneer_mut_pins_20_26"
+    assert r_port.json()["total"] >= 1
+    assert any(it["item_id"] == "external_port_examples:pioneer_mut_pins_20_26" for it in r_port.json()["items"])
 
     # Non-matching query returns 0 cleanly
     r_none = client.get("/api/training-data/items", params={"q": "no_such_part_xyz_99999"})
@@ -305,8 +379,11 @@ def test_item_detail_multi_brand_circuit_and_hard_negative(client: TestClient):
     d = resp.json()
 
     assert d["item_id"] == item_id
+    assert d["origin"] == "real"
     assert d["brand"] == "pioneer"
-    assert d["brand_name"] == "Pioneer SX-550"
+    assert d["brand_name"] == "Pioneer"
+    assert d["schematic_id"] == "pioneer_sx550"
+    assert d["model_name"] == "Pioneer SX-550"
     assert d["width"] > 0 and d["height"] > 0
     assert len(d["crop_xywh"]) == 4
     assert d["has_pass1_overlay"] is True
@@ -382,8 +459,10 @@ def test_item_detail_yamaha_gemini_ic_and_external_ports(client: TestClient):
     assert r_yt.status_code == 200
     yt = r_yt.json()
     assert yt["dataset"] == "yamaha_tiles"
+    assert yt["origin"] == "real"
     assert yt["brand"] == "yamaha"
-    assert yt["brand_name"] == "Yamaha CR-620"
+    assert yt["brand_name"] == "Yamaha"
+    assert yt["model_name"] == "Yamaha CR-620"
     assert yt["width"] == 1120 and yt["height"] == 1120
     assert yt["gemini_object_count"] == 7
     assert yt["has_pass1_overlay"] is True and yt["has_pass2_overlay"] is True
@@ -412,8 +491,10 @@ def test_item_detail_yamaha_gemini_ic_and_external_ports(client: TestClient):
     assert r_ep.status_code == 200
     ep = r_ep.json()
     assert ep["dataset"] == "external_port_examples"
+    assert ep["origin"] == "real"
     assert ep["brand"] == "pioneer"
-    assert ep["brand_name"] == "Pioneer SX-550"
+    assert ep["brand_name"] == "Pioneer"
+    assert ep["model_name"] == "Pioneer SX-550"
     assert ep["kind"] == "external_ports"
     assert ep["width"] == 2550 and ep["height"] == 560
     assert ep["external_port_count"] == 6
@@ -432,6 +513,63 @@ def test_item_detail_yamaha_gemini_ic_and_external_ports(client: TestClient):
     assert p0["y"] == pytest.approx(279.5, abs=0.1)
     assert p0["norm_x"] == pytest.approx(257.0 / 2550.0, abs=1e-4)
     assert p0["norm_y"] == pytest.approx(279.5 / 560.0, abs=1e-4)
+
+
+def test_item_detail_unified_new_datasets_and_readonly_protection(client: TestClient):
+    # 1. tiles_1000_gt: YOLO-Pose + Gemini components/pins + OCR texts
+    r_t1k = client.get("/api/training-data/items/tiles_1000_gt:pioneer_sx3700_tr_001")
+    assert r_t1k.status_code == 200
+    t1k = r_t1k.json()
+    assert t1k["origin"] == "real"
+    assert t1k["brand"] == "pioneer"
+    assert t1k["brand_name"] == "Pioneer"
+    assert t1k["schematic_id"] == "pioneer_sx3700"
+    assert t1k["model_name"] == "Pioneer SX-3700"
+    assert t1k["editable"] is True
+    assert t1k["editable_layers"] == ["yolo"]
+    assert len(t1k["yolo_labels"]) == t1k["yolo_label_count"] > 0
+    assert len(t1k["gemini_objects"]) == t1k["gemini_object_count"] > 0
+    assert len(t1k["ocr_tokens"]) == t1k["ocr_text_count"] > 0
+    assert all("px_bbox" in tok and "text" in tok for tok in t1k["ocr_tokens"])
+
+    # 2. gemini_ocr_dataset: OCR tokens hydrated, read-only enforced
+    ocr_list = client.get("/api/training-data/items", params={"dataset": "gemini_ocr_dataset", "origin": "real", "page_size": 1}).json()["items"]
+    assert len(ocr_list) == 1
+    r_ocr = client.get(f"/api/training-data/items/{ocr_list[0]['item_id']}")
+    assert r_ocr.status_code == 200
+    ocr = r_ocr.json()
+    assert ocr["origin"] == "real"
+    assert ocr["editable"] is False
+    assert ocr["editable_layers"] == []
+    assert len(ocr["ocr_tokens"]) == ocr["ocr_text_count"] > 0
+
+    # Read-only edit rejected cleanly with 400
+    r_ro = client.put(f"/api/training-data/items/{ocr['item_id']}/labels", json={"yolo_boxes": []})
+    assert r_ro.status_code == 400
+
+    # 3. synth_text_tiles: 5-class YOLO-Text parsed into ocr_tokens (NOT 26-class yolo_labels!)
+    st_list = client.get("/api/training-data/items", params={"dataset": "synth_text_tiles", "origin": "synthetic", "page_size": 1}).json()["items"]
+    assert len(st_list) == 1
+    r_st = client.get(f"/api/training-data/items/{st_list[0]['item_id']}")
+    assert r_st.status_code == 200
+    st = r_st.json()
+    assert st["origin"] == "synthetic"
+    assert st["editable"] is False
+    assert st["yolo_labels"] == []
+    assert len(st["ocr_tokens"]) == st["ocr_text_count"] > 0
+    assert st["ocr_tokens"][0]["category"].startswith("text_")
+    assert st["raw_yolo_txt"].strip() != ""
+
+    # 4. synth_pose_circuits: synthetic 26-class pose tile
+    sp_list = client.get("/api/training-data/items", params={"dataset": "synth_pose_circuits", "origin": "synthetic", "kind": "synth_circuit", "page_size": 1}).json()["items"]
+    assert len(sp_list) == 1
+    r_sp = client.get(f"/api/training-data/items/{sp_list[0]['item_id']}")
+    assert r_sp.status_code == 200
+    sp = r_sp.json()
+    assert sp["origin"] == "synthetic"
+    assert sp["brand"] == "synthetic"
+    assert sp["editable"] is False
+    assert len(sp["yolo_labels"]) == sp["yolo_label_count"] > 0
 
 
 # ---------------------------------------------------------------------------

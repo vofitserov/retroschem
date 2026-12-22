@@ -1,0 +1,125 @@
+"""
+Unified dataset-building and tile-labeling dispatchers for all three RetroSchem models:
+  - `pose`  — 26-class YOLOv11n-Pose (`build_dataset_v8_tiles1000.py`)
+  - `text`  — 5-class YOLOv11n-Text (`build_text_det_dataset_v3.py`)
+  - `ocr`   — 47-char ElectronicsCRNN (`build_ocr_dataset_v5.py`)
+
+Also wraps tile extraction (`generate_1000_overlapping_tiles.py`) and Gemini ground-truth
+labeling (`tools/label_tiles.py`, `tools/build_transistor_gt.py`, `tools/build_check_set.py`)
+behind one consistent Python + CLI interface.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+from .config import REPO_ROOT, TRAINING_ROOT
+
+DATASET_BUILDERS: Dict[str, Dict[str, str]] = {
+    "pose": {
+        "script": "training/build_dataset_v8_tiles1000.py",
+        "output_dir": "training/self_improve_staging/dataset_v8",
+        "description": "26-class YOLOv11n-Pose leak-free dataset from tiles_1000_gt + specialist synthetics.",
+    },
+    "text": {
+        "script": "training/build_text_det_dataset_v3.py",
+        "output_dir": "training/dataset_text_v3",
+        "description": "5-class YOLOv11n-Text leak-free dataset (tiles_1000_gt + gemini_ocr + synthetic text).",
+    },
+    "ocr": {
+        "script": "training/build_ocr_dataset_v5.py",
+        "output_dir": "training/ocr_dataset_v5",
+        "description": "47-char ElectronicsCRNN packed crop dataset (tiles_1000_gt + gemini_ocr + vintage synth).",
+    },
+}
+
+LABELING_TARGETS: Dict[str, Dict[str, str]] = {
+    "tiles": {
+        "script": "tools/label_tiles.py",
+        "description": "2-pass Gemini + adjudication + zoom ground-truth labeling for schematic tiles.",
+    },
+    "transistors": {
+        "script": "tools/build_transistor_gt.py",
+        "description": "Transistor orientation & pin-exit-side GT + native-res zoom verification.",
+    },
+    "checkset": {
+        "script": "tools/build_check_set.py",
+        "description": "3-way adjudicated component + connectivity GT for held-out check_set_v1.",
+    },
+    "qa": {
+        "script": "tools/qa_tiles1000.py",
+        "description": "Audit tiles_1000_gt label quality, pin counts, and zero-leakage invariants.",
+    },
+}
+
+TILE_EXTRACTOR_SCRIPT = "training/generate_1000_overlapping_tiles.py"
+
+
+def resolve_python(prefer_train_venv: bool = False) -> str:
+    """Return the appropriate venv Python interpreter (`.venv` for data/eval, `.venv-train` for MPS)."""
+    candidates: List[Path] = []
+    if prefer_train_venv:
+        candidates.append(REPO_ROOT / ".venv-train" / "bin" / "python")
+    candidates.append(REPO_ROOT / ".venv" / "bin" / "python")
+    for p in candidates:
+        if p.is_file():
+            return str(p)
+    return sys.executable
+
+
+def _run_script(
+    script_rel: str,
+    extra_args: Sequence[str] = (),
+    *,
+    prefer_train_venv: bool = False,
+    dry_run: bool = False,
+) -> int:
+    script_path = REPO_ROOT / script_rel
+    if not script_path.is_file():
+        raise FileNotFoundError(f"Pipeline script not found: {script_path}")
+    cmd = [resolve_python(prefer_train_venv=prefer_train_venv), str(script_path), *extra_args]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    print(f"[pipeline] $ {' '.join(cmd)}", flush=True)
+    if dry_run:
+        return 0
+    proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env)
+    return int(proc.returncode)
+
+
+def build_dataset(
+    model: str,
+    extra_args: Sequence[str] = (),
+    *,
+    dry_run: bool = False,
+) -> int:
+    """Build the leak-free training dataset for `pose`, `text`, `ocr`, or `all`."""
+    targets = ["pose", "text", "ocr"] if model == "all" else [model]
+    for tgt in targets:
+        if tgt not in DATASET_BUILDERS:
+            raise ValueError(f"Unknown dataset model {tgt!r}; expected one of {sorted(DATASET_BUILDERS)} or 'all'")
+        rc = _run_script(DATASET_BUILDERS[tgt]["script"], extra_args=extra_args, dry_run=dry_run)
+        if rc != 0:
+            return rc
+    return 0
+
+
+def extract_tiles(extra_args: Sequence[str] = (), *, dry_run: bool = False) -> int:
+    """Generate overlapping IC-safe real schematic tiles from `schematics/`."""
+    return _run_script(TILE_EXTRACTOR_SCRIPT, extra_args=extra_args, dry_run=dry_run)
+
+
+def run_labeling(
+    target: str,
+    extra_args: Sequence[str] = (),
+    *,
+    dry_run: bool = False,
+) -> int:
+    """Run Gemini ground-truth labeling or QA (`tiles`, `transistors`, `checkset`, `qa`)."""
+    if target not in LABELING_TARGETS:
+        raise ValueError(f"Unknown labeling target {target!r}; expected one of {sorted(LABELING_TARGETS)}")
+    return _run_script(LABELING_TARGETS[target]["script"], extra_args=extra_args, dry_run=dry_run)

@@ -67,40 +67,11 @@ class Labels(BaseModel):
     connections: List[Net]
 
 
-BASE_PROMPT = """You are an expert analog electronics engineer reading a cropped tile from a 1970s {model} stereo receiver service-manual schematic. Produce exhaustive, careful ground truth.
-
-ELEMENTS - list EVERY complete electronic component symbol in the tile:
-- Types: res, varres (potentiometer/trimmer, arrow or wiper), cap, varcap (trimmer/variable cap with arrow), polcap (electrolytic, has + mark or curved plate), ind (single coil), transformer (2+ coupled windings / IF can grouped as ONE element, set winding_count), crystal (quartz crystal or ceramic filter/resonator, e.g. T103, Z101, CF101, X1), antenna, diode, zener, npn, pnp, njf, pjf, nmos, pmos, opamp (triangle amplifier), opamp2 (dual op-amp package drawn as one), ic (rectangular IC/hybrid), voltage (battery/source), current, gnd (ground symbol), switch, ext_port (board-edge terminal post / connector pin where a wire leaves the board), other (lamps, fuses, meters, jacks, VFD tubes...).
-- Transistor polarity: arrow on the emitter pointing OUT = npn, pointing IN = pnp.
-- Do NOT list text, voltage callouts (e.g. red '12.5V'), junction dots, wire crossings, block outlines, or dotted boundary lines as components.
-- refdes / value / part_number: copy ONLY text printed next to that component. Never guess or auto-number.
-- Coordinates: center of the symbol itself (not its label), normalized to the tile width/height.
-- is_partial_on_border: true if the symbol is cut by the tile edge.
-
-CONNECTIONS - every electrical net inside the tile that joins 2+ listed elements:
-- Wires crossing without a junction dot are NOT connected (unless drawn as a T).
-- Ignore wires leaving the tile. Include gnd symbols as members when wired.
-Return JSON matching the schema."""
-
-ADJUDICATE_PROMPT = """You are adjudicating ground truth for this schematic tile ({model}). Below are THREE candidate element lists:
-  A and B: two independent expert labelings (usually right, sometimes miss small parts).
-  P: an automatic recognizer's detections (UNVERIFIED - contains both real parts other labelers missed AND false positives).
-
-Produce the FINAL, corrected labeling:
-- Look at the image for EVERY candidate. Keep an element only if you can see its symbol. Add any real element all three missed.
-- Merge duplicates (same symbol at nearly the same location). Use the precise symbol-center coordinates.
-- Resolve type disagreements by looking closely (npn vs pnp arrow direction, cap vs polcap '+' mark, res vs varres arrow, crystal vs cap).
-- refdes/value/part_number: only printed text, never invented. Set confidence low for anything uncertain.
-- Then trace the FINAL connections between your final element ids (crossing without a dot = not connected).
-
-A = {a}
-
-B = {b}
-
-P = {p}
-
-Return JSON matching the schema."""
-
+from training.pipeline.gemini_client import build_gemini_client as _build_shared_client
+from training.pipeline.prompts import (
+    CHECKSET_ADJUDICATE_PROMPT as ADJUDICATE_PROMPT,
+    CHECKSET_BASE_PROMPT as BASE_PROMPT,
+)
 
 _CLIENT = None
 
@@ -109,11 +80,7 @@ def _client():
     """One shared client (a temporary client gets closed when garbage-collected mid-request)."""
     global _CLIENT
     if _CLIENT is None:
-        import certifi
-        from google import genai
-
-        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
-        _CLIENT = genai.Client(enterprise=True, project=PROJECT, location="global")
+        _CLIENT = _build_shared_client(project=PROJECT, location="global")
     return _CLIENT
 
 

@@ -735,15 +735,25 @@ def download_paid_schematic(
 # ---------------------------------------------------------------------------
 
 @app.get("/api/training-data/summary")
-def get_training_data_summary() -> Dict[str, Any]:
-    """Return aggregated counts, datasets, brands, splits, kinds, and canonical YOLO-pose classes."""
-    return training_catalog.get_summary()
+def get_training_data_summary(
+    origin: Optional[str] = Query(None, description="Filter scope: 'real', 'synthetic', or 'all'"),
+) -> Dict[str, Any]:
+    """Return aggregated counts, origins, datasets, brands, models, splits, kinds, and canonical YOLO-pose classes."""
+    return training_catalog.get_summary(origin=origin)
+
+
+@app.post("/api/training-data/catalog/refresh")
+def refresh_training_data_catalog() -> Dict[str, Any]:
+    """Rebuild training/catalog.json from disk and return the refreshed catalog summary."""
+    return training_catalog.refresh_catalog()
 
 
 @app.get("/api/training-data/items")
 def list_training_data_items(
+    origin: Optional[str] = Query(None, description="Filter origin: 'real', 'synthetic', or 'all'"),
     dataset: Optional[str] = Query(None),
     brand: Optional[str] = Query(None),
+    model: Optional[str] = Query(None, description="Filter by receiver schematic_id / synthetic subtype"),
     split: Optional[str] = Query(None),
     kind: Optional[str] = Query(None),
     cls: Optional[str] = Query(None),
@@ -751,10 +761,12 @@ def list_training_data_items(
     page: int = Query(1, ge=1),
     page_size: int = Query(24, ge=1, le=100),
 ) -> Dict[str, Any]:
-    """Filter and paginate real-schematic training tiles across all indexed datasets."""
+    """Filter and paginate training tiles across all unified real & synthetic datasets."""
     return training_catalog.list_items(
+        origin=origin,
         dataset=dataset,
         brand=brand,
+        model=model,
         split=split,
         kind=kind,
         cls=cls,
