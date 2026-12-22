@@ -321,12 +321,8 @@ def _detect_association_ghost_tokens(
     """
     Identify Layer-5 association-only token filters (WITHOUT modifying or removing any
     Layer-2 OCR tokens):
-      1. `ghost_tok_ids`:
-         - Cross-line vertical ghosts from the 90° CW pass whose tall bbox spans across
-           >= 2 vertically stacked horizontal labels (e.g. Toshiba 'R8' reading the left
-           edge of 'R115' + '820', or '2K' reading the right edge of 'R112' + '68K').
-         - Strongly horizontal-aspect low-confidence `V`/`V_DOWN` 2-char hallucinations
-           (e.g. wide `82x39` box misread as `'Im'` at `sc=0.41` over a resistor body).
+      1. `ghost_tok_ids`: reserved empty set (cross-line vertical ghost filter removed after
+         ablation).
       2. `ic_pin_tok_ids`:
          - Bare unitless 2-digit integers (`10..44`, `role='value', comp_hint=None`)
            sitting along a large IC/op-amp perimeter accompanied by pin-number digits,
@@ -335,66 +331,7 @@ def _detect_association_ghost_tokens(
     ghost_tok_ids: Set[int] = set()
     ic_pin_tok_ids: Set[int] = set()
 
-    horiz_toks = [
-        t for t in tokens
-        if t.direction == "H"
-        and t.bbox[2] > 1.10 * max(1, t.bbox[3])
-        and t.role in ("refdes", "value", "part_number", "multi_refdes", "other")
-    ]
-
-    for tok in tokens:
-        if tok.role not in ("refdes", "value"):
-            continue
-        tx, ty, tw, th = tok.bbox
-        tx1, ty1 = tx + tw, ty + th
-
-        # 1a. Aspect-contradictory low-conf vertical 2-char hallucination (e.g. 'Im' on 82x39 H box)
-        raw_s = (tok.raw_text or tok.text or "").strip()
-        if (
-            tok.direction in ("V", "V_DOWN")
-            and tw >= 1.50 * max(1, th)
-            and tok.score < 0.56
-            and len(raw_s) <= 2
-        ):
-            ghost_tok_ids.add(id(tok))
-            continue
-
-        # 1b. Cross-line vertical ghost spanning >= 2 vertically stacked horizontal tokens
-        is_tall_v = (th > 1.25 * max(1, tw)) or (tok.direction in ("V", "V_DOWN") and th > tw)
-        if is_tall_v and horiz_toks:
-            overlapped_h: List[AnnotatedTextToken] = []
-            for ht in horiz_toks:
-                if ht is tok:
-                    continue
-                hx, hy, hw, hh = ht.bbox
-                ix0, iy0 = max(tx, hx), max(ty, hy)
-                ix1, iy1 = min(tx1, hx + hw), min(ty1, hy + hh)
-                if ix1 > ix0 and iy1 > iy0:
-                    if (ix1 - ix0) >= 0.25 * min(tw, hw) and (iy1 - iy0) >= 0.25 * min(th, hh):
-                        overlapped_h.append(ht)
-            if len(overlapped_h) >= 2:
-                overlapped_h.sort(key=lambda t: t.cy)
-                # Confirm at least two overlapped horizontal tokens sit on distinct vertical rows
-                found_stack = False
-                for a_i in range(len(overlapped_h)):
-                    ha = overlapped_h[a_i]
-                    for b_i in range(a_i + 1, len(overlapped_h)):
-                        hb = overlapped_h[b_i]
-                        if abs(hb.cy - ha.cy) >= 0.50 * min(ha.bbox[3], hb.bbox[3]):
-                            # Require horizontal alignment between the stacked rows and clean domain/score superiority
-                            h_ov = min(ha.bbox[0] + ha.bbox[2], hb.bbox[0] + hb.bbox[2]) - max(ha.bbox[0], hb.bbox[0])
-                            has_dom = (ha.role in ("refdes", "value", "part_number")) or (hb.role in ("refdes", "value", "part_number"))
-                            max_h_sc = max(ha.score, hb.score)
-                            if h_ov > 0 and has_dom and (tok.score < 0.78 or max_h_sc > tok.score + 0.08):
-                                found_stack = True
-                                break
-                    if found_stack:
-                        break
-                if found_stack:
-                    ghost_tok_ids.add(id(tok))
-                    continue
-
-    # 2. IC / Op-Amp perimeter bare pin-number guard
+    # IC / Op-Amp perimeter bare pin-number guard
     ic_els = [
         e for e in elements
         if e.comp_type in ("ic", "opamp", "opamp2") and max(e.bbox[2], e.bbox[3]) >= 90
@@ -451,7 +388,7 @@ def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optio
         return None
 
     tok_extra = _get_token_extra(tok)
-    if tok_extra.get("dc_voltage_note") or tok_extra.get("gnd_hatch_artifact"):
+    if tok_extra.get("dc_voltage_note"):
         return None
     # Strictly filter DC voltage callouts ('1.5V', '3.1V', '2.4V', '5.6V') BEFORE crystal
     # frequency or passive value binding (only allowed on voltage/zener symbols)!
@@ -988,7 +925,17 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
             new_type = "opamp2"
         elif hint == "opamp" and old in ("ic", "opamp2"):
             new_type = "opamp"
-        elif hint == "ic" and old in ("opamp", "opamp2", "ic"):
+        elif (
+            hint == "ic"
+            and old in ("opamp", "opamp2")
+            and str(
+                (el.annotations or {}).get("ic_shape")
+                or (el.vector_evidence or {}).get("ic_shape")
+                or ""
+            ).lower()
+            != "triangle"
+        ):
+            # Preserve visually confirmed triangular op-amp symbols against generic 'ic' part hints
             new_type = "ic"
     elif source == "refdes":
         if hint == "varres" and old == "res":
@@ -1097,24 +1044,14 @@ def _auto_scale_search_radius(
     return search_radius
 
 
-def _suppress_gnd_hatch_and_dc_callouts(
+def _suppress_dc_voltage_callouts(
     elements: List[DetectedElement], tokens: List[AnnotatedTextToken]
 ) -> None:
-    """Demote GND hatch strokes misread as '77'/'777'/'7777' near GND symbols, and DC bias voltage
-    callouts ('3.1V', '2.4V', ...) near IC/transistor nodes rather than a genuine voltage/zener."""
-    _gnd_els = [el for el in elements if el.comp_type == "gnd"]
+    """Demote DC bias voltage callouts ('3.1V', '2.4V', ...) near IC/transistor nodes
+    rather than a genuine voltage/zener symbol."""
     _volt_zener_els = [el for el in elements if el.comp_type in ("voltage", "zener")]
     _ic_bjt_els = [el for el in elements if el.comp_type in ("ic", "opamp", "opamp2", "npn", "pnp", "njf", "pjf", "nmos", "pmos")]
     for tok in tokens:
-        t_clean = re.sub(r"[^A-Za-z0-9.+-]", "", (tok.raw_text or tok.text or "").strip())
-        if _gnd_els and re.fullmatch(r"7{2,4}", t_clean):
-            for gel in _gnd_els:
-                gw, gh = gel.bbox[2], gel.bbox[3]
-                if _token_element_distance(tok, gel)[0] <= max(48.0, 1.45 * max(gw, gh)):
-                    tok.role = "other"
-                    tok.comp_hint = None
-                    _set_token_extra(tok, {"gnd_hatch_artifact": True})
-                    break
         if tok.role == "value" and _get_token_extra(tok).get("dc_voltage_callout"):
             # Decimal voltage callouts are ONLY allowed on a tightly adjacent real zener/voltage
             # symbol strictly closer than any IC/transistor body; otherwise a DC bias callout.
@@ -2198,7 +2135,7 @@ def annotate_elements_with_ocr(
     search_radius = _auto_scale_search_radius(elements, search_radius, _is_large_sheet_cluster)
 
     # --- Token pre-conditioning ---
-    _suppress_gnd_hatch_and_dc_callouts(elements, tokens)
+    _suppress_dc_voltage_callouts(elements, tokens)
     # Guard split electrolytic voltage-rating tokens ('16', '25', '/25') adjacent to cap tokens
     _guard_adjacent_cap_voltage_tokens(tokens)
     # Disambiguate contextual European RKM sub-ohm values (e.g. 'R47' -> '0.47' beside 'R721')
@@ -2213,9 +2150,8 @@ def annotate_elements_with_ocr(
     # Ensure stacked multi_refdes + part_number pairs are linked even for manually built tokens
     _link_stacked_multi_refdes(tokens)
 
-    # Association-only ghost guards (never alter extracted tokens or no_text_bin):
-    # text-interior tiny `vec_*` false positives, cross-line vertical / aspect-contradictory
-    # ghosts, and bare 2-digit IC perimeter pin numbers.
+    # Association-only guards (never alter extracted tokens or no_text_bin):
+    # text-interior tiny `vec_*` false positives and bare 2-digit IC perimeter pin numbers.
     vec_ghost_ids = _detect_text_interior_vec_ghosts(elements, tokens)
     ghost_tok_ids, ic_pin_tok_ids = _detect_association_ghost_tokens(elements, tokens)
     ctx = _AnnotateCtx(

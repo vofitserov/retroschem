@@ -9,6 +9,7 @@ import pytest
 from backend.ocr.associate import (
     _auto_scale_search_radius,
     _compatibility_weight,
+    _refine_comp_type_from_evidence,
     annotate_elements_with_ocr,
 )
 from backend.ocr.associate_res import _res_series_neighborhood_radius
@@ -342,3 +343,39 @@ def test_yolo_text_detector_coarse_pass_relative_to_tile_size():
     det_override = YoloTextDetector(tile_size=640, coarse_min_image_dim=900, coarse_min_box_span=100)
     assert det_override.coarse_min_image_dim == 900
     assert det_override.coarse_min_box_span == 100
+
+
+def test_triangular_opamp_not_overwritten_by_generic_ic_part_hint():
+    """Confirmed triangular op-amps keep comp_type='opamp'/'opamp2' under generic 'ic' part hints,
+    while non-triangular misclassified op-amps still refine to 'ic'."""
+    tri_op = DetectedElement(
+        id="ic102",
+        comp_type="opamp",
+        bbox=(100, 100, 200, 200),
+        cx=200.0,
+        cy=200.0,
+        annotations={"ic_shape": "triangle"},
+    )
+    tok_pn = AnnotatedTextToken("uPC16C", "uPC16C", 200.0, 200.0, (160, 185, 80, 30), 0.95, "part_number", "ic")
+    ann, _, _ = annotate_elements_with_ocr([tri_op], [tok_pn])
+    assert ann[0].part_number == "uPC16C"
+    assert ann[0].comp_type == "opamp"
+    assert "type_refined_from" not in ann[0].annotations
+
+    # Also applies via vector_evidence and for opamp2
+    tri_op2 = DetectedElement(
+        id="u2",
+        comp_type="opamp2",
+        bbox=(400, 100, 200, 200),
+        cx=500.0,
+        cy=200.0,
+        vector_evidence={"ic_shape": "triangle"},
+    )
+    _refine_comp_type_from_evidence(tri_op2, "ic", source="part_number")
+    assert tri_op2.comp_type == "opamp2"
+
+    # Non-triangular op-amp box still refines to 'ic' under an explicit 'ic' part hint
+    box_op = DetectedElement(id="q4", comp_type="opamp", bbox=(100, 400, 260, 120), cx=230.0, cy=460.0)
+    _refine_comp_type_from_evidence(box_op, "ic", source="part_number")
+    assert box_op.comp_type == "ic"
+    assert box_op.annotations.get("type_refined_from") == "opamp"
