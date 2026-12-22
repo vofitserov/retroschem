@@ -66,6 +66,7 @@ from backend.vision_model.schema import (
     KPT_DIMS,
     NUM_CLASSES,
     NUM_KEYPOINTS,
+    TRANSFORMER_CLASS_ID,
 )
 from training.train_yolo_pose import (
     compress_onnx_weights_fp16,
@@ -162,6 +163,13 @@ def build_warmstart_v8_26cls(
         ):
             new_t = v.clone()
             new_t[:src_nc] = sd64[k]
+            # Silence retired slot 4 (`transformer`) at warm-start so 0-label channel starts suppressed
+            # and never wastes gradients fighting stale monolithic transformer activations!
+            if src_nc > TRANSFORMER_CLASS_ID:
+                if new_t.ndim == 1:
+                    new_t[TRANSFORMER_CLASS_ID] = -6.0
+                else:
+                    new_t[TRANSFORMER_CLASS_ID] = sd64[k][TRANSFORMER_CLASS_ID] * 0.1
             for new_c in range(src_nc, NUM_CLASSES):
                 if new_c == EXT_PORT_CLASS_ID and sd65 is not None and k in sd65 and sd65[k].shape[0] > EXT_PORT_CLASS_ID:
                     new_t[new_c] = sd65[k][EXT_PORT_CLASS_ID].clone()
@@ -316,8 +324,11 @@ def build_channel_aware_soup_v8(
         )
         if is_cls_final:
             t = v8.float().clone()
-            # Keep 20..25 (varres, varcap, cap_plus, ext_port, ic_pin, crystal) 100% pure v8!
-            t[:20] = float(cls_legacy_alpha) * v8[:20].float() + (1.0 - float(cls_legacy_alpha)) * v64[:20].float()
+            # Keep 3 (`ind`), 4 (retired `transformer`), and 20..25 (`varres`..`crystal`) 100% pure v8!
+            for c_idx in range(20):
+                if c_idx in (3, TRANSFORMER_CLASS_ID):
+                    continue
+                t[c_idx] = float(cls_legacy_alpha) * v8[c_idx].float() + (1.0 - float(cls_legacy_alpha)) * v64[c_idx].float()
             soup_sd[k] = t.to(v8.dtype)
         elif v64.shape == v8.shape:
             w8 = float(box_alpha) if k.startswith("model.23.cv2.") else (float(kpt_alpha) if k.startswith("model.23.cv4.") else float(alpha))
@@ -379,6 +390,8 @@ def build_same_basin_v8_soup(
             soup_sd[k] = v_ref.clone()
 
     soup_ckpt = copy.deepcopy(base_ck)
+    if soup_ckpt.get("model") is None and soup_ckpt.get("ema") is not None:
+        soup_ckpt["model"] = copy.deepcopy(soup_ckpt["ema"])
     soup_ckpt["model"].float().load_state_dict(soup_sd)
     soup_ckpt["model"].half()
     if soup_ckpt.get("ema") is not None:
@@ -417,9 +430,10 @@ def main() -> None:
     ap.add_argument("--lr0-stage2", type=float, default=0.00055)
     ap.add_argument("--lrf", type=float, default=0.02)
     ap.add_argument("--cls-gain", type=float, default=1.25)
-    ap.add_argument("--pose-gain", type=float, default=15.0)
-    ap.add_argument("--kobj-gain", type=float, default=2.2)
+    ap.add_argument("--pose-gain", type=float, default=18.0)
+    ap.add_argument("--kobj-gain", type=float, default=3.0)
     ap.add_argument("--scale-aug", type=float, default=0.50)
+    ap.add_argument("--save-period", type=int, default=-1)
     ap.add_argument("--seed", type=int, default=808)
     ap.add_argument("--resume-from-pt", type=Path, default=None)
     ap.add_argument("--export-only", action="store_true")
@@ -522,6 +536,7 @@ def main() -> None:
         deterministic=False,
         plots=True,
         save=True,
+        save_period=args.save_period,
         verbose=True,
     )
 

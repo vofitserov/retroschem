@@ -21,8 +21,8 @@ CLASS_NAMES: Tuple[str, ...] = (
     "res",          # 0
     "cap",          # 1
     "polcap",       # 2
-    "ind",          # 3
-    "transformer",  # 4
+    "ind",          # 3 (2-to-4-pin independent coil winding: p0, p1, tap1, tap2)
+    "transformer",  # 4 (retired reserved slot so IDs 5..25 never shift; windings use `ind`)
     "antenna",      # 5
     "diode",        # 6
     "zener",        # 7
@@ -50,6 +50,7 @@ NUM_CLASSES: int = len(CLASS_NAMES)
 CLASS_TO_ID: Dict[str, int] = {name: idx for idx, name in enumerate(CLASS_NAMES)}
 ID_TO_CLASS: Dict[int, str] = {idx: name for idx, name in enumerate(CLASS_NAMES)}
 
+TRANSFORMER_CLASS_ID: int = 4
 JUNCTION_CLASS_ID: int = 18
 CROSSING_CLASS_ID: int = 19
 CAP_PLUS_CLASS_ID: int = 22
@@ -86,11 +87,13 @@ CLASS_PIN_NAMES: Dict[str, Tuple[str, ...]] = {
     "cap": ("p0", "p1"),
     "varcap": ("p0", "p1"),
     "polcap": ("pos", "neg"),
-    "ind": ("p0", "p1"),
     "diode": ("anode", "cathode"),
     "zener": ("anode", "cathode"),
     "voltage": ("pos", "neg"),
     "ic_pin": ("pin", "exit"),
+    # 2-to-4-pin independent coil winding (end leads p0->p1 encode 4-way R0/R90/R180/R270;
+    # tap1 visible on 3+ pin coils closest to p0, tap2 visible on 4-pin coils closer to p1)
+    "ind": ("p0", "p1", "tap1", "tap2"),
     # 3-pin (crystal uses 2 visible keypoints p0, p1 for 2-pin quartz crystals, or all 3 for 3-pin ceramic filters)
     "crystal": ("p0", "p1", "gnd"),
     "varres": ("p0", "p1", "W"),

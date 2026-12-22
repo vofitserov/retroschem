@@ -116,7 +116,7 @@ const YOLO_PIN_NAMES = Object.freeze({
   cap: ["p0", "p1"],
   varcap: ["p0", "p1"],
   polcap: ["pos", "neg"],
-  ind: ["p0", "p1"],
+  ind: ["p0", "p1", "tap1", "tap2"],
   crystal: ["p0", "p1", "gnd"],
   diode: ["anode", "cathode"],
   zener: ["anode", "cathode"],

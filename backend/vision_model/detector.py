@@ -32,6 +32,7 @@ from backend.vision_model.schema import (
     KPT_DIMS,
     NUM_CLASSES,
     NUM_KEYPOINTS,
+    TRANSFORMER_CLASS_ID,
     VisionCapPlus,
     VisionCrossing,
     VisionDetection,
@@ -305,7 +306,9 @@ def infer_rotation_from_keypoints(
     x, y, w, h = bbox
     kp_map = {kp.name: kp for kp in keypoints if kp.conf >= min_kp_conf}
 
-    # 2-pin components: vector from kp0 -> kp1
+    # 2-pin components & 2-to-4-pin `ind` windings: directed vector from kp0 -> kp1
+    # For `ind`, `p0 -> p1` encodes full 4-way loop-bulge orientation via right-hand rule:
+    #   R0 (0,+1, bulge R), R90 (-1,0, bulge B), R180 (0,-1, bulge L), R270 (+1,0, bulge T).
     if comp_type in ("res", "cap", "varcap", "polcap", "ind", "diode", "zener", "voltage"):
         pin_names = CLASS_PIN_NAMES[comp_type]
         k0 = kp_map.get(pin_names[0])
@@ -546,6 +549,7 @@ class VisionDetector:
         tile_trigger_px: int = 1100,
         tile_size: int = 896,
         tile_overlap: float = 0.28,
+        suppress_retired_transformer: bool = True,
     ) -> None:
         self.weights_path: Path = (
             Path(weights_path) if weights_path is not None else DEFAULT_WEIGHTS_PATH
@@ -564,6 +568,7 @@ class VisionDetector:
         self.tile_trigger_px = int(tile_trigger_px)
         self.tile_size = int(tile_size)
         self.tile_overlap = float(tile_overlap)
+        self.suppress_retired_transformer = bool(suppress_retired_transformer)
 
     @property
     def is_available(self) -> bool:
@@ -612,6 +617,7 @@ class VisionDetector:
         offset_y: float,
         min_any_conf: float,
         model_num_classes: Optional[int] = None,
+        suppress_retired_transformer: bool = True,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
 
@@ -669,23 +675,25 @@ class VisionDetector:
         cls_scores = preds[:, 4 : 4 + nc]
         if nc > EXT_PORT_CLASS_ID:
             # Dual-tower non-interference:
-            #  - Core classes: 0..22 plus 25 (`crystal`) when present compete cleanly via argmax.
+            #  - Core classes: 0..22 plus 25 (`crystal`) when present compete cleanly via argmax
+            #    (excluding retired slot 4 `transformer` when `suppress_retired_transformer=True`
+            #    so stray class-4 logits never steal anchors from independent `ind` windings).
             #  - Class 23 (`ext_port`) decodes independently on anchors not owned by a confident
             #    core symbol (>= 0.45) so zero core anchors are stolen.
             #  - Class 24 (`ic_pin`, when nc >= 25) decodes independently so perimeter pins never
             #    steal anchors from or get blocked by overlapping `ic`/`opamp` anchors.
+            base_core = [
+                c for c in range(EXT_PORT_CLASS_ID)
+                if not (suppress_retired_transformer and c == TRANSFORMER_CLASS_ID)
+            ]
             if nc > CRYSTAL_CLASS_ID:
-                core_cols = np.array(
-                    list(range(EXT_PORT_CLASS_ID)) + [CRYSTAL_CLASS_ID], dtype=np.int64
-                )
-                core_scores = cls_scores[:, core_cols]
-                core_local = np.argmax(core_scores, axis=1)
-                core_cids = core_cols[core_local]
-                core_best = core_scores[np.arange(len(preds)), core_local]
+                core_cols = np.array(base_core + [CRYSTAL_CLASS_ID], dtype=np.int64)
             else:
-                core_scores = cls_scores[:, :EXT_PORT_CLASS_ID]
-                core_cids = np.argmax(core_scores, axis=1)
-                core_best = core_scores[np.arange(len(preds)), core_cids]
+                core_cols = np.array(base_core, dtype=np.int64)
+            core_scores = cls_scores[:, core_cols]
+            core_local = np.argmax(core_scores, axis=1)
+            core_cids = core_cols[core_local]
+            core_best = core_scores[np.arange(len(preds)), core_local]
             core_mask = core_best >= min_any_conf
 
             port_scores = cls_scores[:, EXT_PORT_CLASS_ID]
@@ -730,6 +738,9 @@ class VisionDetector:
             scores = np.concatenate(sel_scores_list, axis=0)
             class_ids = np.concatenate(sel_cids_list, axis=0)
         else:
+            if suppress_retired_transformer and nc > TRANSFORMER_CLASS_ID:
+                cls_scores = cls_scores.copy()
+                cls_scores[:, TRANSFORMER_CLASS_ID] = -1.0
             class_ids = np.argmax(cls_scores, axis=1)
             scores = cls_scores[np.arange(len(preds)), class_ids]
 
@@ -796,6 +807,7 @@ class VisionDetector:
             offset_y,
             min_any_conf,
             model_num_classes=meta.get("model_num_classes"),
+            suppress_retired_transformer=self.suppress_retired_transformer,
         )
 
     def _postprocess_raw(
@@ -849,6 +861,8 @@ class VisionDetector:
         # --- 1. Component detections (class-aware NMS + high-IoU cross-class dedup) ---
         comp_indices_kept: List[int] = []
         for cid in COMPONENT_CLASS_IDS:
+            if self.suppress_retired_transformer and cid == TRANSFORMER_CLASS_ID:
+                continue
             cid_thr = max(comp_thr, 0.40) if ID_TO_CLASS.get(cid) in ("ic", "opamp") else comp_thr
             cls_mask = (cids == cid) & (scores >= cid_thr)
             idx_pool = np.flatnonzero(cls_mask)
@@ -1283,6 +1297,7 @@ class VisionDetector:
                         0.0,
                         min_any_conf,
                         model_num_classes=meta.get("model_num_classes"),
+                        suppress_retired_transformer=self.suppress_retired_transformer,
                     )
                     results[orig_idx] = self._postprocess_raw(
                         boxes,
