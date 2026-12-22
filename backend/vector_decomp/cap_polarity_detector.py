@@ -1,30 +1,10 @@
 """
-Capacitor Positive Terminal (`+`) Polarity Detector & False-Junction Suppressor.
+Capacitor Positive Terminal (`+`) Polarity Detector.
 
-Vintage service-manual schematics (Pioneer SX-550, Yamaha, Toshiba, Marantz,
-European & US diagrams) print a compact `+` sign flanking the positive plate
-of electrolytic / polarized capacitors. Because a `+` sign is visually a mini
-4-way orthogonal cross, vision & vector junction detectors routinely mistake it
-for a wire junction or wire crossing — and without reading the `+`, polarized
-capacitor orientation (`R0`/`R90`/`R180`/`R270`) can be flipped 180°.
-
-This module exports:
-  1. `detect_capacitor_plus_marks(binary, elements, *, gray=None, bgr=None, junctions=None, crossings=None)`
-     - Searches flanking corner zones near BOTH ends/plates of every `cap` and
-       `polcap` for a compact `+` cross CC (both isolated `+` marks AND `+`
-       marks whose arm tip barely kisses the capacitor's own axial lead wire!).
-     - Verifies equal-ish H & V bars intersecting near center, thin bar widths,
-       compact span, and 4 crisp white corner quadrants (rejecting halftone dots,
-       long wires, and neighboring symbols).
-     - Determines exact positive terminal side (`T`, `B`, `L`, `R`), promotes
-       `cap -> polcap`, sets canonical LTspice rotation (`T->R0`, `B->R180`,
-       `L->R270`, `R->R90` verified against `vintage_library.transform_point`),
-       orders `el.ports` so `ports[0]` is `+` and `ports[1]` is `-`, stores
-       `el.annotations["plus_mark"]` and `el.annotations["positive_terminal_side"]`,
-       and builds a wire-safe `plus_mask` uint8 image for Layer 4 wire tracing.
-  2. `suppress_plus_mark_junctions(plus_marks, *, junctions, crossings, radius_px=16.0)`
-     - Removes false junctions and wire crossings lying within
-       `max(radius_px, 0.8 * max(pw, ph))` of any detected `+` mark center.
+Retains `_score_plus_cross_patch` (used by `text_remover`) and
+`detect_capacitor_plus_marks` (used by `teacher_distiller`). Canonical
+`PLUS_SIDE_TO_POLCAP_ROT` and `_order_and_set_polcap_ports` live in
+`backend.vision_model.fusion`.
 """
 
 from __future__ import annotations
@@ -37,21 +17,6 @@ import numpy as np
 
 from .diode_verifier import extract_clean_black_ink
 from .schema import DetectedElement
-
-# Canonical LTspice `polcap` rotation mapping (verified against `vintage_library.py`):
-# `polcap` has PinDef("+", 16, 0, 1) and PinDef("-", 16, 64, 2).
-#   R0:   +(16, 0),  -(16, 64)  => '+' at TOP    ("T")
-#   R90:  +(0, 16),  -(-64, 16) => '+' at RIGHT  ("R")
-#   R180: +(-16, 0), -(-16,-64) => '+' at BOTTOM ("B")
-#   R270: +(0, -16), -(64, -16) => '+' at LEFT   ("L")
-PLUS_SIDE_TO_POLCAP_ROT: Dict[str, str] = {
-    "T": "R0",
-    "R": "R90",
-    "B": "R180",
-    "L": "R270",
-}
-
-_OPP_SIDE: Dict[str, str] = {"T": "B", "B": "T", "L": "R", "R": "L"}
 
 
 # ---------------------------------------------------------------------------
@@ -212,108 +177,8 @@ def _point_inside_other_element(
     return False
 
 
-def _order_and_set_polcap_ports(el: DetectedElement, plus_side: str) -> None:
-    """
-    Order `el.ports` so `ports[0]` is `+` (`name="+"`, `polarity="+"`, `side=plus_side`)
-    and `ports[1]` is `-` (`name="-"`, `polarity="-"`, `side=opp_side`).
-
-    Guards against missing axial keypoints (e.g. a vertical `polcap` arriving with
-    only `[T, L]` ports): only pairs two existing ports if they sit on opposite ends
-    separated along the capacitor axis by `>= 0.35 * axis_span`. When only one valid
-    axial port exists, preserves it and synthesizes the missing opposite port cleanly
-    on the opposite bbox edge along the axial lead line.
-    """
-    opp_side = _OPP_SIDE[plus_side]
-    bx, by, bw, bh = el.bbox
-    cx = float(bx) + 0.5 * float(bw)
-    cy = float(by) + 0.5 * float(bh)
-    is_vert = plus_side in ("T", "B")
-    axis_span = float(bh if is_vert else bw)
-    min_sep = 0.35 * max(1.0, axis_span)
-
-    def _axial_sep(pa: Dict[str, Any], pb: Dict[str, Any]) -> float:
-        return abs(float(pa["y"]) - float(pb["y"])) if is_vert else abs(float(pa["x"]) - float(pb["x"]))
-
-    def _edge_point(side: str, axis_coord: float) -> Tuple[float, float]:
-        if side == "T":
-            ax = max(float(bx) + 2.0, min(float(bx + bw) - 2.0, axis_coord))
-            return round(ax, 1), round(float(by), 1)
-        if side == "B":
-            ax = max(float(bx) + 2.0, min(float(bx + bw) - 2.0, axis_coord))
-            return round(ax, 1), round(float(by + bh), 1)
-        if side == "L":
-            ay = max(float(by) + 2.0, min(float(by + bh) - 2.0, axis_coord))
-            return round(float(bx), 1), round(ay, 1)
-        ay = max(float(by) + 2.0, min(float(by + bh) - 2.0, axis_coord))
-        return round(float(bx + bw), 1), round(ay, 1)
-
-    existing = [dict(p) for p in (el.ports or ())]
-    by_side: Dict[str, Dict[str, Any]] = {}
-    for p in existing:
-        sd = str(p.get("side", "")).upper()
-        if sd in ("T", "B", "L", "R") and sd not in by_side:
-            by_side[sd] = p
-
-    pos_port: Optional[Dict[str, Any]] = None
-    neg_port: Optional[Dict[str, Any]] = None
-
-    # 1. Both explicit axial sides present and cleanly separated along capacitor axis
-    if plus_side in by_side and opp_side in by_side:
-        cand_p = dict(by_side[plus_side])
-        cand_n = dict(by_side[opp_side])
-        if _axial_sep(cand_p, cand_n) >= min_sep:
-            pos_port = cand_p
-            neg_port = cand_n
-
-    # 2. Only ONE explicit axial side present (keep it, synthesize opposite port along its axial lead!)
-    if pos_port is None and neg_port is None:
-        if plus_side in by_side and opp_side not in by_side:
-            pos_port = dict(by_side[plus_side])
-            axis_c = float(pos_port["x"]) if is_vert else float(pos_port["y"])
-            nx, ny = _edge_point(opp_side, axis_c)
-            neg_port = {"x": nx, "y": ny, "source": "cap_polarity_detector"}
-        elif opp_side in by_side and plus_side not in by_side:
-            neg_port = dict(by_side[opp_side])
-            axis_c = float(neg_port["x"]) if is_vert else float(neg_port["y"])
-            px, py = _edge_point(plus_side, axis_c)
-            pos_port = {"x": px, "y": py, "source": "cap_polarity_detector"}
-
-    # 3. Unlabeled-side ports fallback: accept extreme pair ONLY if separated >= 0.35 * axis_span
-    if (pos_port is None or neg_port is None) and len(existing) >= 2:
-        if plus_side == "T":
-            ordered = sorted(existing, key=lambda p: float(p["y"]))
-        elif plus_side == "B":
-            ordered = sorted(existing, key=lambda p: -float(p["y"]))
-        elif plus_side == "L":
-            ordered = sorted(existing, key=lambda p: float(p["x"]))
-        else:
-            ordered = sorted(existing, key=lambda p: -float(p["x"]))
-        cand_p, cand_n = dict(ordered[0]), dict(ordered[-1])
-        if _axial_sep(cand_p, cand_n) >= min_sep:
-            pos_port = cand_p
-            neg_port = cand_n
-
-    # 4. Final fallback: synthesize both ports cleanly on opposite bbox edges
-    if pos_port is None or neg_port is None:
-        axis_c = cx if is_vert else cy
-        px, py = _edge_point(plus_side, axis_c)
-        nx, ny = _edge_point(opp_side, axis_c)
-        pos_port = {"x": px, "y": py, "source": "cap_polarity_detector"}
-        neg_port = {"x": nx, "y": ny, "source": "cap_polarity_detector"}
-
-    pos_port["name"] = "+"
-    pos_port["polarity"] = "+"
-    pos_port["side"] = plus_side
-
-    neg_port["name"] = "-"
-    neg_port["polarity"] = "-"
-    neg_port["side"] = opp_side
-
-    el.ports = [pos_port, neg_port]
-
-
 # ---------------------------------------------------------------------------
-# Public API 1: Detect Capacitor `+` Polarity Marks
+# Public API: Detect Capacitor `+` Polarity Marks
 # ---------------------------------------------------------------------------
 
 def detect_capacitor_plus_marks(
@@ -360,6 +225,11 @@ def detect_capacitor_plus_marks(
             "oriented_polcaps": 0,
             "plus_mask": plus_mask,
         }
+
+    from backend.vision_model.fusion import (
+        PLUS_SIDE_TO_POLCAP_ROT,
+        _order_and_set_polcap_ports,
+    )
 
     ink = extract_clean_black_ink(binary, bgr=bgr)
     other_bboxes = [(e.id, e.bbox) for e in elements if e.comp_type != "gnd"]
@@ -578,85 +448,3 @@ def detect_capacitor_plus_marks(
         "oriented_polcaps": oriented_polcaps,
         "plus_mask": plus_mask,
     }
-
-
-# ---------------------------------------------------------------------------
-# Public API 2: False-Junction / False-Crossing Suppression on `+` Marks
-# ---------------------------------------------------------------------------
-
-def _extract_xy(item: Any) -> Optional[Tuple[float, float]]:
-    """Extract `(x, y)` from dicts, tuples/lists, Vision/Layer/Traced/Vec point objects."""
-    if item is None:
-        return None
-    if isinstance(item, dict):
-        if "x" in item and "y" in item:
-            return float(item["x"]), float(item["y"])
-        if "cx" in item and "cy" in item:
-            return float(item["cx"]), float(item["cy"])
-        return None
-    if isinstance(item, (tuple, list)) and len(item) >= 2:
-        try:
-            return float(item[0]), float(item[1])
-        except (TypeError, ValueError):
-            return None
-    x_attr = getattr(item, "x", None)
-    y_attr = getattr(item, "y", None)
-    if x_attr is not None and y_attr is not None:
-        return float(x_attr), float(y_attr)
-    return None
-
-
-def suppress_plus_mark_junctions(
-    plus_marks: Sequence[Dict[str, Any]],
-    *,
-    junctions: Sequence[Any],
-    crossings: Sequence[Any],
-    radius_px: float = 16.0,
-) -> Tuple[List[Any], List[Any], int]:
-    """
-    Filter out any false junction or crossing lying within
-    `max(radius_px, 0.8 * max(pw, ph))` of a detected capacitor `+` mark center.
-
-    Supports dicts, `(x, y, ...)` tuples, `VisionJunction`/`VisionCrossing`,
-    `JunctionPoint`, `VecJunction`, `TracedJunction`, `TracedCrossing`, etc.
-
-    Returns `(filtered_junctions, filtered_crossings, suppressed_count)`.
-    """
-    j_list = list(junctions or ())
-    c_list = list(crossings or ())
-    if not plus_marks:
-        return j_list, c_list, 0
-
-    zones: List[Tuple[float, float, float]] = []
-    base_r = max(4.0, float(radius_px))
-    for pm in plus_marks:
-        if not isinstance(pm, dict):
-            continue
-        if "x" not in pm or "y" not in pm:
-            continue
-        px, py = float(pm["x"]), float(pm["y"])
-        bb = pm.get("bbox")
-        if bb and len(bb) >= 4:
-            pw, ph = float(bb[2]), float(bb[3])
-            eff_r = max(base_r, 0.8 * max(pw, ph))
-        else:
-            eff_r = base_r
-        zones.append((px, py, eff_r * eff_r))
-
-    if not zones:
-        return j_list, c_list, 0
-
-    def _near_any_plus(pt: Any) -> bool:
-        xy = _extract_xy(pt)
-        if xy is None:
-            return False
-        qx, qy = xy
-        for px, py, r2 in zones:
-            if (qx - px) ** 2 + (qy - py) ** 2 <= r2:
-                return True
-        return False
-
-    filt_j = [j for j in j_list if not _near_any_plus(j)]
-    filt_c = [c for c in c_list if not _near_any_plus(c)]
-    suppressed = (len(j_list) - len(filt_j)) + (len(c_list) - len(filt_c))
-    return filt_j, filt_c, suppressed

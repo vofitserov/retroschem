@@ -426,7 +426,7 @@ def _element_exclusion_boxes(
         if el.comp_type == "gnd":
             continue
         bx, by, bw, bh = el.bbox
-        if el.comp_type == "transformer" or (el.comp_type == "ind" and min(bw, bh) >= 50):
+        if el.comp_type == "ind" and min(bw, bh) >= 50:
             mag_boxes.append((bx, by, bw, bh))
         elif el.comp_type == "ind":
             comp_boxes.append((bx, by, bw, bh))
@@ -824,14 +824,13 @@ def _detect_terminal_post_candidates(
     bin_u8: np.ndarray,
     wire_bin: np.ndarray,
     stroke_w: float,
-    vg: Optional[VectorGraph],
     comp_boxes: Sequence[Tuple[int, int, int, int]],
     mag_boxes: Sequence[Tuple[int, int, int, int]],
     ocr_tokens: Sequence[AnnotatedTextToken],
 ) -> List[Dict[str, Any]]:
     """
     Detect candidate hollow circular (`○`) and hollow square (`□`) terminal posts
-    directly from interior hole contours + `vg.circles`, filtering out letters,
+    directly from interior hole contours, filtering out letters,
     components, meters, and transformer corner rings.
     """
     h, w = bin_u8.shape[:2]
@@ -911,21 +910,6 @@ def _detect_terminal_post_candidates(
                 ok_ring, ring_cov, int_fill = _verify_hollow_ring(bin_u8, cx, cy, r_outer, stroke_w)
                 if ok_ring:
                     raw_cands.append((cx, cy, r_outer, "terminal_post", ring_cov - 0.5 * int_fill))
-
-    # 2. Also inspect hollow circles already found by vectorizer (if vg provided)
-    if vg is not None:
-        for c in getattr(vg, "circles", []) or []:
-            if c.is_filled_dot or c.fill_ratio > 0.18:
-                continue
-            if not (min_r <= c.radius <= max_r):
-                continue
-            if _point_in_boxes(c.cx, c.cy, comp_boxes, pad=3.0):
-                continue
-            if _point_in_boxes(c.cx, c.cy, mag_boxes, pad=max(16.0, c.radius * 1.6)):
-                continue
-            ok_ring, ring_cov, int_fill = _verify_hollow_ring(bin_u8, c.cx, c.cy, c.radius, stroke_w)
-            if ok_ring:
-                raw_cands.append((float(c.cx), float(c.cy), float(c.radius), "terminal_post", ring_cov - 0.5 * int_fill))
 
     # Deduplicate overlapping circle/square candidates (prefer higher geom_score)
     raw_cands.sort(key=lambda t: t[4], reverse=True)
@@ -1656,7 +1640,7 @@ def detect_external_edge_ports(
         and not (getattr(t, "extra", None) or {}).get("dc_voltage_callout")
     ]
     cands = _detect_terminal_post_candidates(
-        bin_u8, wire_bin, sw, vg, comp_boxes, mag_boxes, clean_ocr_tokens
+        bin_u8, wire_bin, sw, comp_boxes, mag_boxes, clean_ocr_tokens
     )
     # Reject solid black junction dots (`●`) hollowed out by adaptive thresholding in `bin_u8`
     # and candidates sitting directly on detected 3-bar GND symbols!

@@ -19,16 +19,11 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
-from backend.vector_decomp.cap_polarity_detector import (
-    PLUS_SIDE_TO_POLCAP_ROT,
-    _order_and_set_polcap_ports,
-)
 from backend.vector_decomp.diode_verifier import (
     detect_diagonal_bridge_diodes,
     reconcile_diodes_and_polcaps_pixel,
     sync_diode_zener_rotation,
 )
-from backend.vector_decomp.ports import find_ports_for_bbox
 from backend.vector_decomp.ocr_annotator import classify_text_token
 from backend.vector_decomp.schema import (
     DetectedElement,
@@ -49,7 +44,6 @@ TYPE_FAMILY: Dict[str, str] = {
     "polcap": "cap",
     "varcap": "cap",
     "ind": "mag",
-    "transformer": "mag",
     "crystal": "crystal",
     "antenna": "antenna",
     "diode": "diode",
@@ -69,9 +63,7 @@ TYPE_FAMILY: Dict[str, str] = {
 }
 
 
-_TRANSISTOR_TYPES: Set[str] = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
 _DIODE_TYPES: Set[str] = {"diode", "zener"}
-_IC_TYPES: Set[str] = {"opamp", "opamp2", "ic"}
 
 
 @dataclass
@@ -221,7 +213,7 @@ def _filter_and_dedup_vision_detections(
                     suppressed = True
                     break
 
-            same_fam = (dfam == pfam) and ({det.comp_type, prev.comp_type} != {"ind", "transformer"})
+            same_fam = dfam == pfam
             max_dim = float(max(det.bbox[2], det.bbox[3], prev.bbox[2], prev.bbox[3], 1))
             if same_fam:
                 is_cap_pair = det.comp_type in ("cap", "polcap") and prev.comp_type in ("cap", "polcap")
@@ -523,7 +515,6 @@ def _refine_ind_tap_sides_pixel(
 def _vision_det_to_element(
     det: VisionDetection,
     alt: Optional[Tuple[str, float]],
-    vg: VectorGraph,
 ) -> DetectedElement:
     """Convert a VisionDetection (with exact YOLO pose pin keypoints) into a DetectedElement."""
     ind_taps: List[Dict[str, Any]] = []
@@ -532,8 +523,6 @@ def _vision_det_to_element(
         ports, ind_taps, ind_axis = _build_ind_ports_and_taps(det, end_min_conf=0.20, tap_min_conf=_IND_TAP_MIN_CONF)
     else:
         ports = det.to_ports(min_conf=0.20)
-    if not ports and vg.wire_segments:
-        ports = find_ports_for_bbox(det.bbox, vg.wire_segments, margin=12)
 
     ev: Dict[str, Any] = {
         "source": "vision",
@@ -618,41 +607,6 @@ def _vision_det_to_element(
         vector_evidence=ev,
         annotations=ann,
     )
-
-
-def _infer_missing_structural_metadata(el: DetectedElement, vg: VectorGraph) -> None:
-    """
-    Populate structural metadata from VectorGraph when a VisionDetection did not match
-    a vector element (e.g., circled flag on BJTs, pin_count on DIP ICs, winding_count on TX).
-    """
-    ev = el.vector_evidence
-    ann = el.annotations
-
-    if el.comp_type in _TRANSISTOR_TYPES and "circled" not in ann:
-        rad_est = 0.5 * max(el.bbox[2], el.bbox[3])
-        is_circled = any(
-            (not c.is_filled_dot)
-            and c.radius >= 8.0
-            and math.hypot(c.cx - el.cx, c.cy - el.cy) <= max(10.0, 0.45 * max(rad_est, c.radius))
-            and 0.45 <= (c.radius / max(rad_est, 1.0)) <= 1.65
-            for c in vg.circles
-        )
-        ev["circled"] = is_circled
-        ann["circled"] = is_circled
-
-    if el.comp_type == "ic" and "pin_count" not in ann:
-        best_pins = 0
-        for r in vg.rects:
-            if r.is_dashed:
-                continue
-            iou, contain, _ = _bbox_metrics(el.bbox, (r.x, r.y, r.w, r.h))
-            if iou >= 0.30 or contain >= 0.60:
-                best_pins = max(best_pins, int(r.pin_count))
-        if best_pins < 4:
-            wire_ports = find_ports_for_bbox(el.bbox, vg.wire_segments, margin=14)
-            best_pins = max(best_pins, len(wire_ports), len(el.ports), 4)
-        ev["pin_count"] = best_pins
-        ann["pin_count"] = best_pins
 
 
 # ---------------------------------------------------------------------------
@@ -745,21 +699,17 @@ def _classify_junction_dot_vs_tee(
     x: float,
     y: float,
     *,
-    has_vec_dot: bool,
-    is_vec_tee: bool,
     binary: Optional[np.ndarray],
     stroke_w: float,
 ) -> str:
     """Classify a fused electrical junction point as `'dot'` (filled solder dot) vs `'tee'` (3-way T-junction)."""
-    if has_vec_dot:
-        return "dot"
     if binary is None or binary.size == 0:
-        return "tee" if is_vec_tee else "dot"
+        return "dot"
 
     h, w = binary.shape[:2]
     ix, iy = int(round(x)), int(round(y))
     if not (0 <= ix < w and 0 <= iy < h):
-        return "tee" if is_vec_tee else "dot"
+        return "dot"
 
     sw = max(1.2, float(stroke_w))
     r_dot = max(2, int(round(1.35 * sw)))
@@ -767,7 +717,7 @@ def _classify_junction_dot_vs_tee(
     x0, x1 = max(0, ix - r_dot), min(w, ix + r_dot + 1)
     patch = binary[y0:y1, x0:x1] > 0
     if patch.size == 0:
-        return "tee" if is_vec_tee else "dot"
+        return "dot"
 
     yy, xx = np.ogrid[y0:y1, x0:x1]
     disk = ((xx - ix) ** 2 + (yy - iy) ** 2) <= (r_dot * r_dot)
@@ -798,9 +748,123 @@ def _classify_junction_dot_vs_tee(
         return "dot"
     if arms == 3:
         return "tee"
-    if is_vec_tee and diag_hits <= 2:
-        return "tee"
     return "dot" if arms >= 4 or disk_fill >= 0.80 else "tee"
+
+
+# Canonical LTspice `polcap` rotation mapping (verified against `vintage_library.py`):
+# `polcap` has PinDef("+", 16, 0, 1) and PinDef("-", 16, 64, 2).
+#   R0:   +(16, 0),  -(16, 64)  => '+' at TOP    ("T")
+#   R90:  +(0, 16),  -(-64, 16) => '+' at RIGHT  ("R")
+#   R180: +(-16, 0), -(-16,-64) => '+' at BOTTOM ("B")
+#   R270: +(0, -16), -(64, -16) => '+' at LEFT   ("L")
+PLUS_SIDE_TO_POLCAP_ROT: Dict[str, str] = {
+    "T": "R0",
+    "R": "R90",
+    "B": "R180",
+    "L": "R270",
+}
+
+_POLCAP_OPP_SIDE: Dict[str, str] = {"T": "B", "B": "T", "L": "R", "R": "L"}
+
+
+def _order_and_set_polcap_ports(el: DetectedElement, plus_side: str) -> None:
+    """
+    Order `el.ports` so `ports[0]` is `+` (`name="+"`, `polarity="+"`, `side=plus_side`)
+    and `ports[1]` is `-` (`name="-"`, `polarity="-"`, `side=opp_side`).
+
+    Guards against missing axial keypoints (e.g. a vertical `polcap` arriving with
+    only `[T, L]` ports): only pairs two existing ports if they sit on opposite ends
+    separated along the capacitor axis by `>= 0.35 * axis_span`. When only one valid
+    axial port exists, preserves it and synthesizes the missing opposite port cleanly
+    on the opposite bbox edge along the axial lead line.
+    """
+    opp_side = _POLCAP_OPP_SIDE[plus_side]
+    bx, by, bw, bh = el.bbox
+    cx = float(bx) + 0.5 * float(bw)
+    cy = float(by) + 0.5 * float(bh)
+    is_vert = plus_side in ("T", "B")
+    axis_span = float(bh if is_vert else bw)
+    min_sep = 0.35 * max(1.0, axis_span)
+
+    def _axial_sep(pa: Dict[str, Any], pb: Dict[str, Any]) -> float:
+        return abs(float(pa["y"]) - float(pb["y"])) if is_vert else abs(float(pa["x"]) - float(pb["x"]))
+
+    def _edge_point(side: str, axis_coord: float) -> Tuple[float, float]:
+        if side == "T":
+            ax = max(float(bx) + 2.0, min(float(bx + bw) - 2.0, axis_coord))
+            return round(ax, 1), round(float(by), 1)
+        if side == "B":
+            ax = max(float(bx) + 2.0, min(float(bx + bw) - 2.0, axis_coord))
+            return round(ax, 1), round(float(by + bh), 1)
+        if side == "L":
+            ay = max(float(by) + 2.0, min(float(by + bh) - 2.0, axis_coord))
+            return round(float(bx), 1), round(ay, 1)
+        ay = max(float(by) + 2.0, min(float(by + bh) - 2.0, axis_coord))
+        return round(float(bx + bw), 1), round(ay, 1)
+
+    existing = [dict(p) for p in (el.ports or ())]
+    by_side: Dict[str, Dict[str, Any]] = {}
+    for p in existing:
+        sd = str(p.get("side", "")).upper()
+        if sd in ("T", "B", "L", "R") and sd not in by_side:
+            by_side[sd] = p
+
+    pos_port: Optional[Dict[str, Any]] = None
+    neg_port: Optional[Dict[str, Any]] = None
+
+    # 1. Both explicit axial sides present and cleanly separated along capacitor axis
+    if plus_side in by_side and opp_side in by_side:
+        cand_p = dict(by_side[plus_side])
+        cand_n = dict(by_side[opp_side])
+        if _axial_sep(cand_p, cand_n) >= min_sep:
+            pos_port = cand_p
+            neg_port = cand_n
+
+    # 2. Only ONE explicit axial side present (keep it, synthesize opposite port along its axial lead!)
+    if pos_port is None and neg_port is None:
+        if plus_side in by_side and opp_side not in by_side:
+            pos_port = dict(by_side[plus_side])
+            axis_c = float(pos_port["x"]) if is_vert else float(pos_port["y"])
+            nx, ny = _edge_point(opp_side, axis_c)
+            neg_port = {"x": nx, "y": ny, "source": "cap_polarity_detector"}
+        elif opp_side in by_side and plus_side not in by_side:
+            neg_port = dict(by_side[opp_side])
+            axis_c = float(neg_port["x"]) if is_vert else float(neg_port["y"])
+            px, py = _edge_point(plus_side, axis_c)
+            pos_port = {"x": px, "y": py, "source": "cap_polarity_detector"}
+
+    # 3. Unlabeled-side ports fallback: accept extreme pair ONLY if separated >= 0.35 * axis_span
+    if (pos_port is None or neg_port is None) and len(existing) >= 2:
+        if plus_side == "T":
+            ordered = sorted(existing, key=lambda p: float(p["y"]))
+        elif plus_side == "B":
+            ordered = sorted(existing, key=lambda p: -float(p["y"]))
+        elif plus_side == "L":
+            ordered = sorted(existing, key=lambda p: float(p["x"]))
+        else:
+            ordered = sorted(existing, key=lambda p: -float(p["x"]))
+        cand_p, cand_n = dict(ordered[0]), dict(ordered[-1])
+        if _axial_sep(cand_p, cand_n) >= min_sep:
+            pos_port = cand_p
+            neg_port = cand_n
+
+    # 4. Final fallback: synthesize both ports cleanly on opposite bbox edges
+    if pos_port is None or neg_port is None:
+        axis_c = cx if is_vert else cy
+        px, py = _edge_point(plus_side, axis_c)
+        nx, ny = _edge_point(opp_side, axis_c)
+        pos_port = {"x": px, "y": py, "source": "cap_polarity_detector"}
+        neg_port = {"x": nx, "y": ny, "source": "cap_polarity_detector"}
+
+    pos_port["name"] = "+"
+    pos_port["polarity"] = "+"
+    pos_port["side"] = plus_side
+
+    neg_port["name"] = "-"
+    neg_port["polarity"] = "-"
+    neg_port["side"] = opp_side
+
+    el.ports = [pos_port, neg_port]
 
 
 def _attach_vision_cap_plus_marks(
@@ -978,8 +1042,8 @@ def _fuse_junctions_and_crossings_typed(
     List[Tuple[float, float, float]],
 ]:
     """
-    Fuse YOLO-predicted junctions & insulated crossings with deterministic `vg.junctions`
-    into conflict-free `(all_junctions, dot_junctions, t_junctions, plain_crossings)`.
+    Deduplicate YOLO-predicted junctions & insulated crossings into conflict-free
+    `(all_junctions, dot_junctions, t_junctions, plain_crossings)`.
 
     Suppresses any YOLO `junction` or `crossing` within `14px` of a confident YOLO
     `cap_plus` detection (`conf >= 0.35`).
@@ -1000,9 +1064,8 @@ def _fuse_junctions_and_crossings_typed(
     def _near_cap_plus(x: float, y: float) -> bool:
         return any((x - px) ** 2 + (y - py) ** 2 <= cp_r2 for px, py in cap_plus_pts)
 
-    # Each junction entry: [x, y, conf, has_vector_dot, is_vector_tee]
-    juncs: List[List[Any]] = []
-    crosses: List[List[Any]] = []
+    juncs: List[List[float]] = []
+    crosses: List[List[float]] = []
 
     if vision_res is not None:
         for vj in sorted(vision_res.junctions, key=lambda item: item.confidence, reverse=True):
@@ -1011,7 +1074,7 @@ def _fuse_junctions_and_crossings_typed(
             if _near_cap_plus(float(vj.x), float(vj.y)):
                 continue
             if all((vj.x - j[0]) ** 2 + (vj.y - j[1]) ** 2 > merge_r2 for j in juncs):
-                juncs.append([float(vj.x), float(vj.y), float(vj.confidence), False, False])
+                juncs.append([float(vj.x), float(vj.y), float(vj.confidence)])
 
         for vc in sorted(vision_res.crossings, key=lambda item: item.confidence, reverse=True):
             if vc.confidence < cross_conf_thresh:
@@ -1021,49 +1084,6 @@ def _fuse_junctions_and_crossings_typed(
             if all((vc.x - c[0]) ** 2 + (vc.y - c[1]) ** 2 > merge_r2 for c in crosses):
                 crosses.append([float(vc.x), float(vc.y), float(vc.confidence)])
 
-    for gj in vg.junctions:
-        gx, gy = float(gj.x), float(gj.y)
-        is_dot = bool(gj.has_dot)
-        is_tee = (getattr(gj, "kind", "dot") == "tee") or (gj.degree == 3 and not is_dot)
-
-        best_j_idx = -1
-        best_j_d2 = merge_r2
-        for idx, j in enumerate(juncs):
-            d2 = (gx - j[0]) ** 2 + (gy - j[1]) ** 2
-            if d2 <= best_j_d2:
-                best_j_d2 = d2
-                best_j_idx = idx
-
-        if best_j_idx >= 0:
-            j = juncs[best_j_idx]
-            w_vec = 0.65 if is_dot else 0.45
-            j[0] = w_vec * gx + (1.0 - w_vec) * j[0]
-            j[1] = w_vec * gy + (1.0 - w_vec) * j[1]
-            j[2] = min(0.99, max(j[2], 0.92 if is_dot else 0.80))
-            j[3] = j[3] or is_dot
-            j[4] = (j[4] or is_tee) and (not j[3])
-            continue
-
-        near_cross_idx = -1
-        near_cross_d2 = merge_r2
-        for idx, c in enumerate(crosses):
-            d2 = (gx - c[0]) ** 2 + (gy - c[1]) ** 2
-            if d2 <= near_cross_d2:
-                near_cross_d2 = d2
-                near_cross_idx = idx
-
-        if near_cross_idx >= 0:
-            c_conf = crosses[near_cross_idx][2]
-            if is_dot and c_conf < 0.72:
-                juncs.append([gx, gy, 0.86, True, False])
-                crosses.pop(near_cross_idx)
-            continue
-
-        if is_dot:
-            juncs.append([gx, gy, 0.85, True, False])
-        elif is_tee:
-            juncs.append([gx, gy, 0.72, False, True])
-
     final_juncs: List[Tuple[float, float, float]] = []
     dot_juncs: List[Tuple[float, float, float]] = []
     tee_juncs: List[Tuple[float, float, float]] = []
@@ -1071,14 +1091,13 @@ def _fuse_junctions_and_crossings_typed(
 
     suppressed_cross: Set[int] = set()
     for j in juncs:
-        jx, jy, jconf, has_dot, is_tee = j[0], j[1], j[2], j[3], j[4]
+        jx, jy, jconf = j[0], j[1], j[2]
         keep_j = True
         for ci, c in enumerate(crosses):
             if ci in suppressed_cross:
                 continue
             if (jx - c[0]) ** 2 + (jy - c[1]) ** 2 <= merge_r2:
-                j_score = jconf + (0.08 if has_dot else 0.0)
-                if j_score >= c[2]:
+                if jconf >= c[2]:
                     suppressed_cross.add(ci)
                 else:
                     keep_j = False
@@ -1086,9 +1105,7 @@ def _fuse_junctions_and_crossings_typed(
         if keep_j:
             pt = (round(jx, 2), round(jy, 2), round(float(jconf), 4))
             final_juncs.append(pt)
-            jkind = _classify_junction_dot_vs_tee(
-                jx, jy, has_vec_dot=bool(has_dot), is_vec_tee=bool(is_tee), binary=binary, stroke_w=sw
-            )
+            jkind = _classify_junction_dot_vs_tee(jx, jy, binary=binary, stroke_w=sw)
             if jkind == "dot":
                 dot_juncs.append(pt)
             else:
@@ -1543,7 +1560,7 @@ def _rescue_3pin_piezo_crystals_pixel(
     for x_bbox, x_rot, x_ports, slab_bb in candidates:
         if any(_bbox_metrics(slab_bb, cs)[0] >= 0.35 for cs in claimed_slabs):
             continue
-        # Never duplicate an existing crystal or overwrite a non-cap symbol (IC, transformer, etc.)
+        # Never duplicate an existing crystal or overwrite a non-cap symbol (IC, inductor, etc.)
         if any(
             _bbox_metrics(slab_bb, ex.bbox)[1] >= 0.45 or _bbox_metrics(x_bbox, ex.bbox)[0] >= 0.25
             for ex in existing_non_cap
@@ -1706,7 +1723,7 @@ def fuse_vision_and_vector_geometry(
     # 1. Convert filtered & cross-class-NMS'd VisionDetections -> DetectedElements
     kept_vis = _filter_and_dedup_vision_detections(vision_res.detections, vg, vision_conf_thresh)
     vis_elements: List[DetectedElement] = [
-        _vision_det_to_element(det, alt, vg) for det, alt in kept_vis
+        _vision_det_to_element(det, alt) for det, alt in kept_vis
     ]
     if binary is not None:
         vis_elements = [el for el in vis_elements if not _is_switch_hole_ind_fp(el, binary)]
@@ -1718,11 +1735,7 @@ def fuse_vision_and_vector_geometry(
     if gray is not None:
         refine_bjt_polarity(gray, vis_elements, get_detector())
 
-    # 2. Infer missing structural metadata (`circled`, `pin_count`, `winding_count`)
-    for vd in vis_elements:
-        _infer_missing_structural_metadata(vd, vg)
-
-    # 4. Assign deterministic unique element IDs
+    # 2. Assign deterministic unique element IDs
     fused_elements: List[DetectedElement] = []
     for idx, el in enumerate(vis_elements, start=1):
         el.id = f"vis_{idx}"
@@ -1810,7 +1823,6 @@ def fuse_vision_and_vector_geometry(
             "vision_model": vision_res.model_name,
             "vision_inference_ms": round(float(vision_res.inference_ms), 2),
             "vision_accepted": len(vis_elements),
-            "text_ghosts_suppressed": 0,
             "junctions_fused": len(all_j),
             "dot_junctions_fused": len(dot_j),
             "t_junctions_fused": len(tee_j),

@@ -84,22 +84,15 @@ def test_onnx_model_exists_is_lightweight_and_runs_offline():
 
 
 def test_vision_geometry_fusion_keypoints_and_junctions():
-    """Verify geometry fusion preserves YOLO keypoints, infers structural metadata,
-    and fuses junctions/crossings (with and without vision)."""
-    vg = VectorGraph(
-        width=640,
-        height=640,
-        junctions=[
-            VecJunction(x=100.0, y=100.0, degree=4, has_dot=True, kind="dot"),
-            VecJunction(x=250.0, y=250.0, degree=3, has_dot=False, kind="tee"),
-        ],
-    )
+    """Verify geometry fusion preserves YOLO keypoints and deduplicates
+    vision junctions/crossings cleanly (with and without vision)."""
+    vg = VectorGraph(width=640, height=640)
 
-    # 1. No vision result -> vector-graph junctions only, no components
+    # 1. No vision result -> empty components & junctions
     fb = fuse_vision_and_vector_geometry(None, vg)
     assert fb.vision_active is False
     assert fb.elements == []
-    assert len(fb.junctions) == 2
+    assert fb.junctions == []
     assert fb.crossings == []
 
     # 2. Hybrid fusion with VisionResult
@@ -134,7 +127,11 @@ def test_vision_geometry_fusion_keypoints_and_junctions():
                 ],
             ),
         ],
-        junctions=[VisionJunction(x=101.0, y=99.0, confidence=0.93)],
+        junctions=[
+            VisionJunction(x=101.0, y=99.0, confidence=0.93),
+            VisionJunction(x=103.0, y=100.0, confidence=0.70),  # merged into (101, 99)
+            VisionJunction(x=250.0, y=250.0, confidence=0.88),
+        ],
         crossings=[VisionCrossing(x=310.0, y=200.0, confidence=0.95)],
         model_name="yolov11n_pose_circuit.onnx",
         inference_ms=15.0,
