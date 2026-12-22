@@ -619,33 +619,10 @@ def _compute_tile_windows(
     overlap: float,
 ) -> List[Tuple[int, int, int, int]]:
     """Generate overlapping (x0, y0, x1, y1) windows covering the entire image."""
-    tw = min(tile_size, img_w)
-    th = min(tile_size, img_h)
-    stride_x = max(64, int(round(tw * (1.0 - overlap))))
-    stride_y = max(64, int(round(th * (1.0 - overlap))))
+    from backend.vision_model.tiler import compute_tile_windows
 
-    xs: List[int] = []
-    x = 0
-    while True:
-        if x + tw >= img_w:
-            xs.append(max(0, img_w - tw))
-            break
-        xs.append(x)
-        x += stride_x
-
-    ys: List[int] = []
-    y = 0
-    while True:
-        if y + th >= img_h:
-            ys.append(max(0, img_h - th))
-            break
-        ys.append(y)
-        y += stride_y
-
-    # Deduplicate while preserving order
-    xs = list(dict.fromkeys(xs))
-    ys = list(dict.fromkeys(ys))
-    return [(x0, y0, min(img_w, x0 + tw), min(img_h, y0 + th)) for y0 in ys for x0 in xs]
+    _, _, windows = compute_tile_windows(img_w, img_h, tile_size, overlap)
+    return [w.rect for w in windows]
 
 
 class VisionDetector:
@@ -1482,35 +1459,18 @@ class VisionDetector:
                 auto_scale_tiling=False,
             )
             if probe_res is not None:
+                from backend.vision_model.scale_norm import probe_symbol_span
                 from backend.vision_model.tiler import (
-                    _SCALE_PROBE_CLASSES,
                     _estimate_symbol_span_fallback,
                     build_medium_tile_plan,
                     detect_large_schematic_tiled,
                 )
 
-                strict_spans = [
-                    float(max(d.bbox[2], d.bbox[3]))
-                    for d in probe_res.detections
-                    if d.comp_type in _SCALE_PROBE_CLASSES
-                    and d.confidence >= 0.30
-                    and max(d.bbox[2], d.bbox[3]) >= 8
-                ]
-                if len(strict_spans) >= 3:
-                    est_sym = float(np.median(strict_spans))
-                else:
-                    relaxed_spans = [
-                        float(max(d.bbox[2], d.bbox[3]))
-                        for d in probe_res.detections
-                        if d.comp_type not in ("ic", "opamp", "ext_port")
-                        and max(d.bbox[2], d.bbox[3]) >= 8
-                    ]
-                    if len(relaxed_spans) >= 3:
-                        est_sym = float(np.median(relaxed_spans))
-                    else:
-                        est_sym = _estimate_symbol_span_fallback(
-                            image, [(img_w_in // 2, img_h_in // 2)]
-                        )
+                est_sym = probe_symbol_span(probe_res)
+                if est_sym is None:
+                    est_sym = _estimate_symbol_span_fallback(
+                        image, [(img_w_in // 2, img_h_in // 2)]
+                    )
 
                 # Floor medium tile scale at 832px on larger medium scans (>1400px) so
                 # upscaled low-res full-page overviews (tiny 15-22px symbols) do not

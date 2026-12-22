@@ -7,7 +7,7 @@
     "ports":   {"basis": "symbol", "description": "external_ports terminal-circle radius gates"},
     "text_rm": {"basis": "stroke", "description": "text_remover absolute guards (stroke basis: text height is measured inside text_remover itself)"},
     "conf":    {"basis": null,     "description": "confidence thresholds (never scaled)"},
-    "color":   {"basis": null,     "description": "red/pink chromatic mask thresholds, see backend/common/color.py (never scaled)"},
+    "color":   {"basis": null,     "description": "chromatic / dark-ink thresholds used by backend/common/color.py and ocr/preprocess.py (never scaled)"},
     "ref":     {"basis": null,     "description": "reference scale values the legacy literals were tuned at"},
     "symnorm": {"basis": null,     "description": "symbol-size-driven working resolution for the layered path (cv_pipeline._symbol_normalization)"}
   },
@@ -86,25 +86,7 @@
     "text_rm_neck_floor":          {"default": 7,    "group": "text_rm", "kind": "px",   "where": "text_remover._erase_single_box", "description": "Floor of max neck width cut between glyph and wire"},
     "text_rm_neck_k":              {"default": 3.0,  "group": "text_rm", "kind": "k",    "where": "text_remover._erase_single_box", "description": "Neck width multiplier on stroke_w"},
 
-    "color_hl_red_min_rg":   {"default": 18,  "group": "color", "kind": "color", "description": "highlight_loose: red clause min R-G (diode_verifier, vertical_ocr)"},
-    "color_hl_red_min_r":    {"default": 95,  "group": "color", "kind": "color", "description": "highlight_loose: red clause min R"},
-    "color_hl_pink_min_rb":  {"default": 22,  "group": "color", "kind": "color", "description": "highlight_loose: pink clause min R-B"},
-    "color_hl_pink_min_r":   {"default": 135, "group": "color", "kind": "color", "description": "highlight_loose: pink clause min R"},
-    "color_hl_pink_min_g":   {"default": 85,  "group": "color", "kind": "color", "description": "highlight_loose: pink clause min G"},
-    "color_ic_min_rg":       {"default": 24,  "group": "color", "kind": "color", "description": "ic_red_pink: min R-G (ic_pin_extractor pink IC shading / red callouts)"},
-    "color_ic_min_rb":       {"default": 20,  "group": "color", "kind": "color", "description": "ic_red_pink: min R-B"},
-    "color_ic_min_r":        {"default": 105, "group": "color", "kind": "color", "description": "ic_red_pink: min R"},
-    "color_dot_min_rb":      {"default": 35,  "group": "color", "kind": "color", "description": "dot_chromatic: R-B must exceed (graph_tracer dot-vs-crossing ink)"},
-    "color_dot_min_rg":      {"default": 25,  "group": "color", "kind": "color", "description": "dot_chromatic: R-G must exceed"},
-    "color_dot_min_gray":    {"default": 62,  "group": "color", "kind": "color", "description": "dot_chromatic: gray must exceed (not black)"},
-    "color_txt_min_r_maxgb": {"default": 30,  "group": "color", "kind": "color", "description": "red_ink_text: min R-max(G,B) (text_remover red-ink glyphs)"},
-    "color_txt_min_r":       {"default": 100, "group": "color", "kind": "color", "description": "red_ink_text: min R"},
-    "color_dcv_min_r_maxgb": {"default": 35,  "group": "color", "kind": "color", "description": "red_ink_dc_voltage: min R-max(G,B) (ocr.preprocess red DC-voltage callouts)"},
-    "color_dcv_min_r":       {"default": 110, "group": "color", "kind": "color", "description": "red_ink_dc_voltage: min R"},
-    "color_dcv_majority_frac": {"default": 0.55, "group": "color", "kind": "ratio", "description": "Fraction of foreground ink that must be red for a red-ink DC-voltage token"},
-    "color_pale_min_rb":     {"default": 24,  "group": "color", "kind": "color", "description": "pale_highlighter: min R-B (ocr.extract CC pass pale ribbon strip)"},
-    "color_pale_min_r":      {"default": 165, "group": "color", "kind": "color", "description": "pale_highlighter: min R"},
-    "color_pale_min_g":      {"default": 115, "group": "color", "kind": "color", "description": "pale_highlighter: min G"},
-    "color_dark_ink_max":    {"default": 115, "group": "color", "kind": "color", "description": "dark_ink_mask: R,G,B all below this = black ink re-admitted inside red bands"}
+    "color_dcv_majority_frac": {"default": 0.55, "group": "color", "kind": "ratio", "description": "Fraction of foreground ink that must be colored for a colored-ink DC-voltage token"},
+    "color_dark_ink_max":    {"default": 115, "group": "color", "kind": "color", "description": "dark_ink_mask: R,G,B all below this = black ink re-admitted inside colored highlight bands"}
   }
 }
