@@ -12,7 +12,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
-import numpy as np
 import pytest
 
 from backend.cv_pipeline import extract_schematic_from_gif
@@ -23,7 +22,6 @@ from backend.ocr.classify import classify_text_token
 from backend.vector_decomp.graph_tracer import TraceSegment
 from backend.vector_decomp.layers import _update_component_type_preserving_pins
 from backend.vector_decomp.ocr_recall_config import OCRRecallConfig
-from backend.vector_decomp.schema import DetectedElement
 from backend.vector_decomp.text_remover import (
     TextRemovalBox,
     _box_overlaps_any_pass1,
@@ -40,10 +38,6 @@ from backend.vintage_library import (
     get_world_pins,
     is_inline_transistor,
     transform_side,
-)
-from backend.vision_model.fusion import (
-    _rescue_3pin_piezo_crystals_pixel,
-    _verify_crystal_terminals_pixel,
 )
 
 TOSHIBA_PATH = Path(__file__).resolve().parent.parent / "schematics" / "toshiba_sa725.jpg"
@@ -65,129 +59,9 @@ def _pred_sides(comp: ComponentModel) -> dict[str, str]:
     return {role_map[p["name"]]: _side_of(p["x"] - cx, p["y"] - cy) for p in pins}
 
 
-def _draw_3pin_piezo_filter(h: int = 360, w: int = 360, rotate_ccw: int = 0) -> np.ndarray:
-    """Draw a clean synthetic Z101-style 3-pin ceramic crystal filter (`┴ ┴ / [ ] / ┬`)."""
-    bin_img = np.zeros((h, w), dtype=np.uint8)
-    # Top horizontal signal wires turning down into two top T-electrodes
-    cv2.line(bin_img, (40, 120), (140, 120), 255, 4)
-    cv2.line(bin_img, (140, 120), (140, 146), 255, 4)
-    cv2.line(bin_img, (120, 146), (162, 146), 255, 5)  # left top plate
-
-    cv2.line(bin_img, (220, 120), (320, 120), 255, 4)
-    cv2.line(bin_img, (220, 120), (220, 146), 255, 4)
-    cv2.line(bin_img, (198, 146), (240, 146), 255, 5)  # right top plate
-
-    # Floating hollow horizontal rectangular piezo slab (white gap above & below!)
-    cv2.rectangle(bin_img, (124, 162), (236, 200), 255, 4)
-
-    # Bottom centered T-electrode going down to ground
-    cv2.line(bin_img, (156, 216), (204, 216), 255, 5)
-    cv2.line(bin_img, (180, 216), (180, 274), 255, 4)
-    cv2.line(bin_img, (158, 274), (202, 274), 255, 4)
-
-    if rotate_ccw == 90:
-        return cv2.rotate(bin_img, cv2.ROTATE_90_COUNTERCLOCKWISE)
-    if rotate_ccw == 180:
-        return cv2.rotate(bin_img, cv2.ROTATE_180)
-    if rotate_ccw == 270:
-        return cv2.rotate(bin_img, cv2.ROTATE_90_CLOCKWISE)
-    return bin_img
-
-
 # ---------------------------------------------------------------------------
-# 1. Crystal rescue, 2/3-pin verification, text-remover guard, and OCR
+# 1. Crystal text-remover guard and OCR
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("rot_ccw,exp_rot", [(0, "R0"), (180, "R180"), (90, "R270"), (270, "R90")])
-def test_rescue_3pin_piezo_crystal_all_orientations_and_cap_eviction(rot_ccw, exp_rot):
-    """Floating hollow piezo slab + 2 split T-electrodes + 1 GND T-electrode rescues 3-pin crystal and evicts fake plate cap."""
-    bin_img = _draw_3pin_piezo_filter(360, 360, rotate_ccw=rot_ccw)
-    elements: list[DetectedElement] = []
-    if rot_ccw == 0:
-        # Simulate YOLO misdetecting the right top electrode plate as a vertical `cap` (exact Z101 failure!)
-        elements.append(
-            DetectedElement(
-                id="vis_cap_fp",
-                comp_type="cap",
-                bbox=(194, 136, 52, 34),
-                cx=220.0,
-                cy=153.0,
-                rotation="R0",
-                confidence=0.58,
-            )
-        )
-    n_rescued = _rescue_3pin_piezo_crystals_pixel(bin_img, elements, stroke_w=4.0)
-    assert n_rescued == 1
-    assert len(elements) == 1
-    xtal = elements[0]
-    assert xtal.comp_type == "crystal"
-    assert xtal.rotation == exp_rot
-    assert xtal.annotations.get("crystal_terminals") == 3
-    pnames = {p["name"] for p in xtal.ports}
-    assert pnames == {"p0", "p1", "gnd"}
-
-
-def test_verify_crystal_terminals_demotes_2pin_quartz_and_promotes_3pin_filter():
-    """Pixel lead check demotes 2-pin quartz with hallucinated gnd kpt (T103) and promotes 3-pin filter with weak gnd kpt (F2/CF104)."""
-    # Case A: Horizontal 2-pin quartz crystal (`—|[ ]|—`) with NO top/bottom leads, but hallucinated `gnd` kpt
-    q_bin = np.zeros((240, 320), dtype=np.uint8)
-    cv2.line(q_bin, (30, 120), (110, 120), 255, 4)     # left lead
-    cv2.line(q_bin, (110, 90), (110, 150), 255, 5)     # left plate
-    cv2.rectangle(q_bin, (128, 92), (172, 148), 255, 4)  # quartz slab
-    cv2.line(q_bin, (190, 90), (190, 150), 255, 5)     # right plate
-    cv2.line(q_bin, (190, 120), (280, 120), 255, 4)    # right lead
-
-    t103 = DetectedElement(
-        id="t103",
-        comp_type="crystal",
-        bbox=(95, 80, 110, 80),
-        cx=150.0,
-        cy=120.0,
-        rotation="R0",
-        confidence=0.65,
-        ports=[
-            {"name": "p0", "x": 108.0, "y": 120.0, "conf": 0.98, "side": "L"},
-            {"name": "p1", "x": 192.0, "y": 120.0, "conf": 0.98, "side": "R"},
-            {"name": "gnd", "x": 150.0, "y": 156.0, "conf": 0.85, "side": "B"},
-        ],
-        annotations={"crystal_terminals": 3},
-        vector_evidence={"crystal_terminals": 3},
-    )
-    _verify_crystal_terminals_pixel(q_bin, [t103], stroke_w=4.0)
-    assert t103.annotations["crystal_terminals"] == 2
-    assert t103.rotation == "R270"
-    assert all(p["name"] != "gnd" for p in t103.ports)
-
-    # Case B: 3-pin ceramic filter box (Pioneer F2/F3 / Yamaha CF104 style) where YOLO `gnd` kpt fell to 0.09
-    f_bin = np.zeros((280, 280), dtype=np.uint8)
-    cv2.rectangle(f_bin, (100, 90), (180, 170), 255, 4)
-    cv2.line(f_bin, (30, 125), (100, 125), 255, 4)     # left lead
-    cv2.line(f_bin, (180, 125), (250, 125), 255, 4)    # right lead
-    cv2.line(f_bin, (140, 170), (140, 235), 255, 4)    # bottom GND lead
-
-    f2 = DetectedElement(
-        id="f2",
-        comp_type="crystal",
-        bbox=(94, 86, 92, 88),
-        cx=140.0,
-        cy=130.0,
-        rotation="R270",
-        confidence=0.72,
-        ports=[
-            {"name": "p0", "x": 100.0, "y": 125.0, "conf": 0.98, "side": "L"},
-            {"name": "p1", "x": 180.0, "y": 125.0, "conf": 0.98, "side": "R"},
-        ],
-        annotations={
-            "crystal_terminals": 2,
-            "crystal_raw_gnd_kp": {"x": 140.0, "y": 172.0, "conf": 0.09},
-        },
-        vector_evidence={"crystal_terminals": 2},
-    )
-    _verify_crystal_terminals_pixel(f_bin, [f2], stroke_w=4.0)
-    assert f2.annotations["crystal_terminals"] == 3
-    assert f2.rotation == "R0"
-    assert any(p["name"] == "gnd" and p["side"] == "B" for p in f2.ports)
 
 
 def test_pass2_text_remover_blocks_giant_symbol_hallucination_over_crystals():

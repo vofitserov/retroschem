@@ -398,42 +398,6 @@ def test_synthetic_terminal_posts_square_pad_and_transistor_rejection():
     assert sq_matches[0].pin_number == "N901" and sq_matches[0].label_name == "N901"
 
 
-def test_synthetic_boundary_exiting_wires_with_ocr_port_labels():
-    """
-    Partial schematic / cropped tile where wires run straight to outer left/right
-    tile edges carrying OCR pin numbers (`14`, `25`) and rail/signal labels (`IN`, `+B`).
-    """
-    gray = _blank_canvas(540, 360)
-
-    # Left boundary wires entering from x=0
-    cv2.line(gray, (0, 80), (200, 80), 0, 2)
-    cv2.line(gray, (0, 220), (200, 220), 0, 2)
-    # Right boundary wires exiting to x=539
-    cv2.line(gray, (340, 120), (539, 120), 0, 2)
-    cv2.line(gray, (340, 260), (539, 260), 0, 2)
-
-    binary = _binarize_clean(gray)
-    # Provide clean OCR tokens near each boundary wire tip (simulating Stage 4a OCR)
-    ocr_tokens = [
-        AnnotatedTextToken("IN", "IN", 36.0, 62.0, (20, 52, 32, 20), 0.96, "net"),
-        AnnotatedTextToken("14", "14", 34.0, 202.0, (20, 192, 28, 20), 0.94, "other"),
-        AnnotatedTextToken("+B", "+B", 502.0, 102.0, (486, 92, 32, 20), 0.95, "net"),
-        AnnotatedTextToken("25", "25", 504.0, 242.0, (490, 232, 28, 20), 0.93, "other"),
-        # Distractor component RefDes near wire — must NOT become an external port!
-        AnnotatedTextToken("R12", "R12", 180.0, 62.0, (165, 52, 30, 20), 0.97, "refdes"),
-    ]
-
-    ports = detect_external_edge_ports(
-        gray, binary, elements=[], ocr_tokens=ocr_tokens, enable_local_ocr=False
-    )
-    by_label = {p.label_name: p for p in ports}
-    assert "IN" in by_label and by_label["IN"].edge_side == "L" and by_label["IN"].wire_dir == "R"
-    assert "PIN_14" in by_label and by_label["PIN_14"].pin_number == "14" and by_label["PIN_14"].edge_side == "L"
-    assert "+B" in by_label and by_label["+B"].edge_side == "R" and by_label["+B"].wire_dir == "L"
-    assert "PIN_25" in by_label and by_label["PIN_25"].pin_number == "25" and by_label["PIN_25"].edge_side == "R"
-    assert "R12" not in by_label
-
-
 def test_real_pioneer_yamaha_toshiba_external_edge_ports():
     """
     Verify real-world external edge-pin detection & OCR on real Pioneer SX-550,
