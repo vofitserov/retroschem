@@ -688,6 +688,7 @@ def train_wire_field(
     device_str: str = "auto",
     pretrained: bool = True,
     pretrained_weights_path: Optional[Path] = None,
+    resume: Optional[Path] = None,
     seed: int = 42,
     max_steps: Optional[int] = None,
     fp16_onnx: bool = True,
@@ -720,9 +721,21 @@ def train_wire_field(
     device = select_device(device_str)
 
     model = WireFieldNet(
-        pretrained=pretrained,
+        pretrained=pretrained and (resume is None),
         pretrained_weights_path=pretrained_weights_path,
     ).to(device)
+    if resume is not None:
+        resume_p = Path(resume)
+        if not resume_p.is_file():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_p}")
+        ckpt_in = torch.load(str(resume_p), map_location="cpu", weights_only=True)
+        model.load_state_dict(ckpt_in["model_state_dict"])
+        if verbose:
+            print(
+                f"[train-wire-field] Resumed weights from {resume_p} "
+                f"(stage={ckpt_in.get('stage')} ep={ckpt_in.get('epoch')} "
+                f"val={ckpt_in.get('combined_val_score')})"
+            )
     loss_fn = WireFieldLoss().to(device)
 
     if verbose:
@@ -912,6 +925,7 @@ def main() -> None:
     parser.add_argument("--device", type=str, default="auto", choices=["auto", "mps", "cpu", "cuda"])
     parser.add_argument("--no-pretrained", action="store_true", help="Disable ImageNet pretrained backbone.")
     parser.add_argument("--pretrained-weights", type=Path, default=None, help="Optional local MobileNetV3 .pth file.")
+    parser.add_argument("--resume", type=Path, default=None, help="Optional checkpoint (.pt) to warm-start / resume from.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-steps", type=int, default=None, help="Optional max optimizer steps per epoch (smoke tests).")
     parser.add_argument("--fp32", action="store_true", help="Export FP32 ONNX instead of default FP16.")
@@ -934,6 +948,7 @@ def main() -> None:
         device_str=args.device,
         pretrained=not args.no_pretrained,
         pretrained_weights_path=args.pretrained_weights,
+        resume=args.resume,
         seed=args.seed,
         max_steps=args.max_steps,
         fp16_onnx=not args.fp32,
