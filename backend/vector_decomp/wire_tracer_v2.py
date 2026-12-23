@@ -270,7 +270,18 @@ def _probe_port_exit_cells(
     first_soft_step: Optional[int] = None
     direct_hit: Optional[Tuple[int, float, float, int]] = None
     saw_ink_outside_own = False
+    saw_ink_on_ray = False
+    steps_outside_own = 0
     crossed_xing = False
+    ink_px_ref = cf.ink_px
+    solid_bin_ref = cf.solid_bin
+
+    def _px_has_ink(xx: int, yy: int) -> bool:
+        if ink_px_ref is not None and float(ink_px_ref[yy, xx]) >= 0.35:
+            return True
+        if solid_bin_ref is not None and solid_bin_ref[yy, xx] > 0:
+            return True
+        return False
 
     for step in range(-2, max_step_out + 1):
         cx_s = px_f + ox * step
@@ -282,10 +293,19 @@ def _probe_port_exit_cells(
             continue
 
         oc_c = int(comp_owner[cyi, cxi])
-        if step >= 1 and oc_c >= 0 and oc_c != c_idx:
-            if saw_ink_outside_own or step <= 6:
+        if step >= 0 and _px_has_ink(cxi, cyi):
+            saw_ink_on_ray = True
+        if step >= 0 and oc_c >= 0 and oc_c != c_idx:
+            # Allow direct touch when:
+            #  - pixel-level ink was seen in the gap between own body and foreign body, OR
+            #  - bodies directly abut/overlap (<= 2px outside own body) with verified ray ink!
+            if saw_ink_outside_own or (steps_outside_own <= 2 and saw_ink_on_ray) or (step <= 6 and saw_ink_on_ray):
                 direct_hit = (oc_c, float(cxi), float(cyi), max(0, step))
             break
+        if step >= 0 and oc_c == -1:
+            steps_outside_own += 1
+            if _px_has_ink(cxi, cyi):
+                saw_ink_outside_own = True
 
         rc_r, rc_c = px_to_lat(cx_s, cy_s, stride, lh, lw)
         if step >= 1 and no_sw[rc_r, rc_c]:
@@ -322,9 +342,18 @@ def _probe_port_exit_cells(
                 continue
             oc = int(comp_owner[sy_i, sx_i])
             if oc >= 0:
-                if oc != c_idx and direct_hit is None and abs(off) <= 2 and step >= 1 and (saw_ink_outside_own or step <= 6):
+                if (
+                    oc != c_idx
+                    and direct_hit is None
+                    and abs(off) <= 2
+                    and step >= 0
+                    and (saw_ink_outside_own or (steps_outside_own <= 2 and saw_ink_on_ray) or (step <= 6 and saw_ink_on_ray))
+                ):
                     direct_hit = (oc, float(sx_i), float(sy_i), max(0, step))
                 continue
+            if abs(off) <= 2 and step >= 0 and _px_has_ink(sx_i, sy_i):
+                saw_ink_outside_own = True
+                saw_ink_on_ray = True
             r, c = px_to_lat(sx_i, sy_i, stride, lh, lw)
             if cf.comp_body_lat[r, c] or blocked_lat[r, c] or no_sw[r, c]:
                 continue
@@ -489,6 +518,7 @@ def _seed_all_terminals(
         )
 
         kp_seeded_pts: List[Tuple[float, float]] = []
+        tr_weak_kps: List[Tuple[float, float]] = []
         for port in el.ports:
             if "x" not in port or "y" not in port:
                 continue
@@ -509,6 +539,30 @@ def _seed_all_terminals(
             best_step = 999
             best_dir = uniq_dirs[0]
             best_lock_axis = False
+            best_dir_score = -1
+            best_cont_len = 0
+
+            def _continuing_wire_len(cells_chk: Sequence[Tuple[int, int]], d_ox: float, d_oy: float) -> int:
+                """Count outward lattice steps with continuing ink so a 1-cell circle-edge speck
+                never preempts a true continuing inline/vertical transistor lead."""
+                if not cells_chk:
+                    return 0
+                r_s, c_s = cells_chk[0]
+                sx0, sy0 = lat_to_px(r_s, c_s, stride, h, w)
+                run_ok = 0
+                for k_st in range(1, 7):
+                    nx_p = sx0 + d_ox * (k_st * stride)
+                    ny_p = sy0 + d_oy * (k_st * stride)
+                    if not (0 <= nx_p < w and 0 <= ny_p < h):
+                        break
+                    r_n, c_n = px_to_lat(nx_p, ny_p, stride, lh, lw)
+                    if cf.comp_body_lat[r_n, c_n] or blocked_lat[r_n, c_n]:
+                        break
+                    if cf.ink_support[r_n, c_n] >= 0.25:
+                        run_ok += 1
+                    else:
+                        break
+                return run_ok
 
             for ox, oy in uniq_dirs:
                 if is_transistor:
@@ -522,12 +576,32 @@ def _seed_all_terminals(
                 )
                 has_strong = any(cf.ink_support[r, c] >= 0.25 for r, c in cells_d)
                 if cells_d and has_strong:
-                    best_cells = cells_d
-                    best_hit = hit_d
-                    best_step = step_d
-                    best_dir = (ox, oy)
-                    best_lock_axis = lock_d
-                    break
+                    if not is_transistor:
+                        best_cells = cells_d
+                        best_hit = hit_d
+                        best_step = step_d
+                        best_dir = (ox, oy)
+                        best_lock_axis = lock_d
+                        break
+                    cont_len = _continuing_wire_len(cells_d, ox, oy)
+                    dir_sc = cont_len * 10 + min(4, len(cells_d))
+                    if cont_len >= 2:
+                        best_cells = cells_d
+                        best_hit = hit_d
+                        best_step = step_d
+                        best_dir = (ox, oy)
+                        best_lock_axis = lock_d
+                        best_dir_score = dir_sc
+                        best_cont_len = cont_len
+                        break
+                    if dir_sc > best_dir_score:
+                        best_cells = cells_d
+                        best_hit = hit_d
+                        best_step = step_d
+                        best_dir = (ox, oy)
+                        best_lock_axis = lock_d
+                        best_dir_score = dir_sc
+                        best_cont_len = cont_len
                 if cells_d and not best_cells:
                     best_cells = cells_d
                     best_step = step_d
@@ -557,6 +631,8 @@ def _seed_all_terminals(
                     )
                 )
                 kp_seeded_pts.append((px_f, py_f))
+                if is_transistor and best_cont_len < 2 and best_hit is None:
+                    tr_weak_kps.append((px_f, py_f))
                 if best_hit is not None:
                     oc, ox_h, oy_h, d_st = best_hit
                     direct_bridges.append(_DirectBridge(tid, oc, ox_h, oy_h, d_st))
@@ -583,17 +659,33 @@ def _seed_all_terminals(
         # Rim fallback seeding for multi-pin parts, inductors/coils (whose winding leads
         # often exit horizontally from the top/bottom ends of a vertical body), crystals,
         # varres, or uncovered ports. For transistors that already seeded all 3 vision
-        # keypoints (B/C/E), skip rim scanning so adjacent leads never attach spuriously!
+        # keypoints (B/C/E), skip rim scanning so adjacent passing wires never attach!
         is_2pin = c_idx in two_pin_is_horiz
         is_coil = el.comp_type in ("ind", "ind_tapped")
         expected_min = 2 if is_2pin else 3
+        tr_ring = (el.annotations or {}).get("body_ring") if is_transistor else None
         needs_rim = (
             el.comp_type in ("opamp", "opamp2", "ic", "crystal", "varres")
             or is_coil
-            or (is_transistor and len(kp_seeded_pts) < 3)
+            or (is_transistor and (len(kp_seeded_pts) < 3 or bool(tr_weak_kps)))
             or _is_tapped_coil(el)
             or len(kp_seeded_pts) < max(expected_min, len(el.ports))
         )
+        # Track unseeded/weak high-conf vision ports on transistors so rim walk only rescues
+        # genuinely missed lead positions and never latches onto a wire passing the blank back!
+        tr_target_kps: List[Tuple[float, float]] = list(tr_weak_kps)
+        tr_has_all3_high_conf = False
+        if is_transistor and len(el.ports) >= 3:
+            hc_ports = [
+                p for p in el.ports
+                if "x" in p and "y" in p and float(p.get("conf", 1.0)) >= 0.70
+            ]
+            if len(hc_ports) >= 3:
+                tr_has_all3_high_conf = True
+                for p in hc_ports:
+                    px_u, py_u = float(p["x"]), float(p["y"])
+                    if not any(math.hypot(px_u - kx, py_u - ky) <= 3.0 for kx, ky in kp_seeded_pts):
+                        tr_target_kps.append((px_u, py_u))
         if needs_rim:
             el_mask = el_masks[c_idx]
             pad_roi = 18 if el.comp_type == "ic" else (12 if is_transistor else 8)
@@ -609,6 +701,11 @@ def _seed_all_terminals(
             if np.any(rim_ink):
                 dup_r = max(7.0, stroke_w * 2.5)
                 el_is_horiz = two_pin_is_horiz.get(c_idx, False)
+                kp_seed_px_pts: List[Tuple[float, float]] = list(kp_seeded_pts)
+                if is_transistor:
+                    for t_prev in terminals:
+                        if t_prev.comp_idx == c_idx and t_prev.seed_cells:
+                            kp_seed_px_pts.append(lat_to_px(t_prev.seed_cells[0][0], t_prev.seed_cells[0][1], stride, h, w))
                 n_b, b_lbls, _, b_cents = cv2.connectedComponentsWithStats(rim_ink.astype(np.uint8), connectivity=8)
                 for bi in range(1, n_b):
                     ys_b, xs_b = np.nonzero(b_lbls == bi)
@@ -617,6 +714,21 @@ def _seed_all_terminals(
                     rim_x = float(b_cents[bi][0]) + rx0
                     rim_y = float(b_cents[bi][1]) + ry0
                     rim_side: Optional[str] = None
+                    if is_transistor and tr_ring is not None and len(tr_ring) >= 4:
+                        rcx_t, rcy_t, r_rad_t, r_dr_t = (
+                            float(tr_ring[0]),
+                            float(tr_ring[1]),
+                            float(tr_ring[2]),
+                            float(tr_ring[3]),
+                        )
+                        tr_sz_t = float(max(1, min(bw, bh)))
+                        d_ring_t = math.hypot(rim_x - rcx_t, rim_y - rcy_t)
+                        if not (0.75 * r_rad_t <= d_ring_t <= max(1.18 * (r_rad_t + r_dr_t), 0.52 * tr_sz_t + 14.0)):
+                            continue
+                    if is_transistor and tr_has_all3_high_conf and tr_target_kps:
+                        max_kp_d = max(24.0, 0.55 * float(max(bw, bh)))
+                        if not any(math.hypot(rim_x - ux, rim_y - uy) <= max_kp_d for ux, uy in tr_target_kps):
+                            continue
                     if is_2pin and not is_coil:
                         if el_is_horiz:
                             if abs(rim_y - el.cy) > max(4.0, bh * 0.42):
@@ -636,7 +748,7 @@ def _seed_all_terminals(
                         else:
                             if (by + bh * 0.25) < rim_y < (by + bh * 0.75) and abs(rim_x - el.cx) > max(4.0, bw * 0.42):
                                 continue
-                    if any(math.hypot(rim_x - kx, rim_y - ky) <= dup_r for kx, ky in kp_seeded_pts):
+                    if any(math.hypot(rim_x - kx, rim_y - ky) <= dup_r for kx, ky in kp_seed_px_pts):
                         continue
                     rim_cells: List[Tuple[int, int]] = []
                     rim_seen: Set[Tuple[int, int]] = set()
@@ -646,14 +758,54 @@ def _seed_all_terminals(
                             rim_seen.add((r, c))
                             rim_cells.append((r, c))
                     if not rim_cells:
-                        # Step 1 cell outward radially from component center
+                        # Boundary cell smeared by comp_body_lat (stride 3..4): step outward
+                        # along cardinal bbox-normal direction(s) FIRST (so corner leads on tall
+                        # coils/ICs follow their horizontal/vertical wire instead of stepping
+                        # radially into white space!), then radial fallback, verifying ink!
+                        out_dirs_rim: List[Tuple[float, float]] = []
+                        if rim_x <= bx + max(4.0, 0.18 * bw):
+                            out_dirs_rim.append((-1.0, 0.0))
+                        elif rim_x >= bx + bw - max(4.0, 0.18 * bw):
+                            out_dirs_rim.append((1.0, 0.0))
+                        if rim_y <= by + max(4.0, 0.18 * bh):
+                            out_dirs_rim.append((0.0, -1.0))
+                        elif rim_y >= by + bh - max(4.0, 0.18 * bh):
+                            out_dirs_rim.append((0.0, 1.0))
                         dx_r, dy_r = rim_x - el.cx, rim_y - el.cy
                         dl = math.hypot(dx_r, dy_r) or 1.0
-                        ux_r, uy_r = dx_r / dl, dy_r / dl
-                        for st in range(1, stride * 3 + 2):
-                            r, c = px_to_lat(rim_x + ux_r * st, rim_y + uy_r * st, stride, lh, lw)
-                            if not cf.comp_body_lat[r, c] and not blocked_lat[r, c] and not no_sw[r, c] and cf.ink_support[r, c] >= 0.25:
-                                rim_cells.append((r, c))
+                        out_dirs_rim.append((dx_r / dl, dy_r / dl))
+                        max_rim_st = stride * 3 + 2
+                        for ux_r, uy_r in out_dirs_rim:
+                            saw_path_ink = False
+                            found_rc: Optional[Tuple[int, int]] = None
+                            for st in range(1, max_rim_st + 1):
+                                sx_r = int(round(rim_x + ux_r * st))
+                                sy_r = int(round(rim_y + uy_r * st))
+                                if not (0 <= sx_r < w and 0 <= sy_r < h):
+                                    break
+                                oc_r = int(comp_owner[sy_r, sx_r])
+                                if oc_r >= 0 and oc_r != c_idx:
+                                    break
+                                if oc_r == c_idx:
+                                    continue
+                                # Check ±1px perpendicular ink continuity along the exit stub
+                                has_st_ink = False
+                                for p_off in (0, -1, 1):
+                                    px_o = max(0, min(w - 1, int(round(sx_r - uy_r * p_off))))
+                                    py_o = max(0, min(h - 1, int(round(sy_r + ux_r * p_off))))
+                                    if float(ink_px[py_o, px_o]) >= 0.25 and not blocked_px[py_o, px_o]:
+                                        has_st_ink = True
+                                        break
+                                if has_st_ink:
+                                    saw_path_ink = True
+                                elif st >= 2 and not saw_path_ink:
+                                    break
+                                r, c = px_to_lat(sx_r, sy_r, stride, lh, lw)
+                                if not cf.comp_body_lat[r, c] and not blocked_lat[r, c] and not no_sw[r, c] and cf.ink_support[r, c] >= 0.25 and saw_path_ink:
+                                    found_rc = (r, c)
+                                    break
+                            if found_rc is not None:
+                                rim_cells.append(found_rc)
                                 break
                     if rim_cells:
                         _add_term(
@@ -1320,7 +1472,43 @@ def _verify_candidate_path(
                     ink_px, int(round(x_b)), int(round(y_b)), dx_s, dy_s, seam_span, seam_perp, h, w, min_val=0.70
                 )
                 if not (ok_s0 and ok_s1):
-                    return False
+                    # Allow a 1px anti-alias pinch right at a genuine 90-degree L-corner
+                    # (never two parallel rails, since one leg MUST run collinearly straight
+                    # into the corner AND the other leg turns 90 deg within <= 2 cells along
+                    # solid wire ink, with zero >= 2px pure-white gap already enforced above!).
+                    corner_ok = False
+                    if ok_s1 and (not ok_s0):
+                        for off_k in (1, 2):
+                            if k_s - off_k < 0:
+                                break
+                            r_cur_c, c_cur_c, _ = cells[k_s - off_k + 1]
+                            rp, cp, _ = cells[k_s - off_k]
+                            in_dx = 1 if cp > c_cur_c else (-1 if cp < c_cur_c else 0)
+                            in_dy = 1 if rp > r_cur_c else (-1 if rp < r_cur_c else 0)
+                            if (in_dx != 0) != (dx_s != 0) and (in_dy != 0) != (dy_s != 0):
+                                xc_a, yc_a = lat_to_px(r_cur_c, c_cur_c, stride, h, w)
+                                if _has_collinear_wire_support(
+                                    ink_px, int(round(xc_a)), int(round(yc_a)), in_dx, in_dy, seam_span, seam_perp, h, w, min_val=0.70
+                                ):
+                                    corner_ok = True
+                                    break
+                    elif ok_s0 and (not ok_s1):
+                        for off_k in (1, 2):
+                            if k_s + 1 + off_k >= len(cells):
+                                break
+                            r_cur_c, c_cur_c, _ = cells[k_s + off_k]
+                            rn, cn, _ = cells[k_s + 1 + off_k]
+                            out_dx = 1 if cn > c_cur_c else (-1 if cn < c_cur_c else 0)
+                            out_dy = 1 if rn > r_cur_c else (-1 if rn < r_cur_c else 0)
+                            if (out_dx != 0) != (dx_s != 0) and (out_dy != 0) != (dy_s != 0):
+                                xc_b, yc_b = lat_to_px(r_cur_c, c_cur_c, stride, h, w)
+                                if _has_collinear_wire_support(
+                                    ink_px, int(round(xc_b)), int(round(yc_b)), out_dx, out_dy, seam_span, seam_perp, h, w, min_val=0.70
+                                ):
+                                    corner_ok = True
+                                    break
+                    if not corner_ok:
+                        return False
 
     # Invariant 4c: Prevent bare-crossing-zone armpit corner-cutting.
     # A solid-ink wire that travels STRAIGHT through `no_sw` on one layer and makes a
@@ -1680,6 +1868,7 @@ def _run_voronoi_kruskal_and_rescue(
     comp_owner: np.ndarray,
     stroke_w: float,
     two_pin_comp_ids: Optional[Set[int]] = None,
+    comp_elements: Optional[Sequence[DetectedElement]] = None,
 ) -> Tuple[_IntUnionFind, List[Tuple[int, int, List[Tuple[int, int, int]]]], Dict[str, int]]:
     """Run Pass 1 (Pure-Ink Voronoi), Pass 2 (Net-Seeded Soft-Bridge Voronoi),
     and Pass 3 (Targeted Degree-0 Pin Rescue).
@@ -1722,42 +1911,113 @@ def _run_voronoi_kruskal_and_rescue(
                 out_n.append(cid + n_cells)
         return out_n
 
-    # 0. Direct inter-component bridges (where bodies touch with <= 1 lattice cell gap)
-    for db in direct_bridges:
-        ta = terminals[db.tid_a]
-        # Find nearest existing terminal on other_comp_idx within 14px, else synthesize rim touch
+    # Helper to snap a verified direct inter-component touch onto the nearest compatible
+    # terminal / port of `other_comp_idx` without ever synthesizing a phantom 3rd pin on a 2-pin part.
+    _opp_side = {"L": "R", "R": "L", "T": "B", "B": "T"}
+
+    def _apply_direct_bridge(ta_b: _Terminal, other_ci: int, other_x: float, other_y: float, d_steps: int) -> bool:
+        el_b = (
+            comp_elements[other_ci]
+            if (comp_elements is not None and 0 <= other_ci < len(comp_elements))
+            else None
+        )
+        b_is_2pin = bool(two_pin_comp_ids and other_ci in two_pin_comp_ids)
+        b_is_multi = bool(el_b is not None and el_b.comp_type in ("ic", "opamp", "opamp2"))
+        if el_b is not None and not b_is_multi:
+            max_snap_d = max(24.0, min(34.0, 0.58 * float(max(el_b.bbox[2], el_b.bbox[3]))))
+        else:
+            max_snap_d = 16.0
+
+        cands_b = [cand for cand in terminals if cand.comp_idx == other_ci]
+        want_side = _opp_side.get(str(ta_b.side or "").upper())
         best_tb: Optional[_Terminal] = None
-        best_d = 14.0
-        for cand in terminals:
-            if cand.comp_idx == db.other_comp_idx:
-                d_c = math.hypot(cand.x - db.other_x, cand.y - db.other_y)
-                if d_c < best_d:
-                    best_d = d_c
-                    best_tb = cand
+        best_score = 1e9
+
+        for cand in cands_b:
+            d_c = math.hypot(cand.x - other_x, cand.y - other_y)
+            if d_c > max_snap_d:
+                continue
+            sc = d_c
+            c_side = str(cand.side or "").upper()
+            if want_side and c_side == want_side:
+                sc -= 10.0
+            elif ta_b.side and c_side == str(ta_b.side).upper() and b_is_2pin:
+                sc += 12.0
+            if cand.from_keypoint:
+                sc -= 2.0
+            if sc < best_score:
+                best_score = sc
+                best_tb = cand
+
+        if best_tb is None and el_b is not None and el_b.ports:
+            best_port = None
+            best_psc = 1e9
+            for p_b in el_b.ports:
+                if "x" not in p_b or "y" not in p_b:
+                    continue
+                d_p = math.hypot(float(p_b["x"]) - other_x, float(p_b["y"]) - other_y)
+                if d_p > max_snap_d:
+                    continue
+                psc = d_p
+                p_side = str(p_b.get("side") or "").upper()
+                if want_side and p_side == want_side:
+                    psc -= 10.0
+                elif ta_b.side and p_side == str(ta_b.side).upper() and b_is_2pin:
+                    psc += 12.0
+                if psc < best_psc:
+                    best_psc = psc
+                    best_port = p_b
+            if best_port is not None:
+                px_b, py_b = float(best_port["x"]), float(best_port["y"])
+                r_b, c_b = px_to_lat(px_b, py_b, cf.stride, lh, lw)
+                best_tb = _Terminal(
+                    tid=len(terminals),
+                    kind="pin",
+                    x=px_b,
+                    y=py_b,
+                    seed_cells=[(r_b, c_b)] if lg.cell_id[r_b, c_b] >= 0 else [],
+                    comp_idx=other_ci,
+                    port_name=best_port.get("name"),
+                    side=best_port.get("side"),
+                    dist=d_steps,
+                    from_keypoint=(best_port.get("source") == "vision"),
+                )
+                terminals.append(best_tb)
+                uf.add(best_tb.tid)
+
         if best_tb is None:
-            r_b, c_b = px_to_lat(db.other_x, db.other_y, cf.stride, lh, lw)
+            if b_is_2pin and len(cands_b) >= 2:
+                return False
+            r_b, c_b = px_to_lat(other_x, other_y, cf.stride, lh, lw)
             best_tb = _Terminal(
                 tid=len(terminals),
                 kind="pin",
-                x=db.other_x,
-                y=db.other_y,
+                x=other_x,
+                y=other_y,
                 seed_cells=[(r_b, c_b)] if lg.cell_id[r_b, c_b] >= 0 else [],
-                comp_idx=db.other_comp_idx,
+                comp_idx=other_ci,
                 port_name=None,
                 side=None,
-                dist=db.steps,
+                dist=d_steps,
                 from_keypoint=False,
             )
             terminals.append(best_tb)
             uf.add(best_tb.tid)
-        if uf.find(ta.tid) != uf.find(best_tb.tid):
-            uf.union(ta.tid, best_tb.tid)
-            term_connected.add(ta.tid)
+
+        if uf.find(ta_b.tid) != uf.find(best_tb.tid):
+            uf.union(ta_b.tid, best_tb.tid)
+            term_connected.add(ta_b.tid)
             term_connected.add(best_tb.tid)
-            r0, c0 = px_to_lat(ta.x, ta.y, cf.stride, lh, lw)
+            r0, c0 = px_to_lat(ta_b.x, ta_b.y, cf.stride, lh, lw)
             r1, c1 = px_to_lat(best_tb.x, best_tb.y, cf.stride, lh, lw)
-            accepted_paths.append((ta.tid, best_tb.tid, [(r0, c0, 0), (r1, c1, 0)]))
+            accepted_paths.append((ta_b.tid, best_tb.tid, [(r0, c0, 0), (r1, c1, 0)]))
             stats["v2_direct_bridges"] += 1
+            return True
+        return False
+
+    # 0. Direct inter-component bridges (where bodies touch/overlap with <= 1 lattice cell gap)
+    for db in direct_bridges:
+        _apply_direct_bridge(terminals[db.tid_a], db.other_comp_idx, db.other_x, db.other_y, db.steps)
 
     # Seed node map for Pass 1 (handle same-cell collisions cleanly)
     seed_to_tid: Dict[int, int] = {}
@@ -1948,6 +2208,134 @@ def _run_voronoi_kruskal_and_rescue(
         else:
             rejected_p2.add(rkey)
 
+    # ---- Pass 2b: Pixel-verified boundary-grazed `comp_body_lat` pinch bridge ----
+    # Runs AFTER Pass 1 + Pass 2 so already-connected nets never emit redundant rim
+    # stubs, while genuinely pinched solid wires hugging a sloped/curved component rim
+    # (e.g. triangular op-amp hypotenuse pinched by stride=3..4 block-max dilation)
+    # bridge cleanly using exact full-resolution 8-connectivity in `comp_owner == -1`!
+    if cf.ink_px is not None and cf.blocked_px is not None and cf.stride >= 2:
+        no_sw_b = (cf.p_cross >= 0.5) & (cf.p_junc < 0.5)
+        pure_root = np.full((lh, lw), -1, dtype=np.int32)
+        pure_node = np.full((lh, lw), -1, dtype=np.int32)
+        for cid_b in range(n_cells):
+            rb_i = int(lg.cell_r[cid_b])
+            cb_i = int(lg.cell_c[cid_b])
+            if no_sw_b[rb_i, cb_i] or cf.ink_support[rb_i, cb_i] < 0.35:
+                continue
+            t0_b = int(owner1[cid_b])
+            t1_b = int(owner1[cid_b + n_cells])
+            if t0_b >= 0 and t1_b >= 0:
+                r0_b, r1_b = uf.find(t0_b), uf.find(t1_b)
+                if r0_b == r1_b:
+                    pure_root[rb_i, cb_i] = r0_b
+                    pure_node[rb_i, cb_i] = cid_b
+            elif t0_b >= 0:
+                pure_root[rb_i, cb_i] = uf.find(t0_b)
+                pure_node[rb_i, cb_i] = cid_b
+            elif t1_b >= 0:
+                pure_root[rb_i, cb_i] = uf.find(t1_b)
+                pure_node[rb_i, cb_i] = cid_b + n_cells
+
+        body_cand = cf.comp_body_lat & (~cf.blocked_lat) & (~no_sw_b)
+        body_cand[0, :] = False
+        body_cand[-1, :] = False
+        body_cand[:, 0] = False
+        body_cand[:, -1] = False
+        _pinch_pairs = (
+            ((-1, 0), (0, 1)),
+            ((-1, 0), (0, -1)),
+            ((1, 0), (0, 1)),
+            ((1, 0), (0, -1)),
+            ((-1, 0), (1, 0)),
+            ((0, -1), (0, 1)),
+        )
+        p2b_root_comps: Dict[int, Set[int]] = defaultdict(set)
+        for t_p2b in terminals:
+            if t_p2b.comp_idx >= 0:
+                p2b_root_comps[uf.find(t_p2b.tid)].add(t_p2b.comp_idx)
+
+        st_px = cf.stride
+        ink_px_b = cf.ink_px
+        blk_px_b = cf.blocked_px
+        brs, bcs = np.nonzero(body_cand)
+        for rb_i, cb_i in zip(brs.tolist(), bcs.tolist()):
+            n_roots = (
+                int(pure_root[rb_i - 1, cb_i]),
+                int(pure_root[rb_i + 1, cb_i]),
+                int(pure_root[rb_i, cb_i - 1]),
+                int(pure_root[rb_i, cb_i + 1]),
+            )
+            pos_roots = {nr for nr in n_roots if nr >= 0}
+            if len(pos_roots) < 2:
+                continue
+            for (dr1, dc1), (dr2, dc2) in _pinch_pairs:
+                r1_c, c1_c = rb_i + dr1, cb_i + dc1
+                r2_c, c2_c = rb_i + dr2, cb_i + dc2
+                raw1 = int(pure_root[r1_c, c1_c])
+                raw2 = int(pure_root[r2_c, c2_c])
+                if raw1 < 0 or raw2 < 0:
+                    continue
+                ra_b, rb_b = uf.find(raw1), uf.find(raw2)
+                if ra_b == rb_b:
+                    continue
+                ca_b = p2b_root_comps.get(ra_b, set())
+                cb_b = p2b_root_comps.get(rb_b, set())
+                if len(ca_b) == 1 and ca_b == cb_b:
+                    only_cb = next(iter(ca_b))
+                    if two_pin_comp_ids and only_cb in two_pin_comp_ids:
+                        continue
+                y0_p = min(rb_i, r1_c, r2_c) * st_px
+                y1_p = min(h, (max(rb_i, r1_c, r2_c) + 1) * st_px)
+                x0_p = min(cb_i, c1_c, c2_c) * st_px
+                x1_p = min(w, (max(cb_i, c1_c, c2_c) + 1) * st_px)
+                pm = (
+                    (comp_owner[y0_p:y1_p, x0_p:x1_p] == -1)
+                    & (~blk_px_b[y0_p:y1_p, x0_p:x1_p])
+                    & (ink_px_b[y0_p:y1_p, x0_p:x1_p] >= 0.45)
+                )
+                if not np.any(pm):
+                    continue
+                _, lbl_pm = cv2.connectedComponents(pm.astype(np.uint8), connectivity=8)
+                ry1a, ry1b = r1_c * st_px - y0_p, min(h, (r1_c + 1) * st_px) - y0_p
+                rx1a, rx1b = c1_c * st_px - x0_p, min(w, (c1_c + 1) * st_px) - x0_p
+                ry2a, ry2b = r2_c * st_px - y0_p, min(h, (r2_c + 1) * st_px) - y0_p
+                rx2a, rx2b = c2_c * st_px - x0_p, min(w, (c2_c + 1) * st_px) - x0_p
+                l1_set = set(int(v) for v in np.unique(lbl_pm[ry1a:ry1b, rx1a:rx1b]) if v > 0)
+                if not l1_set:
+                    continue
+                l2_set = set(int(v) for v in np.unique(lbl_pm[ry2a:ry2b, rx2a:rx2b]) if v > 0)
+                if not (l1_set & l2_set):
+                    continue
+                u1_n = int(pure_node[r1_c, c1_c])
+                u2_n = int(pure_node[r2_c, c2_c])
+
+                def _chain_to_seed(u_start: int) -> List[int]:
+                    ch: List[int] = [u_start]
+                    cur_n = u_start
+                    seen_n = {u_start}
+                    while True:
+                        p_n = int(pred1[cur_n])
+                        if p_n < 0 or p_n in seen_n:
+                            break
+                        ch.append(p_n)
+                        seen_n.add(p_n)
+                        cur_n = p_n
+                    return ch
+
+                ch_a = _chain_to_seed(u1_n)
+                ch_b = _chain_to_seed(u2_n)
+                ta_id_b = int(owner1[u1_n])
+                tb_id_b = int(owner1[u2_n])
+                if ch_a and ch_b and ta_id_b >= 0 and tb_id_b >= 0:
+                    rcl_full = _nodes_to_rcl(list(reversed(ch_a)), lg) + [(rb_i, cb_i, 0)] + _nodes_to_rcl(ch_b, lg)
+                    uf.union(ta_id_b, tb_id_b)
+                    new_r_b = uf.find(ta_id_b)
+                    p2b_root_comps[new_r_b] = p2b_root_comps[ra_b] | p2b_root_comps[rb_b]
+                    term_connected.add(ta_id_b)
+                    term_connected.add(tb_id_b)
+                    accepted_paths.append((ta_id_b, tb_id_b, rcl_full))
+                    stats["v2_pass1_edges"] += 1
+
     # Refresh exact connected-component sizes
     root_members: Dict[int, List[int]] = defaultdict(list)
     for t in terminals:
@@ -2057,6 +2445,57 @@ def _run_voronoi_kruskal_and_rescue(
                         traced_node_owner[cid_c if lay_c == 0 else cid_c + n_cells] = new_r
                 stats["v2_rescue_edges"] += 1
                 break
+
+    # Pass 3b: Trapped-pocket direct-bridge rescue for still-degree-0 pins whose short
+    # exiting wire runs directly into a closely adjacent foreign component body (e.g.
+    # IC pin exiting straight into a tightly packed capacitor whose dilated mask closed
+    # the gap right beyond `first_ink_step + stride`!).
+    ink_px_r = cf.ink_px
+    solid_r = cf.solid_bin
+    if ink_px_r is not None or solid_r is not None:
+        max_pocket_steps = max(14, int(round(stroke_w * 4.5)))
+        for t_pin in unconn_pins[:48]:
+            if len(root_members[uf.find(t_pin.tid)]) > 1:
+                continue
+            if t_pin.comp_idx < 0 or t_pin.side not in _DIR_VECS:
+                continue
+            ox_p, oy_p = _DIR_VECS[t_pin.side]
+            ink_steps = 0
+            gap_steps = 0
+            hit_other: Optional[Tuple[int, float, float, int]] = None
+            for st_p in range(1, max_pocket_steps + 1):
+                xi_p = int(round(t_pin.x + ox_p * st_p))
+                yi_p = int(round(t_pin.y + oy_p * st_p))
+                if not (0 <= xi_p < w and 0 <= yi_p < h):
+                    break
+                oc_p = int(comp_owner[yi_p, xi_p])
+                if oc_p == t_pin.comp_idx:
+                    continue
+                if oc_p >= 0:
+                    if ink_steps >= 2 and gap_steps <= 2:
+                        hit_other = (oc_p, float(xi_p), float(yi_p), st_p)
+                    break
+                # Check ±1px perpendicular ink continuity along the trapped wire
+                has_p_ink = False
+                for po in (0, -1, 1):
+                    px_c = max(0, min(w - 1, int(round(xi_p - oy_p * po))))
+                    py_c = max(0, min(h - 1, int(round(yi_p + ox_p * po))))
+                    if (ink_px_r is not None and float(ink_px_r[py_c, px_c]) >= 0.35) or (
+                        solid_r is not None and solid_r[py_c, px_c] > 0
+                    ):
+                        has_p_ink = True
+                        break
+                if has_p_ink:
+                    ink_steps += 1
+                    gap_steps = 0
+                else:
+                    gap_steps += 1
+                    if gap_steps > 2:
+                        break
+            if hit_other is not None:
+                if _apply_direct_bridge(t_pin, *hit_other):
+                    new_r = uf.find(t_pin.tid)
+                    root_members[new_r].append(t_pin.tid)
 
     return uf, accepted_paths, stats
 
@@ -2851,6 +3290,7 @@ def trace_pin_connectivity_v2(
         comp_owner=comp_owner,
         stroke_w=stroke_w,
         two_pin_comp_ids=set(two_pin_is_horiz.keys()),
+        comp_elements=comp_elements,
     )
 
     # 5. Unify all valid ground symbols into one GND node AFTER tracing physical bus paths
@@ -3069,12 +3509,31 @@ def trace_pin_connectivity_v2(
     pin_terms = [t for t in terminals if t.tid in active_term_ids and t.kind in ("pin", "ext_port") and t.comp_idx >= 0]
     pin_terms.sort(key=lambda t: (t.comp_idx, 0 if t.from_keypoint else 1, t.dist))
 
+    # Track per-transistor connected named keypoints so once all 3 B/C/E (or G/D/S)
+    # leads are cleanly connected, a grazing 4th-net rim touch never creates a bogus Bucket B!
+    tr_kp_ports_by_comp: Dict[int, Set[str]] = defaultdict(set)
+    tr_kp_nets_by_comp: Dict[int, Set[str]] = defaultdict(set)
+    for t in pin_terms:
+        if t.from_keypoint and t.port_name and comp_elements[t.comp_idx].comp_type in _TRANSISTOR_TYPES:
+            r_t = uf.find(t.tid)
+            if r_t in root_to_name:
+                tr_kp_ports_by_comp[t.comp_idx].add(str(t.port_name).upper())
+                tr_kp_nets_by_comp[t.comp_idx].add(root_to_name[r_t])
+
     for t in pin_terms:
         r_t = uf.find(t.tid)
         if r_t not in root_to_name:
             continue
         tnet = root_to_name[r_t]
         tlist = comp_touches[t.comp_idx]
+        el_t = comp_elements[t.comp_idx]
+        if (
+            not t.from_keypoint
+            and el_t.comp_type in _TRANSISTOR_TYPES
+            and len(tr_kp_ports_by_comp.get(t.comp_idx, ())) >= 3
+            and tnet not in tr_kp_nets_by_comp.get(t.comp_idx, ())
+        ):
+            continue
         if not t.from_keypoint and any(
             pt.net_name == tnet and math.hypot(t.x - pt.x, t.y - pt.y) <= dup_touch_r
             for pt in tlist
@@ -3093,7 +3552,41 @@ def trace_pin_connectivity_v2(
         )
         net_to_comp_indices[tnet].add(t.comp_idx)
         if t.port_name:
-            element_pin_nets[comp_elements[t.comp_idx].id][t.port_name] = tnet
+            element_pin_nets[el_t.id][t.port_name] = tnet
+
+        # For ringed transistors whose YOLO keypoint sits deep inside `0.75 * ring_R`
+        # (e.g. partial/border transistors with low keypoint conf < 0.5), also emit an
+        # on-circle rim exit touch along the keypoint's seed exit direction so
+        # `resolve_transistor_pins` / `detect_inline_transistor_pins` never drop the lead!
+        if t.from_keypoint and el_t.comp_type in _TRANSISTOR_TYPES and t.seed_cells:
+            ring_t = (el_t.annotations or {}).get("body_ring")
+            if ring_t is not None and len(ring_t) >= 3 and float(ring_t[2]) > 4.0:
+                rcx_t, rcy_t, r_rad_t = float(ring_t[0]), float(ring_t[1]), float(ring_t[2])
+                if math.hypot(t.x - rcx_t, t.y - rcy_t) < 0.78 * r_rad_t:
+                    sx_e, sy_e = lat_to_px(t.seed_cells[0][0], t.seed_cells[0][1], cf.stride, h, w)
+                    dx_e, dy_e = sx_e - rcx_t, sy_e - rcy_t
+                    dl_e = math.hypot(dx_e, dy_e)
+                    if dl_e >= 0.78 * r_rad_t:
+                        rx_proj = rcx_t + (dx_e / dl_e) * r_rad_t
+                        ry_proj = rcy_t + (dy_e / dl_e) * r_rad_t
+                        # Only dedup against touches already on/outside the ring (never against the inside-ring kp itself!)
+                        if not any(
+                            pt.net_name == tnet
+                            and math.hypot(pt.x - rcx_t, pt.y - rcy_t) >= 0.78 * r_rad_t
+                            and math.hypot(rx_proj - pt.x, ry_proj - pt.y) <= dup_touch_r
+                            for pt in tlist
+                        ):
+                            tlist.append(
+                                PinTouch(
+                                    x=rx_proj,
+                                    y=ry_proj,
+                                    net_name=tnet,
+                                    port_name=None,
+                                    side=t.side,
+                                    dist=t.dist,
+                                    from_keypoint=False,
+                                )
+                            )
 
     flag_to_net: Dict[int, str] = {
         nf_idx: root_to_name[uf.find(r)]

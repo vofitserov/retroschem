@@ -779,3 +779,215 @@ def test_pioneer_h02_ha1137_center_end_to_end_v2(monkeypatch: pytest.MonkeyPatch
     c22_hot = next((n for n in c22_nets.values() if n != "0"), None)
     assert c21_hot is not None and c22_hot is not None
     assert c21_hot != c22_hot, f"C21 hot ({c21_hot}) and C22 hot ({c22_hot}) must NOT short across 100p or bare crossing!"
+
+
+# ---------------------------------------------------------------------------
+# 8. Phase A surgical polish regression tests (tight bridges, offset double-T,
+#    L-corner pinch, tall-coil corner leads, boundary-grazed Pass 2b pinch)
+# ---------------------------------------------------------------------------
+
+def test_tight_pin_to_pin_direct_bridge_connects_without_phantom_third_pin() -> None:
+    """Two closely abutted 2-pin parts (4 px gap smeared by `comp_body_lat`) connect
+    cleanly via direct bridge without self-shorting or emitting a phantom 3rd pin."""
+    h, w = 220, 320
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    # R1 right pin at x=122, R2 left pin at x=126 -> only 4 px gap!
+    r1 = _make_res_h("R1", 100, 110)
+    r2 = _make_res_h("R2", 148, 110)
+    r_left = _make_res_h("RL", 30, 110)
+    r_right = _make_res_h("RR", 240, 110)
+    for el in (r1, r2, r_left, r_right):
+        _draw_res_body(nt, gray, el)
+
+    _draw_wire(nt, gray, (52, 110), (78, 110), t=3)
+    _draw_wire(nt, gray, (122, 110), (126, 110), t=3)
+    _draw_wire(nt, gray, (170, 110), (218, 110), t=3)
+    vg = _make_vg(h, w, stroke_w=3.0)
+
+    res = trace_pin_connectivity_v2(
+        nt, vg, [r1, r2, r_left, r_right], gray=gray, promote_boundary_ports=False
+    )
+    n_r1_l = _pin_net(res, 0, "L")
+    n_r1_r = _pin_net(res, 0, "R")
+    n_r2_l = _pin_net(res, 1, "L")
+    n_r2_r = _pin_net(res, 1, "R")
+
+    assert n_r1_r is not None and n_r1_r == n_r2_l, f"4px abutted pins must bridge: {n_r1_r} vs {n_r2_l}"
+    assert n_r1_l != n_r1_r and n_r2_l != n_r2_r, "Direct bridge must never self-short 2-pin parts"
+    # R2 must only have touches on its two true nets (no phantom 3rd rim net!)
+    r2_nets = {t.net_name for t in res.comp_touches.get(1, [])}
+    assert r2_nets == {n_r2_l, n_r2_r}, f"Unexpected phantom touch on 2-pin R2: {r2_nets}"
+
+
+def test_offset_double_t_junction_does_not_stamp_false_bare_crossing() -> None:
+    """Two offset T-junctions on a horizontal bus (upper vertical arm offset 10 px from
+    lower vertical arm -> zero shared vertical track) must NOT be stamped as an insulated
+    bare 4-way crossing; all 4 pins unify onto one net."""
+    h, w = 260, 280
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    rl = _make_res_h("RL", 40, 130)
+    rr = _make_res_h("RR", 240, 130)
+    rt = _make_res_v("RT", 132, 42)   # Upper arm at x=132
+    rb = _make_res_v("RB", 142, 218)  # Lower arm offset 10 px right at x=142
+    for el in (rl, rr, rt, rb):
+        _draw_res_body(nt, gray, el)
+
+    _draw_wire(nt, gray, (62, 130), (218, 130), t=4)
+    _draw_wire(nt, gray, (132, 64), (132, 130), t=4)
+    _draw_wire(nt, gray, (142, 130), (142, 196), t=4)
+    vg = _make_vg(h, w, stroke_w=4.0)
+
+    res = trace_pin_connectivity_v2(
+        nt, vg, [rl, rr, rt, rb], gray=gray, promote_boundary_ports=False
+    )
+    nets = {_pin_net(res, 0, "R"), _pin_net(res, 1, "L"), _pin_net(res, 2, "B"), _pin_net(res, 3, "T")}
+    assert None not in nets and len(nets) == 1, f"Offset double-T must unify onto one net, got {nets}"
+
+
+def test_l_corner_anti_alias_pinch_passes_while_parallel_rails_stay_isolated() -> None:
+    """A 1 px anti-alias gray seam right at a 90-degree L-corner connects cleanly,
+    whereas two parallel horizontal wires separated by a 2 px white gap stay isolated."""
+    h, w = 240, 320
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    # Top L-wire: R1(L) -> horizontal to x=160 -> vertical down to R2(T), with a 1px faint corner pixel
+    r1 = _make_res_h("R1", 55, 70)
+    r2 = _make_res_v("R2", 160, 170)
+    # Parallel wire pair on right side separated by a 3px pure-white gap (y=70 vs y=75),
+    # with staggered vertical risers so there is no collinear vertical fade gap
+    r3 = _make_res_v("R3", 210, 35)
+    r4 = _make_res_v("R4", 295, 35)
+    r5 = _make_res_v("R5", 232, 125)
+    r6 = _make_res_v("R6", 275, 125)
+    for el in (r1, r2, r3, r4, r5, r6):
+        _draw_res_body(nt, gray, el)
+
+    _draw_wire(nt, gray, (77, 70), (159, 70), t=3)
+    _draw_wire(nt, gray, (160, 71), (160, 148), t=3)
+    # 1px anti-alias gray pinch right at corner (160, 70) (not black in binary, soft ink in gray)
+    nt[69:72, 159:162] = 0
+    gray[69:72, 159:162] = 155
+    nt[70, 159] = 255
+    nt[71, 160] = 255
+
+    # Two parallel 2px wires at y=70 and y=75 (3px white gap between y=71 and y=74)
+    _draw_wire(nt, gray, (210, 57), (210, 70), t=2)
+    _draw_wire(nt, gray, (210, 70), (295, 70), t=2)
+    _draw_wire(nt, gray, (295, 57), (295, 70), t=2)
+    _draw_wire(nt, gray, (232, 75), (232, 103), t=2)
+    _draw_wire(nt, gray, (232, 75), (275, 75), t=2)
+    _draw_wire(nt, gray, (275, 75), (275, 103), t=2)
+    vg = _make_vg(h, w, stroke_w=3.0)
+
+    res = trace_pin_connectivity_v2(
+        nt, vg, [r1, r2, r3, r4, r5, r6], gray=gray, promote_boundary_ports=False
+    )
+    assert _pin_net(res, 0, "R") is not None and _pin_net(res, 0, "R") == _pin_net(res, 1, "T")
+    n_top = _pin_net(res, 2, "B")
+    n_bot = _pin_net(res, 4, "T")
+    assert n_top is not None and n_top == _pin_net(res, 3, "B")
+    assert n_bot is not None and n_bot == _pin_net(res, 5, "T")
+    assert n_top != n_bot, "Parallel wires with white gap must NEVER short"
+
+
+def test_tall_coil_corner_horizontal_lead_seeds_via_cardinal_rim_step() -> None:
+    """A tall vertical coil whose top-left corner has a horizontal lead exiting left
+    connects cleanly to an external terminal port via cardinal bbox-normal rim stepping."""
+    h, w = 1100, 1100  # forces stride=4 (`comp_body_lat` smears 1..3px outside rim)
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    coil = DetectedElement(
+        id="L1",
+        comp_type="ind",
+        bbox=(600, 300, 80, 320),
+        cx=640.0,
+        cy=460.0,
+        rotation="R0",
+        ports=[],  # rely on rim walk like multi-winding balun inductor
+    )
+    ep_top = DetectedElement(
+        id="EP1",
+        comp_type="ext_port",
+        bbox=(420, 298, 28, 28),
+        cx=434.0,
+        cy=312.0,
+        rotation="R0",
+        ports=[{"name": "1", "x": 434.0, "y": 312.0, "side": "C", "source": "vision"}],
+    )
+    ep_bot = DetectedElement(
+        id="EP2",
+        comp_type="ext_port",
+        bbox=(420, 594, 28, 28),
+        cx=434.0,
+        cy=608.0,
+        rotation="R0",
+        ports=[{"name": "1", "x": 434.0, "y": 608.0, "side": "C", "source": "vision"}],
+    )
+    # Draw coil body & two horizontal corner leads exiting left at y=312 and y=608
+    cv2.rectangle(nt, (600, 300), (680, 620), 255, 3)
+    cv2.rectangle(gray, (600, 300), (680, 620), 20, 3)
+    cv2.circle(nt, (434, 312), 12, 255, 3)
+    cv2.circle(gray, (434, 312), 12, 20, 3)
+    cv2.circle(nt, (434, 608), 12, 255, 3)
+    cv2.circle(gray, (434, 608), 12, 20, 3)
+    _draw_wire(nt, gray, (446, 312), (600, 312), t=4)
+    _draw_wire(nt, gray, (446, 608), (600, 608), t=4)
+
+    vg = _make_vg(h, w, stroke_w=4.0)
+    res = trace_pin_connectivity_v2(
+        nt, vg, [coil, ep_top, ep_bot], gray=gray, promote_boundary_ports=False
+    )
+    n_ep1 = res.comp_touches.get(1, [None])[0]
+    n_ep2 = res.comp_touches.get(2, [None])[0]
+    coil_nets = {t.net_name for t in res.comp_touches.get(0, [])}
+    assert n_ep1 is not None and n_ep1.net_name in coil_nets
+    assert n_ep2 is not None and n_ep2.net_name in coil_nets
+    assert n_ep1.net_name != n_ep2.net_name
+
+
+def test_boundary_grazed_sloped_opamp_rim_pinch_bridges_via_pass2b() -> None:
+    """When stride=4 block-max `comp_body_lat` pinches a solid wire hugging a sloped
+    op-amp boundary between two orthogonally adjacent active cells, Pass 2b verifies exact
+    pixel-level 8-connectivity strictly outside `comp_owner` and bridges the net cleanly."""
+    h, w = 1040, 1040  # forces stride=4
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    # Op-amp body rectangle whose bottom-right corner sits at (481, 821) — inside stride=4
+    # cell (205, 120) = x[480..483], y[820..823], leaving pixels (482..483, 820..823) &
+    # (480..483, 822..823) OUTSIDE comp_owner!
+    op = DetectedElement(
+        id="U1",
+        comp_type="opamp",
+        bbox=(300, 680, 181, 141),  # x in [300..481), y in [680..821)
+        cx=390.0,
+        cy=750.0,
+        rotation="R0",
+        ports=[{"name": "pin7", "x": 476.0, "y": 821.0, "side": "B", "source": "vision"}],
+    )
+    c_bot = _make_res_v("C222", 476, 910)
+    r_right = _make_res_h("R216", 620, 822)
+    cv2.rectangle(nt, (300, 680), (481, 821), 255, 3)
+    cv2.rectangle(gray, (300, 680), (481, 821), 20, 3)
+    _draw_res_body(nt, gray, c_bot)
+    _draw_res_body(nt, gray, r_right)
+
+    # Wire hugs exterior of corner (481, 821): vertical down from (476, 822) to C222,
+    # and horizontal right along y=822 from x=476 to R216 (strictly outside bbox y<821!)
+    _draw_wire(nt, gray, (476, 822), (476, 888), t=4)
+    _draw_wire(nt, gray, (476, 822), (598, 822), t=4)
+
+    vg = _make_vg(h, w, stroke_w=4.0)
+    res = trace_pin_connectivity_v2(
+        nt, vg, [op, c_bot, r_right], gray=gray, promote_boundary_ports=False
+    )
+    n_c = _pin_net(res, 1, "T")
+    n_r = _pin_net(res, 2, "L")
+    assert n_c is not None and n_c == n_r, f"Pass 2b must bridge boundary-grazed pinch: {n_c} vs {n_r}"
+
