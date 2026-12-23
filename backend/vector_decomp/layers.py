@@ -90,7 +90,7 @@ from .ocr_annotator import (
 )
 from .schema import AnnotatedTextToken, DetectedElement, VecJunction, VecRect, VecSegment, VectorGraph
 from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
-from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
+from .wire_repair import DottedDashedResult, detect_dotted_dashed_outlines, estimate_wire_stroke_width
 from ..common.color import non_neutral_ink_mask
 from ..common.geometry import auto_grid_scale, encode_png_b64, iou_cover_xywh, stroke_width
 import logging
@@ -153,6 +153,7 @@ class BackgroundLayer:
     symbol_clean_binary: Optional[np.ndarray] = None
     symbol_clean_gray: Optional[np.ndarray] = None
     symbol_clean_bgr: Optional[np.ndarray] = None
+    outline_detection_deferred: bool = False
 
     def to_summary_dict(self) -> Dict[str, Any]:
         return {
@@ -182,6 +183,7 @@ class TextLayer:
     pass2_residual_detected: int = 0
     pass2_boxes_cleaned: int = 0
     pass2_pixels_cleaned: int = 0
+    raw_text_mask: Optional[np.ndarray] = None
 
     def to_summary_dict(self) -> Dict[str, Any]:
         return {
@@ -1165,33 +1167,30 @@ def heal_wire_intersections_across_mask(
 # Layer 1: Background Layer (Dotted / Dashed Outlines)
 # ---------------------------------------------------------------------------
 
-def extract_background_layer(
-    gray: np.ndarray,
-    binary: np.ndarray,
+def _protect_crossing_wires_and_heal_outlines(
+    bin_u8: np.ndarray,
+    dd: DottedDashedResult,
     *,
-    bgr: Optional[np.ndarray] = None,
-    stroke_w: Optional[float] = None,
-) -> BackgroundLayer:
+    stroke_w: float,
+    exclude_mask: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, int]:
     """
-    Layer 1 — Background Layer:
-      1. Identify dotted, dashed, and dash-dot circuit-block outlines.
-      2. Mask the dotted/dashed outlines out of both binary and grayscale canvases.
-      3. Strictly protect perpendicular solid crossing wires and actively heal any
-         solid wire intersections across the masked outline.
+    Protect perpendicular crossing solid wires across `dd.tracks`, optionally clamp out
+    any `exclude_mask` pixels, remove the resulting outline ink from `bin_u8`, and
+    actively heal broken solid wire intersections.
+
+    Returns `(final_dotted_mask, clean_binary, healed_intersections)`.
     """
-    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]
-    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_wire_stroke_width(bin_u8)
-
-    dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw)
+    sw = float(stroke_w)
     dotted_mask = dd.mask.copy() if dd.mask is not None else np.zeros((h, w), dtype=np.uint8)
+    if exclude_mask is not None and exclude_mask.shape[:2] == (h, w):
+        dotted_mask[exclude_mask > 0] = 0
 
-    # Protect long continuous solid wires crossing perpendicular to any dotted/dashed track
     k_perp = max(14, int(round(sw * 6.5)))
     if np.any(dotted_mask > 0):
         long_h = cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (k_perp, 1)))
         long_v = cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, k_perp)))
-        # Keep perpendicular crossing pixels strictly out of dotted_mask
         h_tracks = [t for t in dd.tracks if t[0] == "H"]
         v_tracks = [t for t in dd.tracks if t[0] == "V"]
         band = max(4, int(round(sw * 2.2)))
@@ -1213,7 +1212,6 @@ def extract_background_layer(
     clean_binary = bin_u8.copy()
     clean_binary[dotted_mask > 0] = 0
 
-    # Active directional healing for any solid wire crossing broken right at a dash intersection
     clean_binary, healed_cnt = heal_wire_intersections_across_mask(
         bin_u8,
         dotted_mask,
@@ -1221,17 +1219,303 @@ def extract_background_layer(
         stroke_w=sw,
         max_bridge_gap=max(20, int(round(sw * 8.0))),
     )
-    # Sync final dotted_mask to strictly the pixels actually removed
     final_dotted_mask = ((bin_u8 > 0) & (clean_binary == 0)).astype(np.uint8) * 255
+    if exclude_mask is not None and exclude_mask.shape[:2] == (h, w):
+        final_dotted_mask[exclude_mask > 0] = 0
+        clean_binary = bin_u8.copy()
+        clean_binary[final_dotted_mask > 0] = 0
+    return final_dotted_mask, clean_binary, healed_cnt
+
+
+def build_post_component_exclude_mask(
+    shape: Tuple[int, int],
+    *,
+    elements: Sequence[DetectedElement] = (),
+    grounds: Sequence[DetectedElement] = (),
+    ocr_tokens: Sequence[AnnotatedTextToken] = (),
+    text_mask: Optional[np.ndarray] = None,
+    stroke_w: float = 2.0,
+) -> np.ndarray:
+    """
+    Build a uint8 (H, W) exclusion mask (255 = protected circuit symbol / GND / OCR text)
+    so dotted/dashed outline detection NEVER erases real component bodies (transistors,
+    resistors, capacitors, ICs, op-amps, diodes, inductors, crystals), ground symbols,
+    or confirmed OCR text glyphs, while leaving `ext_port` terminal posts and enclosing
+    board dividers / IF shield cans strictly unprotected.
+    """
+    h, w = int(shape[0]), int(shape[1])
+    excl = np.zeros((h, w), dtype=np.uint8)
+    if h <= 0 or w <= 0:
+        return excl
+
+    sw = max(1.0, float(stroke_w))
+    gnd_pad = max(2, int(round(sw * 0.8)))
+    tx_pad = max(2, int(round(sw * 0.6)))
+    xfmr_inset = max(4, int(round(sw * 2.0)))
+
+    def _fill_box(bx: int, by: int, bw: int, bh: int, pad_x: int = 0, pad_y: int = 0) -> None:
+        x0 = max(0, int(bx) - pad_x)
+        y0 = max(0, int(by) - pad_y)
+        x1 = min(w, int(bx + bw) + pad_x)
+        y1 = min(h, int(by + bh) + pad_y)
+        if x1 > x0 and y1 > y0:
+            excl[y0:y1, x0:x1] = 255
+
+    for el in elements:
+        ctype = (el.comp_type or "").strip().lower()
+        if ctype == "ext_port":
+            # External terminal posts sit directly on board dividers (`PIN_30`/`PIN_1`/`E1`/`IN1`)
+            continue
+        bx, by, bw, bh = el.bbox
+        if bw <= 0 or bh <= 0:
+            continue
+        if ctype == "gnd":
+            _fill_box(bx, by, bw, bh, pad_x=gnd_pad, pad_y=gnd_pad)
+        elif ctype in TRANSISTOR_TYPES:
+            _fill_box(bx, by, bw, bh, pad_x=tx_pad, pad_y=tx_pad)
+        elif ctype == "transformer":
+            # Inset so an enclosing dashed shield-can border stays intact
+            ix = min(xfmr_inset, max(0, (bw - 8) // 4))
+            iy = min(xfmr_inset, max(0, (bh - 8) // 4))
+            _fill_box(bx + ix, by + iy, bw - 2 * ix, bh - 2 * iy)
+        else:
+            _fill_box(bx, by, bw, bh)
+
+    for g in grounds:
+        bx, by, bw, bh = g.bbox
+        if bw > 0 and bh > 0:
+            _fill_box(bx, by, bw, bh, pad_x=gnd_pad, pad_y=gnd_pad)
+
+    for tok in ocr_tokens:
+        txt = (tok.text or "").strip()
+        if not txt:
+            continue
+        # Skip 1-character `other` OCR noise (e.g. a hallucinated '1' on a dashed box corner `┐`)
+        if len(txt) < 2 and tok.role not in ("refdes", "value", "part_number", "multi_refdes", "net"):
+            continue
+        if tok.role == "other" and float(getattr(tok, "score", 0.0)) < 0.55 and len(txt) <= 2:
+            continue
+        bx, by, bw, bh = tok.bbox
+        if bw <= 0 or bh <= 0:
+            continue
+        # Slight inset so a real dashed divider tangent to the outer rim of a label (e.g. `TA7060`)
+        # is never blocked while the text strokes themselves are 100% protected.
+        ix = max(1, min(5, int(round(bw * 0.08)))) if bw >= 12 else 0
+        iy = max(2, min(6, int(round(bh * 0.14)))) if bh >= 12 else 0
+        _fill_box(bx + ix, by + iy, max(1, bw - 2 * ix), max(1, bh - 2 * iy))
+
+    # Optional text_mask pixels only inside confirmed multi-char/semantic token boxes
+    if text_mask is not None and text_mask.shape[:2] == (h, w) and np.any(text_mask > 0):
+        # Already covered by inset token boxes above; add exact erased glyph pixels inside un-inset
+        # confirmed boxes only when away from outer 1px rim (avoids touching adjacent dividers).
+        for tok in ocr_tokens:
+            txt = (tok.text or "").strip()
+            if len(txt) < 2 and tok.role not in ("refdes", "value", "part_number", "multi_refdes", "net"):
+                continue
+            bx, by, bw, bh = tok.bbox
+            x0, y0 = max(0, int(bx) + 1), max(0, int(by) + 1)
+            x1, y1 = min(w, int(bx + bw) - 1), min(h, int(by + bh) - 1)
+            if x1 > x0 and y1 > y0:
+                excl[y0:y1, x0:x1][text_mask[y0:y1, x0:x1] > 0] = 255
+
+    return excl
+
+
+def refine_dotted_outlines_post_components(
+    orig_binary: np.ndarray,
+    *,
+    elements: Sequence[DetectedElement] = (),
+    grounds: Sequence[DetectedElement] = (),
+    ocr_tokens: Sequence[AnnotatedTextToken] = (),
+    stroke_w: Optional[float] = None,
+    vg: Optional[VectorGraph] = None,
+    text_mask: Optional[np.ndarray] = None,
+    extra_exclude_mask: Optional[np.ndarray] = None,
+    protect_crossing_wires: bool = True,
+) -> Tuple[DottedDashedResult, np.ndarray, int]:
+    """
+    Post-Layer-3 / post-OCR non-wire outline detection & refinement.
+
+    Builds an exclusion mask from Layer 3 detected component bodies (excluding
+    `ext_port` terminal posts), ground symbols, and Layer 2 confirmed OCR text
+    tokens, runs `detect_dotted_dashed_outlines(..., exclude_mask=...)`, protects
+    perpendicular solid crossing wires, and heals solid wire intersections.
+
+    Reusable by both `layers.py` (before Layer 4 wire tracing & `layer_background`
+    preview) and `training/build_wire_field_dataset.py` (real-tile distillation).
+
+    Returns:
+        `(refined_dd, clean_binary, healed_intersections)`
+    """
+    if orig_binary is None or orig_binary.size == 0:
+        empty = np.zeros((0, 0), dtype=np.uint8)
+        return DottedDashedResult(mask=empty), empty, 0
+
+    bin_u8 = np.where(orig_binary > 0, 255, 0).astype(np.uint8)
+    h, w = bin_u8.shape[:2]
+    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_wire_stroke_width(bin_u8)
+
+    exclude_mask = build_post_component_exclude_mask(
+        (h, w),
+        elements=elements,
+        grounds=grounds,
+        ocr_tokens=ocr_tokens,
+        text_mask=text_mask,
+        stroke_w=sw,
+    )
+    if extra_exclude_mask is not None and extra_exclude_mask.shape[:2] == (h, w):
+        exclude_mask = cv2.bitwise_or(exclude_mask, np.where(extra_exclude_mask > 0, 255, 0).astype(np.uint8))
+
+    dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw, vg=vg, exclude_mask=exclude_mask)
+    if protect_crossing_wires:
+        final_mask, clean_binary, healed_cnt = _protect_crossing_wires_and_heal_outlines(
+            bin_u8, dd, stroke_w=sw, exclude_mask=exclude_mask
+        )
+    else:
+        final_mask = dd.mask.copy() if dd.mask is not None else np.zeros((h, w), dtype=np.uint8)
+        final_mask[exclude_mask > 0] = 0
+        clean_binary = bin_u8.copy()
+        clean_binary[final_mask > 0] = 0
+        healed_cnt = 0
+
+    refined_dd = DottedDashedResult(
+        mask=final_mask,
+        border_segments=list(dd.border_segments),
+        tracks=list(dd.tracks),
+        counts_by_kind=dict(dd.counts_by_kind),
+    )
+    return refined_dd, clean_binary, healed_cnt
+
+
+def _apply_post_component_outline_refinement(
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+    detected_elements: Sequence[DetectedElement],
+    vg: Optional[VectorGraph] = None,
+) -> None:
+    """
+    Refine `bg_layer` (and sync `text_layer.no_text_binary` + `vg.border_segments`)
+    strictly AFTER Layer 3 YOLO component detection and Layer 2 OCR, BEFORE
+    external-port detection, Layer 4 wire tracing, and `layer_background` rendering.
+    """
+    bin_u8 = bg_layer.orig_binary
+    if bin_u8 is None or bin_u8.size == 0:
+        return
+    has_deferred = bool(bg_layer.outline_detection_deferred)
+    has_existing = bool(np.any(bg_layer.dotted_mask > 0))
+    if (not has_deferred) and (not has_existing):
+        return
+
+    non_gnd = [el for el in detected_elements if el.comp_type != "gnd"]
+    gnds = [el for el in detected_elements if el.comp_type == "gnd"]
+    refined_dd, refined_clean_bin, healed_cnt = refine_dotted_outlines_post_components(
+        bin_u8,
+        elements=non_gnd,
+        grounds=gnds,
+        ocr_tokens=text_layer.tokens,
+        stroke_w=bg_layer.stroke_width,
+        text_mask=text_layer.raw_text_mask,
+        protect_crossing_wires=True,
+    )
+
+    changed = has_deferred or (not np.array_equal(refined_dd.mask, bg_layer.dotted_mask))
+    bg_layer.outline_detection_deferred = False
+    if not changed:
+        return
+
+    bg_layer.dotted_mask = refined_dd.mask
+    bg_layer.dotted_tracks = list(refined_dd.tracks)
+    bg_layer.border_segments = list(refined_dd.border_segments)
+    bg_layer.counts_by_kind = dict(refined_dd.counts_by_kind)
+    bg_layer.clean_binary = refined_clean_bin
+    bg_layer.healed_intersections = int(healed_cnt)
+    bg_layer.clean_gray, bg_layer.clean_bgr = _paint_erased_pixels_on_gray_and_bgr(
+        bin_u8, refined_clean_bin, bg_layer.orig_gray, bg_layer.orig_bgr
+    )
+    if vg is not None:
+        vg.border_segments = list(bg_layer.border_segments)
+
+    # Rebuild Layer-4 `text_layer.no_text_binary` & `text_layer.text_mask` cleanly from
+    # `refined_clean_bin` minus OCR text erasure + wire-intersection healing so any
+    # component/GND/wire pixels recovered from false outlines stay 100% intact for Layer 4!
+    raw_txt = text_layer.raw_text_mask
+    if raw_txt is not None and raw_txt.shape[:2] == refined_clean_bin.shape[:2] and np.any(raw_txt > 0):
+        l4_erase = raw_txt
+        if (
+            text_layer.symbol_no_text_binary is not None
+            and text_layer.symbol_no_text_binary.shape[:2] == refined_clean_bin.shape[:2]
+        ):
+            l4_erase = np.where((raw_txt > 0) & (text_layer.symbol_no_text_binary == 0), 255, 0).astype(np.uint8)
+        raw_l4 = refined_clean_bin.copy()
+        raw_l4[l4_erase > 0] = 0
+        no_text_bin, _ = heal_wire_intersections_across_mask(
+            refined_clean_bin,
+            l4_erase,
+            raw_l4,
+            stroke_w=bg_layer.stroke_width,
+            max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
+        )
+        text_layer.no_text_binary = no_text_bin
+        text_layer.text_mask = ((refined_clean_bin > 0) & (no_text_bin == 0)).astype(np.uint8) * 255
+    else:
+        text_layer.no_text_binary = refined_clean_bin.copy()
+        text_layer.text_mask = np.zeros_like(refined_clean_bin)
+
+
+def extract_background_layer(
+    gray: np.ndarray,
+    binary: np.ndarray,
+    *,
+    bgr: Optional[np.ndarray] = None,
+    stroke_w: Optional[float] = None,
+    defer_outline_detection: bool = False,
+    skip_symbol_outline_erasure: bool = False,
+) -> BackgroundLayer:
+    """
+    Layer 1 — Background Layer:
+      1. Identify dotted, dashed, and dash-dot circuit-block outlines (unless
+         `defer_outline_detection=True`, which defers outline detection until after
+         Layer 2 OCR & Layer 3 YOLO so symbol detection sees untouched original ink).
+      2. Mask the dotted/dashed outlines out of both binary and grayscale canvases.
+      3. Strictly protect perpendicular solid crossing wires and actively heal any
+         solid wire intersections across the masked outline.
+    """
+    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
+    h, w = bin_u8.shape[:2]
+    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_wire_stroke_width(bin_u8)
+
+    if defer_outline_detection:
+        zeros = np.zeros((h, w), dtype=np.uint8)
+        return BackgroundLayer(
+            orig_gray=gray,
+            orig_binary=bin_u8,
+            orig_bgr=bgr,
+            clean_gray=gray.copy(),
+            clean_binary=bin_u8.copy(),
+            clean_bgr=(bgr.copy() if bgr is not None else None),
+            dotted_mask=zeros,
+            dotted_tracks=[],
+            border_segments=[],
+            counts_by_kind={"dotted": 0, "dashed": 0, "dash_dot": 0},
+            healed_intersections=0,
+            stroke_width=sw,
+            outline_mask=zeros.copy(),
+            symbol_clean_binary=bin_u8.copy(),
+            symbol_clean_gray=gray.copy(),
+            symbol_clean_bgr=(bgr.copy() if bgr is not None else None),
+            outline_detection_deferred=True,
+        )
+
+    dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw)
+    final_dotted_mask, clean_binary, healed_cnt = _protect_crossing_wires_and_heal_outlines(
+        bin_u8, dd, stroke_w=sw
+    )
     clean_gray, clean_bgr = _paint_erased_pixels_on_gray_and_bgr(bin_u8, clean_binary, gray, bgr)
 
-    # Build module/block-outline-only mask for Layer 3 symbol detection:
-    # Always masks `dash_dot` & `dotted` outlines AND long circuit-block `dashed` outlines
-    # (span >= 280px or near outer frame edges), while leaving short interior component
-    # dashes (ganged-cap shafts ~120px, transformer shield cans ~240px) intact for Layer 3.
-    # Layer 4 wire tracing STILL uses `clean_binary` (100% of `final_dotted_mask` removed).
+    # Build module/block-outline-only mask for Layer 3 symbol detection (skipped when
+    # `skip_symbol_outline_erasure=True` so Layer 3 YOLO sees untouched text-free ink).
     outline_mask = np.zeros((h, w), dtype=np.uint8)
-    if np.any(final_dotted_mask > 0):
+    if (not skip_symbol_outline_erasure) and np.any(final_dotted_mask > 0):
         long_thr = max(280.0, 0.32 * float(min(h, w)))
         edge_band_x = max(50.0, 0.12 * float(w))
         edge_band_y = max(50.0, 0.12 * float(h))
@@ -1449,14 +1733,14 @@ def extract_text_layer(
 
     # 3. Layer 4 wire canvas: reuse L3 directly when clean_binary == sym_bin_base,
     #    otherwise combine Pass-1 + Pass-2 erase masks and heal ONCE on clean_binary.
+    combined_text_mask = (
+        cv2.bitwise_or(raw_text_mask, p2_bin_mask_applied)
+        if p2_bin_mask_applied is not None
+        else raw_text_mask
+    )
     if np.array_equal(bg_layer.clean_binary, sym_bin_base):
         no_text_binary = symbol_no_text_binary.copy()
     else:
-        combined_text_mask = (
-            cv2.bitwise_or(raw_text_mask, p2_bin_mask_applied)
-            if p2_bin_mask_applied is not None
-            else raw_text_mask
-        )
         # Preserve every wire intersection already healed on the Layer 3 canvas
         l4_erase_mask = np.where(
             (combined_text_mask > 0) & (symbol_no_text_binary == 0), 255, 0
@@ -1488,6 +1772,7 @@ def extract_text_layer(
         pass2_residual_detected=p2_detected,
         pass2_boxes_cleaned=p2_cleaned,
         pass2_pixels_cleaned=p2_pixels_cleaned,
+        raw_text_mask=combined_text_mask,
     )
 
 
@@ -1597,6 +1882,13 @@ def extract_components_layer(
         bgr=bg_layer.orig_bgr,
         vision_ic_pins=vision_ic_pins,
     )
+
+    # 5. Post-Layer-3 / post-OCR non-wire outline refinement:
+    #    Re-runs (or executes deferred) outline detection with `exclude_mask` covering
+    #    all detected component bodies (excluding `ext_port`), ground symbols, and
+    #    confirmed OCR text boxes, then syncs `bg_layer`, `text_layer.no_text_binary`,
+    #    and `vg.border_segments` BEFORE external-port detection and Layer 4 wire tracing.
+    _apply_post_component_outline_refinement(bg_layer, text_layer, geom.elements, vg=vg)
 
     # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
     #    Fuses native YOLOv11n-Pose class-23 `ext_port` detections (with pin keypoint) with
@@ -2883,8 +3175,10 @@ def _run_layered_decomposition(
     # legacy per-stage stroke estimators are untouched).
     update_scale(stroke_w=context_stroke_width(binary))
 
-    # Layer 1: Background (dotted/dashed outline masking + solid intersection healing)
-    bg_layer = extract_background_layer(gray, binary, bgr=bgr)
+    # Layer 1: Background initialization — defer non-wire outline masking until AFTER
+    # Layer 2 OCR and Layer 3 YOLO so YOLO always sees untouched text-free symbol pixels
+    # and outline detection runs ONCE with full component/GND/OCR exclusion masks.
+    bg_layer = extract_background_layer(gray, binary, bgr=bgr, defer_outline_detection=True)
 
     # Layer 2: Text (OCR with coordinates/direction/category + intersection-safe text masking)
     text_layer = extract_text_layer(

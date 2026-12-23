@@ -405,12 +405,23 @@ def build_dotted_dashed_outline_mask(
             claimed_runs: Set[int] = set()
 
             def _run_excluded(r0: int, r1: int) -> bool:
-                if excl is None:
+                if excl is None or r1 <= r0:
                     return False
                 mid = (r0 + r1) // 2
                 if orient == "H":
-                    return bool(excl[coord, max(0, min(w - 1, mid))])
-                return bool(excl[max(0, min(h - 1, mid)), coord])
+                    if excl[coord, max(0, min(w - 1, mid))]:
+                        return True
+                    sub_e = excl[p_lo:p_hi, max(0, r0):min(w, r1)]
+                else:
+                    if excl[max(0, min(h - 1, mid)), coord]:
+                        return True
+                    sub_e = excl[max(0, r0):min(h, r1), p_lo:p_hi]
+                if sub_e.size == 0:
+                    return False
+                col_e = np.any(sub_e, axis=0) if orient == "H" else np.any(sub_e, axis=1)
+                if (r1 - r0) <= 12:
+                    return bool(np.any(col_e))
+                return float(np.mean(col_e)) >= 0.25
 
             def _is_floating_dot_run(r0: int, r1: int) -> bool:
                 """Verify short dot run is strictly floating (no perpendicular bar/wire/letter)."""
@@ -477,7 +488,8 @@ def build_dotted_dashed_outline_mask(
                     return False, 0.0, False, False
 
                 # 2D glyph guard: if this run belongs to a compact isolated CC (like digits '2', '3', '5'
-                # in a vertical voltage table), reject if the 2D CC itself is wide/non-elongated!
+                # in a vertical voltage table, or tall letters 'F', 'E', 'H', 'C', 'T' in a title banner),
+                # reject if the 2D CC itself is wide/non-elongated or spans past clear_off on BOTH sides!
                 if orient == "H":
                     patch_l = cc_labels[p_lo:p_hi, r0:r1]
                 else:
@@ -485,6 +497,8 @@ def build_dotted_dashed_outline_mask(
                 nz_l = patch_l[patch_l > 0]
                 if nz_l.size > 0:
                     cid = int(nz_l[len(nz_l) // 2])
+                    cbx = int(cc_stats[cid, cv2.CC_STAT_LEFT])
+                    cby = int(cc_stats[cid, cv2.CC_STAT_TOP])
                     cbw = int(cc_stats[cid, cv2.CC_STAT_WIDTH])
                     cbh = int(cc_stats[cid, cv2.CC_STAT_HEIGHT])
                     c_para = cbw if orient == "H" else cbh
@@ -499,6 +513,18 @@ def build_dotted_dashed_outline_mask(
                             c_perp > max(med_t * 1.65, med_t + 4.0)
                             and (c_para / float(max(1, c_perp))) < 1.60
                             and c_fill >= 0.48
+                        ):
+                            return False, 0.0, False, False
+                    # Tall isolated glyph guard (e.g. 'F', 'E', 'H', 'B' middle bar): a compact
+                    # isolated CC extending past clear_off on BOTH perpendicular sides of `coord`
+                    # is never a floating dash nor an L-corner (which extends on only ONE side).
+                    if max(cbw, cbh) <= max(72, rlen + 24) and c_para <= rlen + 8:
+                        cc_p0 = cby if orient == "H" else cbx
+                        cc_p1 = (cby + cbh) if orient == "H" else (cbx + cbw)
+                        if (
+                            c_perp > max(med_t * 2.5, med_t + 8.0)
+                            and cc_p0 <= coord - clear_off
+                            and cc_p1 >= coord + clear_off
                         ):
                             return False, 0.0, False, False
 
@@ -562,16 +588,22 @@ def build_dotted_dashed_outline_mask(
                         k1 = min(r1 - r0, int(ci) + cross_pad + 1)
                         keep_col[k0:k1] = True
 
-                # Paint safe non-crossing sub-intervals
+                # Paint safe non-crossing sub-intervals (strictly never painting inside excl!)
                 paint_cols = ~keep_col
                 if not np.any(paint_cols):
                     return
                 if orient == "H":
                     sub_bin = bin_u8[pa:pb, r0:r1] > 0
-                    mask[pa:pb, r0:r1][sub_bin & paint_cols[np.newaxis, :]] = 255
+                    paint_2d = sub_bin & paint_cols[np.newaxis, :]
+                    if excl is not None:
+                        paint_2d &= ~excl[pa:pb, r0:r1]
+                    mask[pa:pb, r0:r1][paint_2d] = 255
                 else:
                     sub_bin = bin_u8[r0:r1, pa:pb] > 0
-                    mask[r0:r1, pa:pb][sub_bin & paint_cols[:, np.newaxis]] = 255
+                    paint_2d = sub_bin & paint_cols[:, np.newaxis]
+                    if excl is not None:
+                        paint_2d &= ~excl[r0:r1, pa:pb]
+                    mask[r0:r1, pa:pb][paint_2d] = 255
 
             def _record_track(kind: str, span_lo: int, span_hi: int, run_indices: Sequence[int], local_t: float) -> None:
                 counts_by_kind[kind] += 1
@@ -619,6 +651,7 @@ def build_dotted_dashed_outline_mask(
             # Detector 1: Dash-Dot-Dash (`— · — · —` and `━━ ━ ━━`)
             # ------------------------------------------------------------------
             motifs: List[Tuple[int, int, int, int, int]] = []  # (dash1_idx, dot_idx, dash2_idx, lo, hi)
+            motif_thicks: Dict[int, Tuple[float, float, float]] = {}  # dot_idx -> (t1, td, t2)
             max_dd_short = max(28, int(round(max(sw, dash_t * 0.5) * 6.0)))
             max_dd_gap = max(44, int(round(max(sw, dash_t * 0.5) * 9.0)))
             for k in range(2, len(runs) - 2):
@@ -639,6 +672,8 @@ def build_dotted_dashed_outline_mask(
                     continue
                 if d_len > 0.52 * min(r1_len, r2_len):
                     continue
+                if _run_excluded(r1_0, r1_1) or _run_excluded(d0, d1) or _run_excluded(r2_0, r2_1):
+                    continue
                 # Middle short dot/dash MUST be strictly floating (clear on both perpendicular sides)
                 a0 = max(0, d0 - 1)
                 a1 = min(axis_len, d1 + 1)
@@ -649,7 +684,36 @@ def build_dotted_dashed_outline_mask(
                     continue
                 if not (_gap_box_is_clean(g1_0, g1_1) and _gap_box_is_clean(g2_0, g2_1)):
                     continue
+                # Measure clean stroke thicknesses and reject noise speckles / mismatched widths
+                c1_m = ~perp_any[r1_0:r1_1]
+                cd_m = ~perp_any[d0:d1]
+                c2_m = ~perp_any[r2_0:r2_1]
+                if not (np.any(c1_m) and np.any(cd_m) and np.any(c2_m)):
+                    continue
+                t1 = float(np.median(core_thick[r1_0:r1_1][c1_m]))
+                td = float(np.median(core_thick[d0:d1][cd_m]))
+                t2 = float(np.median(core_thick[r2_0:r2_1][c2_m]))
+                if td < max(1.5, 0.58 * min(t1, t2)):
+                    continue
+                if max(t1, t2) > max(1.85 * min(t1, t2), min(t1, t2) + 4.0):
+                    continue
+                # 2D CC guard on the middle dot/short-dash: a real dash-dot dot is a floating
+                # compact bar/dot, NEVER a curved transistor circle arc or large symbol body!
+                patch_d = cc_labels[p_lo:p_hi, d0:d1] if orient == "H" else cc_labels[d0:d1, p_lo:p_hi]
+                nz_d = patch_d[patch_d > 0]
+                if nz_d.size == 0:
+                    continue
+                cid_d = int(nz_d[len(nz_d) // 2])
+                if cid_d in stipple_ids:
+                    continue
+                cbw_d = int(cc_stats[cid_d, cv2.CC_STAT_WIDTH])
+                cbh_d = int(cc_stats[cid_d, cv2.CC_STAT_HEIGHT])
+                c_perp_d = cbh_d if orient == "H" else cbw_d
+                c_para_d = cbw_d if orient == "H" else cbh_d
+                if c_perp_d > max(td * 2.2, td + 6.0) or c_para_d > d_len + 8:
+                    continue
                 motifs.append((k - 2, k, k + 2, r1_0, r2_1))
+                motif_thicks[k] = (t1, td, t2)
 
             if motifs:
                 dd_chains: List[List[Tuple[int, int, int, int, int]]] = [[motifs[0]]]
@@ -667,7 +731,52 @@ def build_dotted_dashed_outline_mask(
                     if n_m < 2:
                         if not near_edge:
                             continue
-                        if min(runs[ch[0][0]][3], runs[ch[0][2]][3]) < 32:
+                        r1_i, d_i, r2_i = ch[0][0], ch[0][1], ch[0][2]
+                        _, r1_0, r1_1, r1_l = runs[r1_i]
+                        _, d_0, d_1, d_l = runs[d_i]
+                        _, r2_0, r2_1, r2_l = runs[r2_i]
+                        if min(r1_l, r2_l) < 32:
+                            continue
+                        if d_l < max(4, int(round(sw * 1.2))):
+                            continue
+                        t1_m, td_m, t2_m = motif_thicks[d_i]
+                        # Strict stroke-width uniformity across dash-dot-dash
+                        if min(t1_m, td_m, t2_m) < 0.72 * max(t1_m, td_m, t2_m):
+                            continue
+                        # Both flanking dashes must be clean straight strokes (never a curved circle arc!)
+                        p1_any = float(np.mean(perp_any[r1_0:r1_1]))
+                        p2_any = float(np.mean(perp_any[r2_0:r2_1]))
+                        if p1_any > 0.25 or p2_any > 0.25:
+                            continue
+                        sa1, sb1 = float(np.mean(side_a[r1_0:r1_1])), float(np.mean(side_b[r1_0:r1_1]))
+                        sa2, sb2 = float(np.mean(side_a[r2_0:r2_1])), float(np.mean(side_b[r2_0:r2_1]))
+                        if (
+                            (sa1 > 0.20 and sb1 < 0.05)
+                            or (sb1 > 0.20 and sa1 < 0.05)
+                            or (sa2 > 0.20 and sb2 < 0.05)
+                            or (sb2 > 0.20 and sa2 < 0.05)
+                        ):
+                            continue
+                        ct1 = core_thick[r1_0:r1_1][~perp_any[r1_0:r1_1]]
+                        ct2 = core_thick[r2_0:r2_1][~perp_any[r2_0:r2_1]]
+                        if (
+                            float(np.percentile(ct1, 90)) > max(t1_m * 1.65, t1_m + 3.0)
+                            or float(np.percentile(ct2, 90)) > max(t2_m * 1.65, t2_m + 3.0)
+                        ):
+                            continue
+                        # Allow single edge-clipped motif ONLY for bold board dividers
+                        # OR strictly symmetric thin dash-dot-dash (dot <= 14px, clean straight flanks).
+                        is_bold_divider = min(t1_m, t2_m) >= max(sw * 1.30, sw + 1.2)
+                        g1_l = runs[d_i - 1][3]
+                        g2_l = runs[d_i + 1][3]
+                        is_crisp_edge_dd = (
+                            d_l <= 14
+                            and p1_any <= 0.12
+                            and p2_any <= 0.12
+                            and min(r1_l, r2_l) >= 48
+                            and abs(g1_l - g2_l) <= max(6, int(round(0.45 * max(g1_l, g2_l))))
+                        )
+                        if not (is_bold_divider or is_crisp_edge_dd):
                             continue
 
                     # Expand chain ends by adjacent dashes/dots separated by standard dash-dot gap
@@ -678,7 +787,13 @@ def build_dotted_dashed_outline_mask(
                     while r_lo >= 2:
                         g_ink, g0, g1, g_len = runs[r_lo - 1]
                         p_ink, p0, p1, p_len = runs[r_lo - 2]
-                        if (not g_ink) and 3 <= g_len <= max_ext_gap and p_ink and (2 <= p_len <= max_dd_ext_len):
+                        if (
+                            (not g_ink)
+                            and 3 <= g_len <= max_ext_gap
+                            and p_ink
+                            and (2 <= p_len <= max_dd_ext_len)
+                            and (not _run_excluded(p0, p1))
+                        ):
                             if float(np.mean(perp_any[p0:p1])) > (0.20 if p_len <= max_dd_short else 0.42):
                                 break
                             r_lo -= 2
@@ -687,14 +802,20 @@ def build_dotted_dashed_outline_mask(
                     while r_hi + 2 < len(runs):
                         g_ink, g0, g1, g_len = runs[r_hi + 1]
                         n_ink, n0, n1, n_len = runs[r_hi + 2]
-                        if (not g_ink) and 3 <= g_len <= max_ext_gap and n_ink and (2 <= n_len <= max_dd_ext_len):
+                        if (
+                            (not g_ink)
+                            and 3 <= g_len <= max_ext_gap
+                            and n_ink
+                            and (2 <= n_len <= max_dd_ext_len)
+                            and (not _run_excluded(n0, n1))
+                        ):
                             if float(np.mean(perp_any[n0:n1])) > (0.20 if n_len <= max_dd_short else 0.42):
                                 break
                             r_hi += 2
                         else:
                             break
 
-                    ink_ris = [ri for ri in range(r_lo, r_hi + 1) if runs[ri][0]]
+                    ink_ris = [ri for ri in range(r_lo, r_hi + 1) if runs[ri][0] and (not _run_excluded(runs[ri][1], runs[ri][2]))]
                     if len(ink_ris) >= 3:
                         # Measure actual dash thickness on clean portions
                         clean_ts = [
@@ -902,6 +1023,33 @@ def build_dotted_dashed_outline_mask(
                     if bar_flanked_gaps > 0 and adj_pairs > 0 and bar_flanked_gaps >= 0.5 * adj_pairs:
                         continue
 
+                    # 5. Clean-floating-dash & comb/GND-bar rejection invariant:
+                    #    A genuine dashed outline MUST contain at least one strictly floating dash
+                    #    with zero perpendicular ink on either side (`side_a == 0` and `side_b == 0`).
+                    #    Rows of aligned GND bars, VFD electrode ticks, parallel capacitor plates,
+                    #    and letter tops (`CCT-IF-`) attach perpendicular stems on every single dash
+                    #    (`n_clean == 0`), or attach one-sided stems on every interior dash.
+                    n_clean_dashes = 0
+                    int_sa_only = 0
+                    int_sb_only = 0
+                    for g_idx, ri in enumerate(grp):
+                        _, dr0, dr1, _ = runs[ri]
+                        has_a = bool(np.any(side_a[dr0:dr1]))
+                        has_b = bool(np.any(side_b[dr0:dr1]))
+                        if (not has_a) and (not has_b):
+                            n_clean_dashes += 1
+                        elif len(grp) >= 4 and 0 < g_idx < len(grp) - 1:
+                            if has_a and (not has_b):
+                                int_sa_only += 1
+                            elif has_b and (not has_a):
+                                int_sb_only += 1
+                    if n_clean_dashes < 1:
+                        continue
+                    if len(grp) >= 4:
+                        n_int = len(grp) - 2
+                        if int_sa_only == n_int or int_sb_only == n_int:
+                            continue
+
                     # Expand by 1 corner dash at each end if it's a valid short L-corner arm
                     ext_grp = list(grp)
                     first_ri = ext_grp[0]
@@ -913,6 +1061,7 @@ def build_dotted_dashed_outline_mask(
                             and min_dash_gap <= g_len <= max(max_dash_gap, int(round(med_g * 2.0)))
                             and p_ink
                             and 4 <= p_len <= max(int(round(med_d * 1.6)), 24)
+                            and (not _run_excluded(p0, p1))
                             and _gap_box_is_clean(g0, g1)
                             and float(np.mean(perp_any[p0:p1])) <= 0.45
                         ):
@@ -926,6 +1075,7 @@ def build_dotted_dashed_outline_mask(
                             and min_dash_gap <= g_len <= max(max_dash_gap, int(round(med_g * 2.0)))
                             and n_ink
                             and 4 <= n_len <= max(int(round(med_d * 1.6)), 24)
+                            and (not _run_excluded(n0, n1))
                             and _gap_box_is_clean(g0, g1)
                             and float(np.mean(perp_any[n0:n1])) <= 0.45
                         ):
