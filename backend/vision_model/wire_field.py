@@ -655,10 +655,10 @@ def build_neural_wire_cost_field(
     tile_size: int = 640,
     overlap: int = 96,
     batch_size: int = 1,
-    nll_scale: float = 3.5,
+    nll_scale: float = 2.0,
     bg_prob_thr: float = 0.06,
-    diag_prob_thr: float = 0.40,
-    junc_thr: float = 0.50,
+    diag_prob_thr: float = 0.35,
+    junc_thr: float = 0.45,
     cross_thr: float = 0.50,
 ) -> Any:
     """Build Stage 3's drop-in neural `WireCostField` for `wire_tracer_v2.py`.
@@ -685,6 +685,7 @@ def build_neural_wire_cost_field(
         _build_text_box_mask,
         _fill_small_pinholes,
         _normalize_xyc_list,
+        build_analytical_wire_cost_field,
         compute_lattice_stride,
         px_to_lat,
     )
@@ -728,8 +729,194 @@ def build_neural_wire_cost_field(
     p_h = np.clip(probs_lat[0], 0.0, 1.0)
     p_v = np.clip(probs_lat[1], 0.0, 1.0)
     p_d = np.clip(probs_lat[2], 0.0, 1.0)
-    p_junc = np.clip(probs_lat[3].copy(), 0.0, 1.0)
-    p_cross = np.clip(probs_lat[4].copy(), 0.0, 1.0)
+    p_junc_nn = np.clip(probs_lat[3].copy(), 0.0, 1.0)
+    p_cross_nn = np.clip(probs_lat[4].copy(), 0.0, 1.0)
+    p_wire_max = np.maximum(np.maximum(p_h, p_v), p_d)
+
+    def _prob_to_cost(p: np.ndarray, thr: float) -> np.ndarray:
+        c = np.full(p.shape, _INF_COST, dtype=np.float32)
+        active = p >= thr
+        if np.any(active):
+            nll = -np.log(np.clip(p[active], 1e-3, 1.0))
+            c[active] = (1.0 + float(nll_scale) * nll).astype(np.float32)
+        return c
+
+    # 3. Hybrid Neural + Sub-Pixel Analytical Fusion (when `no_text_bin` is supplied):
+    #    - Sub-pixel analytical base provides exact pixel-level white-space seam barriers
+    #      (`seam_h_cost`, `seam_v_cost`), crisp 4-arm bare crossing insulation, thick-DPI
+    #      ink continuity, and pin-rim/diagonal lead entry.
+    #    - Neural `wire_field.onnx` upgrades it semantically: bridges wires straight through
+    #      OCR text boxes, photocopy fades, and blurry scans; boosts confident T/dot junctions;
+    #      insulates blurry bare crossings; and suppresses non-wire text/dashed artifacts.
+    if no_text_bin is not None and no_text_bin.shape[:2] == (h, w):
+        cf_base = build_analytical_wire_cost_field(
+            no_text_bin,
+            stroke_w=stroke_w,
+            comp_elements=comp_elements,
+            comp_body_mask=cb_u8,
+            gray=gray,
+            bgr=bgr,
+            ocr_tokens=ocr_tokens,
+            yolo_junctions=yolo_junctions,
+            yolo_crossings=yolo_crossings,
+            core_bar_mask=core_bar_mask,
+            dotted_mask=dotted_mask,
+        )
+        lat_stride = cf_base.stride
+        lh, lw = cf_base.shape
+        if probs_lat.shape[1:] != (lh, lw):
+            probs_lat = _resize_probs_5ch(probs_f32, lh, lw)
+            p_h = np.clip(probs_lat[0], 0.0, 1.0)
+            p_v = np.clip(probs_lat[1], 0.0, 1.0)
+            p_d = np.clip(probs_lat[2], 0.0, 1.0)
+            p_junc_nn = np.clip(probs_lat[3].copy(), 0.0, 1.0)
+            p_cross_nn = np.clip(probs_lat[4].copy(), 0.0, 1.0)
+            p_wire_max = np.maximum(np.maximum(p_h, p_v), p_d)
+        cost_h = cf_base.cost_h.copy()
+        cost_v = cf_base.cost_v.copy()
+        cost_d = cf_base.cost_d.copy()
+        p_junc = cf_base.p_junc.copy()
+        p_cross = cf_base.p_cross.copy()
+        ink_support = cf_base.ink_support.copy()
+        blocked_lat = cf_base.blocked_lat if cf_base.blocked_lat is not None else np.zeros((lh, lw), dtype=np.bool_)
+        text_mask_lat = cf_base.text_mask_lat
+        cb_lat = cf_base.comp_body_lat
+        seam_h = cf_base.seam_h_cost.copy() if cf_base.seam_h_cost is not None else None
+        seam_v = cf_base.seam_v_cost.copy() if cf_base.seam_v_cost is not None else None
+
+        # 3a. Fuse crossings & junctions: preserve confirmed analytical 4-arm bare crossings
+        #     unless neural sees an overwhelming solid dot (>= 0.88 with p_cross_nn <= 0.15),
+        #     add confident neural bare crossings where analytical didn't see a dot junction,
+        #     and boost confident neural T/dot junctions outside bare crossings.
+        nn_strong_junc = (p_junc_nn >= 0.72) & (~cb_lat) & (~blocked_lat)
+        nn_strong_cross = (p_cross_nn >= 0.65) & (p_junc_nn <= 0.30) & (p_junc < 0.85) & (~cb_lat) & (~blocked_lat)
+        p_junc[nn_strong_junc & (p_cross <= 0.5)] = np.maximum(
+            p_junc[nn_strong_junc & (p_cross <= 0.5)],
+            p_junc_nn[nn_strong_junc & (p_cross <= 0.5)],
+        )
+        override_cross = (p_junc_nn >= 0.88) & (p_cross_nn <= 0.15) & (p_cross > 0.5)
+        if np.any(override_cross):
+            p_cross[override_cross] = 0.0
+            p_junc[override_cross] = np.maximum(p_junc[override_cross], p_junc_nn[override_cross])
+        if np.any(nn_strong_cross):
+            p_cross[nn_strong_cross] = np.maximum(p_cross[nn_strong_cross], p_cross_nn[nn_strong_cross])
+            p_junc[nn_strong_cross & (p_junc < 0.90)] = 0.0
+
+        is_cross_lat = (p_cross > 0.5) & (p_junc <= 0.5)
+        free_lat = (~cb_lat) & (~blocked_lat)
+
+        # 3b. Directional neural bridging through fades, blurry scans & OCR text boxes:
+        #     Where wire_field.onnx confidently predicts wire_H / wire_V / wire_diag (`>= 0.45`),
+        #     lower directional traversal cost and open the matching directional seam barrier
+        #     so wires flow continuously through text and photocopy dropouts without ever
+        #     shorting parallel rails or bare crossings.
+        nn_cost_h = _prob_to_cost(p_h, 0.35)
+        nn_cost_v = _prob_to_cost(p_v, 0.35)
+        nn_h_conf = free_lat & (p_h >= 0.45)
+        nn_v_conf = free_lat & (p_v >= 0.45)
+        if np.any(nn_h_conf):
+            cost_h[nn_h_conf] = np.minimum(cost_h[nn_h_conf], nn_cost_h[nn_h_conf])
+            ink_support[nn_h_conf] = np.maximum(ink_support[nn_h_conf], np.clip(p_h[nn_h_conf] / 0.60, 0.0, 1.0))
+        if np.any(nn_v_conf):
+            cost_v[nn_v_conf] = np.minimum(cost_v[nn_v_conf], nn_cost_v[nn_v_conf])
+            ink_support[nn_v_conf] = np.maximum(ink_support[nn_v_conf], np.clip(p_v[nn_v_conf] / 0.60, 0.0, 1.0))
+
+        # Open directional seams ONLY along a confirmed continuous neural wire (never across crossings!)
+        if seam_h is not None and seam_h.shape == (lh, lw - 1):
+            both_h = nn_h_conf[:, :-1] & nn_h_conf[:, 1:] & (~is_cross_lat[:, :-1]) & (~is_cross_lat[:, 1:]) & (p_h[:, :-1] >= 0.52) & (p_h[:, 1:] >= 0.52)
+            if np.any(both_h):
+                sh_nn = 0.5 * (nn_cost_h[:, :-1][both_h] + nn_cost_h[:, 1:][both_h])
+                seam_h[both_h] = np.minimum(seam_h[both_h], sh_nn)
+        if seam_v is not None and seam_v.shape == (lh - 1, lw):
+            both_v = nn_v_conf[:-1, :] & nn_v_conf[1:, :] & (~is_cross_lat[:-1, :]) & (~is_cross_lat[1:, :]) & (p_v[:-1, :] >= 0.52) & (p_v[1:, :] >= 0.52)
+            if np.any(both_v):
+                sv_nn = 0.5 * (nn_cost_v[:-1, :][both_v] + nn_cost_v[1:, :][both_v])
+                seam_v[both_v] = np.minimum(seam_v[both_v], sv_nn)
+
+        # Seamless 90-deg corner handoff where neural bridged a text/fade corner outside crossings
+        k3 = np.ones((3, 3), dtype=np.uint8)
+        h_nb = cv2.dilate(nn_h_conf.astype(np.uint8), k3) > 0
+        v_nb = cv2.dilate(nn_v_conf.astype(np.uint8), k3) > 0
+        nn_corner = free_lat & (~is_cross_lat) & (p_cross <= 0.30) & (p_cross_nn <= 0.25) & (p_wire_max >= 0.45) & (h_nb & v_nb)
+        if np.any(nn_corner):
+            c_c = _prob_to_cost(p_wire_max, 0.35)
+            cost_h[nn_corner] = np.minimum(cost_h[nn_corner], c_c[nn_corner])
+            cost_v[nn_corner] = np.minimum(cost_v[nn_corner], c_c[nn_corner])
+
+        # Neural diagonal leads (outside crossing & text zones)
+        nn_d_conf = free_lat & (~is_cross_lat) & (~text_mask_lat) & (p_d >= diag_prob_thr)
+        if np.any(nn_d_conf):
+            nn_cost_d = _prob_to_cost(p_d, diag_prob_thr)
+            cost_d[nn_d_conf] = np.minimum(cost_d[nn_d_conf], nn_cost_d[nn_d_conf])
+            ink_support[nn_d_conf] = np.maximum(ink_support[nn_d_conf], np.clip(p_d[nn_d_conf] / 0.60, 0.0, 1.0))
+
+        # 3c. Suppress false OCR-box bridges where neural wire_field is strongly confident
+        #     there is NO wire underneath the text (`p_wire_max < 0.03`, outside actual ink):
+        #     penalize empty text cells from 9.0 -> 22.0 so Dijkstra strongly prefers true
+        #     neural wire paths over jumping across white inter-character text space!
+        no_wire_txt = free_lat & text_mask_lat & (p_wire_max < 0.03) & (cf_base.ink_support < 0.25)
+        if np.any(no_wire_txt):
+            cost_h[no_wire_txt] = np.maximum(cost_h[no_wire_txt], np.float32(22.0))
+            cost_v[no_wire_txt] = np.maximum(cost_v[no_wire_txt], np.float32(22.0))
+
+        # Blend neural wire continuity into pixel-level `ink_px` ONLY where neural is confident
+        # (so `_verify_candidate_path` verifies neural-bridged fade/text segments cleanly while
+        # keeping analytical crispness everywhere else!)
+        ink_px = cf_base.ink_px.copy() if cf_base.ink_px is not None else np.zeros((h, w), dtype=np.float32)
+        nn_hi_lat = np.where(free_lat & (p_wire_max >= 0.50), np.clip(p_wire_max / 0.65, 0.0, 1.0), 0.0).astype(np.float32)
+        if np.any(nn_hi_lat > 0.0):
+            nn_hi_px = cv2.resize(nn_hi_lat, (w, h), interpolation=cv2.INTER_LINEAR)
+            if cf_base.blocked_px is not None:
+                nn_hi_px[cf_base.blocked_px] = 0.0
+            nn_hi_px[comp_body_px] = 0.0
+            ink_px = np.maximum(ink_px, nn_hi_px)
+
+        # Merge any newly discovered neural-only crossing zones into crossing_zones / priors
+        crossing_zones = list(cf_base.crossing_zones)
+        crossing_priors = list(cf_base.crossing_priors)
+        junction_priors = list(cf_base.junction_priors)
+        if np.any(nn_strong_cross):
+            nn_c_blobs = _extract_blob_priors(
+                np.where(nn_strong_cross, p_cross_nn, 0.0),
+                thr=0.65,
+                stride=lat_stride,
+                h=h,
+                w=w,
+                min_radius_px=max(4, lat_stride + 2),
+            )
+            for cx, cy, rx, ry in nn_c_blobs:
+                if not any(math.hypot(cx - ox, cy - oy) <= max(10.0, stroke_w * 3.5) for ox, oy, _ in crossing_priors):
+                    crossing_zones.append((int(round(cx)), int(round(cy)), int(rx), int(ry)))
+                    crossing_priors.append((float(cx), float(cy), "neural_crossing"))
+
+        return WireCostField(
+            cost_h=cost_h,
+            cost_v=cost_v,
+            cost_d=cost_d,
+            p_junc=p_junc,
+            p_cross=p_cross,
+            ink_support=ink_support,
+            text_mask_lat=text_mask_lat,
+            comp_body_lat=cb_lat,
+            origin_hw=(h, w),
+            stride=lat_stride,
+            blocked_lat=blocked_lat,
+            seam_h_cost=seam_h,
+            seam_v_cost=seam_v,
+            diag_zone_lat=cf_base.diag_zone_lat,
+            crossing_zones=crossing_zones,
+            junction_priors=junction_priors,
+            crossing_priors=crossing_priors,
+            solid_bin=cf_base.solid_bin,
+            ink_px=ink_px,
+            raw_dark_px=cf_base.raw_dark_px,
+            text_box_px=cf_base.text_box_px,
+            blocked_px=cf_base.blocked_px,
+        )
+
+    # Pure-neural path (when `no_text_bin` is not supplied, e.g. standalone neural unit tests)
+    p_junc = p_junc_nn.copy()
+    p_cross = p_cross_nn.copy()
 
     # 3. Blocked pixels (dotted outlines + magnetic core bars) & OCR boxes
     blocked_px = np.zeros((h, w), dtype=np.bool_)
@@ -737,7 +924,6 @@ def build_neural_wire_cost_field(
         blocked_px |= dotted_mask > 0
     if core_bar_mask is not None and core_bar_mask.shape[:2] == (h, w):
         blocked_px |= core_bar_mask > 0
-    p_wire_max = np.maximum(np.maximum(p_h, p_v), p_d)
     # A lattice cell is blocked if it carries blocked ink and does NOT carry strong neural wire
     blocked_lat = _block_max_2d(blocked_px, lat_stride) & (p_wire_max < 0.65)
 
@@ -774,7 +960,7 @@ def build_neural_wire_cost_field(
         upd = sub_j < 0.75
         sub_c[upd] = np.maximum(sub_c[upd], float(min(1.0, conf)))
 
-    # Enforce strict junction vs crossing disjointness on cells where both exceed 0.5
+    # Enforce strict junction vs crossing disjointness on cells where both exceed threshold
     both_hi = (p_junc > junc_thr) & (p_cross > cross_thr)
     if np.any(both_hi):
         j_wins = both_hi & (p_junc >= p_cross)
@@ -793,10 +979,10 @@ def build_neural_wire_cost_field(
         w=w,
         min_radius_px=max(4, lat_stride + 2),
     )
-    crossing_zones: List[Tuple[int, int, int, int]] = [
+    crossing_zones = [
         (int(round(cx)), int(round(cy)), int(rx), int(ry)) for cx, cy, rx, ry in cross_blobs
     ]
-    crossing_priors: List[Tuple[float, float, str]] = [
+    crossing_priors = [
         (float(cx), float(cy), "neural_crossing") for cx, cy, _, _ in cross_blobs
     ]
     junc_blobs = _extract_blob_priors(
@@ -807,42 +993,33 @@ def build_neural_wire_cost_field(
         w=w,
         min_radius_px=max(3, lat_stride + 1),
     )
-    junction_priors: List[Tuple[float, float, int, str]] = [
+    junction_priors = [
         (float(jx), float(jy), 4, "neural_junction") for jx, jy, _, _ in junc_blobs
     ]
 
-    # 5. Map directional neural probabilities -> V2 Dijkstra traversal costs
-    #    cost(p) = 1.0 + nll_scale * (-log(clamp(p, 1e-3, 1.0)))
-    #      p=1.00 -> 1.00 (Pass-1 solid wire)
-    #      p=0.70 -> 2.25 (Pass-1 solid wire)
-    #      p=0.50 -> 3.43 (Pass-1 / Pass-2 wire)
-    #      p=0.25 -> 5.85 (Pass-2 faint / text-occluded wire)
-    #      p<0.06 -> _INF_COST (sparse inactive background)
-    def _prob_to_cost(p: np.ndarray, thr: float) -> np.ndarray:
-        c = np.full(p.shape, _INF_COST, dtype=np.float32)
-        active = p >= thr
-        if np.any(active):
-            nll = -np.log(np.clip(p[active], 1e-3, 1.0))
-            c[active] = (1.0 + float(nll_scale) * nll).astype(np.float32)
-        return c
-
+    # 5. Pure-neural traversal costs + 90-deg corner bridging
     cost_h = _prob_to_cost(p_h, bg_prob_thr)
     cost_v = _prob_to_cost(p_v, bg_prob_thr)
     cost_d = np.full((lh, lw), _INF_COST, dtype=np.float32)
 
-    # Boost junction-zone H & V cells when a wire is present so T/dot transitions stay low-cost
-    junc_active = (p_junc > junc_thr) & (p_wire_max >= bg_prob_thr)
-    if np.any(junc_active):
-        j_cost = _prob_to_cost(p_wire_max, bg_prob_thr)
-        cost_h[junc_active] = np.minimum(cost_h[junc_active], j_cost[junc_active])
-        cost_v[junc_active] = np.minimum(cost_v[junc_active], j_cost[junc_active])
+    is_cross_lat = (p_cross > cross_thr) & (p_junc <= junc_thr)
+    k3 = np.ones((3, 3), dtype=np.uint8)
+    has_h_nb = cv2.dilate((p_h >= 0.22).astype(np.uint8), k3) > 0
+    has_v_nb = cv2.dilate((p_v >= 0.22).astype(np.uint8), k3) > 0
+    corner_or_junc = (~is_cross_lat) & (p_cross <= 0.35) & (p_wire_max >= bg_prob_thr) & (
+        (p_junc > junc_thr) | (has_h_nb & has_v_nb)
+    )
+    if np.any(corner_or_junc):
+        p_bridge = cv2.dilate(p_wire_max, k3)
+        p_corner_eff = np.maximum(p_wire_max, 0.85 * p_bridge)
+        j_cost = _prob_to_cost(p_corner_eff, bg_prob_thr)
+        cost_h[corner_or_junc] = np.minimum(cost_h[corner_or_junc], j_cost[corner_or_junc])
+        cost_v[corner_or_junc] = np.minimum(cost_v[corner_or_junc], j_cost[corner_or_junc])
 
-    # OCR text-box straight bridge floor (for heavily occluded glyphs where neural prob dips)
     ocr_bridge = text_mask_lat & (p_wire_max < 0.45) & (~comp_body_lat) & (~blocked_lat)
     cost_h[ocr_bridge] = np.minimum(cost_h[ocr_bridge], _OCR_BRIDGE_COST)
     cost_v[ocr_bridge] = np.minimum(cost_v[ocr_bridge], _OCR_BRIDGE_COST)
 
-    # Narrow white halo around neural wires (bridges sub-stroke gaps; suppressed in crossing armpits)
     halo_r = max(1, min(2, int(math.ceil(1.4 * stroke_w / float(lat_stride)))))
     has_wire_lat = (p_wire_max >= 0.25).astype(np.uint8)
     k_halo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * halo_r + 1, 2 * halo_r + 1))
@@ -865,7 +1042,6 @@ def build_neural_wire_cost_field(
             cost_h[r0 : r1 + 1, c0 : c1 + 1][sub_halo] = _INF_COST
             cost_v[r0 : r1 + 1, c0 : c1 + 1][sub_halo] = _INF_COST
 
-    # 6. Diagonal costs inside BJT/tilted-diode rim zones OR strong neural `P(wire_diag)`
     diag_zone_lat = _build_diag_zone_mask(h, w, comp_elements, lat_stride, lh, lw)
     diag_ok = (~comp_body_lat) & (~blocked_lat) & (~text_mask_lat) & (p_cross <= cross_thr)
     diag_active = diag_ok & ((p_d >= diag_prob_thr) | (diag_zone_lat & (p_wire_max >= 0.65)))
@@ -874,8 +1050,7 @@ def build_neural_wire_cost_field(
         nll_d = -np.log(np.clip(p_d_eff[diag_active], 1e-3, 1.0))
         cost_d[diag_active] = (1.0 + float(nll_scale) * nll_d).astype(np.float32)
 
-    # 7. Neural ink support & full-res auxiliary maps for terminal seeding & path verifier
-    ink_support = p_wire_max.copy()
+    ink_support = np.clip(p_wire_max / 0.55, 0.0, 1.0).astype(np.float32)
     ink_support[blocked_lat] = 0.0
     ink_support[comp_body_lat] = 0.0
 
@@ -888,13 +1063,8 @@ def build_neural_wire_cost_field(
     cost_d[comp_body_lat] = _BODY_COST
 
     neural_px = cv2.resize(ink_support, (w, h), interpolation=cv2.INTER_LINEAR)
+    solid_bin_out = np.where(neural_px >= 0.45, 255, 0).astype(np.uint8)
     neural_px[comp_body_px | blocked_px] = 0.0
-
-    solid_bin_out: Optional[np.ndarray]
-    if no_text_bin is not None and no_text_bin.shape[:2] == (h, w):
-        solid_bin_out = _fill_small_pinholes(no_text_bin, max_area=10)
-    else:
-        solid_bin_out = np.where(neural_px >= 0.45, 255, 0).astype(np.uint8)
 
     raw_dark_px: Optional[np.ndarray] = None
     if gray is not None and gray.shape[:2] == (h, w):
