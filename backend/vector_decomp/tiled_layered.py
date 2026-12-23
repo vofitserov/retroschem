@@ -1,10 +1,6 @@
-"""Unified tiled-layered extraction pipeline for large schematics (> LARGE_SHEET_MIN_PX).
+"""Full-sheet tiled perception + global wire tracing & CAD routing for large schematics (> LARGE_SHEET_MIN_PX).
 
-Runs the EXACT SAME 5-stage layered decomposition (`layers.py`) used for single-tile
-schematics across symbol-calibrated overlapping tiles + dedicated whole-IC tiles,
-then stitches components, wires, junctions, labels, and OCR seamlessly across keep-core seams.
-
-Per sheet:
+Architecture (Plan Section 3.5 — Full-Sheet Global Wire Tracing):
   1. Tile plan (`vision_model.tiler.estimate_symbol_scale_and_plan_tiles`, ink-gated)
      + fast coarse YOLOv11n-Pose pre-scan (`detect_large_schematic_tiled`) to:
        a) identify non-circuit legend/package blocks up front so 0-component non-circuit
@@ -12,25 +8,31 @@ Per sheet:
        b) merge split collinear ICs/op-amps (`merge_collinear_ic_detections`) and carve out
           dedicated whole-IC tile windows + disjoint rectangular keep-cores so NO IC or
           op-amp is ever chopped in half by a tile seam.
-  2. ONE sheet-level working resize R and grid scale S (so every tile projects with the
-     same affine map px -> 16-unit schematic grid and composes by pure grid translation).
-  3. Every active regular tile and dedicated IC tile runs `layers.py` (Layers 1-4 + core
-     local OCR rescues) concurrently in an in-process `ThreadPoolExecutor` (sharing the
-     thread-safe ONNX detector + 3-worker `SchematicOCREngine` pool, with `cv2.setNumThreads(1)`
-     to avoid CPU oversubscription and `is_tiled_crop=True` + `seam_edges` to skip redundant
-     inner YOLO sub-tiling and bogus interior-seam port OCR).
-  4. Exact geometric partition stitch in sheet schematic coordinates:
-       - Dedicated IC tiles own their disjoint `ic_core_rects`; regular tiles own
-         `core_rect \\ union(ic_core_rects)`.
-       - Wires are clipped with exact 1D interval subtraction, emitting opposing cut-ends
-         along both regular seams and IC-core edges; cut-ends pair across every boundary,
-         unmatched tips near seams heal onto nearby wires/pins, overlapping cross-seam
-         components deduplicate cleanly, strict connectivity pruning removes any dead
-         stubs, and clean degree>=3 junctions are rebuilt.
-  5. Sheet-level OCR association (`ocr.large_sheet.annotate_large_sheet_elements`) runs
-     globally across stitched components and deduplicated tokens (plus downscaled interior
-     OCR for giant shaded ICs >=350px), followed by 5-stage `meta["layers"]` catalog parity,
-     compact `vector_svg`, module clustering, and diagnostic previews.
+  2. Tiled Perception ONLY (Layers 1, 2, 3 via `layers.run_layered_decomposition(..., skip_layer4=True)`):
+       - Layer 1: background / dotted outlines (`dotted_mask`, `stroke_w`)
+       - Layer 2: YOLO-Text + ElectronicsCRNN OCR + text removal (`tokens`, `no_text_binary`)
+       - Layer 3: YOLO-Pose components + IC/op-amp/coil/port/transistor refinement
+                  (`DetectedElement`s [components + GNDs], `dot_junctions`, `t_junctions`,
+                  `plain_crossings`, `external_ports`) + per-tile local OCR rescues and
+                  magnetic core-bar grouping (`core_bar_mask`).
+       - Per-tile wire tracing and per-tile grid routing are COMPLETELY SKIPPED.
+  3. Sheet-Global Perception Assembly (in working coordinates `(W_work, H_work)` at scale `R`):
+       - Filter by exact tile keep-core ownership (dedicated IC tiles own `ic_cores_px`;
+         regular tiles own `core_px \\ union(ic_cores_px)`), shift EVERY coordinate field
+         into global working coordinates, and deduplicate cross-seam components, grounds,
+         external ports, junctions, crossings, and OCR tokens.
+       - Stitch per-tile core slices of `no_text_bin`, `dotted_mask`, and `core_bar_mask`
+         into ONE seamless global `(H_work, W_work)` `uint8` canvas, paired with a
+         lightweight global `VectorGraph(width=W_work, height=H_work, avg_stroke_width=...)`.
+  4. ONE Global Complete-Circuit `wire_tracer_v2` + ONE Global `grid_router_v2`:
+       - `trace_pin_connectivity_v2(...)` runs ONCE across the complete schematic (using
+         `WireFieldPredictor.predict_full_image(...)` Hann-feathered tiling + hybrid
+         neural/analytical `WireCostField` + single-call SciPy C Dijkstra).
+       - `project_trace_to_schematic_grid_v2(...)` routes the complete schematic ONCE on
+         the 16-unit CAD grid with ZERO tile seams, ZERO cut ends, and ZERO seam jogs.
+  5. Sheet-global OCR association (`_associate_sheet_ocr`), topology extraction
+     (`extract_topology`), IC pin net sync (`_sync_ic_pin_nets`), 5-stage `meta["layers"]`
+     catalog parity, compact `vector_svg`, module clustering, and diagnostic previews.
 """
 
 from __future__ import annotations
@@ -49,11 +51,9 @@ import cv2
 import numpy as np
 
 from ..common.geometry import (
-    UnionFind,
     auto_grid_scale,
     encode_png_b64,
     iou_cover_xywh,
-    subtract_open_intervals,
 )
 from ..models import (
     CVOptions,
@@ -64,6 +64,10 @@ from ..models import (
     TextNoteModel,
     WireModel,
 )
+from .grid_router_v2 import project_trace_to_schematic_grid_v2
+from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from .wire_schema import GraphTraceResult, TraceSegment, TracedCrossing, TracedJunction
+from .wire_tracer_v2 import trace_pin_connectivity_v2
 
 logger = logging.getLogger(__name__)
 
@@ -72,20 +76,12 @@ OFFSET = 48.0  # schematic offset (same as layers.extract_line_layer)
 TILE_MIN_PX = int(os.environ.get("RETROSCHEM_TILED_MIN", "1024"))
 TILE_MAX_PX = int(os.environ.get("RETROSCHEM_TILED_MAX", "1344"))
 OVERLAP = 0.28
-JOIN_TOL = 32  # schematic units (2 grid steps): max along-boundary offset to pair cut wire ends of two tiles
-HEAL_TOL = 32  # schematic units: max dangling-tip -> pin gap healed near core boundaries
-NEAR_TOL = 64  # schematic units: second-chance reach of an unpaired cut end to another tile's wire end / a pin
 
-_AUTO_NET_NAME = re.compile(r"^(PIN_|EXT_|NET\d|N\d{3,}$)", re.I)
 _MODEL_FROM_PART_TYPES = frozenset(
     {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"}
 )
 
-SEAM_KEEP = os.environ.get("RETROSCHEM_TILED_SEAM_KEEP", "1") == "1"
 SHEET_OCR_MODE = os.environ.get("RETROSCHEM_TILED_OCR", "full").strip().lower()  # full | fill | off
-ENFORCE_CONNECTED = os.environ.get("RETROSCHEM_TILED_ENFORCE", "1") == "1"
-NEAR_JOIN = os.environ.get("RETROSCHEM_TILED_NEARJOIN", "1") == "1"
-UNIQ_AUTO_LABELS = os.environ.get("RETROSCHEM_TILED_UNIQ", "1") == "1"
 
 
 def _snap(v: float) -> int:
@@ -102,35 +98,57 @@ class _TileJob:
     y1: int
     core_px: Tuple[int, int, int, int]
     is_ic_tile: bool
-    seam_margins_px: Optional[Tuple[int, int, int, int]]
     seam_edges: Tuple[bool, bool, bool, bool]
-    tile_bgr: np.ndarray
+    tile_bgr: Optional[np.ndarray]
 
 
-# --------------------------------------------------------------------------- per-tile worker
+# --------------------------------------------------------------------------- per-tile perception worker
 def _auto_grid_scale(comp_layer: Any, w: int) -> float:
-    """Same formula as layers.extract_line_layer (so `grid_scale_mult` can pin grid_scale to S)."""
+    """Same formula as layers.extract_line_layer."""
     return auto_grid_scale(comp_layer.elements, w)
+
+
+def _crop_core_mask(
+    mask: Optional[np.ndarray],
+    ly0: int,
+    lx0: int,
+    ch: int,
+    cw: int,
+) -> Optional[np.ndarray]:
+    """Slice a tile mask to its exact core region; return None if empty."""
+    if mask is None or ch <= 0 or cw <= 0:
+        return None
+    sub = mask[ly0 : ly0 + ch, lx0 : lx0 + cw]
+    if sub.size == 0 or not np.any(sub):
+        return None
+    return np.ascontiguousarray(sub)
 
 
 def _run_one_tile(
     job: _TileJob,
-    R: float,
-    S: float,
+    R_eff: float,
+    W_work: int,
+    H_work: int,
     tile_opts: CVOptions,
     *,
     ocr_engine: Any,
     skip_global_assign: bool,
 ) -> Dict[str, Any]:
-    from ..common.scale import context_stroke_width, median_text_height, update_scale, use_scale
+    """Run Layers 1-3 perception ONLY on one tile (ZERO per-tile wire tracing / routing)."""
+    from ..common.scale import use_scale
     from ..cv_pipeline import _preprocess_vintage_image
     from ..ocr.engine import use_ocr_engine
     from . import layers as L
+    from .magnetic_grouping import detect_and_annotate_magnetic_groups
 
     t0 = time.perf_counter()
     tile_bgr = job.tile_bgr
+    assert tile_bgr is not None
+    # Release reference on job immediately so tile BGR memory is freed once worker returns
+    job.tile_bgr = None
+
     with use_scale(), use_ocr_engine(ocr_engine):
-        gray, binary, rs, skew, dense = _preprocess_vintage_image(tile_bgr, tile_opts, scale_override=R)
+        gray, binary, rs, skew, dense = _preprocess_vintage_image(tile_bgr, tile_opts, scale_override=R_eff)
         h, w = binary.shape
         bgr_work = None
         if abs(skew) < 0.05:
@@ -139,50 +157,74 @@ def _run_one_tile(
             else:
                 interp = cv2.INTER_CUBIC if rs > 1.0 else cv2.INTER_AREA
                 bgr_work = cv2.resize(tile_bgr, (w, h), interpolation=interp)
-        update_scale(stroke_w=context_stroke_width(binary))
-        bg = L.extract_background_layer(gray, binary, bgr=bgr_work)
-        text = L.extract_text_layer(
-            bg,
+
+        decomp = L.run_layered_decomposition(
+            gray,
+            binary,
+            bgr=bgr_work,
             enable_ocr=bool(tile_opts.enable_ocr),
+            use_vision_model=bool(tile_opts.use_vision_model),
             is_dense_sheet=dense,
             min_wire_length=tile_opts.min_wire_length,
-        )
-        update_scale(text_h=median_text_height(text.tokens))
-        comp = L.extract_components_layer(
-            bg,
-            text,
-            is_dense_sheet=dense,
-            use_vision_model=bool(tile_opts.use_vision_model),
-            enable_local_ocr=bool(tile_opts.enable_ocr),
+            resize_scale=rs,
+            skip_layer4=True,
             is_tiled_crop=True,
             seam_edges=job.seam_edges,
         )
-        auto = _auto_grid_scale(comp, w)
-        RS = R * S
-        Tx_tile, Ty_tile = _snap(job.x0 * RS), _snap(job.y0 * RS)
-        line = L.extract_line_layer(
-            bg,
-            text,
-            comp,
-            resize_scale=rs,
-            grid_scale_mult=S / auto,
-            seam_margins_px=job.seam_margins_px,
-            grid_phase_offset=(float(job.x0 * RS - Tx_tile), float(job.y0 * RS - Ty_tile)),
-        )
-        cx0_l = max(0, int(round((job.core_px[0] - job.x0) * rs)))
-        cy0_l = max(0, int(round((job.core_px[1] - job.y0) * rs)))
-        cx1_l = min(w, int(round((job.core_px[2] - job.x0) * rs)))
-        cy1_l = min(h, int(round((job.core_px[3] - job.y0) * rs)))
-        comps, labels, notes, _stats = L.label_circuit_from_layers(
-            bg,
-            text,
-            comp,
-            line,
-            enable_ocr=bool(tile_opts.enable_ocr),
-            is_dense_sheet=dense,
-            core_bbox_px=(cx0_l, cy0_l, cx1_l, cy1_l),
-            skip_global_assign=skip_global_assign,
-        )
+        bg = decomp.background
+        text = decomp.text
+        comp = decomp.components
+
+        # Compute exact global & tile-local working core slice coordinates
+        cx0, cy0, cx1, cy1 = job.core_px
+        gx0 = max(0, min(W_work, int(round(cx0 * R_eff))))
+        gy0 = max(0, min(H_work, int(round(cy0 * R_eff))))
+        gx1 = max(gx0, min(W_work, int(round(cx1 * R_eff))))
+        gy1 = max(gy0, min(H_work, int(round(cy1 * R_eff))))
+        x0_w = int(round(job.x0 * R_eff))
+        y0_w = int(round(job.y0 * R_eff))
+        lx0 = max(0, min(w, gx0 - x0_w))
+        ly0 = max(0, min(h, gy0 - y0_w))
+        cw = max(0, min(gx1 - gx0, w - lx0))
+        ch = max(0, min(gy1 - gy0, h - ly0))
+
+        # Tile-local component-anchored OCR rescues (vertical flanking strips, subscript RefDes, oversized IC)
+        if tile_opts.enable_ocr and comp.elements:
+            circuit_els = [el for el in comp.elements if el.comp_type != "ext_port"]
+            L._annotate_component_elements_with_ocr(
+                bg,
+                text,
+                comp,
+                circuit_els,
+                is_dense_sheet=dense,
+                core_bbox_px=(lx0, ly0, lx0 + cw, ly0 + ch),
+                skip_global_assign=skip_global_assign,
+            )
+
+        # Strip single-hue colored annotations (e.g. red voltage callouts on Yamaha/Toshiba)
+        wire_no_text_bin = L._strip_red_annotation_ink(text.no_text_binary, bg)
+
+        # Per-tile magnetic winding grouping & core-bar pixel detection
+        core_bar_mask: Optional[np.ndarray] = None
+        if sum(1 for el in comp.elements if el.comp_type in ("ind", "ind_tapped")) >= 2:
+            core_ink_bin = bg.orig_binary
+            if (
+                text.text_mask is not None
+                and text.text_mask.shape == core_ink_bin.shape
+                and np.any(text.text_mask)
+            ):
+                core_ink_bin = core_ink_bin.copy()
+                core_ink_bin[text.text_mask > 0] = 0
+            mag_grouping = detect_and_annotate_magnetic_groups(
+                comp.elements,
+                binary=core_ink_bin,
+                dotted_mask=bg.dotted_mask,
+                dotted_tracks=bg.dotted_tracks,
+                ocr_tokens=text.tokens,
+                bgr=bg.orig_bgr,
+                stroke_w=bg.stroke_width,
+            )
+            core_bar_mask = mag_grouping.core_bar_mask
 
     vres = comp.vision_res
     plus_marks_global = []
@@ -196,28 +238,41 @@ def _run_one_tile(
     dotted_tracks_global = []
     for orient, coord, s0, s1 in bg.dotted_tracks or ():
         if orient == "H":
-            dotted_tracks_global.append(("H", job.y0 + float(coord) / rs, job.x0 + float(s0) / rs, job.x0 + float(s1) / rs))
+            dotted_tracks_global.append(
+                ("H", job.y0 + float(coord) / rs, job.x0 + float(s0) / rs, job.x0 + float(s1) / rs)
+            )
         else:
-            dotted_tracks_global.append(("V", job.x0 + float(coord) / rs, job.y0 + float(s0) / rs, job.y0 + float(s1) / rs))
+            dotted_tracks_global.append(
+                ("V", job.x0 + float(coord) / rs, job.y0 + float(s0) / rs, job.y0 + float(s1) / rs)
+            )
+
+    no_text_core = (
+        np.ascontiguousarray(wire_no_text_bin[ly0 : ly0 + ch, lx0 : lx0 + cw])
+        if (ch > 0 and cw > 0)
+        else None
+    )
+    dotted_core = _crop_core_mask(bg.dotted_mask, ly0, lx0, ch, cw)
+    core_bar_core = _crop_core_mask(core_bar_mask, ly0, lx0, ch, cw)
 
     return {
         "idx": job.idx,
         "tile_id": job.tile_id,
         "is_ic_tile": job.is_ic_tile,
-        "components": comps,
-        "wires": [(int(x.x1), int(x.y1), int(x.x2), int(x.y2)) for x in line.wires],
-        "junctions": [(int(j.x), int(j.y)) for j in line.junctions],
-        "labels": labels,
-        "notes": notes,
+        "elements": comp.elements,
+        "grounds": comp.grounds,
+        "external_ports": comp.external_ports,
+        "junction_tuples": comp.junction_tuples,
+        "crossing_tuples": comp.crossing_tuples,
         "tokens": text.tokens,
-        "grid_scale": float(line.grid_scale),
+        "core_paste_xywh": (gx0, gy0, cw, ch),
+        "no_text_core": no_text_core,
+        "dotted_core": dotted_core,
+        "core_bar_core": core_bar_core,
         "resize_scale": float(rs),
         "dense": bool(dense),
         "vision_detections": len(getattr(vres, "detections", []) or []) if vres is not None else 0,
         "vision_junctions": len(getattr(vres, "junctions", []) or []) if vres is not None else 0,
         "vision_crossings": len(getattr(vres, "crossings", []) or []) if vres is not None else 0,
-        "external_ports": len(comp.external_ports),
-        "ground_count": len(comp.grounds),
         "plus_marks": plus_marks_global,
         "plus_junctions_suppressed": int((comp.fusion_stats or {}).get("plus_junctions_suppressed", 0)),
         "dotted_pixels_masked": int(np.count_nonzero(bg.dotted_mask)),
@@ -226,8 +281,8 @@ def _run_one_tile(
         "bg_healed": int(bg.healed_intersections),
         "text_pixels_masked": int(np.count_nonzero(text.text_mask)),
         "text_healed": int(text.healed_intersections),
-        "traced_crossings": len(line.trace_result.traced_crossings),
         "stroke_width": float(bg.stroke_width),
+        "vg_stroke_width": float(comp.vector_graph.avg_stroke_width),
         "runtime_s": round(time.perf_counter() - t0, 2),
     }
 
@@ -349,7 +404,7 @@ def _plan_dedicated_ic_cores(
     return _merge_disjoint_rects(raw_cores, pad_merge=max(32, int(round(0.5 * est_sym))))
 
 
-# --------------------------------------------------------------------------- stitching helpers
+# --------------------------------------------------------------------------- global perception assembly
 def _in_half_open(v: float, lo: float, hi: float, last: bool) -> bool:
     return lo <= v < hi or (last and v == hi)
 
@@ -358,119 +413,130 @@ def _pt_in_rect(x: float, y: float, r: Tuple[int, int, int, int], max_x: int, ma
     return _in_half_open(x, r[0], r[2], r[2] >= max_x) and _in_half_open(y, r[1], r[3], r[3] >= max_y)
 
 
-def _clip_wire(
-    w: Tuple[int, int, int, int], rect: Tuple[int, int, int, int], last_x: bool, last_y: bool
-) -> Optional[Tuple[Tuple[int, int, int, int], List[Tuple[str, int, int, int]]]]:
-    """Clip to core rect (X0, Y0, X1, Y1). Returns the clipped wire and its cut ends as
-    (axis, boundary, along, side) where side=0 means this tile lies AFTER boundary and
-    side=1 means this tile lies BEFORE boundary."""
-    X0, Y0, X1, Y1 = rect
-    x1, y1, x2, y2 = w
-    cuts: List[Tuple[str, int, int, int]] = []
-    if y1 == y2 and x1 != x2:
-        if not _in_half_open(y1, Y0, Y1, last_y):
-            return None
-        lo, hi = min(x1, x2), max(x1, x2)
-        clo, chi = max(lo, X0), min(hi, X1)
-        if chi <= clo:
-            return None
-        if lo < X0:
-            cuts.append(("x", X0, y1, 0))
-        if hi > X1:
-            cuts.append(("x", X1, y1, 1))
-        return (clo, y1, chi, y1), cuts
-    if x1 == x2 and y1 != y2:
-        if not _in_half_open(x1, X0, X1, last_x):
-            return None
-        lo, hi = min(y1, y2), max(y1, y2)
-        clo, chi = max(lo, Y0), min(hi, Y1)
-        if chi <= clo:
-            return None
-        if lo < Y0:
-            cuts.append(("y", Y0, x1, 0))
-        if hi > Y1:
-            cuts.append(("y", Y1, x1, 1))
-        return (x1, clo, x1, chi), cuts
-    mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-    if _in_half_open(mx, X0, X1, last_x) and _in_half_open(my, Y0, Y1, last_y):
-        return w, []
-    return None
+def _shift_port_dict(p: Dict[str, Any], dx: float, dy: float, sc: float) -> Dict[str, Any]:
+    gp = dict(p)
+    for kx in ("x", "port_x", "badge_x"):
+        if kx in gp and gp[kx] is not None:
+            gp[kx] = round(dx + float(gp[kx]) * sc, 2)
+    for ky in ("y", "port_y", "badge_y"):
+        if ky in gp and gp[ky] is not None:
+            gp[ky] = round(dy + float(gp[ky]) * sc, 2)
+    return gp
 
 
-def _clip_wire_excluding(
-    w: Tuple[int, int, int, int],
-    rect: Tuple[int, int, int, int],
-    last_x: bool,
-    last_y: bool,
-    excl_rects: Sequence[Tuple[int, int, int, int]],
-    sheet_x_max: int,
-    sheet_y_max: int,
-) -> List[Tuple[Tuple[int, int, int, int], List[Tuple[str, int, int, int]]]]:
-    """Clip `w` to `rect \\ union(excl_rects)`, returning surviving pieces + exact cut-ends."""
-    base = _clip_wire(w, rect, last_x, last_y)
-    if base is None:
-        return []
-    if not excl_rects:
-        return [base]
-    cw, base_cuts = base
-    x1, y1, x2, y2 = cw
+def _shift_element_to_global_work(
+    el: DetectedElement,
+    tile_idx: int,
+    dx_w: float,
+    dy_w: float,
+    sc_w: float,
+    W_work: int,
+    H_work: int,
+) -> DetectedElement:
+    """Copy `el` and shift ALL pixel coordinates (bbox, center, ports, IC pins, coil taps,
+    tri_vertices, body_ring, plus_mark, arrow_anchors) cleanly into global working coords."""
+    bx, by, bw, bh = el.bbox
+    gbbox = (
+        int(round(dx_w + bx * sc_w)),
+        int(round(dy_w + by * sc_w)),
+        max(1, int(round(bw * sc_w))),
+        max(1, int(round(bh * sc_w))),
+    )
+    gcx = dx_w + float(el.cx) * sc_w
+    gcy = dy_w + float(el.cy) * sc_w
+    gports = [_shift_port_dict(p, dx_w, dy_w, sc_w) for p in (el.ports or ())]
 
-    is_h = y1 == y2 and x1 != x2
-    is_v = x1 == x2 and y1 != y2
-    if is_h or is_v:
-        axis = "x" if is_h else "y"
-        const = y1 if is_h else x1
-        lo, hi = (min(x1, x2), max(x1, x2)) if is_h else (min(y1, y2), max(y1, y2))
-        has_lo_cut = any(c[0] == axis and c[1] == lo and c[3] == 0 for c in base_cuts)
-        has_hi_cut = any(c[0] == axis and c[1] == hi and c[3] == 1 for c in base_cuts)
-        if is_h:
-            holes = [
-                (r[0], r[2])
-                for r in excl_rects
-                if _in_half_open(const, r[1], r[3], r[3] >= sheet_y_max) and r[0] < hi and r[2] > lo
+    ann = dict(el.annotations or {})
+    if ann.get("ic_pins"):
+        ann["ic_pins"] = [_shift_port_dict(ip, dx_w, dy_w, sc_w) for ip in ann["ic_pins"]]
+    if ann.get("coil_taps"):
+        ann["coil_taps"] = [_shift_port_dict(tp, dx_w, dy_w, sc_w) for tp in ann["coil_taps"]]
+    if ann.get("ports"):
+        ann["ports"] = [_shift_port_dict(pt, dx_w, dy_w, sc_w) for pt in ann["ports"]]
+    if ann.get("tri_vertices"):
+        ann["tri_vertices"] = [
+            [round(dx_w + float(v[0]) * sc_w, 1), round(dy_w + float(v[1]) * sc_w, 1)]
+            for v in ann["tri_vertices"]
+            if isinstance(v, (list, tuple)) and len(v) >= 2
+        ]
+    if ann.get("body_ring") and len(ann["body_ring"]) >= 3:
+        br = ann["body_ring"]
+        shifted_br = [
+            round(dx_w + float(br[0]) * sc_w, 1),
+            round(dy_w + float(br[1]) * sc_w, 1),
+            round(float(br[2]) * sc_w, 1),
+        ]
+        if len(br) > 3:
+            shifted_br.extend(br[3:])
+        ann["body_ring"] = shifted_br
+    if isinstance(ann.get("plus_mark"), dict) and "x" in ann["plus_mark"] and "y" in ann["plus_mark"]:
+        pm = dict(ann["plus_mark"])
+        pm["x"] = round(dx_w + float(pm["x"]) * sc_w, 1)
+        pm["y"] = round(dy_w + float(pm["y"]) * sc_w, 1)
+        ann["plus_mark"] = pm
+    if isinstance(ann.get("arrow_anchors"), list) and len(ann["arrow_anchors"]) >= 3:
+        aa = ann["arrow_anchors"]
+        new_aa = list(aa)
+        if isinstance(aa[0], (list, tuple)) and len(aa[0]) == 4:
+            new_aa[0] = [
+                int(round(dx_w + float(aa[0][0]) * sc_w)),
+                int(round(dy_w + float(aa[0][1]) * sc_w)),
+                max(1, int(round(float(aa[0][2]) * sc_w))),
+                max(1, int(round(float(aa[0][3]) * sc_w))),
             ]
-        else:
-            holes = [
-                (r[1], r[3])
-                for r in excl_rects
-                if _in_half_open(const, r[0], r[2], r[2] >= sheet_x_max) and r[1] < hi and r[3] > lo
-            ]
-        if not holes:
-            return [base]
-        out: List[Tuple[Tuple[int, int, int, int], List[Tuple[str, int, int, int]]]] = []
-        for a, b in subtract_open_intervals(lo, hi, holes):
-            cuts: List[Tuple[str, int, int, int]] = []
-            if a > lo or has_lo_cut:
-                cuts.append((axis, a, const, 0))
-            if b < hi or has_hi_cut:
-                cuts.append((axis, b, const, 1))
-            seg = (a, const, b, const) if is_h else (const, a, const, b)
-            out.append((seg, cuts))
-        return out
+        for k_pt in (1, 2):
+            if isinstance(aa[k_pt], (list, tuple)) and len(aa[k_pt]) >= 2:
+                new_aa[k_pt] = [
+                    round(dx_w + float(aa[k_pt][0]) * sc_w, 2),
+                    round(dy_w + float(aa[k_pt][1]) * sc_w, 2),
+                ]
+        if len(new_aa) >= 4:
+            new_aa[3] = [int(W_work), int(H_work)]
+        ann["arrow_anchors"] = new_aa
+    if ann.get("magnetic_group_id"):
+        ann["magnetic_group_id"] = f"T{tile_idx}_{ann['magnetic_group_id']}"
 
-    mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-    if any(_pt_in_rect(mx, my, r, sheet_x_max, sheet_y_max) for r in excl_rects):
-        return []
-    return [base]
+    ev = dict(el.vector_evidence or {})
+    if ev.get("coil_taps"):
+        ev["coil_taps"] = [_shift_port_dict(tp, dx_w, dy_w, sc_w) for tp in ev["coil_taps"]]
+    if ev.get("magnetic_group_id"):
+        ev["magnetic_group_id"] = f"T{tile_idx}_{ev['magnetic_group_id']}"
+
+    return DetectedElement(
+        id=f"t{tile_idx}_{el.id}",
+        comp_type=el.comp_type,
+        bbox=gbbox,
+        cx=gcx,
+        cy=gcy,
+        rotation=el.rotation,
+        confidence=float(el.confidence),
+        ports=gports,
+        vector_evidence=ev,
+        refdes=el.refdes,
+        value=el.value,
+        part_number=el.part_number,
+        annotations=ann,
+    )
 
 
-def _dedupe_cross_seam_components(
-    components: List[ComponentModel],
-    comp_owner_tile: List[int],
-    comp_is_ic_tile: List[bool],
-) -> List[ComponentModel]:
-    """Drop duplicate components emitted by adjacent tiles when a wide symbol's center
-    shifts slightly across a core boundary (preferring IC-tile, more pins, higher conf)."""
-    if len(components) < 2:
-        return components
+def _dedupe_cross_seam_elements(
+    elements: List[DetectedElement],
+    owner_tile: List[int],
+    is_ic_tile: List[bool],
+) -> List[DetectedElement]:
+    """Drop duplicate DetectedElements emitted by adjacent tiles when a wide symbol's center
+    shifts slightly across a core boundary (preferring IC-tile, more IC pins/ports, higher conf)."""
+    if len(elements) < 2:
+        return elements
     from ..vision_model.fusion import TYPE_FAMILY
 
     order = sorted(
-        range(len(components)),
+        range(len(elements)),
         key=lambda i: (
-            1 if comp_is_ic_tile[i] else 0,
-            len(components[i].custom_pins or ()),
-            float(components[i].confidence or 0.0),
+            1 if is_ic_tile[i] else 0,
+            len((elements[i].annotations or {}).get("ic_pins") or ()),
+            len(elements[i].ports or ()),
+            float(elements[i].confidence or 0.0),
         ),
         reverse=True,
     )
@@ -478,26 +544,19 @@ def _dedupe_cross_seam_components(
     grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
     kept_indices: List[int] = []
     for i in order:
-        c = components[i]
-        sb = c.source_bbox
-        if not sb or len(sb) != 4:
-            kept_indices.append(i)
-            continue
-        bx, by, bw, bh = int(sb[0]), int(sb[1]), int(sb[2]), int(sb[3])
+        el = elements[i]
+        bx, by, bw, bh = el.bbox
         area_i = float(max(1, bw * bh))
-        fam_i = TYPE_FAMILY.get(c.type, c.type)
-        ti = comp_owner_tile[i]
+        fam_i = TYPE_FAMILY.get(el.comp_type, el.comp_type)
+        ti = owner_tile[i]
         dup = False
         for gy in range(by // cell - 1, (by + bh) // cell + 2):
             for gx in range(bx // cell - 1, (bx + bw) // cell + 2):
                 for j in grid.get((gx, gy), ()):
-                    if comp_owner_tile[j] == ti:
+                    if owner_tile[j] == ti:
                         continue
-                    oc = components[j]
-                    osb = oc.source_bbox
-                    if not osb or len(osb) != 4:
-                        continue
-                    ox, oy, ow, oh = int(osb[0]), int(osb[1]), int(osb[2]), int(osb[3])
+                    oe = elements[j]
+                    ox, oy, ow, oh = oe.bbox
                     ix0, iy0 = max(bx, ox), max(by, oy)
                     ix1, iy1 = min(bx + bw, ox + ow), min(by + bh, oy + oh)
                     if ix1 <= ix0 or iy1 <= iy0:
@@ -506,7 +565,7 @@ def _dedupe_cross_seam_components(
                     area_j = float(max(1, ow * oh))
                     iou = inter / max(1.0, area_i + area_j - inter)
                     cov = inter / max(1.0, min(area_i, area_j))
-                    fam_j = TYPE_FAMILY.get(oc.type, oc.type)
+                    fam_j = TYPE_FAMILY.get(oe.comp_type, oe.comp_type)
                     if fam_i == fam_j and (iou >= 0.42 or cov >= 0.68):
                         dup = True
                         break
@@ -523,697 +582,319 @@ def _dedupe_cross_seam_components(
                 for gx in range(bx // cell, (bx + bw) // cell + 1):
                     grid[(gx, gy)].append(i)
     kept_indices.sort()
-    return [components[i] for i in kept_indices]
+    return [elements[i] for i in kept_indices]
 
 
-def _pin_points(comps: Sequence[ComponentModel]) -> List[Tuple[int, int]]:
-    from ..vintage_library import get_component_world_pins
-
-    pts = []
-    for c in comps:
-        try:
-            for p in get_component_world_pins(c):
-                if p.get("connected") is False:
-                    continue
-                pts.append((int(p["x"]), int(p["y"])))
-        except Exception:
-            logger.warning(
-                "tiled_layered._pin_points: failed to get world pins for %s",
-                getattr(c, "id", c),
-                exc_info=True,
-            )
-            continue
-    return pts
-
-
-class _SeamWireGuard:
-    """Spatial conflict guard for seam wire stitching backed by ``_GridWireIndex``.
-
-    Computes current wire/pin/junction/label net connected components and checks
-    candidate straight or L-shaped seam bridges against foreign-net wires,
-    foreign pins/junctions/labels, 2-pin component bodies, and IC/op-amp interior
-    obstacle boxes before any segment is appended.
-    """
-
-    def __init__(
-        self,
-        wires: Sequence[Tuple[int, int, int, int]],
-        comps: Sequence[ComponentModel],
-        junctions: Sequence[Tuple[int, int]] = (),
-        labels: Sequence[Tuple[int, int]] = (),
-    ) -> None:
-        from ..vintage_library import get_component_world_pins
-        from .grid_layout import _GridWireIndex
-        from .ic_geometry import _get_ic_world_boxes
-
-        self._uf: UnionFind[Tuple[int, int]] = UnionFind(prefer_min=True)
-        self._group_members: Dict[Tuple[int, int], Set[str]] = {}
-        self._groups_ready: bool = False
-
-        # 1. Union connected wire endpoints and index H/V spans for point-on-wire unioning
-        horiz_by_y: Dict[int, List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
-        vert_by_x: Dict[int, List[Tuple[int, int, Tuple[int, int]]]] = defaultdict(list)
-        wire_endpoints: Set[Tuple[int, int]] = set()
-        for x1, y1, x2, y2 in wires:
-            p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
-            if p1 == p2:
-                continue
-            self._union_pts(p1, p2)
-            wire_endpoints.add(p1)
-            wire_endpoints.add(p2)
-            if p1[1] == p2[1]:
-                lo, hi = (p1[0], p2[0]) if p1[0] <= p2[0] else (p2[0], p1[0])
-                horiz_by_y[p1[1]].append((lo, hi, p1))
-            elif p1[0] == p2[0]:
-                lo, hi = (p1[1], p2[1]) if p1[1] <= p2[1] else (p2[1], p1[1])
-                vert_by_x[p1[0]].append((lo, hi, p1))
-
-        # 2. Collect component pins & 2-pin body spans
-        pin_pts: List[Tuple[int, int]] = []
-        h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-        v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-        for comp in comps:
-            try:
-                wpins = get_component_world_pins(comp)
-            except Exception:
-                logger.warning(
-                    "tiled_layered._SeamWireGuard: failed to get world pins for %s",
-                    getattr(comp, "id", comp),
-                    exc_info=True,
-                )
-                continue
-            if len(wpins) == 2 or (comp.type in ("ind", "ind_tapped") and len(wpins) >= 2):
-                p1_w = next((p for p in wpins if str(p.get("name")) == "1"), wpins[0])
-                p2_w = next((p for p in wpins if str(p.get("name")) == "2"), wpins[1])
-                px1, py1 = int(p1_w["x"]), int(p1_w["y"])
-                px2, py2 = int(p2_w["x"]), int(p2_w["y"])
-                if py1 == py2 and abs(px2 - px1) > 4:
-                    h_bodies_by_y[py1].append((min(px1, px2), max(px1, px2)))
-                elif px1 == px2 and abs(py2 - py1) > 4:
-                    v_bodies_by_x[px1].append((min(py1, py2), max(py1, py2)))
-            for p in wpins:
-                if p.get("connected") is False:
-                    continue
-                pt = (int(p["x"]), int(p["y"]))
-                pin_pts.append(pt)
-                self._ensure(pt)
-
-        junc_pts = [(int(x), int(y)) for x, y in junctions]
-        lbl_pts = [(int(x), int(y)) for x, y in labels]
-        for pt in junc_pts:
-            self._ensure(pt)
-        for pt in lbl_pts:
-            self._ensure(pt)
-
-        # 3. Union every special point with any H/V wire it lies on (tol=2, matching extract_topology)
-        special_pts: Set[Tuple[int, int]] = wire_endpoints | set(pin_pts) | set(junc_pts) | set(lbl_pts)
-        for pt in special_pts:
-            px, py = pt
-            for yy in (py - 2, py - 1, py, py + 1, py + 2):
-                for lo, hi, wp1 in horiz_by_y.get(yy, ()):
-                    if lo - 2 <= px <= hi + 2:
-                        self._union_pts(pt, wp1)
-            for xx in (px - 2, px - 1, px, px + 1, px + 2):
-                for lo, hi, wp1 in vert_by_x.get(xx, ()):
-                    if lo - 2 <= py <= hi + 2:
-                        self._union_pts(pt, wp1)
-
-        # 4. Snapshot initial net ids and populate _GridWireIndex
-        for pt in list(self._uf.parent.keys()):
-            r = self._find(pt)
-            self._group_members.setdefault(r, {self._net_id(r)})
-        self._groups_ready = True
-
-        pins_by_y: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
-        pins_by_x: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
-        for pt in set(pin_pts) | set(junc_pts) | set(lbl_pts):
-            net_s = self._net_id(self._find(pt))
-            pins_by_y[pt[1]].append((pt[0], net_s))
-            pins_by_x[pt[0]].append((pt[1], net_s))
-
-        ic_world_boxes = _get_ic_world_boxes(comps)
-        self.wire_idx = _GridWireIndex(
-            pins_by_y=pins_by_y,
-            pins_by_x=pins_by_x,
-            ic_world_boxes=ic_world_boxes,
-            h_bodies_by_y=h_bodies_by_y,
-            v_bodies_by_x=v_bodies_by_x,
-        )
-        for x1, y1, x2, y2 in wires:
-            p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
-            if p1 == p2 or (p1[0] != p2[0] and p1[1] != p2[1]):
-                continue
-            net_s = self._net_id(self._find(p1))
-            self.wire_idx.index_existing(p1[0], p1[1], p2[0], p2[1], net_s)
-
-    @staticmethod
-    def _net_id(root: Tuple[int, int]) -> str:
-        return f"S{root[0]}_{root[1]}"
-
-    def _ensure(self, pt: Tuple[int, int]) -> None:
-        self._uf.add(pt)
-
-    def _find(self, pt: Tuple[int, int]) -> Tuple[int, int]:
-        return self._uf.find(pt)
-
-    def _union_pts(self, a: Tuple[int, int], b: Tuple[int, int]) -> Tuple[int, int]:
-        ra, rb = self._uf.find(a), self._uf.find(b)
-        if ra == rb:
-            return ra
-        new_root = self._uf.union(ra, rb)
-        other_root = rb if new_root == ra else ra
-        if self._groups_ready:
-            ma = self._group_members.get(new_root, {self._net_id(new_root)})
-            mb = self._group_members.pop(other_root, {self._net_id(other_root)})
-            self._group_members[new_root] = ma | mb
-        return new_root
-
-    def try_bridge(
-        self,
-        p: Tuple[int, int],
-        q: Tuple[int, int],
-        *,
-        prefer_hv: bool = True,
-    ) -> Optional[List[Tuple[int, int, int, int]]]:
-        """Try direct or L-shaped (`H->V` and `V->H`) orthogonal bridge from `p` to `q`.
-
-        Returns accepted segments (already registered in the index) or `None` if every
-        candidate path would short across a foreign net or intrude into an IC/component body.
-        """
-        px, py = int(p[0]), int(p[1])
-        qx, qy = int(q[0]), int(q[1])
-        if px == qx and py == qy:
-            return None
-        if px == qx or py == qy:
-            candidate_paths: List[List[Tuple[int, int, int, int]]] = [[(px, py, qx, qy)]]
-        else:
-            hv = [(px, py, qx, py), (qx, py, qx, qy)]
-            vh = [(px, py, px, qy), (px, qy, qx, qy)]
-            candidate_paths = [hv, vh] if prefer_hv else [vh, hv]
-
-        rp, rq = self._find((px, py)), self._find((qx, qy))
-        net_p = self._net_id(rp)
-        allowed = self._group_members.get(rp, {net_p}) | self._group_members.get(rq, {self._net_id(rq)})
-
-        for segs in candidate_paths:
-            if any(
-                self.wire_idx.conflicts(sx1, sy1, sx2, sy2, net_p, allowed_nets=allowed)
-                for sx1, sy1, sx2, sy2 in segs
-            ):
-                continue
-            new_root = self._union_pts((px, py), (qx, qy))
-            self._group_members.setdefault(new_root, {self._net_id(new_root)}).add(net_p)
-            for sx1, sy1, sx2, sy2 in segs:
-                self.wire_idx.index_existing(sx1, sy1, sx2, sy2, net_p)
-            return segs
-        return None
-
-
-def _heal_dangling_tips(
-    wires: List[Tuple[int, int, int, int]],
-    comps: Sequence[ComponentModel],
-    junctions: Sequence[Tuple[int, int]],
-    labels: Sequence[Tuple[int, int]],
-    bounds_x: Sequence[int],
-    bounds_y: Sequence[int],
-    band: float,
-) -> int:
-    """Dangling wire tips within `band` of an internal core boundary are joined to the
-    nearest kept pin within HEAL_TOL (trying both L-elbows, skipping any foreign-net short
-    or IC/component body crossing)."""
-    pins = _pin_points(comps)
-    pin_set = set(pins)
-    ep_count: Dict[Tuple[int, int], int] = defaultdict(int)
-    horiz: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    vert: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    for x1, y1, x2, y2 in wires:
-        ep_count[(x1, y1)] += 1
-        ep_count[(x2, y2)] += 1
-        if y1 == y2:
-            horiz[y1].append((min(x1, x2), max(x1, x2)))
-        elif x1 == x2:
-            vert[x1].append((min(y1, y2), max(y1, y2)))
-    special = pin_set | set(junctions) | set(labels)
-
-    def on_other_wire(px: int, py: int) -> bool:
-        for yy in range(py - 2, py + 3):
-            for lo, hi in horiz.get(yy, ()):
-                if lo + 2 < px < hi - 2:
-                    return True
-        for xx in range(px - 2, px + 3):
-            for lo, hi in vert.get(xx, ()):
-                if lo + 2 < py < hi - 2:
-                    return True
-        return False
-
-    guard = _SeamWireGuard(wires, comps, junctions=junctions, labels=labels)
-    pin_grid: Dict[Tuple[int, int], List[Tuple[int, int]]] = defaultdict(list)
-    for p in pins:
-        pin_grid[(p[0] // 64, p[1] // 64)].append(p)
-    added = 0
-    new_wires: List[Tuple[int, int, int, int]] = []
-    for pt, n in list(ep_count.items()):
-        if n != 1 or pt in special:
-            continue
-        px, py = pt
-        near_b = any(abs(px - b) <= band for b in bounds_x) or any(abs(py - b) <= band for b in bounds_y)
-        if not near_b or on_other_wire(px, py):
-            continue
-        best = None
-        gx, gy = px // 64, py // 64
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for q in pin_grid.get((gx + dx, gy + dy), ()):
-                    d = abs(q[0] - px) + abs(q[1] - py)
-                    if 0 < d <= HEAL_TOL and (best is None or d < best[0]):
-                        best = (d, q)
-        if best is None:
-            continue
-        segs = guard.try_bridge((px, py), best[1], prefer_hv=True)
-        if segs is None:
-            continue
-        new_wires.extend(segs)
-        added += 1
-    wires.extend(new_wires)
-    return added
-
-
-def _join_unmatched_cut_ends(
-    unmatched: Sequence[Tuple[str, int, int, int, int, Optional[int]]],
-    wires: List[Tuple[int, int, int, int]],
-    wire_tile: Sequence[int],
-    comps: Sequence[ComponentModel],
-    *,
-    junctions: Sequence[Tuple[int, int]] = (),
-    labels: Sequence[Tuple[int, int]] = (),
-) -> int:
-    """An unpaired cut end is joined (trying both L-elbows) to the nearest wire end of ANOTHER
-    tile or pin within NEAR_TOL, strictly skipping any bridge that would short a foreign net
-    or cross an IC/op-amp/component obstacle."""
-    if not unmatched:
-        return 0
-    guard = _SeamWireGuard(wires, comps, junctions=junctions, labels=labels)
-    grid: Dict[Tuple[int, int], List[Tuple[int, int, int]]] = defaultdict(list)
-    for wi, (x1, y1, x2, y2) in enumerate(wires):
-        t = wire_tile[wi] if wi < len(wire_tile) else -1
-        for x, y in ((x1, y1), (x2, y2)):
-            grid[(x // 128, y // 128)].append((x, y, t))
-    for x, y in _pin_points(comps):
-        grid[(x // 128, y // 128)].append((x, y, -2))
-    added = 0
-    for axis, b, along, ti, _side, _nearest in unmatched:
-        px, py = (b, along) if axis == "x" else (along, b)
-        best = None
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for qx, qy, t in grid.get((px // 128 + dx, py // 128 + dy), ()):
-                    if t == ti or (qx == px and qy == py):
+def _dedupe_cross_seam_grounds(
+    grounds: List[DetectedElement],
+    owner_tile: List[int],
+    is_ic_tile: List[bool],
+    min_dist: float = 24.0,
+) -> List[DetectedElement]:
+    """Deduplicate ground symbols shifted slightly across a tile seam."""
+    if len(grounds) < 2:
+        return grounds
+    order = sorted(
+        range(len(grounds)),
+        key=lambda i: (1 if is_ic_tile[i] else 0, float(grounds[i].confidence or 0.0)),
+        reverse=True,
+    )
+    cell = 64
+    grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    kept_indices: List[int] = []
+    for i in order:
+        g = grounds[i]
+        gx0, gy0 = int(g.cx) // cell, int(g.cy) // cell
+        ti = owner_tile[i]
+        dup = False
+        for ny in range(gy0 - 1, gy0 + 2):
+            for nx in range(gx0 - 1, gx0 + 2):
+                for j in grid.get((nx, ny), ()):
+                    if owner_tile[j] == ti:
                         continue
-                    d = float(np.hypot(qx - px, qy - py))
-                    if d <= NEAR_TOL and (best is None or d < best[0]):
-                        best = (d, qx, qy)
-        if best is None:
-            continue
-        _, qx, qy = best
-        segs = guard.try_bridge((px, py), (qx, qy), prefer_hv=(axis == "x"))
-        if segs is None:
-            continue
-        wires.extend(segs)
-        added += 1
-    return added
+                    og = grounds[j]
+                    if math.hypot(g.cx - og.cx, g.cy - og.cy) <= min_dist:
+                        dup = True
+                        break
+                    iou, cov_a, cov_b = iou_cover_xywh(g.bbox, og.bbox)
+                    if iou >= 0.35 or max(cov_a, cov_b) >= 0.60:
+                        dup = True
+                        break
+                if dup:
+                    break
+            if dup:
+                break
+        if not dup:
+            kept_indices.append(i)
+            grid[(gx0, gy0)].append(i)
+    kept_indices.sort()
+    return [grounds[i] for i in kept_indices]
 
 
-def _merge_collinear_at_crossings(
-    wires: Sequence[Tuple[int, int, int, int]],
-    seed_junctions: Sequence[Tuple[int, int]] = (),
-    protected_pts: Sequence[Tuple[int, int]] = (),
-) -> List[Tuple[int, int, int, int]]:
-    """Merge touching collinear wire segments at non-junction points that are either:
-      1. crossed by a perpendicular wire's interior (so a tile seam sitting on a dotless '+'
-         crossing never leaves two collinear endpoints on the crossing wire, which would falsely
-         short the insulated crossing in topology extraction), OR
-      2. pure degree-2 collinear seam splits with no perpendicular wire endpoint, pin, or label
-         at the shared point (eliminating fragmented collinear seam segments cleanly)."""
-    if not wires:
-        return []
-    jset = {(int(x), int(y)) for x, y in seed_junctions}
-    pset = {(int(x), int(y)) for x, y in protected_pts}
+def _dedupe_external_ports(
+    ports: List[Any],
+    owner_tile: List[int],
+    is_ic_tile: List[bool],
+    min_dist: float = 24.0,
+) -> List[Any]:
+    """Deduplicate ExternalPorts across adjacent tiles, preferring IC-tile / labeled / higher conf."""
+    if len(ports) < 2:
+        return ports
+    order = sorted(
+        range(len(ports)),
+        key=lambda i: (
+            1 if is_ic_tile[i] else 0,
+            1 if (ports[i].pin_number or (ports[i].raw_text or "").strip()) else 0,
+            float(ports[i].confidence or 0.0),
+        ),
+        reverse=True,
+    )
+    cell = max(32, int(math.ceil(min_dist * 2.0)))
+    grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    kept_indices: List[int] = []
+    for i in order:
+        p = ports[i]
+        gx, gy = int(p.x) // cell, int(p.y) // cell
+        ti = owner_tile[i]
+        dup = False
+        for ny in range(gy - 1, gy + 2):
+            for nx in range(gx - 1, gx + 2):
+                for j in grid.get((nx, ny), ()):
+                    if owner_tile[j] == ti:
+                        continue
+                    op = ports[j]
+                    if math.hypot(float(p.x) - float(op.x), float(p.y) - float(op.y)) <= min_dist:
+                        dup = True
+                        break
+                if dup:
+                    break
+            if dup:
+                break
+        if not dup:
+            kept_indices.append(i)
+            grid[(gx, gy)].append(i)
+    kept_indices.sort()
+    return [ports[i] for i in kept_indices]
+
+
+def _dedupe_xyc_points(
+    pts: Sequence[Tuple[float, float, float]],
+    radius: float,
+) -> List[Tuple[float, float, float]]:
+    """Spatially deduplicate `(x, y, conf)` junction/crossing priors, keeping highest confidence."""
+    if len(pts) < 2:
+        return list(pts)
+    ordered = sorted(pts, key=lambda t: float(t[2]), reverse=True)
+    cell = max(16, int(math.ceil(radius)))
+    r2 = float(radius) * float(radius)
+    grid: Dict[Tuple[int, int], List[Tuple[float, float]]] = defaultdict(list)
+    kept: List[Tuple[float, float, float]] = []
+    for x, y, c in ordered:
+        gx, gy = int(x) // cell, int(y) // cell
+        dup = False
+        for ny in range(gy - 1, gy + 2):
+            for nx in range(gx - 1, gx + 2):
+                for ox, oy in grid.get((nx, ny), ()):
+                    dx, dy = x - ox, y - oy
+                    if dx * dx + dy * dy <= r2:
+                        dup = True
+                        break
+                if dup:
+                    break
+            if dup:
+                break
+        if not dup:
+            kept.append((round(float(x), 2), round(float(y), 2), round(float(c), 4)))
+            grid[(gx, gy)].append((x, y))
+    return kept
+
+
+def _scale_tokens_to_work(
+    sheet_tokens: Sequence[AnnotatedTextToken],
+    R_eff: float,
+) -> List[AnnotatedTextToken]:
+    """Project native-coordinate `sheet_tokens` into working coordinates `(W_work, H_work)`."""
+    out: List[AnnotatedTextToken] = []
+    for tk in sheet_tokens:
+        bx, by, bw, bh = tk.bbox
+        if R_eff == 1.0:
+            wbbox = (int(bx), int(by), int(bw), int(bh))
+            wcx, wcy = float(tk.cx), float(tk.cy)
+        else:
+            wbbox = (
+                int(round(bx * R_eff)),
+                int(round(by * R_eff)),
+                max(1, int(round(bw * R_eff))),
+                max(1, int(round(bh * R_eff))),
+            )
+            wcx, wcy = float(tk.cx) * R_eff, float(tk.cy) * R_eff
+        out.append(
+            AnnotatedTextToken(
+                text=tk.text,
+                raw_text=tk.raw_text,
+                cx=wcx,
+                cy=wcy,
+                bbox=wbbox,
+                score=float(tk.score),
+                role=tk.role,
+                comp_hint=tk.comp_hint,
+                parsed_value=tk.parsed_value,
+                refdes_list=list(tk.refdes_list or []),
+                assigned_element_id=None,
+                direction=tk.direction,
+                angle_deg=float(tk.angle_deg),
+                category=tk.category,
+            )
+        )
+    return out
+
+
+def _build_global_net_flags(
+    tokens_work: Sequence[AnnotatedTextToken],
+    external_ports: Sequence[Any],
+) -> List[Dict[str, Any]]:
+    """Build global Layer-4 rail/ground/external-port flags (matching `layers._build_layer4_rail_and_port_flags`)."""
+    flags: List[Dict[str, Any]] = []
+    for tok in tokens_work:
+        if tok.role != "net":
+            continue
+        name = tok.text.strip()
+        if not name:
+            continue
+        flags.append(
+            {
+                "name": name,
+                "cx": float(tok.cx),
+                "cy": float(tok.cy),
+                "is_ground": name.upper() in ("0", "GND", "EARTH"),
+                "category": tok.category or "net_label",
+            }
+        )
+
+    if external_ports:
+        ext_dicts = [p.to_net_flag_dict() for p in external_ports]
+        # Spatial hash for O(1) dedup of non-GND text flags within 32px of external ports
+        ext_grid: Dict[Tuple[int, int], List[Tuple[float, float]]] = defaultdict(list)
+        for ed in ext_dicts:
+            ex, ey = float(ed["cx"]), float(ed["cy"])
+            ext_grid[(int(ex) // 64, int(ey) // 64)].append((ex, ey))
+        merged: List[Dict[str, Any]] = []
+        for nf in flags:
+            if nf.get("is_ground"):
+                merged.append(nf)
+                continue
+            nx, ny = float(nf["cx"]), float(nf["cy"])
+            gx, gy = int(nx) // 64, int(ny) // 64
+            dup_ext = False
+            for dyy in (-1, 0, 1):
+                for dxx in (-1, 0, 1):
+                    for ex, ey in ext_grid.get((gx + dxx, gy + dyy), ()):
+                        if math.hypot(nx - ex, ny - ey) <= 32.0:
+                            dup_ext = True
+                            break
+                    if dup_ext:
+                        break
+                if dup_ext:
+                    break
+            if not dup_ext:
+                merged.append(nf)
+        merged.extend(ext_dicts)
+        return merged
+
+    return flags
+
+
+def _filter_disconnected_ext_ports(
+    components: List[ComponentModel],
+    comp_elements: List[DetectedElement],
+    ext_port_start_idx: int,
+    wire_models: Sequence[WireModel],
+    trace_result: GraphTraceResult,
+) -> Tuple[List[ComponentModel], List[DetectedElement]]:
+    """Drop orphan `ext_port` components whose pin did not connect to any routed wire (O(N+M))."""
+    if ext_port_start_idx >= len(components) or not wire_models:
+        return components, comp_elements
+
     h_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     v_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    other: List[Tuple[int, int, int, int]] = []
-    for x1, y1, x2, y2 in wires:
-        if y1 == y2 and x1 != x2:
-            h_by_y[y1].append((min(x1, x2), max(x1, x2)))
-        elif x1 == x2 and y1 != y2:
-            v_by_x[x1].append((min(y1, y2), max(y1, y2)))
-        elif x1 != x2 or y1 != y2:
-            other.append((x1, y1, x2, y2))
+    for w in wire_models:
+        if w.y1 == w.y2:
+            h_by_y[int(w.y1)].append((min(int(w.x1), int(w.x2)), max(int(w.x1), int(w.x2))))
+        elif w.x1 == w.x2:
+            v_by_x[int(w.x1)].append((min(int(w.y1), int(w.y2)), max(int(w.y1), int(w.y2))))
 
-    def _merge_axis(
-        by_coord: Dict[int, List[Tuple[int, int]]],
-        perp_by_coord: Dict[int, List[Tuple[int, int]]],
-        horiz: bool,
-    ) -> List[Tuple[int, int, int, int]]:
-        out: List[Tuple[int, int, int, int]] = []
-        for coord, segs in by_coord.items():
-            segs.sort()
-            cur_a, cur_b = segs[0]
-            for a, b in segs[1:]:
-                pt = (cur_b, coord) if horiz else (coord, cur_b)
-                if a == cur_b and pt not in jset:
-                    perp_segs = perp_by_coord.get(cur_b, ())
-                    crossed_interior = any(p0 < coord < p1 for p0, p1 in perp_segs)
-                    has_perp_end = any(p0 == coord or p1 == coord for p0, p1 in perp_segs)
-                    if crossed_interior or (pt not in pset and not has_perp_end):
-                        cur_b = max(cur_b, b)
-                        continue
-                out.append((cur_a, coord, cur_b, coord) if horiz else (coord, cur_a, coord, cur_b))
-                cur_a, cur_b = a, b
-            out.append((cur_a, coord, cur_b, coord) if horiz else (coord, cur_a, coord, cur_b))
-        return out
-
-    merged = _merge_axis(h_by_y, v_by_x, True) + _merge_axis(v_by_x, h_by_y, False) + other
-    return merged
-
-
-def _straighten_seam_jogs(
-    wires: List[Tuple[int, int, int, int]],
-    jog_specs: Sequence[Tuple[str, int, int, int]],
-    comps: Sequence[ComponentModel],
-    junctions: Sequence[Tuple[int, int]],
-    labels: List[NetLabelModel],
-) -> Tuple[List[Tuple[int, int, int, int]], int]:
-    """
-    Straighten unnecessary 1-2 grid step (<=32u) seam jog wires added during boundary
-    stitching whenever one attached seam-crossing segment ends in a pure degree-1
-    NetLabelModel (e.g. GND '0') OR turns cleanly into a perpendicular wire at a
-    plain corner — strictly verifying zero conflicts with all other wires, pins,
-    junctions, labels, and IC/op-amp/core obstacles in O(1) via `_GridWireIndex`!
-    """
-    if not jog_specs or not wires:
-        return wires, 0
-    from .grid_layout import _GridWireIndex
-    from .ic_geometry import _get_ic_world_boxes
-
-    pins = set(_pin_points(comps))
-    jset = {(int(x), int(y)) for x, y in junctions}
-    lbl_by_pt: Dict[Tuple[int, int], List[NetLabelModel]] = defaultdict(list)
-    for lb in labels:
-        lbl_by_pt[(int(lb.x), int(lb.y))].append(lb)
-
-    ic_world_boxes = _get_ic_world_boxes(comps)
-    wire_idx = _GridWireIndex(ic_world_boxes=ic_world_boxes, track_accepted=False)
-    for pt in pins:
-        wire_idx.add_pin(pt, "__pin__")
-    for pt, lbs in lbl_by_pt.items():
-        if lbs:
-            wire_idx.add_pin(pt, "__lbl__")
-
-    juncs_by_y: Dict[int, List[int]] = defaultdict(list)
-    juncs_by_x: Dict[int, List[int]] = defaultdict(list)
-    for jx, jy in jset:
-        juncs_by_y[jy].append(jx)
-        juncs_by_x[jx].append(jy)
-
-    # Normalize wire list into mutable list of canonical (x1, y1, x2, y2) with p1 <= p2
-    cur: List[Optional[Tuple[int, int, int, int]]] = []
-    incident_by_pt: Dict[Tuple[int, int], Set[int]] = defaultdict(set)
-    diag_endpoints: List[Tuple[int, int, int]] = []  # (x, y, wi) for any rare non-orthogonal wires
-    for x1, y1, x2, y2 in wires:
-        if (x1, y1) == (x2, y2):
-            continue
-        nw = (x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1)
-        wi = len(cur)
-        cur.append(nw)
-        incident_by_pt[(nw[0], nw[1])].add(wi)
-        incident_by_pt[(nw[2], nw[3])].add(wi)
-        if nw[0] == nw[2] or nw[1] == nw[3]:
-            wire_idx.index_existing(nw[0], nw[1], nw[2], nw[3], f"w{wi}")
-        else:
-            diag_endpoints.append((nw[0], nw[1], wi))
-            diag_endpoints.append((nw[2], nw[3], wi))
-
-    def _drop_wire(wi: int) -> None:
-        old_w = cur[wi]
-        if old_w is not None:
-            wire_idx.unindex(old_w[0], old_w[1], old_w[2], old_w[3], f"w{wi}")
-            incident_by_pt[(old_w[0], old_w[1])].discard(wi)
-            incident_by_pt[(old_w[2], old_w[3])].discard(wi)
-            cur[wi] = None
-
-    def _set_wire(wi: int, p_a: Tuple[int, int], p_b: Tuple[int, int]) -> None:
-        _drop_wire(wi)
-        nw = (p_a[0], p_a[1], p_b[0], p_b[1]) if p_a <= p_b else (p_b[0], p_b[1], p_a[0], p_a[1])
-        cur[wi] = nw
-        wire_idx.index_existing(nw[0], nw[1], nw[2], nw[3], f"w{wi}")
-        incident_by_pt[(nw[0], nw[1])].add(wi)
-        incident_by_pt[(nw[2], nw[3])].add(wi)
-
-    def _seg_conflicts(
-        a: Tuple[int, int],
-        b: Tuple[int, int],
-        ignore_idxs: set[int],
-        allow_end: Optional[Tuple[int, int]] = None,
-    ) -> bool:
-        ignore_tags = {f"w{i}" for i in ignore_idxs}
-        return wire_idx.conflicts(
-            a[0], a[1], b[0], b[1], "__cand__", allowed_nets=ignore_tags, allow_end=allow_end
-        )
-
-    def _find_incident(pt: Tuple[int, int]) -> List[int]:
-        return [wi for wi in incident_by_pt.get(pt, ()) if cur[wi] is not None]
-
-    def _has_interior_touch(w_idx: int) -> bool:
-        w = cur[w_idx]
-        if w is None:
-            return True
-        wx1, wy1, wx2, wy2 = w
-        self_tag = f"w{w_idx}"
-        if wy1 == wy2:
-            if any(wx1 < px < wx2 for px, _ in wire_idx.pins_by_y.get(wy1, ())):
-                return True
-            if any(wx1 < jx < wx2 for jx in juncs_by_y.get(wy1, ())):
-                return True
-            if any(
-                tag != self_tag and (wx1 < lo < wx2 or wx1 < hi < wx2)
-                for lo, hi, tag in wire_idx.h_wires_by_y.get(wy1, ())
-            ):
-                return True
-            if any(
-                tag != self_tag and wx1 < vx < wx2
-                for vx, tag in wire_idx.v_endpoints_by_y.get(wy1, ())
-            ):
-                return True
-            if diag_endpoints and any(
-                oi != w_idx and cur[oi] is not None and dy == wy1 and wx1 < dx < wx2
-                for dx, dy, oi in diag_endpoints
-            ):
-                return True
-            return False
-        if wx1 == wx2:
-            if any(wy1 < py < wy2 for py, _ in wire_idx.pins_by_x.get(wx1, ())):
-                return True
-            if any(wy1 < jy < wy2 for jy in juncs_by_x.get(wx1, ())):
-                return True
-            if any(
-                tag != self_tag and (wy1 < lo < wy2 or wy1 < hi < wy2)
-                for lo, hi, tag in wire_idx.v_wires_by_x.get(wx1, ())
-            ):
-                return True
-            if any(
-                tag != self_tag and wy1 < hy < wy2
-                for hy, tag in wire_idx.h_endpoints_by_x.get(wx1, ())
-            ):
-                return True
-            if diag_endpoints and any(
-                oi != w_idx and cur[oi] is not None and dx == wx1 and wy1 < dy < wy2
-                for dx, dy, oi in diag_endpoints
-            ):
-                return True
-            return False
+    def _touches_wire(px: int, py: int) -> bool:
+        for yy in range(py - 2, py + 3):
+            for lo, hi in h_by_y.get(yy, ()):
+                if lo - 2 <= px <= hi + 2:
+                    return True
+        for xx in range(px - 2, px + 3):
+            for lo, hi in v_by_x.get(xx, ()):
+                if lo - 2 <= py <= hi + 2:
+                    return True
         return False
 
-    fixed = 0
-    for axis, b, a0, a1 in jog_specs:
-        if abs(a1 - a0) > 32 or a0 == a1:
+    kept_comps: List[ComponentModel] = []
+    kept_els: List[DetectedElement] = []
+    idx_remap: Dict[int, int] = {}
+    for old_i, (c_it, el_it) in enumerate(zip(components, comp_elements)):
+        if c_it.type == "ext_port" and not _touches_wire(int(c_it.x), int(c_it.y)):
             continue
-        p0 = (b, a0) if axis == "x" else (a0, b)
-        p1 = (b, a1) if axis == "x" else (a1, b)
-        jog_key = (p0[0], p0[1], p1[0], p1[1]) if p0 <= p1 else (p1[0], p1[1], p0[0], p0[1])
-        jog_idx = next((wi for wi in incident_by_pt.get(p0, ()) if cur[wi] == jog_key), None)
-        if jog_idx is None:
-            continue
+        idx_remap[old_i] = len(kept_comps)
+        kept_comps.append(c_it)
+        kept_els.append(el_it)
 
-        # Try shifting either side (p0 -> p1 or p1 -> p0) onto the opposite side's track!
-        for src_p, dst_p in ((p0, p1), (p1, p0)):
-            if src_p in pins or src_p in jset or lbl_by_pt.get(src_p):
-                continue
-            inc = [wi for wi in _find_incident(src_p) if wi != jog_idx]
-            if len(inc) != 1:
-                continue
-            seg_idx = inc[0]
-            sw = cur[seg_idx]
-            if sw is None:
-                continue
-            # Must be perpendicular to the jog (i.e. crossing the seam)
-            if axis == "x" and sw[1] != sw[3]:
-                continue
-            if axis == "y" and sw[0] != sw[2]:
-                continue
-            if _has_interior_touch(seg_idx):
-                continue
-            far_p = (sw[2], sw[3]) if (sw[0], sw[1]) == src_p else (sw[0], sw[1])
-            far_new = (far_p[0], dst_p[1]) if axis == "x" else (dst_p[0], far_p[1])
-            far_inc = [wi for wi in _find_incident(far_p) if wi != seg_idx]
-
-            # Case 1: far_p is a pure degree-1 NetLabelModel (e.g. GND '0'!)
-            if not far_inc and far_p not in pins and far_p not in jset and lbl_by_pt.get(far_p):
-                if far_new in pins or far_new in jset or lbl_by_pt.get(far_new):
-                    continue
-                if _seg_conflicts(dst_p, far_new, {jog_idx, seg_idx}, allow_end=dst_p):
-                    continue
-                _drop_wire(jog_idx)
-                _set_wire(seg_idx, dst_p, far_new)
-                moved_lbs = lbl_by_pt.pop(far_p, [])
-                wire_idx.remove_pin(far_p, "__lbl__")
-                for lb in moved_lbs:
-                    lb.x, lb.y = int(far_new[0]), int(far_new[1])
-                lbl_by_pt[far_new].extend(moved_lbs)
-                wire_idx.add_pin(far_new, "__lbl__")
-                fixed += 1
-                break
-
-            # Case 2: far_p is a plain 90° L-corner meeting ONE perpendicular segment -> adjust corner to far_new
-            if len(far_inc) == 1 and far_p not in pins and far_p not in jset and not lbl_by_pt.get(far_p):
-                perp_idx = far_inc[0]
-                pw = cur[perp_idx]
-                if pw is None:
-                    continue
-                # pw must run along the jog axis (perpendicular to seg_idx)
-                if axis == "x" and pw[0] != pw[2]:
-                    continue
-                if axis == "y" and pw[1] != pw[3]:
-                    continue
-                other_p = (pw[2], pw[3]) if (pw[0], pw[1]) == far_p else (pw[0], pw[1])
-                if other_p == far_new:
-                    continue
-                # Don't shrink pw across any pin/label/endpoint sitting between far_p and far_new
-                if _has_interior_touch(perp_idx):
-                    continue
-                if _seg_conflicts(dst_p, far_new, {jog_idx, seg_idx, perp_idx}, allow_end=dst_p):
-                    continue
-                if _seg_conflicts(other_p, far_new, {jog_idx, seg_idx, perp_idx}, allow_end=other_p):
-                    continue
-                _drop_wire(jog_idx)
-                _set_wire(seg_idx, dst_p, far_new)
-                _set_wire(perp_idx, other_p, far_new)
-                fixed += 1
-                break
-
-    return [w for w in cur if w is not None], fixed
-
-
-def _enforce_connected_with_nets(
-    wires: List[Tuple[int, int, int, int]],
-    comps: Sequence[ComponentModel],
-    junctions: Sequence[Tuple[int, int]],
-    labels: List[NetLabelModel],
-) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel], Dict[Tuple[int, int], str]]:
-    """Enforce zero-dangling / component-anchored wires using lightweight `extract_point_to_net`
-    and return surviving `(x1, y1, x2, y2, net_name)` tuples + `point_to_net` for junction reuse."""
-    from ..netlist import extract_point_to_net
-    from .grid_layout import enforce_strictly_connected_wires
-
-    w_models = [WireModel(id=f"w{i}", x1=a, y1=b, x2=c, y2=d) for i, (a, b, c, d) in enumerate(wires)]
-    j_models = [JunctionModel(x=x, y=y) for x, y in junctions]
-    point_to_net = extract_point_to_net(comps, w_models, j_models, labels, include_nc_pins=True)
-    w5 = [(a, b, c, d, point_to_net.get((a, b), f"_n{i}")) for i, (a, b, c, d) in enumerate(wires)]
-    pins = set(_pin_points(comps))
-    kept, kept_labels = enforce_strictly_connected_wires(w5, comp_pin_points=pins, labels=labels)
-    return list(kept), list(kept_labels), point_to_net
-
-
-def _enforce_connected(
-    wires: List[Tuple[int, int, int, int]],
-    comps: Sequence[ComponentModel],
-    junctions: Sequence[Tuple[int, int]],
-    labels: List[NetLabelModel],
-) -> Tuple[List[Tuple[int, int, int, int]], List[NetLabelModel]]:
-    """Re-apply the layered path's zero-dangling / component-anchored wire invariant on the stitched sheet."""
-    kept, kept_labels, _ = _enforce_connected_with_nets(wires, comps, junctions, labels)
-    return [(int(a), int(b), int(c), int(d)) for a, b, c, d, _n in kept], kept_labels
-
-
-def _rebuild_clean_junctions(
-    wire_models: Sequence[WireModel],
-    comps: Sequence[ComponentModel],
-    labels: Sequence[NetLabelModel],
-    seed_junctions: Sequence[Tuple[int, int]] = (),
-    *,
-    precomputed_point_to_net: Optional[Dict[Tuple[int, int], str]] = None,
-    wire_nets: Optional[Sequence[Tuple[int, int, int, int, str]]] = None,
-) -> Tuple[List[JunctionModel], Any]:
-    """Emit junctions strictly at degree >= 3 same-net intersections while preserving 4-way dot junctions.
-
-    When `precomputed_point_to_net` (and optional `wire_nets`) is supplied from the
-    preceding connectivity pass, skips redundant full-sheet `extract_topology` completely.
-    """
-    from ..netlist import extract_point_to_net
-    from ..vintage_library import get_component_world_pins
-    from .grid_layout import _emit_clean_same_net_junctions
-
-    if precomputed_point_to_net is None:
-        seed_j = [JunctionModel(x=x, y=y) for x, y in sorted(set(seed_junctions))]
-        point_to_net = extract_point_to_net(comps, wire_models, seed_j, labels, include_nc_pins=True)
-    else:
-        point_to_net = precomputed_point_to_net
-
-    if wire_nets is not None:
-        accepted = list(wire_nets)
-    else:
-        accepted = [
-            (int(w.x1), int(w.y1), int(w.x2), int(w.y2), point_to_net.get((int(w.x1), int(w.y1)), f"_w{i}"))
-            for i, w in enumerate(wire_models)
-        ]
-
-    pin_coord_to_tnet: Dict[Tuple[int, int], str] = {}
-    for c in comps:
-        try:
-            for p in get_component_world_pins(c):
-                pt = (int(p["x"]), int(p["y"]))
-                tn = point_to_net.get(pt)
-                if tn:
-                    pin_coord_to_tnet[pt] = tn
-        except Exception:
-            logger.warning(
-                "tiled_layered._rebuild_clean_junctions: failed to get world pins for %s",
-                getattr(c, "id", c),
-                exc_info=True,
-            )
-            continue
-    juncs = _emit_clean_same_net_junctions(accepted, pin_coord_to_tnet)
-    return juncs, None
+    if len(kept_comps) != len(components):
+        trace_result.comp_touches = {
+            idx_remap[k]: v for k, v in (trace_result.comp_touches or {}).items() if k in idx_remap
+        }
+        trace_result.net_to_comp_indices = {
+            n: {idx_remap[i] for i in idxs if i in idx_remap}
+            for n, idxs in (trace_result.net_to_comp_indices or {}).items()
+        }
+    return kept_comps, kept_els
 
 
 # --------------------------------------------------------------------------- sheet-level OCR & metadata
-def _detect_sheet_non_circuit_blocks(plan: Any, comps: Sequence[ComponentModel]) -> List[Tuple[int, int, int, int]]:
+def _detect_sheet_non_circuit_blocks(
+    plan: Any,
+    elements_or_comps: Sequence[Any],
+    R_eff: float = 1.0,
+) -> List[Tuple[int, int, int, int]]:
     from ..vision_model.schema import VisionDetection, VisionResult
     from ..vision_model.tiler import detect_non_circuit_blocks
 
+    inv_r = 1.0 / max(1e-6, R_eff)
     dets = []
-    for c in comps:
-        if c.type == "ext_port" or not c.source_bbox or len(c.source_bbox) != 4:
-            continue
-        bx, by, bw, bh = [int(v) for v in c.source_bbox]
+    for item in elements_or_comps:
+        if isinstance(item, DetectedElement):
+            ctype = item.comp_type
+            if ctype == "ext_port" or not item.bbox or len(item.bbox) != 4:
+                continue
+            bx, by, bw, bh = (
+                int(round(item.bbox[0] * inv_r)),
+                int(round(item.bbox[1] * inv_r)),
+                max(1, int(round(item.bbox[2] * inv_r))),
+                max(1, int(round(item.bbox[3] * inv_r))),
+            )
+            conf = float(item.confidence or 0.8)
+            rot = item.rotation
+        else:
+            ctype = item.type
+            if ctype == "ext_port" or not item.source_bbox or len(item.source_bbox) != 4:
+                continue
+            bx, by, bw, bh = [int(v) for v in item.source_bbox]
+            conf = float(item.confidence or 0.8)
+            rot = item.rotation
         dets.append(
             VisionDetection(
                 class_id=0,
-                comp_type=c.type,
-                confidence=float(c.confidence or 0.8),
+                comp_type=ctype,
+                confidence=conf,
                 bbox=(bx, by, bw, bh),
                 cx=bx + 0.5 * bw,
                 cy=by + 0.5 * bh,
-                rotation=c.rotation,
+                rotation=rot,
             )
         )
     return detect_non_circuit_blocks(plan, VisionResult(detections=dets))
@@ -1226,10 +907,9 @@ def _dedupe_sheet_tokens(
     H: int,
     non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
     extra_tokens: Sequence[Any] = (),
-) -> List[Any]:
-    """Merge OCR tokens from all tiles in sheet coords, preferring untruncated exact-known semantic tokens."""
+) -> List[AnnotatedTextToken]:
+    """Merge OCR tokens from all tiles in sheet native coords, preferring untruncated exact-known semantic tokens."""
     from ..ocr.parts import _KNOWN_PART_HINTS
-    from .schema import AnnotatedTextToken
 
     cands: List[Tuple[Tuple[int, int, int, int, float, float], AnnotatedTextToken]] = []
 
@@ -1342,12 +1022,11 @@ def _associate_sheet_ocr(
     RS: float,
     mode: str,
 ) -> Tuple[List[Any], List[TextNoteModel]]:
-    """Run sheet-level OCR association (`annotate_large_sheet_elements`) on stitched components & tokens."""
+    """Run sheet-level OCR association (`annotate_large_sheet_elements`) on global components & tokens."""
     from ..ocr.large_sheet import annotate_large_sheet_elements, reconcile_polcap_diode_spatial
     from ..vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS, is_inline_transistor, normalize_vintage_value
     from ..vision_model.fusion import _reconcile_borderline_classes_with_ocr
     from .layers import _merge_element_annotations, _update_component_type_preserving_pins
-    from .schema import DetectedElement
     from .subscript_refdes import assign_collision_free_refdes
     from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 
@@ -1461,7 +1140,7 @@ def _associate_sheet_ocr(
 
 
 def _sync_ic_pin_nets(components: Sequence[ComponentModel], topo: Any) -> None:
-    """Propagate final stitched net names onto each IC/op-amp's `annotations['ic_pins']`."""
+    """Propagate final traced net names onto each IC/op-amp's `annotations['ic_pins']`."""
     for c in components:
         ann = c.annotations or {}
         ic_pins = ann.get("ic_pins")
@@ -1611,7 +1290,6 @@ def _build_sheet_previews(
 
 def _build_detected_modules(comps: Sequence[ComponentModel], W: int, H: int, est_sym_px: float) -> List[Dict[str, Any]]:
     from .modules import cluster_detected_modules
-    from .schema import DetectedElement
 
     els = []
     for c in comps:
@@ -1644,13 +1322,15 @@ def _build_layers_meta(
     notes: Sequence[TextNoteModel],
     non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
     topo_final: Any,
+    global_trace: GraphTraceResult,
     RS: float,
+    R_eff: float,
+    dotted_pixels_total: int,
 ) -> Dict[str, Any]:
     """Build exact 5-stage `meta['layers']` catalog matching single-tile `layers.py`."""
     from .external_ports import ExternalPort
     from .layers import build_layers_catalog
     from .ocr_annotator import classify_token_category
-    from .wire_mask import GraphTraceResult, TraceSegment, TracedJunction
 
     cat_counts: Counter = Counter()
     dir_counts: Counter = Counter()
@@ -1703,6 +1383,7 @@ def _build_layers_meta(
         )
 
     inv_rs = 1.0 / max(1e-6, RS)
+    inv_r = 1.0 / max(1e-6, R_eff)
     traced_segs = [
         TraceSegment(
             id=i,
@@ -1720,7 +1401,15 @@ def _build_layers_meta(
         TracedJunction(x=(j.x - OFFSET) * inv_rs, y=(j.y - OFFSET) * inv_rs, degree=3, source="fused")
         for j in junction_models
     ]
-    trace_proxy = GraphTraceResult(traced_segments=traced_segs, traced_junctions=traced_juncs)
+    traced_cross = [
+        TracedCrossing(x=float(c.x) * inv_r, y=float(c.y) * inv_r, source=str(c.source))
+        for c in (global_trace.traced_crossings or ())
+    ]
+    trace_proxy = GraphTraceResult(
+        traced_segments=traced_segs,
+        traced_junctions=traced_juncs,
+        traced_crossings=traced_cross,
+    )
 
     dot_juncs = [{"x": j.x, "y": j.y, "kind": "dot", "confidence": 0.9, "source": "fused"} for j in traced_juncs]
     ext_ports = [
@@ -1743,10 +1432,10 @@ def _build_layers_meta(
     avg_sw = round(float(np.median(sws)), 2) if sws else 2.2
     refdes_assigned = sum(1 for c in components if (c.refdes or "").strip())
     values_assigned = sum(1 for c in components if (c.value or "").strip())
-    traced_crossings_n = sum(int(o.get("traced_crossings", 0)) for o in outs)
+    traced_crossings_n = len(global_trace.traced_crossings or ())
 
     bg_summary = {
-        "dotted_pixels_masked": sum(int(o.get("dotted_pixels_masked", 0)) for o in outs),
+        "dotted_pixels_masked": int(dotted_pixels_total),
         "dotted_tracks": len(dotted_tracks),
         "border_segments": 0,
         "excluded_blocks": len(non_circuit_blocks),
@@ -1763,7 +1452,7 @@ def _build_layers_meta(
     }
     comp_summary = {
         "component_count": len(components),
-        "ground_count": sum(int(o.get("ground_count", 0)) for o in outs),
+        "ground_count": len(global_trace.valid_gnd_elements or ()),
         "components_by_type": comp_by_type,
         "varres": int(comp_by_type.get("varres", 0)),
         "varcap": int(comp_by_type.get("varcap", 0)),
@@ -1777,8 +1466,8 @@ def _build_layers_meta(
     }
     lines_summary = {
         "wire_count": len(wire_models),
-        "traced_segments": len(wire_models),
-        "traced_junctions": len(junction_models),
+        "traced_segments": len(global_trace.traced_segments or ()),
+        "traced_junctions": len(global_trace.traced_junctions or ()),
         "traced_crossings": traced_crossings_n,
         "schematic_junctions": len(junction_models),
         "net_count": len(topo_final.nets),
@@ -1806,7 +1495,7 @@ def _build_layers_meta(
         plus_marks=plus_marks,
         dot_junctions=dot_juncs,
         t_junctions=[],
-        plain_crossings=[],
+        plain_crossings=[{"x": c.x, "y": c.y, "kind": "crossing", "confidence": 0.9, "source": c.source} for c in traced_cross],
         external_ports=ext_ports,
         lines_summary=lines_summary,
         trace_result=trace_proxy,
@@ -1814,7 +1503,7 @@ def _build_layers_meta(
         notes=notes,
     )
     return {
-        "architecture": "5_stage_layered_unified_v1",
+        "architecture": "5_stage_layered_global_v2",
         "background": bg_summary,
         "text": txt_summary,
         "components": comp_summary,
@@ -1839,7 +1528,9 @@ def extract_tiled_layered(
         detect_non_circuit_blocks,
         estimate_symbol_scale_and_plan_tiles,
     )
-    from .layers import ocr_oversized_ic_tokens
+    from .external_ports import ExternalPort
+    from .ic_pin_extractor import bind_traced_nets_to_ic_pins
+    from .layers import build_line_layer_components, ocr_oversized_ic_tokens
 
     t0 = time.perf_counter()
     H, W = bgr.shape[:2]
@@ -1857,9 +1548,7 @@ def extract_tiled_layered(
 
     tile_min_px = int(os.environ.get("RETROSCHEM_TILED_MIN", str(TILE_MIN_PX)))
     tile_max_px = int(os.environ.get("RETROSCHEM_TILED_MAX", str(TILE_MAX_PX)))
-    seam_keep = os.environ.get("RETROSCHEM_TILED_SEAM_KEEP", "1" if SEAM_KEEP else "0") == "1"
     sheet_ocr_mode = os.environ.get("RETROSCHEM_TILED_OCR", SHEET_OCR_MODE).strip().lower()
-    enforce_conn = os.environ.get("RETROSCHEM_TILED_ENFORCE", "1" if ENFORCE_CONNECTED else "0") == "1"
 
     plan = estimate_symbol_scale_and_plan_tiles(
         bgr, detector, overlap=OVERLAP, min_tile_px=tile_min_px, max_tile_px=tile_max_px
@@ -1876,9 +1565,12 @@ def extract_tiled_layered(
     active = [w for w in plan.windows if w.active]
     est_sym = float(plan.estimated_symbol_px or 80.0)
     R, dense_frac = _sheet_resize(bgr, active, plan.tile_size, est_sym)
-    est_work = est_sym * R
+    R_eff = R if abs(R - 1.0) > 0.02 else 1.0
+    W_work = W if R_eff == 1.0 else max(1, int(round(W * R_eff)))
+    H_work = H if R_eff == 1.0 else max(1, int(round(H * R_eff)))
+    est_work = est_sym * R_eff
     S = float(np.clip(80.0 / max(24.0, est_work), 0.75, 2.2))
-    RS = R * S
+    RS = R_eff * S
 
     # Fast coarse YOLO pre-scan (~0.8-1.5s): identifies non-circuit blocks AND seam-spanning/huge ICs
     coarse_vr = None
@@ -1891,11 +1583,6 @@ def extract_tiled_layered(
             coarse_vr, coarse_ncb, inner_bx_px, inner_by_px, plan.tile_size, est_sym, W, H
         )
     t_plan = time.perf_counter() - t0
-
-    ic_cores_sch: List[Tuple[int, int, int, int]] = [
-        (_snap(cx0 * RS + OFFSET), _snap(cy0 * RS + OFFSET), _snap(cx1 * RS + OFFSET), _snap(cy1 * RS + OFFSET))
-        for cx0, cy0, cx1, cy1 in ic_cores_px
-    ]
 
     tile_opts_dict = opts.model_dump()
     tile_opts_dict.update(
@@ -1910,7 +1597,7 @@ def extract_tiled_layered(
     tile_opts = CVOptions(**tile_opts_dict)
     skip_tile_global_ocr = bool(opts.enable_ocr and sheet_ocr_mode == "full")
 
-    # Build regular tile jobs (skipping any tile completely inside a coarse non-circuit block)
+    # Build regular tile jobs (skipping any tile completely inside a coarse non-circuit block or IC core)
     jobs: List[_TileJob] = []
     skipped_ncb = 0
     for w in active:
@@ -1921,20 +1608,9 @@ def extract_tiled_layered(
         ):
             skipped_ncb += 1
             continue
-        # Also skip regular tile if its entire core is covered by a single IC core
         if any(ix0 <= cx0 and iy0 <= cy0 and cx1 <= ix1 and cy1 <= iy1 for ix0, iy0, ix1, iy1 in ic_cores_px):
             continue
         seam_edges = (w.x0 > 0, w.y0 > 0, w.x1 < W, w.y1 < H)
-        seam_margins: Optional[Tuple[int, int, int, int]] = None
-        if seam_keep:
-            ov_x = int(round(OVERLAP * (w.x1 - w.x0) * R))
-            ov_y = int(round(OVERLAP * (w.y1 - w.y0) * R))
-            seam_margins = (
-                ov_x if w.x0 > 0 else 0,
-                ov_y if w.y0 > 0 else 0,
-                ov_x if w.x1 < W else 0,
-                ov_y if w.y1 < H else 0,
-            )
         jobs.append(
             _TileJob(
                 idx=len(jobs),
@@ -1945,7 +1621,6 @@ def extract_tiled_layered(
                 y1=w.y1,
                 core_px=(cx0, cy0, cx1, cy1),
                 is_ic_tile=False,
-                seam_margins_px=seam_margins,
                 seam_edges=seam_edges,
                 tile_bgr=np.ascontiguousarray(bgr[w.y0 : w.y1, w.x0 : w.x1]),
             )
@@ -1959,14 +1634,6 @@ def extract_tiled_layered(
         wx0, wy0 = max(0, cx0 - pad_x), max(0, cy0 - pad_y)
         wx1, wy1 = min(W, cx1 + pad_x), min(H, cy1 + pad_y)
         seam_edges = (wx0 > 0, wy0 > 0, wx1 < W, wy1 < H)
-        seam_margins = None
-        if seam_keep:
-            seam_margins = (
-                int(round((cx0 - wx0) * R)) if wx0 > 0 else 0,
-                int(round((cy0 - wy0) * R)) if wy0 > 0 else 0,
-                int(round((wx1 - cx1) * R)) if wx1 < W else 0,
-                int(round((wy1 - cy1) * R)) if wy1 < H else 0,
-            )
         jobs.append(
             _TileJob(
                 idx=len(jobs),
@@ -1977,7 +1644,6 @@ def extract_tiled_layered(
                 y1=wy1,
                 core_px=(cx0, cy0, cx1, cy1),
                 is_ic_tile=True,
-                seam_margins_px=seam_margins,
                 seam_edges=seam_edges,
                 tile_bgr=np.ascontiguousarray(bgr[wy0:wy1, wx0:wx1]),
             )
@@ -1990,6 +1656,7 @@ def extract_tiled_layered(
     )
     ocr_workers = _get_ocr_worker_engines(min(3, max(1, n_workers))) if opts.enable_ocr else [None]
 
+    # ------------------------------------------------------------------ 1. Tiled perception (Layers 1-3 ONLY)
     t1 = time.perf_counter()
     prev_cv_threads = cv2.getNumThreads()
     try:
@@ -2000,8 +1667,9 @@ def extract_tiled_layered(
                     ex.map(
                         lambda j: _run_one_tile(
                             j,
-                            R,
-                            S,
+                            R_eff,
+                            W_work,
+                            H_work,
                             tile_opts,
                             ocr_engine=ocr_workers[j.idx % len(ocr_workers)],
                             skip_global_assign=skip_tile_global_ocr,
@@ -2013,8 +1681,9 @@ def extract_tiled_layered(
             outs = [
                 _run_one_tile(
                     j,
-                    R,
-                    S,
+                    R_eff,
+                    W_work,
+                    H_work,
                     tile_opts,
                     ocr_engine=ocr_workers[j.idx % len(ocr_workers)],
                     skip_global_assign=skip_tile_global_ocr,
@@ -2025,124 +1694,136 @@ def extract_tiled_layered(
         cv2.setNumThreads(prev_cv_threads)
     t_tiles = time.perf_counter() - t1
 
-    # ------------------------------------------------------------------ stitch
+    # ------------------------------------------------------------------ 2. Global perception assembly
     t2 = time.perf_counter()
-    sheet_x_max = _snap(W * RS + OFFSET)
-    sheet_y_max = _snap(H * RS + OFFSET)
-    sheet_x_min = _snap(OFFSET)
-    sheet_y_min = _snap(OFFSET)
-    bx_set = {_snap(c0 * RS + OFFSET) for c0, _ in core_x.values()} | {_snap(c1 * RS + OFFSET) for _, c1 in core_x.values()}
-    by_set = {_snap(c0 * RS + OFFSET) for c0, _ in core_y.values()} | {_snap(c1 * RS + OFFSET) for _, c1 in core_y.values()}
-    for ix0, iy0, ix1, iy1 in ic_cores_sch:
-        bx_set.update((ix0, ix1))
-        by_set.update((iy0, iy1))
-    inner_bx = sorted(b for b in bx_set if b not in (sheet_x_min, sheet_x_max))
-    inner_by = sorted(b for b in by_set if b not in (sheet_y_min, sheet_y_max))
+    raw_elements: List[DetectedElement] = []
+    el_owner_tile: List[int] = []
+    el_is_ic_tile: List[bool] = []
 
-    components: List[ComponentModel] = []
-    comp_owner_tile: List[int] = []
-    comp_is_ic_tile: List[bool] = []
-    wires: List[Tuple[int, int, int, int]] = []
-    junctions: List[Tuple[int, int]] = []
-    labels: List[NetLabelModel] = []
-    notes: List[TextNoteModel] = []
-    cut_ends: Dict[Tuple[str, int], List[Tuple[int, int, int, int]]] = defaultdict(list)
-    tile_stats = []
-    wire_tile: List[int] = []
+    raw_grounds: List[DetectedElement] = []
+    gnd_owner_tile: List[int] = []
+    gnd_is_ic_tile: List[bool] = []
+
+    raw_ext_ports: List[ExternalPort] = []
+    ep_owner_tile: List[int] = []
+    ep_is_ic_tile: List[bool] = []
+
+    raw_yolo_junctions: List[Tuple[float, float, float]] = []
+    raw_yolo_crossings: List[Tuple[float, float, float]] = []
+
+    global_no_text_bin = np.zeros((H_work, W_work), dtype=np.uint8)
+    global_dotted_mask = np.zeros((H_work, W_work), dtype=np.uint8)
+    global_core_bar_mask = np.zeros((H_work, W_work), dtype=np.uint8)
+    has_dotted_mask = False
+    has_core_bar_mask = False
+    global_dotted_counts: Dict[str, int] = defaultdict(int)
+    tile_stats: List[Dict[str, Any]] = []
+
+    # Paint regular tiles first, then dedicated IC tiles on top so IC cores take precedence cleanly
+    paste_order = [o for o in outs if not o["is_ic_tile"]] + [o for o in outs if o["is_ic_tile"]]
+    for out in paste_order:
+        gx0, gy0, cw, ch = out["core_paste_xywh"]
+        if cw > 0 and ch > 0:
+            nt_c = out["no_text_core"]
+            if nt_c is not None:
+                global_no_text_bin[gy0 : gy0 + ch, gx0 : gx0 + cw] = nt_c
+            dt_c = out["dotted_core"]
+            if dt_c is not None:
+                global_dotted_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = dt_c
+                has_dotted_mask = True
+            elif out["is_ic_tile"]:
+                global_dotted_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = 0
+            cb_c = out["core_bar_core"]
+            if cb_c is not None:
+                global_core_bar_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = cb_c
+                has_core_bar_mask = True
+            elif out["is_ic_tile"]:
+                global_core_bar_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = 0
+        # Drop per-tile mask refs as soon as copied into global canvas
+        out["no_text_core"] = None
+        out["dotted_core"] = None
+        out["core_bar_core"] = None
 
     for out in outs:
         job = jobs[out["idx"]]
         cx0, cy0, cx1, cy1 = job.core_px
         last_x, last_y = cx1 >= W, cy1 >= H
-        Tx, Ty = _snap(job.x0 * RS), _snap(job.y0 * RS)
-        rect = (_snap(cx0 * RS + OFFSET), _snap(cy0 * RS + OFFSET), _snap(cx1 * RS + OFFSET), _snap(cy1 * RS + OFFSET))
         excl_px = () if job.is_ic_tile else ic_cores_px
-        excl_sch = () if job.is_ic_tile else ic_cores_sch
+        rs = float(out.get("resize_scale") or R_eff)
+        sc_w = R_eff / max(1e-6, rs)
+        dx_w = float(job.x0) * R_eff
+        dy_w = float(job.y0) * R_eff
+        Tx, Ty = _snap(job.x0 * RS), _snap(job.y0 * RS)
+
+        for k_dc, v_dc in (out.get("dotted_counts") or {}).items():
+            global_dotted_counts[str(k_dc)] += int(v_dc)
 
         n_kept = 0
-        for comp in out["components"]:
-            sb = comp.source_bbox
-            if sb and len(sb) == 4:
-                gx, gy = job.x0 + sb[0] + sb[2] / 2.0, job.y0 + sb[1] + sb[3] / 2.0
-            else:
-                gx, gy = ((comp.x + Tx - OFFSET) / RS, (comp.y + Ty - OFFSET) / RS)
-            if not (_in_half_open(gx, cx0, cx1, last_x) and _in_half_open(gy, cy0, cy1, last_y)):
+        for el in out["elements"]:
+            gx_nat = job.x0 + float(el.cx) / rs
+            gy_nat = job.y0 + float(el.cy) / rs
+            if not (_in_half_open(gx_nat, cx0, cx1, last_x) and _in_half_open(gy_nat, cy0, cy1, last_y)):
                 continue
-            if excl_px and any(_pt_in_rect(gx, gy, r, W, H) for r in excl_px):
+            if excl_px and any(_pt_in_rect(gx_nat, gy_nat, r, W, H) for r in excl_px):
                 continue
-            cd = comp.model_dump()
-            cd["id"] = f"t{out['idx']}_{cd['id']}"
-            cd["x"] = int(cd["x"]) + Tx
-            cd["y"] = int(cd["y"]) + Ty
-            if sb and len(sb) == 4:
-                cd["source_bbox"] = [int(sb[0] + job.x0), int(sb[1] + job.y0), int(sb[2]), int(sb[3])]
-            # Shift IC pin & coil tap pixel coordinates into global sheet coords, and namespace magnetic groups per tile
-            ann_c = cd.get("annotations")
-            if isinstance(ann_c, dict) and (ann_c.get("ic_pins") or ann_c.get("magnetic_group_id") or ann_c.get("coil_taps")):
-                ann_c = dict(ann_c)
-                if ann_c.get("ic_pins"):
-                    shifted_pins = []
-                    for ip in ann_c["ic_pins"]:
-                        gp = dict(ip)
-                        if "x" in gp:
-                            gp["x"] = round(float(gp["x"]) + job.x0, 1)
-                        if "y" in gp:
-                            gp["y"] = round(float(gp["y"]) + job.y0, 1)
-                        if "port_x" in gp:
-                            gp["port_x"] = round(float(gp["port_x"]) + job.x0, 1)
-                        if "port_y" in gp:
-                            gp["port_y"] = round(float(gp["port_y"]) + job.y0, 1)
-                        shifted_pins.append(gp)
-                    ann_c["ic_pins"] = shifted_pins
-                if ann_c.get("coil_taps"):
-                    shifted_taps = []
-                    for tp in ann_c["coil_taps"]:
-                        gtp = dict(tp)
-                        if "x" in gtp:
-                            gtp["x"] = round(float(gtp["x"]) + job.x0, 1)
-                        if "y" in gtp:
-                            gtp["y"] = round(float(gtp["y"]) + job.y0, 1)
-                        shifted_taps.append(gtp)
-                    ann_c["coil_taps"] = shifted_taps
-                if ann_c.get("magnetic_group_id"):
-                    ann_c["magnetic_group_id"] = f"T{out['idx']}_{ann_c['magnetic_group_id']}"
-                cd["annotations"] = ann_c
-            components.append(ComponentModel(**cd))
-            comp_owner_tile.append(out["idx"])
-            comp_is_ic_tile.append(job.is_ic_tile)
+            shifted_el = _shift_element_to_global_work(el, out["idx"], dx_w, dy_w, sc_w, W_work, H_work)
+            raw_elements.append(shifted_el)
+            el_owner_tile.append(out["idx"])
+            el_is_ic_tile.append(job.is_ic_tile)
             n_kept += 1
 
-        for w in out["wires"]:
-            g = (w[0] + Tx, w[1] + Ty, w[2] + Tx, w[3] + Ty)
-            pieces = _clip_wire_excluding(g, rect, last_x, last_y, excl_sch, sheet_x_max, sheet_y_max)
-            for cw, cuts in pieces:
-                wi = len(wires)
-                wires.append(cw)
-                wire_tile.append(out["idx"])
-                for axis, b, along, side in cuts:
-                    cut_ends[(axis, b)].append((along, out["idx"], wi, side))
+        for gnd in out["grounds"]:
+            gx_nat = job.x0 + float(gnd.cx) / rs
+            gy_nat = job.y0 + float(gnd.cy) / rs
+            if not (_in_half_open(gx_nat, cx0, cx1, last_x) and _in_half_open(gy_nat, cy0, cy1, last_y)):
+                continue
+            if excl_px and any(_pt_in_rect(gx_nat, gy_nat, r, W, H) for r in excl_px):
+                continue
+            raw_grounds.append(_shift_element_to_global_work(gnd, out["idx"], dx_w, dy_w, sc_w, W_work, H_work))
+            gnd_owner_tile.append(out["idx"])
+            gnd_is_ic_tile.append(job.is_ic_tile)
 
-        for jx, jy in out["junctions"]:
-            gx, gy = jx + Tx, jy + Ty
-            if _in_half_open(gx, rect[0], rect[2], last_x) and _in_half_open(gy, rect[1], rect[3], last_y):
-                if not (excl_sch and any(_pt_in_rect(gx, gy, r, sheet_x_max, sheet_y_max) for r in excl_sch)):
-                    junctions.append((gx, gy))
+        for ep in out["external_ports"]:
+            gx_nat = job.x0 + float(ep.x) / rs
+            gy_nat = job.y0 + float(ep.y) / rs
+            if not (_in_half_open(gx_nat, cx0, cx1, last_x) and _in_half_open(gy_nat, cy0, cy1, last_y)):
+                continue
+            if excl_px and any(_pt_in_rect(gx_nat, gy_nat, r, W, H) for r in excl_px):
+                continue
+            raw_ext_ports.append(
+                ExternalPort(
+                    x=dx_w + float(ep.x) * sc_w,
+                    y=dy_w + float(ep.y) * sc_w,
+                    pin_number=ep.pin_number,
+                    label_name=ep.label_name,
+                    edge_side=ep.edge_side,
+                    wire_dir=ep.wire_dir,
+                    confidence=float(ep.confidence),
+                    kind=ep.kind,
+                    raw_text=ep.raw_text,
+                    center_x=(dx_w + float(ep.center_x) * sc_w) if ep.center_x > 0.0 else 0.0,
+                    center_y=(dy_w + float(ep.center_y) * sc_w) if ep.center_y > 0.0 else 0.0,
+                    radius=float(ep.radius) * sc_w,
+                    source=ep.source,
+                    base_label=ep.base_label,
+                )
+            )
+            ep_owner_tile.append(out["idx"])
+            ep_is_ic_tile.append(job.is_ic_tile)
 
-        for lb in out["labels"]:
-            gx, gy = int(lb.x) + Tx, int(lb.y) + Ty
-            if _in_half_open(gx, rect[0], rect[2], last_x) and _in_half_open(gy, rect[1], rect[3], last_y):
-                if excl_sch and any(_pt_in_rect(gx, gy, r, sheet_x_max, sheet_y_max) for r in excl_sch):
-                    continue
-                name = str(lb.name or "")
-                if UNIQ_AUTO_LABELS and _AUTO_NET_NAME.match(name):
-                    name = f"{name}_T{out['idx']}"
-                labels.append(NetLabelModel(id=f"t{out['idx']}_{lb.id}", name=name, x=gx, y=gy))
+        for jx, jy, jc in out["junction_tuples"]:
+            gx_nat = job.x0 + float(jx) / rs
+            gy_nat = job.y0 + float(jy) / rs
+            if _in_half_open(gx_nat, cx0, cx1, last_x) and _in_half_open(gy_nat, cy0, cy1, last_y):
+                if not (excl_px and any(_pt_in_rect(gx_nat, gy_nat, r, W, H) for r in excl_px)):
+                    raw_yolo_junctions.append((dx_w + float(jx) * sc_w, dy_w + float(jy) * sc_w, float(jc)))
 
-        for nd in out["notes"]:
-            gx, gy = int(nd.x) + Tx, int(nd.y) + Ty
-            if _in_half_open(gx, rect[0], rect[2], last_x) and _in_half_open(gy, rect[1], rect[3], last_y):
-                if not (excl_sch and any(_pt_in_rect(gx, gy, r, sheet_x_max, sheet_y_max) for r in excl_sch)):
-                    notes.append(TextNoteModel(id=f"t{out['idx']}_{nd.id}", text=nd.text, x=gx, y=gy, is_spice=nd.is_spice))
+        for kx, ky, kc in out["crossing_tuples"]:
+            gx_nat = job.x0 + float(kx) / rs
+            gy_nat = job.y0 + float(ky) / rs
+            if _in_half_open(gx_nat, cx0, cx1, last_x) and _in_half_open(gy_nat, cy0, cy1, last_y):
+                if not (excl_px and any(_pt_in_rect(gx_nat, gy_nat, r, W, H) for r in excl_px)):
+                    raw_yolo_crossings.append((dx_w + float(kx) * sc_w, dy_w + float(ky) * sc_w, float(kc)))
 
         tile_stats.append(
             {
@@ -2154,108 +1835,40 @@ def extract_tiled_layered(
                 "Tx": Tx,
                 "Ty": Ty,
                 "runtime_s": out["runtime_s"],
-                "components": len(out["components"]),
+                "components": len(out["elements"]),
                 "kept": n_kept,
-                "wires": len(out["wires"]),
-                "grid_scale": round(out["grid_scale"], 4),
+                "wires": 0,
+                "grid_scale": round(S, 4),
                 "dense": out["dense"],
             }
         )
 
-    components = _dedupe_cross_seam_components(components, comp_owner_tile, comp_is_ic_tile)
-
-    # Pair cut ends across every shared boundary (regular grid seams AND IC-core edges)
-    joined = jogs = 0
-    jog_specs: List[Tuple[str, int, int, int]] = []
-    unmatched: List[Tuple[str, int, int, int, int, Optional[int]]] = []
-    for (axis, b), ends in cut_ends.items():
-        before = sorted((e for e in ends if e[3] == 1), key=lambda e: e[0])
-        after = sorted((e for e in ends if e[3] == 0), key=lambda e: e[0])
-        used = set()
-        for e in before:
-            best = None
-            for k, f in enumerate(after):
-                if k in used or f[1] == e[1]:
-                    continue
-                d = abs(f[0] - e[0])
-                if d <= JOIN_TOL and (best is None or d < best[0]):
-                    best = (d, k, f)
-            if best is None:
-                others = [abs(f[0] - e[0]) for f in after if f[1] != e[1]]
-                unmatched.append((axis, b, e[0], e[1], 1, min(others) if others else None))
-                continue
-            used.add(best[1])
-            joined += 1
-            if best[0] != 0:
-                a0, a1 = e[0], best[2][0]
-                wires.append((b, a0, b, a1) if axis == "x" else (a0, b, a1, b))
-                jog_specs.append((axis, b, a0, a1))
-                jogs += 1
-        for k, f in enumerate(after):
-            if k not in used:
-                others = [abs(e[0] - f[0]) for e in before if e[1] != f[1]]
-                unmatched.append((axis, b, f[0], f[1], 0, min(others) if others else None))
-
-    label_pts = [(int(lb.x), int(lb.y)) for lb in labels]
-    near_joined = (
-        _join_unmatched_cut_ends(unmatched, wires, wire_tile, components, junctions=junctions, labels=label_pts)
-        if NEAR_JOIN
-        else 0
-    )
-    band = 0.5 * OVERLAP * plan.tile_size * RS
-    healed = _heal_dangling_tips(wires, components, junctions, label_pts, inner_bx, inner_by, band)
-    wires, jogs_straightened = _straighten_seam_jogs(wires, jog_specs, components, junctions, labels)
-
-    prot_pts = list(_pin_points(components)) + [(int(lb.x), int(lb.y)) for lb in labels]
-    wires = _merge_collinear_at_crossings(wires, seed_junctions=junctions, protected_pts=prot_pts)
-
-    pruned = 0
-    pre_p2n: Optional[Dict[Tuple[int, int], str]] = None
-    kept_w5: Optional[List[Tuple[int, int, int, int, str]]] = None
-    if enforce_conn:
-        n0 = len(wires)
-        kept_w5, labels, pre_p2n = _enforce_connected_with_nets(wires, components, junctions, labels)
-        pruned = n0 - len(kept_w5)
-
-    seen = set()
-    wire_models: List[WireModel] = []
-    deduped_w5: Optional[List[Tuple[int, int, int, int, str]]] = [] if kept_w5 is not None else None
-    if kept_w5 is not None:
-        for x1, y1, x2, y2, wnet in kept_w5:
-            a, b, c, d = int(x1), int(y1), int(x2), int(y2)
-            key = (a, b, c, d) if (a, b) <= (c, d) else (c, d, a, b)
-            if key in seen or (a == c and b == d):
-                continue
-            seen.add(key)
-            wire_models.append(WireModel(id=f"w{len(wire_models) + 1}", x1=key[0], y1=key[1], x2=key[2], y2=key[3]))
-            deduped_w5.append((key[0], key[1], key[2], key[3], wnet))
+    sws = [float(o.get("stroke_width") or 2.0) for o in outs if o.get("stroke_width")]
+    median_stroke_w = round(float(np.median(sws)), 2) if sws else 2.2
+    comp_vg_sws = [
+        (float(o["vg_stroke_width"]), int(ts_row["kept"]))
+        for o, ts_row in zip(outs, tile_stats)
+        if o.get("vg_stroke_width") and int(ts_row["kept"]) > 0
+    ]
+    if comp_vg_sws:
+        tot_wt = sum(wt for _, wt in comp_vg_sws)
+        median_vg_stroke_w = round(sum(v * wt for v, wt in comp_vg_sws) / float(tot_wt), 2)
     else:
-        for x1, y1, x2, y2 in wires:
-            key = (x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1)
-            if key in seen or (x1 == x2 and y1 == y2):
-                continue
-            seen.add(key)
-            wire_models.append(WireModel(id=f"w{len(wire_models) + 1}", x1=key[0], y1=key[1], x2=key[2], y2=key[3]))
-    junction_models, _ = _rebuild_clean_junctions(
-        wire_models,
-        components,
-        labels,
-        seed_junctions=junctions,
-        precomputed_point_to_net=pre_p2n,
-        wire_nets=deduped_w5,
-    )
-    t_stitch = time.perf_counter() - t2
+        vg_sws = [float(o.get("vg_stroke_width") or 0.0) for o in outs if o.get("vg_stroke_width")]
+        median_vg_stroke_w = round(float(np.median(vg_sws)), 2) if vg_sws else median_stroke_w
 
-    # ------------------------------------------------------------------ sheet-level OCR & reporting
-    t3 = time.perf_counter()
-    non_circuit_blocks = _detect_sheet_non_circuit_blocks(plan, components)
+    global_elements = _dedupe_cross_seam_elements(raw_elements, el_owner_tile, el_is_ic_tile)
+    global_grounds = _dedupe_cross_seam_grounds(raw_grounds, gnd_owner_tile, gnd_is_ic_tile, min_dist=24.0 * R_eff)
+    global_external_ports = _dedupe_external_ports(raw_ext_ports, ep_owner_tile, ep_is_ic_tile, min_dist=24.0 * R_eff)
+    dedup_pt_r = max(8.0, median_vg_stroke_w * 3.0)
+    global_yolo_junctions = _dedupe_xyc_points(raw_yolo_junctions, radius=dedup_pt_r)
+    global_yolo_crossings = _dedupe_xyc_points(raw_yolo_crossings, radius=dedup_pt_r)
+
+    # Identify final non-circuit blocks & deduplicate sheet OCR tokens ahead of global wire tracing
+    non_circuit_blocks = _detect_sheet_non_circuit_blocks(plan, global_elements, R_eff=R_eff)
     if coarse_ncb:
-        # Preserve coarse non-circuit blocks that still contain 0 kept circuit components
-        comp_pts = [
-            (c.source_bbox[0] + 0.5 * c.source_bbox[2], c.source_bbox[1] + 0.5 * c.source_bbox[3])
-            for c in components
-            if c.type != "ext_port" and c.source_bbox and len(c.source_bbox) == 4
-        ]
+        inv_r = 1.0 / max(1e-6, R_eff)
+        comp_pts = [(el.cx * inv_r, el.cy * inv_r) for el in global_elements if el.comp_type != "ext_port"]
         for blk in coarse_ncb:
             bx0, by0, bx1, by1 = blk
             if not any(bx0 <= px <= bx1 and by0 <= py <= by1 for px, py in comp_pts):
@@ -2263,25 +1876,146 @@ def extract_tiled_layered(
                     non_circuit_blocks.append(blk)
 
     sheet_tokens = _dedupe_sheet_tokens(outs, jobs, W, H, non_circuit_blocks)
-    # Run downscaled interior OCR for any giant shaded IC/op-amp (>=350px) missing an interior part_number
+
+    # Build global working BGR & grayscale images (reused for oversized IC OCR and global wire tracer)
+    if W_work == W and H_work == H:
+        work_bgr = bgr
+    else:
+        interp_w = cv2.INTER_CUBIC if R_eff > 1.0 else cv2.INTER_AREA
+        work_bgr = cv2.resize(bgr, (W_work, H_work), interpolation=interp_w)
+    work_gray = cv2.cvtColor(work_bgr, cv2.COLOR_BGR2GRAY)
+    if float(np.median(work_gray[:: max(1, H_work // 256), :: max(1, W_work // 256)])) < 115.0:
+        work_gray = 255 - work_gray
+
+    # Downscaled interior OCR for giant shaded ICs/op-amps (>=350px) missing an interior part_number
     if opts.enable_ocr:
+        inv_r = 1.0 / max(1e-6, R_eff)
         big_ic_boxes = [
-            tuple(int(v) for v in c.source_bbox)
-            for c in components
-            if c.type in ("ic", "opamp", "opamp2")
-            and c.source_bbox
-            and len(c.source_bbox) == 4
-            and max(c.source_bbox[2], c.source_bbox[3]) >= 350
+            (
+                int(round(el.bbox[0] * inv_r)),
+                int(round(el.bbox[1] * inv_r)),
+                max(1, int(round(el.bbox[2] * inv_r))),
+                max(1, int(round(el.bbox[3] * inv_r))),
+            )
+            for el in global_elements
+            if el.comp_type in ("ic", "opamp", "opamp2")
+            and max(el.bbox[2] * inv_r, el.bbox[3] * inv_r) >= 350.0
         ]
         if big_ic_boxes:
-            gray_sheet = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-            extra_ic_toks = ocr_oversized_ic_tokens(gray_sheet, bgr, big_ic_boxes, sheet_tokens)
+            gray_native = work_gray if (W_work == W and H_work == H) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+            extra_ic_toks = ocr_oversized_ic_tokens(gray_native, bgr, big_ic_boxes, sheet_tokens)
             if extra_ic_toks:
                 sheet_tokens = _dedupe_sheet_tokens(outs, jobs, W, H, non_circuit_blocks, extra_tokens=extra_ic_toks)
 
+    global_tokens_work = _scale_tokens_to_work(sheet_tokens, R_eff)
+    global_net_flags = _build_global_net_flags(global_tokens_work, global_external_ports)
+
+    # Lightweight global VectorGraph (zero full-sheet Hough/skeletonization!)
+    # Uses median `comp.vector_graph.avg_stroke_width` (matching single-tile `layers.py` exact parity)
+    global_vg = VectorGraph(
+        width=W_work,
+        height=H_work,
+        avg_stroke_width=median_vg_stroke_w,
+        is_dense_sheet=bool(dense_frac > 0.5),
+    )
+
+    from ..common.scale import median_symbol_span, median_text_height, update_scale
+
+    update_scale(
+        stroke_w=median_vg_stroke_w,
+        symbol_px=median_symbol_span(global_elements) or est_work,
+        text_h=median_text_height(global_tokens_work),
+    )
+
+    def px_to_sch(px: float, py: float) -> Tuple[int, int]:
+        return _snap(px * S + OFFSET), _snap(py * S + OFFSET)
+
+    components, comp_elements, ext_port_start_idx = build_line_layer_components(
+        global_elements,
+        global_external_ports,
+        px_to_sch=px_to_sch,
+        grid_scale=S,
+        offset_x=OFFSET,
+        offset_y=OFFSET,
+        resize_scale=R_eff,
+    )
+    # Preserve per-tile OCR labels when running in `fill` or `off` sheet OCR mode
+    if opts.enable_ocr and sheet_ocr_mode != "full":
+        for comp, el in zip(components, comp_elements):
+            if comp.type == "ext_port":
+                continue
+            if el.refdes:
+                comp.refdes = el.refdes.strip()
+                comp.annotations["refdes_source"] = "ocr"
+            if el.part_number:
+                comp.part_number = el.part_number.strip()
+            if el.value:
+                comp.value = el.value.strip()
+                comp.annotations["value_source"] = "ocr"
+
+    dotted_pixels_total = int(np.count_nonzero(global_dotted_mask)) if has_dotted_mask else 0
+    t_assemble = time.perf_counter() - t2
+
+    # ------------------------------------------------------------------ 3. ONE Global Wire Trace (V2)
+    t_tr0 = time.perf_counter()
+    global_trace = trace_pin_connectivity_v2(
+        no_text_bin=global_no_text_bin,
+        vg=global_vg,
+        elements=list(comp_elements) + list(global_grounds),
+        yolo_junctions=global_yolo_junctions,
+        yolo_crossings=global_yolo_crossings,
+        net_flags=global_net_flags,
+        ocr_tokens=global_tokens_work,
+        gray=work_gray,
+        bgr=work_bgr,
+        external_ports=global_external_ports,
+        promote_boundary_ports=True,
+        prune_unanchored_segments=True,
+        seam_margins_px=None,
+        core_bar_mask=(global_core_bar_mask if has_core_bar_mask else None),
+        dotted_mask=(global_dotted_mask if has_dotted_mask else None),
+        dotted_tracks=(),
+        dotted_counts=dict(global_dotted_counts),
+    )
+    t_global_trace = time.perf_counter() - t_tr0
+
+    # Release large pixel buffers immediately before CAD grid routing
+    del global_no_text_bin, global_dotted_mask, global_core_bar_mask, work_gray
+
+    # ------------------------------------------------------------------ 4. ONE Global CAD Grid Route (V2)
+    t_rt0 = time.perf_counter()
+    wire_models, junction_models, labels = project_trace_to_schematic_grid_v2(
+        trace=global_trace,
+        comp_elements=comp_elements,
+        components=components,
+        net_flags=global_net_flags,
+        ocr_tokens=global_tokens_work,
+        px_to_sch=px_to_sch,
+        seam_sch_bounds=None,
+    )
+    components, comp_elements = _filter_disconnected_ext_ports(
+        components, comp_elements, ext_port_start_idx, wire_models, global_trace
+    )
+    bind_traced_nets_to_ic_pins(comp_elements, components, global_trace)
+    t_global_route = time.perf_counter() - t_rt0
+
+    # Scale IC pin / coil tap coordinates back to native pixels if working scale R_eff != 1.0
+    if R_eff != 1.0:
+        inv_r = 1.0 / R_eff
+        for comp in components:
+            ann_c = comp.annotations
+            if not isinstance(ann_c, dict):
+                continue
+            if ann_c.get("ic_pins"):
+                ann_c["ic_pins"] = [_shift_port_dict(ip, 0.0, 0.0, inv_r) for ip in ann_c["ic_pins"]]
+            if ann_c.get("coil_taps"):
+                ann_c["coil_taps"] = [_shift_port_dict(tp, 0.0, 0.0, inv_r) for tp in ann_c["coil_taps"]]
+
+    # ------------------------------------------------------------------ 5. Sheet-global OCR & reporting
+    t3 = time.perf_counter()
+    notes: List[TextNoteModel] = []
     if opts.enable_ocr and sheet_ocr_mode != "off":
-        sheet_tokens, sheet_notes = _associate_sheet_ocr(components, wire_models, sheet_tokens, RS, sheet_ocr_mode)
-        notes = sheet_notes
+        sheet_tokens, notes = _associate_sheet_ocr(components, wire_models, sheet_tokens, RS, sheet_ocr_mode)
 
     sheet_w = max(880, _snap(W * RS + OFFSET * 2 + 80))
     sheet_h = max(680, _snap(H * RS + OFFSET * 2 + 80))
@@ -2311,7 +2045,18 @@ def extract_tiled_layered(
 
     detected_modules = _build_detected_modules(components, W, H, est_sym)
     layers_meta = _build_layers_meta(
-        outs, components, wire_models, junction_models, sheet_tokens, notes, non_circuit_blocks, topo_final, RS
+        outs,
+        components,
+        wire_models,
+        junction_models,
+        sheet_tokens,
+        notes,
+        non_circuit_blocks,
+        topo_final,
+        global_trace,
+        RS,
+        R_eff,
+        dotted_pixels_total,
     )
     previews = _build_sheet_previews(bgr, components, wire_models, junction_models, sheet_tokens, non_circuit_blocks, RS)
     vector_svg = _build_compact_vector_svg(W, H, wire_models, components, junction_models, RS)
@@ -2346,9 +2091,6 @@ def extract_tiled_layered(
     ]
 
     runtime = time.perf_counter() - t0
-    n_cut_ends = sum(len(v) for v in cut_ends.values())
-    n_raw_unpaired = len(unmatched)
-    n_final_unpaired = max(0, n_raw_unpaired - near_joined)
     tiling_stats = {
         "native_size": [W, H],
         "tile_size": int(plan.tile_size),
@@ -2364,29 +2106,35 @@ def extract_tiled_layered(
         "traced_tiles": len(jobs),
         "non_circuit_blocks": len(non_circuit_blocks),
         "stitched_nets": len(topo_final.nets),
-        "portal_stitches": int(joined + near_joined),
-        "resize_scale": R,
+        "global_wire_tracing": True,
+        "portal_stitches": 0,
+        "resize_scale": R_eff,
         "grid_scale": round(S, 4),
         "dense_tile_frac": round(dense_frac, 3),
         "workers": n_workers,
-        "seam_keep": seam_keep,
+        "seam_keep": False,
         "sheet_ocr_mode": sheet_ocr_mode,
-        "cut_ends": n_cut_ends,
-        "cut_pairs_joined": joined,
-        "raw_unpaired_cut_ends": n_raw_unpaired,
-        "raw_unpaired_cut_pct": round(100.0 * n_raw_unpaired / max(1, n_cut_ends), 1),
-        "near_joined_cut_ends": near_joined,
-        "unpaired_cut_ends": unmatched if os.environ.get("RETROSCHEM_TILED_DEBUG") else n_final_unpaired,
-        "unpaired_cut_pct": round(100.0 * n_final_unpaired / max(1, n_cut_ends), 1),
-        "jog_wires": jogs,
-        "jogs_straightened": jogs_straightened,
-        "healed_tips": healed,
-        "pruned_wires": pruned,
+        "cut_ends": 0,
+        "cut_pairs_joined": 0,
+        "raw_unpaired_cut_ends": 0,
+        "raw_unpaired_cut_pct": 0.0,
+        "near_joined_cut_ends": 0,
+        "unpaired_cut_ends": 0,
+        "unpaired_cut_pct": 0.0,
+        "jog_wires": 0,
+        "jogs_straightened": 0,
+        "healed_tips": 0,
+        "pruned_wires": 0,
+        "global_trace_s": round(t_global_trace, 2),
+        "global_route_s": round(t_global_route, 2),
         "elapsed_ms": round(runtime * 1000.0, 1),
         "runtime_s": {
             "plan": round(t_plan, 1),
             "tiles": round(t_tiles, 1),
-            "stitch": round(t_stitch, 1),
+            "assemble": round(t_assemble, 1),
+            "global_trace": round(t_global_trace, 1),
+            "global_route": round(t_global_route, 1),
+            "stitch": round(t_assemble + t_global_trace + t_global_route, 1),
             "post": round(t_post, 1),
             "total": round(runtime, 1),
         },
@@ -2414,7 +2162,7 @@ def extract_tiled_layered(
         "vision_junctions": sum(o.get("vision_junctions", 0) for o in outs),
         "vision_crossings": sum(o.get("vision_crossings", 0) for o in outs),
         "traced_junctions": len(junction_models),
-        "traced_crossings": sum(int(o.get("traced_crossings", 0)) for o in outs),
+        "traced_crossings": len(global_trace.traced_crossings or ()),
         "external_ports_detected": len(ext_port_list),
         "external_ports": ext_port_list,
         "layers": layers_meta,

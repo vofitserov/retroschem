@@ -655,7 +655,7 @@ class LayeredDecomposition:
     background: BackgroundLayer
     text: TextLayer
     components: ComponentsLayer
-    lines: LineLayer
+    lines: Optional[LineLayer]
     labeled_components: List[ComponentModel]
     labels: List[NetLabelModel]
     notes: List[TextNoteModel]
@@ -665,7 +665,20 @@ class LayeredDecomposition:
         bg_sum = self.background.to_summary_dict()
         txt_sum = self.text.to_summary_dict()
         comp_sum = self.components.to_summary_dict()
-        line_sum = self.lines.to_summary_dict()
+        line_sum = (
+            self.lines.to_summary_dict()
+            if self.lines is not None
+            else {
+                "wire_count": 0,
+                "traced_segments": 0,
+                "traced_junctions": 0,
+                "traced_crossings": 0,
+                "schematic_junctions": 0,
+                "net_count": 0,
+                "dangling_tips_remaining": 0,
+                "floating_segments_dropped": 0,
+            }
+        )
         lbl_sum = dict(self.labeling_stats)
 
         # Build Stage 1 itemized dotted outline / border regions
@@ -713,14 +726,14 @@ class LayeredDecomposition:
             ocr_tokens=self.text.tokens,
             comp_summary=comp_sum,
             components=self.labeled_components,
-            comp_elements=self.lines.comp_elements,
+            comp_elements=(self.lines.comp_elements if self.lines is not None else self.components.elements),
             plus_marks=self.components.plus_marks,
             dot_junctions=[j.to_dict() for j in self.components.dot_junctions],
             t_junctions=[j.to_dict() for j in self.components.t_junctions],
             plain_crossings=[c.to_dict() for c in self.components.plain_crossings],
             external_ports=self.components.external_ports,
             lines_summary=line_sum,
-            trace_result=self.lines.trace_result,
+            trace_result=(self.lines.trace_result if self.lines is not None else GraphTraceResult()),
             labeling_summary=lbl_sum,
             notes=self.notes,
         )
@@ -1777,34 +1790,24 @@ def _strip_red_annotation_ink(no_text_binary: np.ndarray, bg_layer: "BackgroundL
     return wire_no_text_bin
 
 
-def extract_line_layer(
-    bg_layer: BackgroundLayer,
-    text_layer: TextLayer,
-    comp_layer: ComponentsLayer,
+def build_line_layer_components(
+    elements: Sequence[DetectedElement],
+    external_ports: Sequence[ExternalPort],
     *,
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    grid_scale: float,
+    offset_x: float,
+    offset_y: float,
     resize_scale: float = 1.0,
-    grid_scale_mult: float = 1.0,
-    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
-    grid_phase_offset: Tuple[float, float] = (0.0, 0.0),
-) -> LineLayer:
+) -> Tuple[List[ComponentModel], List[DetectedElement], int]:
+    """Place Layer-3 `DetectedElement`s and `ExternalPort`s onto the schematic grid.
+
+    Returns `(components, comp_elements, ext_port_start_idx)` with 1:1 index alignment
+    ready for wire tracing (`trace_pin_connectivity_v2`) and CAD routing
+    (`project_trace_to_schematic_grid_v2`). Shared identically by single-tile
+    `extract_line_layer` and full-sheet `tiled_layered.extract_tiled_layered`.
     """
-    Layer 4 — Line Layer:
-      Places all Layer 3 components onto the schematic grid with their exact connection
-      points (including grid-aligned multi-pin ICs & op-amps), then runs crossing-aware
-      wire tracing connecting component ports, dot/T junctions, plain crossings, and
-      external connection points with strict zero-dangling / zero-floating-wire pruning.
-    """
-    h, w = text_layer.no_text_binary.shape[:2]
-
-    auto_scale = auto_grid_scale(comp_layer.elements, w)
-    grid_scale = auto_scale * float(grid_scale_mult)
-    offset_x = 48.0 + float(grid_phase_offset[0])
-    offset_y = 48.0 + float(grid_phase_offset[1])
-
-    def px_to_sch(px: float, py: float) -> Tuple[int, int]:
-        return snap_to_grid(px * grid_scale + offset_x), snap_to_grid(py * grid_scale + offset_y)
-
-    ordered_elements = sorted(comp_layer.elements, key=lambda e: (int(e.cy // 40), int(e.cx)))
+    ordered_elements = sorted(elements, key=lambda e: (int(e.cy // 40), int(e.cx)))
     components: List[ComponentModel] = []
     comp_elements: List[DetectedElement] = []
     comp_id_num = 1
@@ -1909,10 +1912,10 @@ def extract_line_layer(
     # while allowing pure terminal-strip / board-edge crops containing >=2 terminal posts!
     ext_port_start_idx = len(components)
     n_terminal_posts = sum(
-        1 for ep in comp_layer.external_ports if ep.kind in ("terminal_post", "square_pad")
+        1 for ep in external_ports if ep.kind in ("terminal_post", "square_pad")
     )
     if ext_port_start_idx > 0 or n_terminal_posts >= 2:
-        for ep_idx, ep in enumerate(comp_layer.external_ports, start=1):
+        for ep_idx, ep in enumerate(external_ports, start=1):
             ep_el = ep.to_detected_element(idx=ep_idx)
             ep_sx, ep_sy = px_to_sch(float(ep.x), float(ep.y))
             ep_bx, ep_by, ep_bw, ep_bh = ep_el.bbox
@@ -1940,6 +1943,46 @@ def extract_line_layer(
             components.append(ep_comp)
             comp_elements.append(ep_el)
             comp_id_num += 1
+
+    return components, comp_elements, ext_port_start_idx
+
+
+def extract_line_layer(
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+    comp_layer: ComponentsLayer,
+    *,
+    resize_scale: float = 1.0,
+    grid_scale_mult: float = 1.0,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
+    grid_phase_offset: Tuple[float, float] = (0.0, 0.0),
+) -> LineLayer:
+    """
+    Layer 4 — Line Layer:
+      Places all Layer 3 components onto the schematic grid with their exact connection
+      points (including grid-aligned multi-pin ICs & op-amps), then runs crossing-aware
+      wire tracing connecting component ports, dot/T junctions, plain crossings, and
+      external connection points with strict zero-dangling / zero-floating-wire pruning.
+    """
+    h, w = text_layer.no_text_binary.shape[:2]
+
+    auto_scale = auto_grid_scale(comp_layer.elements, w)
+    grid_scale = auto_scale * float(grid_scale_mult)
+    offset_x = 48.0 + float(grid_phase_offset[0])
+    offset_y = 48.0 + float(grid_phase_offset[1])
+
+    def px_to_sch(px: float, py: float) -> Tuple[int, int]:
+        return snap_to_grid(px * grid_scale + offset_x), snap_to_grid(py * grid_scale + offset_y)
+
+    components, comp_elements, ext_port_start_idx = build_line_layer_components(
+        comp_layer.elements,
+        comp_layer.external_ports,
+        px_to_sch=px_to_sch,
+        grid_scale=grid_scale,
+        offset_x=offset_x,
+        offset_y=offset_y,
+        resize_scale=resize_scale,
+    )
 
     layer4_net_flags = _build_layer4_rail_and_port_flags(text_layer, comp_layer)
 
@@ -2793,8 +2836,17 @@ def run_layered_decomposition(
     min_wire_length: int = 22,
     resize_scale: float = 1.0,
     grid_scale_mult: float = 1.0,
+    skip_layer4: bool = False,
+    is_tiled_crop: bool = False,
+    seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
 ) -> LayeredDecomposition:
-    """Execute the full 5-stage layered decomposition pipeline strictly in order."""
+    """Execute the 5-stage layered decomposition pipeline strictly in order.
+
+    When `skip_layer4=True` (used by full-sheet tiled perception in `tiled_layered.py`),
+    runs Layers 1-3 only (`BackgroundLayer`, `TextLayer`, `ComponentsLayer`) and skips
+    per-tile wire tracing, grid routing, and Stage-5 labeling so wire tracing runs ONCE
+    globally across the complete circuit.
+    """
     with ensure_scale():
         return _run_layered_decomposition(
             gray,
@@ -2806,6 +2858,9 @@ def run_layered_decomposition(
             min_wire_length=min_wire_length,
             resize_scale=resize_scale,
             grid_scale_mult=grid_scale_mult,
+            skip_layer4=skip_layer4,
+            is_tiled_crop=is_tiled_crop,
+            seam_edges=seam_edges,
         )
 
 
@@ -2820,6 +2875,9 @@ def _run_layered_decomposition(
     min_wire_length: int,
     resize_scale: float,
     grid_scale_mult: float,
+    skip_layer4: bool = False,
+    is_tiled_crop: bool = False,
+    seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
 ) -> LayeredDecomposition:
     # Scale context: wide-clamp stroke estimate of the working binary (context only; the
     # legacy per-stage stroke estimators are untouched).
@@ -2844,7 +2902,21 @@ def _run_layered_decomposition(
         is_dense_sheet=is_dense_sheet,
         use_vision_model=use_vision_model,
         enable_local_ocr=enable_ocr,
+        is_tiled_crop=is_tiled_crop,
+        seam_edges=seam_edges,
     )
+
+    if skip_layer4:
+        return LayeredDecomposition(
+            background=bg_layer,
+            text=text_layer,
+            components=comp_layer,
+            lines=None,
+            labeled_components=[],
+            labels=[],
+            notes=[],
+            labeling_stats={},
+        )
 
     # Experiment 4a: Reconcile OCR types ahead of Layer 4 wire projection
     pre_annotated_counts: Optional[Tuple[int, int]] = None
@@ -3064,30 +3136,31 @@ def render_layer_previews(decomp: LayeredDecomposition) -> Dict[str, str]:
         (250, 150, 150),
     ]
     net_color_map: Dict[str, Tuple[int, int, int]] = {}
-    for ts in lines.trace_result.traced_segments:
-        net_k = ts.net_name or ""
-        if net_k not in net_color_map:
-            net_color_map[net_k] = (
-                (90, 235, 110) if net_k.upper() in ("0", "GND") else palette[len(net_color_map) % len(palette)]
+    if lines is not None:
+        for ts in lines.trace_result.traced_segments:
+            net_k = ts.net_name or ""
+            if net_k not in net_color_map:
+                net_color_map[net_k] = (
+                    (90, 235, 110) if net_k.upper() in ("0", "GND") else palette[len(net_color_map) % len(palette)]
+                )
+            cv2.line(
+                vis_lines,
+                (int(round(ts.x1)), int(round(ts.y1))),
+                (int(round(ts.x2)), int(round(ts.y2))),
+                net_color_map[net_k],
+                2,
             )
-        cv2.line(
-            vis_lines,
-            (int(round(ts.x1)), int(round(ts.y1))),
-            (int(round(ts.x2)), int(round(ts.y2))),
-            net_color_map[net_k],
-            2,
-        )
-    for j in lines.trace_result.traced_junctions:
-        cv2.circle(vis_lines, (int(round(j.x)), int(round(j.y))), 5, (70, 255, 120), -1)
-    for c in lines.trace_result.traced_crossings:
-        cv2.drawMarker(
-            vis_lines,
-            (int(round(c.x)), int(round(c.y))),
-            (70, 70, 255),
-            cv2.MARKER_TILTED_CROSS,
-            11,
-            2,
-        )
+        for j in lines.trace_result.traced_junctions:
+            cv2.circle(vis_lines, (int(round(j.x)), int(round(j.y))), 5, (70, 255, 120), -1)
+        for c in lines.trace_result.traced_crossings:
+            cv2.drawMarker(
+                vis_lines,
+                (int(round(c.x)), int(round(c.y))),
+                (70, 70, 255),
+                cv2.MARKER_TILTED_CROSS,
+                11,
+                2,
+            )
     for ep in comp.external_ports:
         cv2.drawMarker(
             vis_lines,
