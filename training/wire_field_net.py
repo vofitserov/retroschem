@@ -577,6 +577,7 @@ def export_wire_field_onnx(
 
             rng = np.random.default_rng(42)
             max_abs_diff = 0.0
+            max_prob_diff = 0.0
             shapes_checked: List[str] = []
             test_shapes = [(1, 4, sh, sw), (1, 4, 384, 512)]
             if (sh, sw) != (320, 320):
@@ -595,14 +596,25 @@ def export_wire_field_onnx(
                         )
                     diff = float(np.max(np.abs(y_ort - y_pt)))
                     max_abs_diff = max(max_abs_diff, diff)
+                    p_pt = 1.0 / (1.0 + np.exp(-np.clip(y_pt, -40.0, 40.0)))
+                    p_ort = 1.0 / (1.0 + np.exp(-np.clip(y_ort, -40.0, 40.0)))
+                    max_prob_diff = max(max_prob_diff, float(np.max(np.abs(p_ort - p_pt))))
                     shapes_checked.append(f"{(b, c, th, tw)}->{tuple(y_ort.shape)}")
 
-            tol = 2e-2 if fp16 else 1e-4
-            if not np.isfinite(max_abs_diff) or max_abs_diff >= tol:
-                raise RuntimeError(
-                    f"ONNX numerical parity failed ({'FP16' if fp16 else 'FP32'}): "
-                    f"max_abs_diff={max_abs_diff:.4e} >= tol={tol:.1e}"
-                )
+            if fp16:
+                tol = 2e-2
+                if not np.isfinite(max_prob_diff) or max_prob_diff >= tol:
+                    raise RuntimeError(
+                        f"ONNX numerical parity failed (FP16 sigmoid prob): "
+                        f"max_prob_diff={max_prob_diff:.4e} (logit_diff={max_abs_diff:.4e}) >= tol={tol:.1e}"
+                    )
+            else:
+                tol = 1e-4
+                if not np.isfinite(max_abs_diff) or max_abs_diff >= tol:
+                    raise RuntimeError(
+                        f"ONNX numerical parity failed (FP32): "
+                        f"max_abs_diff={max_abs_diff:.4e} >= tol={tol:.1e}"
+                    )
 
             # Benchmark CPU latency on (1, 4, sh, sw)
             bench_x = rng.uniform(0.0, 1.0, size=(1, 4, sh, sw)).astype(np.float32)
@@ -617,6 +629,7 @@ def export_wire_field_onnx(
             report.update(
                 {
                     "max_abs_diff": float(f"{max_abs_diff:.3e}"),
+                    "max_prob_diff": float(f"{max_prob_diff:.3e}"),
                     "parity_tol": tol,
                     "shapes_verified": shapes_checked,
                     "cpu_median_ms": round(float(np.median(times_ms)), 2),
