@@ -1,8 +1,9 @@
 """
-Unified dataset-building and tile-labeling dispatchers for all three RetroSchem models:
-  - `pose`  — 26-class YOLOv11n-Pose (`build_dataset_v8_tiles1000.py`)
-  - `text`  — 5-class YOLOv11n-Text (`build_text_det_dataset_v3.py`)
-  - `ocr`   — 47-char ElectronicsCRNN (`build_ocr_dataset_v5.py`)
+Unified dataset-building and tile-labeling dispatchers for all four RetroSchem models:
+  - `pose`       — 26-class YOLOv11n-Pose (`build_dataset_v8_tiles1000.py`)
+  - `text`       — 5-class YOLOv11n-Text (`build_text_det_dataset_v3.py`)
+  - `ocr`        — 47-char ElectronicsCRNN (`build_ocr_dataset_v5.py`)
+  - `wire_field` — 5-ch Wire/Junction/Crossing Field (`build_wire_field_dataset.py`)
 
 Also wraps tile extraction (`generate_1000_overlapping_tiles.py`) and Gemini ground-truth
 labeling (`tools/label_tiles.py`, `tools/build_transistor_gt.py`, `tools/build_check_set.py`)
@@ -34,6 +35,11 @@ DATASET_BUILDERS: Dict[str, Dict[str, str]] = {
         "script": "training/build_ocr_dataset_v5.py",
         "output_dir": "training/ocr_dataset_v5",
         "description": "47-char ElectronicsCRNN packed crop dataset (tiles_1000_gt + gemini_ocr + vintage synth).",
+    },
+    "wire_field": {
+        "script": "training/build_wire_field_dataset.py",
+        "output_dir": "training/wire_field_dataset",
+        "description": "Zero-leakage 5-ch wire/junction/crossing dataset (hard-wire synth + GT-constrained real distillation).",
     },
 }
 
@@ -97,8 +103,8 @@ def build_dataset(
     *,
     dry_run: bool = False,
 ) -> int:
-    """Build the leak-free training dataset for `pose`, `text`, `ocr`, or `all`."""
-    targets = ["pose", "text", "ocr"] if model == "all" else [model]
+    """Build the leak-free training dataset for `pose`, `text`, `ocr`, `wire_field`, or `all`."""
+    targets = ["pose", "text", "ocr", "wire_field"] if model == "all" else [model]
     for tgt in targets:
         if tgt not in DATASET_BUILDERS:
             raise ValueError(f"Unknown dataset model {tgt!r}; expected one of {sorted(DATASET_BUILDERS)} or 'all'")

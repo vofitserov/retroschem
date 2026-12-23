@@ -1,9 +1,10 @@
 """
 Unified model training, ONNX candidate export, evaluation benchmarking, and
-atomic registry promotion for RetroSchem's three neural models:
-  - `pose`  — 26-class YOLOv11n-Pose (`train_yolo_v8_tiles1000.py`)
-  - `text`  — 5-class YOLOv11n-Text (`train_yolo_text.py`)
-  - `ocr`   — 47-char ElectronicsCRNN (`train_electronics_ocr.py`)
+atomic registry promotion for RetroSchem's four neural models:
+  - `pose`       — 26-class YOLOv11n-Pose (`train_yolo_v8_tiles1000.py`)
+  - `text`       — 5-class YOLOv11n-Text (`train_yolo_text.py`)
+  - `ocr`        — 47-char ElectronicsCRNN (`train_electronics_ocr.py`)
+  - `wire_field` — 5-channel MobileNetV3-Small FPN Wire Field (`train_wire_field.py`)
 """
 
 from __future__ import annotations
@@ -42,6 +43,14 @@ MODEL_TRAINERS: Dict[str, Dict[str, Any]] = {
         "default_candidate": "training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
         "production_weights": "backend/vision_model/weights/electronics_ocr.onnx",
         "description": "47-token Vintage Electronics OCR CRNN (~3.5 MB dynamic-width ONNX).",
+    },
+    "wire_field": {
+        "script": "training/train_wire_field.py",
+        "registry_kind": "wire_field",
+        "default_data_dir": "training/wire_field_dataset",
+        "default_candidate": "training/self_improve_staging/candidates/wire_field_candidate.onnx",
+        "production_weights": "backend/vision_model/weights/wire_field.onnx",
+        "description": "5-ch MobileNetV3-Small FPN Wire/Junction/Crossing field (~3.7 MB FP16 ONNX).",
     },
 }
 
@@ -96,8 +105,8 @@ def train_model(
     eval_only: bool = False,
     dry_run: bool = False,
 ) -> int:
-    """Train (or `--eval-only` benchmark) `pose`, `text`, `ocr`, or `all`."""
-    targets = ["pose", "text", "ocr"] if model == "all" else [model]
+    """Train (or `--eval-only` benchmark) `pose`, `text`, `ocr`, `wire_field`, or `all`."""
+    targets = ["pose", "text", "ocr", "wire_field"] if model == "all" else [model]
     for tgt in targets:
         if tgt not in MODEL_TRAINERS:
             raise ValueError(f"Unknown model {tgt!r}; expected one of {sorted(MODEL_TRAINERS)} or 'all'")

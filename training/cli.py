@@ -144,6 +144,8 @@ _MODEL_KIND_ALIASES = {
     "yolo_text": "yolo_text",
     "ocr": "electronics_ocr",
     "electronics_ocr": "electronics_ocr",
+    "wire": "wire_field",
+    "wire_field": "wire_field",
 }
 
 

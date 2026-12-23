@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
-ModelKind = Literal["yolo_pose", "electronics_ocr", "yolo_text"]
+ModelKind = Literal["yolo_pose", "electronics_ocr", "yolo_text", "wire_field"]
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WEIGHTS_DIR: Path = _REPO_ROOT / "backend" / "vision_model" / "weights"
@@ -50,6 +50,12 @@ MODEL_SPECS: Dict[str, Dict[str, Any]] = {
         "baseline_version": "v1_baseline",
         "has_sidecar_json": False,
         "target_metric": "refdes_exact_match",
+    },
+    "wire_field": {
+        "active_filename": "wire_field.onnx",
+        "baseline_version": "v0_disabled",
+        "has_sidecar_json": False,
+        "target_metric": "connection_f1",
     },
 }
 
@@ -125,6 +131,10 @@ def _clear_runtime_cache(model_kind: str) -> None:
         ann_mod = sys.modules.get("backend.vector_decomp.ocr_annotator")
         if ann_mod is not None and hasattr(ann_mod, "_OCR_ENGINE"):
             ann_mod._OCR_ENGINE = None
+    elif model_kind == "wire_field":
+        mod = sys.modules.get("backend.vision_model.wire_field")
+        if mod is not None and hasattr(mod, "reset_wire_field_cache"):
+            mod.reset_wire_field_cache()
 
 
 def _validate_model_kind(model_kind: str) -> str:
@@ -563,6 +573,24 @@ def evaluate_and_promote(
                         manifest_path=manifest_path,
                         max_tiles=max_tiles,
                     )
+                elif model_kind == "wire_field":
+                    prev_wf = os.environ.get("RETROSCHEM_WIRE_FIELD_WEIGHTS")
+                    try:
+                        if active_file.is_file():
+                            os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = str(active_file)
+                        else:
+                            os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = ""
+                        _clear_runtime_cache("wire_field")
+                        baseline_metrics = evaluate_pipeline_on_golden_set(
+                            manifest_path=manifest_path,
+                            max_tiles=max_tiles,
+                        )
+                    finally:
+                        if prev_wf is None:
+                            os.environ.pop("RETROSCHEM_WIRE_FIELD_WEIGHTS", None)
+                        else:
+                            os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = prev_wf
+                        _clear_runtime_cache("wire_field")
                 else:
                     baseline_metrics = evaluate_pipeline_on_golden_set(
                         ocr_weights=active_file if active_file.is_file() else None,
@@ -587,6 +615,21 @@ def evaluate_and_promote(
                     manifest_path=manifest_path,
                     max_tiles=max_tiles,
                 )
+            elif model_kind == "wire_field":
+                prev_wf = os.environ.get("RETROSCHEM_WIRE_FIELD_WEIGHTS")
+                try:
+                    os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = str(cand_p)
+                    _clear_runtime_cache("wire_field")
+                    eval_metrics = evaluate_pipeline_on_golden_set(
+                        manifest_path=manifest_path,
+                        max_tiles=max_tiles,
+                    )
+                finally:
+                    if prev_wf is None:
+                        os.environ.pop("RETROSCHEM_WIRE_FIELD_WEIGHTS", None)
+                    else:
+                        os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = prev_wf
+                    _clear_runtime_cache("wire_field")
             else:
                 eval_metrics = evaluate_pipeline_on_golden_set(
                     ocr_weights=cand_p,
