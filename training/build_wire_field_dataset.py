@@ -21,8 +21,9 @@ combining:
 
 Disk storage format (compact < 500 MB for 4,500 tiles, ~1 ms load time):
   - `<split>/<sample_id>.jpg`: high-quality (q=95) BGR/RGB image
-  - `<split>/<sample_id>_labels.png`: lossless 1-channel bit-packed uint8 PNG encoding all 7
-    binary masks (`bit 0=wire_H, 1=wire_V, 2=wire_diag, 3=junction, 4=crossing, 5=comp_body, 6=ignore`).
+  - `<split>/<sample_id>_labels.png`: lossless 1-channel bit-packed uint8 PNG encoding all 8
+    binary masks (`bit 0=wire_H, 1=wire_V, 2=wire_diag, 3=junction, 4=crossing, 5=comp_body,
+    6=ignore, 7=non_wire_outline`).
 
 Runs cleanly under runtime `.venv` (no PyTorch required).
 """
@@ -59,7 +60,9 @@ WIRE_FIELD_CHANNELS: Tuple[str, ...] = (
     "wire_diag",
     "junction",
     "crossing",
+    "non_wire_outline",
 )
+NUM_WIRE_FIELD_CHANNELS: int = len(WIRE_FIELD_CHANNELS)
 
 SHIFT_TILE_FILES: Tuple[str, ...] = (
     "pioneer_tr_h01_ha1137_left.png",
@@ -118,42 +121,60 @@ COMP_BODY_EXCLUDED_TYPES: frozenset[str] = frozenset(
 
 
 # ---------------------------------------------------------------------------
-# Bit-Packed 7-Plane Binary Mask Codec (Lossless & Ultra-Compact)
+# Bit-Packed 8-Plane Binary Mask Codec (Lossless & Ultra-Compact, 6ch + 5ch Compat)
 # ---------------------------------------------------------------------------
 
 def pack_label_bits(
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     comp_body_mask: np.ndarray,
     ignore_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Bit-pack `(5, H, W)` wire masks + `comp_body_mask` + `ignore_mask` into one `(H, W)` uint8."""
-    if masks_5ch.ndim != 3 or masks_5ch.shape[0] != 5:
-        raise ValueError(f"Expected masks_5ch shape (5, H, W), got {masks_5ch.shape}")
-    h, w = masks_5ch.shape[1:]
+    """Bit-pack `(5|6, H, W)` masks + `comp_body_mask` + `ignore_mask` into one `(H, W)` uint8.
+
+    Bit layout (matching `training/train_wire_field.py`):
+      - bit 0 = `wire_H`
+      - bit 1 = `wire_V`
+      - bit 2 = `wire_diag`
+      - bit 3 = `junction`
+      - bit 4 = `crossing`
+      - bit 5 = `comp_body_mask`
+      - bit 6 = `ignore_mask`
+      - bit 7 = `non_wire_outline` (`masks[5]` when 6-ch; 0 for backward-compat 5-ch inputs)
+    """
+    if masks.ndim != 3 or masks.shape[0] not in (5, NUM_WIRE_FIELD_CHANNELS):
+        raise ValueError(f"Expected masks shape (5|{NUM_WIRE_FIELD_CHANNELS}, H, W), got {masks.shape}")
+    h, w = masks.shape[1:]
     if comp_body_mask.shape[:2] != (h, w):
         raise ValueError(f"comp_body_mask shape {comp_body_mask.shape} != {(h, w)}")
     packed = np.zeros((h, w), dtype=np.uint8)
     for b in range(5):
-        packed |= ((masks_5ch[b] > 127).astype(np.uint8) << b)
+        packed |= ((masks[b] > 127).astype(np.uint8) << b)
     packed |= ((comp_body_mask > 127).astype(np.uint8) << 5)
     if ignore_mask is not None:
         if ignore_mask.shape[:2] != (h, w):
             raise ValueError(f"ignore_mask shape {ignore_mask.shape} != {(h, w)}")
         packed |= ((ignore_mask > 127).astype(np.uint8) << 6)
+    if masks.shape[0] == NUM_WIRE_FIELD_CHANNELS:
+        packed |= ((masks[5] > 127).astype(np.uint8) << 7)
     return packed
 
 
 def unpack_label_bits(packed: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Decode bit-packed `(H, W)` uint8 PNG -> `(masks_5ch, comp_body_mask, ignore_mask)` in `{0, 255}`."""
+    """Decode bit-packed `(H, W)` uint8 PNG -> `(masks_6ch, comp_body_mask, ignore_mask)` in `{0, 255}`.
+
+    Decodes bit 7 into `masks_6ch[5]` (`non_wire_outline`), matching `train_wire_field.py`.
+    Legacy 5-channel PNGs (bit 7 == 0) decode cleanly with `masks_6ch[5]` all zeros.
+    """
     if packed.ndim != 2:
         raise ValueError(f"Expected 2D packed label array, got {packed.shape}")
     h, w = packed.shape
-    masks_5ch = np.empty((5, h, w), dtype=np.uint8)
+    masks_6ch = np.empty((NUM_WIRE_FIELD_CHANNELS, h, w), dtype=np.uint8)
     for b in range(5):
-        masks_5ch[b] = np.where((packed & (1 << b)) != 0, 255, 0).astype(np.uint8)
+        masks_6ch[b] = np.where((packed & (1 << b)) != 0, 255, 0).astype(np.uint8)
+    masks_6ch[5] = np.where((packed & (1 << 7)) != 0, 255, 0).astype(np.uint8)
     comp_body_mask = np.where((packed & (1 << 5)) != 0, 255, 0).astype(np.uint8)
     ignore_mask = np.where((packed & (1 << 6)) != 0, 255, 0).astype(np.uint8)
-    return masks_5ch, comp_body_mask, ignore_mask
+    return masks_6ch, comp_body_mask, ignore_mask
 
 
 # ---------------------------------------------------------------------------
@@ -468,10 +489,19 @@ def _generate_one_synth_task(args: Tuple[int, str, int, str]) -> Dict[str, Any]:
         img, _anns, wm = generate_wire_specialist_sample(seed)
 
     h, w = img.shape[:2]
-    masks_5ch = wm["masks"]
+    masks_raw = wm["masks"]
+    if masks_raw.shape[0] == NUM_WIRE_FIELD_CHANNELS:
+        masks_6ch = masks_raw
+    elif masks_raw.shape[0] == 5:
+        out_ch = wm.get("non_wire_outline")
+        if out_ch is None or out_ch.shape[:2] != (h, w):
+            out_ch = np.zeros((h, w), dtype=np.uint8)
+        masks_6ch = np.concatenate([masks_raw, out_ch[None, :, :]], axis=0)
+    else:
+        raise ValueError(f"Unexpected synthetic masks shape: {masks_raw.shape}")
     comp_body = wm["comp_body_mask"]
     ignore = np.zeros((h, w), dtype=np.uint8)
-    packed = pack_label_bits(masks_5ch, comp_body, ignore)
+    packed = pack_label_bits(masks_6ch, comp_body, ignore)
 
     sample_id = f"{split_name}_{idx:05d}_{kind}"
     split_dir = Path(out_split_dir)
@@ -480,7 +510,7 @@ def _generate_one_synth_task(args: Tuple[int, str, int, str]) -> Dict[str, Any]:
     cv2.imwrite(str(img_p), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
     cv2.imwrite(str(lbl_p), packed, [cv2.IMWRITE_PNG_COMPRESSION, 6])
 
-    pos_px = [int(np.count_nonzero(masks_5ch[c] > 127)) for c in range(5)]
+    pos_px = [int(np.count_nonzero(masks_6ch[c] > 127)) for c in range(NUM_WIRE_FIELD_CHANNELS)]
     return {
         "sample_id": sample_id,
         "split": split_name,
@@ -676,7 +706,7 @@ def _erase_gt_text_safely(
     text_box_mask = np.zeros((h, w), dtype=np.uint8)
     for tok in ocr_tokens:
         tx, ty, tw, th = (int(v) for v in tok.bbox)
-        if tw < 4 or th < 4 or tw > 280 or th > 180:
+        if tw < 4 or th < 4 or min(tw, th) > 180 or max(tw, th) > 800:
             continue
         x0 = max(0, tx)
         y0 = max(0, ty)
@@ -706,39 +736,73 @@ def _distill_one_real_tile_core(
 ) -> Dict[str, Any]:
     """Run GT-constrained Stage 1 teacher distillation on one real schematic tile.
 
+    Uses Phase 1's `refine_dotted_outlines_post_components` (with GT components, grounds,
+    and OCR tokens strictly excluded) for clean Channel-5 (`non_wire_outline`) supervision.
+
     Returns dict with:
-      - `masks_5ch`: `(5, H, W)` uint8 `{0, 255}`
+      - `masks_6ch`: `(6, H, W)` uint8 `{0, 255}`
       - `comp_body_mask`: `(H, W)` uint8 `{0, 255}`
       - `ignore_mask`: `(H, W)` uint8 `{0, 255}`
       - `stats`: verification stats (`n_gt_nets`, `n_traced_nets`, `n_verified_nets`,
-        `n_unverified_nets`, `ignore_fraction`, `stroke_w`).
+        `n_unverified_nets`, `n_outline_pixels`, `n_outline_tracks`, `ignore_fraction`,
+        `stroke_w`).
     """
-    from backend.vector_decomp.layers import extract_background_layer
+    from backend.vector_decomp.layers import refine_dotted_outlines_post_components
     from backend.vector_decomp.schema import VectorGraph
+    from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
     from backend.vector_decomp.wire_schema import _build_component_body_masks, _is_valid_gnd_element
     from backend.vector_decomp.wire_tracer import trace_pin_connectivity
 
     h, w = bgr.shape[:2]
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    binary = _binarize_neutral_tile(bgr, gray)
-    bg_layer = extract_background_layer(gray, binary, bgr=bgr)
-    stroke_w = max(1.2, float(bg_layer.stroke_width or 1.8))
+    orig_bin = _binarize_neutral_tile(bgr, gray)
+    stroke_w = max(1.2, float(estimate_wire_stroke_width(orig_bin) or 1.8))
 
     elements, ocr_tokens, gt_juncs, gt_cross, comp_meta = _gt_json_to_elements_and_tokens(gt_data, h, w)
     vg = VectorGraph(width=w, height=h, avg_stroke_width=stroke_w)
 
+    gt_elements = [el for el in elements if el.comp_type != "gnd"]
+    gt_grounds = [el for el in elements if el.comp_type == "gnd"]
+
+    # Phase 1 post-component/GND/OCR outline refinement (never contaminates Q13, GNDs, or text!)
+    refined_dd, refined_clean_bin, _healed_cnt = refine_dotted_outlines_post_components(
+        orig_bin,
+        elements=gt_elements,
+        grounds=gt_grounds,
+        ocr_tokens=ocr_tokens,
+        stroke_w=stroke_w,
+        protect_crossing_wires=True,
+    )
+    refined_dotted_mask = (
+        refined_dd.mask
+        if refined_dd.mask is not None and refined_dd.mask.shape[:2] == (h, w)
+        else np.zeros((h, w), dtype=np.uint8)
+    )
+    refined_dotted_tracks = list(refined_dd.tracks or ())
+
     # Exact Stage 1 component body mask (excluding gnd/ext_port/junction/crossing/ic_pin/cap_plus)
     comp_elements = [el for el in elements if el.comp_type not in COMP_BODY_EXCLUDED_TYPES]
-    all_non_gnd = [el for el in elements if el.comp_type != "gnd"]
-    raw_gnds = [el for el in elements if el.comp_type == "gnd"]
-    valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, bg_layer.clean_binary, all_non_gnd)]
+    valid_gnds = [g for g in gt_grounds if _is_valid_gnd_element(g, refined_clean_bin, gt_elements)]
 
     comp_body_mask, _el_masks, _ = _build_component_body_masks(
-        h, w, comp_elements, valid_gnds, vg, bg_layer.clean_binary, stroke_w
+        h, w, comp_elements, valid_gnds, vg, refined_clean_bin, stroke_w
     )
     comp_body_mask = np.where(comp_body_mask > 0, 255, 0).astype(np.uint8)
 
-    no_text_bin, text_box_mask = _erase_gt_text_safely(bg_layer.clean_binary, ocr_tokens, comp_body_mask, stroke_w)
+    # Full GT ground bar mask (ensures ALL GT grounds are confident negatives for non_wire_outline)
+    gt_gnd_mask = np.zeros((h, w), dtype=np.uint8)
+    gnd_pad = max(2, int(round(stroke_w * 0.65)))
+    for g in gt_grounds:
+        gx, gy, gw, gh = g.bbox
+        y0 = max(0, gy + max(1, int(round(gh * 0.15))))
+        y1 = min(h, gy + gh + gnd_pad)
+        x0 = max(0, gx - gnd_pad)
+        x1 = min(w, gx + gw + gnd_pad)
+        if x1 > x0 and y1 > y0:
+            gt_gnd_mask[y0:y1, x0:x1] = 255
+    gt_gnd_bool = gt_gnd_mask > 0
+
+    no_text_bin, text_box_mask = _erase_gt_text_safely(refined_clean_bin, ocr_tokens, comp_body_mask, stroke_w)
 
     trace_res = trace_pin_connectivity(
         no_text_bin,
@@ -749,8 +813,8 @@ def _distill_one_real_tile_core(
         ocr_tokens=ocr_tokens,
         gray=gray,
         bgr=bgr,
-        dotted_mask=bg_layer.dotted_mask,
-        dotted_tracks=bg_layer.dotted_tracks,
+        dotted_mask=refined_dotted_mask,
+        dotted_tracks=refined_dotted_tracks,
         promote_boundary_ports=True,
         prune_unanchored_segments=False,
     )
@@ -839,8 +903,8 @@ def _distill_one_real_tile_core(
                 continue
         unverified_nets.add(net_nm)
 
-    # --- Rasterize verified wires, junctions, crossings & anti-noise ignore_mask ---
-    masks_5ch = np.zeros((5, h, w), dtype=np.uint8)
+    # --- Rasterize verified wires, junctions, crossings, non_wire_outline & anti-noise ignore_mask ---
+    masks_6ch = np.zeros((NUM_WIRE_FIELD_CHANNELS, h, w), dtype=np.uint8)
     ignore_mask = np.zeros((h, w), dtype=np.uint8)
 
     wire_t = max(2, int(round(stroke_w)))
@@ -865,16 +929,16 @@ def _distill_one_real_tile_core(
                 ch = 2
             seg_t = max(wire_t, int(round(max(1.0, float(getattr(seg, "hw", 0.5 * stroke_w))) * 2.0)))
             seg_t = min(seg_t, max(4, int(round(stroke_w * 2.2))))
-            cv2.line(masks_5ch[ch], p1, p2, 255, seg_t, cv2.LINE_8)
+            cv2.line(masks_6ch[ch], p1, p2, 255, seg_t, cv2.LINE_8)
         else:
             cv2.line(ignore_mask, p1, p2, 255, unver_t, cv2.LINE_8)
 
     # Clip wire channels outside component bodies
     cb_bool = comp_body_mask > 0
     for c in range(3):
-        masks_5ch[c][cb_bool] = 0
+        masks_6ch[c][cb_bool] = 0
 
-    verified_wire_union = np.bitwise_or(np.bitwise_or(masks_5ch[0], masks_5ch[1]), masks_5ch[2])
+    verified_wire_union = np.bitwise_or(np.bitwise_or(masks_6ch[0], masks_6ch[1]), masks_6ch[2])
     k_near = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * disc_r + 1, 2 * disc_r + 1))
     near_verified_wire = cv2.dilate(verified_wire_union, k_near) > 0
 
@@ -924,48 +988,71 @@ def _distill_one_real_tile_core(
     for jx, jy in ver_juncs:
         d_opp = min((math.hypot(jx - cx, jy - cy) for cx, cy in ver_cross), default=1e9)
         r_eff = disc_r if d_opp > (2.0 * disc_r + 1.5) else max(2, min(disc_r, int(math.floor(0.5 * d_opp)) - 1))
-        cv2.circle(masks_5ch[3], (int(round(jx)), int(round(jy))), r_eff, 255, -1, cv2.LINE_8)
+        cv2.circle(masks_6ch[3], (int(round(jx)), int(round(jy))), r_eff, 255, -1, cv2.LINE_8)
     for cx, cy in ver_cross:
         d_opp = min((math.hypot(cx - jx, cy - jy) for jx, jy in ver_juncs), default=1e9)
         r_eff = disc_r if d_opp > (2.0 * disc_r + 1.5) else max(2, min(disc_r, int(math.floor(0.5 * d_opp)) - 1))
-        cv2.circle(masks_5ch[4], (int(round(cx)), int(round(cy))), r_eff, 255, -1, cv2.LINE_8)
+        cv2.circle(masks_6ch[4], (int(round(cx)), int(round(cy))), r_eff, 255, -1, cv2.LINE_8)
 
     # Guarantee strict disjointness between ch3 and ch4
-    jc_ov = (masks_5ch[3] > 0) & (masks_5ch[4] > 0)
+    jc_ov = (masks_6ch[3] > 0) & (masks_6ch[4] > 0)
     if np.any(jc_ov):
-        masks_5ch[3][jc_ov] = 0
-        masks_5ch[4][jc_ov] = 0
+        masks_6ch[3][jc_ov] = 0
+        masks_6ch[4][jc_ov] = 0
         ignore_mask[jc_ov] = 255
 
-    # Anti-noise ignore_mask on unexplained dark neutral ink in `no_text_bin`
-    # (prevents missed/border wires from poisoning the model as false negatives, while keeping
-    #  white paper, dotted outlines, red/blue callouts, non-wire text glyphs, and component bodies
-    #  as 100% supervised clean negatives!).
+    # Channel 5 (`non_wire_outline`): post-component refined outlines strictly disjoint from
+    # verified wires, GT component bodies, and GT ground symbols.
+    outline_pos = (
+        (refined_dotted_mask > 0)
+        & (verified_wire_union == 0)
+        & (~cb_bool)
+        & (~gt_gnd_bool)
+    )
+    masks_6ch[5][outline_pos] = 255
+    for c in range(3):
+        masks_6ch[c][outline_pos] = 0
+
+    # Anti-noise ignore_mask on unverified residual non-wire ink in `no_text_bin`
+    # (e.g., dashed borders that even Phase 1 missed, or unverified wire traces).
+    # Keeping missed heuristic dashes in `ignore_mask` prevents false-negative supervision
+    # for `non_wire_outline`, while verified wires, GT component bodies & GNDs, paper
+    # background, OCR text glyphs, and `outline_pos` remain 100% supervised (`ignore = 0`).
     k_ver_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * wire_t + 3, 2 * wire_t + 3))
     ver_any_dil = cv2.dilate(
-        np.bitwise_or(verified_wire_union, np.bitwise_or(masks_5ch[3], masks_5ch[4])),
+        np.bitwise_or(verified_wire_union, np.bitwise_or(masks_6ch[3], masks_6ch[4])),
         k_ver_dil,
     ) > 0
-    dotted_b = (bg_layer.dotted_mask > 0) if bg_layer.dotted_mask is not None else np.zeros((h, w), dtype=np.bool_)
     text_b = text_box_mask > 0
-    unexplained_ink = (no_text_bin > 0) & (~cb_bool) & (~dotted_b) & (~text_b) & (~ver_any_dil)
+    unexplained_ink = (
+        (no_text_bin > 0)
+        & (~cb_bool)
+        & (~gt_gnd_bool)
+        & (~outline_pos)
+        & (~text_b)
+        & (~ver_any_dil)
+    )
     if np.any(unexplained_ink):
         k_ign = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * wire_t + 3, 2 * wire_t + 3))
         ign_unexp = cv2.dilate(unexplained_ink.astype(np.uint8) * 255, k_ign) > 0
-        # Keep clean component interiors, dotted outlines, and verified positives supervised
-        ign_unexp &= (~cb_bool) & (~dotted_b)
+        # Keep clean component interiors, GNDs, and outline positives supervised
+        ign_unexp &= (~cb_bool) & (~gt_gnd_bool) & (~outline_pos)
         ignore_mask[ign_unexp] = 255
 
-    # Keep verified positive wire / junction / crossing pixels supervised (unless overlapping unverified)
-    verified_pos = (verified_wire_union > 0) | (masks_5ch[3] > 0) | (masks_5ch[4] > 0)
+    # Confident positives (`verified_pos` and `outline_pos`) are strictly supervised (`ignore = 0`)
+    verified_pos = (verified_wire_union > 0) | (masks_6ch[3] > 0) | (masks_6ch[4] > 0)
     ignore_mask[verified_pos] = 0
-    # Keep dotted outlines and component interiors strictly supervised negatives (`ignore = 0`)
-    ignore_mask[dotted_b & (~verified_pos)] = 0
+    ignore_mask[outline_pos] = 0
+    # Confident negatives: GT component bodies, GT GNDs, and erased non-wire OCR text glyphs
     ignore_mask[cb_bool] = 0
+    ignore_mask[gt_gnd_bool & (~verified_pos)] = 0
+    ocr_glyphs = (orig_bin > 0) & text_b & (no_text_bin == 0) & (~verified_pos) & (~outline_pos)
+    ignore_mask[ocr_glyphs] = 0
 
     ignore_frac = float(np.mean(ignore_mask > 127))
+    n_outline_px = int(np.count_nonzero(outline_pos))
     return {
-        "masks_5ch": masks_5ch,
+        "masks_6ch": masks_6ch,
         "comp_body_mask": comp_body_mask,
         "ignore_mask": ignore_mask,
         "stats": {
@@ -976,6 +1063,8 @@ def _distill_one_real_tile_core(
             "n_unverified_nets": len(unverified_nets),
             "n_verified_juncs": len(ver_juncs),
             "n_verified_cross": len(ver_cross),
+            "n_outline_pixels": n_outline_px,
+            "n_outline_tracks": len(refined_dotted_tracks),
             "ignore_fraction": round(ignore_frac, 4),
         },
     }
@@ -993,10 +1082,10 @@ def _distill_one_real_task(args: Tuple[Dict[str, Any], str, str, str, str]) -> D
     gt_data = json.loads(lbl_p.read_text(encoding="utf-8"))
 
     res = _distill_one_real_tile_core(bgr, gt_data)
-    masks_5ch = res["masks_5ch"]
+    masks_6ch = res["masks_6ch"]
     comp_body = res["comp_body_mask"]
     ignore = res["ignore_mask"]
-    packed = pack_label_bits(masks_5ch, comp_body, ignore)
+    packed = pack_label_bits(masks_6ch, comp_body, ignore)
 
     tid = str(tile_meta["tile_id"])
     sample_id = f"{split_name}_{tid}"
@@ -1007,7 +1096,7 @@ def _distill_one_real_task(args: Tuple[Dict[str, Any], str, str, str, str]) -> D
     cv2.imwrite(str(out_lbl_p), packed, [cv2.IMWRITE_PNG_COMPRESSION, 6])
 
     h, w = bgr.shape[:2]
-    pos_px = [int(np.count_nonzero(masks_5ch[c] > 127)) for c in range(5)]
+    pos_px = [int(np.count_nonzero(masks_6ch[c] > 127)) for c in range(NUM_WIRE_FIELD_CHANNELS)]
     return {
         "sample_id": sample_id,
         "tile_id": tid,
@@ -1028,7 +1117,7 @@ def _distill_one_real_task(args: Tuple[Dict[str, Any], str, str, str, str]) -> D
 
 
 # ---------------------------------------------------------------------------
-# Visual QA Mosaic (4 Real Distilled Tiles: RGB | wire_H+V+diag | junc+cross | ignore_mask)
+# Visual QA Mosaic (4 Real Distilled Tiles: RGB | wires | junc+cross | outline | ignore)
 # ---------------------------------------------------------------------------
 
 def render_distill_qa_mosaic(
@@ -1036,35 +1125,39 @@ def render_distill_qa_mosaic(
     real_records: Sequence[Dict[str, Any]],
     *,
     max_rows: int = 4,
-    panel_size: Tuple[int, int] = (360, 360),
+    panel_size: Tuple[int, int] = (320, 320),
 ) -> Optional[Path]:
     """Save `<out_dir>/distill_qa_mosaic.png` showing 4 real distilled tiles side-by-side:
-    `RGB | wire_H(blue)+wire_V(magenta)+wire_diag(orange) | junc(green)+cross(red) | ignore_mask(amber)`.
+    `RGB | wire_H+V+diag | junc+cross | non_wire_outline(magenta) | ignore_mask(amber)`.
     """
     if not real_records:
         return None
-    # Prefer tiles with verified wires so the QA mosaic is informative
-    sorted_recs = sorted(
-        real_records,
-        key=lambda r: (sum((r.get("pos_pixels") or [0])[:3]) > 0, sum((r.get("pos_pixels") or [0])[3:5])),
-        reverse=True,
-    )
+    # Prefer tiles with BOTH verified wires and refined non_wire_outline positives
+    def _rank_rec(r: Dict[str, Any]) -> Tuple[int, int, int]:
+        pp = r.get("pos_pixels") or []
+        has_wire = int(sum(pp[:3]) > 0)
+        out_px = int(pp[5]) if len(pp) >= 6 else 0
+        has_out = int(out_px > 0)
+        jc_px = int(sum(pp[3:5]))
+        return (has_out and has_wire, has_wire, out_px + jc_px)
+
+    sorted_recs = sorted(real_records, key=_rank_rec, reverse=True)
     chosen = sorted_recs[:max_rows]
     pw, ph = int(panel_size[0]), int(panel_size[1])
     pad = 8
     header_h = 32
     row_h = ph + 24
 
-    canvas_w = 4 * pw + 5 * pad
+    canvas_w = 5 * pw + 6 * pad
     canvas_h = header_h + len(chosen) * (row_h + pad) + pad
     canvas = np.full((canvas_h, canvas_w, 3), 24, dtype=np.uint8)
 
     cv2.putText(
         canvas,
-        "Real GT-Distilled QA  |  Col1: RGB  |  Col2: wire_H(B) wire_V(M) wire_diag(O)  |  Col3: junc(G) cross(R)  |  Col4: ignore_mask",
+        "Real 6-Ch GT-Distilled QA  |  Col1: RGB  |  Col2: wire_H(B) V(M) diag(O)  |  Col3: junc(G) cross(R)  |  Col4: non_wire_outline(Mag)  |  Col5: ignore(Amb)+body(Teal)",
         (pad, 21),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
+        0.44,
         (235, 235, 235),
         1,
         cv2.LINE_AA,
@@ -1085,36 +1178,43 @@ def render_distill_qa_mosaic(
         packed = cv2.imread(str(out_dir / rec["label_rel"]), cv2.IMREAD_GRAYSCALE)
         if img is None or packed is None:
             continue
-        m5, cb, ign = unpack_label_bits(packed)
+        m6, cb, ign = unpack_label_bits(packed)
         dim_bg = (img.astype(np.float32) * 0.45 + 130.0).clip(0, 255).astype(np.uint8)
 
         # Panel 2: wire_H (blue), wire_V (magenta), wire_diag (orange) + faint comp_body (slate)
         p_wires = dim_bg.copy()
         p_wires[cb > 127] = (p_wires[cb > 127].astype(np.float32) * 0.65 + np.array([150, 90, 45]) * 0.35).astype(np.uint8)
-        p_wires[m5[0] > 127] = (230, 90, 20)     # BGR blue
-        p_wires[m5[1] > 127] = (210, 40, 220)    # BGR magenta
-        p_wires[m5[2] > 127] = (20, 145, 255)    # BGR orange
+        p_wires[m6[0] > 127] = (230, 90, 20)     # BGR blue
+        p_wires[m6[1] > 127] = (210, 40, 220)    # BGR magenta
+        p_wires[m6[2] > 127] = (20, 145, 255)    # BGR orange
 
         # Panel 3: junction (green) + crossing (red)
         p_jc = dim_bg.copy()
-        p_jc[m5[3] > 127] = (40, 220, 60)        # BGR green
-        p_jc[m5[4] > 127] = (40, 50, 245)        # BGR red
+        p_jc[m6[3] > 127] = (40, 220, 60)        # BGR green
+        p_jc[m6[4] > 127] = (40, 50, 245)        # BGR red
 
-        # Panel 4: ignore_mask (amber) + comp_body (teal)
+        # Panel 4: non_wire_outline (bright magenta) + faint verified wires (teal) for visual disjointness QA
+        p_out = dim_bg.copy()
+        w_any = (m6[0] > 127) | (m6[1] > 127) | (m6[2] > 127)
+        p_out[w_any] = (180, 150, 40)            # BGR teal (verified wires)
+        p_out[m6[5] > 127] = (235, 30, 245)      # BGR bright magenta (non_wire_outline)
+
+        # Panel 5: ignore_mask (amber) + comp_body (teal)
         p_ign = dim_bg.copy()
         p_ign[cb > 127] = (170, 140, 50)
         p_ign[ign > 127] = (30, 185, 245)
 
         y_top = header_h + r_idx * (row_h + pad) + pad
         ds = rec.get("distill_stats") or {}
+        out_px = int(np.count_nonzero(m6[5] > 127))
         caption = (
             f"{rec.get('tile_id', rec['sample_id'])} | "
             f"ver_nets={ds.get('n_verified_nets', '?')}/{ds.get('n_traced_nets', '?')} "
-            f"(gt={ds.get('n_gt_nets', '?')}) | ign={rec.get('ignore_fraction', 0.0):.1%}"
+            f"(gt={ds.get('n_gt_nets', '?')}) | outline={out_px}px | ign={rec.get('ignore_fraction', 0.0):.1%}"
         )
-        cv2.putText(canvas, caption, (pad, y_top + 15), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (220, 230, 245), 1, cv2.LINE_AA)
+        cv2.putText(canvas, caption, (pad, y_top + 15), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 230, 245), 1, cv2.LINE_AA)
 
-        for col_idx, panel in enumerate((img, p_wires, p_jc, p_ign)):
+        for col_idx, panel in enumerate((img, p_wires, p_jc, p_out, p_ign)):
             x_left = pad + col_idx * (pw + pad)
             canvas[y_top + 22 : y_top + 22 + ph, x_left : x_left + pw] = _fit_panel(panel)
 
@@ -1246,6 +1346,8 @@ def build_wire_field_dataset(
         ver_nets = sum(int((r.get("distill_stats") or {}).get("n_verified_nets", 0)) for r in recs)
         tr_nets = sum(int((r.get("distill_stats") or {}).get("n_traced_nets", 0)) for r in recs)
         gt_nets = sum(int((r.get("distill_stats") or {}).get("n_gt_nets", 0)) for r in recs)
+        out_px = sum(int((r.get("distill_stats") or {}).get("n_outline_pixels", 0)) for r in recs)
+        out_tiles = sum(1 for r in recs if int((r.get("distill_stats") or {}).get("n_outline_pixels", 0)) > 0)
         mean_ign = float(np.mean([float(r.get("ignore_fraction", 0.0)) for r in recs]))
         return {
             "count": len(recs),
@@ -1253,12 +1355,40 @@ def build_wire_field_dataset(
             "total_traced_nets": tr_nets,
             "total_verified_nets": ver_nets,
             "verified_vs_traced_ratio": round(ver_nets / float(max(1, tr_nets)), 4),
+            "outline_positive_tiles": out_tiles,
+            "total_outline_pixels": out_px,
             "mean_ignore_fraction": round(mean_ign, 4),
+        }
+
+    def _channel_stats(recs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+        tot_px = [0] * NUM_WIRE_FIELD_CHANNELS
+        pos_tiles = [0] * NUM_WIRE_FIELD_CHANNELS
+        total_area = 0
+        for r in recs:
+            total_area += int(r.get("width", 0)) * int(r.get("height", 0))
+            pp = r.get("pos_pixels") or []
+            for c in range(min(NUM_WIRE_FIELD_CHANNELS, len(pp))):
+                v = int(pp[c])
+                tot_px[c] += v
+                if v > 0:
+                    pos_tiles[c] += 1
+        return {
+            "num_tiles": len(recs),
+            "total_pixels": total_area,
+            "per_channel": {
+                WIRE_FIELD_CHANNELS[c]: {
+                    "pos_pixels": tot_px[c],
+                    "pos_tiles": pos_tiles[c],
+                    "pos_tile_fraction": round(pos_tiles[c] / float(max(1, len(recs))), 4),
+                    "pos_pixel_percent": round(100.0 * tot_px[c] / float(max(1, total_area)), 4),
+                }
+                for c in range(NUM_WIRE_FIELD_CHANNELS)
+            },
         }
 
     elapsed_s = round(time.perf_counter() - t_start, 2)
     manifest: Dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "created_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "channels": list(WIRE_FIELD_CHANNELS),
         "label_encoding": {
@@ -1271,6 +1401,7 @@ def build_wire_field_dataset(
                 "4": "crossing",
                 "5": "comp_body_mask",
                 "6": "ignore_mask",
+                "7": "non_wire_outline",
             },
         },
         "zero_leakage_verified": True,
@@ -1284,6 +1415,12 @@ def build_wire_field_dataset(
             "synth_val": len(synth_val_recs),
             "real_train": len(real_train_recs),
             "real_val": len(real_val_recs),
+        },
+        "channel_stats": {
+            "synth_train": _channel_stats(synth_train_recs),
+            "synth_val": _channel_stats(synth_val_recs),
+            "real_train": _channel_stats(real_train_recs),
+            "real_val": _channel_stats(real_val_recs),
         },
         "distillation_summary": {
             "real_train": _distill_summary(real_train_recs),
@@ -1317,7 +1454,14 @@ def main() -> None:
         default=REPO_ROOT / "training" / "wire_field_dataset",
         help="Output dataset directory.",
     )
-    parser.add_argument("--n-synth", type=int, default=3500, help="Number of synthetic train tiles.")
+    parser.add_argument(
+        "--n-synth",
+        "--synth-train",
+        dest="n_synth",
+        type=int,
+        default=3500,
+        help="Number of synthetic train tiles.",
+    )
     parser.add_argument("--synth-val", type=int, default=200, help="Number of synthetic val tiles.")
     parser.add_argument(
         "--max-real-train",
