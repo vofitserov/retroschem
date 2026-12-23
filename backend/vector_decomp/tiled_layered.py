@@ -254,6 +254,16 @@ def _run_one_tile(
     dotted_core = _crop_core_mask(bg.dotted_mask, ly0, lx0, ch, cw)
     core_bar_core = _crop_core_mask(core_bar_mask, ly0, lx0, ch, cw)
 
+    probs_core: Optional[np.ndarray] = None
+    if bg.neural_probs_u8 is not None and ch > 0 and cw > 0 and h > 0 and w > 0:
+        _, ph_t, pw_t = bg.neural_probs_u8.shape
+        py0_c = max(0, min(ph_t - 1, int(round(ly0 * (float(ph_t) / float(h))))))
+        py1_c = max(py0_c + 1, min(ph_t, int(round((ly0 + ch) * (float(ph_t) / float(h))))))
+        px0_c = max(0, min(pw_t - 1, int(round(lx0 * (float(pw_t) / float(w))))))
+        px1_c = max(px0_c + 1, min(pw_t, int(round((lx0 + cw) * (float(pw_t) / float(w))))))
+        probs_core = np.ascontiguousarray(bg.neural_probs_u8[:, py0_c:py1_c, px0_c:px1_c])
+    bg.neural_probs_u8 = None
+
     return {
         "idx": job.idx,
         "tile_id": job.tile_id,
@@ -268,6 +278,8 @@ def _run_one_tile(
         "no_text_core": no_text_core,
         "dotted_core": dotted_core,
         "core_bar_core": core_bar_core,
+        "probs_core": probs_core,
+        "neural_outlines_used": bool(bg.neural_outlines_used),
         "resize_scale": float(rs),
         "dense": bool(dense),
         "vision_detections": len(getattr(vres, "detections", []) or []) if vres is not None else 0,
@@ -1206,6 +1218,7 @@ def _build_sheet_previews(
     non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
     RS: float,
     max_side: int = 1600,
+    dotted_preview_mask: Optional[np.ndarray] = None,
 ) -> Dict[str, str]:
     """Fast scaled PNG previews covering all 10 standard + 5-layer preview keys."""
     H, W = bgr.shape[:2]
@@ -1219,6 +1232,16 @@ def _build_sheet_previews(
     prep_vis[bin_small > 0] = (145, 240, 200)
     for bx0, by0, bx1, by1 in non_circuit_blocks:
         cv2.rectangle(prep_vis, (int(bx0 * sc), int(by0 * sc)), (int(bx1 * sc), int(by1 * sc)), (75, 85, 110), 1)
+
+    bg_vis = prep_vis
+    if dotted_preview_mask is not None and dotted_preview_mask.size > 0 and np.any(dotted_preview_mask):
+        dm_s = (
+            dotted_preview_mask
+            if dotted_preview_mask.shape[:2] == (ph, pw)
+            else cv2.resize(dotted_preview_mask, (pw, ph), interpolation=cv2.INTER_NEAREST)
+        )
+        bg_vis = prep_vis.copy()
+        bg_vis[dm_s > 0] = (45, 145, 255)  # BGR amber-orange matching layers.render_layer_previews
 
     det_img = small.copy()
     for c in comps:
@@ -1272,6 +1295,7 @@ def _build_sheet_previews(
         )
 
     prep_b64 = _encode_png_b64(prep_vis)
+    bg_b64 = prep_b64 if bg_vis is prep_vis else _encode_png_b64(bg_vis)
     wire_b64 = _encode_png_b64(wire_img)
     det_b64 = _encode_png_b64(det_img)
     return {
@@ -1280,7 +1304,7 @@ def _build_sheet_previews(
         "vectors": wire_b64,
         "wires": wire_b64,
         "detections": det_b64,
-        "layer_background": prep_b64,
+        "layer_background": bg_b64,
         "layer_text": _encode_png_b64(txt_img),
         "layer_text_removed": _encode_png_b64(txt_rem),
         "layer_components": det_b64,
@@ -1326,6 +1350,10 @@ def _build_layers_meta(
     RS: float,
     R_eff: float,
     dotted_pixels_total: int,
+    *,
+    global_dotted_tracks_native: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    global_border_segments_count: int = 0,
+    global_dotted_counts_override: Optional[Dict[str, int]] = None,
 ) -> Dict[str, Any]:
     """Build exact 5-stage `meta['layers']` catalog matching single-tile `layers.py`."""
     from .external_ports import ExternalPort
@@ -1347,10 +1375,16 @@ def _build_layers_meta(
     dotted_tracks: List[Tuple[str, float, float, float]] = []
     plus_marks: List[Dict[str, Any]] = []
     for o in outs:
-        for k, v in (o.get("dotted_counts") or {}).items():
-            dotted_counts[k] += int(v)
-        dotted_tracks.extend(o.get("dotted_tracks") or ())
+        if global_dotted_counts_override is None:
+            for k, v in (o.get("dotted_counts") or {}).items():
+                dotted_counts[k] += int(v)
+        if global_dotted_tracks_native is None:
+            dotted_tracks.extend(o.get("dotted_tracks") or ())
         plus_marks.extend(o.get("plus_marks") or ())
+    if global_dotted_counts_override is not None:
+        dotted_counts.update(global_dotted_counts_override)
+    if global_dotted_tracks_native is not None:
+        dotted_tracks = list(global_dotted_tracks_native)
 
     bg_items: List[Dict[str, Any]] = []
     for idx_blk, (bx0, by0, bx1, by1) in enumerate(non_circuit_blocks, start=1):
@@ -1437,7 +1471,7 @@ def _build_layers_meta(
     bg_summary = {
         "dotted_pixels_masked": int(dotted_pixels_total),
         "dotted_tracks": len(dotted_tracks),
-        "border_segments": 0,
+        "border_segments": int(global_border_segments_count),
         "excluded_blocks": len(non_circuit_blocks),
         "counts_by_kind": dict(dotted_counts),
         "healed_intersections": sum(int(o.get("bg_healed", 0)) for o in outs),
@@ -1953,7 +1987,198 @@ def extract_tiled_layered(
                 comp.value = el.value.strip()
                 comp.annotations["value_source"] = "ocr"
 
+    # Phase 3A: Seamless Full-Sheet 6-Channel Neural Outline Stitching, Global Tracks/Shield Boxes
+    # & Cached WireCostField (ZERO redundant ONNX forward passes when per-tile 6-ch probs stitched!)
+    global_dotted_tracks: List[Tuple[str, float, float, float]] = []
+    global_dotted_tracks_native: Optional[List[Tuple[str, float, float, float]]] = None
+    global_border_segments_count = 0
+    global_dotted_counts_override: Optional[Dict[str, int]] = None
+    global_cost_field: Optional[Any] = None
+
+    use_global_neural_outlines = False
+    if opts.use_vision_model:
+        try:
+            from ..vision_model.wire_field import (
+                build_neural_wire_cost_field,
+                extract_neural_outline_tracks_and_mask,
+                get_wire_field_predictor,
+                is_neural_outlines_enabled,
+            )
+
+            any_tile_6ch = any(
+                o.get("probs_core") is not None and o["probs_core"].ndim == 3 and o["probs_core"].shape[0] >= 6
+                for o in outs
+            )
+            use_global_neural_outlines = bool(any_tile_6ch or is_neural_outlines_enabled())
+        except Exception:
+            logger.warning("tiled_layered: neural outline check failed", exc_info=True)
+            use_global_neural_outlines = False
+
+    if use_global_neural_outlines:
+        try:
+            from .magnetic_grouping import detect_and_annotate_magnetic_groups
+            from .wire_schema import (
+                _build_component_body_masks,
+                _fill_small_pinholes,
+                _is_valid_gnd_element,
+                compute_lattice_stride,
+            )
+
+            lat_stride_glob = compute_lattice_stride(median_vg_stroke_w)
+            lh_glob = (H_work + lat_stride_glob - 1) // lat_stride_glob
+            lw_glob = (W_work + lat_stride_glob - 1) // lat_stride_glob
+
+            # Build global component body mask once (used both for optional fallback inference and cached cost field)
+            solid_glob = _fill_small_pinholes(global_no_text_bin, max_area=10)
+            valid_gnds_glob = [g for g in global_grounds if _is_valid_gnd_element(g, solid_glob, comp_elements)]
+            cb_glob, el_masks_glob, _ = _build_component_body_masks(
+                H_work, W_work, comp_elements, valid_gnds_glob, global_vg, solid_glob, median_vg_stroke_w
+            )
+
+            nonempty_tiles = [o for o in paste_order if o["core_paste_xywh"][2] > 0 and o["core_paste_xywh"][3] > 0]
+            all_have_6ch = bool(nonempty_tiles) and all(
+                o.get("probs_core") is not None and o["probs_core"].ndim == 3 and o["probs_core"].shape[0] >= 6
+                for o in nonempty_tiles
+            )
+
+            global_probs_u8: Optional[np.ndarray] = None
+            if all_have_6ch:
+                global_probs_u8 = np.zeros((6, lh_glob, lw_glob), dtype=np.uint8)
+                for o in nonempty_tiles:
+                    gx0, gy0, cw, ch = o["core_paste_xywh"]
+                    pc = o["probs_core"]
+                    gy0_l = max(0, min(lh_glob - 1, int(round(gy0 * (float(lh_glob) / float(H_work))))))
+                    gy1_l = max(gy0_l + 1, min(lh_glob, int(round((gy0 + ch) * (float(lh_glob) / float(H_work))))))
+                    gx0_l = max(0, min(lw_glob - 1, int(round(gx0 * (float(lw_glob) / float(W_work))))))
+                    gx1_l = max(gx0_l + 1, min(lw_glob, int(round((gx0 + cw) * (float(lw_glob) / float(W_work))))))
+                    th_l = gy1_l - gy0_l
+                    tw_l = gx1_l - gx0_l
+                    if pc.shape[1] == th_l and pc.shape[2] == tw_l:
+                        global_probs_u8[:, gy0_l:gy1_l, gx0_l:gx1_l] = pc[:6]
+                    else:
+                        interp_p = (
+                            cv2.INTER_AREA if (th_l < pc.shape[1] or tw_l < pc.shape[2]) else cv2.INTER_LINEAR
+                        )
+                        for ch_i in range(6):
+                            global_probs_u8[ch_i, gy0_l:gy1_l, gx0_l:gx1_l] = cv2.resize(
+                                pc[ch_i], (tw_l, th_l), interpolation=interp_p
+                            )
+            else:
+                pred_glob = get_wire_field_predictor()
+                if pred_glob.is_available() and pred_glob.has_outline_channel:
+                    global_probs_u8 = pred_glob.predict_full_image(
+                        work_bgr, cb_glob, out_stride=lat_stride_glob
+                    )
+
+            for o in outs:
+                o["probs_core"] = None
+
+            if global_probs_u8 is not None and global_probs_u8.shape[0] >= 6:
+                p_h_g = global_probs_u8[0].astype(np.float32) * (1.0 / 255.0)
+                p_v_g = global_probs_u8[1].astype(np.float32) * (1.0 / 255.0)
+                p_d_g = global_probs_u8[2].astype(np.float32) * (1.0 / 255.0)
+                p_wmax_g = np.maximum(np.maximum(p_h_g, p_v_g), p_d_g)
+                p_out_g = global_probs_u8[5].astype(np.float32) * (1.0 / 255.0)
+
+                global_dotted_mask, global_dotted_tracks, global_border_segments = (
+                    extract_neural_outline_tracks_and_mask(
+                        p_out_g,
+                        global_no_text_bin,
+                        stride=lat_stride_glob,
+                        stroke_w=median_stroke_w,
+                        p_wire_max_lat=p_wmax_g,
+                        p_h_lat=p_h_g,
+                        p_v_lat=p_v_g,
+                    )
+                )
+                has_dotted_mask = bool(np.any(global_dotted_mask))
+                global_vg.border_segments = list(global_border_segments)
+                global_border_segments_count = len(global_border_segments)
+                global_dotted_counts_override = {
+                    "dotted": 0,
+                    "dashed": 0,
+                    "dash_dot": 0,
+                    "neural_outline": len(global_dotted_tracks),
+                }
+                inv_r_tr = 1.0 / max(1e-6, R_eff)
+                global_dotted_tracks_native = [
+                    (orient_t, coord_t * inv_r_tr, s0_t * inv_r_tr, s1_t * inv_r_tr)
+                    for orient_t, coord_t, s0_t, s1_t in global_dotted_tracks
+                ]
+
+                # Full-sheet magnetic grouping consuming seamless global neural shield boxes!
+                if sum(1 for el in comp_elements if el.comp_type in ("ind", "ind_tapped")) >= 2:
+                    mag_global = detect_and_annotate_magnetic_groups(
+                        comp_elements,
+                        binary=global_no_text_bin,
+                        dotted_mask=global_dotted_mask,
+                        dotted_tracks=global_dotted_tracks,
+                        ocr_tokens=global_tokens_work,
+                        bgr=work_bgr,
+                        stroke_w=median_stroke_w,
+                    )
+                    if mag_global.core_bar_mask is not None and mag_global.core_bar_mask.shape == (H_work, W_work) and np.any(mag_global.core_bar_mask):
+                        global_core_bar_mask = cv2.bitwise_or(global_core_bar_mask, mag_global.core_bar_mask)
+                        has_core_bar_mask = True
+                    if mag_global.groups:
+                        from ..vintage_library import build_tapped_ind_custom_pins
+
+                        for grp in mag_global.groups:
+                            for m_idx in grp.member_indices:
+                                if 0 <= m_idx < len(components):
+                                    el_m = comp_elements[m_idx]
+                                    comp_m = components[m_idx]
+                                    if comp_m.annotations is None:
+                                        comp_m.annotations = {}
+                                    for mk in ("magnetic_group_id", "core_type", "magnetic_axis", "coupling_k"):
+                                        if mk in (el_m.annotations or {}):
+                                            comp_m.annotations[mk] = el_m.annotations[mk]
+                                    if comp_m.type == "ind" and (el_m.annotations or {}).get("coil_taps"):
+                                        taps_m = el_m.annotations["coil_taps"]
+                                        cpins_m, cbbox_m = build_tapped_ind_custom_pins(taps_m)
+                                        comp_m.custom_pins = cpins_m
+                                        comp_m.custom_bbox = cbbox_m
+                                        comp_m.annotations["is_tapped_coil"] = True
+                                        comp_m.annotations["coil_taps"] = [dict(t) for t in taps_m]
+
+                # Build cached global WireCostField from stitched 6-ch probs (ZERO extra ONNX calls!)
+                global_cost_field = build_neural_wire_cost_field(
+                    bgr=work_bgr,
+                    gray=work_gray,
+                    no_text_bin=global_no_text_bin,
+                    elements=comp_elements,
+                    el_masks=el_masks_glob,
+                    probs_u8=global_probs_u8,
+                    stroke_w=median_vg_stroke_w,
+                    comp_body_mask=cb_glob,
+                    ocr_tokens=global_tokens_work,
+                    yolo_junctions=global_yolo_junctions,
+                    yolo_crossings=global_yolo_crossings,
+                    core_bar_mask=(global_core_bar_mask if has_core_bar_mask else None),
+                    dotted_mask=(global_dotted_mask if has_dotted_mask else None),
+                )
+                del global_probs_u8
+        except Exception:
+            logger.warning("tiled_layered: global 6-ch neural outline assembly failed; falling back cleanly", exc_info=True)
+            global_cost_field = None
+            global_dotted_tracks = []
+            global_dotted_tracks_native = None
+            global_border_segments_count = 0
+            global_dotted_counts_override = None
+            for o in outs:
+                o["probs_core"] = None
+    else:
+        for o in outs:
+            o["probs_core"] = None
+
     dotted_pixels_total = int(np.count_nonzero(global_dotted_mask)) if has_dotted_mask else 0
+    # Downscale dotted outline mask for `layer_background` preview BEFORE freeing full-res buffers
+    dotted_preview_mask: Optional[np.ndarray] = None
+    if has_dotted_mask:
+        sc_prev = min(1.0, 1600.0 / max(1, max(H, W)))
+        pw_p = max(1, int(round(W * sc_prev)))
+        ph_p = max(1, int(round(H * sc_prev)))
+        dotted_preview_mask = cv2.resize(global_dotted_mask, (pw_p, ph_p), interpolation=cv2.INTER_NEAREST)
     t_assemble = time.perf_counter() - t2
 
     # ------------------------------------------------------------------ 3. ONE Global Wire Trace
@@ -1974,13 +2199,14 @@ def extract_tiled_layered(
         seam_margins_px=None,
         core_bar_mask=(global_core_bar_mask if has_core_bar_mask else None),
         dotted_mask=(global_dotted_mask if has_dotted_mask else None),
-        dotted_tracks=(),
-        dotted_counts=dict(global_dotted_counts),
+        dotted_tracks=global_dotted_tracks,
+        dotted_counts=dict(global_dotted_counts_override if global_dotted_counts_override is not None else global_dotted_counts),
+        cost_field=global_cost_field,
     )
     t_global_trace = time.perf_counter() - t_tr0
 
     # Release large pixel buffers immediately before CAD grid routing
-    del global_no_text_bin, global_dotted_mask, global_core_bar_mask, work_gray
+    del global_no_text_bin, global_dotted_mask, global_core_bar_mask, work_gray, global_cost_field
 
     # ------------------------------------------------------------------ 4. ONE Global CAD Grid Route
     t_rt0 = time.perf_counter()
@@ -2057,8 +2283,20 @@ def extract_tiled_layered(
         RS,
         R_eff,
         dotted_pixels_total,
+        global_dotted_tracks_native=global_dotted_tracks_native,
+        global_border_segments_count=global_border_segments_count,
+        global_dotted_counts_override=global_dotted_counts_override,
     )
-    previews = _build_sheet_previews(bgr, components, wire_models, junction_models, sheet_tokens, non_circuit_blocks, RS)
+    previews = _build_sheet_previews(
+        bgr,
+        components,
+        wire_models,
+        junction_models,
+        sheet_tokens,
+        non_circuit_blocks,
+        RS,
+        dotted_preview_mask=dotted_preview_mask,
+    )
     vector_svg = _build_compact_vector_svg(W, H, wire_models, components, junction_models, RS)
     t_post = time.perf_counter() - t3
 

@@ -1502,12 +1502,14 @@ def detect_external_edge_ports(
 
     # Ensure we have dotted/dashed outline mask & border tracks so board-edge terminal
     # posts sitting on dash-dot / dashed module frames are cleanly separated from borders!
-    tracks_list: List[Tuple[str, float, float, float]] = list(border_tracks or [])
-    if dotted_mask is None or not tracks_list:
+    # Distinguish `border_tracks is None` (not supplied -> fallback heuristic) from an
+    # explicit empty sequence `border_tracks=[]` (upstream neural/refined layer found 0 outlines).
+    tracks_list: List[Tuple[str, float, float, float]] = list(border_tracks) if border_tracks is not None else []
+    if dotted_mask is None or border_tracks is None:
         dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw, vg=vg)
         if dotted_mask is None:
             dotted_mask = dd.mask
-        if not tracks_list:
+        if border_tracks is None:
             tracks_list = list(dd.tracks)
     if vg is not None:
         for bs in getattr(vg, "border_segments", []) or []:

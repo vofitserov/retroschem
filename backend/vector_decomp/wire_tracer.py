@@ -276,10 +276,16 @@ def _probe_port_exit_cells(
     crossed_xing = False
     ink_px_ref = cf.ink_px
     solid_bin_ref = cf.solid_bin
+    has_neural_outline = cf.p_outline is not None
+    probe_h_only = has_neural_outline and abs(ox) > 0.90 and abs(oy) < 0.15
+    probe_v_only = has_neural_outline and abs(oy) > 0.90 and abs(ox) < 0.15
 
     def _px_has_ink(xx: int, yy: int) -> bool:
-        if ink_px_ref is not None and float(ink_px_ref[yy, xx]) >= 0.35:
-            return True
+        if ink_px_ref is not None:
+            if float(ink_px_ref[yy, xx]) >= 0.35:
+                return True
+            if has_neural_outline:
+                return False
         if solid_bin_ref is not None and solid_bin_ref[yy, xx] > 0:
             return True
         return False
@@ -357,6 +363,8 @@ def _probe_port_exit_cells(
                 saw_ink_on_ray = True
             r, c = px_to_lat(sx_i, sy_i, stride, lh, lw)
             if cf.comp_body_lat[r, c] or blocked_lat[r, c] or no_sw[r, c]:
+                continue
+            if (probe_h_only and cf.cost_h[r, c] >= 100.0) or (probe_v_only and cf.cost_v[r, c] >= 100.0):
                 continue
             if cf.ink_support[r, c] >= 0.25:
                 saw_ink_outside_own = True
@@ -3191,134 +3199,143 @@ def trace_pin_connectivity(
     )
     comp_owner = _build_comp_owner_image(h, w, el_masks)
 
-    vg_tracks = _vg_border_tracks(vg)
-    resolved_tracks: List[Tuple[str, float, float, float]] = []
-    if dotted_tracks is not None:
-        resolved_dotted_mask: Optional[np.ndarray] = (
-            dotted_mask.copy() if (dotted_mask is not None and dotted_mask.shape[:2] == (h, w)) else None
-        )
-        resolved_dotted_counts: Dict[str, int] = dict(dotted_counts or {})
-        resolved_tracks = list(dotted_tracks)
-    else:
-        _detect_fn = detect_dotted_fn if detect_dotted_fn is not None else detect_dotted_dashed_outlines
-        dd_res = _detect_fn(
-            solid_bin,
-            stroke_w=stroke_w,
-            vg=vg,
-            exclude_mask=comp_body_mask,
-        )
-        resolved_dotted_mask = dd_res.mask.copy() if dd_res.mask is not None else None
-        if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
-            resolved_dotted_mask = (
-                cv2.bitwise_or(resolved_dotted_mask, dotted_mask)
-                if resolved_dotted_mask is not None
-                else dotted_mask.copy()
-            )
-        resolved_dotted_counts = dict(dd_res.counts_by_kind or {})
-        resolved_tracks = list(getattr(dd_res, "tracks", ()) or ())
-    # Mask any explicit VectorGraph border tracks not crossed by solid perpendicular wires
-    if vg_tracks and resolved_dotted_mask is None:
-        vg_bm = np.zeros((h, w), dtype=np.uint8)
-        for bo, bc, ba, bb in vg_tracks:
-            if bo == "H":
-                cv2.line(vg_bm, (int(round(ba)), int(round(bc))), (int(round(bb)), int(round(bc))), 255, 3)
-            else:
-                cv2.line(vg_bm, (int(round(bc)), int(round(ba))), (int(round(bc)), int(round(bb))), 255, 3)
-        resolved_dotted_mask = vg_bm
-        resolved_tracks.extend(vg_tracks)
-
-    # Extend confirmed board-boundary dotted/dash-dot tracks locally across collinear
-    # `terminal_post` elements (e.g. PIN_30 / PIN_1 / PIN_8 sitting directly on a dash-dot
-    # board divider) so unmasked dashes strictly between posts never short adjacent ports.
-    # Runs in Layer 4 AFTER Layer 3 YOLO, excludes `comp_body_mask`, hops locally (<=95px),
-    # and preserves every perpendicular crossing or T-wire (`ca | cb`)!
-    ext_posts_tr = [
-        el for el in comp_elements
-        if el.comp_type == "ext_port" and str((el.annotations or {}).get("port_kind") or "") == "terminal_post"
-    ]
-    if resolved_tracks and ext_posts_tr:
-        align_tol = max(12.0, stroke_w * 4.0)
-        hop_max = max(95.0, stroke_w * 28.0)
-        band_half = max(4, int(round(stroke_w * 1.8)))
-        clr_off = max(5, int(round(stroke_w * 1.9)))
-        cross_pad = max(2, int(round(stroke_w * 0.9)))
-        for bo, bc, ba, bb in resolved_tracks:
-            s_lo, s_hi = (ba, bb) if ba <= bb else (bb, ba)
-            if (s_hi - s_lo) < 120.0:
-                continue
-            col_posts = [
-                el for el in ext_posts_tr
-                if (abs(float(el.cy) - bc) <= align_tol if bo == "H" else abs(float(el.cx) - bc) <= align_tol)
-            ]
-            if not col_posts:
-                continue
-            p_coords = sorted(float(el.cx) if bo == "H" else float(el.cy) for el in col_posts)
-            # Expand locally hop-by-hop from [s_lo, s_hi] across nearby collinear posts
-            cur_lo, cur_hi = s_lo, s_hi
-            changed = True
-            while changed:
-                changed = False
-                for pc in p_coords:
-                    if pc < cur_lo and (cur_lo - pc) <= hop_max:
-                        cur_lo = pc
-                        changed = True
-                    elif pc > cur_hi and (pc - cur_hi) <= hop_max:
-                        cur_hi = pc
-                        changed = True
-            if cur_lo >= s_lo and cur_hi <= s_hi:
-                continue
-            ic = int(round(bc))
-            axis_lim = w if bo == "H" else h
-            perp_lim = h if bo == "H" else w
-            pa0, pa1 = max(0, ic - band_half), min(perp_lim, ic + band_half + 1)
-            ea0, ea1 = max(0, ic - clr_off - 1), max(0, ic - clr_off + 1)
-            eb0, eb1 = min(perp_lim, ic + clr_off), min(perp_lim, ic + clr_off + 2)
-            if pa1 <= pa0:
-                continue
-            if resolved_dotted_mask is None:
-                resolved_dotted_mask = np.zeros((h, w), dtype=np.uint8)
-            # Only paint the newly extended spans outside [s_lo, s_hi]
-            ext_spans = []
-            if cur_lo < s_lo:
-                ext_spans.append((max(0, int(math.floor(cur_lo))), min(axis_lim, int(math.ceil(s_lo)) + 2)))
-            if cur_hi > s_hi:
-                ext_spans.append((max(0, int(math.floor(s_hi)) - 2), min(axis_lim, int(math.ceil(cur_hi)))))
-            for ext_lo, ext_hi in ext_spans:
-                if ext_hi <= ext_lo:
-                    continue
-                if bo == "H":
-                    ca = np.any(solid_bin[ea0:ea1, ext_lo:ext_hi] > 0, axis=0) if ea1 > ea0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                    cb = np.any(solid_bin[eb0:eb1, ext_lo:ext_hi] > 0, axis=0) if eb1 > eb0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                    keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                    for ci in np.flatnonzero(ca | cb):
-                        keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
-                    safe = (~keep)[np.newaxis, :] & (comp_body_mask[pa0:pa1, ext_lo:ext_hi] == 0) & (solid_bin[pa0:pa1, ext_lo:ext_hi] > 0)
-                    resolved_dotted_mask[pa0:pa1, ext_lo:ext_hi][safe] = 255
-                else:
-                    ca = np.any(solid_bin[ext_lo:ext_hi, ea0:ea1] > 0, axis=1) if ea1 > ea0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                    cb = np.any(solid_bin[ext_lo:ext_hi, eb0:eb1] > 0, axis=1) if eb1 > eb0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                    keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                    for ci in np.flatnonzero(ca | cb):
-                        keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
-                    safe = (~keep)[:, np.newaxis] & (comp_body_mask[ext_lo:ext_hi, pa0:pa1] == 0) & (solid_bin[ext_lo:ext_hi, pa0:pa1] > 0)
-                    resolved_dotted_mask[ext_lo:ext_hi, pa0:pa1][safe] = 255
-
     # 2. Build (or use injected) WireCostField — auto-selects Stage 3 neural `wire_field.onnx`
     #    when available (controllable via `RETROSCHEM_WIRE_FIELD=auto|on|off`), falling back
     #    seamlessly to the Stage 1 analytical cost field otherwise.
-    if cost_field is not None:
-        cf = cost_field
-    else:
-        cf = None
+    #    When `cost_field` is precomputed (e.g. cached 6-ch neural cost field from `layers.py`
+    #    or `tiled_layered.py`) OR when 6-ch neural outlines are active on-demand, skip
+    #    redundant heuristic `detect_dotted_dashed_outlines(...)` work!
+    resolved_dotted_mask: Optional[np.ndarray] = None
+    resolved_dotted_counts: Dict[str, int] = dict(dotted_counts or {})
+    cf: Optional[WireCostField] = cost_field
+
+    def _resolve_heuristic_dotted_mask() -> Optional[np.ndarray]:
+        nonlocal resolved_dotted_counts
+        vg_tracks = _vg_border_tracks(vg)
+        resolved_tracks: List[Tuple[str, float, float, float]] = []
+        if dotted_tracks is not None:
+            r_mask: Optional[np.ndarray] = (
+                dotted_mask.copy() if (dotted_mask is not None and dotted_mask.shape[:2] == (h, w)) else None
+            )
+            resolved_dotted_counts = dict(dotted_counts or {})
+            resolved_tracks = list(dotted_tracks)
+        else:
+            _detect_fn = detect_dotted_fn if detect_dotted_fn is not None else detect_dotted_dashed_outlines
+            dd_res = _detect_fn(
+                solid_bin,
+                stroke_w=stroke_w,
+                vg=vg,
+                exclude_mask=comp_body_mask,
+            )
+            r_mask = dd_res.mask.copy() if dd_res.mask is not None else None
+            if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
+                r_mask = (
+                    cv2.bitwise_or(r_mask, dotted_mask)
+                    if r_mask is not None
+                    else dotted_mask.copy()
+                )
+            resolved_dotted_counts = dict(dd_res.counts_by_kind or {})
+            resolved_tracks = list(getattr(dd_res, "tracks", ()) or ())
+        # Mask any explicit VectorGraph border tracks not crossed by solid perpendicular wires
+        if vg_tracks and r_mask is None:
+            vg_bm = np.zeros((h, w), dtype=np.uint8)
+            for bo, bc, ba, bb in vg_tracks:
+                if bo == "H":
+                    cv2.line(vg_bm, (int(round(ba)), int(round(bc))), (int(round(bb)), int(round(bc))), 255, 3)
+                else:
+                    cv2.line(vg_bm, (int(round(bc)), int(round(ba))), (int(round(bc)), int(round(bb))), 255, 3)
+            r_mask = vg_bm
+            resolved_tracks.extend(vg_tracks)
+
+        # Extend confirmed board-boundary dotted/dash-dot tracks locally across collinear
+        # `terminal_post` elements (e.g. PIN_30 / PIN_1 / PIN_8 sitting directly on a dash-dot
+        # board divider) so unmasked dashes strictly between posts never short adjacent ports.
+        ext_posts_tr = [
+            el for el in comp_elements
+            if el.comp_type == "ext_port" and str((el.annotations or {}).get("port_kind") or "") == "terminal_post"
+        ]
+        if resolved_tracks and ext_posts_tr:
+            align_tol = max(12.0, stroke_w * 4.0)
+            hop_max = max(95.0, stroke_w * 28.0)
+            band_half = max(4, int(round(stroke_w * 1.8)))
+            clr_off = max(5, int(round(stroke_w * 1.9)))
+            cross_pad = max(2, int(round(stroke_w * 0.9)))
+            for bo, bc, ba, bb in resolved_tracks:
+                s_lo, s_hi = (ba, bb) if ba <= bb else (bb, ba)
+                if (s_hi - s_lo) < 120.0:
+                    continue
+                col_posts = [
+                    el for el in ext_posts_tr
+                    if (abs(float(el.cy) - bc) <= align_tol if bo == "H" else abs(float(el.cx) - bc) <= align_tol)
+                ]
+                if not col_posts:
+                    continue
+                p_coords = sorted(float(el.cx) if bo == "H" else float(el.cy) for el in col_posts)
+                cur_lo, cur_hi = s_lo, s_hi
+                changed = True
+                while changed:
+                    changed = False
+                    for pc in p_coords:
+                        if pc < cur_lo and (cur_lo - pc) <= hop_max:
+                            cur_lo = pc
+                            changed = True
+                        elif pc > cur_hi and (pc - cur_hi) <= hop_max:
+                            cur_hi = pc
+                            changed = True
+                if cur_lo >= s_lo and cur_hi <= s_hi:
+                    continue
+                ic = int(round(bc))
+                axis_lim = w if bo == "H" else h
+                perp_lim = h if bo == "H" else w
+                pa0, pa1 = max(0, ic - band_half), min(perp_lim, ic + band_half + 1)
+                ea0, ea1 = max(0, ic - clr_off - 1), max(0, ic - clr_off + 1)
+                eb0, eb1 = min(perp_lim, ic + clr_off), min(perp_lim, ic + clr_off + 2)
+                if pa1 <= pa0:
+                    continue
+                if r_mask is None:
+                    r_mask = np.zeros((h, w), dtype=np.uint8)
+                ext_spans = []
+                if cur_lo < s_lo:
+                    ext_spans.append((max(0, int(math.floor(cur_lo))), min(axis_lim, int(math.ceil(s_lo)) + 2)))
+                if cur_hi > s_hi:
+                    ext_spans.append((max(0, int(math.floor(s_hi)) - 2), min(axis_lim, int(math.ceil(cur_hi)))))
+                for ext_lo, ext_hi in ext_spans:
+                    if ext_hi <= ext_lo:
+                        continue
+                    if bo == "H":
+                        ca = np.any(solid_bin[ea0:ea1, ext_lo:ext_hi] > 0, axis=0) if ea1 > ea0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                        cb = np.any(solid_bin[eb0:eb1, ext_lo:ext_hi] > 0, axis=0) if eb1 > eb0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                        keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                        for ci in np.flatnonzero(ca | cb):
+                            keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
+                        safe = (~keep)[np.newaxis, :] & (comp_body_mask[pa0:pa1, ext_lo:ext_hi] == 0) & (solid_bin[pa0:pa1, ext_lo:ext_hi] > 0)
+                        r_mask[pa0:pa1, ext_lo:ext_hi][safe] = 255
+                    else:
+                        ca = np.any(solid_bin[ext_lo:ext_hi, ea0:ea1] > 0, axis=1) if ea1 > ea0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                        cb = np.any(solid_bin[ext_lo:ext_hi, eb0:eb1] > 0, axis=1) if eb1 > eb0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                        keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                        for ci in np.flatnonzero(ca | cb):
+                            keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
+                        safe = (~keep)[:, np.newaxis] & (comp_body_mask[ext_lo:ext_hi, pa0:pa1] == 0) & (solid_bin[ext_lo:ext_hi, pa0:pa1] > 0)
+                        r_mask[ext_lo:ext_hi, pa0:pa1][safe] = 255
+        return r_mask
+
+    if cf is None:
         wf_mode = os.environ.get("RETROSCHEM_WIRE_FIELD", "auto").strip().lower()
+        neural_attempted = False
         if wf_mode not in ("off", "0", "false", "none") and (bgr is not None or gray is not None):
             try:
                 from ..vision_model.wire_field import (
                     build_neural_wire_cost_field,
+                    is_neural_outlines_enabled,
                     is_wire_field_available,
                 )
 
                 if is_wire_field_available():
+                    neural_attempted = True
+                    # Only build heuristic `resolved_dotted_mask` when 5-ch legacy model or neural outlines off
+                    if not is_neural_outlines_enabled():
+                        resolved_dotted_mask = _resolve_heuristic_dotted_mask()
                     bgr_in = (
                         bgr
                         if (bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w))
@@ -3343,6 +3360,8 @@ def trace_pin_connectivity(
                     raise
                 cf = None
         if cf is None:
+            if not neural_attempted or resolved_dotted_mask is None:
+                resolved_dotted_mask = _resolve_heuristic_dotted_mask()
             cf = build_analytical_wire_cost_field(
                 no_text_bin,
                 stroke_w=stroke_w,

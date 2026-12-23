@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -154,6 +155,11 @@ class BackgroundLayer:
     symbol_clean_gray: Optional[np.ndarray] = None
     symbol_clean_bgr: Optional[np.ndarray] = None
     outline_detection_deferred: bool = False
+    # Cached 6-channel neural `wire_field` predictions from Layer 3 -> reused in Layer 4
+    # with ZERO redundant ONNX forward passes!
+    neural_probs_u8: Optional[np.ndarray] = None
+    neural_probs_stride: int = 0
+    neural_outlines_used: bool = False
 
     def to_summary_dict(self) -> Dict[str, Any]:
         return {
@@ -1392,15 +1398,151 @@ def _apply_post_component_outline_refinement(
     text_layer: TextLayer,
     detected_elements: Sequence[DetectedElement],
     vg: Optional[VectorGraph] = None,
+    *,
+    allow_neural: bool = True,
 ) -> None:
     """
     Refine `bg_layer` (and sync `text_layer.no_text_binary` + `vg.border_segments`)
     strictly AFTER Layer 3 YOLO component detection and Layer 2 OCR, BEFORE
     external-port detection, Layer 4 wire tracing, and `layer_background` rendering.
+
+    When a 6-channel `wire_field.onnx` model is active (`predictor.has_outline_channel`
+    and `RETROSCHEM_NEURAL_OUTLINES != "off"`), runs `wire_field` ONCE here, caches
+    `bg_layer.neural_probs_u8` so Layer 4 `extract_line_layer` reuses the EXACT same
+    neural predictions with ZERO redundant ONNX forward passes, extracts neural
+    `dotted_mask` / `dotted_tracks` / `border_segments`, and skips heuristic
+    `refine_dotted_outlines_post_components`!
     """
     bin_u8 = bg_layer.orig_binary
     if bin_u8 is None or bin_u8.size == 0:
         return
+    h, w = bin_u8.shape[:2]
+
+    # Phase 3A: 6-channel neural outline path (runs ONCE, cached into Layer 4!)
+    if allow_neural and (bg_layer.orig_bgr is not None or bg_layer.orig_gray is not None):
+        pred = None
+        use_neural = False
+        try:
+            from backend.vision_model.wire_field import (
+                extract_neural_outline_tracks_and_mask,
+                get_wire_field_predictor,
+                is_neural_outlines_enabled,
+            )
+
+            pred = get_wire_field_predictor()
+            use_neural = is_neural_outlines_enabled(pred)
+        except Exception:
+            _log.warning("layers._apply_post_component_outline_refinement: neural outline check failed", exc_info=True)
+            use_neural = False
+
+        if use_neural and pred is not None:
+            try:
+                from .wire_schema import (
+                    _build_component_body_masks,
+                    _fill_small_pinholes,
+                    _is_valid_gnd_element,
+                    compute_lattice_stride,
+                )
+
+                non_gnd = [el for el in detected_elements if el.comp_type != "gnd"]
+                raw_gnds = [el for el in detected_elements if el.comp_type == "gnd"]
+                sw_vg = max(
+                    1.0,
+                    float(getattr(vg, "avg_stroke_width", 0.0) or 0.0)
+                    if vg is not None
+                    else float(bg_layer.stroke_width or 1.8),
+                )
+                lat_stride = compute_lattice_stride(sw_vg)
+                if bg_layer.neural_probs_u8 is None or bg_layer.neural_probs_u8.shape[0] < 6:
+                    solid_l3 = _fill_small_pinholes(
+                        text_layer.no_text_binary
+                        if (text_layer.no_text_binary is not None and text_layer.no_text_binary.shape[:2] == (h, w))
+                        else bin_u8,
+                        max_area=10,
+                    )
+                    valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, solid_l3, non_gnd)]
+                    vg_use = vg if vg is not None else VectorGraph(width=w, height=h, avg_stroke_width=sw_vg)
+                    comp_body_mask, _, _ = _build_component_body_masks(
+                        h, w, non_gnd, valid_gnds, vg_use, solid_l3, sw_vg
+                    )
+                    bgr_in = (
+                        bg_layer.orig_bgr
+                        if (bg_layer.orig_bgr is not None and bg_layer.orig_bgr.ndim == 3 and bg_layer.orig_bgr.shape[:2] == (h, w))
+                        else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
+                    )
+                    probs_u8 = pred.predict_full_image(bgr_in, comp_body_mask, out_stride=lat_stride)
+                    bg_layer.neural_probs_u8 = probs_u8
+                    bg_layer.neural_probs_stride = lat_stride
+                else:
+                    probs_u8 = bg_layer.neural_probs_u8
+                    lat_stride = bg_layer.neural_probs_stride or lat_stride
+
+                p_h_lat = probs_u8[0].astype(np.float32) * (1.0 / 255.0)
+                p_v_lat = probs_u8[1].astype(np.float32) * (1.0 / 255.0)
+                p_d_lat = probs_u8[2].astype(np.float32) * (1.0 / 255.0)
+                p_wmax_lat = np.maximum(np.maximum(p_h_lat, p_v_lat), p_d_lat)
+                p_out_lat = probs_u8[5].astype(np.float32) * (1.0 / 255.0)
+
+                neural_mask, neural_tracks, neural_borders = extract_neural_outline_tracks_and_mask(
+                    p_out_lat,
+                    bin_u8,
+                    stride=lat_stride,
+                    stroke_w=bg_layer.stroke_width,
+                    p_wire_max_lat=p_wmax_lat,
+                    p_h_lat=p_h_lat,
+                    p_v_lat=p_v_lat,
+                )
+
+                had_pre_erased_dotted = (not bg_layer.outline_detection_deferred) and bool(np.any(bg_layer.dotted_mask > 0))
+                bg_layer.outline_detection_deferred = False
+                bg_layer.neural_outlines_used = True
+                bg_layer.dotted_mask = neural_mask
+                bg_layer.dotted_tracks = list(neural_tracks)
+                bg_layer.border_segments = list(neural_borders)
+                bg_layer.counts_by_kind = {
+                    "dotted": 0,
+                    "dashed": 0,
+                    "dash_dot": 0,
+                    "neural_outline": len(neural_tracks),
+                }
+                clean_bin_bg = np.where((bin_u8 > 0) & (neural_mask == 0), 255, 0).astype(np.uint8)
+                bg_layer.clean_binary = clean_bin_bg
+                bg_layer.healed_intersections = 0
+                bg_layer.clean_gray, bg_layer.clean_bgr = _paint_erased_pixels_on_gray_and_bgr(
+                    bin_u8, clean_bin_bg, bg_layer.orig_gray, bg_layer.orig_bgr
+                )
+                if vg is not None:
+                    vg.border_segments = list(bg_layer.border_segments)
+
+                # Keep Layer 4 `text_layer.no_text_binary` non-destructively untouched so
+                # directional soft blocking operates on full ink (restore if Layer 1 had pre-erased).
+                if had_pre_erased_dotted:
+                    raw_txt = text_layer.raw_text_mask
+                    if raw_txt is not None and raw_txt.shape[:2] == (h, w) and np.any(raw_txt > 0):
+                        raw_l4 = bin_u8.copy()
+                        raw_l4[raw_txt > 0] = 0
+                        no_text_bin, _ = heal_wire_intersections_across_mask(
+                            bin_u8,
+                            raw_txt,
+                            raw_l4,
+                            stroke_w=bg_layer.stroke_width,
+                            max_bridge_gap=max(22, int(round(bg_layer.stroke_width * 9.0))),
+                        )
+                        text_layer.no_text_binary = no_text_bin
+                        text_layer.text_mask = ((bin_u8 > 0) & (no_text_bin == 0)).astype(np.uint8) * 255
+                    else:
+                        text_layer.no_text_binary = bin_u8.copy()
+                        text_layer.text_mask = np.zeros_like(bin_u8)
+                return
+            except Exception:
+                _log.warning(
+                    "layers._apply_post_component_outline_refinement: 6-ch neural outline pass failed; falling back to heuristic",
+                    exc_info=True,
+                )
+                bg_layer.neural_probs_u8 = None
+                bg_layer.neural_probs_stride = 0
+                bg_layer.neural_outlines_used = False
+
     has_deferred = bool(bg_layer.outline_detection_deferred)
     has_existing = bool(np.any(bg_layer.dotted_mask > 0))
     if (not has_deferred) and (not has_existing):
@@ -1884,11 +2026,12 @@ def extract_components_layer(
     )
 
     # 5. Post-Layer-3 / post-OCR non-wire outline refinement:
-    #    Re-runs (or executes deferred) outline detection with `exclude_mask` covering
-    #    all detected component bodies (excluding `ext_port`), ground symbols, and
-    #    confirmed OCR text boxes, then syncs `bg_layer`, `text_layer.no_text_binary`,
-    #    and `vg.border_segments` BEFORE external-port detection and Layer 4 wire tracing.
-    _apply_post_component_outline_refinement(bg_layer, text_layer, geom.elements, vg=vg)
+    #    When 6-ch `wire_field.onnx` is active, runs neural prediction ONCE (cached
+    #    for Layer 4!) and extracts neural outline mask/tracks/borders; otherwise
+    #    falls back cleanly to Phase 1's post-YOLO heuristic refinement.
+    _apply_post_component_outline_refinement(
+        bg_layer, text_layer, geom.elements, vg=vg, allow_neural=use_vision_model
+    )
 
     # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
     #    Fuses native YOLOv11n-Pose class-23 `ext_port` detections (with pin keypoint) with
@@ -2333,6 +2476,49 @@ def extract_line_layer(
             px_to_sch(0.0, float(h - mb))[1] if mb > 0 else None,
         )
 
+    # Reuse cached 6-channel neural `wire_field` predictions from Layer 3 (ZERO redundant ONNX calls!)
+    cached_cost_field: Optional[Any] = None
+    if bg_layer.neural_probs_u8 is not None:
+        wf_mode = os.environ.get("RETROSCHEM_WIRE_FIELD", "auto").strip().lower()
+        if wf_mode not in ("off", "0", "false", "none") and (bg_layer.orig_bgr is not None or bg_layer.orig_gray is not None):
+            try:
+                from backend.vision_model.wire_field import build_neural_wire_cost_field
+                from .wire_schema import (
+                    _build_component_body_masks,
+                    _fill_small_pinholes,
+                    _is_valid_gnd_element,
+                )
+
+                sw_l4 = max(1.0, float(getattr(comp_layer.vector_graph, "avg_stroke_width", 1.8) or 1.8))
+                solid_l4 = _fill_small_pinholes(wire_no_text_bin, max_area=10)
+                valid_gnds_l4 = [g for g in comp_layer.grounds if _is_valid_gnd_element(g, solid_l4, comp_elements)]
+                cb_l4, el_masks_l4, _ = _build_component_body_masks(
+                    h, w, comp_elements, valid_gnds_l4, comp_layer.vector_graph, solid_l4, sw_l4
+                )
+                bgr_l4 = (
+                    bg_layer.orig_bgr
+                    if (bg_layer.orig_bgr is not None and bg_layer.orig_bgr.ndim == 3 and bg_layer.orig_bgr.shape[:2] == (h, w))
+                    else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
+                )
+                cached_cost_field = build_neural_wire_cost_field(
+                    bgr=bgr_l4,
+                    gray=bg_layer.orig_gray,
+                    no_text_bin=wire_no_text_bin,
+                    elements=comp_elements,
+                    el_masks=el_masks_l4,
+                    probs_u8=bg_layer.neural_probs_u8,
+                    stroke_w=sw_l4,
+                    comp_body_mask=cb_l4,
+                    ocr_tokens=text_layer.tokens,
+                    yolo_junctions=comp_layer.junction_tuples,
+                    yolo_crossings=comp_layer.crossing_tuples,
+                    core_bar_mask=mag_grouping.core_bar_mask,
+                    dotted_mask=bg_layer.dotted_mask,
+                )
+            except Exception:
+                _log.warning("layers.extract_line_layer: failed building cached neural WireCostField", exc_info=True)
+                cached_cost_field = None
+
     sch_wires, sch_junctions, labels, trace_result = trace_and_project_schematic_topology(
         no_text_bin=wire_no_text_bin,
         vg=comp_layer.vector_graph,
@@ -2353,6 +2539,7 @@ def extract_line_layer(
         dotted_mask=bg_layer.dotted_mask,
         dotted_tracks=bg_layer.dotted_tracks,
         dotted_counts=bg_layer.counts_by_kind,
+        cost_field=cached_cost_field,
     )
 
     # Drop any disconnected orphan `ext_port` component whose pin `"1"` did not connect

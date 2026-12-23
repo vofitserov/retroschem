@@ -1445,7 +1445,8 @@ class WireCostField:
     origin_hw: Tuple[int, int]
     stride: int
 
-    # Optional auxiliary fields populated by analytical builder (None for pure-neural callers)
+    # Optional auxiliary fields populated by analytical/neural builders (None for legacy callers)
+    p_outline: Optional[np.ndarray] = None  # (lh, lw) float32 in [0, 1] (6-ch neural ch 5)
     blocked_lat: Optional[np.ndarray] = None
     seam_h_cost: Optional[np.ndarray] = None
     seam_v_cost: Optional[np.ndarray] = None
