@@ -147,9 +147,9 @@ class _CorridorField:
         max_gx: int,
         max_gy: int,
         *,
-        clamp: int = 12,
-        weight: float = 0.45,
-        off_corridor_base: float = 0.85,
+        clamp: int = 6,
+        weight: float = 1.6,
+        off_corridor_base: float = 5.0,
     ) -> None:
         self.min_gx = min_gx
         self.min_gy = min_gy
@@ -160,22 +160,36 @@ class _CorridorField:
         self.clamp = clamp
         self.weight = weight
         self.off_corridor_base = off_corridor_base
-        self.has_guide = bool(corridor_segs_g) and weight > 0.0
+        self.has_guide = bool(corridor_segs_g) and (weight > 0.0 or off_corridor_base > 0.0)
         self._table: Optional[List[float]] = None
         self._segs_g: List[Tuple[int, int, int, int]] = []
+        self.h_edges: Set[GridPt] = set()
+        self.v_edges: Set[GridPt] = set()
 
         if not self.has_guide:
             return
 
-        # Keep only segments that intersect or lie near our search box
+        # Keep only segments that intersect or lie near our search box, and index exact grid edges
         pad = clamp + 2
         clipped: List[Tuple[int, int, int, int]] = []
+        h_edges = self.h_edges
+        v_edges = self.v_edges
         for x1, y1, x2, y2 in corridor_segs_g:
             lo_x, hi_x = (x1, x2) if x1 <= x2 else (x2, x1)
             lo_y, hi_y = (y1, y2) if y1 <= y2 else (y2, y1)
             if hi_x < min_gx - pad or lo_x > max_gx + pad or hi_y < min_gy - pad or lo_y > max_gy + pad:
                 continue
             clipped.append((lo_x, lo_y, hi_x, hi_y))
+            if lo_y == hi_y and min_gy <= lo_y <= max_gy:
+                ex0 = max(min_gx, lo_x)
+                ex1 = min(max_gx, hi_x)
+                for gx in range(ex0, ex1):
+                    h_edges.add((gx, lo_y))
+            elif lo_x == hi_x and min_gx <= lo_x <= max_gx:
+                ey0 = max(min_gy, lo_y)
+                ey1 = min(max_gy, hi_y)
+                for gy in range(ey0, ey1):
+                    v_edges.add((lo_x, gy))
 
         if not clipped:
             self.has_guide = False
@@ -638,9 +652,9 @@ def _pin_exit_penalty(
     ic_pins_g: Set[GridPt],
     same_net_pins_g: Set[GridPt],
     *,
-    inward_pen: float = 4.5,
-    ic_off_axis_pen: float = 3.8,
-    passive_off_axis_pen: float = 3.2,
+    inward_pen: float = 6.5,
+    ic_off_axis_pen: float = 6.0,
+    passive_off_axis_pen: float = 6.0,
 ) -> float:
     """Penalty for departing/entering a pin off its natural outward side (`L/R/T/B`)."""
     side = pin_sides_g.get(pin_pt)
@@ -770,6 +784,10 @@ def _astar_connect_to_terminal(
     has_foreign_wire = occ.has_foreign_wire
     is_pure_cross = occ.is_pure_foreign_crossing
     corr_cost = corridor.cost_at_idx
+    corr_has_guide = corridor.has_guide
+    corr_off_base = corridor.off_corridor_base
+    corr_h_edges = corridor.h_edges
+    corr_v_edges = corridor.v_edges
 
     expansions = 0
     best_goal_state = -1
@@ -850,15 +868,22 @@ def _astar_connect_to_terminal(
             if use_history and v_pt in history_pt:
                 extra += history_pt[v_pt]
 
-            # 3. Step + bend + corridor + pin-exit + soft component-body avoidance costs
+            # 3. Step + bend + edge-exact corridor + pin-exit + soft component-body avoidance costs
             step_c = 1.0 + extra
-            if move_ax != cur_ax and not u_is_seed:
-                step_c += bend_penalty
+            on_corr_edge = (
+                (edge in corr_h_edges) if move_ax == _AXIS_H else (edge in corr_v_edges)
+            ) if corr_has_guide else False
 
-            if u_pt in pin_sides_g:
-                step_c += _pin_exit_penalty(u_pt, v_pt, pin_sides_g, ic_pins_g, same_net_pins_g)
-            if v_is_goal and v_pt in pin_sides_g:
-                step_c += _pin_exit_penalty(v_pt, u_pt, pin_sides_g, ic_pins_g, same_net_pins_g)
+            if move_ax != cur_ax and not u_is_seed:
+                # Following a real traced schematic corner onto a corridor edge is cheap;
+                # bending off-corridor in open white space pays the full bend penalty.
+                step_c += 0.45 if on_corr_edge else bend_penalty
+
+            if not on_corr_edge:
+                if u_pt in pin_sides_g:
+                    step_c += _pin_exit_penalty(u_pt, v_pt, pin_sides_g, ic_pins_g, same_net_pins_g)
+                if v_is_goal and v_pt in pin_sides_g:
+                    step_c += _pin_exit_penalty(v_pt, u_pt, pin_sides_g, ic_pins_g, same_net_pins_g)
 
             if v_pt in body_int:
                 step_c += 14.0
@@ -866,7 +891,9 @@ def _astar_connect_to_terminal(
                 step_c += 6.0
 
             cell_v = (vy - min_gy) * w + (vx - min_gx)
-            step_c += corr_cost(cell_v, vx, vy)
+            if corr_has_guide and not on_corr_edge:
+                c_dev = corr_cost(cell_v, vx, vy)
+                step_c += c_dev if c_dev >= corr_off_base else corr_off_base
 
             nxt_g = cur_g + step_c
             nxt_st = (cell_v * 2 + move_ax) if use_dense else _pack(vx, vy, move_ax)
@@ -1001,11 +1028,15 @@ def _route_single_net_steiner(
         )
         if path is not None:
             return path
-        # Automatic margin expansion (handles wide detours around giant DIP ICs or crowded blocks)
+        # Automatic margin + gentle-corridor fallback (handles wide detours or sparse global rails)
         if bbox_wide is None:
             bbox_wide = _compute_net_bbox_g(terms_g, corridor_g, ic_world_boxes, step, margin=28)
             corr_wide = _CorridorField(
-                corridor_g, *bbox_wide, clamp=corridor_clamp, weight=corridor_weight
+                corridor_g,
+                *bbox_wide,
+                clamp=12,
+                weight=0.45,
+                off_corridor_base=0.85,
             )
         assert corr_wide is not None
         return _astar_connect_to_terminal(
@@ -1103,8 +1134,8 @@ def route_schematic_nets_astar(
     max_ripup_passes: int = 3,
     bend_penalty: float = 2.5,
     crossing_penalty: float = 4.5,
-    corridor_weight: float = 0.45,
-    corridor_clamp: int = 12,
+    corridor_weight: float = 1.6,
+    corridor_clamp: int = 6,
     congestion_base_penalty: float = 80.0,
     history_increment: float = 12.0,
     max_expansions_per_pair: int = 35_000,

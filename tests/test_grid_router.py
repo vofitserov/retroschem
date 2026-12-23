@@ -850,3 +850,94 @@ def test_project_v2_reconciles_partial_border_transistor_and_single_port_crystal
     )
 
 
+# ---------------------------------------------------------------------------
+# 6. Corridor-Faithful Routing (No White-Space Shortcuts Off Schematic Layout)
+# ---------------------------------------------------------------------------
+
+def test_corridor_faithful_router_follows_traced_trunk_instead_of_whitespace_shortcut():
+    """
+    Reproduce the Pioneer SX-550 C34 (9100P) off-layout bug:
+    A horizontal capacitor pin at (176, 448) (side='L') connects via a traced horizontal
+    stub (112, 448)->(176, 448) to a real vertical trunk at x=112 running from (112, 640)
+    up to a top rail (112, 384)->(400, 384).
+
+    Cutting straight UP from (176, 448) to (176, 384) through empty white space is 4 grid
+    steps shorter by Manhattan distance than following the traced schematic trunk at x=112,
+    so the edge-exact corridor router MUST follow the traced trunk along x=112 and emit
+    zero vertical shortcut segment at x=176.
+    """
+    terminals = [(176, 448), (112, 640), (400, 384)]
+    corridor = [
+        (112, 384, 400, 384),
+        (112, 384, 112, 640),
+        (112, 448, 176, 448),
+    ]
+    pin_coord_to_tnet = {pt: "NET_C34" for pt in terminals}
+    spec = NetRouteSpec(
+        net_name="NET_C34",
+        terminals=terminals,
+        corridor_segs=corridor,
+        pin_sides={(176, 448): "L", (112, 640): "T", (400, 384): "L"},
+    )
+    res = route_schematic_nets_astar([spec], pin_coord_to_tnet=pin_coord_to_tnet)
+    assert not res.unrouted_nets
+
+    segs = res.wires_by_net["NET_C34"]
+    # Must NOT shoot vertically upward from C34's left pin (176, 448) through white space!
+    shortcut_v = [s for s in segs if s[0] == s[2] == 176 and min(s[1], s[3]) < 448]
+    assert shortcut_v == [], f"Router took off-corridor white-space shortcut at x=176: {segs}"
+    # Must follow the real vertical trunk at x=112 all the way up to the top rail y=384
+    assert any(s[0] == s[2] == 112 and min(s[1], s[3]) <= 384 and max(s[1], s[3]) >= 640 for s in segs), (
+        f"Expected full vertical trunk on x=112 from y=384..640, got {segs}"
+    )
+    assert any(s[1] == s[3] == 448 and min(s[0], s[2]) == 112 and max(s[0], s[2]) == 176 for s in segs), (
+        f"Expected horizontal exit stub (112,448)->(176,448), got {segs}"
+    )
+    juncs = _emit_clean_same_net_junctions(res.accepted_wires, pin_coord_to_tnet)
+    assert {(j.x, j.y) for j in juncs} == {(112, 448)}, f"Expected single T-junction at (112,448), got {juncs}"
+
+
+def test_corridor_faithful_router_follows_vertical_trunk_to_corner_not_early_tap():
+    """
+    Reproduce the Pioneer SX-550 C6 (5600P) / R10 (560k) off-layout bug:
+    A left vertical trunk at x=560 rises from (560, 640) all the way up to a top horizontal
+    bus (560, 176)->(816, 176) that feeds a vertical capacitor pin at (624, 272) (side='T')
+    and resistor pin at (816, 208) (side='T').
+
+    Turning right early at y=272 across white space into (624, 272) is strictly shorter by
+    Manhattan distance than continuing up x=560 to the true corner (560, 176). The router
+    MUST follow the traced vertical trunk all the way to (560, 176) and drop into (624, 272)
+    from the T-junction at (624, 176).
+    """
+    terminals = [(560, 640), (624, 272), (816, 208)]
+    corridor = [
+        (560, 176, 560, 640),
+        (560, 176, 816, 176),
+        (624, 176, 624, 272),
+        (816, 176, 816, 208),
+    ]
+    pin_coord_to_tnet = {pt: "NET_C6" for pt in terminals}
+    spec = NetRouteSpec(
+        net_name="NET_C6",
+        terminals=terminals,
+        corridor_segs=corridor,
+        pin_sides={(560, 640): "T", (624, 272): "T", (816, 208): "T"},
+    )
+    res = route_schematic_nets_astar([spec], pin_coord_to_tnet=pin_coord_to_tnet)
+    assert not res.unrouted_nets
+
+    segs = res.wires_by_net["NET_C6"]
+    # Zero early horizontal shortcut across white space at y=272!
+    early_h = [s for s in segs if s[1] == s[3] == 272]
+    assert early_h == [], f"Router cut horizontally across white space into C6 pin at y=272: {segs}"
+    assert any(s[0] == s[2] == 560 and min(s[1], s[3]) == 176 and max(s[1], s[3]) == 640 for s in segs), (
+        f"Expected full vertical trunk on x=560 from y=176..640, got {segs}"
+    )
+    assert any(s[1] == s[3] == 176 and min(s[0], s[2]) == 560 and max(s[0], s[2]) == 816 for s in segs), (
+        f"Expected top bus on y=176 from x=560..816, got {segs}"
+    )
+    juncs = _emit_clean_same_net_junctions(res.accepted_wires, pin_coord_to_tnet)
+    assert {(j.x, j.y) for j in juncs} == {(624, 176)}, f"Expected single T-junction at (624,176), got {juncs}"
+
+
+
