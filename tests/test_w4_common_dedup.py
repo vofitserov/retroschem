@@ -30,7 +30,8 @@ from backend.vector_decomp.ic_pin_extractor import (
     _side_min_separations,
     bind_traced_nets_to_ic_pins,
 )
-from backend.vector_decomp.schema import DetectedElement
+from backend.vector_decomp.graph_tracer import trace_pin_connectivity
+from backend.vector_decomp.schema import DetectedElement, VectorGraph
 from backend.vector_decomp.text_remover import (
     _AMBIGUOUS_SINGLE_CHARS,
     TextRemovalBox,
@@ -39,10 +40,7 @@ from backend.vector_decomp.text_remover import (
     should_erase_box,
 )
 from backend.vector_decomp.ocr_recall_config import OCRRecallConfig
-from backend.vector_decomp.wire_repair import (
-    find_2d_stipple_dot_ids,
-    repair_disconnected_wires_and_pins,
-)
+from backend.vector_decomp.wire_repair import find_2d_stipple_dot_ids
 from backend.vision_model.detector import _compute_tile_windows
 from backend.vision_model.fusion import _bbox_metrics
 from backend.vision_model.scale_norm import _PROBE_CLASSES, probe_symbol_span
@@ -269,67 +267,65 @@ def test_find_2d_stipple_dot_ids_and_halftone_removal():
     assert float(np.median(g_clean[18:56, 18:70])) >= 250.0
 
 
-def test_wire_repair_decomposed_passes_2a_2b_2c():
-    # Synthetic image containing:
-    #  - Pass 2A: unconnected pin at (60, 40) facing R toward wire seg 1 at (85..150, 40) with faint gray bridge
-    #  - Pass 2B: broken collinear wire seg 2 (20..70, 100) -> seg 3 (90..150, 100) with faint gray bridge
-    #  - Pass 2C: two unconnected facing pins (40, 160) R <-> (110, 160) L with faint gray wire between them
+def test_wire_tracer_v2_recovers_faint_gray_wires_and_pins():
+    """Wire Tracer V2 natively bridges faint gray pin-to-wire, broken-wire, and pin-to-pin strokes."""
     h, w = 220, 220
-    gray = np.full((h, w), 250, dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
     binary = np.zeros((h, w), dtype=np.uint8)
 
-    # Pass 2A faint bridge + solid wire
-    gray[39:42, 60:151] = 190
+    # 1. Faint pin-to-wire bridge + solid wire at y=40 between R1 (p1 at 60,40) and R4 (p0 at 150,40)
+    gray[39:42, 60:151] = 165
+    gray[39:42, 85:151] = 20
     binary[39:42, 85:151] = 255
 
-    # Pass 2B two segments with faint gap
-    gray[99:102, 20:151] = 190
-    binary[99:102, 20:71] = 255
-    binary[99:102, 90:151] = 255
+    # 2. Broken collinear wire at y=100 between R5 (p1 at 30,100) and R6 (p0 at 170,100) with faint gap (70..90)
+    gray[99:102, 30:171] = 165
+    gray[99:102, 30:71] = 20
+    gray[99:102, 90:171] = 20
+    binary[99:102, 30:71] = 255
+    binary[99:102, 90:171] = 255
 
-    # Pass 2C faint pin-to-pin wire
-    gray[159:162, 40:111] = 190
+    # 3. Direct faint gray pin-to-pin wire at y=160 between R2 (p1 at 40,160) and R3 (p0 at 110,160)
+    gray[159:162, 40:111] = 165
 
-    segs = [
-        SimpleNamespace(id=1, orient="H", x1=85.0, y1=40.0, x2=150.0, y2=40.0, hw=1.5, net_name="N1"),
-        SimpleNamespace(id=2, orient="H", x1=20.0, y1=100.0, x2=70.0, y2=100.0, hw=1.5, net_name="N2"),
-        SimpleNamespace(id=3, orient="H", x1=90.0, y1=100.0, x2=150.0, y2=100.0, hw=1.5, net_name="N3"),
+    els = [
+        DetectedElement(
+            id="R1", comp_type="res", bbox=(20, 30, 40, 20), cx=40.0, cy=40.0,
+            ports=[{"name": "p1", "side": "R", "x": 60.0, "y": 40.0, "source": "vision"}],
+        ),
+        DetectedElement(
+            id="R4", comp_type="res", bbox=(150, 30, 30, 20), cx=165.0, cy=40.0,
+            ports=[{"name": "p0", "side": "L", "x": 150.0, "y": 40.0, "source": "vision"}],
+        ),
+        DetectedElement(
+            id="R5", comp_type="res", bbox=(10, 90, 20, 20), cx=20.0, cy=100.0,
+            ports=[{"name": "p1", "side": "R", "x": 30.0, "y": 100.0, "source": "vision"}],
+        ),
+        DetectedElement(
+            id="R6", comp_type="res", bbox=(170, 90, 20, 20), cx=180.0, cy=100.0,
+            ports=[{"name": "p0", "side": "L", "x": 170.0, "y": 100.0, "source": "vision"}],
+        ),
+        DetectedElement(
+            id="R2", comp_type="res", bbox=(10, 150, 30, 20), cx=25.0, cy=160.0,
+            ports=[{"name": "p1", "side": "R", "x": 40.0, "y": 160.0, "source": "vision"}],
+        ),
+        DetectedElement(
+            id="R3", comp_type="res", bbox=(110, 150, 30, 20), cx=125.0, cy=160.0,
+            ports=[{"name": "p0", "side": "L", "x": 110.0, "y": 160.0, "source": "vision"}],
+        ),
     ]
-    el_a = DetectedElement(
-        id="R1", comp_type="res", bbox=(20, 30, 40, 20), cx=40.0, cy=40.0,
-        ports=[{"name": "p1", "side": "R", "x": 60.0, "y": 40.0, "source": "vision"}],
-    )
-    el_b = DetectedElement(
-        id="R2", comp_type="res", bbox=(10, 150, 30, 20), cx=25.0, cy=160.0,
-        ports=[{"name": "p1", "side": "R", "x": 40.0, "y": 160.0, "source": "vision"}],
-    )
-    el_c = DetectedElement(
-        id="R3", comp_type="res", bbox=(110, 150, 30, 20), cx=125.0, cy=160.0,
-        ports=[{"name": "p0", "side": "L", "x": 110.0, "y": 160.0, "source": "vision"}],
-    )
-    # Anchor seg 1 (N1) via an existing touch on an extra dummy component
-    el_anchor = DetectedElement(
-        id="R4", comp_type="res", bbox=(150, 30, 30, 20), cx=165.0, cy=40.0,
-        ports=[{"name": "p0", "side": "L", "x": 150.0, "y": 40.0, "source": "vision"}],
-    )
-    touches = {3: [(150.0, 40.0, "N1", "p0")]}
-
-    res = repair_disconnected_wires_and_pins(
-        segs,
-        [el_a, el_b, el_c, el_anchor],
-        touches,
+    res = trace_pin_connectivity(
+        binary,
+        VectorGraph(width=w, height=h, avg_stroke_width=2.5),
+        els,
         gray=gray,
-        binary=binary,
-        stroke_w=2.0,
-        max_gap_px=40.0,
+        promote_boundary_ports=False,
     )
-    reasons = {s.reason for s in res.added_segments}
-    assert "unconnected_pin_to_wire" in reasons
-    assert ("floating_tip_to_wire" in reasons) or ("faint_gap_bridge" in reasons)
-    assert "pin_to_pin_faint_wire" in reasons
-    assert (2, 3) in res.segment_unions or (3, 2) in res.segment_unions
-    assert res.reconnected_pins >= 3
-    assert res.stats["added_segments"] == len(res.added_segments)
+    epn = res.element_pin_nets
+    assert epn["R1"].get("p1") is not None and epn["R1"].get("p1") == epn["R4"].get("p0")
+    assert epn["R5"].get("p1") is not None and epn["R5"].get("p1") == epn["R6"].get("p0")
+    assert epn["R2"].get("p1") is not None and epn["R2"].get("p1") == epn["R3"].get("p0")
+    assert len({epn["R1"]["p1"], epn["R5"]["p1"], epn["R2"]["p1"]}) == 3
 
 
 # ---------------------------------------------------------------------------

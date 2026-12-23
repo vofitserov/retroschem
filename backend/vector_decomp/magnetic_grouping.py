@@ -1490,7 +1490,7 @@ def _attach_extra_ind_spine_taps(
     rebuild `custom_pins`/`custom_bbox`, and bind its `PinTouch` before schematic projection.
     """
     from ..vintage_library import build_tapped_ind_custom_pins, transform_point, transform_side
-    from .wire_mask import PinTouch
+    from .wire_schema import PinTouch
 
     if not trace.traced_segments or not comp_elements:
         return 0

@@ -434,10 +434,16 @@ def test_crystal_vision_fusion_graph_tracing_and_exporters():
         ],
         annotations={"crystal_terminals": 3},
     )
+    crystal_flags = [
+        {"name": "IN", "cx": 30.0, "cy": 120.0, "is_ground": False, "is_external_port": True},
+        {"name": "OUT", "cx": 430.0, "cy": 120.0, "is_ground": False, "is_external_port": True},
+        {"name": "0", "cx": 290.0, "cy": 260.0, "is_ground": True, "is_external_port": False},
+    ]
     trace = trace_pin_connectivity(
         bin_img,
         VectorGraph(width=480, height=320, avg_stroke_width=3.0),
         [el2, el3],
+        net_flags=crystal_flags,
     )
     # Verify 3 distinct wire nets exist (left input, middle coupling, right output, bottom GND -> 4 distinct nets, ZERO shorts!)
     t_el2 = {t.net_name for t in trace.comp_touches.get(0, [])}
@@ -454,7 +460,7 @@ def test_crystal_vision_fusion_graph_tracing_and_exporters():
         trace=trace,
         comp_elements=[el2, el3],
         components=[comp_x2_p, comp_x3_p],
-        net_flags=[],
+        net_flags=crystal_flags,
         ocr_tokens=[],
         px_to_sch=lambda x, y: (snap_to_grid(x), snap_to_grid(y)),
     )

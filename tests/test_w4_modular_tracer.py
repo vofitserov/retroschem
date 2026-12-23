@@ -24,13 +24,14 @@ from backend.models import ComponentModel, JunctionModel, NetLabelModel, Schemat
 from backend.netlist import extract_point_to_net, extract_topology
 from backend.vector_decomp import (
     graph_tracer,
-    grid_layout,
+    grid_placement,
+    grid_router_v2,
     ic_geometry,
     layers,
     magnetic_grouping,
-    pin_tracer,
     tiled_layered,
-    wire_mask,
+    wire_schema,
+    wire_tracer_v2,
 )
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 
@@ -43,20 +44,21 @@ from backend.vector_decomp.schema import DetectedElement, VectorGraph
 def test_graph_tracer_is_slim_facade_and_reexports_all_submodules():
     repo_root = Path(__file__).resolve().parent.parent
     gt_lines = (repo_root / "backend/vector_decomp/graph_tracer.py").read_text().splitlines()
-    assert 250 <= len(gt_lines) <= 650, f"graph_tracer.py should be a slim orchestrator, got {len(gt_lines)} LOC"
+    assert 120 <= len(gt_lines) <= 260, f"graph_tracer.py should be a slim V2 facade, got {len(gt_lines)} LOC"
 
     # Canonical home checks (identity equality, not duplicated copies)
-    assert graph_tracer.TraceSegment is wire_mask.TraceSegment
-    assert graph_tracer.GraphTraceResult is wire_mask.GraphTraceResult
-    assert graph_tracer._CroppedMask is wire_mask._CroppedMask
-    assert graph_tracer._build_component_body_masks is wire_mask._build_component_body_masks
-    assert graph_tracer._PinProber is pin_tracer._PinProber
-    assert graph_tracer._promote_boundary_edge_ports is pin_tracer._promote_boundary_edge_ports
+    assert graph_tracer.TraceSegment is wire_schema.TraceSegment
+    assert graph_tracer.GraphTraceResult is wire_schema.GraphTraceResult
+    assert graph_tracer._CroppedMask is wire_schema._CroppedMask
+    assert graph_tracer._build_component_body_masks is wire_schema._build_component_body_masks
+    assert graph_tracer.WireCostField is wire_schema.WireCostField
+    assert graph_tracer.trace_pin_connectivity_v2 is wire_tracer_v2.trace_pin_connectivity_v2
+    assert graph_tracer.project_trace_to_schematic_grid_v2 is grid_router_v2.project_trace_to_schematic_grid_v2
     assert graph_tracer.build_grid_aligned_ic_geometry is ic_geometry.build_grid_aligned_ic_geometry
     assert graph_tracer._get_ic_world_boxes is ic_geometry._get_ic_world_boxes
-    assert graph_tracer._GridWireIndex is grid_layout._GridWireIndex
-    assert graph_tracer._ElbowStraightener is grid_layout._ElbowStraightener
-    assert graph_tracer.enforce_strictly_connected_wires is grid_layout.enforce_strictly_connected_wires
+    assert graph_tracer._GridWireIndex is grid_placement._GridWireIndex
+    assert graph_tracer._ElbowStraightener is grid_placement._ElbowStraightener
+    assert graph_tracer.enforce_strictly_connected_wires is grid_placement.enforce_strictly_connected_wires
     assert graph_tracer._attach_extra_ind_spine_taps is magnetic_grouping._attach_extra_ind_spine_taps
     assert graph_tracer.attach_extra_ind_spine_taps is magnetic_grouping.attach_extra_ind_spine_taps
     assert layers._encode_png_b64 is encode_png_b64
@@ -111,7 +113,7 @@ def test_graph_tracer_monkeypatch_hooks_survive_split(monkeypatch):
 
 
 def test_grid_wire_index_incremental_unindex_pins_and_allow_end():
-    idx = grid_layout._GridWireIndex(track_accepted=False)
+    idx = grid_placement._GridWireIndex(track_accepted=False)
     idx.index_existing(160, 160, 320, 160, "NET_A")
     assert idx.conflicts(200, 160, 280, 160, "NET_B")
     # Perpendicular wire whose endpoint lands on NET_A conflicts unless exempt via allow_end
@@ -145,7 +147,7 @@ def test_elbow_straightener_uses_grid_wire_index_and_blocks_foreign_perp_endpoin
         # Foreign NET_B vertical wire whose top endpoint sits at (240, 176)
         (240, 176, 240, 256, "NET_B"),
     ]
-    st = grid_layout._ElbowStraightener(
+    st = grid_placement._ElbowStraightener(
         accepted_wires=wires,
         components=[],
         labels=[],
@@ -153,7 +155,7 @@ def test_elbow_straightener_uses_grid_wire_index_and_blocks_foreign_perp_endpoin
         two_pin_bodies=[],
         pin_coord_to_tnet={},
     )
-    assert isinstance(st.wire_idx, grid_layout._GridWireIndex)
+    assert isinstance(st.wire_idx, grid_placement._GridWireIndex)
     assert not hasattr(st, "_build_foreign_index")
     # Passing horizontally through NET_B's vertical endpoint (240, 176) MUST conflict!
     assert st.seg_conflicts_strict((160, 176), (320, 176), "NET_A")

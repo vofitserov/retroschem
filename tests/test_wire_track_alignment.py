@@ -281,16 +281,16 @@ def test_real_pioneer_and_yamaha_routing_quality_audit():
     assert rq3["ic_pin_wired_rate"] >= 0.75
 
 
-def test_two_pin_micro_elbow_to_gnd_label_and_body_shift_straightening():
+def test_two_pin_micro_elbow_to_gnd_label_and_track_snap_straightening():
     """
-    Verify post-projection micro-elbow straightener fixes:
+    Verify post-route `_ElbowStraightener` and wire-track snapping fix:
       1. A 2-pin resistor with a 1-step (16u) horizontal micro-elbow into a degree-1 GND ('0')
          label (the R103 pattern) -> collapses to one straight vertical wire and shifts GND cleanly.
-      2. A 2-pin capacitor sitting 16u off its bottom vertical wire with its top pin on a
-         horizontal rail -> shifts the 2-pin body cleanly +16u onto the wire track with 0 elbows.
+      2. A 2-pin capacitor placed 16u off its vertical wire track snaps cleanly onto the track
+         during `project_trace_to_schematic_grid` with 0 elbows.
     """
     from backend.models import NetLabelModel
-    from backend.vector_decomp.graph_tracer import _straighten_pin_micro_elbows
+    from backend.vector_decomp.graph_tracer import _ElbowStraightener
 
     # Case 1: Vertical R103 at x=352 (pins at (368, 864) and (368, 944)), bottom pin has 16u elbow to GND at (384, 992)
     r103 = ComponentModel(id="c1", refdes="R103", type="res", value="6.8k", x=352, y=848, rotation="R0")
@@ -301,55 +301,43 @@ def test_two_pin_micro_elbow_to_gnd_label_and_body_shift_straightening():
     ]
     labels1 = [NetLabelModel(id="l1", name="0", x=384, y=992)]
     pin_tnet1 = {(368, 864): "N1", (368, 944): "0"}
-    tnet_pins1 = {"N1": [(368, 864)], "0": [(368, 944)]}
     bodies1 = [((368, 864), (368, 944))]
-    out1 = _straighten_pin_micro_elbows(
-        wires1,
-        components=[r103],
-        comp_pin_tnet={"c1": {"1": "N1", "2": "0"}},
-        labels=labels1,
-        ic_world_boxes=[],
-        two_pin_bodies=bodies1,
-        pin_coord_to_tnet=pin_tnet1,
-        tnet_to_pin_coords=tnet_pins1,
-    )
+    st1 = _ElbowStraightener(wires1, [r103], labels1, [], bodies1, pin_tnet1)
+    assert st1.collapse_pin_elbows() is True
+    out1 = st1.rebuild_wires()
     assert (labels1[0].x, labels1[0].y) == (368, 992), f"GND label did not align onto R103 axis: {labels1}"
     assert any((x1, y1, x2, y2) in ((368, 944, 368, 992), (368, 992, 368, 944)) for x1, y1, x2, y2, _ in out1)
     assert not any(y1 == y2 == 944 for _, y1, _, y2, _ in out1), f"Micro-elbow remained: {out1}"
 
-    # Case 2: Vertical C1 at x=144 (pins (160, 160) & (160, 224)): top pin sits on rail (160,160)->(320,160),
-    # bottom pin steps 16u right to (176, 224) -> fixed resistor R2 top pin at (176, 320).
-    # Shifting C1 +16u aligns C1 directly with R2 with 0 elbows!
+    # Case 2: Vertical C1 placed 16u off vertical wire track x=176 snaps inline via wire-track alignment!
     c1 = ComponentModel(id="c2", refdes="C1", type="cap", value="10n", x=144, y=160, rotation="R0")
     r2 = ComponentModel(id="c3", refdes="R2", type="res", value="10k", x=160, y=304, rotation="R0")  # pins (176,320) & (176,400)
-    wires2 = [
-        (160, 160, 320, 160, "N1"),
-        (160, 224, 176, 224, "N2"),
-        (176, 224, 176, 320, "N2"),
+    el_c1 = DetectedElement(id="e2", comp_type="cap", bbox=(148, 160, 24, 64), cx=160.0, cy=192.0, rotation="R0")
+    el_r2 = DetectedElement(id="e3", comp_type="res", bbox=(164, 320, 24, 80), cx=176.0, cy=360.0, rotation="R0")
+    segs2 = [
+        TraceSegment(id=1, orient="H", x1=176.0, y1=160.0, x2=320.0, y2=160.0, hw=2.0, net_name="N1"),
+        TraceSegment(id=2, orient="V", x1=176.0, y1=224.0, x2=176.0, y2=320.0, hw=2.0, net_name="N2"),
     ]
-    labels2: list[NetLabelModel] = []
-    pin_tnet2 = {(160, 160): "N1", (160, 224): "N2", (176, 320): "N2", (176, 400): "0"}
-    tnet_pins2 = {"N1": [(160, 160)], "N2": [(160, 224), (176, 320)], "0": [(176, 400)]}
-    bodies2 = [((160, 160), (160, 224)), ((176, 320), (176, 400))]
-    out2 = _straighten_pin_micro_elbows(
-        wires2,
-        components=[c1, r2],
-        comp_pin_tnet={"c2": {"1": "N1", "2": "N2"}, "c3": {"1": "N2", "2": "0"}},
-        labels=labels2,
-        ic_world_boxes=[],
-        two_pin_bodies=bodies2,
-        pin_coord_to_tnet=pin_tnet2,
-        tnet_to_pin_coords=tnet_pins2,
+    trace2 = GraphTraceResult(
+        comp_touches={
+            0: [PinTouch(176.0, 160.0, "N1", "p0", "T", 0, True), PinTouch(176.0, 224.0, "N2", "p1", "B", 0, True)],
+            1: [PinTouch(176.0, 320.0, "N2", "p0", "T", 0, True)],
+        },
+        traced_segments=segs2,
+        comp_elements=[el_c1, el_r2],
+        net_to_comp_indices={"N1": {0}, "N2": {0, 1}},
+        two_pin_is_horiz={0: False, 1: False},
+    )
+    w2, j2, l2 = project_trace_to_schematic_grid(
+        trace2, [el_c1, el_r2], [c1, r2],
+        [{"name": "N1", "cx": 320.0, "cy": 160.0, "is_ground": False, "is_external_port": True}],
+        [], lambda x, y: (snap_to_grid(x), snap_to_grid(y)),
     )
     c1_pins = [(int(p["x"]), int(p["y"])) for p in get_world_pins(c1.type, c1.x, c1.y, c1.rotation)]
-    assert c1_pins == [(176, 160), (176, 224)], f"Expected C1 shifted +16u onto track x=176, got {c1_pins}"
-    sch2 = SchematicModel(
-        components=[c1, r2],
-        wires=[WireModel(id=f"w{i}", x1=a, y1=b, x2=c, y2=d) for i, (a, b, c, d, _) in enumerate(out2, 1)],
-        labels=labels2,
-    )
+    assert c1_pins == [(176, 160), (176, 224)], f"Expected C1 snapped +16u onto track x=176, got {c1_pins}"
+    sch2 = SchematicModel(components=[c1, r2], wires=w2, junctions=j2, labels=l2)
     rq2 = audit_schematic_routing_quality(sch2, extract_topology(sch2))
-    assert rq2["off_axis_elbows_by_family"]["passive"] == 0, f"Unexpected 2-pin elbow after shift: {out2}"
+    assert rq2["off_axis_elbows_by_family"]["passive"] == 0, f"Unexpected 2-pin elbow after track snap: {w2}"
 
 
 def test_tiled_layered_seam_jog_straightening_and_collinear_merge():

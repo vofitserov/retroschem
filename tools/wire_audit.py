@@ -265,7 +265,7 @@ def _match_world_pins_to_element_ports(
     offset_y: float,
 ) -> Dict[str, Dict[str, Any]]:
     """Map each schematic world pin name -> ``{px, py, side, port_name}`` in working image space."""
-    from backend.vector_decomp.wire_mask import _VISION_PIN_TO_LTSPICE
+    from backend.vector_decomp.wire_schema import _VISION_PIN_TO_LTSPICE
 
     def _inv_sch(wx: float, wy: float) -> Tuple[float, float]:
         gs = max(1e-6, float(grid_scale))
@@ -441,7 +441,7 @@ def audit_decomposition(
     from backend.models import SchematicModel
     from backend.netlist import extract_topology
     from backend.vintage_library import get_component_world_pins
-    from backend.vector_decomp.grid_layout import _assign_component_pin_nets
+    from backend.vector_decomp.grid_placement import _assign_component_pin_nets
 
     schematic = SchematicModel(
         components=list(components),
@@ -476,7 +476,7 @@ def audit_decomposition(
     net_to_comp_indices = getattr(trace_result, "net_to_comp_indices", None) or {}
     flag_nets: Set[str] = set((getattr(trace_result, "flag_to_net", None) or {}).values())
 
-    # Cross-check with grid_layout's touch-to-world-pin assignment (captures unnamed rim touches)
+    # Cross-check with grid_placement's touch-to-world-pin assignment (captures unnamed rim touches)
     try:
         assigned_comp_pin_nets = _assign_component_pin_nets(trace_result, comp_elements, components)
     except Exception:
@@ -1382,8 +1382,8 @@ def run_wire_audit(
     payload: Dict[str, Any] = {
         "config": {
             "suite": suite,
-            "tracer": os.environ.get("RETROSCHEM_WIRE_TRACER", "v1"),
-            "router": os.environ.get("RETROSCHEM_GRID_ROUTER", "v1"),
+            "tracer": os.environ.get("RETROSCHEM_WIRE_TRACER", "v2"),
+            "router": os.environ.get("RETROSCHEM_GRID_ROUTER", "v2"),
             "workers": int(workers),
             "border_margin_px": BORDER_MARGIN_PX,
         },
@@ -1426,15 +1426,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--tracer",
-        choices=["v1", "v2"],
-        default=None,
-        help="Wire tracer version (sets RETROSCHEM_WIRE_TRACER env).",
+        choices=["v2"],
+        default="v2",
+        help="Wire tracer version (default: v2).",
     )
     p.add_argument(
         "--router",
-        choices=["v1", "v2"],
-        default=None,
-        help="Grid router version (sets RETROSCHEM_GRID_ROUTER env).",
+        choices=["v2"],
+        default="v2",
+        help="Grid router version (default: v2).",
     )
     p.add_argument(
         "--workers",

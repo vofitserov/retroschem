@@ -24,7 +24,7 @@ from backend.vector_decomp.graph_tracer import (
     PinTouch,
     TraceSegment,
     _emit_clean_same_net_junctions,
-    _trim_junction_overshoot_stubs,
+    enforce_strictly_connected_wires,
     project_trace_to_schematic_grid,
 )
 from backend.vector_decomp.schema import DetectedElement
@@ -202,192 +202,78 @@ def _to_schematic(
     )
 
 
-@pytest.mark.parametrize("overshoot", [16, 32, 48])
-def test_3_wire_t_junction_overshoot_trimmed_smoothly(overshoot: int):
-    """A vertical wire overshooting past a horizontal rail at a 3-wire T-junction trims cleanly to exact T."""
-    raw_wires = [
-        (0, 128, 256, 128, "0"),
-        (128, 32, 128, 128 + overshoot, "0"),
-    ]
-    pins = {(0, 128), (256, 128), (128, 32)}
-    pin_map = {pt: "0" for pt in pins}
+def test_emit_clean_same_net_junctions_t_l_4way_and_insulated_crossing():
+    """`_emit_clean_same_net_junctions` emits dots strictly at degree>=3 same-net intersections
+    (T-junctions and 4-way crosses), ZERO dots at 2-way L-corners or insulated cross-net crossings."""
+    # 1. T-junction -> 1 dot at (128, 128)
+    t_wires = [(0, 128, 256, 128, "0"), (128, 32, 128, 128, "0")]
+    t_pins = {(0, 128): "0", (256, 128): "0", (128, 32): "0"}
+    t_juncs = _emit_clean_same_net_junctions(t_wires, t_pins)
+    assert [(j.x, j.y) for j in t_juncs] == [(128, 128)]
+    topo_t = extract_topology(_to_schematic(t_wires, t_juncs))
+    assert topo_t.point_to_net[(0, 128)] == topo_t.point_to_net[(256, 128)] == topo_t.point_to_net[(128, 32)]
 
-    trimmed = _trim_junction_overshoot_stubs(raw_wires, pins, pin_points=pins)
-    juncs = _emit_clean_same_net_junctions(trimmed, pin_map)
+    # 2. L-corner -> 0 dots
+    l_wires = [(0, 128, 128, 128, "N1"), (128, 32, 128, 128, "N1")]
+    l_pins = {(0, 128): "N1", (128, 32): "N1"}
+    l_juncs = _emit_clean_same_net_junctions(l_wires, l_pins)
+    assert l_juncs == []
+    topo_l = extract_topology(_to_schematic(l_wires, l_juncs))
+    assert topo_l.point_to_net[(0, 128)] == topo_l.point_to_net[(128, 32)]
 
-    assert sorted(trimmed) == [
-        (0, 128, 256, 128, "0"),
-        (128, 32, 128, 128, "0"),
-    ]
-    assert [(j.x, j.y) for j in juncs] == [(128, 128)]
+    # 3. True 4-way same-net cross -> 1 dot at (128, 128)
+    c4_wires = [(0, 128, 256, 128, "VCC"), (128, 0, 128, 256, "VCC")]
+    c4_pins = {(0, 128): "VCC", (256, 128): "VCC", (128, 0): "VCC", (128, 256): "VCC"}
+    c4_juncs = _emit_clean_same_net_junctions(c4_wires, c4_pins)
+    assert [(j.x, j.y) for j in c4_juncs] == [(128, 128)]
+    topo_c4 = extract_topology(_to_schematic(c4_wires, c4_juncs))
+    assert len({topo_c4.point_to_net[pt] for pt in c4_pins}) == 1
 
-    topo = extract_topology(_to_schematic(trimmed, juncs))
-    assert topo.point_to_net[(0, 128)] == topo.point_to_net[(256, 128)] == topo.point_to_net[(128, 32)]
-
-
-def test_2_wire_l_corner_single_and_double_overshoot_trimmed_with_zero_dot():
-    """Overshoots past a 2-wire L-corner trim to an exact 90-degree bend with ZERO junction dot."""
-    # Single overshoot on horizontal arm
-    single_raw = [
-        (0, 128, 144, 128, "N1"),
-        (128, 32, 128, 128, "N1"),
-    ]
-    pins = {(0, 128), (128, 32)}
-    pin_map = {pt: "N1" for pt in pins}
-
-    trimmed_single = _trim_junction_overshoot_stubs(single_raw, pins, pin_points=pins)
-    juncs_single = _emit_clean_same_net_junctions(trimmed_single, pin_map)
-
-    assert sorted(trimmed_single) == [
-        (0, 128, 128, 128, "N1"),
-        (128, 32, 128, 128, "N1"),
-    ]
-    assert juncs_single == []
-
-    topo_s = extract_topology(_to_schematic(trimmed_single, juncs_single))
-    assert topo_s.point_to_net[(0, 128)] == topo_s.point_to_net[(128, 32)]
-
-    # Double overshoot on BOTH horizontal (+16) and vertical (+32) arms
-    double_raw = [
-        (0, 128, 144, 128, "N1"),
-        (128, 32, 128, 160, "N1"),
-    ]
-    trimmed_double = _trim_junction_overshoot_stubs(double_raw, pins, pin_points=pins)
-    juncs_double = _emit_clean_same_net_junctions(trimmed_double, pin_map)
-
-    assert sorted(trimmed_double) == [
-        (0, 128, 128, 128, "N1"),
-        (128, 32, 128, 128, "N1"),
-    ]
-    assert juncs_double == []
-
-    topo_d = extract_topology(_to_schematic(trimmed_double, juncs_double))
-    assert topo_d.point_to_net[(0, 128)] == topo_d.point_to_net[(128, 32)]
-
-
-def test_4_wire_connected_junction_preserves_all_four_arms():
-    """A true 4-wire connected cross where all 4 arms lead to real pins keeps all 4 arms and 1 dot."""
-    raw_wires = [
-        (0, 128, 256, 128, "VCC"),
-        (128, 0, 128, 256, "VCC"),
-    ]
-    pins = {(0, 128), (256, 128), (128, 0), (128, 256)}
-    pin_map = {pt: "VCC" for pt in pins}
-
-    trimmed = _trim_junction_overshoot_stubs(raw_wires, pins, pin_points=pins)
-    juncs = _emit_clean_same_net_junctions(trimmed, pin_map)
-
-    assert sorted(trimmed) == [
-        (0, 128, 256, 128, "VCC"),
-        (128, 0, 128, 256, "VCC"),
-    ]
-    assert [(j.x, j.y) for j in juncs] == [(128, 128)]
-
-    topo = extract_topology(_to_schematic(trimmed, juncs))
-    nets = {topo.point_to_net[pt] for pt in pins}
-    assert len(nets) == 1
-
-
-def test_protected_net_and_ground_labels_never_orphaned():
-    """Short arms anchored by a ground or net label MUST NOT be trimmed away."""
-    raw_wires = [
-        (0, 128, 256, 128, "0"),
-        (128, 32, 128, 144, "0"),  # (128, 144) carries a protected GND label!
-        (192, 32, 192, 144, "0"),  # (192, 144) has NO label -> MUST trim!
-    ]
-    pins = {(0, 128), (256, 128), (128, 32), (192, 32)}
-    gnd_label = NetLabelModel(id="lbl1", name="0", x=128, y=144)
-    protected = pins | {(128, 144)}
-    pin_map = {pt: "0" for pt in pins}
-
-    trimmed = _trim_junction_overshoot_stubs(raw_wires, protected, pin_points=pins)
-    juncs = _emit_clean_same_net_junctions(trimmed, pin_map)
-
-    assert (128, 32, 128, 144, "0") in trimmed, "Protected ground label arm was wrongly trimmed!"
-    assert (192, 32, 192, 128, "0") in trimmed, "Unprotected overshoot stub was not trimmed!"
-    assert {(j.x, j.y) for j in juncs} == {(128, 128), (192, 128)}
-
-    topo = extract_topology(_to_schematic(trimmed, juncs, labels=[gnd_label]))
-    assert topo.point_to_net[(128, 144)] == "0"
-    for pt in pins:
-        assert topo.point_to_net[pt] == "0"
-
-
-def test_insulated_cross_net_crossing_stays_isolated_during_trimming():
-    """Trimming a same-net T-junction stub never creates a false short at an insulated crossing."""
-    raw_wires = [
+    # 4. Insulated cross-net crossing + same-net T-junction -> dot ONLY at T-junction!
+    x_wires = [
         (0, 128, 256, 128, "NET_A"),
-        (192, 32, 192, 144, "NET_A"),  # 16u overshoot on NET_A
-        (128, 0, 128, 256, "NET_B"),   # Insulated crossing at (128, 128)
+        (192, 32, 192, 128, "NET_A"),
+        (128, 0, 128, 256, "NET_B"),
     ]
-    pins = {(0, 128), (256, 128), (192, 32), (128, 0), (128, 256)}
-    pin_map = {
+    x_pins = {
         (0, 128): "NET_A",
         (256, 128): "NET_A",
         (192, 32): "NET_A",
         (128, 0): "NET_B",
         (128, 256): "NET_B",
     }
-
-    trimmed = _trim_junction_overshoot_stubs(raw_wires, pins, pin_points=pins)
-    juncs = _emit_clean_same_net_junctions(trimmed, pin_map)
-
-    assert (192, 32, 192, 128, "NET_A") in trimmed
-    assert [(j.x, j.y) for j in juncs] == [(192, 128)]  # No dot at insulated crossing (128, 128)
-
-    topo = extract_topology(_to_schematic(trimmed, juncs))
-    assert topo.point_to_net[(0, 128)] == topo.point_to_net[(192, 32)]
-    assert topo.point_to_net[(128, 0)] == topo.point_to_net[(128, 256)]
-    assert topo.point_to_net[(0, 128)] != topo.point_to_net[(128, 0)]
+    x_juncs = _emit_clean_same_net_junctions(x_wires, x_pins)
+    assert [(j.x, j.y) for j in x_juncs] == [(192, 128)]
+    topo_x = extract_topology(_to_schematic(x_wires, x_juncs))
+    assert topo_x.point_to_net[(0, 128)] == topo_x.point_to_net[(192, 32)]
+    assert topo_x.point_to_net[(128, 0)] == topo_x.point_to_net[(128, 256)]
+    assert topo_x.point_to_net[(0, 128)] != topo_x.point_to_net[(128, 0)]
 
 
-def test_two_pin_body_intrusion_and_crossbar_whisker_cleaned():
-    """16u body intrusions into a 2-pin symbol and dead-end crossbar/whisker smudges trim cleanly."""
-    # Cap with pins at (224, 384) and (288, 384); wire from left intrudes 16u to (240, 384)
-    # Plus straight wire has a 16u perpendicular whisker at (192, 384)->(192, 400)
+def test_enforce_strictly_connected_wires_preserves_protected_ground_labels():
+    """Short arms anchored by a ground label MUST NOT be pruned away while unanchored stubs prune cleanly."""
     raw_wires = [
-        (160, 384, 240, 384, "IN"),
-        (192, 384, 192, 400, "IN"),
+        (0, 128, 256, 128, "0"),
+        (128, 32, 128, 144, "0"),   # (128, 144) carries a protected GND label!
+        (192, 32, 192, 128, "0"),
+        (192, 128, 192, 144, "0"),  # unanchored dead tip at (192, 144) -> MUST prune!
     ]
-    pins = {(160, 384), (224, 384)}
-    bodies = [((224, 384), (288, 384))]
+    pins = {(0, 128), (256, 128), (128, 32), (192, 32)}
+    gnd_label = NetLabelModel(id="lbl1", name="0", x=128, y=144)
 
-    trimmed = _trim_junction_overshoot_stubs(
-        raw_wires,
-        pins,
-        two_pin_bodies=bodies,
-        pin_points=pins,
+    kept_wires, kept_labels = enforce_strictly_connected_wires(
+        raw_wires, comp_pin_points=pins, labels=[gnd_label], require_component_anchor=True
     )
-    juncs = _emit_clean_same_net_junctions(trimmed, {pt: "IN" for pt in pins})
+    juncs = _emit_clean_same_net_junctions(kept_wires, {pt: "0" for pt in pins})
 
-    assert trimmed == [(160, 384, 224, 384, "IN")]
-    assert juncs == []
+    assert (128, 32, 128, 144, "0") in kept_wires, "Protected ground label arm was wrongly pruned!"
+    assert (192, 128, 192, 144, "0") not in kept_wires, "Unanchored dead tip was not pruned!"
+    assert {(j.x, j.y) for j in juncs} == {(128, 128), (192, 128)}
 
-
-def test_dead_end_l_hook_overshoot_past_corner_trimmed_cleanly():
-    """A 2-segment dead-end L-hook protruding past an L-corner (e.g. 1-cell pin shift) trims to a clean corner."""
-    raw_wires = [
-        (560, 448, 672, 448, "N005"),
-        (560, 432, 560, 464, "N005"),
-        (656, 448, 656, 464, "N005"),
-        (672, 448, 672, 480, "N005"),  # Dead-end L-hook (656,448)->(672,448)->(672,480)
-    ]
-    pins = {(560, 432), (560, 464), (656, 464)}
-    pin_map = {pt: "N005" for pt in pins}
-
-    trimmed = _trim_junction_overshoot_stubs(raw_wires, pins, pin_points=pins)
-    juncs = _emit_clean_same_net_junctions(trimmed, pin_map)
-
-    assert sorted(trimmed) == [
-        (560, 432, 560, 464, "N005"),
-        (560, 448, 656, 448, "N005"),
-        (656, 448, 656, 464, "N005"),
-    ]
-    # Only the true T-junction at (560, 448) has a dot; (656, 448) is now a crisp 0-dot L-corner!
-    assert [(j.x, j.y) for j in juncs] == [(560, 448)]
-
-    topo = extract_topology(_to_schematic(trimmed, juncs))
-    assert len({topo.point_to_net[pt] for pt in pins}) == 1
+    topo = extract_topology(_to_schematic(kept_wires, juncs, labels=kept_labels))
+    assert topo.point_to_net[(128, 144)] == "0"
+    for pt in pins:
+        assert topo.point_to_net[pt] == "0"
 
 
 def test_project_trace_to_schematic_grid_large_sheet_path_smooth_junctions():

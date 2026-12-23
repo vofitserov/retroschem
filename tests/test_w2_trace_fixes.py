@@ -21,7 +21,7 @@ from backend.vector_decomp.graph_tracer import (
     trace_pin_connectivity,
 )
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
-from backend.vector_decomp.wire_repair import _bridge_hits_mask
+from backend.vector_decomp.wire_schema import _line_hits_mask
 
 
 def _draw_dashed_h(img: np.ndarray, y: int, x0: int, x1: int, dash: int = 16, gap: int = 10) -> None:
@@ -278,7 +278,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
         f"Expected >100x RAM savings: cropped={cropped_ram_bytes} vs dense={dense_ram_bytes}"
     )
 
-    # Verify union, slicing, pixel lookup, np.count_nonzero, np.any, owner image, and _bridge_hits_mask
+    # Verify union, slicing, pixel lookup, np.count_nonzero, np.any, owner image, and _line_hits_mask
     rebuilt_union = np.zeros((h, w), dtype=np.uint8)
     for idx, m in enumerate(el_masks):
         dense = m.to_dense()
@@ -292,10 +292,10 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
         assert np.array_equal(m[ry0:ry1, rx0:rx1], dense[ry0:ry1, rx0:rx1])
         cy_i, cx_i = min(h - 1, int(round(el.cy))), min(w - 1, int(round(el.cx)))
         assert int(m[cy_i, cx_i]) == int(dense[cy_i, cx_i])
-        # Check wire_repair._bridge_hits_mask compatibility
+        # Check wire_schema._line_hits_mask compatibility
         if el.comp_type != "ext_port":
-            assert _bridge_hits_mask(m, "H", el.cy, bx - 10, bx + bw + 10) is True
-            assert _bridge_hits_mask(m, "H", h - 2, 0, 40) is False
+            assert _line_hits_mask(m, bx - 10, el.cy, bx + bw + 10, el.cy) is True
+            assert _line_hits_mask(m, 0, h - 2, 40, h - 2) is False
         else:
             assert np.count_nonzero(m) == 0
             assert m.nbytes == 0

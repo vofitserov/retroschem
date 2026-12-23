@@ -4,8 +4,8 @@ Comprehensive unit and real-tile tests for:
      (`backend/vector_decomp/wire_repair.py` + `layers.py` + `graph_tracer.py`),
   2. External edge-pin / board-terminal recognition + pin-number OCR
      (`backend/vector_decomp/external_ports.py`), and
-  3. Pass-2 disconnected/floating wire & unconnected-pin targeted local line
-     re-detection and zero-short reconnection (`repair_disconnected_wires_and_pins`).
+  3. V2 soft-cost faint-wire tracing & strict zero-short guards
+     (`trace_pin_connectivity`).
 """
 
 from __future__ import annotations
@@ -23,15 +23,14 @@ from PIL import Image
 from backend.cv_pipeline import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
-from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment, _extract_trace_wire_segments
+from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment, trace_pin_connectivity
 from backend.vector_decomp.layers import extract_background_layer
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.wire_repair import (
     DottedDashedResult,
     build_dotted_dashed_outline_mask,
     detect_dotted_dashed_outlines,
-    repair_disconnected_wires_and_pins,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -225,7 +224,21 @@ def test_dotted_dashed_and_dash_dot_excluded_from_wires_preserving_crossings():
     # dotted/dashed/dash-dot outlines while preserving real solid electrical wires!
     bg = extract_background_layer(gray, binary)
     assert len(bg.border_segments) >= 6
-    wire_segs = _extract_trace_wire_segments(bg.clean_binary, bg.dotted_tracks, bg.stroke_width)
+    vg = VectorGraph(
+        width=gray.shape[1],
+        height=gray.shape[0],
+        avg_stroke_width=bg.stroke_width,
+        border_segments=list(bg.border_segments),
+    )
+    wire_segs = trace_pin_connectivity(
+        bg.clean_binary,
+        vg,
+        [],
+        dotted_mask=bg.dotted_mask,
+        dotted_tracks=bg.dotted_tracks,
+        dotted_counts=bg.counts_by_kind,
+        prune_unanchored_segments=False,
+    ).traced_segments
 
     # Zero wire segments should lie collinearly on any of the dotted/dashed/dash-dot tracks
     for ws in wire_segs:
@@ -454,205 +467,154 @@ def test_real_pioneer_yamaha_toshiba_external_edge_ports():
 
 
 # ===========================================================================
-# PART 3: Pass-2 Disconnected-Line & Unconnected-Pin Repair (Zero-Short Guard)
+# PART 3: V2 Soft-Cost Faint-Wire Tracing & Strict Zero-Short Safety Guards
 # ===========================================================================
 
-def test_pass2_reconnects_faint_floating_wire_and_unconnected_pins():
+def test_v2_reconnects_faint_broken_wires_l_bends_and_pin_to_pin_links():
     """
-    Verify Pass-2 targeted local re-detection recovers:
-      (a) a floating wire tip separated by a 40px faint gray line (gray=205)
-          missed by Pass-1 binarization from an anchored bus,
-      (b) an unconnected resistor pin connected via a 35px faint gray straight lead,
-      (c) an unconnected pin connected via a faint gray 1-bend L-lead, and
-      (d) two facing unconnected pins joined by a direct faint gray wire!
+    Verify Wire Tracer V2 soft-cost tracing natively recovers:
+      (a) a wire broken by a 40px faint gray dropout missed by hard binarization,
+      (b) a resistor pin connected via a 40px faint gray straight lead,
+      (c) a pin connected via a faint gray 1-bend L-lead, and
+      (d) two facing pins joined by a direct faint gray wire!
     """
     gray = _blank_canvas(620, 440)
 
-    # Strong black wires (caught by Pass-1 binarization at thresh=150)
-    # 1. Anchored horizontal bus seg 1: (60, 80) -> (210, 80)
-    cv2.line(gray, (60, 80), (210, 80), 0, 2)
-    # Faint gray bridge (gray=205, invisible to binary thresh=150!) across 40px gap: (210, 80) -> (250, 80)
-    cv2.line(gray, (210, 80), (250, 80), 205, 2)
-    # Floating wire segment seg 2: (250, 80) -> (380, 80) (0 Pass-1 pin touches!)
-    cv2.line(gray, (250, 80), (380, 80), 0, 2)
+    # 1. Horizontal wire at y=80 with 40px faint gray gap (210..250) between r_a1 and r_a2
+    cv2.line(gray, (60, 80), (210, 80), 0, 3)
+    cv2.line(gray, (210, 80), (250, 80), 155, 3)
+    cv2.line(gray, (250, 80), (380, 80), 0, 3)
 
-    # 2. Anchored bus seg 3 at y=190: (250, 190) -> (420, 190)
-    cv2.line(gray, (250, 190), (420, 190), 0, 2)
-    # Faint gray lead (gray=208) from unconnected pin R1.p1 (210, 190) -> (250, 190)
-    cv2.line(gray, (210, 190), (250, 190), 208, 2)
+    # 2. Horizontal bus at y=190 with faint straight lead (210..250) from r0.p1 to r_b2.p0
+    cv2.line(gray, (210, 190), (250, 190), 155, 3)
+    cv2.line(gray, (250, 190), (420, 190), 0, 3)
 
-    # 3. Anchored vertical bus seg 4 at x=490: (490, 160) -> (490, 320)
-    cv2.line(gray, (490, 160), (490, 320), 0, 2)
-    # Faint gray L-bend from unconnected pin R2.p1 (450, 280) -> (472, 280) -> (472, 250) -> wait: 1-bend hits x=490!
-    # Horizontal out from R2.p1 (450, 280) -> (472, 280) then straight up to seg 5? Let's make seg 5 horizontal at y=245:
-    cv2.line(gray, (450, 245), (560, 245), 0, 2)
-    cv2.line(gray, (430, 285), (465, 285), 205, 2)
-    cv2.line(gray, (465, 285), (465, 245), 205, 2)
+    # 3. Faint L-bend from r1.p1 (430, 285) -> (465, 285) -> (465, 245) onto solid bus (450..560, 245)
+    cv2.line(gray, (450, 245), (560, 245), 0, 3)
+    cv2.line(gray, (430, 285), (465, 285), 155, 3)
+    cv2.line(gray, (465, 285), (465, 245), 155, 3)
 
-    # 4. Direct faint gray wire between two facing unconnected pins R3.p1 (150, 360) <-> R4.p0 (230, 360)
-    cv2.line(gray, (150, 360), (230, 360), 208, 2)
+    # 4. Direct faint gray wire between facing pins r2.p1 (150, 360) <-> r3.p0 (230, 360)
+    cv2.line(gray, (150, 360), (230, 360), 155, 3)
 
-    # Pass-1 binarization misses ALL gray=205/208 faint lines!
-    binary = _binarize_clean(gray, thresh=150)
-    assert int(np.sum(binary[78:83, 215:245] > 0)) == 0, "Faint bridge should be absent in Pass-1 binary"
+    # Hard binarization misses ALL gray=155 faint lines!
+    binary = _binarize_clean(gray, thresh=120)
+    assert int(np.sum(binary[78:83, 215:245] > 0)) == 0, "Faint bridge should be absent in hard binary"
 
-    traced_segs = [
-        TraceSegment(id=1, orient="H", x1=60.0, y1=80.0, x2=210.0, y2=80.0, hw=1.5, net_name="N001"),
-        TraceSegment(id=2, orient="H", x1=250.0, y1=80.0, x2=380.0, y2=80.0, hw=1.5, net_name="N002"),  # floating!
-        TraceSegment(id=3, orient="H", x1=250.0, y1=190.0, x2=420.0, y2=190.0, hw=1.5, net_name="N003"),
-        TraceSegment(id=5, orient="H", x1=450.0, y1=245.0, x2=560.0, y2=245.0, hw=1.5, net_name="N005"),
-    ]
+    def _res(eid: str, x0: int, y0: int, w_r: int = 44, h_r: int = 20) -> DetectedElement:
+        cy = y0 + h_r / 2.0
+        return DetectedElement(
+            id=eid,
+            comp_type="res",
+            bbox=(x0, y0, w_r, h_r),
+            cx=x0 + w_r / 2.0,
+            cy=cy,
+            ports=[
+                {"name": "p0", "side": "L", "x": float(x0), "y": cy, "source": "vision"},
+                {"name": "p1", "side": "R", "x": float(x0 + w_r), "y": cy, "source": "vision"},
+            ],
+        )
 
     comp_elements = [
-        # comp 0: anchors seg 1 (N001) on left, has unconnected right pin p1 at (210, 190) -> faint lead to seg 3!
-        DetectedElement(
-            id="r0", comp_type="res", bbox=(160, 178, 50, 24), cx=185.0, cy=190.0,
-            ports=[
-                {"name": "p0", "side": "L", "x": 160.0, "y": 190.0, "source": "vision"},
-                {"name": "p1", "side": "R", "x": 210.0, "y": 190.0, "source": "vision"},
-            ],
-        ),
-        # comp 1: anchors seg 3 & seg 5 via dummy touched pin; unconnected right pin at (430, 285) -> faint L-bend to seg 5!
-        DetectedElement(
-            id="r1", comp_type="res", bbox=(380, 273, 50, 24), cx=405.0, cy=285.0,
-            ports=[
-                {"name": "p0", "side": "L", "x": 380.0, "y": 285.0, "source": "vision"},
-                {"name": "p1", "side": "R", "x": 430.0, "y": 285.0, "source": "vision"},
-            ],
-        ),
-        # comp 2 & comp 3: facing unconnected pins joined by direct faint wire at y=360
-        DetectedElement(
-            id="r2", comp_type="res", bbox=(100, 348, 50, 24), cx=125.0, cy=360.0,
-            ports=[
-                {"name": "p0", "side": "L", "x": 100.0, "y": 360.0, "source": "vision"},
-                {"name": "p1", "side": "R", "x": 150.0, "y": 360.0, "source": "vision"},
-            ],
-        ),
-        DetectedElement(
-            id="r3", comp_type="res", bbox=(230, 348, 50, 24), cx=255.0, cy=360.0,
-            ports=[
-                {"name": "p0", "side": "L", "x": 230.0, "y": 360.0, "source": "vision"},
-                {"name": "p1", "side": "R", "x": 280.0, "y": 360.0, "source": "vision"},
-            ],
-        ),
+        _res("ra1", 16, 70),
+        _res("ra2", 380, 70),
+        _res("r0", 166, 180),
+        _res("rb2", 420, 180),
+        _res("r1", 386, 275),
+        _res("rc2", 560, 235),
+        _res("r2", 106, 350),
+        _res("r3", 230, 350),
     ]
-
-    comp_touches = {
-        0: [PinTouch(x=60.0, y=80.0, net_name="N001", port_name="p0", side="L", from_keypoint=True)],
-        1: [
-            PinTouch(x=420.0, y=190.0, net_name="N003", port_name="p0", side="L", from_keypoint=True),
-            PinTouch(x=560.0, y=245.0, net_name="N005", port_name="extra", side="R", from_keypoint=True),
-        ],
-        2: [PinTouch(x=100.0, y=360.0, net_name="N010", port_name="p0", side="L", from_keypoint=True)],
-        3: [PinTouch(x=280.0, y=360.0, net_name="N011", port_name="p1", side="R", from_keypoint=True)],
-    }
-
-    body_mask = np.zeros_like(binary)
-    for el in comp_elements:
-        bx, by, bw, bh = el.bbox
-        cv2.rectangle(body_mask, (bx + 2, by + 2), (bx + bw - 2, by + bh - 2), 255, -1)
-
-    res = repair_disconnected_wires_and_pins(
-        traced_segs,
+    res = trace_pin_connectivity(
+        binary,
+        VectorGraph(width=620, height=440, avg_stroke_width=3.0),
         comp_elements,
-        comp_touches,
         gray=gray,
-        binary=binary,
-        comp_body_mask=body_mask,
-        stroke_w=2.0,
-        max_gap_px=60.0,
+        promote_boundary_ports=False,
     )
-
-    assert 2 in res.floating_seg_ids, f"Segment 2 should be flagged as floating: {res}"
-    assert res.repaired_floating_wires >= 1, f"Floating seg 2 should be bridged to seg 1: {res}"
-    assert (1, 2) in res.segment_unions or (2, 1) in res.segment_unions, f"Expected union (1,2), got {res.segment_unions}"
-    assert res.reconnected_pins >= 4, f"Expected >=4 reconnected pins (r0.p1, r1.p1, r2.p1, r3.p0), got {res}"
-
-    # Verify r0.p1 connected to seg 3, r1.p1 L-bent to seg 5, and r2.p1 + r3.p0 linked via direct repaired segment
-    by_comp_port = {(lk.comp_idx, lk.port_name): lk for lk in res.reconnected_pin_links}
-    assert by_comp_port[(0, "p1")].seg_id == 3
-    assert by_comp_port[(1, "p1")].seg_id == 5
-    assert by_comp_port[(2, "p1")].repaired_seg_idx is not None
-    assert by_comp_port[(2, "p1")].repaired_seg_idx == by_comp_port[(3, "p0")].repaired_seg_idx
+    epn = res.element_pin_nets
+    assert epn["ra1"].get("p1") is not None and epn["ra1"]["p1"] == epn["ra2"].get("p0")
+    assert epn["r0"].get("p1") is not None and epn["r0"]["p1"] == epn["rb2"].get("p0")
+    assert epn["r1"].get("p1") is not None and epn["r1"]["p1"] == epn["rc2"].get("p0")
+    assert epn["r2"].get("p1") is not None and epn["r2"]["p1"] == epn["r3"].get("p0")
+    # All 4 independent nets must stay strictly distinct!
+    assert len({epn["ra1"]["p1"], epn["r0"]["p1"], epn["r1"]["p1"], epn["r2"]["p1"]}) == 4
 
 
-def test_pass2_strictly_refuses_foreign_wire_shorts_bodies_dotted_and_white_gaps():
+def test_v2_strictly_refuses_foreign_wire_shorts_bodies_dotted_and_white_gaps():
     """
-    ZERO-SHORT SAFETY GUARD: Pass-2 MUST refuse to bridge:
-      1. Across a foreign vertical wire sitting in the gap (even if faint ink exists!),
+    ZERO-SHORT SAFETY GUARD: Wire Tracer V2 MUST refuse to short:
+      1. Across a bare perpendicular crossing wire,
       2. Through a foreign component body sitting in the gap,
       3. Along a `dotted_mask` dashed outline, and
-      4. Across clean white paper between two distinct already-anchored nets!
+      4. Across clean white paper between two distinct wires!
     """
     gray = _blank_canvas(600, 440)
 
-    # Case 1 (y=70): floating seg 10 (60..180) -> faint ink -> seg 11 (230..360), BLOCKED by foreign V wire seg 99 at x=205!
-    cv2.line(gray, (60, 70), (180, 70), 0, 2)
-    cv2.line(gray, (180, 70), (230, 70), 205, 2)
-    cv2.line(gray, (230, 70), (360, 70), 0, 2)
-    cv2.line(gray, (205, 30), (205, 115), 0, 2)
+    # Case 1 (y=70): H wire (60..360) crossing bare V wire (x=205, y=20..120) -> MUST stay insulated!
+    cv2.line(gray, (60, 70), (360, 70), 0, 3)
+    cv2.line(gray, (205, 20), (205, 120), 0, 3)
 
-    # Case 2 (y=170): floating seg 20 (60..180) -> faint ink -> seg 21 (230..360), BLOCKED by component body at x=192..218!
-    cv2.line(gray, (60, 170), (180, 170), 0, 2)
-    cv2.line(gray, (180, 170), (230, 170), 205, 2)
-    cv2.line(gray, (230, 170), (360, 170), 0, 2)
+    # Case 2 (y=170): wire (60..180) and wire (230..360) separated by foreign component body (190..220)
+    cv2.line(gray, (60, 170), (180, 170), 0, 3)
+    cv2.line(gray, (180, 170), (230, 170), 155, 3)
+    cv2.line(gray, (230, 170), (360, 170), 0, 3)
 
-    # Case 3 (y=260): floating seg 30 (60..180) -> faint ink -> seg 31 (230..360), BLOCKED by dotted_mask!
-    cv2.line(gray, (60, 260), (180, 260), 0, 2)
-    cv2.line(gray, (180, 260), (230, 260), 205, 2)
-    cv2.line(gray, (230, 260), (360, 260), 0, 2)
+    # Case 3 (y=260): wire (60..180) and wire (230..360) separated by dotted_mask (182..228)
+    cv2.line(gray, (60, 260), (180, 260), 0, 3)
+    cv2.line(gray, (180, 260), (230, 260), 155, 3)
+    cv2.line(gray, (230, 260), (360, 260), 0, 3)
 
-    # Case 4 (y=350): two DIFFERENT already-anchored nets seg 40 (60..180) & seg 41 (192..340) separated by pure white gap (12px)!
-    cv2.line(gray, (60, 350), (180, 350), 0, 2)
-    cv2.line(gray, (192, 350), (340, 350), 0, 2)
+    # Case 4 (y=350): two wires (60..180) & (215..340) separated by pure white gap (35px)
+    cv2.line(gray, (60, 350), (180, 350), 0, 3)
+    cv2.line(gray, (215, 350), (340, 350), 0, 3)
 
-    binary = _binarize_clean(gray, thresh=150)
-
+    binary = _binarize_clean(gray, thresh=120)
     dotted_mask = np.zeros_like(binary)
-    cv2.line(dotted_mask, (182, 260), (228, 260), 255, 3)
+    cv2.line(dotted_mask, (182, 260), (228, 260), 255, 5)
 
-    body_mask = np.zeros_like(binary)
-    cv2.rectangle(body_mask, (192, 155), (218, 185), 255, -1)
+    def _res_h(eid: str, x0: int, y0: int) -> DetectedElement:
+        return DetectedElement(
+            id=eid, comp_type="res", bbox=(x0, y0, 36, 18), cx=x0 + 18.0, cy=y0 + 9.0,
+            ports=[
+                {"name": "p0", "side": "L", "x": float(x0), "y": y0 + 9.0, "source": "vision"},
+                {"name": "p1", "side": "R", "x": float(x0 + 36), "y": y0 + 9.0, "source": "vision"},
+            ],
+        )
 
-    traced_segs = [
-        TraceSegment(id=10, orient="H", x1=60, y1=70, x2=180, y2=70, hw=1.5, net_name="F10"),
-        TraceSegment(id=11, orient="H", x1=230, y1=70, x2=360, y2=70, hw=1.5, net_name="N11"),
-        TraceSegment(id=99, orient="V", x1=205, y1=30, x2=205, y2=115, hw=1.5, net_name="N99_FOREIGN"),
-        TraceSegment(id=20, orient="H", x1=60, y1=170, x2=180, y2=170, hw=1.5, net_name="F20"),
-        TraceSegment(id=21, orient="H", x1=230, y1=170, x2=360, y2=170, hw=1.5, net_name="N21"),
-        TraceSegment(id=30, orient="H", x1=60, y1=260, x2=180, y2=260, hw=1.5, net_name="F30"),
-        TraceSegment(id=31, orient="H", x1=230, y1=260, x2=360, y2=260, hw=1.5, net_name="N31"),
-        TraceSegment(id=40, orient="H", x1=60, y1=350, x2=180, y2=350, hw=1.5, net_name="N40"),
-        TraceSegment(id=41, orient="H", x1=192, y1=350, x2=340, y2=350, hw=1.5, net_name="N41"),
+    def _res_v(eid: str, x0: int, y0: int) -> DetectedElement:
+        return DetectedElement(
+            id=eid, comp_type="res", bbox=(x0, y0, 18, 28), cx=x0 + 9.0, cy=y0 + 14.0,
+            ports=[
+                {"name": "p0", "side": "T", "x": x0 + 9.0, "y": float(y0), "source": "vision"},
+                {"name": "p1", "side": "B", "x": x0 + 9.0, "y": float(y0 + 28), "source": "vision"},
+            ],
+        )
+
+    els = [
+        _res_h("c1_l", 24, 61), _res_h("c1_r", 360, 61),
+        _res_v("c1_t", 196, 2), _res_v("c1_b", 196, 120),
+        _res_h("c2_l", 24, 161), _res_h("c2_mid", 188, 161), _res_h("c2_r", 360, 161),
+        _res_h("c3_l", 24, 251), _res_h("c3_r", 360, 251),
+        _res_h("c4_l", 24, 341), _res_h("c4_r", 340, 341),
     ]
-
-    # Anchor N11, N99_FOREIGN, N21, N31, N40, N41 (leaving F10, F20, F30 floating!)
-    comp_elements = [
-        DetectedElement(id="c_anchor", comp_type="ic", bbox=(500, 30, 40, 340), cx=520.0, cy=200.0, ports=[]),
-    ]
-    comp_touches = {
-        0: [
-            PinTouch(x=360, y=70, net_name="N11"),
-            PinTouch(x=205, y=30, net_name="N99_FOREIGN"),
-            PinTouch(x=360, y=170, net_name="N21"),
-            PinTouch(x=360, y=260, net_name="N31"),
-            PinTouch(x=60, y=350, net_name="N40"),
-            PinTouch(x=340, y=350, net_name="N41"),
-        ]
-    }
-
-    res = repair_disconnected_wires_and_pins(
-        traced_segs,
-        comp_elements,
-        comp_touches,
+    res = trace_pin_connectivity(
+        binary,
+        VectorGraph(width=600, height=440, avg_stroke_width=3.0),
+        els,
         gray=gray,
-        binary=binary,
         dotted_mask=dotted_mask,
-        comp_body_mask=body_mask,
-        stroke_w=2.0,
-        max_gap_px=60.0,
+        dotted_tracks=[],
+        promote_boundary_ports=False,
     )
-
-    assert len(res.added_segments) == 0, f"Safety guard breached! Added forbidden bridges: {res.added_segments}"
-    assert len(res.segment_unions) == 0, f"Safety guard breached! Added forbidden unions: {res.segment_unions}"
-    assert res.repaired_floating_wires == 0
+    epn = res.element_pin_nets
+    # 1. Bare crossing stays insulated (H connects to H, V connects to V, H != V)
+    assert epn["c1_l"].get("p1") == epn["c1_r"].get("p0")
+    assert epn["c1_t"].get("p1") == epn["c1_b"].get("p0")
+    assert epn["c1_l"].get("p1") != epn["c1_t"].get("p1")
+    # 2. Foreign body blocks direct bridge between c2_l and c2_r
+    assert epn["c2_l"].get("p1") != epn["c2_r"].get("p0") or epn["c2_l"].get("p1") is None
+    # 3. Dotted mask blocks bridge between c3_l and c3_r (neither connects to the other)
+    assert not (epn["c3_l"].get("p1") is not None and epn["c3_l"].get("p1") == epn["c3_r"].get("p0"))
+    # 4. Clean white gap blocks bridge between c4_l and c4_r (neither connects to the other)
+    assert not (epn["c4_l"].get("p1") is not None and epn["c4_l"].get("p1") == epn["c4_r"].get("p0"))

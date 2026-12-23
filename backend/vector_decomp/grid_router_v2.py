@@ -2,7 +2,7 @@
 Topology-Preserving Corridor-Guided Orthogonal A* CAD Router (Wire Tracing V2 — Stage 2).
 
 Replaces V1's fragile raw-segment projection, 2-bend reconnection, and aggressive stub-pruning
-healer (`grid_layout.py`) with a clean, deterministic 5-stage CAD router operating strictly on
+healer with a clean, deterministic 5-stage CAD router operating strictly on
 the 16-unit schematic grid:
 
   1. **Clean Placement & Pin Alignment**: grid-aligned multi-pin IC/op-amp synthesis, rare 5+ pin
@@ -42,7 +42,7 @@ from ..common.geometry import UnionFind
 from ..models import ComponentModel, JunctionModel, NetLabelModel, WireModel
 from ..netlist import extract_point_to_net
 from ..vintage_library import GRID_SIZE, get_world_pins
-from .grid_layout import (
+from .grid_placement import (
     _ElbowStraightener,
     _GridWireIndex,
     _LabelEmitter,
@@ -76,7 +76,7 @@ from .ic_geometry import (
 )
 from .magnetic_grouping import attach_extra_ind_spine_taps
 from .schema import AnnotatedTextToken, DetectedElement
-from .wire_mask import (
+from .wire_schema import (
     GraphTraceResult,
     _TRANSISTOR_TYPES,
     _is_global_rail_flag_name,
@@ -2054,6 +2054,7 @@ def project_trace_to_schematic_grid_v2(
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     *,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
+    bind_transistor_fn: Optional[Callable[..., Any]] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
     """
     Stage 2 Topology-Preserving Corridor-Guided Orthogonal A* CAD Router.
@@ -2074,7 +2075,10 @@ def project_trace_to_schematic_grid_v2(
             _build_grid_aligned_ic_geometry(el, comp, px_to_sch)
     attach_extra_ind_spine_taps(trace, comp_elements, components)
     tr_pins = _align_component_orientations_to_trace(
-        trace, comp_elements, components, bind_transistor_fn=_bind_transistor_pins
+        trace,
+        comp_elements,
+        components,
+        bind_transistor_fn=bind_transistor_fn if bind_transistor_fn is not None else _bind_transistor_pins,
     )
 
     comp_pin_tnet = _assign_component_pin_nets(trace, comp_elements, components, tr_pins)

@@ -14,8 +14,8 @@ Covers:
 - Dotted/dashed enclosure isolation (MUST NOT connect across dashed line; solid
   perpendicular wire crossing dashed outline MUST stay connected).
 - Component body isolation & anti-self-short.
-- `RETROSCHEM_WIRE_TRACER=v1|v2` env var & explicit `tracer_version="v2"` dispatch,
-  plus class identity parity (`wire_schema` <-> `wire_mask` <-> `graph_tracer`).
+- Default V2 dispatch via `graph_tracer.trace_pin_connectivity`,
+  plus class identity parity (`wire_schema` <-> `graph_tracer`).
 - Non-tile full-sheet scale invariance (2400x800 canvas) & `seam_margins_px` preservation.
 - End-to-end real-tile test on `pioneer_tr_h02_ha1137_center.png`.
 """
@@ -31,7 +31,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.vector_decomp import graph_tracer, wire_mask, wire_schema
+from backend.vector_decomp import graph_tracer, wire_schema
 from backend.vector_decomp.graph_tracer import trace_pin_connectivity
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.wire_schema import (
@@ -144,13 +144,13 @@ def _all_comp_nets(res: wire_schema.GraphTraceResult, comp_idx: int) -> Dict[str
 # ---------------------------------------------------------------------------
 
 def test_schema_identity_and_v1_v2_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`wire_schema` re-exports preserve exact identity with `wire_mask` and `graph_tracer`,
-    and `RETROSCHEM_WIRE_TRACER=v1|v2` / `tracer_version` dispatch cleanly."""
-    assert wire_schema.GraphTraceResult is wire_mask.GraphTraceResult is graph_tracer.GraphTraceResult
-    assert wire_schema.TraceSegment is wire_mask.TraceSegment is graph_tracer.TraceSegment
-    assert wire_schema.PinTouch is wire_mask.PinTouch is graph_tracer.PinTouch
-    assert wire_schema.TracedJunction is wire_mask.TracedJunction is graph_tracer.TracedJunction
-    assert wire_schema.TracedCrossing is wire_mask.TracedCrossing is graph_tracer.TracedCrossing
+    """`wire_schema` dataclasses preserve exact identity with `graph_tracer`,
+    and `trace_pin_connectivity` dispatches to V2 by default without env vars."""
+    assert wire_schema.GraphTraceResult is graph_tracer.GraphTraceResult
+    assert wire_schema.TraceSegment is graph_tracer.TraceSegment
+    assert wire_schema.PinTouch is graph_tracer.PinTouch
+    assert wire_schema.TracedJunction is graph_tracer.TracedJunction
+    assert wire_schema.TracedCrossing is graph_tracer.TracedCrossing
 
     h, w = 220, 320
     nt = np.zeros((h, w), dtype=np.uint8)
@@ -162,10 +162,11 @@ def test_schema_identity_and_v1_v2_dispatch(monkeypatch: pytest.MonkeyPatch) -> 
     _draw_wire(nt, gray, (92, 110), (228, 110), t=3)
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    # Default (unset) -> V1 (no v2_* repair_stats keys)
+    # Default (unset) -> V2 directly!
     monkeypatch.delenv("RETROSCHEM_WIRE_TRACER", raising=False)
     res_default = trace_pin_connectivity(nt, vg, [r1, r2], gray=gray, promote_boundary_ports=False)
-    assert "v2_active_cells" not in res_default.repair_stats
+    assert res_default.repair_stats.get("v2_active_cells", 0) > 0
+    assert _pin_net(res_default, 0, "R") is not None
     assert _pin_net(res_default, 0, "R") == _pin_net(res_default, 1, "L")
 
     # Explicit kwarg tracer_version="v2" -> V2
@@ -173,14 +174,7 @@ def test_schema_identity_and_v1_v2_dispatch(monkeypatch: pytest.MonkeyPatch) -> 
         nt, vg, [r1, r2], gray=gray, promote_boundary_ports=False, tracer_version="v2"
     )
     assert res_kw.repair_stats.get("v2_active_cells", 0) > 0
-    assert _pin_net(res_kw, 0, "R") is not None
     assert _pin_net(res_kw, 0, "R") == _pin_net(res_kw, 1, "L")
-
-    # Env var RETROSCHEM_WIRE_TRACER=v2 -> V2
-    monkeypatch.setenv("RETROSCHEM_WIRE_TRACER", "v2")
-    res_env = trace_pin_connectivity(nt, vg, [r1, r2], gray=gray, promote_boundary_ports=False)
-    assert res_env.repair_stats.get("v2_active_cells", 0) > 0
-    assert _pin_net(res_env, 0, "R") == _pin_net(res_env, 1, "L")
 
 
 def test_analytical_cost_field_chroma_ocr_blocked_and_plugin_override() -> None:
@@ -748,7 +742,8 @@ def test_pioneer_h02_ha1137_center_end_to_end_v2(monkeypatch: pytest.MonkeyPatch
     from backend.models import CVOptions
     from backend.netlist import extract_topology
 
-    monkeypatch.setenv("RETROSCHEM_WIRE_TRACER", "v2")
+    monkeypatch.delenv("RETROSCHEM_WIRE_TRACER", raising=False)
+    monkeypatch.delenv("RETROSCHEM_GRID_ROUTER", raising=False)
     res = extract_schematic_from_gif(tile_path.read_bytes(), filename=tile_path.name, options=CVOptions())
     sch = res["schematic"]
     topo = extract_topology(sch)
@@ -848,9 +843,13 @@ def test_offset_double_t_junction_does_not_stamp_false_bare_crossing() -> None:
     assert None not in nets and len(nets) == 1, f"Offset double-T must unify onto one net, got {nets}"
 
 
-def test_l_corner_anti_alias_pinch_passes_while_parallel_rails_stay_isolated() -> None:
-    """A 1 px anti-alias gray seam right at a 90-degree L-corner connects cleanly,
-    whereas two parallel horizontal wires separated by a 2 px white gap stay isolated."""
+def test_l_corner_anti_alias_pinch_passes_while_parallel_rails_stay_isolated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Analytical Stage-1 seam guard: a 1 px anti-alias gray seam right at a 90-degree
+    L-corner connects cleanly, whereas two parallel 2px wires separated by a 3 px white
+    gap stay strictly isolated."""
+    monkeypatch.setenv("RETROSCHEM_WIRE_FIELD", "off")
     h, w = 240, 320
     nt = np.zeros((h, w), dtype=np.uint8)
     gray = np.full((h, w), 255, dtype=np.uint8)

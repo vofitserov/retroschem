@@ -858,14 +858,18 @@ def _seed_all_terminals(
                 )
             )
 
-    # 3. Net flags (seed ONLY single nearest clear ink cell within <= 22px so a single-pin
-    #    component wired solely to a net flag traces cleanly without bridging separate wires!)
+    # 3. Net flags (seed ONLY single nearest clear wire-ink cell within <= 24px, preferring
+    #    wire ink outside text boxes so un-erased flag glyph specks never steal the seed!)
+    flag_wire_px = (cf.ink_px >= 0.45) if cf.ink_px is not None else (solid_bin > 0)
     for nf_idx, nf in enumerate(net_flags):
         fx, fy = float(nf["cx"]), float(nf["cy"])
-        r_f = 22
+        r_f = 24
         x0_f, x1_f = max(0, int(round(fx)) - r_f), min(w, int(round(fx)) + r_f + 1)
         y0_f, y1_f = max(0, int(round(fy)) - r_f), min(h, int(round(fy)) + r_f + 1)
-        sub_f = (solid_bin[y0_f:y1_f, x0_f:x1_f] > 0) & (~blocked_px[y0_f:y1_f, x0_f:x1_f]) & (comp_owner[y0_f:y1_f, x0_f:x1_f] == -1)
+        base_f = flag_wire_px[y0_f:y1_f, x0_f:x1_f] & (~blocked_px[y0_f:y1_f, x0_f:x1_f]) & (comp_owner[y0_f:y1_f, x0_f:x1_f] == -1)
+        sub_f = base_f & (~text_box_px[y0_f:y1_f, x0_f:x1_f])
+        if not np.any(sub_f):
+            sub_f = base_f
         if not np.any(sub_f):
             continue
         ys_f, xs_f = np.nonzero(sub_f)
@@ -877,7 +881,7 @@ def _seed_all_terminals(
         for idx_k in order[:16]:
             bx_f, by_f = float(pxs[idx_k]), float(pys[idx_k])
             r, c = px_to_lat(bx_f, by_f, stride, lh, lw)
-            if cf.comp_body_lat[r, c] or blocked_lat[r, c] or no_sw[r, c]:
+            if cf.comp_body_lat[r, c] or blocked_lat[r, c] or no_sw[r, c] or cf.ink_support[r, c] < 0.25:
                 continue
             best_rc = (r, c)
             break
