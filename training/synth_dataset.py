@@ -65,8 +65,15 @@ IND_PIN_NAMES: Tuple[str, ...] = ("p0", "p1", "tap1", "tap2")
 COIL_ROT_TO_DEG: Dict[str, int] = {"R0": 0, "R90": 90, "R180": 180, "R270": 270}
 COIL_DEG_TO_ROT: Dict[int, str] = {0: "R0", 90: "R90", 180: "R180", 270: "R270"}
 
-# Stage 3 Wire-Field GT Mask contract: 5 binary uint8 {0, 255} channels plus `comp_body_mask`.
-WIRE_MASK_CHANNELS: Tuple[str, ...] = ("wire_H", "wire_V", "wire_diag", "junction", "crossing")
+# Stage 3 Wire-Field GT Mask contract: 6 binary uint8 {0, 255} channels plus `comp_body_mask`.
+WIRE_MASK_CHANNELS: Tuple[str, ...] = (
+    "wire_H",
+    "wire_V",
+    "wire_diag",
+    "junction",
+    "crossing",
+    "non_wire_outline",
+)
 COMP_BODY_EXCLUDED_TYPES: frozenset = frozenset(
     {"junction", "crossing", "gnd", "cap_plus", "ic_pin", "ext_port"}
 )
@@ -541,15 +548,27 @@ def random_component_label(comp_type: str, idx: int, style: str, rng: random.Ran
 # 18 Multi-Style Symbol Renderers (all draw via LocalDraw, exact pins & bbox!)
 # ---------------------------------------------------------------------------
 
-def render_res(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+def render_res(
+    img,
+    cx,
+    cy,
+    orient,
+    style,
+    stroke,
+    ink,
+    rng: random.Random,
+    *,
+    variant: Optional[str] = None,
+) -> PlacedSymbol:
     rot = 0 if orient == "H" else 90
     ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
-    if style == "pioneer":
-        variant = rng.choices(["pioneer_zig", "us_zig", "pot"], weights=[0.74, 0.12, 0.14])[0]
-    elif style == "classic_gif":
-        variant = rng.choices(["iec_rect", "us_zig", "pot"], weights=[0.52, 0.38, 0.10])[0]
-    else:
-        variant = rng.choices(["pioneer_zig", "us_zig", "iec_rect", "pot"], weights=[0.42, 0.22, 0.20, 0.16])[0]
+    if variant is None:
+        if style == "pioneer":
+            variant = rng.choices(["pioneer_zig", "us_zig", "pot"], weights=[0.74, 0.12, 0.14])[0]
+        elif style == "classic_gif":
+            variant = rng.choices(["iec_rect", "us_zig", "pot"], weights=[0.52, 0.38, 0.10])[0]
+        else:
+            variant = rng.choices(["pioneer_zig", "us_zig", "iec_rect", "pot"], weights=[0.42, 0.22, 0.20, 0.16])[0]
 
     extra_pins = []
     if variant == "iec_rect":
@@ -620,18 +639,31 @@ def render_res(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> P
     bx1, by1, bx2, by2 = ld.box_from_local(-hl - stub - 2, by_lo, hl + stub + 2, by_hi)
     p0, p1 = ld.pt(-hl - stub, 0.0), ld.pt(hl + stub, 0.0)
     d0, d1 = ld.vec(-1, 0), ld.vec(1, 0)
-    return PlacedSymbol("res", bx1, by1, bx2, by2, [p0, p1], [d0, d1], extra_pins=extra_pins, orient=orient)
+    lhint = "pot" if variant == "pot" else ""
+    return PlacedSymbol("res", bx1, by1, bx2, by2, [p0, p1], [d0, d1], extra_pins=extra_pins, label_hint=lhint, orient=orient)
 
 
-def render_cap(img, cx, cy, orient, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+def render_cap(
+    img,
+    cx,
+    cy,
+    orient,
+    style,
+    stroke,
+    ink,
+    rng: random.Random,
+    *,
+    variant: Optional[str] = None,
+) -> PlacedSymbol:
     rot = 0 if orient == "H" else 90
     ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=ink)
-    if style == "pioneer":
-        variant = rng.choices(["thick", "thin", "var_arrow", "var_tbar"], weights=[0.66, 0.14, 0.10, 0.10])[0]
-    elif style == "classic_gif":
-        variant = rng.choices(["thick", "thin", "var_arrow"], weights=[0.42, 0.50, 0.08])[0]
-    else:
-        variant = rng.choices(["thick", "thin", "var_arrow", "var_tbar"], weights=[0.45, 0.25, 0.15, 0.15])[0]
+    if variant is None:
+        if style == "pioneer":
+            variant = rng.choices(["thick", "thin", "var_arrow", "var_tbar"], weights=[0.66, 0.14, 0.10, 0.10])[0]
+        elif style == "classic_gif":
+            variant = rng.choices(["thick", "thin", "var_arrow"], weights=[0.42, 0.50, 0.08])[0]
+        else:
+            variant = rng.choices(["thick", "thin", "var_arrow", "var_tbar"], weights=[0.45, 0.25, 0.15, 0.15])[0]
 
     plate_h = rng.uniform(22, 36)
     hh = plate_h * 0.5
@@ -886,15 +918,27 @@ def _draw_dashed_local_line(
     thickness: int,
     dash_len: float = 10.0,
     gap_len: float = 6.5,
+    *,
+    outline_mask: Optional[np.ndarray] = None,
 ) -> None:
     dist = math.hypot(x1 - x0, y1 - y0)
     if dist < 2.0:
         return
     ux, uy = (x1 - x0) / dist, (y1 - y0) / dist
+    t_int = max(1, int(round(thickness)))
     pos = 0.0
     while pos < dist:
         e = min(dist, pos + dash_len)
-        ld.line(x0 + ux * pos, y0 + uy * pos, x0 + ux * e, y0 + uy * e, thickness=thickness)
+        ld.line(x0 + ux * pos, y0 + uy * pos, x0 + ux * e, y0 + uy * e, thickness=t_int)
+        if outline_mask is not None:
+            cv2.line(
+                outline_mask,
+                ld.ipt(x0 + ux * pos, y0 + uy * pos),
+                ld.ipt(x0 + ux * e, y0 + uy * e),
+                255,
+                t_int,
+                cv2.LINE_8,
+            )
         pos = e + gap_len
 
 
@@ -1268,6 +1312,7 @@ def render_transformer_assembly(
     base_rot_deg: Optional[int] = None,
     force_tap_counts: Optional[Sequence[int]] = None,
     triple_parallel_mode: Optional[bool] = None,
+    outline_mask: Optional[np.ndarray] = None,
 ) -> Tuple[List[PlacedSymbol], List[WireSeg], Tuple[float, float, float, float]]:
     """Render a realistic 2-winding or 3-winding transformer / IF can emitting ONLY
     independent `ind` (`class 3`) winding symbols (ZERO class 4 `transformer` boxes!)
@@ -1604,13 +1649,13 @@ def render_transformer_assembly(
         sy1 = asm_ly_min - 8.0
         sx2 = asm_lx_max + 8.0
         sy2 = asm_ly_max + 8.0
-        dash_l = rng.uniform(10.0, 15.0)
-        gap_l = rng.uniform(6.0, 9.5)
-        st = max(1, stroke)
-        _draw_dashed_local_line(ld_asm, sx1, sy1, sx2, sy1, st, dash_len=dash_l, gap_len=gap_l)
-        _draw_dashed_local_line(ld_asm, sx2, sy1, sx2, sy2, st, dash_len=dash_l, gap_len=gap_l)
-        _draw_dashed_local_line(ld_asm, sx2, sy2, sx1, sy2, st, dash_len=dash_l, gap_len=gap_l)
-        _draw_dashed_local_line(ld_asm, sx1, sy2, sx1, sy1, st, dash_len=dash_l, gap_len=gap_l)
+        dash_l = rng.uniform(8.5, 22.0)
+        gap_l = rng.uniform(4.5, 13.0)
+        st = max(1, min(5, stroke + rng.choice([0, 0, 1])))
+        _draw_dashed_local_line(ld_asm, sx1, sy1, sx2, sy1, st, dash_len=dash_l, gap_len=gap_l, outline_mask=outline_mask)
+        _draw_dashed_local_line(ld_asm, sx2, sy1, sx2, sy2, st, dash_len=dash_l, gap_len=gap_l, outline_mask=outline_mask)
+        _draw_dashed_local_line(ld_asm, sx2, sy2, sx1, sy2, st, dash_len=dash_l, gap_len=gap_l, outline_mask=outline_mask)
+        _draw_dashed_local_line(ld_asm, sx1, sy2, sx1, sy1, st, dash_len=dash_l, gap_len=gap_l, outline_mask=outline_mask)
         asm_lx_min, asm_ly_min, asm_lx_max, asm_ly_max = sx1 - 3.0, sy1 - 3.0, sx2 + 3.0, sy2 + 3.0
 
     asm_box = ld_asm.box_from_local(asm_lx_min, asm_ly_min, asm_lx_max, asm_ly_max)
@@ -2668,11 +2713,21 @@ def render_voltage(img, cx, cy, orient, style, stroke, ink, rng: random.Random) 
     )
 
 
-def render_gnd(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSymbol:
+def render_gnd(
+    img,
+    cx,
+    cy,
+    style,
+    stroke,
+    ink,
+    rng: random.Random,
+    *,
+    rot_deg: Optional[int] = None,
+) -> PlacedSymbol:
     """Render ground symbol: Pioneer chassis-rake (////), classic 3-bar earth, or triangle ground.
     kp0 = gnd terminal at top of stem.
     """
-    rot = rng.choices([0, 90, 270], weights=[0.90, 0.05, 0.05])[0]
+    rot = rng.choices([0, 90, 270], weights=[0.90, 0.05, 0.05])[0] if rot_deg is None else (int(rot_deg) % 360)
     gnd_ink = (205, 85, 30) if (style == "yamaha" and rng.random() < 0.25) else ink
     ld = LocalDraw(img, cx, cy, rot_deg=rot, ink=gnd_ink)
 
@@ -2737,7 +2792,13 @@ def render_gnd(img, cx, cy, style, stroke, ink, rng: random.Random) -> PlacedSym
 # Background & Hard-Negative Distractors
 # ---------------------------------------------------------------------------
 
-def draw_halftone_stipple_bands(img: np.ndarray, rng: random.Random):
+def draw_halftone_stipple_bands(
+    img: np.ndarray,
+    rng: random.Random,
+    *,
+    outline_mask: Optional[np.ndarray] = None,
+    allow_border_lines: bool = False,
+):
     """Draw authentic Pioneer-style regular 2x2 stipple dot shading bands behind circuit ink!"""
     H, W = img.shape[:2]
     n_bands = rng.choices([1, 2, 3], weights=[0.40, 0.45, 0.15])[0]
@@ -2752,9 +2813,12 @@ def draw_halftone_stipple_bands(img: np.ndarray, rng: random.Random):
             x0 = rng.randint(12, max(13, W - band_w - 12))
             x1 = min(W, x0 + band_w)
             y0, y1 = 0, H
-            if rng.random() < 0.25:
+            if allow_border_lines and rng.random() < 0.25:
                 cv2.line(img, (x0, 0), (x0, H), (25, 25, 25), 2)
                 cv2.line(img, (x1 - 1, 0), (x1 - 1, H), (25, 25, 25), 2)
+                if outline_mask is not None:
+                    cv2.line(outline_mask, (x0, 0), (x0, H), 255, 2, cv2.LINE_8)
+                    cv2.line(outline_mask, (x1 - 1, 0), (x1 - 1, H), 255, 2, cv2.LINE_8)
         else:
             y0 = rng.randint(12, max(13, H - band_w - 12))
             y1 = min(H, y0 + band_w)
@@ -2784,38 +2848,169 @@ def draw_halftone_stipple_bands(img: np.ndarray, rng: random.Random):
             _stamp(yy, xx)
 
 
-def draw_dashdot_line(img: np.ndarray, x1: int, y1: int, x2: int, y2: int, thickness: int, ink: Tuple[int, int, int]):
-    """Draw authentic Pioneer `- . - . -` PCB module perimeter border line."""
+_HYPHENATED_VINTAGE_LABELS: Tuple[str, ...] = (
+    "CCT-IF-",
+    "R43-A",
+    "AF-AMP-1",
+    "RF-MIX-",
+    "IF-10.7M",
+    "VR1-A",
+    "VR2-B",
+    "S2-B",
+    "Q13-E",
+    "L-CH-OUT",
+    "R-CH-IN",
+    "C104-B",
+    "T103-1",
+    "PWR-AMP-",
+    "FM-DET-",
+    "EQ-AMP-A",
+)
+
+_TERMINAL_POST_LABELS: Tuple[str, ...] = (
+    "PIN_30", "PIN_1", "PIN_8", "E1", "IN1", "E2", "IN2", "OUT1",
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "14", "15", "16",
+    "20", "22", "25", "28", "30", "31", "34", "36", "IN", "OUT", "+B", "GND",
+)
+
+
+def _line_collides_parallel_wires(
+    coord: float,
+    is_vertical: bool,
+    span_lo: float,
+    span_hi: float,
+    wires: Sequence[WireSeg],
+    half_thick: float,
+    margin: float = 10.0,
+) -> bool:
+    """Return True if a vertical (`is_vertical=True`) or horizontal line at `coord` spanning
+    `[span_lo, span_hi]` overlaps any parallel electrical wire within `half_thick + w.t/2 + margin`.
+    """
+    target_ch = 1 if is_vertical else 0
+    for w in wires:
+        if w.wire_channel != target_ch:
+            continue
+        if is_vertical:
+            w_coord = 0.5 * (w.x1 + w.x2)
+            w_lo, w_hi = min(w.y1, w.y2), max(w.y1, w.y2)
+        else:
+            w_coord = 0.5 * (w.y1 + w.y2)
+            w_lo, w_hi = min(w.x1, w.x2), max(w.x1, w.x2)
+        if w_hi < span_lo - 6.0 or w_lo > span_hi + 6.0:
+            continue
+        if abs(w_coord - coord) <= (half_thick + 0.5 * float(w.thickness) + margin):
+            return True
+    return False
+
+
+def _line_collides_boxes(
+    coord: float,
+    is_vertical: bool,
+    span_lo: float,
+    span_hi: float,
+    boxes: Sequence[Tuple[float, float, float, float]],
+    half_thick: float,
+    margin: float = 4.0,
+) -> bool:
+    pad = half_thick + margin
+    for bx1, by1, bx2, by2 in boxes:
+        if is_vertical:
+            if (by2 >= span_lo and by1 <= span_hi) and (bx1 - pad <= coord <= bx2 + pad):
+                return True
+        else:
+            if (bx2 >= span_lo and bx1 <= span_hi) and (by1 - pad <= coord <= by2 + pad):
+                return True
+    return False
+
+
+def _find_clear_coord(
+    preferred: int,
+    lo: int,
+    hi: int,
+    is_vertical: bool,
+    span_lo: float,
+    span_hi: float,
+    wires: Sequence[WireSeg],
+    boxes: Sequence[Tuple[float, float, float, float]],
+    thickness: float,
+    *,
+    margin: float = 10.0,
+    check_boxes: bool = True,
+) -> Optional[int]:
+    """Find an integer coordinate in `[lo, hi]` closest to `preferred` that is strictly clear
+    of parallel wires (and optionally `boxes`).
+    """
+    if lo > hi:
+        return None
+    half_t = 0.5 * float(max(1, int(round(thickness))))
+    pref = max(lo, min(hi, int(preferred)))
+    max_delta = max(pref - lo, hi - pref)
+    for d in range(0, max_delta + 1, 2):
+        cands = [pref] if d == 0 else [pref - d, pref + d]
+        for c in cands:
+            if c < lo or c > hi:
+                continue
+            if _line_collides_parallel_wires(float(c), is_vertical, span_lo, span_hi, wires, half_t, margin=margin):
+                continue
+            if check_boxes and _line_collides_boxes(float(c), is_vertical, span_lo, span_hi, boxes, half_t, margin=3.0):
+                continue
+            return int(c)
+    return None
+
+
+def draw_dashdot_line(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    thickness: int,
+    ink: Tuple[int, int, int],
+    *,
+    dash_len: float = 26.0,
+    gap: float = 9.0,
+    dot_len: float = 3.5,
+    double_dot: bool = False,
+    phase: float = 0.0,
+    outline_mask: Optional[np.ndarray] = None,
+):
+    """Draw authentic Pioneer `- . - . -` or bold `━━ · ━━` PCB/board divider line onto `img`
+    and pixel-for-pixel onto `outline_mask` (when provided).
+    """
     dist = math.hypot(x2 - x1, y2 - y1)
     if dist < 2:
         return
     ux, uy = (x2 - x1) / dist, (y2 - y1) / dist
-    pos = 0.0
-    dash_len = 26.0
-    gap = 9.0
-    dot_len = 3.5
+    t_int = max(1, int(round(thickness)))
+    dot_l = max(2.0, float(dot_len))
+    period = dash_len + gap + (2.0 * (dot_l + gap) if double_dot else (dot_l + gap))
+    ph = float(phase) % max(1e-3, period)
+    pos = ph - period if ph > 0.0 else 0.0
+
+    def _seg(a: float, b: float) -> None:
+        sa = max(0.0, a)
+        sb = min(dist, b)
+        if sb <= sa:
+            return
+        p0 = (int(round(x1 + ux * sa)), int(round(y1 + uy * sa)))
+        p1 = (int(round(x1 + ux * sb)), int(round(y1 + uy * sb)))
+        cv2.line(img, p0, p1, ink, t_int, cv2.LINE_AA)
+        if outline_mask is not None:
+            cv2.line(outline_mask, p0, p1, 255, t_int, cv2.LINE_8)
+
     while pos < dist:
-        e1 = min(dist, pos + dash_len)
-        cv2.line(
-            img,
-            (int(round(x1 + ux * pos)), int(round(y1 + uy * pos))),
-            (int(round(x1 + ux * e1)), int(round(y1 + uy * e1))),
-            ink,
-            thickness,
-            cv2.LINE_AA,
-        )
-        pos = e1 + gap
-        if pos < dist:
-            e2 = min(dist, pos + dot_len)
-            cv2.line(
-                img,
-                (int(round(x1 + ux * pos)), int(round(y1 + uy * pos))),
-                (int(round(x1 + ux * e2)), int(round(y1 + uy * e2))),
-                ink,
-                thickness,
-                cv2.LINE_AA,
-            )
-            pos = e2 + gap
+        e1 = pos + dash_len
+        _seg(pos, e1)
+        cur = e1 + gap
+        if cur < dist:
+            e2 = cur + dot_l
+            _seg(cur, e2)
+            cur = e2 + gap
+        if double_dot and cur < dist:
+            e3 = cur + dot_l
+            _seg(cur, e3)
+            cur = e3 + gap
+        pos = cur
 
 
 def draw_dashed_line(
@@ -2824,28 +3019,35 @@ def draw_dashed_line(
     y1: int,
     x2: int,
     y2: int,
-    thickness: int,
+    thickness: float,
     ink: Tuple[int, int, int],
     dash_len: float = 16.0,
     gap_len: float = 10.0,
+    *,
+    phase: float = 0.0,
+    outline_mask: Optional[np.ndarray] = None,
 ):
-    """Draw periodic `- - - - -` dashed subcircuit/shield enclosure line."""
+    """Draw periodic `- - - - -` dashed subcircuit/shield/ganging line onto `img` and
+    pixel-for-pixel onto `outline_mask` (when provided).
+    """
     dist = math.hypot(x2 - x1, y2 - y1)
     if dist < 2:
         return
     ux, uy = (x2 - x1) / dist, (y2 - y1) / dist
-    pos = 0.0
+    t_int = max(1, int(round(thickness)))
+    period = max(2.0, float(dash_len) + float(gap_len))
+    ph = float(phase) % period
+    pos = ph - period if ph > 0.0 else 0.0
     while pos < dist:
-        e1 = min(dist, pos + dash_len)
-        cv2.line(
-            img,
-            (int(round(x1 + ux * pos)), int(round(y1 + uy * pos))),
-            (int(round(x1 + ux * e1)), int(round(y1 + uy * e1))),
-            ink,
-            thickness,
-            cv2.LINE_AA,
-        )
-        pos = e1 + gap_len
+        sa = max(0.0, pos)
+        sb = min(dist, pos + dash_len)
+        if sb > sa:
+            p0 = (int(round(x1 + ux * sa)), int(round(y1 + uy * sa)))
+            p1 = (int(round(x1 + ux * sb)), int(round(y1 + uy * sb)))
+            cv2.line(img, p0, p1, ink, t_int, cv2.LINE_AA)
+            if outline_mask is not None:
+                cv2.line(outline_mask, p0, p1, 255, t_int, cv2.LINE_8)
+        pos += period
 
 
 def draw_dotted_line(
@@ -2857,8 +3059,12 @@ def draw_dotted_line(
     radius: int,
     ink: Tuple[int, int, int],
     step: float = 10.0,
+    *,
+    outline_mask: Optional[np.ndarray] = None,
 ):
-    """Draw periodic `· · · · ·` dotted subcircuit/shield border line."""
+    """Draw periodic `· · · · ·` dotted subcircuit/shield border line onto `img` and
+    pixel-for-pixel onto `outline_mask` (when provided).
+    """
     dist = math.hypot(x2 - x1, y2 - y1)
     if dist < 2:
         return
@@ -2869,6 +3075,8 @@ def draw_dotted_line(
         px = int(round(x1 + ux * pos))
         py = int(round(y1 + uy * pos))
         cv2.circle(img, (px, py), r, ink, -1, cv2.LINE_AA)
+        if outline_mask is not None:
+            cv2.circle(outline_mask, (px, py), r, 255, -1, cv2.LINE_8)
         pos += step
 
 
@@ -2879,30 +3087,737 @@ def draw_enclosure_box(
     x1: int,
     y1: int,
     kind: str,
+    thickness: float,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    sides: Optional[Sequence[str]] = None,
+    dash_len: Optional[float] = None,
+    gap_len: Optional[float] = None,
+    step: Optional[float] = None,
+    outline_mask: Optional[np.ndarray] = None,
+):
+    """Draw a closed or open dotted, dashed, or dash-dot module/shield enclosure rectangle
+    onto `img` and pixel-for-pixel onto `outline_mask` (when provided).
+    """
+    active_sides = tuple(sides) if sides is not None else ("top", "bottom", "left", "right")
+    segs = {
+        "top": (x0, y0, x1, y0),
+        "bottom": (x0, y1, x1, y1),
+        "left": (x0, y0, x0, y1),
+        "right": (x1, y0, x1, y1),
+    }
+    t_int = max(1, int(round(thickness)))
+    if kind == "dotted":
+        st = float(step) if step is not None else rng.uniform(7.5, 14.5)
+        r = max(1, min(3, t_int // 2 + 1))
+        for sname in active_sides:
+            if sname in segs:
+                draw_dotted_line(img, *segs[sname], r, ink, step=st, outline_mask=outline_mask)
+    elif kind == "dashed":
+        dl = float(dash_len) if dash_len is not None else rng.uniform(8.0, 45.0)
+        gl = float(gap_len) if gap_len is not None else rng.uniform(4.0, 22.0)
+        for sname in active_sides:
+            if sname in segs:
+                draw_dashed_line(img, *segs[sname], t_int, ink, dash_len=dl, gap_len=gl, outline_mask=outline_mask)
+    else:
+        dl = float(dash_len) if dash_len is not None else rng.uniform(16.0, 38.0)
+        gl = float(gap_len) if gap_len is not None else rng.uniform(6.0, 15.0)
+        dot_l = max(2.5, t_int * rng.uniform(0.7, 1.1))
+        dbl = rng.random() < 0.20
+        for sname in active_sides:
+            if sname in segs:
+                draw_dashdot_line(
+                    img, *segs[sname], t_int, ink,
+                    dash_len=dl, gap=gl, dot_len=dot_l, double_dot=dbl, outline_mask=outline_mask,
+                )
+
+
+def draw_heavy_divider_bar(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    thickness: int,
+    ink: Tuple[int, int, int],
+    *,
+    double_rule: bool = False,
+    outline_mask: Optional[np.ndarray] = None,
+) -> None:
+    """Draw a heavy `8..12 px` solid PCB/sheet divider bar (Yamaha CR-620 style), optionally
+    paired with a thinner parallel double-rule accent, pixel-exact on `img` & `outline_mask`.
+    """
+    t = max(6, int(round(thickness)))
+    cv2.line(img, (x1, y1), (x2, y2), ink, t, cv2.LINE_AA)
+    if outline_mask is not None:
+        cv2.line(outline_mask, (x1, y1), (x2, y2), 255, t, cv2.LINE_8)
+    if double_rule:
+        off = t // 2 + 5
+        t2 = max(2, t // 4)
+        if abs(y2 - y1) <= abs(x2 - x1):
+            # Horizontal bar -> parallel thin rule offset vertically
+            ry = y1 + off if y1 + off < img.shape[0] - 4 else y1 - off
+            cv2.line(img, (x1, ry), (x2, ry), ink, t2, cv2.LINE_AA)
+            if outline_mask is not None:
+                cv2.line(outline_mask, (x1, ry), (x2, ry), 255, t2, cv2.LINE_8)
+        else:
+            rx = x1 + off if x1 + off < img.shape[1] - 4 else x1 - off
+            cv2.line(img, (rx, y1), (rx, y2), ink, t2, cv2.LINE_AA)
+            if outline_mask is not None:
+                cv2.line(outline_mask, (rx, y1), (rx, y2), 255, t2, cv2.LINE_8)
+
+
+def draw_callout_box(
+    img: np.ndarray,
+    cx: int,
+    cy: int,
+    text: str,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    border_ink: Optional[Tuple[int, int, int]] = None,
+    thickness: int = 2,
+    font_size: int = 14,
+    bold: bool = True,
+    hollow: bool = False,
+    outline_mask: Optional[np.ndarray] = None,
+) -> Tuple[int, int, int, int]:
+    """Draw a decorative title or DC voltage callout box (`[3V]`, `[0.7V]`, `[FM IF]`) whose
+    solid rectangular border frame is rasterized onto `outline_mask`, while interior text glyphs
+    stay `0` in `outline_mask`.
+    """
+    H, W = img.shape[:2]
+    bcol = ink if border_ink is None else border_ink
+    t_int = max(2, min(4, int(round(thickness))))
+    bw = max(36, int(round(len(text) * (font_size * 0.68) + 14)))
+    bh = max(20, int(round(font_size + 10)))
+    x0 = max(4, min(W - bw - 4, int(cx - bw // 2)))
+    y0 = max(4, min(H - bh - 4, int(cy - bh // 2)))
+    x1 = x0 + bw
+    y1 = y0 + bh
+    if not hollow:
+        cv2.rectangle(img, (x0, y0), (x1, y1), (255, 255, 255), -1)
+    cv2.rectangle(img, (x0, y0), (x1, y1), bcol, t_int, cv2.LINE_AA)
+    if outline_mask is not None:
+        cv2.rectangle(outline_mask, (x0, y0), (x1, y1), 255, t_int, cv2.LINE_8)
+    draw_text_pil_or_cv(
+        img, text, (x0 + x1) // 2, (y0 + y1) // 2,
+        size=font_size, bold=bold, ink=bcol, rng=rng, center=True,
+    )
+    return (x0, y0, x1, y1)
+
+
+def draw_mechanical_ganging_line(
+    img: np.ndarray,
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
     thickness: int,
     ink: Tuple[int, int, int],
     rng: random.Random,
-):
-    """Draw a dotted, dashed, or dash-dot enclosure rectangle (hard background clutter)."""
-    if kind == "dotted":
-        step = rng.uniform(8.0, 14.0)
-        r = max(1, min(3, thickness // 2 + 1))
-        draw_dotted_line(img, x0, y0, x1, y0, r, ink, step=step)
-        draw_dotted_line(img, x0, y1, x1, y1, r, ink, step=step)
-        draw_dotted_line(img, x0, y0, x0, y1, r, ink, step=step)
-        draw_dotted_line(img, x1, y0, x1, y1, r, ink, step=step)
-    elif kind == "dashed":
-        dl = rng.uniform(11.0, 22.0)
-        gl = rng.uniform(7.0, 14.0)
-        draw_dashed_line(img, x0, y0, x1, y0, thickness, ink, dash_len=dl, gap_len=gl)
-        draw_dashed_line(img, x0, y1, x1, y1, thickness, ink, dash_len=dl, gap_len=gl)
-        draw_dashed_line(img, x0, y0, x0, y1, thickness, ink, dash_len=dl, gap_len=gl)
-        draw_dashed_line(img, x1, y0, x1, y1, thickness, ink, dash_len=dl, gap_len=gl)
+    *,
+    double: bool = False,
+    jog: bool = False,
+    outline_mask: Optional[np.ndarray] = None,
+) -> List[Tuple[int, int, int, int]]:
+    """Draw a dashed mechanical ganging link between two variable resistors/capacitors/switches
+    onto `img` and pixel-for-pixel onto `outline_mask`. Returns drawn segment list `(x1,y1,x2,y2)`.
+    """
+    x1, y1 = int(round(p1[0])), int(round(p1[1]))
+    x2, y2 = int(round(p2[0])), int(round(p2[1]))
+    dl = rng.uniform(8.0, 18.0)
+    gl = rng.uniform(5.0, 12.0)
+    t_int = max(1, min(3, int(round(thickness))))
+    segs: List[Tuple[int, int, int, int]] = []
+    if jog and abs(x2 - x1) >= 16 and abs(y2 - y1) >= 16:
+        if rng.random() < 0.5:
+            segs.extend([(x1, y1, x2, y1), (x2, y1, x2, y2)])
+        else:
+            segs.extend([(x1, y1, x1, y2), (x1, y2, x2, y2)])
     else:
-        draw_dashdot_line(img, x0, y0, x1, y0, thickness, ink)
-        draw_dashdot_line(img, x0, y1, x1, y1, thickness, ink)
-        draw_dashdot_line(img, x0, y0, x0, y1, thickness, ink)
-        draw_dashdot_line(img, x1, y0, x1, y1, thickness, ink)
+        segs.append((x1, y1, x2, y2))
+
+    drawn: List[Tuple[int, int, int, int]] = []
+    for sx1, sy1, sx2, sy2 in segs:
+        draw_dashed_line(img, sx1, sy1, sx2, sy2, t_int, ink, dash_len=dl, gap_len=gl, outline_mask=outline_mask)
+        drawn.append((sx1, sy1, sx2, sy2))
+        if double:
+            dx, dy = sx2 - sx1, sy2 - sy1
+            d = math.hypot(dx, dy) or 1.0
+            nx, ny = -dy / d * 4.0, dx / d * 4.0
+            ox1, oy1 = int(round(sx1 + nx)), int(round(sy1 + ny))
+            ox2, oy2 = int(round(sx2 + nx)), int(round(sy2 + ny))
+            draw_dashed_line(img, ox1, oy1, ox2, oy2, t_int, ink, dash_len=dl, gap_len=gl, outline_mask=outline_mask)
+            drawn.append((ox1, oy1, ox2, oy2))
+    return drawn
+
+
+def draw_dashdot_board_divider(
+    img: np.ndarray,
+    wires: List[WireSeg],
+    occupied_boxes: List[Tuple[float, float, float, float]],
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    orient: Optional[str] = None,
+    preferred_coord: Optional[int] = None,
+    coord_range: Optional[Tuple[int, int]] = None,
+    thickness: Optional[int] = None,
+    base_stroke: int = 2,
+    with_terminal_posts: Optional[bool] = None,
+    ensure_perp_crossings: int = 2,
+    outline_mask: Optional[np.ndarray] = None,
+    exclusion_discs: Optional[List[Tuple[float, float, float]]] = None,
+    hollow_post_discs: Optional[List[Tuple[float, float, float]]] = None,
+    strict_guard_boxes: Optional[Sequence[Tuple[float, float, float, float]]] = None,
+) -> Optional[Dict[str, object]]:
+    """Draw a Pioneer/Yamaha-style H or V dash-dot board divider (`— · — · —` or bold `━━ · ━━`,
+    stroke width 2–9 px), strictly clear of parallel electrical wires, with optional:
+      - Perpendicular solid signal wires crossing directly over the divider (phase-aligned so
+        at least one solid wire crosses a drawn dash: `wire_perp=255` & `non_wire_outline=255`,
+        parallel wire channel = `0`!)
+      - Collinear hollow `terminal_post` circles sitting directly on the dash-dot divider with
+        solid perpendicular wires entering up to their rims!
+    """
+    H, W = img.shape[:2]
+    ori = orient if orient in ("H", "V") else rng.choice(["V", "H"])
+    is_vert = (ori == "V")
+    t_div = int(thickness) if thickness is not None else rng.choices(
+        [2, 3, 4, 5, 6, 7, 8, 9],
+        weights=[0.18, 0.22, 0.18, 0.14, 0.10, 0.08, 0.06, 0.04],
+    )[0]
+    disc_r = max(4, int(round(2.5 * float(base_stroke))))
+    min_wire_gap = max(10.0, float(disc_r) + 4.0)
+
+    if is_vert:
+        lo_c, hi_c = coord_range if coord_range is not None else (24, W - 24)
+        pref = preferred_coord if preferred_coord is not None else rng.choice(
+            [rng.randint(26, min(68, max(27, W // 6))), W - rng.randint(26, min(68, max(27, W // 6))), rng.randint(W // 4, 3 * W // 4)]
+        )
+        span_lo, span_hi = 0.0, float(H - 1)
+    else:
+        lo_c, hi_c = coord_range if coord_range is not None else (24, H - 24)
+        pref = preferred_coord if preferred_coord is not None else rng.choice(
+            [rng.randint(26, min(62, max(27, H // 6))), H - rng.randint(26, min(62, max(27, H // 6))), rng.randint(H // 4, 3 * H // 4)]
+        )
+        span_lo, span_hi = 0.0, float(W - 1)
+
+    guard_list = list(strict_guard_boxes) if strict_guard_boxes else []
+    full_block = list(occupied_boxes) + guard_list
+    coord = _find_clear_coord(
+        pref, lo_c, hi_c, is_vert, span_lo, span_hi, wires, full_block, float(t_div),
+        margin=min_wire_gap, check_boxes=True,
+    )
+    if coord is None:
+        # Fallback: relax general component box check if crowded, while STILL strictly avoiding
+        # parallel wires AND `strict_guard_boxes` (GND rows & near-border BJT corridors)!
+        coord = _find_clear_coord(
+            pref, lo_c, hi_c, is_vert, span_lo, span_hi, wires, guard_list, float(t_div),
+            margin=min_wire_gap, check_boxes=bool(guard_list),
+        )
+    if coord is None:
+        return None
+
+    # Find existing perpendicular wires crossing `coord`
+    perp_ch = 0 if is_vert else 1
+    crossing_coords: List[float] = []
+    for w in wires:
+        if w.wire_channel != perp_ch:
+            continue
+        if is_vert:
+            if min(w.x1, w.x2) <= coord - 12.0 and max(w.x1, w.x2) >= coord + 12.0:
+                cy_w = 0.5 * (w.y1 + w.y2)
+                if 16.0 <= cy_w <= H - 16.0:
+                    crossing_coords.append(cy_w)
+        else:
+            if min(w.y1, w.y2) <= coord - 12.0 and max(w.y1, w.y2) >= coord + 12.0:
+                cx_w = 0.5 * (w.x1 + w.x2)
+                if 16.0 <= cx_w <= W - 16.0:
+                    crossing_coords.append(cx_w)
+
+    # Optionally add explicit perpendicular solid signal wires crossing straight over the divider
+    need_more = max(0, int(ensure_perp_crossings) - len(crossing_coords))
+    if need_more > 0:
+        span_max = H if is_vert else W
+        cand_spots = list(range(36, max(40, span_max - 36), 24))
+        rng.shuffle(cand_spots)
+        added_cross = 0
+        for cp in cand_spots:
+            if added_cross >= need_more:
+                break
+            if any(abs(cp - c0) < 26.0 for c0 in crossing_coords):
+                continue
+            if _line_collides_parallel_wires(float(cp), not is_vert, max(0.0, coord - 85.0), min(float(W if is_vert else H), coord + 85.0), wires, 0.5 * base_stroke, margin=12.0):
+                continue
+            # Compute clear perpendicular segment spanning both sides of `coord`
+            half_l = rng.uniform(46.0, 96.0)
+            s_lo = max(4.0, float(coord) - half_l)
+            s_hi = min(float((W if is_vert else H) - 4), float(coord) + half_l)
+            # Clip against occupied_boxes so wire never slices a component interior
+            for bx1, by1, bx2, by2 in occupied_boxes:
+                if is_vert:
+                    if by1 - 4.0 <= cp <= by2 + 4.0:
+                        if bx2 < coord:
+                            s_lo = max(s_lo, bx2 + 6.0)
+                        elif bx1 > coord:
+                            s_hi = min(s_hi, bx1 - 6.0)
+                        else:
+                            s_lo, s_hi = coord, coord
+                else:
+                    if bx1 - 4.0 <= cp <= bx2 + 4.0:
+                        if by2 < coord:
+                            s_lo = max(s_lo, by2 + 6.0)
+                        elif by1 > coord:
+                            s_hi = min(s_hi, by1 - 6.0)
+                        else:
+                            s_lo, s_hi = coord, coord
+            if (coord - s_lo) >= 16.0 and (s_hi - coord) >= 16.0:
+                wt = max(1, base_stroke)
+                if is_vert:
+                    seg = WireSeg(s_lo, float(cp), s_hi, float(cp), wt, ink)
+                    cv2.line(img, (int(round(s_lo)), int(cp)), (int(round(s_hi)), int(cp)), ink, wt, cv2.LINE_AA)
+                else:
+                    seg = WireSeg(float(cp), s_lo, float(cp), s_hi, wt, ink)
+                    cv2.line(img, (int(cp), int(round(s_lo))), (int(cp), int(round(s_hi))), ink, wt, cv2.LINE_AA)
+                wires.append(seg)
+                crossing_coords.append(float(cp))
+                added_cross += 1
+
+    # Dash-dot parameters + phase alignment so at least one crossing wire hits squarely on a dash!
+    dash_len = rng.uniform(18.0, 44.0)
+    gap = rng.uniform(6.0, 16.0)
+    dot_len = max(3.0, float(t_div) * rng.uniform(0.65, 1.15))
+    double_dot = rng.random() < 0.22
+    period = dash_len + gap + (2.0 * (dot_len + gap) if double_dot else (dot_len + gap))
+    if crossing_coords:
+        phase = (crossing_coords[0] - 0.5 * dash_len) % period
+    else:
+        phase = rng.uniform(0.0, period)
+
+    # Draw the dash-dot divider line onto `img` AND pixel-for-pixel onto `outline_mask`!
+    if is_vert:
+        draw_dashdot_line(
+            img, coord, 0, coord, H - 1, t_div, ink,
+            dash_len=dash_len, gap=gap, dot_len=dot_len, double_dot=double_dot,
+            phase=phase, outline_mask=outline_mask,
+        )
+    else:
+        draw_dashdot_line(
+            img, 0, coord, W - 1, coord, t_div, ink,
+            dash_len=dash_len, gap=gap, dot_len=dot_len, double_dot=double_dot,
+            phase=phase, outline_mask=outline_mask,
+        )
+
+    # Optional collinear hollow `terminal_post` circles sitting directly on the dash-dot line!
+    use_posts = (rng.random() < 0.68) if with_terminal_posts is None else bool(with_terminal_posts)
+    posts_meta: List[Tuple[int, int, int]] = []
+    if use_posts:
+        span_max = H if is_vert else W
+        n_posts = rng.randint(2, 5)
+        cand_ps = list(range(44, max(48, span_max - 44), 32))
+        rng.shuffle(cand_ps)
+        chosen_ps: List[int] = []
+        for cp in cand_ps:
+            if len(chosen_ps) >= n_posts:
+                break
+            if any(abs(cp - p0) < 42 for p0 in chosen_ps):
+                continue
+            if any(abs(cp - cc) < 26.0 for cc in crossing_coords):
+                continue
+            # Keep clear of occupied component boxes & parallel wires on the entering axis
+            r_try = 12.0
+            if is_vert:
+                box_p = (coord - r_try - 4, cp - r_try - 4, coord + r_try + 4, cp + r_try + 4)
+            else:
+                box_p = (cp - r_try - 4, coord - r_try - 4, cp + r_try + 4, coord + r_try + 4)
+            if any(not (box_p[2] < b[0] or box_p[0] > b[2] or box_p[3] < b[1] or box_p[1] > b[3]) for b in occupied_boxes):
+                continue
+            if _line_collides_parallel_wires(float(cp), not is_vert, max(0.0, coord - 60.0), min(float(W if is_vert else H), coord + 60.0), wires, 0.5 * base_stroke, margin=10.0):
+                continue
+            chosen_ps.append(cp)
+
+        for cp in sorted(chosen_ps):
+            r = rng.randint(7, 11)
+            t_ring = max(2, min(4, base_stroke))
+            px, py = (coord, cp) if is_vert else (cp, coord)
+
+            # Entering solid wire(s) stopping cleanly at the post rim (`px ± r` or `py ± r`)
+            # Prefer entering from the deeper side of canvas, optionally also an edge stub from the outer side
+            if is_vert:
+                inward_sgn = 1 if coord < W // 2 else -1
+                sides_enter = [inward_sgn] + ([-inward_sgn] if rng.random() < 0.50 else [])
+                for sgn in sides_enter:
+                    x_rim = float(px + sgn * r)
+                    raw_end = float(max(0, min(W - 1, px + sgn * rng.randint(36, 92))))
+                    if sgn < 0 and px <= 95:
+                        raw_end = 0.0
+                    elif sgn > 0 and (W - px) <= 95:
+                        raw_end = float(W - 1)
+                    # Clip cleanly against occupied_boxes
+                    for bx1, by1, bx2, by2 in occupied_boxes:
+                        if by1 - 4.0 <= py <= by2 + 4.0:
+                            if sgn > 0 and bx1 > x_rim:
+                                raw_end = min(raw_end, bx1 - 6.0)
+                            elif sgn < 0 and bx2 < x_rim:
+                                raw_end = max(raw_end, bx2 + 6.0)
+                    if (raw_end - x_rim) * sgn >= 14.0:
+                        wt = max(1, base_stroke)
+                        wires.append(WireSeg(x_rim, float(py), raw_end, float(py), wt, ink))
+                        cv2.line(img, (int(round(x_rim)), py), (int(round(raw_end)), py), ink, wt, cv2.LINE_AA)
+            else:
+                inward_sgn = 1 if coord < H // 2 else -1
+                sides_enter = [inward_sgn] + ([-inward_sgn] if rng.random() < 0.50 else [])
+                for sgn in sides_enter:
+                    y_rim = float(py + sgn * r)
+                    raw_end = float(max(0, min(H - 1, py + sgn * rng.randint(36, 92))))
+                    if sgn < 0 and py <= 95:
+                        raw_end = 0.0
+                    elif sgn > 0 and (H - py) <= 95:
+                        raw_end = float(H - 1)
+                    for bx1, by1, bx2, by2 in occupied_boxes:
+                        if bx1 - 4.0 <= px <= bx2 + 4.0:
+                            if sgn > 0 and by1 > y_rim:
+                                raw_end = min(raw_end, by1 - 6.0)
+                            elif sgn < 0 and by2 < y_rim:
+                                raw_end = max(raw_end, by2 + 6.0)
+                    if (raw_end - y_rim) * sgn >= 14.0:
+                        wt = max(1, base_stroke)
+                        wires.append(WireSeg(float(px), y_rim, float(px), raw_end, wt, ink))
+                        cv2.line(img, (px, int(round(y_rim))), (px, int(round(raw_end))), ink, wt, cv2.LINE_AA)
+
+            # Clear hollow post interior + rim on `outline_mask` so white space & post rim don't leak outline!
+            if outline_mask is not None:
+                cv2.circle(outline_mask, (px, py), r + max(1, t_ring // 2), 0, -1, cv2.LINE_8)
+            cv2.circle(img, (px, py), r, (255, 255, 255), -1, cv2.LINE_AA)
+            cv2.circle(img, (px, py), r, ink, t_ring, cv2.LINE_AA)
+            posts_meta.append((px, py, r))
+            occupied_boxes.append((float(px - r - 4), float(py - r - 4), float(px + r + 4), float(py + r + 4)))
+            if exclusion_discs is not None:
+                exclusion_discs.append((float(px), float(py), float(r + 6)))
+            if hollow_post_discs is not None:
+                hollow_post_discs.append((float(px), float(py), float(max(1, r - 1))))
+
+            # Realistic terminal post label (`PIN_30`, `E1`, `IN1`, `8`, ...)
+            plbl = rng.choice(_TERMINAL_POST_LABELS)
+            if is_vert:
+                lx = px - r - 20 if px > 48 else px + r + 20
+                draw_text_pil_or_cv(img, plbl, lx, py - 12, size=14, bold=False, ink=ink, rng=rng, center=True)
+            else:
+                ly = py - r - 14 if py > 40 else py + r + 14
+                draw_text_pil_or_cv(img, plbl, px + r + 14, ly, size=14, bold=False, ink=ink, rng=rng, center=True)
+
+    return {
+        "orient": ori,
+        "coord": coord,
+        "thickness": t_div,
+        "crossing_coords": crossing_coords,
+        "terminal_posts": posts_meta,
+    }
+
+
+def draw_rf_shield_box_around_box(
+    img: np.ndarray,
+    box_xyxy: Tuple[float, float, float, float],
+    wires: Sequence[WireSeg],
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    pad: float = 12.0,
+    kind: str = "dashed",
+    thickness: Optional[float] = None,
+    open_box: bool = False,
+    outline_mask: Optional[np.ndarray] = None,
+    strict_guard_boxes: Optional[Sequence[Tuple[float, float, float, float]]] = None,
+) -> Optional[Tuple[int, int, int, int]]:
+    """Draw a dashed/dotted RF/IF shield box tightly around a coil or crystal (`T103`-style),
+    snapping walls clear of parallel wires while letting perpendicular component leads cross cleanly!
+    """
+    H, W = img.shape[:2]
+    t = float(thickness) if thickness is not None else rng.uniform(1.5, 4.0)
+    raw_x0 = max(6, int(round(box_xyxy[0] - pad)))
+    raw_y0 = max(6, int(round(box_xyxy[1] - pad)))
+    raw_x1 = min(W - 6, int(round(box_xyxy[2] + pad)))
+    raw_y1 = min(H - 6, int(round(box_xyxy[3] + pad)))
+    if raw_x1 - raw_x0 < 24 or raw_y1 - raw_y0 < 24:
+        return None
+    gboxes = list(strict_guard_boxes) if strict_guard_boxes else []
+    use_gb = bool(gboxes)
+    x0 = _find_clear_coord(raw_x0, max(4, raw_x0 - 12), min(raw_x0 + 6, raw_x1 - 20), True, float(raw_y0), float(raw_y1), wires, gboxes, t, margin=6.0, check_boxes=use_gb)
+    x1 = _find_clear_coord(raw_x1, max(raw_x1 - 6, (x0 or raw_x0) + 20), min(W - 4, raw_x1 + 12), True, float(raw_y0), float(raw_y1), wires, gboxes, t, margin=6.0, check_boxes=use_gb)
+    y0 = _find_clear_coord(raw_y0, max(4, raw_y0 - 12), min(raw_y0 + 6, raw_y1 - 20), False, float(raw_x0), float(raw_x1), wires, gboxes, t, margin=6.0, check_boxes=use_gb)
+    y1 = _find_clear_coord(raw_y1, max(raw_y1 - 6, (y0 or raw_y0) + 20), min(H - 4, raw_y1 + 12), False, float(raw_x0), float(raw_x1), wires, gboxes, t, margin=6.0, check_boxes=use_gb)
+    if x0 is None or x1 is None or y0 is None or y1 is None:
+        return None
+    sides: Optional[Sequence[str]] = None
+    if open_box:
+        all_s = ["top", "bottom", "left", "right"]
+        sides = tuple(rng.sample(all_s, k=rng.choice([2, 3])))
+    draw_enclosure_box(
+        img, x0, y0, x1, y1, kind, t, ink, rng,
+        sides=sides, dash_len=rng.uniform(8.0, 26.0), gap_len=rng.uniform(4.0, 14.0),
+        outline_mask=outline_mask,
+    )
+    return (x0, y0, x1, y1)
+
+
+# ---------------------------------------------------------------------------
+# Explicit Hard-Negative Circuit Motifs (`non_wire_outline == 0`, wires intact!)
+# ---------------------------------------------------------------------------
+
+def place_near_border_transistor(
+    img: np.ndarray,
+    wires: List[WireSeg],
+    symbols: List[PlacedSymbol],
+    occupied_boxes: List[Tuple[float, float, float, float]],
+    style: str,
+    base_stroke: int,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    edge: Optional[str] = None,
+    center_override: Optional[Tuple[float, float]] = None,
+    draw_wires_immediately: bool = False,
+) -> Optional[Dict[str, object]]:
+    """Place a vertical or horizontal BJT near a tile border whose Collector and/or Emitter
+    leads extend straight to the tile edge (`Q13` on `pioneer_sx626_tr_049` hard-negative pattern).
+    Collector & Emitter leads MUST be `wire_V=255` (or `wire_H=255`) and `non_wire_outline=0`!
+    """
+    H, W = img.shape[:2]
+    chosen_edge = edge if edge in ("left", "right", "top", "bottom") else rng.choice(["left", "right", "top", "bottom"])
+    is_pnp = rng.random() < 0.45
+
+    if chosen_edge == "left":
+        rot_d = 180  # Base points RIGHT (+x) inward; C & E strictly vertical!
+        orient_ce = "V"
+    elif chosen_edge == "right":
+        rot_d = 0    # Base points LEFT (-x) inward; C & E strictly vertical!
+        orient_ce = "V"
+    elif chosen_edge == "top":
+        rot_d = 270  # Base points DOWN (+y) inward; C & E strictly horizontal!
+        orient_ce = "H"
+    else:
+        rot_d = 90   # Base points UP (-y) inward; C & E strictly horizontal!
+        orient_ce = "H"
+
+    def _spot_free(cx_t: float, cy_t: float, half: float = 46.0) -> bool:
+        if cx_t - half < 6 or cy_t - half < 6 or cx_t + half > W - 6 or cy_t + half > H - 6:
+            return False
+        for b in occupied_boxes:
+            if not (cx_t + half + 8 < b[0] or cx_t - half - 8 > b[2] or cy_t + half + 8 < b[1] or cy_t - half - 8 > b[3]):
+                return False
+        return True
+
+    cx_f, cy_f = -1.0, -1.0
+    if center_override is not None:
+        if _spot_free(center_override[0], center_override[1], half=38.0):
+            cx_f, cy_f = float(center_override[0]), float(center_override[1])
+    else:
+        for _ in range(14):
+            if chosen_edge == "left":
+                tx = rng.uniform(48.0, min(86.0, W * 0.14))
+                ty = rng.uniform(max(78.0, H * 0.22), min(H - 78.0, H * 0.78))
+            elif chosen_edge == "right":
+                tx = W - rng.uniform(48.0, min(86.0, W * 0.14))
+                ty = rng.uniform(max(78.0, H * 0.22), min(H - 78.0, H * 0.78))
+            elif chosen_edge == "top":
+                tx = rng.uniform(max(86.0, W * 0.22), min(W - 86.0, W * 0.78))
+                ty = rng.uniform(48.0, min(84.0, H * 0.14))
+            else:
+                tx = rng.uniform(max(86.0, W * 0.22), min(W - 86.0, W * 0.78))
+                ty = H - rng.uniform(48.0, min(84.0, H * 0.14))
+            if _spot_free(tx, ty, half=42.0):
+                cx_f, cy_f = tx, ty
+                break
+    if cx_f < 0.0:
+        return None
+
+    bjt_style = "classic_gif" if style == "classic_gif" else style
+    sym = render_bjt(img, cx_f, cy_f, is_pnp, bjt_style, base_stroke, ink, rng, rot_deg=rot_d, flip_y=(rng.random() < 0.5))
+    symbols.append(sym)
+    occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+
+    # Extend Collector (pins[1]) and Emitter (pins[2]) straight to the tile border (stopping only at another box!)
+    ce_wires: List[WireSeg] = []
+    for pin_pt, pin_dir in ((sym.pins[1], sym.pin_dirs[1]), (sym.pins[2], sym.pin_dirs[2])):
+        px, py = pin_pt
+        dx, dy = pin_dir
+        if orient_ce == "V":
+            sgn = 1.0 if dy >= 0.0 else -1.0
+            end_y = float(H - 1) if sgn > 0 else 0.0
+            for b in occupied_boxes[:-1]:
+                if b[0] - 4.0 <= px <= b[2] + 4.0:
+                    if sgn > 0 and b[1] > py:
+                        end_y = min(end_y, b[1] - 6.0)
+                    elif sgn < 0 and b[3] < py:
+                        end_y = max(end_y, b[3] + 6.0)
+            if (end_y - py) * sgn >= 12.0:
+                seg = WireSeg(px, py, px, end_y, base_stroke, ink)
+                wires.append(seg)
+                ce_wires.append(seg)
+                if draw_wires_immediately:
+                    cv2.line(img, (int(round(px)), int(round(py))), (int(round(px)), int(round(end_y))), ink, base_stroke, cv2.LINE_AA)
+        else:
+            sgn = 1.0 if dx >= 0.0 else -1.0
+            end_x = float(W - 1) if sgn > 0 else 0.0
+            for b in occupied_boxes[:-1]:
+                if b[1] - 4.0 <= py <= b[3] + 4.0:
+                    if sgn > 0 and b[0] > px:
+                        end_x = min(end_x, b[0] - 6.0)
+                    elif sgn < 0 and b[2] < px:
+                        end_x = max(end_x, b[2] + 6.0)
+            if (end_x - px) * sgn >= 12.0:
+                seg = WireSeg(px, py, end_x, py, base_stroke, ink)
+                wires.append(seg)
+                ce_wires.append(seg)
+                if draw_wires_immediately:
+                    cv2.line(img, (int(round(px)), int(round(py))), (int(round(end_x)), int(round(py))), ink, base_stroke, cv2.LINE_AA)
+
+    # Connect Base lead cleanly inward toward interior
+    pB, dB = sym.pins[0], sym.pin_dirs[0]
+    b_len = rng.uniform(32.0, 68.0)
+    bx_e = max(6.0, min(float(W - 6), pB[0] + dB[0] * b_len))
+    by_e = max(6.0, min(float(H - 6), pB[1] + dB[1] * b_len))
+    for b in occupied_boxes[:-1]:
+        if _segment_hits_box(pB[0], pB[1], bx_e, by_e, b, margin=2.0):
+            if abs(dB[0]) >= abs(dB[1]):
+                bx_e = (b[0] - 8.0) if dB[0] > 0 else (b[2] + 8.0)
+            else:
+                by_e = (b[1] - 8.0) if dB[1] > 0 else (b[3] + 8.0)
+    if math.hypot(bx_e - pB[0], by_e - pB[1]) >= 10.0:
+        bseg = WireSeg(pB[0], pB[1], bx_e, by_e, base_stroke, ink)
+        wires.append(bseg)
+        if draw_wires_immediately:
+            cv2.line(img, (int(round(pB[0])), int(round(pB[1]))), (int(round(bx_e)), int(round(by_e))), ink, base_stroke, cv2.LINE_AA)
+
+    # Realistic Q13-style refdes label
+    q_lbl = rng.choice(["Q13", "Q14", "Q11", "TR13", "Q102"])
+    lx = int(round(sym.x2 + 18)) if chosen_edge == "left" else (int(round(sym.x1 - 18)) if chosen_edge == "right" else int(round(cx_f)))
+    ly = int(round(cy_f - 18)) if chosen_edge in ("left", "right") else (int(round(sym.y2 + 16)) if chosen_edge == "top" else int(round(sym.y1 - 16)))
+    draw_text_pil_or_cv(img, q_lbl, max(18, min(W - 18, lx)), max(14, min(H - 14, ly)), size=15, bold=False, ink=ink, rng=rng, center=True)
+
+    return {
+        "edge": chosen_edge,
+        "orient": orient_ce,
+        "bbox": (sym.x1, sym.y1, sym.x2, sym.y2),
+        "ce_wires": [(w.x1, w.y1, w.x2, w.y2) for w in ce_wires],
+    }
+
+
+def place_aligned_gnd_row(
+    img: np.ndarray,
+    wires: List[WireSeg],
+    symbols: List[PlacedSymbol],
+    occupied_boxes: List[Tuple[float, float, float, float]],
+    style: str,
+    base_stroke: int,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    y_rail: float,
+    x_lo: float,
+    x_hi: float,
+    count: Optional[int] = None,
+    drop_len: Optional[float] = None,
+    preset_junctions: Optional[List[Tuple[float, float, int, bool]]] = None,
+    draw_wires_immediately: bool = False,
+) -> List[PlacedSymbol]:
+    """Place a horizontal row of 3–6 horizontally aligned `gnd` symbols (same bar `y`, reproducing
+    `toshiba_sa500_val_001_opamp`!). Their bars MUST stay `non_wire_outline == 0` and `comp_body_mask == 0`.
+    """
+    H, W = img.shape[:2]
+    n_want = int(count) if count is not None else rng.randint(3, 6)
+    drop = float(drop_len) if drop_len is not None else rng.uniform(22.0, 30.0)
+    gy = float(y_rail) + drop
+    if gy + 20.0 >= H - 4.0 or x_hi - x_lo < 110.0:
+        return []
+
+    max_fit = max(3, min(n_want, int((x_hi - x_lo) // 46.0) + 1))
+    xs_gnd = np.linspace(x_lo, x_hi, max_fit)
+    placed: List[PlacedSymbol] = []
+    for gx_f in xs_gnd:
+        gx = float(gx_f)
+        if gx < 28.0 or gx > W - 28.0:
+            continue
+        box_try = (gx - 22.0, gy - 16.0, gx + 22.0, gy + 20.0)
+        if any(_boxes_overlap(box_try, b, pad=6.0) for b in occupied_boxes):
+            continue
+        gsym = render_gnd(img, gx, gy, style, base_stroke, ink, rng, rot_deg=0)
+        symbols.append(gsym)
+        occupied_boxes.append((gsym.x1, gsym.y1, gsym.x2, gsym.y2))
+        px, py = gsym.pins[0]
+        seg = WireSeg(px, float(y_rail), px, py, base_stroke, ink)
+        wires.append(seg)
+        if draw_wires_immediately:
+            cv2.line(img, (int(round(px)), int(round(y_rail))), (int(round(px)), int(round(py))), ink, base_stroke, cv2.LINE_AA)
+        if preset_junctions is not None:
+            preset_junctions.append((px, float(y_rail), base_stroke, True))
+        placed.append(gsym)
+    return placed
+
+
+def place_ganged_pair_and_link(
+    img: np.ndarray,
+    wires: List[WireSeg],
+    symbols: List[PlacedSymbol],
+    occupied_boxes: List[Tuple[float, float, float, float]],
+    style: str,
+    base_stroke: int,
+    ink: Tuple[int, int, int],
+    rng: random.Random,
+    *,
+    outline_mask: Optional[np.ndarray] = None,
+) -> Optional[List[Tuple[int, int, int, int]]]:
+    """Find two nearby variable passives/switches (or link two nearby same-type components)
+    with a crisp dashed mechanical ganging line (rasterized onto `outline_mask`).
+    """
+    # Prefer linking existing pots / varcaps / nearby resistors or caps if two sit cleanly aligned
+    cands = [s for s in symbols if s.comp_type in ("res", "cap") and s.label_hint in ("pot", "varcap")]
+    if len(cands) < 2:
+        cands = [s for s in symbols if s.comp_type in ("res", "cap")]
+    best_pair = None
+    best_dist = 1e9
+    for i, a in enumerate(cands):
+        acx, acy = 0.5 * (a.x1 + a.x2), 0.5 * (a.y1 + a.y2)
+        for b in cands[i + 1 :]:
+            if b.comp_type != a.comp_type or b.orient != a.orient:
+                continue
+            bcx, bcy = 0.5 * (b.x1 + b.x2), 0.5 * (b.y1 + b.y2)
+            d = math.hypot(bcx - acx, bcy - acy)
+            if 55.0 <= d <= 260.0 and d < best_dist:
+                best_dist = d
+                best_pair = (a, b)
+    if best_pair is None:
+        return None
+
+    a, b = best_pair
+    acx, acy = 0.5 * (a.x1 + a.x2), 0.5 * (a.y1 + a.y2)
+    bcx, bcy = 0.5 * (b.x1 + b.x2), 0.5 * (b.y1 + b.y2)
+    # Start & end just outside the two component boxes along the connecting axis (never inside comp_body_mask!)
+    if abs(bcx - acx) >= abs(bcy - acy):
+        left_s, right_s = (a, b) if acx <= bcx else (b, a)
+        p1 = (left_s.x2 + 4.0, 0.5 * (left_s.y1 + left_s.y2))
+        p2 = (right_s.x1 - 4.0, 0.5 * (right_s.y1 + right_s.y2))
+        is_vert_link = False
+    else:
+        top_s, bot_s = (a, b) if acy <= bcy else (b, a)
+        p1 = (0.5 * (top_s.x1 + top_s.x2), top_s.y2 + 4.0)
+        p2 = (0.5 * (bot_s.x1 + bot_s.x2), bot_s.y1 - 4.0)
+        is_vert_link = True
+
+    if math.hypot(p2[0] - p1[0], p2[1] - p1[1]) < 24.0:
+        return None
+    # Guard against colliding collinearly with parallel wires
+    if not is_vert_link and abs(p2[1] - p1[1]) < 8.0:
+        if _line_collides_parallel_wires(0.5 * (p1[1] + p2[1]), False, min(p1[0], p2[0]), max(p1[0], p2[0]), wires, 2.0, margin=8.0):
+            return None
+    if is_vert_link and abs(p2[0] - p1[0]) < 8.0:
+        if _line_collides_parallel_wires(0.5 * (p1[0] + p2[0]), True, min(p1[1], p2[1]), max(p1[1], p2[1]), wires, 2.0, margin=8.0):
+            return None
+
+    return draw_mechanical_ganging_line(
+        img, p1, p2, max(1, min(3, base_stroke)), ink, rng,
+        double=(rng.random() < 0.25), jog=(rng.random() < 0.35), outline_mask=outline_mask,
+    )
 
 
 def draw_pcb_border_and_distractors(
@@ -2912,152 +3827,151 @@ def draw_pcb_border_and_distractors(
     style: str,
     ink: Tuple[int, int, int],
     rng: random.Random,
+    *,
+    outline_mask: Optional[np.ndarray] = None,
+    allow_outlines: bool = True,
+    hollow_post_discs: Optional[List[Tuple[float, float, float]]] = None,
+    base_stroke: int = 2,
+    symbols: Optional[Sequence[PlacedSymbol]] = None,
+    protected_boxes: Optional[Sequence[Tuple[float, float, float, float]]] = None,
 ) -> List[Tuple[float, float, float]]:
-    """Draw hard-negative non-component distractors (NOT labeled as symbols/junctions):
-      - Dash-dot PCB perimeter borders + hollow terminal pin circles + pin numbers
-      - Coaxial RCA/Phono jack C-circles
-      - Circled test-point labels (A), (B) with pointer arrows
-      - ESP-style pentagon net flags (IN, OUT, +15V, GND)
+    """Draw realistic non-wire outlines (rasterized pixel-for-pixel onto `outline_mask` when
+    `allow_outlines=True`) AND hard-negative non-component distractors (coaxial jacks, test points,
+    pentagon net flags, SPST switches, ceramic filter blocks, voltage/tuning arrows).
+
     Returns list of `(x, y, radius)` exclusion discs where hollow terminal circles were drawn.
     """
     H, W = img.shape[:2]
     exclusion_discs: List[Tuple[float, float, float]] = []
+    # Keep all non-wire outlines strictly off GND bars and near-border transistor C/E lead corridors!
+    guard_boxes: List[Tuple[float, float, float, float]] = list(protected_boxes) if protected_boxes else []
+    if symbols:
+        for s in symbols:
+            if s.comp_type == "gnd":
+                guard_boxes.append((s.x1 - 6.0, s.y1 - 6.0, s.x2 + 6.0, s.y2 + 6.0))
 
     def _free(x1, y1, x2, y2, pad=4) -> bool:
         for bx1, by1, bx2, by2 in occupied_boxes:
             if not (x2 + pad < bx1 or x1 - pad > bx2 or y2 + pad < by1 or y1 - pad > by2):
                 return False
+        for bx1, by1, bx2, by2 in guard_boxes:
+            if not (x2 + pad < bx1 or x1 - pad > bx2 or y2 + pad < by1 or y1 - pad > by2):
+                return False
         return True
 
-    # 1) Dash-dot / dashed / dotted PCB border with hollow circular OR square external terminal pads + pin numbers
-    border_prob = 0.96 if style == "partial_board" else (0.55 if style == "yamaha" else 0.72)
-    if style in ("pioneer", "mixed_dense", "yamaha", "partial_board") and rng.random() < border_prob:
-        t_border = rng.choice([2, 3, 4])
-        border_kind = rng.choices(["dashdot", "dashed", "dotted"], weights=[0.45, 0.35, 0.20])[0]
-        all_edges = ["left", "right", "top", "bottom"] if style == "partial_board" else ["left", "right", "bottom"]
-        k_edges = rng.choice([2, 3]) if style == "partial_board" else rng.choice([1, 2])
-        edges = rng.sample(all_edges, k=min(len(all_edges), k_edges))
+    drew_any_outline = False
 
-        def _draw_border_seg(x1_: int, y1_: int, x2_: int, y2_: int):
-            if border_kind == "dotted":
-                draw_dotted_line(img, x1_, y1_, x2_, y2_, max(1, t_border // 2), ink, step=rng.uniform(9.0, 14.0))
-            elif border_kind == "dashed":
-                draw_dashed_line(img, x1_, y1_, x2_, y2_, t_border, ink, dash_len=rng.uniform(14.0, 24.0), gap_len=rng.uniform(8.0, 14.0))
+    if allow_outlines:
+        div_block_boxes = list(occupied_boxes) + guard_boxes
+        # 1) Dash-dot / bold dash-dot PCB board divider (`2..9 px`, H & V) with collinear hollow
+        #    terminal posts + entering wires AND perpendicular solid crossing wires!
+        if rng.random() < 0.72:
+            n_divs = 2 if (style == "partial_board" and rng.random() < 0.45) else 1
+            for d_i in range(n_divs):
+                ori = rng.choice(["V", "H"]) if d_i == 0 else ("H" if rng.random() < 0.65 else "V")
+                div_res = draw_dashdot_board_divider(
+                    img, wires, occupied_boxes, ink, rng,
+                    orient=ori,
+                    base_stroke=base_stroke,
+                    with_terminal_posts=(rng.random() < 0.70),
+                    ensure_perp_crossings=rng.randint(1, 3),
+                    outline_mask=outline_mask,
+                    exclusion_discs=exclusion_discs,
+                    hollow_post_discs=hollow_post_discs,
+                    strict_guard_boxes=guard_boxes,
+                )
+                if div_res is not None:
+                    drew_any_outline = True
+
+        # 1b) Closed OR open dashed / dotted / dash-dot module & shield enclosure frames
+        #     (varied dash 8..45px, gap 4..22px, thickness 1.5..6px, edges strictly clear of parallel wires & GND/guard boxes!)
+        encl_prob = 0.85 if (not drew_any_outline or style == "partial_board") else 0.58
+        if rng.random() < encl_prob:
+            n_boxes = rng.choices([1, 2], weights=[0.70, 0.30])[0]
+            for _ in range(n_boxes):
+                ew = rng.randint(140, min(360, max(160, W // 2)))
+                eh = rng.randint(120, min(300, max(140, H // 2)))
+                raw_x0 = rng.randint(30, max(31, W - ew - 30))
+                raw_y0 = rng.randint(30, max(31, H - eh - 30))
+                ekind = rng.choices(["dashed", "dotted", "dashdot"], weights=[0.50, 0.28, 0.22])[0]
+                ethick = rng.uniform(1.5, 5.5) if ekind == "dashed" else float(rng.choice([2, 3, 4]))
+                ex0 = _find_clear_coord(raw_x0, 14, max(15, W - 90), True, float(raw_y0), float(raw_y0 + eh), wires, guard_boxes, ethick, margin=10.0, check_boxes=True)
+                ex1 = _find_clear_coord(raw_x0 + ew, (ex0 or raw_x0) + 60, W - 14, True, float(raw_y0), float(raw_y0 + eh), wires, guard_boxes, ethick, margin=10.0, check_boxes=True)
+                ey0 = _find_clear_coord(raw_y0, 14, max(15, H - 90), False, float(ex0 or raw_x0), float(ex1 or (raw_x0 + ew)), wires, guard_boxes, ethick, margin=10.0, check_boxes=True)
+                ey1 = _find_clear_coord(raw_y0 + eh, (ey0 or raw_y0) + 60, H - 14, False, float(ex0 or raw_x0), float(ex1 or (raw_x0 + ew)), wires, guard_boxes, ethick, margin=10.0, check_boxes=True)
+                if ex0 is not None and ex1 is not None and ey0 is not None and ey1 is not None and (ex1 - ex0) >= 60 and (ey1 - ey0) >= 60:
+                    sides = tuple(rng.sample(["top", "bottom", "left", "right"], k=rng.choice([2, 3]))) if rng.random() < 0.35 else None
+                    draw_enclosure_box(
+                        img, ex0, ey0, ex1, ey1, ekind, ethick, ink, rng,
+                        sides=sides, outline_mask=outline_mask,
+                    )
+                    drew_any_outline = True
+                    if rng.random() < 0.50:
+                        elbl = rng.choice(["SHIELD", "RF BLOCK", "AF MUT", "IF CAN", "TUNER 1/6", "MAIN 1/4"])
+                        draw_text_pil_or_cv(img, elbl, (ex0 + ex1) // 2, max(14, ey0 - 12), size=15, bold=True, ink=ink, rng=rng, center=True)
+
+        # 1c) Heavy PCB / sheet divider bar (`8..12 px`, Yamaha CR-620 style!) (~22% of outline-positive scenes)
+        if rng.random() < (0.38 if style == "yamaha" else 0.20):
+            is_h_bar = rng.random() < 0.72
+            hbar_t = rng.randint(8, 12)
+            if is_h_bar:
+                pref_y = rng.choice([rng.randint(16, 40), H - rng.randint(16, 40), rng.randint(H // 4, 3 * H // 4)])
+                by = _find_clear_coord(pref_y, 12, H - 12, False, 0.0, float(W - 1), wires, div_block_boxes, float(hbar_t), margin=10.0, check_boxes=True)
+                if by is not None:
+                    draw_heavy_divider_bar(img, 0, by, W - 1, by, hbar_t, ink, double_rule=(rng.random() < 0.35), outline_mask=outline_mask)
+                    drew_any_outline = True
+                    if rng.random() < 0.65:
+                        stxt = rng.choice(["MAIN AMP", "POWER SUPPLY", "TUNER SECTION", "CONTROL AMP", "PRE-AMP"])
+                        ty = by - hbar_t - 10 if by > 36 else by + hbar_t + 12
+                        draw_text_pil_or_cv(img, stxt, W // 2, max(12, min(H - 12, ty)), size=15, bold=True, ink=ink, rng=rng, center=True)
             else:
-                draw_dashdot_line(img, x1_, y1_, x2_, y2_, t_border, ink)
+                pref_x = rng.choice([rng.randint(16, 40), W - rng.randint(16, 40)])
+                bx = _find_clear_coord(pref_x, 12, W - 12, True, 0.0, float(H - 1), wires, div_block_boxes, float(hbar_t), margin=10.0, check_boxes=True)
+                if bx is not None:
+                    draw_heavy_divider_bar(img, bx, 0, bx, H - 1, hbar_t, ink, double_rule=(rng.random() < 0.35), outline_mask=outline_mask)
+                    drew_any_outline = True
 
-        def _draw_terminal_pad(px: int, py: int, r: int, square: bool, stub_dx: int, stub_dy: int):
-            # Optional wire stub extending outward/inward to match real partial-schematic board terminals
-            if stub_dx != 0 or stub_dy != 0:
-                ex = max(0, min(W - 1, px + stub_dx))
-                ey = max(0, min(H - 1, py + stub_dy))
-                cv2.line(img, (px, py), (ex, ey), ink, max(2, t_border - 1), cv2.LINE_AA)
-            if square:
-                cv2.rectangle(img, (px - r, py - r), (px + r, py + r), (255, 255, 255), -1)
-                cv2.rectangle(img, (px - r, py - r), (px + r, py + r), ink, max(2, t_border - 1), cv2.LINE_AA)
+        # 1d) Decorative title & DC voltage callout boxes (`[3V]`, `[0.7V]`, `[30V]`, `[-1.25V]`, `[FM IF]`)
+        callout_prob = 0.78 if style in ("partial_board", "yamaha") else 0.45
+        if rng.random() < callout_prob:
+            use_red = (style in ("partial_board", "yamaha")) or (rng.random() < 0.45)
+            box_col = (45, 45, 220) if use_red else ink
+            for _ in range(rng.randint(2, 4)):
+                vx = rng.randint(60, max(61, W - 60))
+                vy = rng.randint(45, max(46, H - 45))
+                if _free(vx - 34, vy - 18, vx + 34, vy + 18, pad=3):
+                    # Also ensure callout box edges don't overlap parallel wires!
+                    if (
+                        _line_collides_parallel_wires(float(vy - 12), False, float(vx - 30), float(vx + 30), wires, 2.0, margin=5.0)
+                        or _line_collides_parallel_wires(float(vy + 12), False, float(vx - 30), float(vx + 30), wires, 2.0, margin=5.0)
+                        or _line_collides_parallel_wires(float(vx - 26), True, float(vy - 14), float(vy + 14), wires, 2.0, margin=5.0)
+                        or _line_collides_parallel_wires(float(vx + 26), True, float(vy - 14), float(vy + 14), wires, 2.0, margin=5.0)
+                    ):
+                        continue
+                    vtxt = rng.choice(["3V", "0.7V", "30V", "29.5V", "0V", "-1.25V", "14.5V", "5.6V", "13V", "1.9V", "FM IF", "AUDIO"])
+                    cbox = draw_callout_box(
+                        img, vx, vy, vtxt, ink, rng,
+                        border_ink=box_col, thickness=rng.choice([2, 2, 3]), font_size=14, bold=True,
+                        outline_mask=outline_mask,
+                    )
+                    occupied_boxes.append((float(cbox[0]), float(cbox[1]), float(cbox[2]), float(cbox[3])))
+                    drew_any_outline = True
+
+        # 1e) Mechanical ganging line linking two nearby variable resistors / capacitors
+        if symbols and rng.random() < 0.45:
+            gang_segs = place_ganged_pair_and_link(
+                img, wires, list(symbols), occupied_boxes, style, base_stroke, ink, rng, outline_mask=outline_mask,
+            )
+            if gang_segs:
+                drew_any_outline = True
+
+        # Guarantee at least one crisp outline when `allow_outlines=True`!
+        if not drew_any_outline:
+            cx_fb = _find_clear_coord(W // 2, 30, W - 30, True, 0.0, float(H - 1), wires, guard_boxes, 3.0, margin=8.0, check_boxes=bool(guard_boxes))
+            if cx_fb is not None:
+                draw_dashdot_line(img, cx_fb, 0, cx_fb, H - 1, 3, ink, outline_mask=outline_mask)
             else:
-                cv2.circle(img, (px, py), r, (255, 255, 255), -1, cv2.LINE_AA)
-                cv2.circle(img, (px, py), r, ink, max(2, t_border - 1), cv2.LINE_AA)
-            exclusion_discs.append((float(px), float(py), float(r + 6)))
-
-        pin_labels_pool = [
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "14", "15", "16", "17", "19",
-            "20", "21", "22", "23", "25", "26", "27", "28", "31", "34", "35", "36", "37", "38",
-            "IN", "OUT", "+B", "GND", "25 MUT", "26 MUT", "300", "75", "AL", "AR",
-        ]
-        use_square_pads = (style == "partial_board") and (rng.random() < 0.30)
-
-        for edge in edges:
-            if edge == "left":
-                bx = rng.randint(28, 58)
-                if not _free(bx - 12, 20, bx + 12, H - 20, pad=0):
-                    bx = 20
-                _draw_border_seg(bx, 0, bx, H)
-                ys_hits = [int(round(w.y1)) for w in wires if w.is_h and min(w.x1, w.x2) <= bx + 45]
-                extra_ys = rng.sample(range(50, max(60, H - 50), 40), k=min(4, max(1, (H - 100) // 115)))
-                ys_all: List[int] = []
-                for ry in sorted(ys_hits + extra_ys):
-                    if all(abs(ry - y0) > 30 for y0 in ys_all):
-                        ys_all.append(ry)
-                for ry in ys_all[:6]:
-                    if not _free(bx - 14, ry - 14, bx + 14, ry + 14, pad=2):
-                        continue
-                    r = rng.randint(7, 12)
-                    stub = rng.randint(18, 42) if style == "partial_board" else 0
-                    _draw_terminal_pad(bx, ry, r, use_square_pads, -bx if rng.random() < 0.55 else stub, 0)
-                    pnum = rng.choice(pin_labels_pool)
-                    lx = bx - r - 16 if bx > 38 else bx + r + 16
-                    draw_text_pil_or_cv(img, pnum, lx, ry - 2, size=16, bold=False, ink=ink, rng=rng, center=True)
-            elif edge == "right":
-                bx = W - rng.randint(28, 58)
-                _draw_border_seg(bx, 0, bx, H)
-                ys_hits = [int(round(w.y1)) for w in wires if w.is_h and max(w.x1, w.x2) >= bx - 45]
-                extra_ys = rng.sample(range(50, max(60, H - 50), 40), k=min(4, max(1, (H - 100) // 115)))
-                ys_all = []
-                for ry in sorted(ys_hits + extra_ys):
-                    if all(abs(ry - y0) > 30 for y0 in ys_all):
-                        ys_all.append(ry)
-                for ry in ys_all[:6]:
-                    if not _free(bx - 14, ry - 14, bx + 14, ry + 14, pad=2):
-                        continue
-                    r = rng.randint(7, 12)
-                    _draw_terminal_pad(bx, ry, r, use_square_pads, (W - bx) if rng.random() < 0.55 else 0, 0)
-                    pnum = rng.choice(pin_labels_pool)
-                    lx = bx + r + 16 if bx < W - 40 else bx - r - 18
-                    draw_text_pil_or_cv(img, pnum, lx, ry - 2, size=16, bold=False, ink=ink, rng=rng, center=True)
-            elif edge == "top":
-                by = rng.randint(28, 50)
-                _draw_border_seg(0, by, W, by)
-                xs_rings = sorted(rng.sample(range(65, max(75, W - 65), 55), k=min(5, max(1, (W - 130) // 125))))
-                for rx in xs_rings:
-                    if not _free(rx - 14, by - 14, rx + 14, by + 14, pad=2):
-                        continue
-                    r = rng.randint(7, 12)
-                    _draw_terminal_pad(rx, by, r, use_square_pads, 0, -by if rng.random() < 0.55 else 0)
-                    pnum = rng.choice(pin_labels_pool)
-                    draw_text_pil_or_cv(img, pnum, rx + r + 14, max(12, by - 12), size=16, bold=False, ink=ink, rng=rng, center=True)
-            elif edge == "bottom":
-                by = H - rng.randint(26, 44)
-                _draw_border_seg(0, by, W, by)
-                xs_rings = sorted(rng.sample(range(60, max(70, W - 60), 55), k=min(5, max(1, (W - 120) // 125))))
-                for rx in xs_rings:
-                    if not _free(rx - 14, by - 14, rx + 14, by + 14, pad=2):
-                        continue
-                    r = rng.randint(7, 12)
-                    _draw_terminal_pad(rx, by, r, use_square_pads, 0, (H - by) if rng.random() < 0.55 else 0)
-                    pnum = rng.choice(pin_labels_pool)
-                    draw_text_pil_or_cv(img, pnum, rx + r + 12, min(H - 10, by + 12), size=16, bold=False, ink=ink, rng=rng, center=True)
-
-    # 1b) Internal dotted / dashed subcircuit & shield enclosure frames (hard background clutter — NEVER components/wires!)
-    encl_prob = 0.85 if style == "partial_board" else (0.45 if style in ("pioneer", "yamaha", "mixed_dense") else 0.18)
-    if rng.random() < encl_prob:
-        n_boxes = rng.randint(1, 2)
-        for _ in range(n_boxes):
-            ew = rng.randint(150, min(360, max(160, W // 2)))
-            eh = rng.randint(130, min(320, max(140, H // 2)))
-            ex0 = rng.randint(36, max(37, W - ew - 36))
-            ey0 = rng.randint(36, max(37, H - eh - 36))
-            ekind = rng.choices(["dashed", "dotted", "dashdot"], weights=[0.45, 0.35, 0.20])[0]
-            ethick = rng.choice([2, 3])
-            draw_enclosure_box(img, ex0, ey0, ex0 + ew, ey0 + eh, ekind, ethick, ink, rng)
-            if rng.random() < 0.55:
-                elbl = rng.choice(["SHIELD", "RF BLOCK", "AF MUT", "IF CAN", "TUNER 1/6", "MAIN 1/4"])
-                draw_text_pil_or_cv(img, elbl, ex0 + ew // 2, max(14, ey0 - 12), size=15, bold=True, ink=ink, rng=rng, center=True)
-
-    # 1c) Toshiba-style red boxed DC voltage callouts (`[30V]`, `[0V]`, `[-1.25V]`) as hard-negative background clutter!
-    if style in ("partial_board", "yamaha") and rng.random() < (0.75 if style == "partial_board" else 0.25):
-        red_ink = (45, 45, 220)
-        for _ in range(rng.randint(2, 5)):
-            vx = rng.randint(60, max(61, W - 60))
-            vy = rng.randint(45, max(46, H - 45))
-            if _free(vx - 30, vy - 15, vx + 30, vy + 15, pad=3):
-                vtxt = rng.choice(["30V", "29.5V", "0V", "-1.25V", "14.5V", "5.6V", "13V", "1.9V", "-30V"])
-                bw_v = max(36, len(vtxt) * 10 + 10)
-                bh_v = 22
-                cv2.rectangle(img, (vx - bw_v // 2, vy - bh_v // 2), (vx + bw_v // 2, vy + bh_v // 2), (255, 255, 255), -1)
-                cv2.rectangle(img, (vx - bw_v // 2, vy - bh_v // 2), (vx + bw_v // 2, vy + bh_v // 2), red_ink, 2, cv2.LINE_AA)
-                draw_text_pil_or_cv(img, vtxt, vx, vy, size=14, bold=True, ink=red_ink, rng=rng, center=True)
-                occupied_boxes.append((vx - bw_v // 2, vy - bh_v // 2, vx + bw_v // 2, vy + bh_v // 2))
+                draw_enclosure_box(img, 36, 36, min(W - 36, 220), min(H - 36, 180), "dashed", 2, ink, rng, outline_mask=outline_mask)
 
     # 2) Coaxial / RCA jack circles on left edge (like tile_02, tile_09, esp_p88!)
     if rng.random() < 0.35:
@@ -3111,6 +4025,8 @@ def draw_pcb_border_and_distractors(
                     break
 
     # 4b) Hard-negative SPST / toggle / slide switches (vertical & horizontal -> NOT ind/res/diode!)
+    #     When `allow_outlines=True` and 2 nearby switches are placed, optionally link with mechanical ganging line!
+    placed_switches: List[Tuple[int, int, int, int, bool]] = []
     if style in ("classic_gif", "pioneer", "partial_board") and rng.random() < (0.80 if style == "classic_gif" else 0.30):
         for _ in range(rng.randint(1, 3)):
             for _try in range(10):
@@ -3131,7 +4047,6 @@ def draw_pcb_border_and_distractors(
                         lever_dx = rng.choice([-1, 1]) * rng.randint(8, 15)
                         cv2.line(img, p2, (sx + lever_dx, sy - sw_len // 2 + 2), ink, t_sw, cv2.LINE_AA)
                         if rng.random() < 0.45:
-                            # Tiny contact blade / wiper tick
                             cv2.line(img, (sx - 4, sy - sw_len // 2 + 3), (sx + 4, sy - sw_len // 2 + 3), ink, max(1, t_sw - 1), cv2.LINE_AA)
                         lbl_x, lbl_y = sx + (20 if lever_dx < 0 else -22), sy
                     else:
@@ -3145,10 +4060,22 @@ def draw_pcb_border_and_distractors(
                         cv2.circle(img, (px, py), r_dot, bg_fill, -1, cv2.LINE_AA)
                         cv2.circle(img, (px, py), r_dot, ink, max(1, t_sw - 1), cv2.LINE_AA)
                         exclusion_discs.append((float(px), float(py), float(r_dot + 5)))
-                    sw_lbl = rng.choice(["on/off", "S1", "SW1", "POWER", "S2", "SW"])
+                    sw_lbl = rng.choice(["on/off", "S1", "SW1", "POWER", "S2", "SW", "S1-A", "S1-B"])
                     draw_text_pil_or_cv(img, sw_lbl, lbl_x, lbl_y, size=13, bold=False, ink=ink, rng=rng, center=True)
                     occupied_boxes.append((sx - hw, sy - hh, sx + hw, sy + hh))
+                    placed_switches.append((sx, sy, hw, hh, vert))
                     break
+        if allow_outlines and len(placed_switches) >= 2 and rng.random() < 0.60:
+            s0, s1 = placed_switches[0], placed_switches[1]
+            if 40.0 <= math.hypot(s1[0] - s0[0], s1[1] - s0[1]) <= 260.0:
+                if abs(s1[0] - s0[0]) >= abs(s1[1] - s0[1]):
+                    la, rb = (s0, s1) if s0[0] <= s1[0] else (s1, s0)
+                    gp1, gp2 = (la[0] + la[2] + 2, la[1]), (rb[0] - rb[2] - 2, rb[1])
+                else:
+                    ta, bb = (s0, s1) if s0[1] <= s1[1] else (s1, s0)
+                    gp1, gp2 = (ta[0], ta[1] + ta[3] + 2), (bb[0], bb[1] - bb[3] - 2)
+                if math.hypot(gp2[0] - gp1[0], gp2[1] - gp1[1]) >= 22.0:
+                    draw_mechanical_ganging_line(img, gp1, gp2, max(1, min(3, base_stroke)), ink, rng, jog=True, outline_mask=outline_mask)
 
     # 5) Hard-negative block filter boxes (F1, F2 in tile_03: rect with internal V/slash -> NOT opamp!)
     if style in ("pioneer", "mixed_dense") and rng.random() < 0.32:
@@ -3428,34 +4355,37 @@ def resolve_intersections(
 
 
 # ---------------------------------------------------------------------------
-# Stage 3 Exact 5-Channel Wire-Field Masks + `comp_body_mask` & Transforms
+# Stage 3 Exact 6-Channel Wire-Field Masks + `comp_body_mask` & Transforms
 # ---------------------------------------------------------------------------
 
 def pack_wire_masks(
-    masks_5ch: np.ndarray,
+    masks_6ch: np.ndarray,
     comp_body_mask: np.ndarray,
 ) -> Dict[str, np.ndarray]:
-    """Package binary `{0, 255}` uint8 `(5, H, W)` wire masks + `(H, W)` `comp_body_mask`
-    into a unified dict with zero-copy named channel views and strict junction/crossing disjointness.
+    """Package binary `{0, 255}` uint8 `(6, H, W)` wire-field masks
+    (`wire_H, wire_V, wire_diag, junction, crossing, non_wire_outline`) + `(H, W)`
+    `comp_body_mask` into a unified dict with zero-copy named channel views and strict
+    junction/crossing disjointness.
     """
-    m5 = np.ascontiguousarray(np.where(masks_5ch > 127, 255, 0), dtype=np.uint8)
-    if m5.ndim != 3 or m5.shape[0] != 5:
-        raise ValueError(f"Expected masks_5ch shape (5, H, W), got {m5.shape}")
+    m6 = np.ascontiguousarray(np.where(masks_6ch > 127, 255, 0), dtype=np.uint8)
+    if m6.ndim != 3 or m6.shape[0] != 6:
+        raise ValueError(f"Expected masks_6ch shape (6, H, W), got {m6.shape}")
     cb = np.ascontiguousarray(np.where(comp_body_mask > 127, 255, 0), dtype=np.uint8)
-    if cb.shape != m5.shape[1:]:
-        raise ValueError(f"comp_body_mask shape {cb.shape} != masks shape {m5.shape[1:]}")
+    if cb.shape != m6.shape[1:]:
+        raise ValueError(f"comp_body_mask shape {cb.shape} != masks shape {m6.shape[1:]}")
     # Guarantee strict disjointness between junction (ch 3) and crossing (ch 4)
-    overlap = (m5[3] > 0) & (m5[4] > 0)
+    overlap = (m6[3] > 0) & (m6[4] > 0)
     if np.any(overlap):
-        m5[3][overlap] = 0
-        m5[4][overlap] = 0
+        m6[3][overlap] = 0
+        m6[4][overlap] = 0
     return {
-        "masks": m5,
-        "wire_H": m5[0],
-        "wire_V": m5[1],
-        "wire_diag": m5[2],
-        "junction": m5[3],
-        "crossing": m5[4],
+        "masks": m6,
+        "wire_H": m6[0],
+        "wire_V": m6[1],
+        "wire_diag": m6[2],
+        "junction": m6[3],
+        "crossing": m6[4],
+        "non_wire_outline": m6[5],
         "comp_body_mask": cb,
     }
 
@@ -3516,11 +4446,15 @@ def build_wire_field_masks(
     symbols: Sequence[PlacedSymbol],
     jc_anns: Sequence[Annotation],
     base_stroke: int,
+    *,
+    non_wire_outline: Optional[np.ndarray] = None,
+    hollow_post_discs: Optional[Sequence[Tuple[float, float, float]]] = None,
 ) -> Dict[str, np.ndarray]:
-    """Build exact 5-channel wire-field GT masks `(wire_H, wire_V, wire_diag, junction, crossing)`
-    plus `comp_body_mask` directly from clean vector electrical wires & topological intersections.
+    """Build exact 6-channel wire-field GT masks
+    `(wire_H, wire_V, wire_diag, junction, crossing, non_wire_outline)` plus `comp_body_mask`
+    directly from clean vector electrical wires, topological intersections & non-wire outlines.
     """
-    masks_5ch = np.zeros((5, H, W), dtype=np.uint8)
+    masks_6ch = np.zeros((6, H, W), dtype=np.uint8)
 
     # Channels 0, 1, 2: electrical wires only (never dotted boxes, borders, text, or distractors!)
     for w in wires:
@@ -3529,7 +4463,14 @@ def build_wire_field_masks(
         ch_idx = w.wire_channel
         p1 = (int(round(w.x1)), int(round(w.y1)))
         p2 = (int(round(w.x2)), int(round(w.y2)))
-        cv2.line(masks_5ch[ch_idx], p1, p2, 255, max(1, int(round(w.thickness))), cv2.LINE_8)
+        cv2.line(masks_6ch[ch_idx], p1, p2, 255, max(1, int(round(w.thickness))), cv2.LINE_8)
+
+    # Clear white hollow interiors of terminal posts so no wire mask floats inside blank white circles
+    if hollow_post_discs:
+        for hx, hy, hr in hollow_post_discs:
+            ir = max(1, int(round(hr)))
+            for ch_idx in range(3):
+                cv2.circle(masks_6ch[ch_idx], (int(round(hx)), int(round(hy))), ir, 0, -1, cv2.LINE_8)
 
     # Channels 3 & 4: solid discs of radius `max(4, round(2.5 * base_stroke))`, strictly disjoint!
     disc_r = max(4, int(round(2.5 * float(base_stroke))))
@@ -3547,15 +4488,22 @@ def build_wire_field_masks(
     for jx, jy in junc_pts:
         d_opp = min((math.hypot(jx - cx, jy - cy) for cx, cy in cross_pts), default=1e9)
         r_eff = disc_r if d_opp > (2.0 * disc_r + 1.5) else max(2, min(disc_r, int(math.floor(0.5 * d_opp)) - 1))
-        cv2.circle(masks_5ch[3], (int(round(jx)), int(round(jy))), r_eff, 255, -1, cv2.LINE_8)
+        cv2.circle(masks_6ch[3], (int(round(jx)), int(round(jy))), r_eff, 255, -1, cv2.LINE_8)
 
     for cx, cy in cross_pts:
         d_opp = min((math.hypot(cx - jx, cy - jy) for jx, jy in junc_pts), default=1e9)
         r_eff = disc_r if d_opp > (2.0 * disc_r + 1.5) else max(2, min(disc_r, int(math.floor(0.5 * d_opp)) - 1))
-        cv2.circle(masks_5ch[4], (int(round(cx)), int(round(cy))), r_eff, 255, -1, cv2.LINE_8)
+        cv2.circle(masks_6ch[4], (int(round(cx)), int(round(cy))), r_eff, 255, -1, cv2.LINE_8)
+
+    # Channel 5: pixel-exact non-wire outlines (dash-dot dividers, shield boxes, dotted outlines,
+    # mechanical ganging lines, heavy PCB divider frames, decorative/voltage callout boxes)
+    if non_wire_outline is not None:
+        if non_wire_outline.shape != (H, W):
+            raise ValueError(f"non_wire_outline shape {non_wire_outline.shape} != {(H, W)}")
+        masks_6ch[5] = np.where(non_wire_outline > 127, 255, 0).astype(np.uint8)
 
     comp_body_mask = build_comp_body_mask(H, W, symbols)
-    return pack_wire_masks(masks_5ch, comp_body_mask)
+    return pack_wire_masks(masks_6ch, comp_body_mask)
 
 
 def warp_wire_masks_affine(
@@ -3563,15 +4511,16 @@ def warp_wire_masks_affine(
     M: np.ndarray,
     dsize: Tuple[int, int],
 ) -> Dict[str, np.ndarray]:
-    """Apply an exact affine transform `M` to all 5 wire channels & `comp_body_mask` using
-    nearest-neighbor sampling (automatically swapping `wire_H <-> wire_V` on 90°/270° rotations!).
+    """Apply an exact affine transform `M` to all 6 wire-field channels & `comp_body_mask` using
+    nearest-neighbor sampling (automatically swapping `wire_H <-> wire_V` on 90°/270° rotations
+    while preserving `wire_diag`, `junction`, `crossing`, and `non_wire_outline`).
     """
-    src5 = wire_masks["masks"]
+    src6 = wire_masks["masks"]
     out_w, out_h = int(dsize[0]), int(dsize[1])
-    dst5 = np.zeros((5, out_h, out_w), dtype=np.uint8)
-    for ch in range(5):
-        dst5[ch] = cv2.warpAffine(
-            src5[ch],
+    dst6 = np.zeros((6, out_h, out_w), dtype=np.uint8)
+    for ch in range(6):
+        dst6[ch] = cv2.warpAffine(
+            src6[ch],
             M,
             (out_w, out_h),
             flags=cv2.INTER_NEAREST,
@@ -3580,9 +4529,9 @@ def warp_wire_masks_affine(
         )
     # Swap wire_H <-> wire_V whenever the linear part is closer to ±90° than 0°/180°
     if abs(float(M[0, 1])) > abs(float(M[0, 0])):
-        h_copy = dst5[0].copy()
-        dst5[0] = dst5[1]
-        dst5[1] = h_copy
+        h_copy = dst6[0].copy()
+        dst6[0] = dst6[1]
+        dst6[1] = h_copy
     dst_cb = cv2.warpAffine(
         wire_masks["comp_body_mask"],
         M,
@@ -3591,7 +4540,7 @@ def warp_wire_masks_affine(
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0,
     )
-    return pack_wire_masks(dst5, dst_cb)
+    return pack_wire_masks(dst6, dst_cb)
 
 
 def crop_wire_masks(
@@ -3601,44 +4550,45 @@ def crop_wire_masks(
     x1: int,
     y1: int,
 ) -> Dict[str, np.ndarray]:
-    """Crop all 5 wire channels & `comp_body_mask` to `[y0:y1, x0:x1]`."""
-    dst5 = wire_masks["masks"][:, y0:y1, x0:x1].copy()
+    """Crop all 6 wire-field channels & `comp_body_mask` to `[y0:y1, x0:x1]`."""
+    dst6 = wire_masks["masks"][:, y0:y1, x0:x1].copy()
     dst_cb = wire_masks["comp_body_mask"][y0:y1, x0:x1].copy()
-    return pack_wire_masks(dst5, dst_cb)
+    return pack_wire_masks(dst6, dst_cb)
 
 
 def resize_wire_masks(
     wire_masks: Dict[str, np.ndarray],
     dsize: Tuple[int, int],
 ) -> Dict[str, np.ndarray]:
-    """Resize all 5 wire channels & `comp_body_mask` to `(out_w, out_h)` via nearest-neighbor."""
-    src5 = wire_masks["masks"]
+    """Resize all 6 wire-field channels & `comp_body_mask` to `(out_w, out_h)` via nearest-neighbor."""
+    src6 = wire_masks["masks"]
     out_w, out_h = int(dsize[0]), int(dsize[1])
-    dst5 = np.zeros((5, out_h, out_w), dtype=np.uint8)
-    for ch in range(5):
-        dst5[ch] = cv2.resize(src5[ch], (out_w, out_h), interpolation=cv2.INTER_NEAREST)
+    dst6 = np.zeros((6, out_h, out_w), dtype=np.uint8)
+    for ch in range(6):
+        dst6[ch] = cv2.resize(src6[ch], (out_w, out_h), interpolation=cv2.INTER_NEAREST)
     dst_cb = cv2.resize(wire_masks["comp_body_mask"], (out_w, out_h), interpolation=cv2.INTER_NEAREST)
-    return pack_wire_masks(dst5, dst_cb)
+    return pack_wire_masks(dst6, dst_cb)
 
 
 def rotate_wire_masks_90(
     wire_masks: Dict[str, np.ndarray],
     k: int,
 ) -> Dict[str, np.ndarray]:
-    """Rotate all 5 wire masks & `comp_body_mask` by `90 * k` degrees CCW (`np.rot90`),
-    swapping `wire_H <-> wire_V` whenever `k % 2 == 1` (90° or 270°).
+    """Rotate all 6 wire-field masks & `comp_body_mask` by `90 * k` degrees CCW (`np.rot90`),
+    swapping `wire_H <-> wire_V` whenever `k % 2 == 1` (90° or 270°) while preserving
+    `wire_diag`, `junction`, `crossing`, and `non_wire_outline`.
     """
     k_mod = int(k) % 4
-    src5 = wire_masks["masks"]
+    src6 = wire_masks["masks"]
     src_cb = wire_masks["comp_body_mask"]
     if k_mod == 0:
-        return pack_wire_masks(src5.copy(), src_cb.copy())
-    rot_planes = [np.ascontiguousarray(np.rot90(src5[c], k=k_mod)) for c in range(5)]
+        return pack_wire_masks(src6.copy(), src_cb.copy())
+    rot_planes = [np.ascontiguousarray(np.rot90(src6[c], k=k_mod)) for c in range(6)]
     if k_mod in (1, 3):
         rot_planes[0], rot_planes[1] = rot_planes[1], rot_planes[0]
-    dst5 = np.stack(rot_planes, axis=0)
+    dst6 = np.stack(rot_planes, axis=0)
     dst_cb = np.ascontiguousarray(np.rot90(src_cb, k=k_mod))
-    return pack_wire_masks(dst5, dst_cb)
+    return pack_wire_masks(dst6, dst_cb)
 
 
 def rotate_sample_90(
@@ -3704,8 +4654,9 @@ def generate_scene(
     """Generate one complete synthetic schematic tile + exact YOLO-pose annotations.
 
     When `return_wire_masks=True`, returns `(img, anns, wire_masks)` where `wire_masks`
-    holds exact aligned uint8 `{0, 255}` masks: `masks` `(5, H, W)` plus named views
-    `wire_H`, `wire_V`, `wire_diag`, `junction`, `crossing`, and `comp_body_mask` `(H, W)`.
+    holds exact aligned uint8 `{0, 255}` masks: `masks` `(6, H, W)` plus named views
+    `wire_H`, `wire_V`, `wire_diag`, `junction`, `crossing`, `non_wire_outline`,
+    and `comp_body_mask` `(H, W)`.
     """
     rng = random.Random(seed)
 
@@ -3749,6 +4700,11 @@ def generate_scene(
         bg_val = rng.randint(244, 255)
         ink_val = rng.randint(0, 20)
 
+    # Balanced ~56% outline-positive / ~44% pure hard-negative scenes (identical RNG regardless of `return_wire_masks`!)
+    has_outlines = rng.random() < 0.56
+    outline_mask: Optional[np.ndarray] = np.zeros((H, W), dtype=np.uint8) if return_wire_masks else None
+    hollow_post_discs: List[Tuple[float, float, float]] = []
+
     # Slight warm cream paper tint (authentic on vintage Yamaha/Pioneer scans)
     if archetype == "yamaha" and rng.random() < 0.72:
         img = np.full((H, W, 3), (bg_val - rng.randint(6, 14), bg_val - rng.randint(1, 5), bg_val), dtype=np.uint8)
@@ -3758,9 +4714,9 @@ def generate_scene(
         img = np.full((H, W, 3), bg_val, dtype=np.uint8)
     ink = (ink_val, ink_val, ink_val)
 
-    # Layer 0: Pioneer halftone stipple dot bands (underneath everything — higher prob so diodes/polcaps sit inside bands!)
+    # Layer 0: Pioneer halftone stipple dot bands (underneath everything — pure stipple dots only!)
     if (archetype == "pioneer" and rng.random() < 0.85) or (archetype == "mixed_dense" and rng.random() < 0.65):
-        draw_halftone_stipple_bands(img, rng)
+        draw_halftone_stipple_bands(img, rng, outline_mask=outline_mask, allow_border_lines=False)
 
     # Build a randomized non-uniform Manhattan routing grid
     margin_l = rng.randint(62, 92)
@@ -3914,7 +4870,9 @@ def generate_scene(
                     continue
                 if anchor_type == "transformer":
                     x_syms, x_wires, asm_box = render_transformer_assembly(
-                        img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng
+                        img, acx, acy, rng.choice(["V", "H"]), archetype, base_stroke, ink, rng,
+                        shield_box=(None if has_outlines else False),
+                        outline_mask=outline_mask,
                     )
                     symbols.extend(x_syms)
                     wires.extend(x_wires)
@@ -4040,6 +4998,30 @@ def generate_scene(
                 if ctype == "res":
                     sym = render_res(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
                 elif ctype == "cap":
+                    # ~28% chance on long spans: place 2 inline series capacitors (hard negative for dashed-line patterns!)
+                    if span >= 104.0 and rng.random() < 0.28:
+                        off = rng.uniform(22.0, 28.0)
+                        c1 = (mx - off, my) if orient == "H" else (mx, my - off)
+                        c2 = (mx + off, my) if orient == "H" else (mx, my + off)
+                        if _can_place(min(c1[0], c2[0]) - 22, min(c1[1], c2[1]) - 22, max(c1[0], c2[0]) + 22, max(c1[1], c2[1]) + 22, pad=6.0, check_wires=True):
+                            s1 = render_cap(img, c1[0], c1[1], orient, archetype, base_stroke, c_ink, rng, variant="thick")
+                            s2 = render_cap(img, c2[0], c2[1], orient, archetype, base_stroke, c_ink, rng, variant="thick")
+                            symbols.extend([s1, s2])
+                            occupied_boxes.append((s1.x1, s1.y1, s1.x2, s1.y2))
+                            occupied_boxes.append((s2.x1, s2.y1, s2.x2, s2.y2))
+                            if orient == "H":
+                                s1_lo, s1_hi = (s1.pins[0], s1.pins[1]) if s1.pins[0][0] <= s1.pins[1][0] else (s1.pins[1], s1.pins[0])
+                                s2_lo, s2_hi = (s2.pins[0], s2.pins[1]) if s2.pins[0][0] <= s2.pins[1][0] else (s2.pins[1], s2.pins[0])
+                                _add_wire(min(x1, x2), my, s1_lo[0], s1_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s1_hi[0], s1_hi[1], s2_lo[0], s2_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s2_hi[0], s2_hi[1], max(x1, x2), my, thickness=base_stroke, color=c_ink)
+                            else:
+                                s1_lo, s1_hi = (s1.pins[0], s1.pins[1]) if s1.pins[0][1] <= s1.pins[1][1] else (s1.pins[1], s1.pins[0])
+                                s2_lo, s2_hi = (s2.pins[0], s2.pins[1]) if s2.pins[0][1] <= s2.pins[1][1] else (s2.pins[1], s2.pins[0])
+                                _add_wire(mx, min(y1, y2), s1_lo[0], s1_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s1_hi[0], s1_hi[1], s2_lo[0], s2_lo[1], thickness=base_stroke, color=c_ink)
+                                _add_wire(s2_hi[0], s2_hi[1], mx, max(y1, y2), thickness=base_stroke, color=c_ink)
+                            return
                     sym = render_cap(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
                 elif ctype == "polcap":
                     sym = render_polcap(img, mx, my, orient, archetype, base_stroke, c_ink, rng)
@@ -4123,23 +5105,41 @@ def generate_scene(
     for (i, j) in v_edges[: int(len(v_edges) * rng.uniform(0.62, 0.86))]:
         _place_twopin_on_edge(xs[i], ys[j], xs[i], ys[j + 1], "V")
 
-    # --- STEP C: Place Ground symbols (gnd) hanging off bottom/interior wires + Antennas (antenna) at open top/left taps! ---
-    n_gnds = rng.randint(3, 6) if archetype == "yamaha" else rng.randint(1, 4)
-    gnd_cols = list(range(n_cols))
-    rng.shuffle(gnd_cols)
-    placed_gnds = 0
-    for ci in gnd_cols:
-        if placed_gnds >= n_gnds:
-            break
-        gx = xs[ci] + rng.uniform(-14, 14)
-        gy_rail = ys[-1] if (has_bot_bus and rng.random() < 0.72) else ys[rng.randint(1, n_rows - 1)]
-        gy = gy_rail + rng.uniform(22, 32)
-        if _can_place(gx - 22, gy - 15, gx + 22, gy + 19, pad=8.0, check_wires=True):
-            sym = render_gnd(img, gx, gy, archetype, base_stroke, ink, rng)
-            symbols.append(sym)
-            occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
-            _add_wire(sym.pins[0][0], gy_rail, sym.pins[0][0], sym.pins[0][1], thickness=base_stroke)
-            placed_gnds += 1
+    # --- STEP C: Place Ground symbols (aligned 3-6 GND row hard negative!) + Near-border BJT + Antennas ---
+    placed_gnd_row: List[PlacedSymbol] = []
+    if rng.random() < 0.82:
+        gnd_rail_y = ys[-1] if has_bot_bus else ys[-1]
+        if not has_bot_bus:
+            _add_wire(xs[0], gnd_rail_y, xs[-1], gnd_rail_y, thickness=base_stroke)
+        placed_gnd_row = place_aligned_gnd_row(
+            img, wires, symbols, occupied_boxes, archetype, base_stroke, ink, rng,
+            y_rail=gnd_rail_y, x_lo=xs[0] + 18.0, x_hi=xs[-1] - 18.0, count=rng.randint(3, 6),
+        )
+    if len(placed_gnd_row) < 3:
+        n_gnds = rng.randint(3, 6) if archetype == "yamaha" else rng.randint(2, 4)
+        gnd_cols = list(range(n_cols))
+        rng.shuffle(gnd_cols)
+        placed_gnds = len(placed_gnd_row)
+        for ci in gnd_cols:
+            if placed_gnds >= n_gnds:
+                break
+            gx = xs[ci] + rng.uniform(-14, 14)
+            gy_rail = ys[-1] if (has_bot_bus and rng.random() < 0.72) else ys[rng.randint(1, n_rows - 1)]
+            gy = gy_rail + rng.uniform(22, 32)
+            if _can_place(gx - 22, gy - 15, gx + 22, gy + 19, pad=8.0, check_wires=True):
+                sym = render_gnd(img, gx, gy, archetype, base_stroke, ink, rng)
+                symbols.append(sym)
+                occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
+                _add_wire(sym.pins[0][0], gy_rail, sym.pins[0][0], sym.pins[0][1], thickness=base_stroke)
+                placed_gnds += 1
+
+    # Hard negative: vertical/horizontal BJT near tile border with edge-reaching C/E wires (`Q13` pattern!)
+    bt_protected_boxes: List[Tuple[float, float, float, float]] = []
+    if rng.random() < 0.85:
+        bt_meta = place_near_border_transistor(img, wires, symbols, occupied_boxes, archetype, base_stroke, ink, rng)
+        if bt_meta is not None:
+            for (wx1, wy1, wx2, wy2) in bt_meta["ce_wires"]:
+                bt_protected_boxes.append((min(wx1, wx2) - 6.0, min(wy1, wy2) - 6.0, max(wx1, wx2) + 6.0, max(wy1, wy2) + 6.0))
 
     # Place 1..2 open-ended antennas (~55% of tiles, either sticking up from an interior/top rail or out left side!)
     ant_prob = 0.12 if archetype == "yamaha" else (0.72 if archetype == "mixed_dense" else 0.48)
@@ -4221,23 +5221,25 @@ def generate_scene(
         if drew_overlay:
             alpha = rng.uniform(0.32, 0.50)
             cv2.addWeighted(overlay, alpha, img, 1.0 - alpha, 0.0, dst=img)
-        # Colored stage enclosure frame line near one edge (~55% of Yamaha tiles)
-        if rng.random() < 0.55:
+        # Colored stage enclosure frame line near one edge (~55% of Yamaha outline-positive tiles)
+        if has_outlines and rng.random() < 0.55:
             fcol = rng.choice([(45, 50, 210), (185, 65, 170), (200, 95, 40), (60, 160, 60)])
             ft = rng.choice([3, 4])
             edge = rng.choice(["left", "right", "top", "bottom"])
-            if edge == "left":
-                fx = rng.randint(14, 42)
-                cv2.line(img, (fx, 0), (fx, H), fcol, ft, cv2.LINE_AA)
-            elif edge == "right":
-                fx = W - rng.randint(14, 42)
-                cv2.line(img, (fx, 0), (fx, H), fcol, ft, cv2.LINE_AA)
-            elif edge == "top":
-                fy = rng.randint(14, 38)
-                cv2.line(img, (0, fy), (W, fy), fcol, ft, cv2.LINE_AA)
+            if edge in ("left", "right"):
+                pref_x = rng.randint(14, 42) if edge == "left" else (W - rng.randint(14, 42))
+                fx = _find_clear_coord(pref_x, 8, W - 8, True, 0.0, float(H - 1), wires, [], float(ft), margin=10.0, check_boxes=False)
+                if fx is not None:
+                    cv2.line(img, (fx, 0), (fx, H - 1), fcol, ft, cv2.LINE_AA)
+                    if outline_mask is not None:
+                        cv2.line(outline_mask, (fx, 0), (fx, H - 1), 255, ft, cv2.LINE_8)
             else:
-                fy = H - rng.randint(14, 38)
-                cv2.line(img, (0, fy), (W, fy), fcol, ft, cv2.LINE_AA)
+                pref_y = rng.randint(14, 38) if edge == "top" else (H - rng.randint(14, 38))
+                fy = _find_clear_coord(pref_y, 8, H - 8, False, 0.0, float(W - 1), wires, [], float(ft), margin=10.0, check_boxes=False)
+                if fy is not None:
+                    cv2.line(img, (0, fy), (W - 1, fy), fcol, ft, cv2.LINE_AA)
+                    if outline_mask is not None:
+                        cv2.line(outline_mask, (0, fy), (W - 1, fy), 255, ft, cv2.LINE_8)
         # Occasional unlabeled diagonal cross-coupled X wire pair (hard negative vs false opamp triangles!)
         if rng.random() < 0.25:
             for _ in range(8):
@@ -4257,8 +5259,34 @@ def generate_scene(
     # Re-render component interiors/strokes cleanly? No need because wires don't cross occupied_boxes,
     # EXCEPT small wire endpoints touching pins which look natural!
 
-    # --- STEP F: Draw PCB borders, hollow terminal rings, coaxial jacks, test points, net flags ---
-    exclusion_discs = draw_pcb_border_and_distractors(img, wires, occupied_boxes, archetype, ink, rng)
+    # --- STEP F: Draw PCB borders, RF/IF shield boxes, terminal posts, callouts & distractors ---
+    exclusion_discs = draw_pcb_border_and_distractors(
+        img,
+        wires,
+        occupied_boxes,
+        archetype,
+        ink,
+        rng,
+        outline_mask=outline_mask,
+        allow_outlines=has_outlines,
+        hollow_post_discs=hollow_post_discs,
+        base_stroke=base_stroke,
+        symbols=symbols,
+        protected_boxes=bt_protected_boxes,
+    )
+
+    # Optional `T103`-style dashed RF shield box enclosing a placed crystal or standalone coil
+    if has_outlines:
+        scene_gnd_guards = [(s.x1 - 6.0, s.y1 - 6.0, s.x2 + 6.0, s.y2 + 6.0) for s in symbols if s.comp_type == "gnd"] + bt_protected_boxes
+        shield_cands = [s for s in symbols if s.comp_type == "crystal"]
+        if shield_cands and rng.random() < 0.55:
+            csym = rng.choice(shield_cands)
+            draw_rf_shield_box_around_box(
+                img, (csym.x1, csym.y1, csym.x2, csym.y2), wires, ink, rng,
+                pad=rng.uniform(10.0, 16.0), kind=rng.choice(["dashed", "dotted"]),
+                open_box=(rng.random() < 0.25), outline_mask=outline_mask,
+                strict_guard_boxes=scene_gnd_guards,
+            )
 
     # --- STEP G: Exact intersection sweep -> draw solid junction dots + emit junction/crossing annotations! ---
     cross_prob = 0.72 if archetype == "mixed_dense" else 0.68
@@ -4375,6 +5403,15 @@ def generate_scene(
                     cv2.line(img, (vx, vy + 4), (ax, ay), ink, 2, cv2.LINE_AA)
                 text_boxes.append((vx - 26, vy - 12, vx + 26, vy + 12))
 
+    # Hard negative: hyphenated vintage labels (`CCT-IF-`, `R43-A`, `AF-AMP-1`, ...) — strictly `non_wire_outline == 0`!
+    for _ in range(rng.randint(2, 3)):
+        hx = rng.randint(55, max(56, W - 55))
+        hy = rng.randint(40, max(41, H - 40))
+        if not any(_boxes_overlap((hx - 34, hy - 12, hx + 34, hy + 12), b, pad=2) for b in text_boxes):
+            htxt = rng.choice(_HYPHENATED_VINTAGE_LABELS)
+            draw_text_pil_or_cv(img, htxt, hx, hy, size=rng.randint(13, 17), bold=(rng.random() < 0.35), ink=ink, rng=rng, center=True)
+            text_boxes.append((hx - 34, hy - 12, hx + 34, hy + 12))
+
     # --- STEP I: Collect all annotations (components + ic_pins + junctions + crossings) ---
     anns: List[Annotation] = []
     for sym in symbols:
@@ -4394,7 +5431,11 @@ def generate_scene(
 
     # --- STEP J: Scan & Geometric Augmentations (exact bbox + keypoint + wire-mask transforms!) ---
     if return_wire_masks:
-        wire_masks = build_wire_field_masks(H, W, wires, symbols, jc_anns, base_stroke)
+        wire_masks = build_wire_field_masks(
+            H, W, wires, symbols, jc_anns, base_stroke,
+            non_wire_outline=outline_mask,
+            hollow_post_discs=hollow_post_discs,
+        )
         img, anns, wire_masks = apply_scan_augmentations(img, anns, archetype, rng, wire_masks=wire_masks)
         return img, anns, wire_masks
     img, anns = apply_scan_augmentations(img, anns, archetype, rng)
@@ -4602,6 +5643,8 @@ def generate_coil_specialist_sample(
         on a connected Manhattan bus with exact `junction` + `crossing` annotations.
       - ZERO class 4 (`transformer`) boxes, ZERO unlabeled `cap_plus` marks, ZERO unlabeled
         border terminal pads!
+      - When `return_wire_masks=True`, emits exact 6-channel masks `(6, H, W)` including
+        Channel 5 (`non_wire_outline`) for transformer/coil shield boxes & module outlines.
     """
     rng = random.Random(seed)
     if archetype is None:
@@ -4614,6 +5657,10 @@ def generate_coil_specialist_sample(
     bg_val = rng.randint(246, 255)
     ink_val = rng.randint(0, 18)
 
+    # Balanced ~54% outline-positive / ~46% clean hard-negative coil tiles (identical RNG for return_wire_masks=False/True!)
+    has_outlines = rng.random() < 0.54
+    outline_mask: Optional[np.ndarray] = np.zeros((H, W), dtype=np.uint8) if return_wire_masks else None
+
     if archetype == "yamaha" and rng.random() < 0.65:
         img = np.full((H, W, 3), (bg_val - rng.randint(5, 12), bg_val - rng.randint(1, 4), bg_val), dtype=np.uint8)
     elif rng.random() < 0.25:
@@ -4622,9 +5669,9 @@ def generate_coil_specialist_sample(
         img = np.full((H, W, 3), bg_val, dtype=np.uint8)
     ink = (ink_val, ink_val, ink_val)
 
-    # Optional vintage halftone stipple bands behind circuit ink
+    # Optional vintage halftone stipple bands behind circuit ink (pure dots only!)
     if (archetype == "pioneer" and rng.random() < 0.72) or (archetype == "mixed_dense" and rng.random() < 0.45):
-        draw_halftone_stipple_bands(img, rng)
+        draw_halftone_stipple_bands(img, rng, outline_mask=outline_mask, allow_border_lines=False)
 
     # Manhattan routing tracks
     n_cols = 6
@@ -4661,6 +5708,7 @@ def generate_coil_specialist_sample(
     xfmr_centers = rng.choice(quad_pairs)
     rng.shuffle(xfmr_centers)
     placed_xfmrs = 0
+    drew_xfmr_shield = False
     for (xcx, xcy) in xfmr_centers:
         if placed_xfmrs >= n_xfmrs:
             break
@@ -4669,9 +5717,14 @@ def generate_coil_specialist_sample(
         x_orient = "V" if (placed_xfmrs == 0) else "H"
         if rng.random() < 0.5:
             x_orient = "H" if x_orient == "V" else "V"
+        want_shield = (True if (placed_xfmrs == 0 and rng.random() < 0.78) else (rng.random() < 0.45)) if has_outlines else False
         x_syms, x_wires, asm_box = render_transformer_assembly(
-            img, xcx, xcy, x_orient, archetype, base_stroke, ink, rng
+            img, xcx, xcy, x_orient, archetype, base_stroke, ink, rng,
+            shield_box=want_shield,
+            outline_mask=outline_mask,
         )
+        if want_shield:
+            drew_xfmr_shield = True
         symbols.extend(x_syms)
         wires.extend(x_wires)
         occupied_boxes.append(asm_box)
@@ -4749,15 +5802,30 @@ def generate_coil_specialist_sample(
         occupied_boxes.append((sym.x1, sym.y1, sym.x2, sym.y2))
         placed_contrast += 1
 
-    # Place 1-2 ground symbols off the bottom rail
-    for ci in rng.sample(range(n_cols), k=min(2, n_cols)):
-        gx = xs[ci] + rng.uniform(-12.0, 12.0)
-        gy = ys[-1] + rng.uniform(22.0, 30.0)
-        if _can_place(gx - 22.0, gy - 16.0, gx + 22.0, gy + 20.0, pad=8.0):
-            gsym = render_gnd(img, gx, gy, archetype, base_stroke, ink, rng)
-            symbols.append(gsym)
-            occupied_boxes.append((gsym.x1, gsym.y1, gsym.x2, gsym.y2))
-            _add_wire(gsym.pins[0][0], ys[-1], gsym.pins[0][0], gsym.pins[0][1], thickness=base_stroke)
+    # Place aligned row of 3-4 ground symbols off the bottom rail (hard negative: non_wire_outline == 0!)
+    placed_gnd_row = place_aligned_gnd_row(
+        img, wires, symbols, occupied_boxes, archetype, base_stroke, ink, rng,
+        y_rail=ys[-1], x_lo=xs[0] + 20.0, x_hi=xs[-1] - 20.0, count=rng.randint(3, 4),
+    )
+    if len(placed_gnd_row) < 2:
+        for ci in rng.sample(range(n_cols), k=min(2, n_cols)):
+            gx = xs[ci] + rng.uniform(-12.0, 12.0)
+            gy = ys[-1] + rng.uniform(22.0, 30.0)
+            if _can_place(gx - 22.0, gy - 16.0, gx + 22.0, gy + 20.0, pad=8.0):
+                gsym = render_gnd(img, gx, gy, archetype, base_stroke, ink, rng)
+                symbols.append(gsym)
+                occupied_boxes.append((gsym.x1, gsym.y1, gsym.x2, gsym.y2))
+                _add_wire(gsym.pins[0][0], ys[-1], gsym.pins[0][0], gsym.pins[0][1], thickness=base_stroke)
+
+    # Hard negative: optional near-border BJT with edge-reaching C/E wires (zero-poisoning real `npn`/`pnp`!)
+    coil_guard_boxes: List[Tuple[float, float, float, float]] = [
+        (s.x1 - 6.0, s.y1 - 6.0, s.x2 + 6.0, s.y2 + 6.0) for s in symbols if s.comp_type == "gnd"
+    ]
+    if rng.random() < 0.65:
+        bt_c = place_near_border_transistor(img, wires, symbols, occupied_boxes, archetype, base_stroke, ink, rng)
+        if bt_c is not None:
+            for (wx1, wy1, wx2, wy2) in bt_c["ce_wires"]:
+                coil_guard_boxes.append((min(wx1, wx2) - 6.0, min(wy1, wy2) - 6.0, max(wx1, wx2) + 6.0, max(wy1, wy2) + 6.0))
 
     # Add 2-3 clear vertical/horizontal trunk wires connecting top & bottom rails without crossing symbols
     for ci in rng.sample(range(n_cols), k=min(3, n_cols)):
@@ -4814,6 +5882,57 @@ def generate_coil_specialist_sample(
 
     jc_anns = resolve_intersections(img, wires, symbols, [], archetype, ink, rng, forced_crossing_prob=0.65)
 
+    # Optional coil-safe non-wire outlines when `has_outlines=True` (ZERO unlabeled terminal pads!)
+    if has_outlines:
+        drew_extra_outline = drew_xfmr_shield
+        standalone_inds = [s for s in symbols if s.comp_type == "ind" and s.label_hint not in ("xfmr_primary", "xfmr_secondary")]
+        if standalone_inds and (not drew_extra_outline or rng.random() < 0.38):
+            target_ind = rng.choice(standalone_inds)
+            sbox = draw_rf_shield_box_around_box(
+                img, (target_ind.x1, target_ind.y1, target_ind.x2, target_ind.y2), wires, ink, rng,
+                pad=rng.uniform(10.0, 15.0), kind=rng.choice(["dashed", "dotted"]),
+                open_box=(rng.random() < 0.30), outline_mask=outline_mask,
+                strict_guard_boxes=coil_guard_boxes,
+            )
+            if sbox is not None:
+                drew_extra_outline = True
+        if rng.random() < 0.28:
+            # Coil-safe dash-dot board divider (NO unlabeled terminal pads!) OR heavy divider bar
+            coil_block = list(occupied_boxes) + coil_guard_boxes
+            if rng.random() < 0.72:
+                div_res = draw_dashdot_board_divider(
+                    img, wires, occupied_boxes, ink, rng,
+                    base_stroke=base_stroke,
+                    with_terminal_posts=False,
+                    ensure_perp_crossings=1,
+                    outline_mask=outline_mask,
+                    strict_guard_boxes=coil_guard_boxes,
+                )
+                if div_res is not None:
+                    drew_extra_outline = True
+            else:
+                hbar_t = rng.randint(8, 10)
+                by = _find_clear_coord(rng.choice([22, H - 22]), 10, H - 10, False, 0.0, float(W - 1), wires, coil_block, float(hbar_t), margin=10.0, check_boxes=True)
+                if by is not None:
+                    draw_heavy_divider_bar(img, 0, by, W - 1, by, hbar_t, ink, double_rule=False, outline_mask=outline_mask)
+                    drew_extra_outline = True
+        if not drew_extra_outline:
+            cx_fb = _find_clear_coord(W // 2, 24, W - 24, True, 0.0, float(H - 1), wires, coil_guard_boxes, 3.0, margin=8.0, check_boxes=True)
+            if cx_fb is not None:
+                draw_dashdot_line(img, cx_fb, 0, cx_fb, H - 1, 3, ink, outline_mask=outline_mask)
+            else:
+                cy_fb = _find_clear_coord(24, 12, H - 12, False, 0.0, float(W - 1), wires, coil_guard_boxes, 3.0, margin=8.0, check_boxes=True)
+                if cy_fb is not None:
+                    draw_dashdot_line(img, 0, cy_fb, W - 1, cy_fb, 3, ink, outline_mask=outline_mask)
+        if rng.random() < 0.28:
+            vx = rng.randint(60, max(61, W - 60))
+            vy = rng.randint(40, max(41, H - 40))
+            if not any(_boxes_overlap((vx - 36, vy - 18, vx + 36, vy + 18), b, pad=4.0) for b in occupied_boxes + coil_guard_boxes):
+                draw_callout_box(
+                    img, vx, vy, rng.choice(["10.7MHz", "455KHz", "IF CAN", "3V", "0.7V"]),
+                    ink, rng, thickness=2, outline_mask=outline_mask,
+                )
+
     # Add realistic RF/IF component labels cleanly outside symbol bodies
     placed_text_boxes: List[Tuple[float, float, float, float]] = list(occupied_boxes)
     for idx, sym in enumerate(symbols):
@@ -4844,6 +5963,15 @@ def generate_coil_specialist_sample(
                 placed_text_boxes.append(tb)
                 break
 
+    # Hard negative: 1-2 hyphenated vintage RF labels (`CCT-IF-`, `R43-A`, `T103-1`) — `non_wire_outline == 0`!
+    for _ in range(rng.randint(1, 2)):
+        hx = rng.randint(55, max(56, W - 55))
+        hy = rng.randint(40, max(41, H - 40))
+        tb_h = (hx - 32.0, hy - 11.0, hx + 32.0, hy + 11.0)
+        if not any(_boxes_overlap(tb_h, ob, pad=2.0) for ob in placed_text_boxes):
+            draw_text_pil_or_cv(img, rng.choice(_HYPHENATED_VINTAGE_LABELS), hx, hy, size=14, bold=False, ink=ink, rng=rng, center=True)
+            placed_text_boxes.append(tb_h)
+
     # Collect annotations (ZERO class 4 `transformer`, 4-keypoint `ind`)
     anns: List[Annotation] = []
     for sym in symbols:
@@ -4861,7 +5989,10 @@ def generate_coil_specialist_sample(
     anns.extend(jc_anns)
 
     if return_wire_masks:
-        wire_masks = build_wire_field_masks(H, W, wires, symbols, jc_anns, base_stroke)
+        wire_masks = build_wire_field_masks(
+            H, W, wires, symbols, jc_anns, base_stroke,
+            non_wire_outline=outline_mask,
+        )
         if apply_augmentations:
             img, anns, wire_masks = apply_scan_augmentations(img, anns, archetype, rng, wire_masks=wire_masks)
         return img, anns, wire_masks
@@ -4879,6 +6010,7 @@ _WIRE_SPEC_LABELS: Tuple[str, ...] = (
     "100p", "0.47/50", "5.4V", "R21", "C22", "470n", "10/16", "4.7K",
     "22K", "12.8V", "0.01", "L3", "Q4", "47p", "2.2u", "100K", "0.047",
     "3.3K", "-18.5V", "1K", "C19", "R14", "0.1/35", "2SC945", "6.8K",
+    "CCT-IF-", "R43-A", "IF-10.7M", "VR1-A", "Q13-E", "AF-AMP-1",
 )
 
 
@@ -4947,20 +6079,31 @@ def generate_wire_specialist_sample(
     stroke_w: Optional[int] = None,
     apply_augmentations: bool = True,
     return_meta: bool = False,
+    include_outlines: Optional[bool] = None,
 ):
     """Generate a dedicated hard-wire specialist schematic tile `(img, anns, wire_masks)`
-    stressing all real-world Pioneer / Toshiba / Yamaha wire-tracing failure modes:
+    with pixel-exact 6-channel masks `(wire_H, wire_V, wire_diag, junction, crossing,
+    non_wire_outline)` + `comp_body_mask`, stressing all real-world Pioneer / Toshiba /
+    Yamaha wire-tracing & outline-separation failure modes:
 
       1. Heavy text-crossing-wire & 90° L-corner grazing (`100p`, `0.47/50`, `5.4V`, `R21`,
-         `C22` placed directly across rails & corners while `wire_H`/`wire_V` GT stays solid).
+         `C22`, `CCT-IF-`, `R43-A` directly across rails & corners while `wire_H`/`wire_V` GT stays solid).
       2. Scan fade / photocopy ink dropouts (5–20 px faint/broken gaps painted over wires
          while GT wire masks stay 100% continuous).
       3. Dense parallel buses (`4–8 px` spacing) crossing perpendicular buses + spaced mixed
          bare 4-way `crossing` and connected dot `junction` grid.
       4. 45° diamond diode bridges & slanted BJT leads populating `wire_diag` cleanly.
-      5. Dotted/dashed shield cans & red/pink/blue annotation boxes crossing real wires
-         (distractors = `0` on all 5 wire channels; real wires crossing them = `255`).
-      6. Multi-DPI stroke thickness diversity (`stroke_w` from `1 px` web GIFs to `5 px`
+      5. Rich non-wire outlines (~60% positive by default; controllable via `include_outlines`):
+         dash-dot board dividers (`2..9 px`, H & V) with collinear hollow `terminal_post`
+         circles + perpendicular solid crossing wires (crossing preserved on `wire_perp` AND
+         `non_wire_outline` with 0 parallel wire leakage!), closed & open dashed/dotted
+         enclosure/RF shield boxes (`dash 8..45px, gap 4..22px, thickness 1.5..6px`),
+         mechanical ganging lines, heavy `8..12 px` divider bars, and callout boxes.
+      6. Explicit hard negatives (~100% of tiles, `non_wire_outline == 0`!): near-border
+         vertical/horizontal BJT with C/E wires reaching the tile edge (`Q13` pattern),
+         aligned horizontal row of 3–5 GND symbols (`toshiba_sa500` pattern), series caps /
+         resistor banks, and hyphenated labels (`CCT-IF-`, `R43-A`).
+      7. Multi-DPI stroke thickness diversity (`stroke_w` from `1 px` web GIFs to `5 px`
          hi-DPI Toshiba scans, plus varied contrast & paper tints).
     """
     rng = random.Random(seed)
@@ -4973,14 +6116,16 @@ def generate_wire_specialist_sample(
     bus_stroke = min(6, base_stroke + rng.choice([0, 1, 1, 2]))
 
     if base_stroke <= 2:
-        W = rng.choice([768, 832, 896])
-        H = rng.choice([640, 704, 768])
-    elif base_stroke == 3:
         W = rng.choice([832, 896, 960])
         H = rng.choice([704, 768, 832])
-    else:
+    elif base_stroke == 3:
         W = rng.choice([896, 960, 1024])
         H = rng.choice([768, 832, 896])
+    else:
+        W = rng.choice([960, 1024, 1088])
+        H = rng.choice([832, 896, 960])
+
+    has_outlines = (rng.random() < 0.55) if include_outlines is None else bool(include_outlines)
 
     domain = rng.choices(
         ["web_gif", "pioneer_cream", "toshiba_cool", "xerox_lowcontrast"],
@@ -5009,10 +6154,13 @@ def generate_wire_specialist_sample(
     img = np.full((H, W, 3), bg_bgr, dtype=np.uint8)
     ink = (ink_v, ink_v, ink_v)
     disc_r = max(4, int(round(2.5 * float(base_stroke))))
+    outline_mask = np.zeros((H, W), dtype=np.uint8)
+    exclusion_discs: List[Tuple[float, float, float]] = []
+    hollow_post_discs: List[Tuple[float, float, float]] = []
 
-    # Optional vintage halftone stipple bands underneath (strictly 0 on all wire channels!)
+    # Optional vintage halftone stipple bands underneath (pure dots — strictly 0 on all 6 channels!)
     if rng.random() < 0.52:
-        draw_halftone_stipple_bands(img, rng)
+        draw_halftone_stipple_bands(img, rng, outline_mask=outline_mask, allow_border_lines=False)
 
     wires: List[WireSeg] = []
     symbols: List[PlacedSymbol] = []
@@ -5026,18 +6174,66 @@ def generate_wire_specialist_sample(
         if math.hypot(x2 - x1, y2 - y1) >= 1.5:
             wires.append(WireSeg(float(x1), float(y1), float(x2), float(y2), int(thickness), c))
 
-    # Global perimeter & center separator rails (guaranteed clear of all 4 quadrant component bodies!)
-    y_top = float(rng.randint(30, 38))
-    y_bot = float(H - rng.randint(32, 40))
-    x_left = float(rng.randint(28, 36))
-    x_right = float(W - rng.randint(28, 36))
-    mid_x = float(int(round(W * rng.uniform(0.48, 0.52))))
-    mid_y = float(int(round(H * rng.uniform(0.48, 0.52))))
+    # Reserve a dedicated clear border strip on ONE random edge for the `Q13` near-border BJT hard negative,
+    # and a clear opposite margin strip for a full-span H/V dash-dot board divider (when `has_outlines=True`)!
+    bt_edge = rng.choice(["left", "right", "top", "bottom"])
+    if bt_edge == "left":
+        x_left = float(rng.randint(106, 114))
+        x_right = float(W - rng.randint(68, 76))
+        y_top = float(rng.randint(30, 38))
+        y_bot = float(H - rng.randint(32, 40))
+        bt_center = (50.0, H * rng.uniform(0.32, 0.68))
+        div_orient = "V"
+        div_range = (int(x_right + 16), W - 18)
+        div_pref = int(x_right + 34)
+    elif bt_edge == "right":
+        x_left = float(rng.randint(68, 76))
+        x_right = float(W - rng.randint(106, 114))
+        y_top = float(rng.randint(30, 38))
+        y_bot = float(H - rng.randint(32, 40))
+        bt_center = (W - 50.0, H * rng.uniform(0.32, 0.68))
+        div_orient = "V"
+        div_range = (18, int(x_left - 16))
+        div_pref = int(x_left - 34)
+    elif bt_edge == "top":
+        x_left = float(rng.randint(30, 38))
+        x_right = float(W - rng.randint(30, 38))
+        y_top = float(rng.randint(98, 106))
+        y_bot = float(H - rng.randint(68, 76))
+        bt_center = (W * rng.uniform(0.32, 0.68), 46.0)
+        div_orient = "H"
+        div_range = (int(y_bot + 16), H - 18)
+        div_pref = int(y_bot + 34)
+    else:
+        x_left = float(rng.randint(30, 38))
+        x_right = float(W - rng.randint(30, 38))
+        y_top = float(rng.randint(68, 76))
+        y_bot = float(H - rng.randint(98, 106))
+        bt_center = (W * rng.uniform(0.32, 0.68), H - 46.0)
+        div_orient = "H"
+        div_range = (18, int(y_top - 16))
+        div_pref = int(y_top - 34)
 
-    _add_wire(x_left, y_top, x_right, y_top, thickness=bus_stroke)
-    _add_wire(x_left, y_bot, x_right, y_bot, thickness=bus_stroke)
-    _add_wire(x_left, mid_y, x_right, mid_y, thickness=base_stroke)
-    _add_wire(mid_x, y_top, mid_x, y_bot, thickness=base_stroke)
+    mid_x = float(int(round(0.5 * (x_left + x_right) + rng.uniform(-10.0, 10.0))))
+    mid_y = float(int(round(0.5 * (y_top + y_bot) + rng.uniform(-10.0, 10.0))))
+
+    # Global perimeter & center rails — extend cleanly across the opposite margin strip so
+    # perpendicular rails cross any dash-dot board divider directly!
+    hx_rail_lo = 6.0 if bt_edge == "right" else x_left
+    hx_rail_hi = float(W - 6) if bt_edge == "left" else x_right
+    vy_rail_lo = 6.0 if bt_edge == "bottom" else y_top
+    vy_rail_hi = float(H - 6) if bt_edge == "top" else y_bot
+
+    _add_wire(hx_rail_lo, y_top, hx_rail_hi, y_top, thickness=bus_stroke)
+    _add_wire(hx_rail_lo, y_bot, hx_rail_hi, y_bot, thickness=bus_stroke)
+    _add_wire(hx_rail_lo, mid_y, hx_rail_hi, mid_y, thickness=base_stroke)
+    _add_wire(mid_x, vy_rail_lo, mid_x, vy_rail_hi, thickness=base_stroke)
+
+    # Explicit Hard Negative #1: Near-border BJT (`Q13` pattern) with C/E leads reaching the tile edge!
+    border_transistor_meta = place_near_border_transistor(
+        img, wires, symbols, occupied_boxes, style, base_stroke, ink, rng,
+        edge=bt_edge, center_override=bt_center, draw_wires_immediately=False,
+    )
 
     # Partition into 4 spacious, collision-free quadrants and shuffle motif placement
     pad_q = 12.0
@@ -5126,12 +6322,18 @@ def generate_wire_specialist_sample(
         else:
             preset_crossings.append((nx, ny, base_stroke))
 
-    # Add 2 well-spaced 3-way T-junction branches off outer rails (1 dot T-junction, 1 dotless T-junction)
+    # Add 2 well-spaced 3-way T-junction branches off outer rails (kept clear of border BJT & divider strips!)
     t_top_x = max(x_left + 44.0, min(mid_x - 44.0, x_left + (mid_x - x_left) * 0.28))
     t_bot_x = max(mid_x + 44.0, min(x_right - 44.0, mid_x + (x_right - mid_x) * 0.72))
-    _add_wire(t_top_x, y_top, t_top_x, max(6.0, y_top - 22.0), thickness=base_stroke)
+    if bt_edge == "top" and abs(t_top_x - bt_center[0]) < 72.0:
+        t_top_x = max(mid_x + 44.0, min(x_right - 44.0, mid_x + (x_right - mid_x) * 0.72))
+    if bt_edge == "bottom" and abs(t_bot_x - bt_center[0]) < 72.0:
+        t_bot_x = max(x_left + 44.0, min(mid_x - 44.0, x_left + (mid_x - x_left) * 0.28))
+    stub_top_l = 16.0 if bt_edge == "bottom" else 22.0
+    stub_bot_l = 16.0 if bt_edge == "top" else 22.0
+    _add_wire(t_top_x, y_top, t_top_x, max(6.0, y_top - stub_top_l), thickness=base_stroke)
     preset_junctions.append((t_top_x, y_top, base_stroke, True))
-    _add_wire(t_bot_x, y_bot, t_bot_x, min(float(H - 6), y_bot + 22.0), thickness=base_stroke)
+    _add_wire(t_bot_x, y_bot, t_bot_x, min(float(H - 6), y_bot + stub_bot_l), thickness=base_stroke)
     preset_junctions.append((t_bot_x, y_bot, base_stroke, False))
 
     # --- ZONE B: 45° Diamond Diode Bridge Rectifier (clean `wire_diag` + 3-way bridge corners!) ---
@@ -5293,32 +6495,181 @@ def generate_wire_specialist_sample(
         _add_wire(vx_col, dy_top, vp_lo[0], vp_lo[1], thickness=base_stroke)
         _add_wire(vp_hi[0], vp_hi[1], vx_col, dy_bot, thickness=base_stroke)
 
-    # Bottom rail of Zone D + 2 ground symbols (strictly excluded from comp_body_mask!)
+    # Bottom rail of Zone D + aligned horizontal row of 3–5 GND symbols (Hard Negative #2: `toshiba_sa500` pattern!)
     _add_wire(dx0, dy_bot, dx2, dy_bot, thickness=base_stroke)
     l_corners.extend([(dx0, dy_top), (dx2, dy_top), (dx0, dy_bot), (dx2, dy_bot)])
     preset_junctions.append((dx1, dy_top, base_stroke, True))
     preset_junctions.append((dx1, dy_bot, base_stroke, True))
 
-    for gx in (dx0 + 0.30 * (dx1 - dx0), dx1 + 0.65 * (dx2 - dx1)):
-        gy = dy_bot + 24.0
-        if gy + 18.0 < ay1:
-            gsym = render_gnd(img, gx, gy, style, base_stroke, ink, rng)
-            symbols.append(gsym)
-            occupied_boxes.append((gsym.x1, gsym.y1, gsym.x2, gsym.y2))
-            _add_wire(gsym.pins[0][0], dy_bot, gsym.pins[0][0], gsym.pins[0][1], thickness=base_stroke)
-            preset_junctions.append((gsym.pins[0][0], dy_bot, base_stroke, True))
+    gnd_row_syms = place_aligned_gnd_row(
+        img, wires, symbols, occupied_boxes, style, base_stroke, ink, rng,
+        y_rail=dy_bot, x_lo=dx0 + 14.0, x_hi=dx2 - 14.0, count=rng.randint(3, 5), drop_len=24.0,
+        preset_junctions=preset_junctions, draw_wires_immediately=False,
+    )
+    gnd_row_boxes: List[Tuple[float, float, float, float]] = [(g.x1, g.y1, g.x2, g.y2) for g in gnd_row_syms]
 
     # Draw ALL real electrical wires onto image
     for w in wires:
         cv2.line(img, (int(round(w.x1)), int(round(w.y1))), (int(round(w.x2)), int(round(w.y2))), w.color, w.thickness, cv2.LINE_AA)
 
-    # Resolve ALL junctions & crossings (presets + auto sweep including diagonals!)
+    # --- NON-WIRE OUTLINES (`has_outlines=True` -> pixel-exact Ch 5 `non_wire_outline`, NEVER on Ch 0..4!) ---
+    dividers_meta: List[Dict[str, object]] = []
+    enclosure_boxes: List[Tuple[int, int, int, int, str]] = []
+    rf_shield_boxes: List[Tuple[int, int, int, int]] = []
+    ganging_lines_meta: List[Tuple[int, int, int, int]] = []
+    heavy_dividers_meta: List[Dict[str, object]] = []
+    callout_boxes_meta: List[Tuple[int, int, int, int]] = []
+
+    if has_outlines:
+        # Build strict guard boxes around GND row & near-border transistor C/E leads so ZERO outlines touch them!
+        ws_guard_boxes: List[Tuple[float, float, float, float]] = [
+            (gx1 - 4.0, gy1 - 4.0, gx2 + 4.0, gy2 + 4.0) for (gx1, gy1, gx2, gy2) in gnd_row_boxes
+        ]
+        if border_transistor_meta is not None:
+            bx1_t, by1_t, bx2_t, by2_t = border_transistor_meta["bbox"]
+            ws_guard_boxes.append((bx1_t - 6.0, by1_t - 6.0, bx2_t + 6.0, by2_t + 6.0))
+            for (wx1, wy1, wx2, wy2) in border_transistor_meta["ce_wires"]:
+                ws_guard_boxes.append((min(wx1, wx2) - 8.0, min(wy1, wy2) - 8.0, max(wx1, wx2) + 8.0, max(wy1, wy2) + 8.0))
+
+        # 1) Dash-dot board divider (`2..9 px`, H & V) with collinear hollow terminal posts + perpendicular crossings!
+        t_div_ws = rng.choices([2, 3, 4, 5, 6, 7, 8, 9], weights=[0.28, 0.26, 0.18, 0.10, 0.06, 0.05, 0.04, 0.03])[0]
+        div_res = draw_dashdot_board_divider(
+            img, wires, occupied_boxes, ink, rng,
+            orient=div_orient,
+            preferred_coord=div_pref,
+            coord_range=div_range,
+            thickness=t_div_ws,
+            base_stroke=base_stroke,
+            with_terminal_posts=True,
+            ensure_perp_crossings=2,
+            outline_mask=outline_mask,
+            exclusion_discs=exclusion_discs,
+            hollow_post_discs=hollow_post_discs,
+            strict_guard_boxes=ws_guard_boxes,
+        )
+        if div_res is not None:
+            dividers_meta.append(div_res)
+
+        # 2) 2 clean Dotted / Dashed / Dash-Dot enclosure boxes (edges strictly clear of parallel wires & GND/BJT guards;
+        #    full range dash 8..45px, gap 4..22px, thickness 1.5..5.5px; optional 3rd open 2/3-sided module box!)
+        encl_kinds = ["dotted", "dashed", "dashdot"]
+        rng.shuffle(encl_kinds)
+        # Keep q_analog box strictly above the aligned GND row (`dy_bot - 6`) so GND bars NEVER get touched!
+        cand_encl = [
+            (int(round(mid_x - 68)), int(round(mid_y - 58)), int(round(mid_x + 68)), int(round(mid_y + 58))),
+            (int(round(q_bridge[0] + 10)), int(round(q_bridge[1] + 10)), int(round(q_bridge[2] - 10)), int(round(q_bridge[3] - 10))),
+            (int(round(q_analog[0] + 10)), int(round(q_analog[1] + 8)), int(round(q_analog[2] - 10)), int(round(dy_bot - 8))),
+        ]
+        n_encl = 3 if rng.random() < 0.20 else 2
+        for idx_e in range(n_encl):
+            rx0, ry0, rx1, ry1 = cand_encl[idx_e]
+            ekind = encl_kinds[idx_e % len(encl_kinds)]
+            ethick = rng.uniform(1.5, 3.5) if ekind == "dashed" else float(max(1, min(3, base_stroke)))
+            ex0 = _find_clear_coord(max(12, rx0), max(10, rx0 - 18), min(rx0 + 18, rx1 - 40), True, float(ry0), float(ry1), wires, ws_guard_boxes, ethick, margin=8.0, check_boxes=True)
+            ex1 = _find_clear_coord(min(W - 12, rx1), max((ex0 or rx0) + 40, rx1 - 18), min(W - 10, rx1 + 18), True, float(ry0), float(ry1), wires, ws_guard_boxes, ethick, margin=8.0, check_boxes=True)
+            ey0 = _find_clear_coord(max(12, ry0), max(10, ry0 - 18), min(ry0 + 18, ry1 - 40), False, float(ex0 or rx0), float(ex1 or rx1), wires, ws_guard_boxes, ethick, margin=8.0, check_boxes=True)
+            ey1 = _find_clear_coord(min(H - 12, ry1), max((ey0 or ry0) + 40, ry1 - 18), min(H - 10, ry1 + 18), False, float(ex0 or rx0), float(ex1 or rx1), wires, ws_guard_boxes, ethick, margin=8.0, check_boxes=True)
+            if ex0 is None or ex1 is None or ey0 is None or ey1 is None or (ex1 - ex0) < 40 or (ey1 - ey0) < 40:
+                continue
+            sides_arg = None
+            if idx_e == 2:
+                sides_arg = tuple(rng.sample(["top", "bottom", "left", "right"], k=rng.choice([2, 3])))
+            draw_enclosure_box(
+                img, ex0, ey0, ex1, ey1, ekind, ethick, ink, rng,
+                sides=sides_arg, outline_mask=outline_mask,
+            )
+            if sides_arg is None:
+                enclosure_boxes.append((ex0, ey0, ex1, ey1, ekind))
+            if rng.random() < 0.65:
+                elbl = rng.choice(["SHIELD", "RF BLOCK", "RECTIFIER", "IF CAN", "MAIN PCB"])
+                draw_text_pil_or_cv(img, elbl, (ex0 + ex1) // 2, max(12, ey0 - 10), size=14, bold=True, ink=ink, rng=rng, center=True)
+
+        # 3) Dashed RF shield box tightly enclosing the `v_mid` inductor (leads cross top & bottom walls!)
+        if rng.random() < 0.55:
+            sb = draw_rf_shield_box_around_box(
+                img, (v_mid.x1, v_mid.y1, v_mid.x2, v_mid.y2), wires, ink, rng,
+                pad=9.0, kind="dashed", thickness=rng.uniform(1.5, 3.0),
+                open_box=(rng.random() < 0.25), outline_mask=outline_mask,
+                strict_guard_boxes=ws_guard_boxes,
+            )
+            if sb is not None:
+                rf_shield_boxes.append(sb)
+
+        # 4) Mechanical ganging line linking `v_left` and `v_mid` across clear horizontal corridor in `q_analog`
+        if rng.random() < 0.60 and (v_mid.x1 - v_left.x2) >= 28.0:
+            gp1 = (v_left.x2 + 5.0, vy_mid)
+            gp2 = (v_mid.x1 - 5.0, vy_mid)
+            if not _line_collides_parallel_wires(vy_mid, False, gp1[0], gp2[0], wires, 2.0, margin=8.0):
+                gsegs = draw_mechanical_ganging_line(
+                    img, gp1, gp2, max(1, min(3, base_stroke)), ink, rng,
+                    double=(rng.random() < 0.25), jog=False, outline_mask=outline_mask,
+                )
+                ganging_lines_meta.extend(gsegs)
+
+        # 5) Heavy PCB / sheet divider bar (`8..12 px`, Yamaha CR-620 style) strictly clear of border BJT strip (~16%)
+        if rng.random() < 0.16:
+            hbar_t = rng.randint(8, 12)
+            if div_orient == "V":
+                # Keep horizontal heavy bar strictly inside `[x_left, x_right]` so it NEVER hits the border BJT strip!
+                bx_lo, bx_hi = int(round(x_left)), int(round(x_right))
+                pref_hb = rng.choice([14, H - 14])
+                hb_y = _find_clear_coord(pref_hb, 8, H - 8, False, float(bx_lo), float(bx_hi), wires, list(occupied_boxes) + ws_guard_boxes, float(hbar_t), margin=8.0, check_boxes=True)
+                if hb_y is not None:
+                    draw_heavy_divider_bar(img, bx_lo, hb_y, bx_hi, hb_y, hbar_t, ink, double_rule=False, outline_mask=outline_mask)
+                    heavy_dividers_meta.append({"orient": "H", "coord": hb_y, "thickness": hbar_t})
+            else:
+                by_lo, by_hi = int(round(y_top)), int(round(y_bot))
+                pref_vb = rng.choice([14, W - 14])
+                hb_x = _find_clear_coord(pref_vb, 8, W - 8, True, float(by_lo), float(by_hi), wires, list(occupied_boxes) + ws_guard_boxes, float(hbar_t), margin=8.0, check_boxes=True)
+                if hb_x is not None:
+                    draw_heavy_divider_bar(img, hb_x, by_lo, hb_x, by_hi, hbar_t, ink, double_rule=False, outline_mask=outline_mask)
+                    heavy_dividers_meta.append({"orient": "V", "coord": hb_x, "thickness": hbar_t})
+
+        # 6) 2 compact Red / pink / blue / black decorative & DC voltage callout boxes (`[3V]`, `[0.7V]`, `[5.4V]`)
+        annot_colors = [
+            (38, 38, 225),    # red
+            (145, 75, 235),   # pink
+            (220, 105, 40),   # blue
+            ink,              # classic black callout box
+        ]
+        rng.shuffle(annot_colors)
+        annot_targets = [
+            (int(round(x_left + (mid_x - x_left) * 0.45)), int(round(mid_y)), 68, 32),
+            (int(round(mid_x)), int(round(y_top + (mid_y - y_top) * 0.45)), 46, 58),
+        ]
+        for idx_a, (acx, acy, aw_a, ah_a) in enumerate(annot_targets):
+            acol = annot_colors[idx_a % len(annot_colors)]
+            rx0 = max(8, acx - aw_a // 2)
+            ry0 = max(8, acy - ah_a // 2)
+            rx1 = min(W - 8, acx + aw_a // 2)
+            ry1 = min(H - 8, acy + ah_a // 2)
+            t_cb = 2
+            sx0 = _find_clear_coord(rx0, max(6, rx0 - 10), rx0 + 10, True, float(ry0), float(ry1), wires, ws_guard_boxes, float(t_cb), margin=6.0, check_boxes=True)
+            sx1 = _find_clear_coord(rx1, rx1 - 10, min(W - 6, rx1 + 10), True, float(ry0), float(ry1), wires, ws_guard_boxes, float(t_cb), margin=6.0, check_boxes=True)
+            sy0 = _find_clear_coord(ry0, max(6, ry0 - 10), ry0 + 10, False, float(rx0), float(rx1), wires, ws_guard_boxes, float(t_cb), margin=6.0, check_boxes=True)
+            sy1 = _find_clear_coord(ry1, ry1 - 10, min(H - 6, ry1 + 10), False, float(rx0), float(rx1), wires, ws_guard_boxes, float(t_cb), margin=6.0, check_boxes=True)
+            if sx0 is None or sx1 is None or sy0 is None or sy1 is None or sx1 - sx0 < 24 or sy1 - sy0 < 18:
+                continue
+            cv2.rectangle(img, (sx0, sy0), (sx1, sy1), acol, t_cb, cv2.LINE_AA)
+            cv2.rectangle(outline_mask, (sx0, sy0), (sx1, sy1), 255, t_cb, cv2.LINE_8)
+            vtxt = rng.choice(["3V", "0.7V", "5.4V", "12.8V", "-19.2V", "0.6V", "24V", "+B", "TP1"])
+            draw_text_pil_or_cv(img, vtxt, sx0 + 22, max(12, sy0 - 8), size=14, bold=True, ink=acol, rng=rng, center=True)
+            callout_boxes_meta.append((sx0, sy0, sx1, sy1))
+
+    # Optional translucent colored highlighter stripe along one global rail (real wire highlight -> `non_wire_outline == 0`!)
+    if rng.random() < 0.45:
+        ov = img.copy()
+        hcol = rng.choice([(38, 38, 225), (145, 75, 235), (220, 105, 40)])
+        cv2.line(ov, (int(round(x_left)), int(round(mid_y))), (int(round(x_right)), int(round(mid_y))), hcol, max(8, base_stroke * 3), cv2.LINE_AA)
+        cv2.addWeighted(ov, 0.34, img, 0.66, 0.0, dst=img)
+
+    # Resolve ALL junctions & crossings (presets + auto sweep including diagonals; terminal posts excluded!)
     dedup_d = min(10.0, max(3.5, float(min(bus_pitch_h, bus_pitch_v)) - 0.5))
     jc_anns = resolve_intersections(
         img,
         wires,
         symbols,
-        [],
+        exclusion_discs,
         style,
         ink,
         rng,
@@ -5329,77 +6680,29 @@ def generate_wire_specialist_sample(
         include_diagonal=True,
     )
 
-    # Capture EXACT 5-channel wire-field GT masks + comp_body_mask BEFORE distractors, text & fades!
-    wire_masks = build_wire_field_masks(H, W, wires, symbols, jc_anns, base_stroke)
+    # Capture EXACT 6-channel wire-field GT masks + comp_body_mask BEFORE text-over-wire & fade dropouts!
+    wire_masks = build_wire_field_masks(
+        H, W, wires, symbols, jc_anns, base_stroke,
+        non_wire_outline=outline_mask,
+        hollow_post_discs=hollow_post_discs,
+    )
 
-    # Collect junction/crossing coords so fades & distractors keep key topology legible
+    # Collect junction/crossing coords so fades & text overlays keep key topology legible
     jc_pts: List[Tuple[float, float]] = [
         (float(a.keypoints[0][0]), float(a.keypoints[0][1]))
         for a in jc_anns
         if a.keypoints and a.keypoints[0][2] == KPT_VIS_VISIBLE
     ]
 
-    # --- DISTRACTOR 1: Dotted/dashed/dash-dot shield cans crossing real wires (0 on wire masks!) ---
-    enclosure_boxes: List[Tuple[int, int, int, int, str]] = []
-    encl_kinds = ["dotted", "dashed", "dashdot"]
-    rng.shuffle(encl_kinds)
-    # Place 2-3 enclosure boxes deliberately straddling global rails & quadrant borders
-    cand_encl = [
-        (int(round(q_bridge[0] + 6)), int(round(q_bridge[1] + 6)), int(round(q_bridge[2] - 6)), int(round(q_bridge[3] - 6))),
-        (int(round(mid_x - 75)), int(round(mid_y - 65)), int(round(mid_x + 75)), int(round(mid_y + 65))),
-        (int(round(q_analog[0] + 8)), int(round(q_analog[1] + 6)), int(round(q_analog[2] - 8)), int(round(q_analog[3] - 6))),
-    ]
-    n_encl = rng.randint(2, 3)
-    for idx_e in range(n_encl):
-        ex0, ey0, ex1, ey1 = cand_encl[idx_e]
-        ex0 = max(10, min(W - 40, ex0))
-        ey0 = max(10, min(H - 40, ey0))
-        ex1 = max(ex0 + 30, min(W - 10, ex1))
-        ey1 = max(ey0 + 30, min(H - 10, ey1))
-        ekind = encl_kinds[idx_e % len(encl_kinds)]
-        ethick = max(1, min(3, base_stroke))
-        draw_enclosure_box(img, ex0, ey0, ex1, ey1, ekind, ethick, ink, rng)
-        enclosure_boxes.append((ex0, ey0, ex1, ey1, ekind))
-        if rng.random() < 0.65:
-            elbl = rng.choice(["SHIELD", "RF BLOCK", "RECTIFIER", "IF CAN", "MAIN PCB"])
-            draw_text_pil_or_cv(img, elbl, (ex0 + ex1) // 2, max(12, ey0 - 10), size=14, bold=True, ink=ink, rng=rng, center=True)
-
-    # --- DISTRACTOR 2: Red / pink / blue annotation boxes crossing real wires (0 on wire masks!) ---
-    annot_colors = [
-        (38, 38, 225),    # red
-        (145, 75, 235),   # pink
-        (220, 105, 40),   # blue
-    ]
-    rng.shuffle(annot_colors)
-    # Place 2-3 hollow colored annotation rectangles directly crossing horizontal/vertical rails
-    annot_targets = [
-        (int(round(x_left + (mid_x - x_left) * 0.45)), int(round(mid_y)), 92, 46),
-        (int(round(mid_x)), int(round(y_top + (mid_y - y_top) * 0.45)), 56, 86),
-        (int(round(mid_x + (x_right - mid_x) * 0.55)), int(round(y_top + 10)), 88, 36),
-    ]
-    for idx_a, (acx, acy, aw_a, ah_a) in enumerate(annot_targets):
-        acol = annot_colors[idx_a % len(annot_colors)]
-        rx0 = max(8, acx - aw_a // 2)
-        ry0 = max(8, acy - ah_a // 2)
-        rx1 = min(W - 8, acx + aw_a // 2)
-        ry1 = min(H - 8, acy + ah_a // 2)
-        # Hollow colored box so underlying black wires remain clearly visible!
-        cv2.rectangle(img, (rx0, ry0), (rx1, ry1), acol, max(2, min(3, base_stroke)), cv2.LINE_AA)
-        vtxt = rng.choice(["5.4V", "12.8V", "-19.2V", "0.6V", "24V", "+B", "TP1"])
-        draw_text_pil_or_cv(img, vtxt, rx0 + 26, max(12, ry0 - 8), size=14, bold=True, ink=acol, rng=rng, center=True)
-
-    # Optional translucent colored highlighter stripe along one global rail (like Yamaha!)
-    if rng.random() < 0.45:
-        ov = img.copy()
-        hcol = rng.choice(annot_colors)
-        cv2.line(ov, (int(round(x_left)), int(round(mid_y))), (int(round(x_right)), int(round(mid_y))), hcol, max(8, base_stroke * 3), cv2.LINE_AA)
-        cv2.addWeighted(ov, 0.34, img, 0.66, 0.0, dst=img)
-
     # --- DISTRACTOR 3: Heavy text-crossing-wire & 90° L-corner grazing (GT stays 255 underneath!) ---
     text_over_wire_boxes: List[Tuple[int, int, int, int, str]] = []
 
     def _clear_of_symbols(px: float, py: float, pad: float = 10.0) -> bool:
-        return not any((b[0] - pad) <= px <= (b[2] + pad) and (b[1] - pad) <= py <= (b[3] + pad) for b in occupied_boxes)
+        if any((b[0] - pad) <= px <= (b[2] + pad) and (b[1] - pad) <= py <= (b[3] + pad) for b in occupied_boxes):
+            return False
+        if any(math.hypot(px - hx, py - hy) <= (hr + pad + 14.0) for hx, hy, hr in hollow_post_discs):
+            return False
+        return True
 
     # (a) L-corner grazing: stamp text directly grazing 3-6 real 90° L-corners!
     rng.shuffle(l_corners)
@@ -5456,6 +6759,21 @@ def generate_wire_specialist_sample(
     _stamp_text_on_wires(long_h_wires, target_cnt=5, vertical_text=True, tag="H_wire")
     _stamp_text_on_wires(long_v_wires, target_cnt=4, vertical_text=False, tag="V_wire")
 
+    # Explicit Hard Negative #3: Standalone hyphenated labels (`CCT-IF-`, `R43-A`, `AF-AMP-1`, ...) — `non_wire_outline == 0`!
+    hyphenated_label_boxes: List[Tuple[int, int, int, int]] = []
+    for _ in range(3):
+        for _try in range(12):
+            hx = rng.randint(50, max(51, W - 50))
+            hy = rng.randint(40, max(41, H - 40))
+            if not _clear_of_symbols(float(hx), float(hy), pad=14.0):
+                continue
+            if int(outline_mask[max(0, hy - 14) : min(H, hy + 14), max(0, hx - 36) : min(W, hx + 36)].sum()) > 0:
+                continue
+            htxt = rng.choice(_HYPHENATED_VINTAGE_LABELS)
+            hb = draw_text_pil_or_cv(img, htxt, hx, hy, size=rng.randint(13, 17), bold=False, ink=ink, rng=rng, center=True)
+            hyphenated_label_boxes.append(hb)
+            break
+
     # --- DISTRACTOR 4: Scan fade / photocopy ink dropouts (5-20 px gaps over real wires!) ---
     fade_boxes: List[Tuple[int, int, int, int, int]] = []
     fade_cands = [w for w in wires if w.length >= 44.0]
@@ -5479,6 +6797,10 @@ def generate_wire_specialist_sample(
         if any(math.hypot(fx - jx, fy - jy) < max(14.0, 0.5 * drop_len + 6.0) for jx, jy in jc_pts):
             continue
         if any(fb[0] - 8 <= fx <= fb[2] + 8 and fb[1] - 8 <= fy <= fb[3] + 8 for fb in fade_boxes):
+            continue
+        # Keep fade dropouts off non-wire outlines so dark outline ink never obscures the faded wire span
+        pad_om = int(math.ceil(0.5 * drop_len)) + 6
+        if int(outline_mask[max(0, int(fy) - pad_om) : min(H, int(fy) + pad_om), max(0, int(fx) - pad_om) : min(W, int(fx) + pad_om)].sum()) > 0:
             continue
         fx0, fy0 = fx - ux * 0.5 * drop_len, fy - uy * 0.5 * drop_len
         fx1, fy1 = fx + ux * 0.5 * drop_len, fy + uy * 0.5 * drop_len
@@ -5509,7 +6831,16 @@ def generate_wire_specialist_sample(
         meta = {
             "base_stroke": base_stroke,
             "domain": domain,
+            "has_outlines": has_outlines,
+            "dividers": dividers_meta,
             "enclosure_boxes": enclosure_boxes,
+            "rf_shield_boxes": rf_shield_boxes,
+            "ganging_lines": ganging_lines_meta,
+            "heavy_dividers": heavy_dividers_meta,
+            "callout_boxes": callout_boxes_meta,
+            "border_transistor": border_transistor_meta,
+            "gnd_row_boxes": gnd_row_boxes,
+            "hyphenated_label_boxes": hyphenated_label_boxes,
             "text_over_wire_boxes": text_over_wire_boxes,
             "fade_boxes": fade_boxes,
             "l_corners": l_corners,
@@ -5787,14 +7118,15 @@ def save_wire_masks_mosaic(
     stroke_w: Optional[int] = None,
     apply_augmentations: bool = True,
 ) -> Path:
-    """Render a crisp 2x3 visual inspection mosaic of a `generate_wire_specialist_sample` tile:
-      Row 0: (RGB Scan | wire_H | wire_V)
-      Row 1: (wire_diag | junction + crossing | comp_body_mask)
-    Each mask panel blends bright binary mask pixels over a subtle 22% ghost of the RGB scan
-    so pixel-exact alignment across text, fades, dotted boxes, and slight skew is immediately verifiable.
+    """Render a crisp 2x4 visual inspection mosaic of a `generate_wire_specialist_sample` tile:
+      Row 0: (RGB Scan | wire_H | wire_V | wire_diag)
+      Row 1: (junction + crossing | non_wire_outline | comp_body_mask | Wires vs Outline + Crossings)
+    Each mask panel blends bright binary mask pixels over a subtle 24% ghost of the RGB scan
+    so pixel-exact alignment across text, fades, dash-dot dividers, shield boxes, and slight skew
+    is immediately verifiable.
     """
     img, anns, wm = generate_wire_specialist_sample(
-        base_seed, stroke_w=stroke_w, apply_augmentations=apply_augmentations
+        base_seed, stroke_w=stroke_w, apply_augmentations=apply_augmentations, include_outlines=True
     )
     H, W = img.shape[:2]
 
@@ -5808,13 +7140,21 @@ def save_wire_masks_mosaic(
         vis[mask > 0] = bgr_col
         return vis
 
-    vis_h = _overlay_single(wm["wire_H"], (210, 60, 0))         # deep vivid blue-cyan
-    vis_v = _overlay_single(wm["wire_V"], (185, 0, 185))        # vivid magenta
-    vis_d = _overlay_single(wm["wire_diag"], (0, 125, 245))     # vivid orange
+    vis_h = _overlay_single(wm["wire_H"], (210, 60, 0))                # vivid blue-cyan
+    vis_v = _overlay_single(wm["wire_V"], (185, 0, 185))               # vivid magenta
+    vis_d = _overlay_single(wm["wire_diag"], (0, 125, 245))            # vivid orange
     vis_jc = ghost_bgr.copy()
-    vis_jc[wm["junction"] > 0] = (0, 185, 0)                    # vivid green = junction
-    vis_jc[wm["crossing"] > 0] = (0, 0, 235)                    # vivid red = crossing
-    vis_cb = _overlay_single(wm["comp_body_mask"], (190, 95, 40))  # steel blue
+    vis_jc[wm["junction"] > 0] = (0, 185, 0)                           # vivid green = junction
+    vis_jc[wm["crossing"] > 0] = (0, 0, 235)                           # vivid red = crossing
+    vis_out = _overlay_single(wm["non_wire_outline"], (195, 175, 0))   # vivid teal-cyan
+    vis_cb = _overlay_single(wm["comp_body_mask"], (190, 95, 40))      # steel blue
+
+    wire_any = (wm["wire_H"] > 0) | (wm["wire_V"] > 0) | (wm["wire_diag"] > 0)
+    out_any = wm["non_wire_outline"] > 0
+    vis_cmp = ghost_bgr.copy()
+    vis_cmp[wire_any] = (210, 80, 0)                                   # blue = electrical wires
+    vis_cmp[out_any] = (0, 0, 225)                                     # red = non_wire_outline
+    vis_cmp[wire_any & out_any] = (0, 230, 255)                        # bright yellow = wire-over-outline crossings!
 
     panel_specs = [
         (f"1. RGB Scan ({W}x{H}, {len(anns)} objs)", img),
@@ -5825,38 +7165,39 @@ def save_wire_masks_mosaic(
             f"5. Ch3 Junc(G:{int((wm['junction'] > 0).sum()):,}) + Ch4 Cross(R:{int((wm['crossing'] > 0).sum()):,})",
             vis_jc,
         ),
-        (f"6. comp_body_mask ({int((wm['comp_body_mask'] > 0).sum()):,} px)", vis_cb),
+        (f"6. Ch5: non_wire_outline ({int((wm['non_wire_outline'] > 0).sum()):,} px)", vis_out),
+        (f"7. comp_body_mask ({int((wm['comp_body_mask'] > 0).sum()):,} px)", vis_cb),
+        (f"8. Wire(B) vs Outline(R) | X-over(Y:{int((wire_any & out_any).sum()):,})", vis_cmp),
     ]
 
     header_h = 30
-    cell_w = min(680, W)
+    cell_w = max(520, min(580, W))
     scale = cell_w / float(W)
     cell_h = int(round(H * scale))
     interp = cv2.INTER_NEAREST if scale != 1.0 else cv2.INTER_AREA
 
     rendered: List[np.ndarray] = []
     for idx_p, (title, p_img) in enumerate(panel_specs):
-        # Preserve crisp RGB text with INTER_AREA; preserve crisp binary masks with INTER_NEAREST
         p_interp = cv2.INTER_AREA if idx_p == 0 else interp
         resized = cv2.resize(p_img, (cell_w, cell_h), interpolation=p_interp) if (cell_w != W or cell_h != H) else p_img.copy()
         panel = np.full((cell_h + header_h, cell_w, 3), 240, dtype=np.uint8)
         panel[header_h:, :] = resized
-        cv2.putText(panel, title, (10, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (20, 20, 20), 1, cv2.LINE_AA)
+        cv2.putText(panel, title, (10, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (20, 20, 20), 1, cv2.LINE_AA)
         cv2.rectangle(panel, (0, 0), (cell_w - 1, cell_h + header_h - 1), (160, 165, 175), 1)
         rendered.append(panel)
 
-    row0 = np.hstack(rendered[0:3])
-    row1 = np.hstack(rendered[3:6])
+    row0 = np.hstack(rendered[0:4])
+    row1 = np.hstack(rendered[4:8])
     grid = np.vstack([row0, row1])
 
     legend_h = 36
     legend = np.full((legend_h, grid.shape[1], 3), 248, dtype=np.uint8)
     cv2.putText(
         legend,
-        f"Stage 3a Wire-Field 5-Ch GT + comp_body_mask Verification (seed={base_seed})  |  Blue=wire_H  Magenta=wire_V  Orange=wire_diag  Green=junction  Red=crossing  Steel=comp_body",
+        f"Phase 2A Wire-Field 6-Ch GT + comp_body_mask Verification (seed={base_seed})  |  Blue=wire_H  Magenta=wire_V  Orange=wire_diag  Green=junc  Red=cross  Teal=non_wire_outline  Yellow=wire-over-outline crossing",
         (14, 24),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.56,
+        0.54,
         (25, 25, 25),
         1,
         cv2.LINE_AA,

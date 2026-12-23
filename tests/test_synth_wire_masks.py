@@ -1,16 +1,31 @@
-"""Comprehensive unit tests for Stage 3a Exact 5-Channel Wire-Field Masks,
-`comp_body_mask`, Geometric Alignment, and Hard-Wire Specialist Generator
-(`training/synth_dataset.py`).
+"""Comprehensive unit tests for Phase 2A Exact 6-Channel Wire-Field Masks
+(`wire_H, wire_V, wire_diag, junction, crossing, non_wire_outline`),
+`comp_body_mask`, Geometric Alignment, Non-Wire Outline Supervision, Hard Negatives,
+and Hard-Wire Specialist Generator (`training/synth_dataset.py`).
 
 Verifies:
   - 100% backwards compatibility and bit-for-bit RNG determinism when
     `return_wire_masks=False` vs `return_wire_masks=True`.
-  - Exact shapes `(5, H, W)` / `(H, W)`, `uint8` dtypes, strictly `{0, 255}` values,
-    non-empty `wire_H`/`wire_V`/`wire_diag`/`junction`/`crossing`/`comp_body_mask`.
+  - Exact shapes `(6, H, W)` / `(H, W)`, `uint8` dtypes, strictly `{0, 255}` values,
+    non-empty `wire_H`/`wire_V`/`wire_diag`/`junction`/`crossing`/`comp_body_mask`
+    and balanced `non_wire_outline` coverage across all 3 generators.
   - Strict disjointness between `junction` (Ch 3) and `crossing` (Ch 4).
-  - Negative invariants: dotted/dashed/dash-dot shield cans, colored annotation boxes,
-    halftone stipple bands, and text glyphs are strictly `0` on all 5 wire channels
-    (except at narrow points crossed by real electrical wires).
+  - Non-wire outline invariants:
+      * Dotted/dashed/dash-dot shield cans & enclosures have `0` on Ch 0..4 and `255` on Ch 5.
+      * Vertical/horizontal dash-dot board dividers (`2..9 px`) have ZERO parallel wire leakage
+        (`(wire_V & non_wire_outline) == 0` on V dividers; `(wire_H & non_wire_outline) == 0` on
+        H dividers) while preserving perpendicular crossing wires (`(wire_H & non_wire_outline) > 0`
+        on crossed V dividers; `(wire_V & non_wire_outline) > 0` on crossed H dividers).
+      * Collinear hollow `terminal_post` circles keep white interiors clear and entering solid
+        wires intact up to their rims.
+      * Coverage of open/closed dashed rectangles, dotted outlines, RF shield boxes, mechanical
+        ganging lines, heavy `8..12 px` divider bars, and callout boxes.
+  - Explicit hard-negative invariants (`non_wire_outline == 0`!):
+      * Near-border vertical/horizontal transistors (`Q13` pattern) with C/E leads reaching
+        tile borders (`wire_V == 255` or `wire_H == 255`, `non_wire_outline == 0`).
+      * Rows of 3–6 horizontally aligned GND symbols (`toshiba_sa500` pattern) with
+        `non_wire_outline == 0` and `comp_body_mask == 0`.
+      * Hyphenated labels (`CCT-IF-`, `R43-A`) with `non_wire_outline == 0`.
   - Text-over-wire & L-corner grazing keep continuous `wire_H`/`wire_V` GT pixels
     unbroken right through every text box.
   - Scan fade / photocopy ink dropouts keep continuous GT wire masks right through
@@ -18,7 +33,7 @@ Verifies:
   - `comp_body_mask` covers all placed component interiors while excluding `gnd`,
     `junction`, `crossing`, `cap_plus`, `ic_pin`, and `ext_port`.
   - Pixel-exact geometric alignment under ±2° affine warp, edge crop, and 90°/180°/270°
-    rotations (including exact `wire_H <-> wire_V` channel swap on 90°/270°).
+    rotations (including exact `wire_H <-> wire_V` swap while preserving `non_wire_outline`).
   - Multi-DPI stroke thickness diversity (`stroke_w = 1..5 px`) and junction/crossing
     disc radius scaling `max(4, round(2.5 * base_stroke))`.
 """
@@ -57,6 +72,14 @@ EXCLUDED_BODY_CIDS = {
 
 def _assert_valid_wire_masks_contract(img: np.ndarray, wm: dict) -> None:
     H, W = img.shape[:2]
+    assert sd.WIRE_MASK_CHANNELS == (
+        "wire_H",
+        "wire_V",
+        "wire_diag",
+        "junction",
+        "crossing",
+        "non_wire_outline",
+    )
     assert set(wm.keys()) >= {
         "masks",
         "wire_H",
@@ -64,23 +87,24 @@ def _assert_valid_wire_masks_contract(img: np.ndarray, wm: dict) -> None:
         "wire_diag",
         "junction",
         "crossing",
+        "non_wire_outline",
         "comp_body_mask",
     }
-    m5 = wm["masks"]
+    m6 = wm["masks"]
     cb = wm["comp_body_mask"]
-    assert m5.shape == (5, H, W) and m5.dtype == np.uint8
+    assert m6.shape == (6, H, W) and m6.dtype == np.uint8
     assert cb.shape == (H, W) and cb.dtype == np.uint8
 
     # Strictly binary {0, 255} values everywhere
-    assert set(np.unique(m5).tolist()).issubset({0, 255})
+    assert set(np.unique(m6).tolist()).issubset({0, 255})
     assert set(np.unique(cb).tolist()).issubset({0, 255})
 
-    # Named views must match channels 0..4 exactly and share underlying buffer
+    # Named views must match channels 0..5 exactly and share underlying buffer
     for idx, ch_name in enumerate(sd.WIRE_MASK_CHANNELS):
         arr = wm[ch_name]
         assert arr.shape == (H, W) and arr.dtype == np.uint8
-        assert np.shares_memory(arr, m5)
-        assert np.array_equal(arr, m5[idx])
+        assert np.shares_memory(arr, m6)
+        assert np.array_equal(arr, m6[idx])
 
     # Strict disjointness between junction (ch 3) and crossing (ch 4)
     overlap = int(((wm["junction"] > 0) & (wm["crossing"] > 0)).sum())
@@ -136,16 +160,19 @@ def test_generate_coil_specialist_backwards_compat_and_bit_exact_determinism():
 
 
 # ---------------------------------------------------------------------------
-# 2. Hard-Wire Specialist Contract, All 6 Channels Non-Empty & Disjoint
+# 2. Hard-Wire Specialist Contract, All 6 Channels + `comp_body_mask` & Balance
 # ---------------------------------------------------------------------------
 
 def test_wire_specialist_all_channels_non_empty_disjoint_and_stroke_diversity():
-    """Across 30 hard-wire specialist seeds, ALL 5 wire channels + `comp_body_mask`
+    """Across 30 hard-wire specialist seeds, ALL 5 wire/topology channels + `comp_body_mask`
     must be non-empty, strictly binary `{0, 255}`, strictly disjoint on junc/cross,
-    and span all stroke widths `1..5 px` and multiple paper domains.
+    `non_wire_outline` must be balanced (both positive outline tiles and pure hard-negative
+    zero-outline tiles), and strokes must span `1..5 px` across multiple paper domains.
     """
     strokes_seen = set()
     domains_seen = set()
+    outline_pos_cnt = 0
+    outline_neg_cnt = 0
     for i in range(30):
         seed = 91_000 + i * 17
         img, anns, wm, meta = sd.generate_wire_specialist_sample(seed, return_meta=True)
@@ -160,6 +187,13 @@ def test_wire_specialist_all_channels_non_empty_disjoint_and_stroke_diversity():
         assert int((wm["junction"] > 0).sum()) >= 80, f"Seed {seed}: junction too sparse"
         assert int((wm["crossing"] > 0).sum()) >= 80, f"Seed {seed}: crossing too sparse"
         assert int((wm["comp_body_mask"] > 0).sum()) >= 800, f"Seed {seed}: comp_body_mask too sparse"
+        out_px = int((wm["non_wire_outline"] > 0).sum())
+        if meta["has_outlines"]:
+            assert out_px >= 400, f"Seed {seed}: outline-positive tile had too few non_wire_outline px ({out_px})"
+            outline_pos_cnt += 1
+        else:
+            assert out_px == 0, f"Seed {seed}: hard-negative tile leaked {out_px} non_wire_outline px"
+            outline_neg_cnt += 1
 
     # Also verify default 3-tuple return signature
     out3 = sd.generate_wire_specialist_sample(91_999)
@@ -168,6 +202,8 @@ def test_wire_specialist_all_channels_non_empty_disjoint_and_stroke_diversity():
 
     assert strokes_seen == {1, 2, 3, 4, 5}, f"Expected all strokes 1..5, got {strokes_seen}"
     assert len(domains_seen) >= 3, f"Expected diverse paper/contrast domains, got {domains_seen}"
+    assert 10 <= outline_pos_cnt <= 24, f"Expected balanced ~50-65% positive outlines, got {outline_pos_cnt}/30"
+    assert outline_neg_cnt >= 6, f"Expected pure hard-negative zero-outline tiles, got {outline_neg_cnt}/30"
 
 
 # ---------------------------------------------------------------------------
@@ -224,22 +260,24 @@ def test_comp_body_mask_covers_components_and_excludes_gnd_junc_cross():
 
 
 # ---------------------------------------------------------------------------
-# 4. Negative Invariant: Dotted/Dashed Enclosures Have 0 Wire Mask
+# 4. Non-Wire Outline Supervision, Crossing Preservation & Hard Negatives
 # ---------------------------------------------------------------------------
 
-def test_dotted_dashed_enclosure_pixels_have_zero_wire_mask():
+def test_dotted_dashed_enclosure_pixels_have_zero_wire_mask_and_positive_outline():
     """Pixels along dotted/dashed/dash-dot enclosure perimeters (outside actual crossing wires)
-    must be strictly `0` on ALL 5 wire channels while still having dark ink on `img`.
+    must be strictly `0` on ALL 5 wire/topology channels (`masks[:5]`) while being `255` on
+    Channel 5 (`non_wire_outline`) and having dark ink on `img`.
     """
     verified_enclosures = 0
     for i in range(12):
         img, _, wm, meta = sd.generate_wire_specialist_sample(
-            94_000 + i * 23, apply_augmentations=False, return_meta=True
+            94_000 + i * 23, apply_augmentations=False, return_meta=True, include_outlines=True
         )
         H, W = img.shape[:2]
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         any_wire_ch = np.any(wm["masks"][:3] > 0, axis=0)
-        any_all_5 = np.any(wm["masks"] > 0, axis=0)
+        any_wire_5 = np.any(wm["masks"][:5] > 0, axis=0)
+        out_ch = wm["non_wire_outline"] > 0
         # Dilate real wires by 4 px to identify regions away from genuine wire crossings
         wire_near = cv2.dilate(any_wire_ch.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
 
@@ -256,12 +294,219 @@ def test_dotted_dashed_enclosure_pixels_have_zero_wire_mask():
             n_encl_ink = int(pure_encl_ink.sum())
             assert n_encl_ink >= 40, f"Expected real drawn ink on {ekind} enclosure perimeter, got {n_encl_ink} px"
 
-            # EVERY pure enclosure ink pixel away from real wires MUST have 0 on all 5 wire channels!
-            leaked = int((pure_encl_ink & any_all_5).sum())
-            assert leaked == 0, f"{ekind} enclosure leaked {leaked} px onto 5-channel wire masks!"
+            # EVERY pure enclosure ink pixel away from real wires MUST have 0 on all 5 wire/topology channels!
+            leaked = int((pure_encl_ink & any_wire_5).sum())
+            assert leaked == 0, f"{ekind} enclosure leaked {leaked} px onto wire/topology channels 0..4!"
+
+            # AND Channel 5 (`non_wire_outline`) must cover the pure enclosure ink pixel-for-pixel!
+            out_dil = cv2.dilate(out_ch.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+            recall = float((pure_encl_ink & out_dil).sum()) / float(n_encl_ink)
+            assert recall >= 0.95, f"{ekind} enclosure missing from non_wire_outline (recall={recall:.3f})"
             verified_enclosures += 1
 
     assert verified_enclosures >= 24
+
+
+def test_dashdot_dividers_zero_parallel_leakage_and_perpendicular_crossing_preservation():
+    """Verify vertical & horizontal dash-dot board dividers (`2..9 px`, with collinear hollow
+    `terminal_post` circles and perpendicular crossing solid signal wires):
+      - Parallel wire channel has ZERO overlap with `non_wire_outline` along the divider band
+        (`(wire_V & non_wire_outline) == 0` on V dividers; `(wire_H & non_wire_outline) == 0` on H).
+      - Perpendicular solid signal wire crossing directly over the divider stays `255` in BOTH
+        `wire_H` (or `wire_V`) AND `non_wire_outline` (`> 0` overlap at crossing!).
+      - Hollow terminal post white interiors have `non_wire_outline == 0` and `wire_* == 0`.
+      - All `non_wire_outline` pixels align pixel-for-pixel with drawn ink on `img`.
+    """
+    v_divs = 0
+    h_divs = 0
+    posts_checked = 0
+    widths_seen = set()
+
+    for i in range(24):
+        img, _, wm, meta = sd.generate_wire_specialist_sample(
+            94_500 + i * 31, apply_augmentations=False, return_meta=True, include_outlines=True
+        )
+        _assert_valid_wire_masks_contract(img, wm)
+        H, W = img.shape[:2]
+        out_m = wm["non_wire_outline"] > 0
+        assert int(out_m.sum()) >= 500
+
+        # Pixel-exact alignment of `non_wire_outline` with drawn (dark or colored) ink on `img`
+        ink_dil = cv2.dilate((img.min(axis=2) < 210).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        align = float((out_m & ink_dil).sum()) / float(out_m.sum())
+        assert align >= 0.99, f"non_wire_outline misaligned with drawn RGB ink ({align:.4f})"
+
+        assert len(meta["dividers"]) >= 1
+        for d in meta["dividers"]:
+            c = int(d["coord"])
+            t = int(d["thickness"])
+            widths_seen.add(t)
+            assert 2 <= t <= 9
+            band = max(4, t // 2 + 2)
+            if d["orient"] == "V":
+                v_divs += 1
+                x0, x1 = max(0, c - band), min(W, c + band + 1)
+                par_leak = int(((wm["wire_V"][:, x0:x1] > 0) & out_m[:, x0:x1]).sum())
+                perp_cross = int(((wm["wire_H"][:, x0:x1] > 0) & out_m[:, x0:x1]).sum())
+                assert par_leak == 0, f"Vertical divider leaked {par_leak} px onto wire_V!"
+                assert perp_cross > 0, "Expected perpendicular wire_H crossing overlap with vertical divider!"
+            else:
+                h_divs += 1
+                y0, y1 = max(0, c - band), min(H, c + band + 1)
+                par_leak = int(((wm["wire_H"][y0:y1, :] > 0) & out_m[y0:y1, :]).sum())
+                perp_cross = int(((wm["wire_V"][y0:y1, :] > 0) & out_m[y0:y1, :]).sum())
+                assert par_leak == 0, f"Horizontal divider leaked {par_leak} px onto wire_H!"
+                assert perp_cross > 0, "Expected perpendicular wire_V crossing overlap with horizontal divider!"
+
+            # Hollow terminal post interior invariance: white center is 0 on non_wire_outline & wire channels!
+            for (px, py, r) in d["terminal_posts"]:
+                if 0 <= py < H and 0 <= px < W:
+                    assert wm["non_wire_outline"][py, px] == 0, "Hollow terminal post center leaked non_wire_outline!"
+                    assert wm["wire_H"][py, px] == 0 and wm["wire_V"][py, px] == 0, (
+                        "Hollow terminal post white center leaked wire mask!"
+                    )
+                    posts_checked += 1
+
+    assert v_divs >= 6 and h_divs >= 6, f"Expected both V and H dividers, got V={v_divs}, H={h_divs}"
+    assert posts_checked >= 20, f"Expected collinear hollow terminal posts on dividers, checked {posts_checked}"
+    assert len(widths_seen) >= 4, f"Expected varied dash-dot stroke widths 2..9 px, got {sorted(widths_seen)}"
+
+
+def test_hard_negatives_have_zero_non_wire_outline_on_border_transistors_gnd_rows_and_hyphenated_labels():
+    """Verify explicit hard negatives NEVER leak onto `non_wire_outline`:
+      - Near-border vertical/horizontal transistors (`Q13` on `pioneer_sx626_tr_049` pattern):
+        collector/emitter leads reach tile edge with `wire_V=255` (or `wire_H=255`) and `non_wire_outline=0`.
+      - Rows of 3–6 horizontally aligned GND symbols (`toshiba_sa500_val_001_opamp` pattern):
+        all GND bars & teeth have `non_wire_outline == 0` and `comp_body_mask == 0`.
+      - Hyphenated labels (`CCT-IF-`, `R43-A`): `non_wire_outline == 0`.
+      - Pure hard-negative scenes (`include_outlines=False`): `non_wire_outline == 0` everywhere!
+    """
+    seen_bt_v = 0
+    seen_bt_h = 0
+    gnd_rows_verified = 0
+    hyph_verified = 0
+
+    for i in range(20):
+        want_outlines = (i >= 10)  # first 10 pure hard-negative scenes, next 10 with outlines present too!
+        img, _, wm, meta = sd.generate_wire_specialist_sample(
+            94_800 + i * 37, apply_augmentations=False, return_meta=True, include_outlines=want_outlines
+        )
+        _assert_valid_wire_masks_contract(img, wm)
+        H, W = img.shape[:2]
+        out_m = wm["non_wire_outline"] > 0
+
+        if not want_outlines:
+            assert int(out_m.sum()) == 0, f"Pure hard-negative tile {i} had {int(out_m.sum())} non_wire_outline px!"
+
+        # 1) Near-border transistor C/E wires: intact on wire_V/wire_H, strictly 0 on non_wire_outline!
+        bt = meta["border_transistor"]
+        assert bt is not None and len(bt["ce_wires"]) >= 1
+        if bt["orient"] == "V":
+            seen_bt_v += 1
+            w_ch = wm["wire_V"]
+        else:
+            seen_bt_h += 1
+            w_ch = wm["wire_H"]
+        bx1, by1, bx2, by2 = bt["bbox"]
+        assert int(out_m[max(0, int(by1)):min(H, int(by2) + 1), max(0, int(bx1)):min(W, int(bx2) + 1)].sum()) == 0
+        for (wx1, wy1, wx2, wy2) in bt["ce_wires"]:
+            mx, my = int(round(0.5 * (wx1 + wx2))), int(round(0.5 * (wy1 + wy2)))
+            assert w_ch[my, mx] == 255, f"Border transistor C/E wire missing from {'wire_V' if bt['orient'] == 'V' else 'wire_H'}"
+            rx0, rx1 = max(0, int(min(wx1, wx2)) - 2), min(W, int(max(wx1, wx2)) + 3)
+            ry0, ry1 = max(0, int(min(wy1, wy2)) - 2), min(H, int(max(wy1, wy2)) + 3)
+            assert int(out_m[ry0:ry1, rx0:rx1].sum()) == 0, "Border transistor C/E wire leaked onto non_wire_outline!"
+
+        # 2) Horizontally aligned GND symbol row (`>= 3` aligned symbols): strictly 0 on non_wire_outline & comp_body!
+        gboxes = meta["gnd_row_boxes"]
+        assert len(gboxes) >= 3, f"Expected >= 3 aligned GND symbols, got {len(gboxes)}"
+        ys_centers = [0.5 * (b[1] + b[3]) for b in gboxes]
+        assert max(ys_centers) - min(ys_centers) <= 6.0, f"GND row not horizontally aligned: {ys_centers}"
+        for (gx1, gy1, gx2, gy2) in gboxes:
+            x0, x1 = max(0, int(gx1)), min(W, int(gx2) + 1)
+            y0, y1 = max(0, int(gy1)), min(H, int(gy2) + 1)
+            assert int(out_m[y0:y1, x0:x1].sum()) == 0, "GND symbol bar leaked onto non_wire_outline!"
+            assert int((wm["comp_body_mask"][y0:y1, x0:x1] > 0).sum()) == 0, "GND symbol leaked onto comp_body_mask!"
+        gnd_rows_verified += 1
+
+        # 3) Hyphenated labels (`CCT-IF-`, `R43-A`, ...): strictly 0 on non_wire_outline!
+        for (hx0, hy0, hx1, hy1) in meta["hyphenated_label_boxes"]:
+            assert int(out_m[hy0:hy1, hx0:hx1].sum()) == 0, "Hyphenated label leaked onto non_wire_outline!"
+            hyph_verified += 1
+
+    assert seen_bt_v >= 4 and seen_bt_h >= 4, f"Expected both V & H border transistors, got V={seen_bt_v}, H={seen_bt_h}"
+    assert gnd_rows_verified == 20
+    assert hyph_verified >= 40
+
+
+def test_rich_outline_diversity_and_positive_negative_balance_across_all_three_generators():
+    """Across all 3 generators (`generate_scene`, `generate_coil_specialist_sample`,
+    `generate_wire_specialist_sample`), verify:
+      - Valid 6-channel masks `(6, H, W)` uint8 `{0, 255}`.
+      - Balanced positive/negative scene mix (~50–60% positive overall) and healthy
+        `non_wire_outline / foreground_ink` fraction (target ~2–8% overall).
+      - Zero `non_wire_outline` leakage onto `gnd` annotations across all 3 generators.
+      - All rich outline types appear in positive wire-specialist scenes (dash-dot dividers,
+        enclosures, RF shield boxes, mechanical ganging lines, heavy divider bars, callout boxes).
+    """
+    gen_specs = [
+        ("scene", lambda s: sd.generate_scene(s, return_wire_masks=True)),
+        ("coil", lambda s: sd.generate_coil_specialist_sample(s, return_wire_masks=True)),
+        ("wire_spec", lambda s: sd.generate_wire_specialist_sample(s)),
+    ]
+    overall_pos = []
+    overall_out_fg = []
+    for name, fn in gen_specs:
+        pos_flags = []
+        out_fg_list = []
+        for i in range(20):
+            img, anns, wm = fn(95_500 + i * 29)
+            _assert_valid_wire_masks_contract(img, wm)
+            H, W = img.shape[:2]
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            fg = max(1, int((gray < 180).sum()))
+            out_m = wm["non_wire_outline"] > 0
+            out_px = int(out_m.sum())
+            pos_flags.append(out_px > 0)
+            out_fg_list.append(out_px / float(fg))
+
+            # Zero leakage onto any GND symbol bbox across all 3 generators!
+            for a in anns:
+                if a.class_id == GND_CID:
+                    x0, y0 = max(0, int(a.x1)), max(0, int(a.y1))
+                    x1, y1 = min(W, int(a.x2) + 1), min(H, int(a.y2) + 1)
+                    assert int(out_m[y0:y1, x0:x1].sum()) == 0, f"{name}: GND symbol leaked onto non_wire_outline"
+
+        pos_rate = float(np.mean(pos_flags))
+        mean_out_fg = float(np.mean(out_fg_list))
+        assert 0.30 <= pos_rate <= 0.85, f"{name}: unbalanced outline positive rate {pos_rate:.2f}"
+        assert 0.015 <= mean_out_fg <= 0.12, f"{name}: out/fg ink ratio {mean_out_fg:.4f} out of range"
+        overall_pos.extend(pos_flags)
+        overall_out_fg.extend(out_fg_list)
+
+    agg_pos = float(np.mean(overall_pos))
+    agg_out_fg = float(np.mean(overall_out_fg))
+    assert 0.40 <= agg_pos <= 0.72, f"Overall outline positive rate {agg_pos:.2f} outside balanced window"
+    assert 0.02 <= agg_out_fg <= 0.09, f"Overall non_wire_outline/fg ratio {agg_out_fg:.4f} outside 2-8% target"
+
+    # Verify every outline archetype is generated across 25 positive wire_specialist seeds
+    n_div, n_encl, n_rf, n_gang, n_heavy, n_call = 0, 0, 0, 0, 0, 0
+    for i in range(25):
+        _, _, _, meta = sd.generate_wire_specialist_sample(
+            95_900 + i * 19, apply_augmentations=False, return_meta=True, include_outlines=True
+        )
+        n_div += int(len(meta["dividers"]) > 0)
+        n_encl += int(len(meta["enclosure_boxes"]) > 0)
+        n_rf += int(len(meta["rf_shield_boxes"]) > 0)
+        n_gang += int(len(meta["ganging_lines"]) > 0)
+        n_heavy += int(len(meta["heavy_dividers"]) > 0)
+        n_call += int(len(meta["callout_boxes"]) > 0)
+
+    assert n_div >= 20, f"Dash-dot dividers underrepresented: {n_div}/25"
+    assert n_encl >= 20, f"Enclosure boxes underrepresented: {n_encl}/25"
+    assert n_rf >= 8, f"RF shield boxes underrepresented: {n_rf}/25"
+    assert n_gang >= 8, f"Mechanical ganging lines underrepresented: {n_gang}/25"
+    assert n_heavy >= 2, f"Heavy PCB divider bars underrepresented: {n_heavy}/25"
+    assert n_call >= 20, f"Callout boxes underrepresented: {n_call}/25"
 
 
 # ---------------------------------------------------------------------------
@@ -409,9 +654,12 @@ def test_multi_dpi_stroke_and_junction_disc_radius(sw: int):
 
 def test_rot90_swaps_wire_H_and_wire_V_and_preserves_pixel_alignment():
     """90° and 270° rotations MUST swap `wire_H <-> wire_V` while preserving `wire_diag`,
-    `junction`, `crossing`, `comp_body_mask`, and exact pixel alignment with `img`.
+    `junction`, `crossing`, `non_wire_outline`, `comp_body_mask`, and exact pixel alignment.
     """
-    img, anns, wm = sd.generate_wire_specialist_sample(98_001, stroke_w=2, apply_augmentations=False)
+    img, anns, wm = sd.generate_wire_specialist_sample(
+        98_001, stroke_w=2, apply_augmentations=False, include_outlines=True
+    )
+    assert int((wm["non_wire_outline"] > 0).sum()) >= 500
 
     for k in (1, 2, 3):
         r_img, r_anns, r_wm = sd.rotate_sample_90(img, anns, wm, k)
@@ -430,6 +678,7 @@ def test_rot90_swaps_wire_H_and_wire_V_and_preserves_pixel_alignment():
         assert np.array_equal(r_wm["wire_diag"], np.rot90(wm["wire_diag"], k=k))
         assert np.array_equal(r_wm["junction"], np.rot90(wm["junction"], k=k))
         assert np.array_equal(r_wm["crossing"], np.rot90(wm["crossing"], k=k))
+        assert np.array_equal(r_wm["non_wire_outline"], np.rot90(wm["non_wire_outline"], k=k))
         assert np.array_equal(r_wm["comp_body_mask"], np.rot90(wm["comp_body_mask"], k=k))
 
     # 4 consecutive 90° rotations recover original image & masks bit-for-bit!
@@ -440,21 +689,23 @@ def test_rot90_swaps_wire_H_and_wire_V_and_preserves_pixel_alignment():
     assert np.array_equal(cur_wm["masks"], wm["masks"])
     assert np.array_equal(cur_wm["comp_body_mask"], wm["comp_body_mask"])
 
-    # Also verify `warp_wire_masks_affine` swaps wire_H <-> wire_V on a 90° affine rotation!
+    # Also verify `warp_wire_masks_affine` swaps wire_H <-> wire_V and preserves non_wire_outline on 90°!
     H, W = img.shape[:2]
     M90 = cv2.getRotationMatrix2D((W * 0.5, H * 0.5), 90.0, 1.0)
     w_wm = sd.warp_wire_masks_affine(wm, M90, (W, H))
     _assert_valid_wire_masks_contract(img, w_wm)
-    # Original wire_H warped by 90° must land in w_wm["wire_V"]!
     expected_v = cv2.warpAffine(wm["wire_H"], M90, (W, H), flags=cv2.INTER_NEAREST, borderValue=0)
+    expected_out = cv2.warpAffine(wm["non_wire_outline"], M90, (W, H), flags=cv2.INTER_NEAREST, borderValue=0)
     assert np.array_equal(w_wm["wire_V"], expected_v)
+    assert np.array_equal(w_wm["non_wire_outline"], expected_out)
 
 
 def test_pixel_alignment_after_scan_augmentations_skew_and_crop():
     """Even after `apply_scan_augmentations` (±2° affine rotation + edge crop + blur/JPEG),
-    `wire_H`/`wire_V` GT masks stay tightly aligned with dark wire ink in `img`.
+    `wire_H`/`wire_V` AND `non_wire_outline` GT masks stay tightly aligned with scan ink in `img`.
     """
     aligned_checked = 0
+    outline_aligned_checked = 0
     for i in range(15):
         img, _, wm = sd.generate_scene(99_000 + i * 13, archetype="pioneer", return_wire_masks=True)
         _assert_valid_wire_masks_contract(img, wm)
@@ -467,7 +718,16 @@ def test_pixel_alignment_after_scan_augmentations_skew_and_crop():
         overlap_ratio = float((wire_union & dark_dilated).sum()) / float(n_wire)
         assert overlap_ratio >= 0.90, f"Seed {99_000 + i * 13}: wire mask misaligned with scan ink ({overlap_ratio:.3f})"
         aligned_checked += 1
+
+        out_union = wm["non_wire_outline"] > 0
+        n_out = int(out_union.sum())
+        if n_out > 0:
+            ink_dilated = cv2.dilate((img.min(axis=2) < 200).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+            out_overlap = float((out_union & ink_dilated).sum()) / float(n_out)
+            assert out_overlap >= 0.90, f"Seed {99_000 + i * 13}: non_wire_outline misaligned ({out_overlap:.3f})"
+            outline_aligned_checked += 1
     assert aligned_checked == 15
+    assert outline_aligned_checked >= 4
 
 
 # ---------------------------------------------------------------------------
@@ -475,7 +735,7 @@ def test_pixel_alignment_after_scan_augmentations_skew_and_crop():
 # ---------------------------------------------------------------------------
 
 def test_save_wire_masks_mosaic(tmp_path: Path):
-    """Verify 2x3 wire-mask visual inspection mosaic renders cleanly."""
+    """Verify 2x4 6-channel wire-mask visual inspection mosaic renders cleanly."""
     out_p = sd.save_wire_masks_mosaic(tmp_path / "test_wire_masks_mosaic.png", base_seed=303007)
     assert out_p.is_file()
     m_img = cv2.imread(str(out_p))
