@@ -1,0 +1,511 @@
+"""
+Comprehensive dual-environment test suite for the Stage 3 `wire_field.onnx` stack.
+
+Runs cleanly under BOTH:
+  - Runtime `.venv` (`pytest -q tests/test_wire_field_pipeline.py`):
+      tests zero-PyTorch `WireFieldPredictor` feathered tiling, `build_neural_wire_cost_field`
+      -> `trace_pin_connectivity_v2` end-to-end, bit-packed label round-trip, and strict
+      zero-leakage exclusion enforcement in `build_wire_field_dataset.py`.
+  - Training `.venv-train` (`python -m unittest -v tests/test_wire_field_pipeline.py`):
+      tests `WireFieldNet` forward pass & stem zero-init, `WireFieldLoss` ignore-mask
+      invariance, FP16/FP32 ONNX export + ORT parity + runtime `WireFieldPredictor` execution,
+      90°/270° `wire_H <-> wire_V` augmentation swap, and 1-step end-to-end smoke training.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import cv2
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+try:
+    import torch
+
+    HAS_TORCH = True
+except ImportError:
+    HAS_TORCH = False
+
+try:
+    import scipy  # noqa: F401
+
+    HAS_SCIPY = True
+except ImportError:
+    HAS_SCIPY = False
+
+from backend.vision_model.wire_field import (
+    WIRE_FIELD_WEIGHTS_ENV,
+    WireFieldPredictor,
+    get_wire_field_predictor,
+    reset_wire_field_cache,
+    resolve_wire_field_weights_path,
+)
+from training.build_wire_field_dataset import (
+    SHIFT_TILE_FILES,
+    assert_zero_leakage,
+    load_wire_field_exclusions,
+    pack_label_bits,
+    unpack_label_bits,
+)
+
+
+# ---------------------------------------------------------------------------
+# 1. Runtime WireFieldPredictor (Zero-PyTorch, Feathered Full-Sheet Tiling)
+# ---------------------------------------------------------------------------
+
+class _SmoothGradientMockSession:
+    """Deterministic mock ONNX session mapping input channels -> smooth exact probabilities."""
+
+    def __init__(self, *, supports_dynamic_batch: bool = False) -> None:
+        self.supports_dynamic_batch = supports_dynamic_batch
+        self.call_count = 0
+        self.max_batch_seen = 0
+
+    def run(self, _out_names, feed):
+        x = feed["input"]  # (B, 4, H, W)
+        self.call_count += 1
+        self.max_batch_seen = max(self.max_batch_seen, int(x.shape[0]))
+        p0 = np.clip(x[:, 0, ::2, ::2], 0.05, 0.95)
+        p1 = np.clip(x[:, 1, ::2, ::2], 0.05, 0.95)
+        p2 = np.clip(x[:, 2, ::2, ::2], 0.05, 0.95)
+        p3 = np.full_like(p0, 0.20)
+        p4 = np.clip(x[:, 3, ::2, ::2], 0.05, 0.95)
+        probs = np.stack([p0, p1, p2, p3, p4], axis=1).astype(np.float32)
+        logits = np.log(probs / (1.0 - probs)).astype(np.float32)
+        return [logits]
+
+
+class TestWireFieldRuntime(unittest.TestCase):
+    def tearDown(self) -> None:
+        reset_wire_field_cache()
+
+    def test_feathered_tiling_1400x1000_zero_seam_artifacts(self) -> None:
+        h, w = 1000, 1400
+        yy = np.linspace(0.10, 0.90, h, dtype=np.float32)[:, None]
+        xx = np.linspace(0.10, 0.90, w, dtype=np.float32)[None, :]
+        rgb = np.zeros((h, w, 3), dtype=np.uint8)
+        rgb[:, :, 0] = np.rint(xx * 255.0).astype(np.uint8)
+        rgb[:, :, 1] = np.rint(yy * 255.0).astype(np.uint8)
+        rgb[:, :, 2] = np.rint(0.5 * (xx + yy) * 255.0).astype(np.uint8)
+        bgr = rgb[:, :, ::-1].copy()
+
+        body = np.zeros((h, w), dtype=np.uint8)
+        body[250:750, 350:1050] = 255
+
+        sess1 = _SmoothGradientMockSession(supports_dynamic_batch=False)
+        pred1 = WireFieldPredictor(
+            session=sess1,
+            input_name="input",
+            output_name="logits",
+            supports_dynamic_batch=False,
+        )
+        self.assertTrue(pred1.is_available())
+
+        out_s2 = pred1.predict_full_image(bgr, body, tile_size=640, overlap=96, batch_size=1, out_stride=2)
+        self.assertEqual(out_s2.shape, (5, 500, 700))
+        self.assertEqual(out_s2.dtype, np.uint8)
+        self.assertGreaterEqual(sess1.call_count, 6)  # 2 rows x 3 cols = 6 tiles
+
+        # Exact seamless Hann feathering: zero discontinuity across interior tile seams & borders
+        exp0 = rgb[::2, ::2, 0]
+        exp1 = rgb[::2, ::2, 1]
+        exp2 = rgb[::2, ::2, 2]
+        self.assertLessEqual(int(np.max(np.abs(out_s2[0].astype(np.int32) - exp0.astype(np.int32)))), 1)
+        self.assertLessEqual(int(np.max(np.abs(out_s2[1].astype(np.int32) - exp1.astype(np.int32)))), 1)
+        self.assertLessEqual(int(np.max(np.abs(out_s2[2].astype(np.int32) - exp2.astype(np.int32)))), 1)
+
+        # Verify out_stride=4 compact global array (~4x smaller RAM for 135 MP sheets)
+        out_s4 = pred1.predict_full_image(bgr, body, tile_size=640, overlap=96, batch_size=1, out_stride=4)
+        self.assertEqual(out_s4.shape, (5, 250, 350))
+        self.assertEqual(out_s4.dtype, np.uint8)
+
+        # Verify dynamic batch_size=2 matches batch_size=1 bit-for-bit
+        sess2 = _SmoothGradientMockSession(supports_dynamic_batch=True)
+        pred2 = WireFieldPredictor(
+            session=sess2,
+            input_name="input",
+            output_name="logits",
+            supports_dynamic_batch=True,
+        )
+        out_b2 = pred2.predict_full_image(bgr, body, tile_size=640, overlap=96, batch_size=2, out_stride=2)
+        self.assertGreaterEqual(sess2.max_batch_seen, 2)
+        np.testing.assert_array_equal(out_s2, out_b2)
+
+    def test_predict_tile_non_multiple_of_32_and_env_override(self) -> None:
+        sess = _SmoothGradientMockSession()
+        pred = WireFieldPredictor(session=sess, input_name="input", output_name="logits")
+
+        img_odd = np.full((513, 677, 3), 180, dtype=np.uint8)
+        probs = pred.predict_tile(img_odd, comp_body_mask=None)
+        self.assertEqual(probs.shape, (5, 256, 338))
+        self.assertEqual(probs.dtype, np.float32)
+        self.assertGreaterEqual(float(probs.min()), 0.0)
+        self.assertLessEqual(float(probs.max()), 1.0)
+
+        gray_odd = np.full((257, 319), 200, dtype=np.uint8)
+        probs_g = pred.predict_tile(gray_odd)
+        self.assertEqual(probs_g.shape, (5, 128, 159))
+
+        old_env = os.environ.get(WIRE_FIELD_WEIGHTS_ENV)
+        try:
+            os.environ[WIRE_FIELD_WEIGHTS_ENV] = "/tmp/nonexistent_wire_field_test.onnx"
+            reset_wire_field_cache()
+            self.assertEqual(resolve_wire_field_weights_path(), Path("/tmp/nonexistent_wire_field_test.onnx"))
+            p_def = get_wire_field_predictor()
+            self.assertFalse(p_def.is_available())
+        finally:
+            if old_env is None:
+                os.environ.pop(WIRE_FIELD_WEIGHTS_ENV, None)
+            else:
+                os.environ[WIRE_FIELD_WEIGHTS_ENV] = old_env
+            reset_wire_field_cache()
+
+
+# ---------------------------------------------------------------------------
+# 2. Neural WireCostField -> wire_tracer_v2 End-to-End Integration (.venv)
+# ---------------------------------------------------------------------------
+
+@unittest.skipUnless(HAS_SCIPY, "scipy required for wire_tracer_v2 graph tracing")
+class TestNeuralCostFieldTracing(unittest.TestCase):
+    def _make_cross_fixture(self):
+        from backend.vector_decomp.schema import DetectedElement, VectorGraph
+
+        h, w = 240, 400
+        bgr = np.full((h, w, 3), 255, dtype=np.uint8)
+        gray = np.full((h, w), 255, dtype=np.uint8)
+        no_text_bin = np.zeros((h, w), dtype=np.uint8)
+        # H wire between R1(60,120) and R2(340,120) with a 24px erased text gap at x=130..154!
+        no_text_bin[119:122, 60:130] = 255
+        no_text_bin[119:122, 154:340] = 255
+        # V wire between R3(200,40) and R4(200,200)
+        no_text_bin[40:200, 199:202] = 255
+
+        elements = [
+            DetectedElement(
+                id="R1", comp_type="res", bbox=(20, 108, 40, 24), cx=40.0, cy=120.0, rotation="R90",
+                ports=[{"name": "1", "x": 60.0, "y": 120.0, "side": "R", "source": "vision"}],
+            ),
+            DetectedElement(
+                id="R2", comp_type="res", bbox=(340, 108, 40, 24), cx=360.0, cy=120.0, rotation="R90",
+                ports=[{"name": "1", "x": 340.0, "y": 120.0, "side": "L", "source": "vision"}],
+            ),
+            DetectedElement(
+                id="R3", comp_type="res", bbox=(188, 10, 24, 30), cx=200.0, cy=25.0, rotation="R0",
+                ports=[{"name": "1", "x": 200.0, "y": 40.0, "side": "B", "source": "vision"}],
+            ),
+            DetectedElement(
+                id="R4", comp_type="res", bbox=(188, 200, 24, 30), cx=200.0, cy=215.0, rotation="R0",
+                ports=[{"name": "1", "x": 200.0, "y": 200.0, "side": "T", "source": "vision"}],
+            ),
+        ]
+        vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
+        return bgr, gray, no_text_bin, elements, vg
+
+    def test_neural_cost_field_bridges_text_gap_and_insulates_bare_crossing(self) -> None:
+        from backend.vector_decomp.wire_tracer_v2 import trace_pin_connectivity_v2
+        from backend.vision_model.wire_field import build_neural_wire_cost_field
+
+        bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
+        h, w = bgr.shape[:2]
+        probs_u8 = np.zeros((5, h // 2, w // 2), dtype=np.uint8)
+        probs_u8[0, 59:62, 30:170] = 248   # wire_H continuous straight through the erased text gap
+        probs_u8[1, 20:100, 99:102] = 248  # wire_V continuous
+        probs_u8[4, 57:64, 97:104] = 248   # bare crossing at (200, 120)
+
+        cf = build_neural_wire_cost_field(
+            bgr, gray, no_text_bin, elements, None, probs_u8=probs_u8, stroke_w=2.0, stride=2
+        )
+        tr = trace_pin_connectivity_v2(
+            no_text_bin, vg, elements, gray=gray, bgr=bgr, cost_field=cf, promote_boundary_ports=False
+        )
+        self.assertIn("1", tr.element_pin_nets["R1"])
+        self.assertEqual(tr.element_pin_nets["R1"]["1"], tr.element_pin_nets["R2"]["1"])
+        self.assertEqual(tr.element_pin_nets["R3"]["1"], tr.element_pin_nets["R4"]["1"])
+        self.assertNotEqual(tr.element_pin_nets["R1"]["1"], tr.element_pin_nets["R3"]["1"])
+        self.assertGreaterEqual(len(tr.traced_crossings), 1)
+
+    def test_neural_cost_field_unifies_connected_dot_junction(self) -> None:
+        from backend.vector_decomp.wire_tracer_v2 import trace_pin_connectivity_v2
+        from backend.vision_model.wire_field import build_neural_wire_cost_field
+
+        bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
+        h, w = bgr.shape[:2]
+        probs_u8 = np.zeros((5, h // 2, w // 2), dtype=np.uint8)
+        probs_u8[0, 59:62, 30:170] = 248   # wire_H
+        probs_u8[1, 20:100, 99:102] = 248  # wire_V
+        probs_u8[3, 57:64, 97:104] = 248   # connected dot junction at (200, 120)
+
+        cf = build_neural_wire_cost_field(
+            bgr, gray, no_text_bin, elements, None, probs_u8=probs_u8, stroke_w=2.0, stride=2
+        )
+        tr = trace_pin_connectivity_v2(
+            no_text_bin, vg, elements, gray=gray, bgr=bgr, cost_field=cf, promote_boundary_ports=False
+        )
+        net = tr.element_pin_nets["R1"]["1"]
+        self.assertEqual(tr.element_pin_nets["R2"]["1"], net)
+        self.assertEqual(tr.element_pin_nets["R3"]["1"], net)
+        self.assertEqual(tr.element_pin_nets["R4"]["1"], net)
+        self.assertGreaterEqual(len(tr.traced_junctions), 1)
+
+
+# ---------------------------------------------------------------------------
+# 3. Dataset Builder Bit-Packing & Zero-Leakage Exclusions
+# ---------------------------------------------------------------------------
+
+class TestDatasetBuilderZeroLeakage(unittest.TestCase):
+    def test_bitpack_png_roundtrip_lossless(self) -> None:
+        rng = np.random.default_rng(123)
+        h, w = 96, 128
+        m5 = (rng.random((5, h, w)) > 0.85).astype(np.uint8) * 255
+        cb = (rng.random((h, w)) > 0.90).astype(np.uint8) * 255
+        ign = (rng.random((h, w)) > 0.80).astype(np.uint8) * 255
+
+        packed = pack_label_bits(m5, cb, ign)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "lbl.png"
+            cv2.imwrite(str(p), packed, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+            reloaded = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+        m5_out, cb_out, ign_out = unpack_label_bits(reloaded)
+        np.testing.assert_array_equal(m5, m5_out)
+        np.testing.assert_array_equal(cb, cb_out)
+        np.testing.assert_array_equal(ign, ign_out)
+
+    def test_zero_leakage_exclusions_and_enforcement(self) -> None:
+        excl = load_wire_field_exclusions()
+        counts = excl["counts"]
+        # Shift tiles are always registered unconditionally
+        for fname in SHIFT_TILE_FILES:
+            self.assertIn(Path(fname).stem, excl["excluded_tile_ids"])
+        self.assertGreaterEqual(counts["shift_tiles"], 4)
+
+        # Clean train record passes
+        clean = [
+            {
+                "sample_id": "real_train_clean_dummy",
+                "tile_id": "nonexistent_clean_tile_xyz",
+                "image_sha256": "0" * 64,
+                "schematic_id": "pioneer_sx550",
+                "native_xyxy": [99000, 99000, 99500, 99500],
+            }
+        ]
+        assert_zero_leakage(clean, excl)
+
+        # Injecting shift tile ID MUST raise RuntimeError
+        with self.assertRaises(RuntimeError):
+            assert_zero_leakage(
+                [{"sample_id": "leak_shift", "tile_id": "pioneer_tr_h02_ha1137_center"}],
+                excl,
+            )
+
+        # Injecting any excluded SHA-256 MUST raise RuntimeError
+        if excl["excluded_sha256s"]:
+            leaked_sha = next(iter(excl["excluded_sha256s"]))
+            with self.assertRaises(RuntimeError):
+                assert_zero_leakage(
+                    [{"sample_id": "leak_sha", "tile_id": "clean_name", "image_sha256": leaked_sha}],
+                    excl,
+                )
+
+        # Injecting spatially overlapping parent-sheet rect MUST raise RuntimeError
+        if excl["exclusion_rects_by_schematic"]:
+            sid, rect_list = next(iter(excl["exclusion_rects_by_schematic"].items()))
+            bx, by, bw, bh = rect_list[0]
+            with self.assertRaises(RuntimeError):
+                assert_zero_leakage(
+                    [
+                        {
+                            "sample_id": "leak_rect",
+                            "tile_id": "clean_name_2",
+                            "schematic_id": sid,
+                            "native_xyxy": [bx + 5, by + 5, bx + bw + 50, by + bh + 50],
+                        }
+                    ],
+                    excl,
+                )
+
+
+# ---------------------------------------------------------------------------
+# 4. PyTorch Model, Masked Loss, ONNX FP16 Export & Smoke Train (.venv-train)
+# ---------------------------------------------------------------------------
+
+@unittest.skipUnless(HAS_TORCH, "torch required for WireFieldNet / training tests")
+class TestWireFieldTorchAndExport(unittest.TestCase):
+    def test_wire_field_net_forward_and_stem_zero_init(self) -> None:
+        from training.wire_field_net import WireFieldNet
+
+        model = WireFieldNet(pretrained=False).eval()
+        n_params = model.num_parameters()
+        self.assertGreaterEqual(n_params, 1_200_000)
+        self.assertLessEqual(n_params, 2_500_000)
+        self.assertEqual(model.conv_stem.in_channels, 4)
+        self.assertEqual(float(model.conv_stem.weight[:, 3:4, :, :].detach().abs().max()), 0.0)
+
+        with torch.no_grad():
+            y1 = model(torch.rand(2, 4, 640, 640))
+            self.assertEqual(tuple(y1.shape), (2, 5, 320, 320))
+            y2 = model(torch.rand(1, 4, 384, 512))
+            self.assertEqual(tuple(y2.shape), (1, 5, 192, 256))
+
+    def test_wire_field_loss_strict_ignore_mask_invariance(self) -> None:
+        from training.wire_field_net import WireFieldLoss
+
+        torch.manual_seed(7)
+        loss_fn = WireFieldLoss()
+        base_logits = torch.randn(2, 5, 48, 48)
+        base_targets = (torch.rand(2, 5, 48, 48) > 0.75).float()
+        ignore = torch.zeros(2, 1, 48, 48)
+        ignore[:, :, 12:36, 8:40] = 1.0
+
+        logits_a = base_logits.clone().requires_grad_(True)
+        loss_a, comps = loss_fn(logits_a, base_targets, ignore, return_components=True)
+        loss_a.backward()
+        grad_a = logits_a.grad.detach().clone()
+
+        # Every ignored pixel MUST receive exact zero gradient
+        self.assertEqual(float(grad_a[:, :, 12:36, 8:40].abs().max()), 0.0)
+        self.assertGreater(float(grad_a[:, :, :12, :].abs().max()), 0.0)
+        self.assertTrue(all(np.isfinite(v) for v in comps.values()))
+
+        # Flipping targets arbitrarily inside ignore region MUST keep loss & grads identical
+        flipped_targets = base_targets.clone()
+        flipped_targets[:, :, 12:36, 8:40] = 1.0 - flipped_targets[:, :, 12:36, 8:40]
+        logits_b = base_logits.clone().requires_grad_(True)
+        loss_b = loss_fn(logits_b, flipped_targets, ignore)
+        loss_b.backward()
+        self.assertAlmostEqual(float(loss_a.item()), float(loss_b.item()), places=6)
+        self.assertLess(float((grad_a - logits_b.grad.detach()).abs().max()), 1e-6)
+
+    def test_onnx_fp16_and_fp32_export_parity_and_runtime_load(self) -> None:
+        from training.wire_field_net import WireFieldNet, export_wire_field_onnx
+
+        model = WireFieldNet(pretrained=False).eval()
+        with tempfile.TemporaryDirectory() as td:
+            p16 = Path(td) / "wf_fp16.onnx"
+            p32 = Path(td) / "wf_fp32.onnx"
+            rep16 = export_wire_field_onnx(model, p16, fp16=True, opset=18, sample_hw=(256, 256), benchmark_runs=2)
+            rep32 = export_wire_field_onnx(model, p32, fp16=False, opset=18, sample_hw=(256, 256), benchmark_runs=2)
+
+            self.assertLess(rep16["max_abs_diff"], 2e-2)
+            self.assertLess(rep32["max_abs_diff"], 1e-4)
+            self.assertLess(rep16["size_mb"], 5.0)
+            self.assertLess(rep16["size_bytes"], rep32["size_bytes"])
+
+            # Load exported FP16 ONNX directly into runtime WireFieldPredictor & run tiled inference
+            pred = WireFieldPredictor(weights_path=p16)
+            self.assertTrue(pred.is_available())
+            tile_bgr = np.full((256, 256, 3), 240, dtype=np.uint8)
+            tile_out = pred.predict_tile(tile_bgr)
+            self.assertEqual(tile_out.shape, (5, 128, 128))
+            self.assertEqual(tile_out.dtype, np.float32)
+
+            sheet_bgr = np.full((360, 420, 3), 240, dtype=np.uint8)
+            sheet_u8 = pred.predict_full_image(sheet_bgr, tile_size=256, overlap=64, out_stride=2)
+            self.assertEqual(sheet_u8.shape, (5, 180, 210))
+            self.assertEqual(sheet_u8.dtype, np.uint8)
+            reset_wire_field_cache()
+
+    def test_augment_rotate90_swaps_wire_h_and_wire_v(self) -> None:
+        from training.train_wire_field import rotate_wire_field_sample_90
+
+        h, w = 64, 96
+        rgb = np.full((h, w, 3), 255, dtype=np.uint8)
+        cb = np.zeros((h, w), dtype=np.uint8)
+        ign = np.zeros((h, w), dtype=np.uint8)
+        m5 = np.zeros((5, h, w), dtype=np.uint8)
+        # Draw a purely horizontal segment in ch 0 (wire_H) and purely vertical in ch 1 (wire_V)
+        m5[0, 16, 10:80] = 255
+        m5[1, 10:54, 70] = 255
+
+        # 90° CCW: ch 0 (H) becomes vertical -> moves to ch 1 (V); ch 1 (V) becomes horizontal -> moves to ch 0 (H)
+        _, _, r90, _ = rotate_wire_field_sample_90(rgb, cb, m5, ign, k=1)
+        self.assertEqual(r90.shape, (5, w, h))
+        self.assertEqual(int(np.count_nonzero(r90[0] > 127)), 44)  # was V (length 44)
+        self.assertEqual(int(np.count_nonzero(r90[1] > 127)), 70)  # was H (length 70)
+
+        # 180°: H stays H, V stays V
+        _, _, r180, _ = rotate_wire_field_sample_90(rgb, cb, m5, ign, k=2)
+        self.assertEqual(int(np.count_nonzero(r180[0] > 127)), 70)
+        self.assertEqual(int(np.count_nonzero(r180[1] > 127)), 44)
+
+        # 270° CCW: swaps H <-> V again
+        _, _, r270, _ = rotate_wire_field_sample_90(rgb, cb, m5, ign, k=3)
+        self.assertEqual(int(np.count_nonzero(r270[0] > 127)), 44)
+        self.assertEqual(int(np.count_nonzero(r270[1] > 127)), 70)
+
+    def test_smoke_train_one_step(self) -> None:
+        from training.train_wire_field import train_wire_field
+
+        with tempfile.TemporaryDirectory() as td:
+            ds_dir = Path(td) / "ds"
+            work_dir = Path(td) / "run"
+            out_onnx = Path(td) / "wire_field_test.onnx"
+            splits_map = {}
+
+            for sp_name, count in (("synth_train", 2), ("synth_val", 1), ("real_train", 2), ("real_val", 1)):
+                sp_dir = ds_dir / sp_name
+                sp_dir.mkdir(parents=True, exist_ok=True)
+                recs = []
+                for i in range(count):
+                    img = np.full((160, 160, 3), 245, dtype=np.uint8)
+                    cv2.line(img, (20, 80), (140, 80), (10, 10, 10), 2)
+                    cv2.line(img, (80, 20), (80, 140), (10, 10, 10), 2)
+                    m5 = np.zeros((5, 160, 160), dtype=np.uint8)
+                    cv2.line(m5[0], (20, 80), (140, 80), 255, 2)
+                    cv2.line(m5[1], (80, 20), (80, 140), 255, 2)
+                    cv2.circle(m5[3], (80, 80), 5, 255, -1)
+                    cb = np.zeros((160, 160), dtype=np.uint8)
+                    ign = np.zeros((160, 160), dtype=np.uint8)
+                    if sp_name.startswith("real"):
+                        ign[0:20, 0:20] = 255
+                    packed = pack_label_bits(m5, cb, ign)
+
+                    sid = f"{sp_name}_{i}"
+                    cv2.imwrite(str(sp_dir / f"{sid}.jpg"), img)
+                    cv2.imwrite(str(sp_dir / f"{sid}_labels.png"), packed)
+                    recs.append(
+                        {
+                            "sample_id": sid,
+                            "split": sp_name,
+                            "image_rel": f"{sp_name}/{sid}.jpg",
+                            "label_rel": f"{sp_name}/{sid}_labels.png",
+                        }
+                    )
+                splits_map[sp_name] = recs
+
+            (ds_dir / "manifest.json").write_text(
+                json.dumps({"schema_version": 1, "zero_leakage_verified": True, "splits": splits_map}),
+                encoding="utf-8",
+            )
+
+            metrics = train_wire_field(
+                dataset_dir=ds_dir,
+                work_dir=work_dir,
+                out_onnx=out_onnx,
+                epochs_a=1,
+                epochs_b=1,
+                batch_size=2,
+                crop_size=128,
+                device_str="cpu",
+                pretrained=False,
+                max_steps=2,
+                fp16_onnx=True,
+                verbose=False,
+            )
+            self.assertTrue((work_dir / "best.pt").is_file())
+            self.assertTrue((work_dir / "metrics.json").is_file())
+            self.assertTrue(out_onnx.is_file())
+            self.assertEqual(len(metrics["history"]), 2)
+            self.assertLess(metrics["onnx_export"]["max_abs_diff"], 2e-2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
