@@ -1,5 +1,5 @@
 """
-Topology-Preserving Corridor-Guided Orthogonal A* CAD Router (Wire Tracing V2 — Stage 2).
+Topology-Preserving Corridor-Guided Orthogonal A* CAD Router.
 
 Replaces V1's fragile raw-segment projection, 2-bend reconnection, and aggressive stub-pruning
 healer with a clean, deterministic 5-stage CAD router operating strictly on
@@ -1357,7 +1357,7 @@ def route_schematic_nets_astar(
 
 
 # ---------------------------------------------------------------------------
-# Step 1, 2 & 5 Helpers for `project_trace_to_schematic_grid_v2`
+# Step 1, 2 & 5 Helpers for `project_trace_to_schematic_grid`
 # ---------------------------------------------------------------------------
 
 def _collect_pin_outward_sides_and_soft_interiors(
@@ -2045,7 +2045,7 @@ def _separate_overlapping_2pin_bodies(
 # Public Entrypoint (Exact Signature Parity with `project_trace_to_schematic_grid`)
 # ---------------------------------------------------------------------------
 
-def project_trace_to_schematic_grid_v2(
+def project_trace_to_schematic_grid(
     trace: GraphTraceResult,
     comp_elements: List[DetectedElement],
     components: List[ComponentModel],
@@ -2249,6 +2249,6 @@ __all__ = [
     "AStarRouteResult",
     "NetRouteSpec",
     "_verify_zero_cross_net_shorts",
-    "project_trace_to_schematic_grid_v2",
+    "project_trace_to_schematic_grid",
     "route_schematic_nets_astar",
 ]

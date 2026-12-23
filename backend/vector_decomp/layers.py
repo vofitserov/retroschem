@@ -1803,8 +1803,8 @@ def build_line_layer_components(
     """Place Layer-3 `DetectedElement`s and `ExternalPort`s onto the schematic grid.
 
     Returns `(components, comp_elements, ext_port_start_idx)` with 1:1 index alignment
-    ready for wire tracing (`trace_pin_connectivity_v2`) and CAD routing
-    (`project_trace_to_schematic_grid_v2`). Shared identically by single-tile
+    ready for wire tracing (`trace_pin_connectivity`) and CAD routing
+    (`project_trace_to_schematic_grid`). Shared identically by single-tile
     `extract_line_layer` and full-sheet `tiled_layered.extract_tiled_layered`.
     """
     ordered_elements = sorted(elements, key=lambda e: (int(e.cy // 40), int(e.cx)))

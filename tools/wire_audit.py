@@ -28,7 +28,7 @@ Every non-``gnd`` / non-``ext_port`` unwired pin in the final ``SchematicModel``
 Usage:
   ./.venv/bin/python tools/wire_audit.py --suite all --workers 4
   ./.venv/bin/python tools/wire_audit.py --suite shift --save-overlays /tmp/wire_overlays
-  ./.venv/bin/python tools/wire_audit.py --suite all --tracer v2 --router v2 --json /tmp/v2.json
+  ./.venv/bin/python tools/wire_audit.py --suite all --json /tmp/wire_audit.json
 """
 from __future__ import annotations
 
@@ -1184,8 +1184,7 @@ def format_report(payload: Dict[str, Any]) -> str:
     lines: List[str] = []
     cfg = payload.get("config") or {}
     lines.append(
-        f"=== WIRE AUDIT (suite={cfg.get('suite')} tracer={cfg.get('tracer')} "
-        f"router={cfg.get('router')} wall={payload.get('wall_s', 0):.1f}s) ==="
+        f"=== WIRE AUDIT (suite={cfg.get('suite')} wall={payload.get('wall_s', 0):.1f}s) ==="
     )
     hdr = (
         f"{'Suite':8s} {'Tiles':>5s} {'Pins':>5s} {'Wired%':>7s} {'IntUnw':>6s} "
@@ -1260,8 +1259,6 @@ def format_report(payload: Dict[str, Any]) -> str:
 def run_wire_audit(
     *,
     suite: str = "all",
-    tracer: Optional[str] = None,
-    router: Optional[str] = None,
     workers: int = 4,
     save_overlays_dir: Optional[str] = None,
     max_overlays: int = 12,
@@ -1270,18 +1267,6 @@ def run_wire_audit(
 ) -> Dict[str, Any]:
     """Execute wire audit across selected suite(s) and return full structured payload."""
     env_overrides: Dict[str, str] = {}
-    if tracer is not None:
-        os.environ["RETROSCHEM_WIRE_TRACER"] = tracer
-        env_overrides["RETROSCHEM_WIRE_TRACER"] = tracer
-    elif "RETROSCHEM_WIRE_TRACER" in os.environ:
-        env_overrides["RETROSCHEM_WIRE_TRACER"] = os.environ["RETROSCHEM_WIRE_TRACER"]
-
-    if router is not None:
-        os.environ["RETROSCHEM_GRID_ROUTER"] = router
-        env_overrides["RETROSCHEM_GRID_ROUTER"] = router
-    elif "RETROSCHEM_GRID_ROUTER" in os.environ:
-        env_overrides["RETROSCHEM_GRID_ROUTER"] = os.environ["RETROSCHEM_GRID_ROUTER"]
-
     if "RETROSCHEM_DATA_ROOT" in os.environ:
         env_overrides["RETROSCHEM_DATA_ROOT"] = os.environ["RETROSCHEM_DATA_ROOT"]
 
@@ -1382,8 +1367,6 @@ def run_wire_audit(
     payload: Dict[str, Any] = {
         "config": {
             "suite": suite,
-            "tracer": os.environ.get("RETROSCHEM_WIRE_TRACER", "v2"),
-            "router": os.environ.get("RETROSCHEM_GRID_ROUTER", "v2"),
             "workers": int(workers),
             "border_margin_px": BORDER_MARGIN_PX,
         },
@@ -1425,18 +1408,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum number of worst-tile overlays to save when --save-overlays is set (default: 12).",
     )
     p.add_argument(
-        "--tracer",
-        choices=["v2"],
-        default="v2",
-        help="Wire tracer version (default: v2).",
-    )
-    p.add_argument(
-        "--router",
-        choices=["v2"],
-        default="v2",
-        help="Grid router version (default: v2).",
-    )
-    p.add_argument(
         "--workers",
         type=int,
         default=4,
@@ -1460,8 +1431,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     payload = run_wire_audit(
         suite=args.suite,
-        tracer=args.tracer,
-        router=args.router,
         workers=args.workers,
         save_overlays_dir=args.save_overlays,
         max_overlays=args.max_overlays,

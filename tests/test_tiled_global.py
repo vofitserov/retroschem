@@ -265,7 +265,7 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
                         keypoints=[VisionKeypoint(f"p{i}", kx - crop_x0, ky - crop_y0, 0.98) for i, (kx, ky) in enumerate(kps)],
                     )
                 )
-        return VisionResult(detections=dets, image_width=cw, image_height=ch, model_name="mock_global_v2")
+        return VisionResult(detections=dets, image_width=cw, image_height=ch, model_name="mock_global")
 
     # Map tile crop x0 by matching the crop's content against the 3 known tile windows
     tile_x0_by_bytes = {}
@@ -275,7 +275,7 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
 
     class _MockDetector:
         is_available = True
-        model_name = "mock_global_v2"
+        model_name = "mock_global"
         conf_threshold = 0.25
         tile_trigger_px = 1100
         cross_class_iou_threshold = 0.72
@@ -309,7 +309,7 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
 
     def _forbid_layer4(*args: Any, **kwargs: Any) -> Any:
         l4_calls["n"] += 1
-        raise AssertionError("Per-tile extract_line_layer MUST NOT be called in global V2 tiled pipeline!")
+        raise AssertionError("Per-tile extract_line_layer MUST NOT be called in global tiled pipeline!")
 
     monkeypatch.setattr(layers, "extract_line_layer", _forbid_layer4)
 
@@ -337,7 +337,7 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
     assert tstats["healed_tips"] == 0
     assert tstats["global_trace_s"] >= 0.0
     assert tstats["global_route_s"] >= 0.0
-    assert meta["layers"]["architecture"] == "5_stage_layered_global_v2"
+    assert meta["layers"]["architecture"] == "5_stage_layered_global"
     assert res["vector_svg"].startswith("<svg ")
 
     # 2. Electrical topology verification across ALL 3 tiles (zero tile seams!)

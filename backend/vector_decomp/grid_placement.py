@@ -2,7 +2,7 @@
 Schematic grid placement, component orientation & pin-to-touch binding,
 wire-track alignment, pin-collision resolution, O(1) spatial wire conflict index
 (`_GridWireIndex`), micro-elbow straightening (`_ElbowStraightener`), planar
-segment coalescing, clean junction emission, and net labeling for `grid_router_v2.py`.
+segment coalescing, clean junction emission, and net labeling for `grid_router.py`.
 """
 
 from __future__ import annotations

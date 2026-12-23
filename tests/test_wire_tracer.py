@@ -1,4 +1,4 @@
-"""Comprehensive unit and end-to-end tests for Stage 1 Soft-Cost 2-Layer Wire Tracer V2.
+"""Comprehensive unit and end-to-end tests for Soft-Cost 2-Layer Wire Tracer.
 
 Covers:
 - `WireCostField` & `build_analytical_wire_cost_field` (continuous neutral grayscale ink,
@@ -14,7 +14,7 @@ Covers:
 - Dotted/dashed enclosure isolation (MUST NOT connect across dashed line; solid
   perpendicular wire crossing dashed outline MUST stay connected).
 - Component body isolation & anti-self-short.
-- Default V2 dispatch via `graph_tracer.trace_pin_connectivity`,
+- Default dispatch via `graph_tracer.trace_pin_connectivity`,
   plus class identity parity (`wire_schema` <-> `graph_tracer`).
 - Non-tile full-sheet scale invariance (2400x800 canvas) & `seam_margins_px` preservation.
 - End-to-end real-tile test on `pioneer_tr_h02_ha1137_center.png`.
@@ -40,7 +40,7 @@ from backend.vector_decomp.wire_schema import (
     compute_lattice_stride,
     px_to_lat,
 )
-from backend.vector_decomp.wire_tracer_v2 import trace_pin_connectivity_v2
+from backend.vector_decomp.wire_tracer import trace_pin_connectivity as trace_pin_connectivity_direct
 
 
 # ---------------------------------------------------------------------------
@@ -143,9 +143,9 @@ def _all_comp_nets(res: wire_schema.GraphTraceResult, comp_idx: int) -> Dict[str
 # 1. Schema identity, dispatch & WireCostField unit tests
 # ---------------------------------------------------------------------------
 
-def test_schema_identity_and_v1_v2_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_schema_identity_and_dispatch() -> None:
     """`wire_schema` dataclasses preserve exact identity with `graph_tracer`,
-    and `trace_pin_connectivity` dispatches to V2 by default without env vars."""
+    and `trace_pin_connectivity` dispatches directly to `wire_tracer`."""
     assert wire_schema.GraphTraceResult is graph_tracer.GraphTraceResult
     assert wire_schema.TraceSegment is graph_tracer.TraceSegment
     assert wire_schema.PinTouch is graph_tracer.PinTouch
@@ -162,19 +162,16 @@ def test_schema_identity_and_v1_v2_dispatch(monkeypatch: pytest.MonkeyPatch) -> 
     _draw_wire(nt, gray, (92, 110), (228, 110), t=3)
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    # Default (unset) -> V2 directly!
-    monkeypatch.delenv("RETROSCHEM_WIRE_TRACER", raising=False)
     res_default = trace_pin_connectivity(nt, vg, [r1, r2], gray=gray, promote_boundary_ports=False)
-    assert res_default.repair_stats.get("v2_active_cells", 0) > 0
+    assert res_default.repair_stats.get("active_cells", 0) > 0
     assert _pin_net(res_default, 0, "R") is not None
     assert _pin_net(res_default, 0, "R") == _pin_net(res_default, 1, "L")
 
-    # Explicit kwarg tracer_version="v2" -> V2
-    res_kw = trace_pin_connectivity(
-        nt, vg, [r1, r2], gray=gray, promote_boundary_ports=False, tracer_version="v2"
+    res_direct = trace_pin_connectivity_direct(
+        nt, vg, [r1, r2], gray=gray, promote_boundary_ports=False
     )
-    assert res_kw.repair_stats.get("v2_active_cells", 0) > 0
-    assert _pin_net(res_kw, 0, "R") == _pin_net(res_kw, 1, "L")
+    assert res_direct.repair_stats.get("active_cells", 0) > 0
+    assert _pin_net(res_direct, 0, "R") == _pin_net(res_direct, 1, "L")
 
 
 def test_analytical_cost_field_chroma_ocr_blocked_and_plugin_override() -> None:
@@ -285,7 +282,7 @@ def test_analytical_cost_field_chroma_ocr_blocked_and_plugin_override() -> None:
         stride=stride,
     )
     res_plug = trace_pin_connectivity(
-        nt2, vg2, [r1, r2], gray=g2, promote_boundary_ports=False, tracer_version="v2", cost_field=custom_cf
+        nt2, vg2, [r1, r2], gray=g2, promote_boundary_ports=False, cost_field=custom_cf
     )
     assert _pin_net(res_plug, 0, "R") is not None
     assert _pin_net(res_plug, 0, "R") == _pin_net(res_plug, 1, "L")
@@ -297,7 +294,7 @@ def test_analytical_cost_field_chroma_ocr_blocked_and_plugin_override() -> None:
 
 def test_l_corner_under_grazing_ocr_box_470n_stays_connected() -> None:
     """A solid 28px L-corner inside a grazing `470n` OCR box (L3 <-> IC9 failure mode
-    in V1's <42px morphological open) MUST connect cleanly in V2."""
+    short L-corner grazing an OCR box MUST connect cleanly."""
     h, w = 260, 320
     nt = np.zeros((h, w), dtype=np.uint8)
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -338,7 +335,7 @@ def test_l_corner_under_grazing_ocr_box_470n_stays_connected() -> None:
     tok_470n = _make_token("470n", (142, 42, 40, 88), role="value", direction="V")
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [l3, ic9], ocr_tokens=[tok_470n], gray=gray, promote_boundary_ports=False
     )
     l3_nets = _all_comp_nets(res, 0)
@@ -385,7 +382,7 @@ def test_wire_crossing_vertical_text_100p_connects_without_shorting_parallel_rai
     tok_between = _make_token("100p", (158, 173, 36, 44), role="value")
 
     vg = _make_vg(h, w, stroke_w=3.0)
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt,
         vg,
         [c21, c22, r_top_l, r_top_r, r_bot_l, r_bot_r],
@@ -430,7 +427,7 @@ def test_bare_4way_crossing_does_not_short_and_emits_traced_crossing() -> None:
     _draw_wire(nt, gray, (130, 67), (130, 193), t=3)
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [rl, rr, rt, rb], gray=gray, promote_boundary_ports=False
     )
     n_l = _pin_net(res, 0, "R")
@@ -466,7 +463,7 @@ def test_4way_dot_junction_unifies_all_four_pins_and_emits_traced_junction() -> 
     cv2.circle(gray, (130, 130), 8, 15, -1)
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [rl, rr, rt, rb], gray=gray, promote_boundary_ports=False
     )
     nets = {_pin_net(res, 0, "R"), _pin_net(res, 1, "L"), _pin_net(res, 2, "B"), _pin_net(res, 3, "T")}
@@ -483,7 +480,7 @@ def test_4way_dot_junction_unifies_all_four_pins_and_emits_traced_junction() -> 
     _draw_wire(nt_s, gray_s, (130, 67), (130, 193), t=3)
     cv2.circle(nt_s, (130, 130), 7, 255, -1)
     cv2.circle(gray_s, (130, 130), 7, 15, -1)
-    res_yolo = trace_pin_connectivity_v2(
+    res_yolo = trace_pin_connectivity_direct(
         nt_s,
         vg,
         [rl, rr, rt, rb],
@@ -516,7 +513,7 @@ def test_3way_t_junction_connects_all_three_pins() -> None:
     _draw_wire(nt, gray, (130, 90), (130, 168), t=3)
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [rl, rr, rb], gray=gray, promote_boundary_ports=False
     )
     n_l = _pin_net(res, 0, "R")
@@ -589,7 +586,7 @@ def test_45deg_transistor_leads_and_tilted_diode_lead() -> None:
     _draw_wire(nt, gray, (350, 90), (350, 72), t=3)
 
     vg = _make_vg(h, w, stroke_w=3.0)
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [q1, rb, rc, re, d1, rd], gray=gray, promote_boundary_ports=False
     )
 
@@ -641,7 +638,7 @@ def test_dotted_box_isolates_components_but_passes_solid_perpendicular_wire() ->
     assert len(dotted_res.tracks) >= 1, "Expected vertical dashed track to be detected"
 
     vg = _make_vg(h, w, stroke_w=3.0)
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt,
         vg,
         [r1, r2, r3, r4],
@@ -688,7 +685,7 @@ def test_component_body_never_self_shorts_and_scales_beyond_tile_size() -> None:
 
     vg = _make_vg(h, w, stroke_w=3.0)
     t0 = time.perf_counter()
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt,
         vg,
         [r_left, r_mid, r_right, r_seam],
@@ -727,10 +724,9 @@ def _resolve_h02_tile() -> Optional[Path]:
     return None
 
 
-def test_pioneer_h02_ha1137_center_end_to_end_v2(monkeypatch: pytest.MonkeyPatch) -> None:
-    """End-to-end real-tile verification on `pioneer_tr_h02_ha1137_center.png` under V2:
-    - `L3` (18uH) pin 1 and `Q4` (HA1137) top-right pin share the SAME non-GND net
-      (fixing V1's `<42px` L-corner chop inside the `470n` OCR box!).
+def test_pioneer_h02_ha1137_center_end_to_end() -> None:
+    """End-to-end real-tile verification on `pioneer_tr_h02_ha1137_center.png`:
+    - `L3` (18uH) pin 1 and `Q4` (HA1137) top-right pin share the SAME non-GND net.
     - `C21` (100p) and `C22` (470n) connect on GND (`"0"`) across bare 4-way crossing
       without shorting `C21.1`/`C20.+`/`Q4.7` or `C22.+`/`Q4.8`!
     """
@@ -742,8 +738,6 @@ def test_pioneer_h02_ha1137_center_end_to_end_v2(monkeypatch: pytest.MonkeyPatch
     from backend.models import CVOptions
     from backend.netlist import extract_topology
 
-    monkeypatch.delenv("RETROSCHEM_WIRE_TRACER", raising=False)
-    monkeypatch.delenv("RETROSCHEM_GRID_ROUTER", raising=False)
     res = extract_schematic_from_gif(tile_path.read_bytes(), filename=tile_path.name, options=CVOptions())
     sch = res["schematic"]
     topo = extract_topology(sch)
@@ -801,7 +795,7 @@ def test_tight_pin_to_pin_direct_bridge_connects_without_phantom_third_pin() -> 
     _draw_wire(nt, gray, (170, 110), (218, 110), t=3)
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [r1, r2, r_left, r_right], gray=gray, promote_boundary_ports=False
     )
     n_r1_l = _pin_net(res, 0, "L")
@@ -836,7 +830,7 @@ def test_offset_double_t_junction_does_not_stamp_false_bare_crossing() -> None:
     _draw_wire(nt, gray, (142, 130), (142, 196), t=4)
     vg = _make_vg(h, w, stroke_w=4.0)
 
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [rl, rr, rt, rb], gray=gray, promote_boundary_ports=False
     )
     nets = {_pin_net(res, 0, "R"), _pin_net(res, 1, "L"), _pin_net(res, 2, "B"), _pin_net(res, 3, "T")}
@@ -883,7 +877,7 @@ def test_l_corner_anti_alias_pinch_passes_while_parallel_rails_stay_isolated(
     _draw_wire(nt, gray, (275, 75), (275, 103), t=2)
     vg = _make_vg(h, w, stroke_w=3.0)
 
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [r1, r2, r3, r4, r5, r6], gray=gray, promote_boundary_ports=False
     )
     assert _pin_net(res, 0, "R") is not None and _pin_net(res, 0, "R") == _pin_net(res, 1, "T")
@@ -939,7 +933,7 @@ def test_tall_coil_corner_horizontal_lead_seeds_via_cardinal_rim_step() -> None:
     _draw_wire(nt, gray, (446, 608), (600, 608), t=4)
 
     vg = _make_vg(h, w, stroke_w=4.0)
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [coil, ep_top, ep_bot], gray=gray, promote_boundary_ports=False
     )
     n_ep1 = res.comp_touches.get(1, [None])[0]
@@ -983,7 +977,7 @@ def test_boundary_grazed_sloped_opamp_rim_pinch_bridges_via_pass2b() -> None:
     _draw_wire(nt, gray, (476, 822), (598, 822), t=4)
 
     vg = _make_vg(h, w, stroke_w=4.0)
-    res = trace_pin_connectivity_v2(
+    res = trace_pin_connectivity_direct(
         nt, vg, [op, c_bot, r_right], gray=gray, promote_boundary_ports=False
     )
     n_c = _pin_net(res, 1, "T")

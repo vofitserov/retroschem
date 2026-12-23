@@ -23,10 +23,10 @@ from backend.cv_pipeline import extract_schematic_from_gif
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
-from backend.vector_decomp.grid_router_v2 import project_trace_to_schematic_grid_v2
+from backend.vector_decomp.grid_router import project_trace_to_schematic_grid
 from backend.vector_decomp.ocr_annotator import annotate_large_sheet_elements
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from backend.vector_decomp.wire_tracer_v2 import trace_pin_connectivity_v2
+from backend.vector_decomp.wire_tracer import trace_pin_connectivity
 from backend.vision_model import (
     CLASS_TO_ID,
     VisionCrossing,
@@ -445,10 +445,10 @@ def test_portal_wire_stitches_adjacent_tiles_and_preserves_insulated_crossing():
     vg = VectorGraph(width=w, height=h, avg_stroke_width=3.0)
     px_to_sch = lambda px, py: (int(round((px + 48.0) / 16.0) * 16), int(round((py + 48.0) / 16.0) * 16))
     comps, comp_els, _ = build_line_layer_components(els, [], px_to_sch=px_to_sch, grid_scale=1.0, offset_x=48.0, offset_y=48.0)
-    trace = trace_pin_connectivity_v2(
+    trace = trace_pin_connectivity(
         no_text_bin=no_text_bin, vg=vg, elements=comp_els, gray=gray, bgr=bgr, dotted_tracks=()
     )
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace=trace, comp_elements=comp_els, components=comps, net_flags=[], ocr_tokens=[], px_to_sch=px_to_sch
     )
     from backend.models import SchematicModel
@@ -505,10 +505,10 @@ def test_portal_wire_corridor_bridging_and_global_ground_unification():
     vg = VectorGraph(width=w, height=h, avg_stroke_width=3.0)
     px_to_sch = lambda px, py: (int(round((px + 48.0) / 16.0) * 16), int(round((py + 48.0) / 16.0) * 16))
     comps, comp_els, _ = build_line_layer_components(els, [], px_to_sch=px_to_sch, grid_scale=1.0, offset_x=48.0, offset_y=48.0)
-    trace = trace_pin_connectivity_v2(
+    trace = trace_pin_connectivity(
         no_text_bin=no_text_bin, vg=vg, elements=list(comp_els) + gnds, gray=gray, bgr=bgr, dotted_tracks=()
     )
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace=trace, comp_elements=comp_els, components=comps, net_flags=[], ocr_tokens=[], px_to_sch=px_to_sch
     )
     sch = SchematicModel(title="corridor", sheet_width=1760, sheet_height=560, components=comps, wires=wires, junctions=juncs, labels=labels)
@@ -600,7 +600,7 @@ def test_portal_wire_interior_core_portal_does_not_jump_intentional_gap():
     ]
     gray = 255 - no_text_bin
     bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-    trace = trace_pin_connectivity_v2(
+    trace = trace_pin_connectivity(
         no_text_bin=no_text_bin,
         vg=VectorGraph(width=w, height=h, avg_stroke_width=3.0),
         elements=els,

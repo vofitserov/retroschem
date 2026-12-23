@@ -1,5 +1,5 @@
 """
-Wire Tracer V2 (Stage 1): Soft-Cost 2-Layer (H/V + Diag) Pin-Seeded Graph Tracer.
+Wire Tracer: Soft-Cost 2-Layer (H/V + Diag) Pin-Seeded Graph Tracer.
 
 Replaces V1's hard-binary morphological wire extraction (`MORPH_OPEN(min_run)` and
 `<42px` OCR-box wire chopping) and multi-pass gap repair with:
@@ -1889,12 +1889,12 @@ def _run_voronoi_kruskal_and_rescue(
     accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]] = []
     term_connected: Set[int] = set()
     stats: Dict[str, int] = {
-        "v2_active_cells": n_cells,
-        "v2_terminals": len(terminals),
-        "v2_direct_bridges": 0,
-        "v2_pass1_edges": 0,
-        "v2_pass2_edges": 0,
-        "v2_rescue_edges": 0,
+        "active_cells": n_cells,
+        "terminals": len(terminals),
+        "direct_bridges": 0,
+        "pass1_edges": 0,
+        "pass2_edges": 0,
+        "rescue_edges": 0,
     }
 
     if not terminals or n_cells == 0:
@@ -2016,7 +2016,7 @@ def _run_voronoi_kruskal_and_rescue(
             r0, c0 = px_to_lat(ta_b.x, ta_b.y, cf.stride, lh, lw)
             r1, c1 = px_to_lat(best_tb.x, best_tb.y, cf.stride, lh, lw)
             accepted_paths.append((ta_b.tid, best_tb.tid, [(r0, c0, 0), (r1, c1, 0)]))
-            stats["v2_direct_bridges"] += 1
+            stats["direct_bridges"] += 1
             return True
         return False
 
@@ -2119,7 +2119,7 @@ def _run_voronoi_kruskal_and_rescue(
             term_connected.add(ta_id)
             term_connected.add(tb_id)
             accepted_paths.append((ta_id, tb_id, rcl_path))
-            stats["v2_pass1_edges"] += 1
+            stats["pass1_edges"] += 1
         else:
             rejected_p1.add(rkey)
 
@@ -2209,7 +2209,7 @@ def _run_voronoi_kruskal_and_rescue(
             for t_chk in (ta, tb):
                 term_connected.add(t_chk.tid)
             accepted_paths.append((ta.tid, tb.tid, rcl_path))
-            stats["v2_pass2_edges"] += 1
+            stats["pass2_edges"] += 1
         else:
             rejected_p2.add(rkey)
 
@@ -2339,7 +2339,7 @@ def _run_voronoi_kruskal_and_rescue(
                     term_connected.add(ta_id_b)
                     term_connected.add(tb_id_b)
                     accepted_paths.append((ta_id_b, tb_id_b, rcl_full))
-                    stats["v2_pass1_edges"] += 1
+                    stats["pass1_edges"] += 1
 
     # Refresh exact connected-component sizes
     root_members: Dict[int, List[int]] = defaultdict(list)
@@ -2448,7 +2448,7 @@ def _run_voronoi_kruskal_and_rescue(
                     cid_c = int(lg.cell_id[r_c, c_c])
                     if cid_c >= 0:
                         traced_node_owner[cid_c if lay_c == 0 else cid_c + n_cells] = new_r
-                stats["v2_rescue_edges"] += 1
+                stats["rescue_edges"] += 1
                 break
 
     # Pass 3b: Trapped-pocket direct-bridge rescue for still-degree-0 pins whose short
@@ -2780,7 +2780,7 @@ def _nearest_segment(
     return best_s
 
 
-def _promote_boundary_ports_v2(
+def _promote_boundary_ports(
     trace_segs: Sequence[TraceSegment],
     seg_to_root: Dict[int, int],
     terminals: Sequence[_Terminal],
@@ -2875,7 +2875,7 @@ def _promote_boundary_ports_v2(
     return promoted
 
 
-def _border_edge_for_port_v2(
+def _border_edge_for_port(
     el: DetectedElement,
     pside: str,
     px_p: float,
@@ -2907,7 +2907,7 @@ def _border_edge_for_port_v2(
     return None
 
 
-def _promote_border_exiting_leads_v2(
+def _promote_border_exiting_leads(
     comp_elements: Sequence[DetectedElement],
     terminals: List[_Terminal],
     active_term_ids: Set[int],
@@ -2970,7 +2970,7 @@ def _promote_border_exiting_leads_v2(
             ):
                 continue
             pside = str(p.get("side") or "").upper()
-            cand_edge = _border_edge_for_port_v2(el, pside, px_p, py_p, w, h, border_reach)
+            cand_edge = _border_edge_for_port(el, pside, px_p, py_p, w, h, border_reach)
             if cand_edge is None:
                 continue
             eside, ex_b, ey_b = cand_edge
@@ -3067,7 +3067,7 @@ def _promote_border_exiting_leads_v2(
             ext_pts_existing.append((ex_b, ey_b))
 
 
-def _emit_junctions_and_crossings_v2(
+def _emit_junctions_and_crossings(
     trace_segs: Sequence[TraceSegment],
     cf: WireCostField,
     stroke_w: float,
@@ -3147,7 +3147,7 @@ def _emit_junctions_and_crossings_v2(
 # Public Entrypoint
 # ---------------------------------------------------------------------------
 
-def trace_pin_connectivity_v2(
+def trace_pin_connectivity(
     no_text_bin: np.ndarray,
     vg: VectorGraph,
     elements: List[DetectedElement],
@@ -3288,7 +3288,7 @@ def trace_pin_connectivity_v2(
         if not prune_unanchored_segments:
             blk_px = cf.blocked_px if cf.blocked_px is not None else np.zeros((h, w), dtype=np.bool_)
             cf_segs = _extract_component_free_segments(solid_bin, blk_px, stroke_w)
-            t_juncs, t_cross = _emit_junctions_and_crossings_v2(cf_segs, cf, stroke_w)
+            t_juncs, t_cross = _emit_junctions_and_crossings(cf_segs, cf, stroke_w)
             return GraphTraceResult(
                 traced_segments=cf_segs,
                 traced_junctions=t_juncs,
@@ -3297,7 +3297,7 @@ def trace_pin_connectivity_v2(
                 comp_elements=[],
                 crossing_zones=list(cf.crossing_zones),
                 two_pin_is_horiz=two_pin_is_horiz,
-                repair_stats={"v2_component_free": 1},
+                repair_stats={"component_free": 1},
                 dotted_counts=resolved_dotted_counts,
             )
         return GraphTraceResult(
@@ -3412,7 +3412,7 @@ def trace_pin_connectivity_v2(
     }
 
     promoted_boundary_flags = (
-        _promote_boundary_ports_v2(
+        _promote_boundary_ports(
             trace_segs=trace_segs,
             seg_to_root=seg_to_root,
             terminals=terminals,
@@ -3429,7 +3429,7 @@ def trace_pin_connectivity_v2(
         else []
     )
     if promote_boundary_ports and comp_elements:
-        _promote_border_exiting_leads_v2(
+        _promote_border_exiting_leads(
             comp_elements=comp_elements,
             terminals=terminals,
             active_term_ids=active_term_ids,
@@ -3538,7 +3538,7 @@ def trace_pin_connectivity_v2(
         trace_segs = [s for s in trace_segs if s.net_name in keep_nets]
 
     # 11. Emit junctions, crossings, PinTouches & element_pin_nets
-    traced_junctions, traced_crossings = _emit_junctions_and_crossings_v2(trace_segs, cf, stroke_w)
+    traced_junctions, traced_crossings = _emit_junctions_and_crossings(trace_segs, cf, stroke_w)
 
     comp_touches: Dict[int, List[PinTouch]] = {i: [] for i in range(len(comp_elements))}
     net_to_comp_indices: Dict[str, Set[int]] = defaultdict(set)
@@ -3653,5 +3653,5 @@ def trace_pin_connectivity_v2(
 
 
 __all__ = [
-    "trace_pin_connectivity_v2",
+    "trace_pin_connectivity",
 ]

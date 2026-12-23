@@ -1,6 +1,6 @@
 """
 Comprehensive Unit & Integration Tests for the Stage 2 Corridor-Guided Orthogonal A*
-CAD Router (`backend/vector_decomp/grid_router_v2.py`).
+CAD Router (`backend/vector_decomp/grid_router.py`).
 
 Covers:
   1. Multi-bend obstacle detour around rectangular DIP IC boxes, triangular op-amps,
@@ -11,7 +11,7 @@ Covers:
      zero crossing junction dots, verified via `extract_topology`).
   4. Bounded PathFinder rip-up-and-reroute unblocking congested nets with zero shorts.
   5. Corridor distance field visual layout preservation & outward pin-exit quality.
-  6. End-to-end `project_trace_to_schematic_grid_v2` tests: zero Bucket B drops,
+  6. End-to-end `project_trace_to_schematic_grid` tests: zero Bucket B drops,
      zero cross-net shorts, GND spatial clustering, external border port routing,
      2-pin component body avoidance, and tile-seam anchor preservation.
 """
@@ -25,9 +25,9 @@ from typing import Dict, List, Set, Tuple
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
 from backend.vector_decomp.grid_placement import _emit_clean_same_net_junctions
-from backend.vector_decomp.grid_router_v2 import (
+from backend.vector_decomp.grid_router import (
     NetRouteSpec,
-    project_trace_to_schematic_grid_v2,
+    project_trace_to_schematic_grid,
     route_schematic_nets_astar,
 )
 from backend.vector_decomp.ic_geometry import _seg_hits_ic_interior
@@ -387,7 +387,7 @@ def test_pathfinder_ripup_and_reroute_unblocks_congested_nets():
 
 
 # ---------------------------------------------------------------------------
-# 5. End-to-End `project_trace_to_schematic_grid_v2`: Zero Bucket B & Zero Shorts
+# 5. End-to-End `project_trace_to_schematic_grid`: Zero Bucket B & Zero Shorts
 # ---------------------------------------------------------------------------
 
 def test_project_v2_eliminates_bucket_b_around_obstacle_and_zero_net0xx():
@@ -395,7 +395,7 @@ def test_project_v2_eliminates_bucket_b_around_obstacle_and_zero_net0xx():
     Reproduce the exact V1 Bucket B failure pattern (like `pioneer_sx750_val_001_ic` N008):
     a vertical resistor and an IC pin 176u apart on the same column x=496 with a horizontal
     blocking component sitting directly between them. V1 dropped the wire and emitted `NET00x`
-    split badges; V2 A* detours cleanly around the blocker with ZERO `NET0xx` badges,
+    split badges; A* detours cleanly around the blocker with ZERO `NET0xx` badges,
     ZERO unwired pins, ZERO dangling tips, and ZERO cross-net shorts!
     """
     ic_el = DetectedElement(
@@ -491,7 +491,7 @@ def test_project_v2_eliminates_bucket_b_around_obstacle_and_zero_net0xx():
         two_pin_is_horiz={1: False, 2: True, 3: False},
     )
 
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace=trace,
         comp_elements=els,
         components=comps,
@@ -568,7 +568,7 @@ def test_project_v2_gnd_spatial_clustering_avoids_cross_sheet_spiderweb():
         two_pin_is_horiz={0: False, 1: False},
     )
 
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace, els, [r_left, r_right], [], [], lambda x, y: (snap_to_grid(x), snap_to_grid(y))
     )
     # Total wire length should be short (two 32u local ground drops = 64u total, NOT ~1300u cross-sheet!)
@@ -619,7 +619,7 @@ def test_project_v2_transistor_and_ic_routing_quality_zero_off_axis_elbows():
         two_pin_is_horiz={1: False, 2: False, 3: True},
     )
 
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace, els, comps, [], [], lambda x, y: (snap_to_grid(x), snap_to_grid(y))
     )
     q1_pins = {p["name"]: (p["x"], p["y"]) for p in get_world_pins(q1.type, q1.x, q1.y, q1.rotation)}
@@ -649,7 +649,7 @@ def test_project_v2_preserves_tile_seam_boundary_wires():
         net_to_comp_indices={"N_SEAM": {0}},
         two_pin_is_horiz={0: False},
     )
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace,
         [el1],
         [r1],
@@ -752,7 +752,7 @@ def test_project_v2_separates_overlapping_collinear_series_diodes():
         two_pin_is_horiz={0: False, 1: False, 2: True, 3: True, 4: True},
     )
 
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace, els, comps, [], [], lambda x, y: (snap_to_grid(x), snap_to_grid(y))
     )
     # Confirm bodies no longer strictly overlap after separation
@@ -833,7 +833,7 @@ def test_project_v2_reconciles_partial_border_transistor_and_single_port_crystal
         two_pin_is_horiz={1: True, 2: False, 3: False, 4: True},
     )
 
-    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+    wires, juncs, labels = project_trace_to_schematic_grid(
         trace, els, comps, [], [], lambda x, y: (snap_to_grid(x), snap_to_grid(y))
     )
     assert q1.rotation == "M0", f"Expected conventional M0 (B=R, C=T), got {q1.rotation}"

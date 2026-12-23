@@ -13,7 +13,7 @@ Full-Sheet Global Architecture (Plan Section 3.5):
     135 MP sheets!).
   - `build_neural_wire_cost_field(...)` converts those 5 neural probability channels
     `(wire_H, wire_V, wire_diag, junction, crossing)` into a drop-in `WireCostField` for
-    `wire_tracer_v2.trace_pin_connectivity_v2(...)`, running ONCE globally across the
+    `wire_tracer.trace_pin_connectivity(...)`, running ONCE globally across the
     complete circuit with zero tile seams.
 """
 
@@ -661,11 +661,11 @@ def build_neural_wire_cost_field(
     junc_thr: float = 0.45,
     cross_thr: float = 0.50,
 ) -> Any:
-    """Build Stage 3's drop-in neural `WireCostField` for `wire_tracer_v2.py`.
+    """Build drop-in neural `WireCostField` for `wire_tracer.py`.
 
     Accepts EITHER a precomputed full-sheet `probs_u8` (`(5, H/s, W/s)` uint8 or float32)
     OR invokes `predictor.predict_full_image(...)` on demand, then maps:
-      - `cost_h`, `cost_v`, `cost_d`: smooth `-log(clamp(P, 1e-3, 1.0))` scaled to V2's
+      - `cost_h`, `cost_v`, `cost_d`: smooth `-log(clamp(P, 1e-3, 1.0))` scaled to the tracer's
         Dijkstra cost units (`1.0` = strong wire, `1.0..8.0` = faint/text-bridged wire,
         `25.0` = narrow white halo, `1e4` = background/blocked, `1e5` = component body).
       - `p_junc`, `p_cross`: neural channels 3 & 4 (optionally fused with YOLO priors),

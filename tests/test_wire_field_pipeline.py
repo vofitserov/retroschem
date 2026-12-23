@@ -4,7 +4,7 @@ Comprehensive dual-environment test suite for the Stage 3 `wire_field.onnx` stac
 Runs cleanly under BOTH:
   - Runtime `.venv` (`pytest -q tests/test_wire_field_pipeline.py`):
       tests zero-PyTorch `WireFieldPredictor` feathered tiling, `build_neural_wire_cost_field`
-      -> `trace_pin_connectivity_v2` end-to-end, bit-packed label round-trip, and strict
+      -> `trace_pin_connectivity` end-to-end, bit-packed label round-trip, and strict
       zero-leakage exclusion enforcement in `build_wire_field_dataset.py`.
   - Training `.venv-train` (`python -m unittest -v tests/test_wire_field_pipeline.py`):
       tests `WireFieldNet` forward pass & stem zero-init, `WireFieldLoss` ignore-mask
@@ -171,10 +171,10 @@ class TestWireFieldRuntime(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# 2. Neural WireCostField -> wire_tracer_v2 End-to-End Integration (.venv)
+# 2. Neural WireCostField -> wire_tracer End-to-End Integration (.venv)
 # ---------------------------------------------------------------------------
 
-@unittest.skipUnless(HAS_SCIPY, "scipy required for wire_tracer_v2 graph tracing")
+@unittest.skipUnless(HAS_SCIPY, "scipy required for wire_tracer graph tracing")
 class TestNeuralCostFieldTracing(unittest.TestCase):
     def _make_cross_fixture(self):
         from backend.vector_decomp.schema import DetectedElement, VectorGraph
@@ -211,7 +211,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         return bgr, gray, no_text_bin, elements, vg
 
     def test_neural_cost_field_bridges_text_gap_and_insulates_bare_crossing(self) -> None:
-        from backend.vector_decomp.wire_tracer_v2 import trace_pin_connectivity_v2
+        from backend.vector_decomp.wire_tracer import trace_pin_connectivity
         from backend.vision_model.wire_field import build_neural_wire_cost_field
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
@@ -224,7 +224,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         cf = build_neural_wire_cost_field(
             bgr, gray, no_text_bin, elements, None, probs_u8=probs_u8, stroke_w=2.0, stride=2
         )
-        tr = trace_pin_connectivity_v2(
+        tr = trace_pin_connectivity(
             no_text_bin, vg, elements, gray=gray, bgr=bgr, cost_field=cf, promote_boundary_ports=False
         )
         self.assertIn("1", tr.element_pin_nets["R1"])
@@ -234,7 +234,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         self.assertGreaterEqual(len(tr.traced_crossings), 1)
 
     def test_neural_cost_field_unifies_connected_dot_junction(self) -> None:
-        from backend.vector_decomp.wire_tracer_v2 import trace_pin_connectivity_v2
+        from backend.vector_decomp.wire_tracer import trace_pin_connectivity
         from backend.vision_model.wire_field import build_neural_wire_cost_field
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
@@ -247,7 +247,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         cf = build_neural_wire_cost_field(
             bgr, gray, no_text_bin, elements, None, probs_u8=probs_u8, stroke_w=2.0, stride=2
         )
-        tr = trace_pin_connectivity_v2(
+        tr = trace_pin_connectivity(
             no_text_bin, vg, elements, gray=gray, bgr=bgr, cost_field=cf, promote_boundary_ports=False
         )
         net = tr.element_pin_nets["R1"]["1"]

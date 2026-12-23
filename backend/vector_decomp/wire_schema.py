@@ -1,6 +1,6 @@
 """
 Shared wire-tracing data structures, component body masks, GND validation,
-and the plug-in `WireCostField` + analytical soft-cost provider for Wire Tracer V2.
+and the plug-in `WireCostField` + analytical soft-cost provider for the wire tracer.
 """
 
 from __future__ import annotations
@@ -1426,7 +1426,7 @@ _OCR_BRIDGE_COST: float = 3.5
 
 @dataclass
 class WireCostField:
-    """Lattice-resolution soft traversal costs and topology priors for Wire Tracer V2.
+    """Lattice-resolution soft traversal costs and topology priors for the wire tracer.
 
     Stage 1 constructs this analytically via `build_analytical_wire_cost_field(...)`.
     Stage 3 drops in neural predictions from `wire_field.onnx` with the exact same

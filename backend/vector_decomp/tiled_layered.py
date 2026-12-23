@@ -24,11 +24,11 @@ Architecture (Plan Section 3.5 — Full-Sheet Global Wire Tracing):
        - Stitch per-tile core slices of `no_text_bin`, `dotted_mask`, and `core_bar_mask`
          into ONE seamless global `(H_work, W_work)` `uint8` canvas, paired with a
          lightweight global `VectorGraph(width=W_work, height=H_work, avg_stroke_width=...)`.
-  4. ONE Global Complete-Circuit `wire_tracer_v2` + ONE Global `grid_router_v2`:
-       - `trace_pin_connectivity_v2(...)` runs ONCE across the complete schematic (using
+  4. ONE Global Complete-Circuit `wire_tracer` + ONE Global `grid_router`:
+       - `trace_pin_connectivity(...)` runs ONCE across the complete schematic (using
          `WireFieldPredictor.predict_full_image(...)` Hann-feathered tiling + hybrid
          neural/analytical `WireCostField` + single-call SciPy C Dijkstra).
-       - `project_trace_to_schematic_grid_v2(...)` routes the complete schematic ONCE on
+       - `project_trace_to_schematic_grid(...)` routes the complete schematic ONCE on
          the 16-unit CAD grid with ZERO tile seams, ZERO cut ends, and ZERO seam jogs.
   5. Sheet-global OCR association (`_associate_sheet_ocr`), topology extraction
      (`extract_topology`), IC pin net sync (`_sync_ic_pin_nets`), 5-stage `meta["layers"]`
@@ -64,10 +64,10 @@ from ..models import (
     TextNoteModel,
     WireModel,
 )
-from .grid_router_v2 import project_trace_to_schematic_grid_v2
+from .grid_router import project_trace_to_schematic_grid
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from .wire_schema import GraphTraceResult, TraceSegment, TracedCrossing, TracedJunction
-from .wire_tracer_v2 import trace_pin_connectivity_v2
+from .wire_tracer import trace_pin_connectivity
 
 logger = logging.getLogger(__name__)
 
@@ -1503,7 +1503,7 @@ def _build_layers_meta(
         notes=notes,
     )
     return {
-        "architecture": "5_stage_layered_global_v2",
+        "architecture": "5_stage_layered_global",
         "background": bg_summary,
         "text": txt_summary,
         "components": comp_summary,
@@ -1956,9 +1956,9 @@ def extract_tiled_layered(
     dotted_pixels_total = int(np.count_nonzero(global_dotted_mask)) if has_dotted_mask else 0
     t_assemble = time.perf_counter() - t2
 
-    # ------------------------------------------------------------------ 3. ONE Global Wire Trace (V2)
+    # ------------------------------------------------------------------ 3. ONE Global Wire Trace
     t_tr0 = time.perf_counter()
-    global_trace = trace_pin_connectivity_v2(
+    global_trace = trace_pin_connectivity(
         no_text_bin=global_no_text_bin,
         vg=global_vg,
         elements=list(comp_elements) + list(global_grounds),
@@ -1982,9 +1982,9 @@ def extract_tiled_layered(
     # Release large pixel buffers immediately before CAD grid routing
     del global_no_text_bin, global_dotted_mask, global_core_bar_mask, work_gray
 
-    # ------------------------------------------------------------------ 4. ONE Global CAD Grid Route (V2)
+    # ------------------------------------------------------------------ 4. ONE Global CAD Grid Route
     t_rt0 = time.perf_counter()
-    wire_models, junction_models, labels = project_trace_to_schematic_grid_v2(
+    wire_models, junction_models, labels = project_trace_to_schematic_grid(
         trace=global_trace,
         comp_elements=comp_elements,
         components=components,

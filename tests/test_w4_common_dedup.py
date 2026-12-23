@@ -267,8 +267,8 @@ def test_find_2d_stipple_dot_ids_and_halftone_removal():
     assert float(np.median(g_clean[18:56, 18:70])) >= 250.0
 
 
-def test_wire_tracer_v2_recovers_faint_gray_wires_and_pins():
-    """Wire Tracer V2 natively bridges faint gray pin-to-wire, broken-wire, and pin-to-pin strokes."""
+def test_wire_tracer_recovers_faint_gray_wires_and_pins():
+    """The soft-cost wire tracer natively bridges faint gray pin-to-wire, broken-wire, and pin-to-pin strokes."""
     h, w = 220, 220
     gray = np.full((h, w), 255, dtype=np.uint8)
     binary = np.zeros((h, w), dtype=np.uint8)

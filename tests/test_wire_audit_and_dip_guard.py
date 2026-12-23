@@ -435,15 +435,11 @@ def test_shift_consistency_aggregator_and_suite_discovery():
         "--suite", "shift",
         "--json", "/tmp/out.json",
         "--save-overlays", "/tmp/ov",
-        "--tracer", "v2",
-        "--router", "v2",
         "--workers", "2",
     ])
     assert args.suite == "shift"
     assert args.json_out == "/tmp/out.json"
     assert args.save_overlays == "/tmp/ov"
-    assert args.tracer == "v2"
-    assert args.router == "v2"
     assert args.workers == 2
 
     # Suite discovery counts (when data root is available)

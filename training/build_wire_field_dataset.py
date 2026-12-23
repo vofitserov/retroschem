@@ -8,7 +8,7 @@ combining:
        - 40% `generate_scene(..., return_wire_masks=True)`
        - 20% `generate_coil_specialist_sample(..., return_wire_masks=True)`
        - 40% `generate_wire_specialist_sample(seed)`
-  2. Real vintage schematic tiles distilled via GT-constrained Stage 1 `trace_pin_connectivity_v2`
+  2. Real vintage schematic tiles distilled via GT-constrained `trace_pin_connectivity`
      (`real_train` from `tiles_1000_gt` `split == "train"`, `real_val` from `split == "val"`):
        - Strict zero-leakage verification excluding ALL `golden_eval`, `eval20`, `val80`,
          `coil_bench`, `port_bench`, `transistor_bench`, and `shift` (`pioneer_tr_h01..03`,
@@ -716,7 +716,7 @@ def _distill_one_real_tile_core(
     from backend.vector_decomp.layers import extract_background_layer
     from backend.vector_decomp.schema import VectorGraph
     from backend.vector_decomp.wire_schema import _build_component_body_masks, _is_valid_gnd_element
-    from backend.vector_decomp.wire_tracer_v2 import trace_pin_connectivity_v2
+    from backend.vector_decomp.wire_tracer import trace_pin_connectivity
 
     h, w = bgr.shape[:2]
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -740,7 +740,7 @@ def _distill_one_real_tile_core(
 
     no_text_bin, text_box_mask = _erase_gt_text_safely(bg_layer.clean_binary, ocr_tokens, comp_body_mask, stroke_w)
 
-    trace_res = trace_pin_connectivity_v2(
+    trace_res = trace_pin_connectivity(
         no_text_bin,
         vg,
         elements,

@@ -25,13 +25,13 @@ from backend.netlist import extract_point_to_net, extract_topology
 from backend.vector_decomp import (
     graph_tracer,
     grid_placement,
-    grid_router_v2,
+    grid_router,
     ic_geometry,
     layers,
     magnetic_grouping,
     tiled_layered,
     wire_schema,
-    wire_tracer_v2,
+    wire_tracer,
 )
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 
@@ -44,7 +44,7 @@ from backend.vector_decomp.schema import DetectedElement, VectorGraph
 def test_graph_tracer_is_slim_facade_and_reexports_all_submodules():
     repo_root = Path(__file__).resolve().parent.parent
     gt_lines = (repo_root / "backend/vector_decomp/graph_tracer.py").read_text().splitlines()
-    assert 120 <= len(gt_lines) <= 260, f"graph_tracer.py should be a slim V2 facade, got {len(gt_lines)} LOC"
+    assert 120 <= len(gt_lines) <= 260, f"graph_tracer.py should be a slim facade, got {len(gt_lines)} LOC"
 
     # Canonical home checks (identity equality, not duplicated copies)
     assert graph_tracer.TraceSegment is wire_schema.TraceSegment
@@ -52,8 +52,8 @@ def test_graph_tracer_is_slim_facade_and_reexports_all_submodules():
     assert graph_tracer._CroppedMask is wire_schema._CroppedMask
     assert graph_tracer._build_component_body_masks is wire_schema._build_component_body_masks
     assert graph_tracer.WireCostField is wire_schema.WireCostField
-    assert graph_tracer.trace_pin_connectivity_v2 is wire_tracer_v2.trace_pin_connectivity_v2
-    assert graph_tracer.project_trace_to_schematic_grid_v2 is grid_router_v2.project_trace_to_schematic_grid_v2
+    assert graph_tracer._trace_pin_connectivity is wire_tracer.trace_pin_connectivity
+    assert graph_tracer._project_trace_to_schematic_grid is grid_router.project_trace_to_schematic_grid
     assert graph_tracer.build_grid_aligned_ic_geometry is ic_geometry.build_grid_aligned_ic_geometry
     assert graph_tracer._get_ic_world_boxes is ic_geometry._get_ic_world_boxes
     assert graph_tracer._GridWireIndex is grid_placement._GridWireIndex

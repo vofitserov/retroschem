@@ -472,7 +472,7 @@ def test_real_pioneer_yamaha_toshiba_external_edge_ports():
 
 def test_v2_reconnects_faint_broken_wires_l_bends_and_pin_to_pin_links():
     """
-    Verify Wire Tracer V2 soft-cost tracing natively recovers:
+    Verify soft-cost wire tracing natively recovers:
       (a) a wire broken by a 40px faint gray dropout missed by hard binarization,
       (b) a resistor pin connected via a 40px faint gray straight lead,
       (c) a pin connected via a faint gray 1-bend L-lead, and
@@ -543,7 +543,7 @@ def test_v2_reconnects_faint_broken_wires_l_bends_and_pin_to_pin_links():
 
 def test_v2_strictly_refuses_foreign_wire_shorts_bodies_dotted_and_white_gaps():
     """
-    ZERO-SHORT SAFETY GUARD: Wire Tracer V2 MUST refuse to short:
+    ZERO-SHORT SAFETY GUARD: Wire tracer MUST refuse to short:
       1. Across a bare perpendicular crossing wire,
       2. Through a foreign component body sitting in the gap,
       3. Along a `dotted_mask` dashed outline, and
