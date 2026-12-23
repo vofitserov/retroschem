@@ -17,6 +17,7 @@ from `magnetic_grouping.py` so every existing import path stays backwards-compat
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -208,6 +209,8 @@ from .wire_mask import (
     _vision_pin_points,
 )
 from .wire_repair import detect_dotted_dashed_outlines
+from .wire_schema import WireCostField, build_analytical_wire_cost_field
+from .wire_tracer_v2 import trace_pin_connectivity_v2
 
 
 def trace_pin_connectivity(
@@ -229,6 +232,8 @@ def trace_pin_connectivity(
     dotted_mask: Optional[np.ndarray] = None,
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
     dotted_counts: Optional[Dict[str, int]] = None,
+    tracer_version: Optional[str] = None,
+    cost_field: Optional[WireCostField] = None,
 ) -> GraphTraceResult:
     """
     Deterministic crossing-aware planar wire connectivity tracer operating directly
@@ -237,7 +242,37 @@ def trace_pin_connectivity(
     Computes exact Union-Find net equivalence classes across all wire segments,
     short inter-component bridges, grounds, and global rail flags while strictly
     separating insulated 4-way '+' crossings from true junctions.
+
+    Dispatches to Wire Tracer V2 (`trace_pin_connectivity_v2`) when
+    `tracer_version="v2"` or `RETROSCHEM_WIRE_TRACER=v2`; defaults to `"v1"`.
     """
+    ver = (
+        tracer_version.strip().lower()
+        if tracer_version is not None
+        else os.environ.get("RETROSCHEM_WIRE_TRACER", "v1").strip().lower()
+    )
+    if ver == "v2":
+        return trace_pin_connectivity_v2(
+            no_text_bin=no_text_bin,
+            vg=vg,
+            elements=elements,
+            yolo_junctions=yolo_junctions,
+            yolo_crossings=yolo_crossings,
+            net_flags=net_flags,
+            ocr_tokens=ocr_tokens,
+            gray=gray,
+            bgr=bgr,
+            external_ports=external_ports,
+            promote_boundary_ports=promote_boundary_ports,
+            prune_unanchored_segments=prune_unanchored_segments,
+            seam_margins_px=seam_margins_px,
+            core_bar_mask=core_bar_mask,
+            dotted_mask=dotted_mask,
+            dotted_tracks=dotted_tracks,
+            dotted_counts=dotted_counts,
+            cost_field=cost_field,
+            detect_dotted_fn=detect_dotted_dashed_outlines,
+        )
     h, w = no_text_bin.shape[:2]
     stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
     # 1. Ink masks, component bodies, dotted outlines, ground seeds, wire-only ink
@@ -498,6 +533,8 @@ def trace_and_project_schematic_topology(
     dotted_mask: Optional[np.ndarray] = None,
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
     dotted_counts: Optional[Dict[str, int]] = None,
+    tracer_version: Optional[str] = None,
+    cost_field: Optional[WireCostField] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel], GraphTraceResult]:
     """
     Run deterministic crossing-aware wire graph tracing and project onto the
@@ -525,6 +562,8 @@ def trace_and_project_schematic_topology(
         dotted_mask=dotted_mask,
         dotted_tracks=dotted_tracks,
         dotted_counts=dotted_counts,
+        tracer_version=tracer_version,
+        cost_field=cost_field,
     )
     sch_wires, sch_junctions, labels = project_trace_to_schematic_grid(
         trace=trace,
@@ -546,11 +585,14 @@ __all__ = [
     "TracedCrossing",
     "TracedJunction",
     "UnionFind",
+    "WireCostField",
     "attach_extra_ind_spine_taps",
+    "build_analytical_wire_cost_field",
     "build_grid_aligned_ic_geometry",
     "detect_dotted_dashed_outlines",
     "enforce_strictly_connected_wires",
     "project_trace_to_schematic_grid",
     "trace_and_project_schematic_topology",
     "trace_pin_connectivity",
+    "trace_pin_connectivity_v2",
 ]
