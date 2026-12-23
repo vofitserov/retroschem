@@ -88,3 +88,4 @@ training/tiles_1000_gt/yolo/*/images/
 training/tiles_1000_gt/progress.json
 training/tiles_1000_gt/run_log.jsonl
 training/tiles_1000_gt/*.log
+training/wire_field_dataset/
