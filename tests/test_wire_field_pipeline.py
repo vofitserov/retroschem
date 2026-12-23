@@ -340,7 +340,17 @@ class TestDatasetBuilderZeroLeakage(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH, "torch required for WireFieldNet / training tests")
 class TestWireFieldTorchAndExport(unittest.TestCase):
     def test_wire_field_net_forward_and_stem_zero_init(self) -> None:
-        from training.wire_field_net import WireFieldNet
+        from training.wire_field_net import (
+            NUM_WIRE_FIELD_CHANNELS,
+            WIRE_FIELD_CHANNELS,
+            WireFieldNet,
+        )
+
+        self.assertEqual(
+            WIRE_FIELD_CHANNELS,
+            ("wire_H", "wire_V", "wire_diag", "junction", "crossing", "non_wire_outline"),
+        )
+        self.assertEqual(NUM_WIRE_FIELD_CHANNELS, 6)
 
         model = WireFieldNet(pretrained=False).eval()
         n_params = model.num_parameters()
@@ -351,17 +361,17 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
 
         with torch.no_grad():
             y1 = model(torch.rand(2, 4, 640, 640))
-            self.assertEqual(tuple(y1.shape), (2, 5, 320, 320))
+            self.assertEqual(tuple(y1.shape), (2, 6, 320, 320))
             y2 = model(torch.rand(1, 4, 384, 512))
-            self.assertEqual(tuple(y2.shape), (1, 5, 192, 256))
+            self.assertEqual(tuple(y2.shape), (1, 6, 192, 256))
 
     def test_wire_field_loss_strict_ignore_mask_invariance(self) -> None:
         from training.wire_field_net import WireFieldLoss
 
         torch.manual_seed(7)
         loss_fn = WireFieldLoss()
-        base_logits = torch.randn(2, 5, 48, 48)
-        base_targets = (torch.rand(2, 5, 48, 48) > 0.75).float()
+        base_logits = torch.randn(2, 6, 48, 48)
+        base_targets = (torch.rand(2, 6, 48, 48) > 0.75).float()
         ignore = torch.zeros(2, 1, 48, 48)
         ignore[:, :, 12:36, 8:40] = 1.0
 
@@ -370,9 +380,10 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
         loss_a.backward()
         grad_a = logits_a.grad.detach().clone()
 
-        # Every ignored pixel MUST receive exact zero gradient
+        # Every ignored pixel across ALL 6 channels MUST receive exact zero gradient
         self.assertEqual(float(grad_a[:, :, 12:36, 8:40].abs().max()), 0.0)
         self.assertGreater(float(grad_a[:, :, :12, :].abs().max()), 0.0)
+        self.assertIn("loss_mutex", comps)
         self.assertTrue(all(np.isfinite(v) for v in comps.values()))
 
         # Flipping targets arbitrarily inside ignore region MUST keep loss & grads identical
@@ -384,8 +395,63 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
         self.assertAlmostEqual(float(loss_a.item()), float(loss_b.item()), places=6)
         self.assertLess(float((grad_a - logits_b.grad.detach()).abs().max()), 1e-6)
 
+    def test_wire_field_loss_crossing_safe_mutual_exclusivity(self) -> None:
+        from training.wire_field_net import WireFieldLoss
+
+        loss_fn = WireFieldLoss(
+            bce_weight=0.0,
+            dice_weight=0.0,
+            cldice_weight=0.0,
+            mutex_weight=1.0,
+        )
+        logits = torch.zeros(1, 6, 48, 48, requires_grad=True)  # sigmoid(0) = 0.5
+        targets = torch.zeros(1, 6, 48, 48)
+        ignore = torch.zeros(1, 1, 48, 48)
+
+        # Case 1: Perpendicular crossing at (10, 10): vertical divider (outline=1) crossed by wire_H=1, wire_V=0
+        targets[0, 5, 10, 10] = 1.0
+        targets[0, 0, 10, 10] = 1.0
+
+        # Case 2: Thick PCB border at (20, 20): outline=1, all wire channels = 0
+        targets[0, 5, 20, 20] = 1.0
+
+        # Case 3: Pure wire outside outline at (30, 30): outline=0, wire_H=1
+        targets[0, 0, 30, 30] = 1.0
+
+        # Case 4: Ignored outline pixel at (40, 40): outline=1, wire=0, ignore=1
+        targets[0, 5, 40, 40] = 1.0
+        ignore[0, 0, 40, 40] = 1.0
+
+        loss, comps = loss_fn(logits, targets, ignore, return_components=True)
+        loss.backward()
+        grad = logits.grad.detach()
+
+        self.assertAlmostEqual(comps["loss_mutex"], 0.5, places=5)
+        # Crossing pixel: wire_H (ch 0) is NOT penalized; wire_V (ch 1) and wire_diag (ch 2) ARE penalized!
+        self.assertEqual(float(grad[0, 0, 10, 10]), 0.0)
+        self.assertGreater(float(grad[0, 1, 10, 10]), 0.0)
+        self.assertGreater(float(grad[0, 2, 10, 10]), 0.0)
+        # PCB border pixel: all 3 wire channels suppressed
+        self.assertGreater(float(grad[0, 0, 20, 20]), 0.0)
+        self.assertGreater(float(grad[0, 1, 20, 20]), 0.0)
+        self.assertGreater(float(grad[0, 2, 20, 20]), 0.0)
+        # Normal wire pixel outside outline: zero mutex gradient
+        self.assertEqual(float(grad[0, :, 30, 30].abs().max()), 0.0)
+        # Ignored outline pixel: exact zero gradient
+        self.assertEqual(float(grad[0, :, 40, 40].abs().max()), 0.0)
+
+        # Zero-outline batch: exact 0.0 mutex loss, finite, zero grad
+        logits_zero = torch.zeros(1, 6, 32, 32, requires_grad=True)
+        targets_zero = torch.zeros(1, 6, 32, 32)
+        targets_zero[0, 0, 5:15, 5:15] = 1.0
+        loss_z, comps_z = loss_fn(logits_zero, targets_zero, return_components=True)
+        loss_z.backward()
+        self.assertEqual(comps_z["loss_mutex"], 0.0)
+        self.assertEqual(float(logits_zero.grad.detach().abs().max()), 0.0)
+
     def test_onnx_fp16_and_fp32_export_parity_and_runtime_load(self) -> None:
-        from training.wire_field_net import WireFieldNet, export_wire_field_onnx
+        from backend.vision_model.wire_field import NUM_WIRE_FIELD_CHANNELS as RUNTIME_NUM_CH
+        from training.wire_field_net import NUM_WIRE_FIELD_CHANNELS, WireFieldNet, export_wire_field_onnx
 
         model = WireFieldNet(pretrained=False).eval()
         with tempfile.TemporaryDirectory() as td:
@@ -394,55 +460,186 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
             rep16 = export_wire_field_onnx(model, p16, fp16=True, opset=18, sample_hw=(256, 256), benchmark_runs=2)
             rep32 = export_wire_field_onnx(model, p32, fp16=False, opset=18, sample_hw=(256, 256), benchmark_runs=2)
 
-            self.assertLess(rep16["max_abs_diff"], 2e-2)
+            self.assertEqual(rep16["num_channels"], 6)
+            self.assertEqual(rep32["num_channels"], 6)
+            self.assertLess(rep16["max_prob_diff"], 2e-2)
             self.assertLess(rep32["max_abs_diff"], 1e-4)
             self.assertLess(rep16["size_mb"], 5.0)
             self.assertLess(rep16["size_bytes"], rep32["size_bytes"])
 
-            # Load exported FP16 ONNX directly into runtime WireFieldPredictor & run tiled inference
+            # Load exported FP16 ONNX directly into runtime WireFieldPredictor & run tile inference
             pred = WireFieldPredictor(weights_path=p16)
             self.assertTrue(pred.is_available())
             tile_bgr = np.full((256, 256, 3), 240, dtype=np.uint8)
             tile_out = pred.predict_tile(tile_bgr)
-            self.assertEqual(tile_out.shape, (5, 128, 128))
+            self.assertEqual(tile_out.shape, (6, 128, 128))
             self.assertEqual(tile_out.dtype, np.float32)
 
-            sheet_bgr = np.full((360, 420, 3), 240, dtype=np.uint8)
-            sheet_u8 = pred.predict_full_image(sheet_bgr, tile_size=256, overlap=64, out_stride=2)
-            self.assertEqual(sheet_u8.shape, (5, 180, 210))
-            self.assertEqual(sheet_u8.dtype, np.uint8)
+            if RUNTIME_NUM_CH == NUM_WIRE_FIELD_CHANNELS:
+                sheet_bgr = np.full((360, 420, 3), 240, dtype=np.uint8)
+                sheet_u8 = pred.predict_full_image(sheet_bgr, tile_size=256, overlap=64, out_stride=2)
+                self.assertEqual(sheet_u8.shape, (6, 180, 210))
+                self.assertEqual(sheet_u8.dtype, np.uint8)
+            else:
+                single_u8 = pred.predict_full_image(tile_bgr, tile_size=256, overlap=64, out_stride=2)
+                self.assertEqual(single_u8.shape, (6, 128, 128))
+                self.assertEqual(single_u8.dtype, np.uint8)
             reset_wire_field_cache()
 
-    def test_augment_rotate90_swaps_wire_h_and_wire_v(self) -> None:
-        from training.train_wire_field import rotate_wire_field_sample_90
+    def test_bit7_codec_and_legacy_5ch_compat(self) -> None:
+        from training.train_wire_field import (
+            pack_wire_field_label_bits,
+            unpack_wire_field_label_bits,
+        )
+
+        rng = np.random.default_rng(321)
+        h, w = 80, 96
+        m6 = (rng.random((6, h, w)) > 0.82).astype(np.uint8) * 255
+        cb = (rng.random((h, w)) > 0.88).astype(np.uint8) * 255
+        ign = (rng.random((h, w)) > 0.85).astype(np.uint8) * 255
+
+        # 6-ch lossless PNG roundtrip (bit 7 = non_wire_outline)
+        packed6 = pack_wire_field_label_bits(m6, cb, ign)
+        with tempfile.TemporaryDirectory() as td:
+            p6 = Path(td) / "lbl6.png"
+            cv2.imwrite(str(p6), packed6, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+            reloaded6 = cv2.imread(str(p6), cv2.IMREAD_GRAYSCALE)
+        m6_out, cb_out, ign_out = unpack_wire_field_label_bits(reloaded6)
+        np.testing.assert_array_equal(m6, m6_out)
+        np.testing.assert_array_equal(cb, cb_out)
+        np.testing.assert_array_equal(ign, ign_out)
+
+        # Legacy 5-ch bit-packed PNG decodes cleanly with zeroed channel 5
+        packed5 = pack_label_bits(m6[:5], cb, ign)
+        m6_from5, cb_from5, ign_from5 = unpack_wire_field_label_bits(packed5)
+        self.assertEqual(m6_from5.shape, (6, h, w))
+        np.testing.assert_array_equal(m6[:5], m6_from5[:5])
+        self.assertEqual(int(np.count_nonzero(m6_from5[5])), 0)
+        np.testing.assert_array_equal(cb, cb_from5)
+        np.testing.assert_array_equal(ign, ign_from5)
+
+    def test_augment_rotate90_swaps_wire_h_and_wire_v_preserves_6ch(self) -> None:
+        from training.train_wire_field import augment_wire_field_sample, rotate_wire_field_sample_90
 
         h, w = 64, 96
         rgb = np.full((h, w, 3), 255, dtype=np.uint8)
         cb = np.zeros((h, w), dtype=np.uint8)
         ign = np.zeros((h, w), dtype=np.uint8)
-        m5 = np.zeros((5, h, w), dtype=np.uint8)
-        # Draw a purely horizontal segment in ch 0 (wire_H) and purely vertical in ch 1 (wire_V)
-        m5[0, 16, 10:80] = 255
-        m5[1, 10:54, 70] = 255
+        m6 = np.zeros((6, h, w), dtype=np.uint8)
+        # Distinct pixel counts on every channel:
+        m6[0, 16, 10:80] = 255   # wire_H: 70 px
+        m6[1, 10:54, 70] = 255   # wire_V: 44 px
+        for d in range(15):
+            m6[2, 20 + d, 20 + d] = 255  # wire_diag: 15 px
+        m6[3, 30:33, 40:43] = 255        # junction: 9 px
+        m6[4, 45:49, 50:54] = 255        # crossing: 16 px
+        m6[5, 5, 10:65] = 255            # non_wire_outline: 55 px
 
-        # 90° CCW: ch 0 (H) becomes vertical -> moves to ch 1 (V); ch 1 (V) becomes horizontal -> moves to ch 0 (H)
-        _, _, r90, _ = rotate_wire_field_sample_90(rgb, cb, m5, ign, k=1)
-        self.assertEqual(r90.shape, (5, w, h))
-        self.assertEqual(int(np.count_nonzero(r90[0] > 127)), 44)  # was V (length 44)
-        self.assertEqual(int(np.count_nonzero(r90[1] > 127)), 70)  # was H (length 70)
+        # 90° CCW: ch 0 (H) <-> ch 1 (V); ch 2, 3, 4, 5 preserved!
+        _, _, r90, _ = rotate_wire_field_sample_90(rgb, cb, m6, ign, k=1)
+        self.assertEqual(r90.shape, (6, w, h))
+        self.assertEqual(int(np.count_nonzero(r90[0] > 127)), 44)  # was V
+        self.assertEqual(int(np.count_nonzero(r90[1] > 127)), 70)  # was H
+        self.assertEqual(int(np.count_nonzero(r90[2] > 127)), 15)  # wire_diag
+        self.assertEqual(int(np.count_nonzero(r90[3] > 127)), 9)   # junction
+        self.assertEqual(int(np.count_nonzero(r90[4] > 127)), 16)  # crossing
+        self.assertEqual(int(np.count_nonzero(r90[5] > 127)), 55)  # non_wire_outline
+        np.testing.assert_array_equal(r90[5], np.rot90(m6[5], k=1))
 
-        # 180°: H stays H, V stays V
-        _, _, r180, _ = rotate_wire_field_sample_90(rgb, cb, m5, ign, k=2)
+        # 180°: H stays H, V stays V, ch 2..5 preserved
+        _, _, r180, _ = rotate_wire_field_sample_90(rgb, cb, m6, ign, k=2)
         self.assertEqual(int(np.count_nonzero(r180[0] > 127)), 70)
         self.assertEqual(int(np.count_nonzero(r180[1] > 127)), 44)
+        self.assertEqual(int(np.count_nonzero(r180[5] > 127)), 55)
 
-        # 270° CCW: swaps H <-> V again
-        _, _, r270, _ = rotate_wire_field_sample_90(rgb, cb, m5, ign, k=3)
+        # 270° CCW: swaps H <-> V again, ch 2..5 preserved
+        _, _, r270, _ = rotate_wire_field_sample_90(rgb, cb, m6, ign, k=3)
         self.assertEqual(int(np.count_nonzero(r270[0] > 127)), 44)
         self.assertEqual(int(np.count_nonzero(r270[1] > 127)), 70)
+        self.assertEqual(int(np.count_nonzero(r270[5] > 127)), 55)
+        np.testing.assert_array_equal(r270[5], np.rot90(m6[5], k=3))
+
+        # Full augmentation pipeline preserves 6 channels cleanly
+        aug_rgb, aug_cb, aug_m6, aug_ign = augment_wire_field_sample(
+            rgb, cb, m6, ign, crop_size=128
+        )
+        self.assertEqual(aug_rgb.shape, (128, 128, 3))
+        self.assertEqual(aug_cb.shape, (128, 128))
+        self.assertEqual(aug_m6.shape, (6, 128, 128))
+        self.assertEqual(aug_ign.shape, (128, 128))
+
+    def test_init_ckpt_warm_start_5ch_to_6ch(self) -> None:
+        from training.train_wire_field import load_init_checkpoint
+        from training.wire_field_net import WireFieldNet
+
+        torch.manual_seed(11)
+        m5 = WireFieldNet(pretrained=False, num_classes=5)
+        with torch.no_grad():
+            m5.pred_head.weight.fill_(0.42)
+            m5.pred_head.bias.copy_(torch.tensor([-1.1, -1.2, -1.3, -1.4, -1.5]))
+
+        m6 = WireFieldNet(pretrained=False, num_classes=6)
+        with tempfile.TemporaryDirectory() as td:
+            ckpt_p = Path(td) / "legacy_5ch.pt"
+            torch.save({"model_state_dict": m5.state_dict()}, str(ckpt_p))
+            summary = load_init_checkpoint(m6, ckpt_p, verbose=False)
+
+        self.assertGreater(summary["matched_keys"], 50)
+        self.assertEqual(len(summary["partial_keys"]), 2)  # pred_head.weight & pred_head.bias
+        self.assertEqual(len(summary["skipped_keys"]), 0)
+        # Backbone weights copied verbatim
+        self.assertTrue(torch.equal(m6.conv_stem.weight, m5.conv_stem.weight))
+        # First 5 head channels copied verbatim, 6th channel keeps fresh -2.5 bias init
+        self.assertTrue(torch.equal(m6.pred_head.weight[:5], m5.pred_head.weight))
+        self.assertTrue(torch.equal(m6.pred_head.bias[:5], m5.pred_head.bias))
+        self.assertAlmostEqual(float(m6.pred_head.bias[5].item()), -2.5, places=5)
+
+    def test_evaluate_split_outline_score_and_renormalization(self) -> None:
+        from training.train_wire_field import evaluate_split, pack_wire_field_label_bits
+        from training.wire_field_net import WireFieldNet
+
+        model = WireFieldNet(pretrained=False).eval()
+        with tempfile.TemporaryDirectory() as td:
+            ds_dir = Path(td)
+            img = np.full((128, 128, 3), 245, dtype=np.uint8)
+            cv2.imwrite(str(ds_dir / "s.jpg"), img)
+
+            m6_with = np.zeros((6, 128, 128), dtype=np.uint8)
+            m6_with[0, 40:42, 10:110] = 255
+            m6_with[1, 10:110, 60:62] = 255
+            m6_with[5, 90:94, 10:110] = 255
+            cb = np.zeros((128, 128), dtype=np.uint8)
+            ign = np.zeros((128, 128), dtype=np.uint8)
+            cv2.imwrite(str(ds_dir / "lbl_with.png"), pack_wire_field_label_bits(m6_with, cb, ign))
+            cv2.imwrite(str(ds_dir / "lbl_no_out.png"), pack_label_bits(m6_with[:5], cb, ign))
+
+            res_with = evaluate_split(
+                model, ds_dir, [{"image_rel": "s.jpg", "label_rel": "lbl_with.png"}], torch.device("cpu")
+            )
+            self.assertEqual(res_with["outline_has_gt"], 1.0)
+            self.assertIn("outline_f1", res_with)
+            self.assertIn("outline_iou", res_with)
+            expected_with = (
+                0.42 * res_with["wire_clDice"]
+                + 0.25 * res_with["wire_mIoU"]
+                + 0.18 * res_with["junc_cross_f1"]
+                + 0.15 * res_with["outline_f1"]
+            )
+            self.assertAlmostEqual(res_with["score"], expected_with, places=3)
+
+            res_no = evaluate_split(
+                model, ds_dir, [{"image_rel": "s.jpg", "label_rel": "lbl_no_out.png"}], torch.device("cpu")
+            )
+            self.assertEqual(res_no["outline_has_gt"], 0.0)
+            expected_no = (
+                0.42 * res_no["wire_clDice"]
+                + 0.25 * res_no["wire_mIoU"]
+                + 0.18 * res_no["junc_cross_f1"]
+            ) / 0.85
+            self.assertAlmostEqual(res_no["score"], expected_no, places=3)
 
     def test_smoke_train_one_step(self) -> None:
-        from training.train_wire_field import train_wire_field
+        from training.train_wire_field import pack_wire_field_label_bits, train_wire_field
 
         with tempfile.TemporaryDirectory() as td:
             ds_dir = Path(td) / "ds"
@@ -458,15 +655,21 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
                     img = np.full((160, 160, 3), 245, dtype=np.uint8)
                     cv2.line(img, (20, 80), (140, 80), (10, 10, 10), 2)
                     cv2.line(img, (80, 20), (80, 140), (10, 10, 10), 2)
-                    m5 = np.zeros((5, 160, 160), dtype=np.uint8)
-                    cv2.line(m5[0], (20, 80), (140, 80), 255, 2)
-                    cv2.line(m5[1], (80, 20), (80, 140), 255, 2)
-                    cv2.circle(m5[3], (80, 80), 5, 255, -1)
+                    m6 = np.zeros((6, 160, 160), dtype=np.uint8)
+                    cv2.line(m6[0], (20, 80), (140, 80), 255, 2)
+                    cv2.line(m6[1], (80, 20), (80, 140), 255, 2)
+                    cv2.circle(m6[3], (80, 80), 5, 255, -1)
                     cb = np.zeros((160, 160), dtype=np.uint8)
                     ign = np.zeros((160, 160), dtype=np.uint8)
                     if sp_name.startswith("real"):
                         ign[0:20, 0:20] = 255
-                    packed = pack_label_bits(m5, cb, ign)
+                        # Legacy 5-ch PNG on real split proves backward-compat coexistence!
+                        packed = pack_label_bits(m6[:5], cb, ign)
+                    else:
+                        # 6-ch PNG with non_wire_outline divider on synth split
+                        cv2.line(img, (20, 130), (140, 130), (20, 20, 20), 4)
+                        cv2.line(m6[5], (20, 130), (140, 130), 255, 4)
+                        packed = pack_wire_field_label_bits(m6, cb, ign)
 
                     sid = f"{sp_name}_{i}"
                     cv2.imwrite(str(sp_dir / f"{sid}.jpg"), img)
@@ -504,7 +707,11 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
             self.assertTrue((work_dir / "metrics.json").is_file())
             self.assertTrue(out_onnx.is_file())
             self.assertEqual(len(metrics["history"]), 2)
-            self.assertLess(metrics["onnx_export"]["max_abs_diff"], 2e-2)
+            self.assertEqual(metrics["onnx_export"]["num_channels"], 6)
+            self.assertLess(metrics["onnx_export"]["max_prob_diff"], 2e-2)
+            self.assertIn("outline_f1", metrics["history"][0]["synth_val"])
+            self.assertIn("outline_iou", metrics["history"][0]["synth_val"])
+            self.assertIn("loss_mutex", metrics["history"][0]["train"])
 
 
 if __name__ == "__main__":

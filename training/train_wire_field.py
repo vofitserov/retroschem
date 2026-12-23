@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """
-Stage 3 MPS Trainer & FP16 ONNX Exporter for `wire_field.onnx`.
+Stage 3 MPS Trainer & FP16 ONNX Exporter for 6-channel `wire_field.onnx`.
 
 Runs cleanly under `.venv-train` (`torch 2.15.0` on Apple Silicon MPS, `torchvision 0.29.2`,
 `onnx 1.23.2`, `onnxruntime 1.32.0`, `cv2`, `numpy`; ZERO scipy dependency!).
 
 Features:
-  - Schematic-specific augmentations on `(RGB, comp_body_mask, masks_5ch, ignore_mask)`:
-      1. Exact 90°/180°/270° rotation with strict `wire_H <-> wire_V` swap on 90°/270°!
+  - 6 output channels: `("wire_H", "wire_V", "wire_diag", "junction", "crossing", "non_wire_outline")`.
+  - Backward-compatible bit-packed PNG codec supporting BOTH 6-channel PNGs (bit 7 =
+    `non_wire_outline`, bits 0..4 = wire/junc/cross, bit 5 = `comp_body_mask`, bit 6 = `ignore_mask`)
+    AND legacy 5-channel PNGs (bit 7 == 0 -> `non_wire_outline` all zeros).
+  - Schematic-specific augmentations on `(RGB, comp_body_mask, masks_6ch, ignore_mask)`:
+      1. Exact 90°/180°/270° rotation with strict `wire_H <-> wire_V` swap on 90°/270°
+         while preserving `wire_diag`, `junction`, `crossing`, and `non_wire_outline`!
       2. H/V flips, random scale jitter (`0.75x..1.35x`) + random `640x640` crop/pad.
       3. Brightness/contrast/gamma/paper-tint jitter & random `comp_body_mask` dropout (15%).
       4. Simulated photocopy fade dropouts over wires (keeping GT wire mask = 1).
@@ -17,10 +22,16 @@ Features:
       * Stage A (default 15 epochs): Synthetic pre-training (`synth_train`, pixel-exact supervision).
       * Stage B (default 25 epochs): Balanced 50% real GT-distilled + 50% synthetic fine-tuning
         with CosineAnnealingLR (`lr=3e-4 -> 1e-5`, AdamW `wd=1e-4`).
-  - Best-checkpoint selection on `0.5 * wire_clDice + 0.3 * wire_mIoU + 0.2 * junc_cross_f1`
-    computed strictly over non-ignored pixels on `real_val` + `synth_val`.
+  - Optional `--init-ckpt <path.pt>` warm-start (strict=False; copies matching backbone/FPN weights
+    and copies the first 5 channels of `pred_head` when upgrading from a 5-channel checkpoint).
+  - Best-checkpoint selection on
+    `0.42 * wire_clDice + 0.25 * wire_mIoU + 0.18 * junc_cross_f1 + 0.15 * outline_f1`
+    computed strictly over non-ignored pixels on `real_val` + `synth_val` (gracefully
+    re-normalizing by `/ 0.85` if a val split has zero positive `non_wire_outline` pixels).
+  - Safe macOS MPS `--workers 0` default (avoids `torch_shm_manager`) & automatic `SSL_CERT_FILE`
+    setup from `certifi` when unset.
   - Exports best checkpoint to compact FP16 ONNX (`--out-onnx`), verifies ONNXRuntime numeric
-    parity + `640x640` CPU latency benchmark, and writes `metrics.json`.
+    parity (`max_prob_diff < 2e-2`) + `640x640` CPU latency benchmark, and writes `metrics.json`.
 
 Usage:
   ./.venv-train/bin/python training/train_wire_field.py \
@@ -32,7 +43,7 @@ Smoke verification:
       --dataset-dir /tmp/wire_field_smoke \
       --work-dir /tmp/wire_field_smoke_run \
       --out-onnx /tmp/wire_field_smoke_run/wire_field_smoke.onnx \
-      --epochs-a 1 --epochs-b 1 --max-steps 4 --batch-size 2 --no-pretrained
+      --epochs-a 1 --epochs-b 0 --max-steps 2 --batch-size 2 --workers 0 --no-pretrained
 """
 
 from __future__ import annotations
@@ -57,14 +68,67 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from training.build_wire_field_dataset import unpack_label_bits
 from training.wire_field_net import (
     NUM_WIRE_FIELD_CHANNELS,
     WIRE_FIELD_CHANNELS,
     WireFieldLoss,
     WireFieldNet,
+    ensure_ssl_cert_file,
     export_wire_field_onnx,
 )
+
+
+# ---------------------------------------------------------------------------
+# Bit-Packed 8-Bit Mask Codec (6-Channel + Legacy 5-Channel Compatible)
+# ---------------------------------------------------------------------------
+
+def pack_wire_field_label_bits(
+    masks: np.ndarray,
+    comp_body_mask: np.ndarray,
+    ignore_mask: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Bit-pack `(5|6, H, W)` masks + `comp_body_mask` + `ignore_mask` into `(H, W)` uint8.
+
+    Bit layout:
+      - bits 0..4: `wire_H`, `wire_V`, `wire_diag`, `junction`, `crossing`
+      - bit 5:     `comp_body_mask`
+      - bit 6:     `ignore_mask`
+      - bit 7:     `non_wire_outline` (channel 5 when present; 0 for legacy 5-ch inputs)
+    """
+    if masks.ndim != 3 or masks.shape[0] not in (5, NUM_WIRE_FIELD_CHANNELS):
+        raise ValueError(f"Expected masks shape (5|{NUM_WIRE_FIELD_CHANNELS}, H, W), got {masks.shape}")
+    h, w = masks.shape[1:]
+    if comp_body_mask.shape[:2] != (h, w):
+        raise ValueError(f"comp_body_mask shape {comp_body_mask.shape} != {(h, w)}")
+    packed = np.zeros((h, w), dtype=np.uint8)
+    for b in range(5):
+        packed |= ((masks[b] > 127).astype(np.uint8) << b)
+    packed |= ((comp_body_mask > 127).astype(np.uint8) << 5)
+    if ignore_mask is not None:
+        if ignore_mask.shape[:2] != (h, w):
+            raise ValueError(f"ignore_mask shape {ignore_mask.shape} != {(h, w)}")
+        packed |= ((ignore_mask > 127).astype(np.uint8) << 6)
+    if masks.shape[0] == NUM_WIRE_FIELD_CHANNELS:
+        packed |= ((masks[5] > 127).astype(np.uint8) << 7)
+    return packed
+
+
+def unpack_wire_field_label_bits(packed: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Decode bit-packed `(H, W)` uint8 PNG -> `(masks_6ch, comp_body_mask, ignore_mask)` in `{0, 255}`.
+
+    Handles BOTH 6-channel PNGs (bit 7 = `non_wire_outline`) and legacy 5-channel PNGs
+    (bit 7 == 0 -> `masks_6ch[5]` is all zeros) without relying on `build_wire_field_dataset.py`.
+    """
+    if packed.ndim != 2:
+        raise ValueError(f"Expected 2D packed label array, got {packed.shape}")
+    h, w = packed.shape
+    masks_6ch = np.empty((NUM_WIRE_FIELD_CHANNELS, h, w), dtype=np.uint8)
+    for b in range(5):
+        masks_6ch[b] = np.where((packed & (1 << b)) != 0, 255, 0).astype(np.uint8)
+    masks_6ch[5] = np.where((packed & (1 << 7)) != 0, 255, 0).astype(np.uint8)
+    comp_body_mask = np.where((packed & (1 << 5)) != 0, 255, 0).astype(np.uint8)
+    ignore_mask = np.where((packed & (1 << 6)) != 0, 255, 0).astype(np.uint8)
+    return masks_6ch, comp_body_mask, ignore_mask
 
 _OVERLAY_LABELS: Tuple[str, ...] = (
     "100p", "470n", "0.47/50", "5.4V", "R21", "C22", "10/16", "4.7K",
@@ -81,25 +145,29 @@ _OVERLAY_LABELS: Tuple[str, ...] = (
 def rotate_wire_field_sample_90(
     rgb: np.ndarray,
     comp_body: np.ndarray,
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     ignore_mask: np.ndarray,
     k: int,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Rotate `(rgb, comp_body, masks_5ch, ignore_mask)` by `90 * k` degrees CCW (`np.rot90`),
-    strictly swapping `wire_H` (ch 0) <-> `wire_V` (ch 1) when `k % 2 == 1` (90° or 270°).
+    """Rotate `(rgb, comp_body, masks, ignore_mask)` by `90 * k` degrees CCW (`np.rot90`),
+    strictly swapping `wire_H` (ch 0) <-> `wire_V` (ch 1) when `k % 2 == 1` (90° or 270°),
+    while preserving `wire_diag` (2), `junction` (3), `crossing` (4), and `non_wire_outline` (5).
     """
+    if masks.ndim != 3 or masks.shape[0] < 2:
+        raise ValueError(f"Expected masks shape (C>=2, H, W), got {masks.shape}")
     k_mod = int(k) % 4
     if k_mod == 0:
-        return rgb.copy(), comp_body.copy(), masks_5ch.copy(), ignore_mask.copy()
+        return rgb.copy(), comp_body.copy(), masks.copy(), ignore_mask.copy()
 
     out_rgb = np.ascontiguousarray(np.rot90(rgb, k=k_mod))
     out_cb = np.ascontiguousarray(np.rot90(comp_body, k=k_mod))
     out_ign = np.ascontiguousarray(np.rot90(ignore_mask, k=k_mod))
-    rot_ch = [np.ascontiguousarray(np.rot90(masks_5ch[c], k=k_mod)) for c in range(NUM_WIRE_FIELD_CHANNELS)]
+    n_ch = int(masks.shape[0])
+    rot_ch = [np.ascontiguousarray(np.rot90(masks[c], k=k_mod)) for c in range(n_ch)]
     if k_mod in (1, 3):
         rot_ch[0], rot_ch[1] = rot_ch[1], rot_ch[0]
-    out_m5 = np.stack(rot_ch, axis=0)
-    return out_rgb, out_cb, out_m5, out_ign
+    out_masks = np.stack(rot_ch, axis=0)
+    return out_rgb, out_cb, out_masks, out_ign
 
 
 def _resize_binary_preserve_thin(mask_u8: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
@@ -115,13 +183,13 @@ def _resize_binary_preserve_thin(mask_u8: np.ndarray, out_w: int, out_h: int) ->
 
 def _apply_photocopy_fade_over_wires(
     rgb: np.ndarray,
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     rng: random.Random,
     np_rng: np.random.Generator,
 ) -> np.ndarray:
     """Paint realistic 6-22 px photocopy fades/dropouts directly over wire pixels (GT stays 1)."""
     h, w = rgb.shape[:2]
-    wire_union = (masks_5ch[0] > 127) | (masks_5ch[1] > 127) | (masks_5ch[2] > 127)
+    wire_union = (masks[0] > 127) | (masks[1] > 127) | (masks[2] > 127)
     ys, xs = np.nonzero(wire_union)
     if ys.size < 20:
         return rgb
@@ -135,7 +203,7 @@ def _apply_photocopy_fade_over_wires(
         cy, cx = int(ys[idx]), int(xs[idx])
         span = rng.randint(6, 22)
         thick = rng.randint(3, 8)
-        horiz = bool(masks_5ch[0, cy, cx] > 127) or (not bool(masks_5ch[1, cy, cx] > 127) and rng.random() < 0.5)
+        horiz = bool(masks[0, cy, cx] > 127) or (not bool(masks[1, cy, cx] > 127) and rng.random() < 0.5)
         if horiz:
             x0, x1 = max(0, cx - span // 2), min(w, cx + span // 2 + 1)
             y0, y1 = max(0, cy - thick // 2), min(h, cy + thick // 2 + 1)
@@ -155,7 +223,7 @@ def _apply_photocopy_fade_over_wires(
 
 def _apply_text_callout_over_wires(
     rgb: np.ndarray,
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     rng: random.Random,
     np_rng: np.random.Generator,
 ) -> np.ndarray:
@@ -163,7 +231,7 @@ def _apply_text_callout_over_wires(
     positive wires on RGB while leaving GT wire masks 100% intact (see-through-text learning!).
     """
     h, w = rgb.shape[:2]
-    wire_union = (masks_5ch[0] > 127) | (masks_5ch[1] > 127)
+    wire_union = (masks[0] > 127) | (masks[1] > 127)
     ys, xs = np.nonzero(wire_union)
     if ys.size < 20:
         return rgb
@@ -259,7 +327,7 @@ def _apply_photometric_jitter(
 def augment_wire_field_sample(
     rgb: np.ndarray,
     comp_body: np.ndarray,
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     ignore_mask: np.ndarray,
     *,
     crop_size: int = 640,
@@ -273,22 +341,24 @@ def augment_wire_field_sample(
     if np_rng is None:
         np_rng = np.random.default_rng(rng.randint(0, 2**31 - 1))
 
-    # 1. Exact 90°/180°/270° rotation with strict wire_H <-> wire_V swap
+    n_ch = int(masks.shape[0])
+
+    # 1. Exact 90°/180°/270° rotation with strict wire_H <-> wire_V swap (preserving ch 2..5)
     k_rot = rng.randint(0, 3)
-    rgb, comp_body, masks_5ch, ignore_mask = rotate_wire_field_sample_90(
-        rgb, comp_body, masks_5ch, ignore_mask, k_rot
+    rgb, comp_body, masks, ignore_mask = rotate_wire_field_sample_90(
+        rgb, comp_body, masks, ignore_mask, k_rot
     )
 
-    # 2. Horizontal & vertical flips (preserve H/V/diag semantics!)
+    # 2. Horizontal & vertical flips (preserve H/V/diag/outline semantics!)
     if rng.random() < 0.5:
         rgb = np.ascontiguousarray(rgb[:, ::-1, :])
         comp_body = np.ascontiguousarray(comp_body[:, ::-1])
-        masks_5ch = np.ascontiguousarray(masks_5ch[:, :, ::-1])
+        masks = np.ascontiguousarray(masks[:, :, ::-1])
         ignore_mask = np.ascontiguousarray(ignore_mask[:, ::-1])
     if rng.random() < 0.5:
         rgb = np.ascontiguousarray(rgb[::-1, :, :])
         comp_body = np.ascontiguousarray(comp_body[::-1, :])
-        masks_5ch = np.ascontiguousarray(masks_5ch[:, ::-1, :])
+        masks = np.ascontiguousarray(masks[:, ::-1, :])
         ignore_mask = np.ascontiguousarray(ignore_mask[::-1, :])
 
     # 3. Random scale jitter (0.75x..1.35x)
@@ -301,10 +371,10 @@ def augment_wire_field_sample(
         rgb = cv2.resize(rgb, (nw, nh), interpolation=interp_rgb)
         comp_body = _resize_binary_preserve_thin(comp_body, nw, nh)
         ignore_mask = _resize_binary_preserve_thin(ignore_mask, nw, nh)
-        m5_scaled = np.empty((NUM_WIRE_FIELD_CHANNELS, nh, nw), dtype=np.uint8)
-        for c in range(NUM_WIRE_FIELD_CHANNELS):
-            m5_scaled[c] = _resize_binary_preserve_thin(masks_5ch[c], nw, nh)
-        masks_5ch = m5_scaled
+        m_scaled = np.empty((n_ch, nh, nw), dtype=np.uint8)
+        for c in range(n_ch):
+            m_scaled[c] = _resize_binary_preserve_thin(masks[c], nw, nh)
+        masks = m_scaled
         h, w = nh, nw
 
     # 4. Random crop (or pad if smaller than crop_size; padded border marked ignore=255)
@@ -316,25 +386,25 @@ def augment_wire_field_sample(
         rgb = cv2.copyMakeBorder(rgb, 0, pad_b, 0, pad_r, cv2.BORDER_CONSTANT, value=bg_val)
         comp_body = cv2.copyMakeBorder(comp_body, 0, pad_b, 0, pad_r, cv2.BORDER_CONSTANT, value=0)
         ignore_mask = cv2.copyMakeBorder(ignore_mask, 0, pad_b, 0, pad_r, cv2.BORDER_CONSTANT, value=255)
-        m5_pad = np.zeros((NUM_WIRE_FIELD_CHANNELS, h + pad_b, w + pad_r), dtype=np.uint8)
-        m5_pad[:, :h, :w] = masks_5ch
-        masks_5ch = m5_pad
+        m_pad = np.zeros((n_ch, h + pad_b, w + pad_r), dtype=np.uint8)
+        m_pad[:, :h, :w] = masks
+        masks = m_pad
         h, w = h + pad_b, w + pad_r
 
     y0 = rng.randint(0, h - cs) if h > cs else 0
     x0 = rng.randint(0, w - cs) if w > cs else 0
     rgb = np.ascontiguousarray(rgb[y0 : y0 + cs, x0 : x0 + cs])
     comp_body = np.ascontiguousarray(comp_body[y0 : y0 + cs, x0 : x0 + cs])
-    masks_5ch = np.ascontiguousarray(masks_5ch[:, y0 : y0 + cs, x0 : x0 + cs])
+    masks = np.ascontiguousarray(masks[:, y0 : y0 + cs, x0 : x0 + cs])
     ignore_mask = np.ascontiguousarray(ignore_mask[y0 : y0 + cs, x0 : x0 + cs])
 
-    # 5. Simulated photocopy fade dropouts over wires (GT wire mask stays 255!)
+    # 5. Simulated photocopy fade dropouts over wires (GT masks stay 255!)
     if rng.random() < 0.45:
-        rgb = _apply_photocopy_fade_over_wires(rgb, masks_5ch, rng, np_rng)
+        rgb = _apply_photocopy_fade_over_wires(rgb, masks, rng, np_rng)
 
-    # 6. Random synthetic text & callout overlays over wires (GT wire mask stays 255!)
+    # 6. Random synthetic text & callout overlays over wires (GT masks stay 255!)
     if rng.random() < 0.55:
-        rgb = _apply_text_callout_over_wires(rgb, masks_5ch, rng, np_rng)
+        rgb = _apply_text_callout_over_wires(rgb, masks, rng, np_rng)
 
     # 7. Photometric brightness/contrast/gamma/paper-tint jitter
     rgb = _apply_photometric_jitter(rgb, rng, np_rng)
@@ -343,45 +413,47 @@ def augment_wire_field_sample(
     if rng.random() < float(comp_body_dropout_prob):
         comp_body = np.zeros_like(comp_body)
 
-    return rgb, comp_body, masks_5ch, ignore_mask
+    return rgb, comp_body, masks, ignore_mask
 
 
 def _downsample_targets_half(
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     ignore_mask: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Max-pool `(5, H, W)` targets & `(H, W)` ignore mask to `1/2` resolution `(H//2, W//2)`.
+    """Max-pool `(C, H, W)` targets & `(H, W)` ignore mask to `1/2` resolution `(H//2, W//2)`.
 
-    2x2 block max-pooling guarantees 1-px thin wires never break into dashes at `1/2` stride.
+    2x2 block max-pooling guarantees 1-px thin wires and dotted outlines never break at `1/2` stride.
     """
+    n_ch = int(masks.shape[0])
     h, w = ignore_mask.shape
     h2, w2 = h // 2, w // 2
-    m5_c = (masks_5ch[:, : h2 * 2, : w2 * 2] > 127).astype(np.float32)
-    m5_half = m5_c.reshape(NUM_WIRE_FIELD_CHANNELS, h2, 2, w2, 2).max(axis=(2, 4))
+    m_c = (masks[:, : h2 * 2, : w2 * 2] > 127).astype(np.float32)
+    m_half = m_c.reshape(n_ch, h2, 2, w2, 2).max(axis=(2, 4))
 
     ign_c = (ignore_mask[: h2 * 2, : w2 * 2] > 127).astype(np.float32)
     ign_half = ign_c.reshape(h2, 2, w2, 2).max(axis=(1, 3))
     # Never drop a verified positive pixel that sits adjacent to an ignored pixel
-    has_pos = m5_half.max(axis=0) > 0.5
+    has_pos = m_half.max(axis=0) > 0.5
     ign_half[has_pos] = 0.0
-    return m5_half.astype(np.float32), ign_half[None, :, :].astype(np.float32)
+    return m_half.astype(np.float32), ign_half[None, :, :].astype(np.float32)
 
 
 def _pad_eval_to_32(
     rgb: np.ndarray,
     comp_body: np.ndarray,
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     ignore_mask: np.ndarray,
     max_side: int = 1024,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Deterministic center-crop (if > max_side) & pad to multiple of 32 for validation."""
+    n_ch = int(masks.shape[0])
     h, w = rgb.shape[:2]
     if h > max_side or w > max_side:
         nh, nw = min(h, max_side), min(w, max_side)
         y0, x0 = (h - nh) // 2, (w - nw) // 2
         rgb = rgb[y0 : y0 + nh, x0 : x0 + nw]
         comp_body = comp_body[y0 : y0 + nh, x0 : x0 + nw]
-        masks_5ch = masks_5ch[:, y0 : y0 + nh, x0 : x0 + nw]
+        masks = masks[:, y0 : y0 + nh, x0 : x0 + nw]
         ignore_mask = ignore_mask[y0 : y0 + nh, x0 : x0 + nw]
         h, w = nh, nw
 
@@ -391,10 +463,10 @@ def _pad_eval_to_32(
         rgb = cv2.copyMakeBorder(rgb, 0, pad_h, 0, pad_w, cv2.BORDER_REPLICATE)
         comp_body = cv2.copyMakeBorder(comp_body, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=0)
         ignore_mask = cv2.copyMakeBorder(ignore_mask, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=255)
-        m5_p = np.zeros((NUM_WIRE_FIELD_CHANNELS, h + pad_h, w + pad_w), dtype=np.uint8)
-        m5_p[:, :h, :w] = masks_5ch
-        masks_5ch = m5_p
-    return rgb, comp_body, masks_5ch, ignore_mask
+        m_p = np.zeros((n_ch, h + pad_h, w + pad_w), dtype=np.uint8)
+        m_p[:, :h, :w] = masks
+        masks = m_p
+    return rgb, comp_body, masks, ignore_mask
 
 
 # ---------------------------------------------------------------------------
@@ -409,21 +481,21 @@ def _load_sample_files(dataset_dir: Path, rec: Dict[str, Any]) -> Tuple[np.ndarr
     packed = cv2.imread(str(dataset_dir / rec["label_rel"]), cv2.IMREAD_GRAYSCALE)
     if packed is None:
         raise FileNotFoundError(f"Missing labels: {dataset_dir / rec['label_rel']}")
-    masks_5ch, comp_body, ignore_mask = unpack_label_bits(packed)
-    return rgb, comp_body, masks_5ch, ignore_mask
+    masks_6ch, comp_body, ignore_mask = unpack_wire_field_label_bits(packed)
+    return rgb, comp_body, masks_6ch, ignore_mask
 
 
 def _to_tensors(
     rgb: np.ndarray,
     comp_body: np.ndarray,
-    masks_5ch: np.ndarray,
+    masks: np.ndarray,
     ignore_mask: np.ndarray,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     h, w = rgb.shape[:2]
     x = np.empty((4, h, w), dtype=np.float32)
     x[0:3] = np.transpose(rgb, (2, 0, 1)).astype(np.float32) * (1.0 / 255.0)
     x[3] = (comp_body > 127).astype(np.float32)
-    tgt_half, ign_half = _downsample_targets_half(masks_5ch, ignore_mask)
+    tgt_half, ign_half = _downsample_targets_half(masks, ignore_mask)
     return torch.from_numpy(x), torch.from_numpy(tgt_half), torch.from_numpy(ign_half)
 
 
@@ -450,16 +522,16 @@ class WireFieldDataset(Dataset):
 
     def __getitem__(self, idx: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         rec = self.records[idx]
-        rgb, comp_body, masks_5ch, ignore_mask = _load_sample_files(self.dataset_dir, rec)
+        rgb, comp_body, masks_6ch, ignore_mask = _load_sample_files(self.dataset_dir, rec)
         if self.train:
-            rgb, comp_body, masks_5ch, ignore_mask = augment_wire_field_sample(
-                rgb, comp_body, masks_5ch, ignore_mask, crop_size=self.crop_size
+            rgb, comp_body, masks_6ch, ignore_mask = augment_wire_field_sample(
+                rgb, comp_body, masks_6ch, ignore_mask, crop_size=self.crop_size
             )
         else:
-            rgb, comp_body, masks_5ch, ignore_mask = _pad_eval_to_32(
-                rgb, comp_body, masks_5ch, ignore_mask
+            rgb, comp_body, masks_6ch, ignore_mask = _pad_eval_to_32(
+                rgb, comp_body, masks_6ch, ignore_mask
             )
-        return _to_tensors(rgb, comp_body, masks_5ch, ignore_mask)
+        return _to_tensors(rgb, comp_body, masks_6ch, ignore_mask)
 
 
 class BalancedRealSynthDataset(Dataset):
@@ -496,11 +568,11 @@ class BalancedRealSynthDataset(Dataset):
             rec = self.real_records[random.randrange(len(self.real_records))]
         else:
             rec = self.synth_records[random.randrange(len(self.synth_records))]
-        rgb, comp_body, masks_5ch, ignore_mask = _load_sample_files(self.dataset_dir, rec)
-        rgb, comp_body, masks_5ch, ignore_mask = augment_wire_field_sample(
-            rgb, comp_body, masks_5ch, ignore_mask, crop_size=self.crop_size
+        rgb, comp_body, masks_6ch, ignore_mask = _load_sample_files(self.dataset_dir, rec)
+        rgb, comp_body, masks_6ch, ignore_mask = augment_wire_field_sample(
+            rgb, comp_body, masks_6ch, ignore_mask, crop_size=self.crop_size
         )
-        return _to_tensors(rgb, comp_body, masks_5ch, ignore_mask)
+        return _to_tensors(rgb, comp_body, masks_6ch, ignore_mask)
 
 
 # ---------------------------------------------------------------------------
@@ -537,14 +609,19 @@ def evaluate_split(
     thr: float = 0.50,
     max_samples: Optional[int] = None,
 ) -> Dict[str, float]:
-    """Evaluate `wire_clDice`, `wire_mIoU`, `junc_cross_f1`, and composite selection score
-    strictly over valid (`ignore_mask == 0`) pixels.
+    """Evaluate `wire_clDice`, `wire_mIoU`, `junc_cross_f1`, `outline_f1`, `outline_iou`,
+    and composite selection score strictly over valid (`ignore_mask == 0`) pixels:
+      `0.42 * wire_clDice + 0.25 * wire_mIoU + 0.18 * junc_cross_f1 + 0.15 * outline_f1`
+    (re-normalized over `0.85` if a val set has zero positive `non_wire_outline` pixels).
     """
     if not records:
         return {
             "wire_clDice": 0.0,
             "wire_mIoU": 0.0,
             "junc_cross_f1": 0.0,
+            "outline_f1": 0.0,
+            "outline_iou": 0.0,
+            "outline_has_gt": 0.0,
             "score": 0.0,
             "n_samples": 0.0,
         }
@@ -562,13 +639,13 @@ def evaluate_split(
     cl_tsens_den = np.zeros(3, dtype=np.float64)
 
     for rec in eval_recs:
-        rgb, comp_body, masks_5ch, ignore_mask = _load_sample_files(dataset_dir, rec)
-        rgb, comp_body, masks_5ch, ignore_mask = _pad_eval_to_32(rgb, comp_body, masks_5ch, ignore_mask)
-        x_t, tgt_t, ign_t = _to_tensors(rgb, comp_body, masks_5ch, ignore_mask)
+        rgb, comp_body, masks_6ch, ignore_mask = _load_sample_files(dataset_dir, rec)
+        rgb, comp_body, masks_6ch, ignore_mask = _pad_eval_to_32(rgb, comp_body, masks_6ch, ignore_mask)
+        x_t, tgt_t, ign_t = _to_tensors(rgb, comp_body, masks_6ch, ignore_mask)
 
         logits = model(x_t.unsqueeze(0).to(device))
-        probs = torch.sigmoid(logits)[0].detach().cpu().numpy()  # (5, H2, W2)
-        tgt = tgt_t.numpy() > 0.5                                 # (5, H2, W2)
+        probs = torch.sigmoid(logits)[0].detach().cpu().numpy()  # (6, H2, W2)
+        tgt = tgt_t.numpy() > 0.5                                 # (6, H2, W2)
         valid = ign_t.numpy()[0] < 0.5                            # (H2, W2)
 
         for c in range(NUM_WIRE_FIELD_CHANNELS):
@@ -601,12 +678,23 @@ def evaluate_split(
     wire_miou = float(np.mean([ious[c] for c in active_w]))
     wire_cldice = float(np.mean([cldices[c] for c in active_w]))
     junc_cross_f1 = float(np.mean([f1s[c] for c in active_jc]))
-    score = 0.5 * wire_cldice + 0.3 * wire_miou + 0.2 * junc_cross_f1
+
+    has_outline_gt = (tp[5] + fn[5]) > 0
+    outline_f1 = float(f1s[5]) if has_outline_gt else 0.0
+    outline_iou = float(ious[5]) if has_outline_gt else 0.0
+
+    if has_outline_gt:
+        score = 0.42 * wire_cldice + 0.25 * wire_miou + 0.18 * junc_cross_f1 + 0.15 * outline_f1
+    else:
+        score = (0.42 * wire_cldice + 0.25 * wire_miou + 0.18 * junc_cross_f1) / 0.85
 
     return {
         "wire_clDice": round(wire_cldice, 4),
         "wire_mIoU": round(wire_miou, 4),
         "junc_cross_f1": round(junc_cross_f1, 4),
+        "outline_f1": round(outline_f1, 4),
+        "outline_iou": round(outline_iou, 4),
+        "outline_has_gt": float(1.0 if has_outline_gt else 0.0),
         "score": round(score, 4),
         "iou_wire_H": round(float(ious[0]), 4),
         "iou_wire_V": round(float(ious[1]), 4),
@@ -618,7 +706,7 @@ def evaluate_split(
 
 
 # ---------------------------------------------------------------------------
-# Device & Curriculum Trainer
+# Device, Warm-Start Loader & Curriculum Trainer
 # ---------------------------------------------------------------------------
 
 def select_device(device_arg: str = "auto") -> torch.device:
@@ -629,6 +717,76 @@ def select_device(device_arg: str = "auto") -> torch.device:
             return torch.device("cuda")
         return torch.device("cpu")
     return torch.device(device_arg)
+
+
+def load_init_checkpoint(
+    model: WireFieldNet,
+    ckpt_path: Path,
+    *,
+    verbose: bool = True,
+) -> Dict[str, Any]:
+    """Warm-start `model` from a prior `.pt` checkpoint (`strict=False`).
+
+    Copies all matching backbone/FPN/decoder weights verbatim and, if the final head
+    (`pred_head.weight` / `pred_head.bias`) has a different channel count (e.g. 5 -> 6),
+    copies the first `min(src_ch, dst_ch)` channels while keeping new channels freshly initialized.
+    """
+    ckpt_p = Path(ckpt_path)
+    if not ckpt_p.is_file():
+        raise FileNotFoundError(f"Init checkpoint not found: {ckpt_p}")
+
+    raw = torch.load(str(ckpt_p), map_location="cpu", weights_only=True)
+    if isinstance(raw, dict) and "model_state_dict" in raw:
+        src_sd = raw["model_state_dict"]
+    elif isinstance(raw, dict) and "state_dict" in raw:
+        src_sd = raw["state_dict"]
+    elif isinstance(raw, dict):
+        src_sd = raw
+    else:
+        raise ValueError(f"Unsupported checkpoint format at {ckpt_p}: {type(raw)!r}")
+
+    dst_sd = model.state_dict()
+    to_load: Dict[str, torch.Tensor] = {}
+    matched = 0
+    partial: List[str] = []
+    skipped: List[str] = []
+
+    for k, src_t in src_sd.items():
+        if k not in dst_sd:
+            skipped.append(f"{k}:unexpected")
+            continue
+        dst_t = dst_sd[k]
+        if tuple(src_t.shape) == tuple(dst_t.shape):
+            to_load[k] = src_t.to(dtype=dst_t.dtype)
+            matched += 1
+        elif (
+            src_t.ndim == dst_t.ndim
+            and src_t.ndim >= 1
+            and tuple(src_t.shape[1:]) == tuple(dst_t.shape[1:])
+        ):
+            min_c = min(int(src_t.shape[0]), int(dst_t.shape[0]))
+            merged = dst_t.detach().clone()
+            merged[:min_c].copy_(src_t[:min_c].to(dtype=dst_t.dtype))
+            to_load[k] = merged
+            partial.append(f"{k}:{tuple(src_t.shape)}->{tuple(dst_t.shape)}[:{min_c}]")
+        else:
+            skipped.append(f"{k}:{tuple(src_t.shape)}!={tuple(dst_t.shape)}")
+
+    incompat = model.load_state_dict(to_load, strict=False)
+    summary = {
+        "ckpt_path": str(ckpt_p),
+        "matched_keys": matched,
+        "partial_keys": partial,
+        "skipped_keys": skipped,
+        "missing_keys": list(incompat.missing_keys),
+    }
+    if verbose:
+        print(
+            f"[train-wire-field] Warm-started from {ckpt_p}: "
+            f"matched={matched}, partial={len(partial)} ({', '.join(partial) or 'none'}), "
+            f"missing={len(incompat.missing_keys)}, skipped={len(skipped)}"
+        )
+    return summary
 
 
 def _train_one_epoch(
@@ -642,7 +800,13 @@ def _train_one_epoch(
     grad_clip: float = 2.0,
 ) -> Dict[str, float]:
     model.train()
-    totals: Dict[str, float] = {"loss_total": 0.0, "loss_bce": 0.0, "loss_dice": 0.0, "loss_cldice": 0.0}
+    totals: Dict[str, float] = {
+        "loss_total": 0.0,
+        "loss_bce": 0.0,
+        "loss_dice": 0.0,
+        "loss_cldice": 0.0,
+        "loss_mutex": 0.0,
+    }
     n_steps = 0
 
     for x, tgt, ign in loader:
@@ -659,7 +823,7 @@ def _train_one_epoch(
         optimizer.step()
 
         for k, v in comps.items():
-            totals[k] += v
+            totals[k] = totals.get(k, 0.0) + v
         n_steps += 1
         if max_steps is not None and n_steps >= int(max_steps):
             break
@@ -689,6 +853,7 @@ def train_wire_field(
     pretrained: bool = True,
     pretrained_weights_path: Optional[Path] = None,
     resume: Optional[Path] = None,
+    init_ckpt: Optional[Path] = None,
     seed: int = 42,
     max_steps: Optional[int] = None,
     fp16_onnx: bool = True,
@@ -696,6 +861,10 @@ def train_wire_field(
     verbose: bool = True,
 ) -> Dict[str, Any]:
     """Run 2-stage MPS curriculum training + best-checkpoint FP16 ONNX export."""
+    if resume is not None and init_ckpt is not None:
+        raise ValueError("Pass at most one of `resume` or `init_ckpt`, not both.")
+
+    ensure_ssl_cert_file()
     t_start = time.perf_counter()
     random.seed(seed)
     np.random.seed(seed)
@@ -721,9 +890,10 @@ def train_wire_field(
     device = select_device(device_str)
 
     model = WireFieldNet(
-        pretrained=pretrained and (resume is None),
+        pretrained=pretrained and (resume is None) and (init_ckpt is None),
         pretrained_weights_path=pretrained_weights_path,
     ).to(device)
+    init_ckpt_summary: Optional[Dict[str, Any]] = None
     if resume is not None:
         resume_p = Path(resume)
         if not resume_p.is_file():
@@ -736,11 +906,14 @@ def train_wire_field(
                 f"(stage={ckpt_in.get('stage')} ep={ckpt_in.get('epoch')} "
                 f"val={ckpt_in.get('combined_val_score')})"
             )
+    elif init_ckpt is not None:
+        init_ckpt_summary = load_init_checkpoint(model, Path(init_ckpt), verbose=verbose)
     loss_fn = WireFieldLoss().to(device)
 
     if verbose:
         print(
-            f"[train-wire-field] device={device} params={model.num_parameters():,} "
+            f"[train-wire-field] device={device} channels={NUM_WIRE_FIELD_CHANNELS} "
+            f"params={model.num_parameters():,} workers={num_workers} "
             f"splits=(synth_tr={len(synth_train)}, real_tr={len(real_train)}, "
             f"synth_val={len(synth_val)}, real_val={len(real_val)})"
         )
@@ -787,11 +960,18 @@ def train_wire_field(
         if verbose:
             sv = m_synth["score"] if m_synth else float("nan")
             rv = m_real["score"] if m_real else float("nan")
+            of1_vals = [
+                m["outline_f1"]
+                for m in (m_real, m_synth)
+                if m is not None and m.get("outline_has_gt", 0.0) > 0.5
+            ]
+            of1_s = f"{float(np.mean(of1_vals)):.4f}" if of1_vals else "n/a"
             print(
                 f"  [{stage} ep {epoch_idx:02d}] loss={train_metrics['loss_total']:.4f} "
                 f"(bce={train_metrics['loss_bce']:.3f} dice={train_metrics['loss_dice']:.3f} "
-                f"cl={train_metrics['loss_cldice']:.3f}) | val={combined_score:.4f} "
-                f"(real={rv:.4f}, synth={sv:.4f}){' *BEST*' if is_best else ''}"
+                f"cl={train_metrics['loss_cldice']:.3f} mx={train_metrics.get('loss_mutex', 0.0):.3f}) | "
+                f"val={combined_score:.4f} (real={rv:.4f}, synth={sv:.4f}, out_f1={of1_s})"
+                f"{' *BEST*' if is_best else ''}"
             )
         return combined_score
 
@@ -863,6 +1043,8 @@ def train_wire_field(
         "device": str(device),
         "elapsed_sec": elapsed_s,
         "config": {
+            "num_channels": NUM_WIRE_FIELD_CHANNELS,
+            "channels": list(WIRE_FIELD_CHANNELS),
             "epochs_a": epochs_a,
             "epochs_b": epochs_b,
             "batch_size": batch_size,
@@ -871,7 +1053,10 @@ def train_wire_field(
             "lr_b": lr_b,
             "lr_min": lr_min,
             "weight_decay": weight_decay,
+            "num_workers": num_workers,
             "pretrained": pretrained,
+            "init_ckpt": str(init_ckpt) if init_ckpt is not None else None,
+            "init_ckpt_summary": init_ckpt_summary,
             "fp16_onnx": fp16_onnx,
             "opset": opset,
             "max_steps": max_steps,
@@ -887,14 +1072,15 @@ def train_wire_field(
     if verbose:
         print(
             f"[train-wire-field] Finished in {elapsed_s:.1f}s | best_val={best_score:.4f} | "
-            f"ONNX={onnx_report['size_mb']} MB ({'FP16' if fp16_onnx else 'FP32'}) | "
-            f"parity={onnx_report['max_abs_diff']:.2e} | CPU={onnx_report['cpu_median_ms']} ms -> {out_onnx}"
+            f"ONNX={onnx_report['size_mb']} MB ({'FP16' if fp16_onnx else 'FP32'}, {onnx_report['num_channels']}ch) | "
+            f"prob_parity={onnx_report['max_prob_diff']:.2e} (logit={onnx_report['max_abs_diff']:.2e}) | "
+            f"CPU={onnx_report['cpu_median_ms']} ms -> {out_onnx}"
         )
     return metrics_payload
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train Stage 3 wire_field.onnx on Apple Silicon MPS.")
+    parser = argparse.ArgumentParser(description="Train Stage 3 6-channel wire_field.onnx on Apple Silicon MPS.")
     parser.add_argument(
         "--dataset-dir",
         type=Path,
@@ -904,7 +1090,7 @@ def main() -> None:
     parser.add_argument(
         "--work-dir",
         type=Path,
-        default=REPO_ROOT / "training" / "runs" / "wire_field_v1",
+        default=REPO_ROOT / "training" / "runs" / "wire_field_v2_6ch",
         help="Directory for checkpoints (best.pt, last.pt) and metrics.json.",
     )
     parser.add_argument(
@@ -921,11 +1107,22 @@ def main() -> None:
     parser.add_argument("--lr-b", type=float, default=3e-4, help="Stage B peak learning rate.")
     parser.add_argument("--lr-min", type=float, default=1e-5, help="CosineAnnealingLR minimum learning rate.")
     parser.add_argument("--weight-decay", type=float, default=1e-4, help="AdamW weight decay.")
-    parser.add_argument("--workers", type=int, default=0, help="DataLoader worker processes.")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=0,
+        help="DataLoader worker processes (default 0; safe on macOS MPS to avoid torch_shm_manager).",
+    )
     parser.add_argument("--device", type=str, default="auto", choices=["auto", "mps", "cpu", "cuda"])
     parser.add_argument("--no-pretrained", action="store_true", help="Disable ImageNet pretrained backbone.")
     parser.add_argument("--pretrained-weights", type=Path, default=None, help="Optional local MobileNetV3 .pth file.")
-    parser.add_argument("--resume", type=Path, default=None, help="Optional checkpoint (.pt) to warm-start / resume from.")
+    parser.add_argument("--resume", type=Path, default=None, help="Optional exact checkpoint (.pt) to resume from.")
+    parser.add_argument(
+        "--init-ckpt",
+        type=Path,
+        default=None,
+        help="Optional prior checkpoint (.pt) for strict=False warm-start (supports 5ch -> 6ch head copy).",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-steps", type=int, default=None, help="Optional max optimizer steps per epoch (smoke tests).")
     parser.add_argument("--fp32", action="store_true", help="Export FP32 ONNX instead of default FP16.")
@@ -949,6 +1146,7 @@ def main() -> None:
         pretrained=not args.no_pretrained,
         pretrained_weights_path=args.pretrained_weights,
         resume=args.resume,
+        init_ckpt=args.init_ckpt,
         seed=args.seed,
         max_steps=args.max_steps,
         fp16_onnx=not args.fp32,

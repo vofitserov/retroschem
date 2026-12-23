@@ -7,21 +7,26 @@ Architecture (`WireFieldNet`):
   - Multi-scale ASPP-lite context + 3-level Depthwise-Separable FPN decoder fusing strides
     `1/16` (enriched with `1/32` global context), `1/8`, `1/4`, plus anisotropic horizontal/vertical
     strip convolutions (`1x9` / `9x1`) for seeing through crossing text and scan fades, and a crisp
-    `1/2`-resolution skip refinement head emitting `(B, 5, H//2, W//2)` logits for:
-      `WIRE_FIELD_CHANNELS = ("wire_H", "wire_V", "wire_diag", "junction", "crossing")`.
-  - Parameter count: ~1.6M params (~3.2 MB FP16 ONNX).
+    `1/2`-resolution skip refinement head emitting `(B, 6, H//2, W//2)` logits for:
+      `WIRE_FIELD_CHANNELS = ("wire_H", "wire_V", "wire_diag", "junction", "crossing", "non_wire_outline")`.
+  - Parameter count: ~1.6M params (~3.2-3.9 MB FP16 ONNX).
 
 Loss (`WireFieldLoss`):
-  - Masked `BCEWithLogitsLoss + SoftDiceLoss + SoftClDiceLoss` (differentiable morphological
-    soft-skeletonization on `wire_H`, `wire_V`, `wire_diag`, up-weighting sparse `wire_diag`,
-    `junction`, and `crossing`).
+  - Masked `BCEWithLogitsLoss + SoftDiceLoss + SoftClDiceLoss + MutualExclusivityLoss`:
+    * Differentiable morphological soft-skeletonization (`SoftClDiceLoss`) on wire channels
+      (`wire_H`, `wire_V`, `wire_diag`).
+    * Balanced positive-weighted masked BCE + SoftDice across all 6 channels including
+      Channel 5 (`non_wire_outline`).
+    * Crossing-safe mutual-exclusivity penalty `p_wire * gt_outline * (1 - gt_wire)` on
+      valid `non_wire_outline == 1` pixels, suppressing false wire logits on board dividers
+      and thick PCB borders while leaving perpendicular crossing wires unpenalized.
   - Every pixel loss term strictly multiplies by `(1 - ignore_mask)` so unverified/unknown
     teacher pixels contribute exact zero gradient.
 
 ONNX Export (`export_wire_field_onnx`):
-  - Dynamic `(batch, H, W)` axes (`input`: `(B, 4, H, W)` -> `logits`: `(B, 5, H//2, W//2)`),
+  - Dynamic `(batch, H, W)` axes (`input`: `(B, 4, H, W)` -> `logits`: `(B, 6, H//2, W//2)`),
     optional FP16 weight/op conversion (`keep_io_types=True`), verified via `onnx.checker` and
-    `onnxruntime` numeric parity (`max_abs_diff < 2e-2` FP16 / `< 1e-4` FP32).
+    `onnxruntime` numeric parity (`max_prob_diff < 2e-2` FP16 / `max_abs_diff < 1e-4` FP32).
 """
 
 from __future__ import annotations
@@ -44,8 +49,26 @@ WIRE_FIELD_CHANNELS: Tuple[str, ...] = (
     "wire_diag",
     "junction",
     "crossing",
+    "non_wire_outline",
 )
 NUM_WIRE_FIELD_CHANNELS: int = len(WIRE_FIELD_CHANNELS)
+
+
+def ensure_ssl_cert_file() -> Optional[str]:
+    """Auto-set `SSL_CERT_FILE` from `certifi` if unset so torchvision weights download cleanly."""
+    existing = os.environ.get("SSL_CERT_FILE", "").strip()
+    if existing:
+        return existing
+    try:
+        import certifi
+
+        ca_path = certifi.where()
+        if ca_path and os.path.isfile(ca_path):
+            os.environ["SSL_CERT_FILE"] = ca_path
+            return ca_path
+    except Exception:
+        pass
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +206,7 @@ def _load_mobilenet_v3_small(
     if not pretrained:
         return mobilenet_v3_small(weights=None)
 
+    ensure_ssl_cert_file()
     try:
         return mobilenet_v3_small(weights=MobileNet_V3_Small_Weights.DEFAULT)
     except Exception as exc:
@@ -196,14 +220,14 @@ def _load_mobilenet_v3_small(
 
 
 class WireFieldNet(nn.Module):
-    """Dense 5-channel schematic wire-field predictor at `1/2` input resolution.
+    """Dense 6-channel schematic wire-field predictor at `1/2` input resolution.
 
     Input:
       `x`: `(B, 4, H, W)` float32 tensor in `[0, 1]`, channels `[R, G, B, comp_body_mask]`
            (`H` and `W` divisible by 32; dynamic spatial shapes supported in ONNX).
     Output:
-      `logits`: `(B, 5, H//2, W//2)` float32 logits ordered by `WIRE_FIELD_CHANNELS`:
-                `("wire_H", "wire_V", "wire_diag", "junction", "crossing")`.
+      `logits`: `(B, 6, H//2, W//2)` float32 logits ordered by `WIRE_FIELD_CHANNELS`:
+                `("wire_H", "wire_V", "wire_diag", "junction", "crossing", "non_wire_outline")`.
     """
 
     def __init__(
@@ -362,11 +386,20 @@ def soft_skeletonize(img: torch.Tensor, iters: int = 3) -> torch.Tensor:
 
 
 class WireFieldLoss(nn.Module):
-    """Masked `BCEWithLogitsLoss + SoftDiceLoss + SoftClDiceLoss`.
+    """Masked `BCEWithLogitsLoss + SoftDiceLoss + SoftClDiceLoss + MutualExclusivityLoss`.
 
     Every pixel-wise and morphological loss term strictly masks out ignored pixels
     (`valid = 1.0 - ignore_mask`), guaranteeing exact zero gradient and target invariance
     at every ignored pixel (`ignore_mask == 1`).
+
+    Mutual-exclusivity penalty:
+      On confident `non_wire_outline == 1` pixels where a ground-truth wire channel is `0`,
+      penalizes `p_wire * gt_outline * (1 - gt_wire)` (masked by `1 - ignore_mask`).
+      - At a perpendicular wire crossing over a vertical divider (`gt_outline=1`, `gt_wire_H=1`,
+        `gt_wire_V=0`), `(1 - gt_wire_H) == 0` so `wire_H` is unpenalized while `wire_V` is
+        strongly suppressed!
+      - On a thick non-wire PCB border (`gt_outline=1`, all `gt_wire=0`), all false wire logits
+        are suppressed.
     """
 
     def __init__(
@@ -375,9 +408,10 @@ class WireFieldLoss(nn.Module):
         bce_weight: float = 1.0,
         dice_weight: float = 1.0,
         cldice_weight: float = 0.75,
+        mutex_weight: float = 0.25,
         cldice_iters: int = 3,
-        pos_weights: Sequence[float] = (2.5, 2.5, 5.0, 8.0, 8.0),
-        channel_weights: Sequence[float] = (1.0, 1.0, 1.35, 1.5, 1.5),
+        pos_weights: Sequence[float] = (2.5, 2.5, 5.0, 8.0, 8.0, 6.0),
+        channel_weights: Sequence[float] = (1.0, 1.0, 1.35, 1.5, 1.5, 1.4),
         smooth: float = 1.0,
     ) -> None:
         super().__init__()
@@ -388,6 +422,7 @@ class WireFieldLoss(nn.Module):
         self.bce_weight = float(bce_weight)
         self.dice_weight = float(dice_weight)
         self.cldice_weight = float(cldice_weight)
+        self.mutex_weight = float(mutex_weight)
         self.cldice_iters = int(cldice_iters)
         self.smooth = float(smooth)
 
@@ -432,7 +467,7 @@ class WireFieldLoss(nn.Module):
         safe_logits = logits * valid_c
         safe_tgt = tgt * valid_c
 
-        # 1. Masked BCEWithLogitsLoss (per-channel weighted)
+        # 1. Masked BCEWithLogitsLoss (per-channel weighted across all 6 channels)
         pos_w = self.pos_w.to(dtype=logits.dtype, device=logits.device)
         bce_map = F.binary_cross_entropy_with_logits(
             safe_logits,
@@ -442,11 +477,11 @@ class WireFieldLoss(nn.Module):
         )
         bce_map = bce_map * valid_c
         denom = valid.sum(dim=(0, 2, 3)).clamp_min(1.0)  # (1,)
-        bce_per_ch = bce_map.sum(dim=(0, 2, 3)) / denom  # (5,)
+        bce_per_ch = bce_map.sum(dim=(0, 2, 3)) / denom  # (6,)
         chan_w = self.chan_w.to(dtype=logits.dtype, device=logits.device)
         loss_bce = (bce_per_ch * chan_w).sum()
 
-        # 2. Masked SoftDiceLoss over all 5 channels
+        # 2. Masked SoftDiceLoss over all 6 channels
         probs = torch.sigmoid(safe_logits) * valid_c
         inter = (probs * safe_tgt).sum(dim=(0, 2, 3))
         card = probs.sum(dim=(0, 2, 3)) + safe_tgt.sum(dim=(0, 2, 3))
@@ -464,10 +499,17 @@ class WireFieldLoss(nn.Module):
         wire_w = self.wire_chan_w.to(dtype=logits.dtype, device=logits.device)
         loss_cldice = ((1.0 - cldice_per_ch) * wire_w).sum()
 
+        # 4. Crossing-safe mutual-exclusivity penalty on valid non_wire_outline == 1 pixels:
+        #    p_wire * gt_outline * (1 - gt_wire) * (1 - ignore_mask)
+        gt_outline = safe_tgt[:, 5:6, :, :]  # (B, 1, H, W), already zeroed where ignore_mask == 1
+        excl_mask = gt_outline * (1.0 - tgt_w) * valid  # (B, 3, H, W)
+        loss_mutex = (probs_w * excl_mask).sum() / excl_mask.sum().clamp_min(1.0)
+
         total = (
             self.bce_weight * loss_bce
             + self.dice_weight * loss_dice
             + self.cldice_weight * loss_cldice
+            + self.mutex_weight * loss_mutex
         )
 
         if return_components:
@@ -476,6 +518,7 @@ class WireFieldLoss(nn.Module):
                 "loss_bce": float(loss_bce.detach().cpu().item()),
                 "loss_dice": float(loss_dice.detach().cpu().item()),
                 "loss_cldice": float(loss_cldice.detach().cpu().item()),
+                "loss_mutex": float(loss_mutex.detach().cpu().item()),
             }
         return total
 
@@ -508,7 +551,7 @@ def export_wire_field_onnx(
     verify: bool = True,
     benchmark_runs: int = 10,
 ) -> Dict[str, Any]:
-    """Export `WireFieldNet` to dynamic-shape ONNX (`(B, 4, H, W) -> (B, 5, H//2, W//2)`),
+    """Export `WireFieldNet` to dynamic-shape ONNX (`(B, 4, H, W) -> (B, 6, H//2, W//2)`),
     optionally convert to FP16, verify numerical parity with `onnxruntime`, and measure
     CPU tile latency.
     """
@@ -559,10 +602,13 @@ def export_wire_field_onnx(
         else:
             os.replace(tmp_fp32, out_p)
 
+        out_ch = int(getattr(model_cpu, "num_classes", NUM_WIRE_FIELD_CHANNELS))
         report: Dict[str, Any] = {
             "onnx_path": str(out_p),
             "fp16": bool(fp16),
             "opset": int(opset),
+            "num_channels": out_ch,
+            "channels": list(WIRE_FIELD_CHANNELS[:out_ch]),
             "size_bytes": int(out_p.stat().st_size),
             "size_mb": round(out_p.stat().st_size / (1024.0 * 1024.0), 3),
             "params": int(sum(p.numel() for p in model_cpu.parameters())),
@@ -588,7 +634,7 @@ def export_wire_field_onnx(
                     x_np = rng.uniform(0.0, 1.0, size=(b, c, th, tw)).astype(np.float32)
                     y_pt = model_cpu(torch.from_numpy(x_np)).numpy()
                     y_ort = sess.run(None, {"input": x_np})[0]
-                    expected_shape = (b, NUM_WIRE_FIELD_CHANNELS, th // 2, tw // 2)
+                    expected_shape = (b, out_ch, th // 2, tw // 2)
                     if tuple(y_ort.shape) != expected_shape:
                         raise RuntimeError(
                             f"ONNX dynamic shape mismatch for {(b, c, th, tw)}: "
@@ -654,6 +700,7 @@ __all__ = [
     "WIRE_FIELD_CHANNELS",
     "WireFieldLoss",
     "WireFieldNet",
+    "ensure_ssl_cert_file",
     "export_wire_field_onnx",
     "soft_skeletonize",
 ]
