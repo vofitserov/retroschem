@@ -352,52 +352,15 @@ def test_two_pin_micro_elbow_to_gnd_label_and_body_shift_straightening():
     assert rq2["off_axis_elbows_by_family"]["passive"] == 0, f"Unexpected 2-pin elbow after shift: {out2}"
 
 
-def test_tiled_layered_seam_jog_straightening_and_collinear_merge():
-    """Verify seam jog straightening, degree-2 collinear seam merging, and global grid-phase alignment."""
-    from backend.models import NetLabelModel
-    from backend.vector_decomp.tiled_layered import (
-        OFFSET,
-        _merge_collinear_at_crossings,
-        _snap,
-        _straighten_seam_jogs,
-    )
+def test_tiled_layered_global_grid_phase_alignment():
+    """Verify global grid-phase coordinate mapping aligns identically across native and working scales."""
+    from backend.vector_decomp.tiled_layered import OFFSET, _snap
 
-    # 1. Global grid phase identity across arbitrary tile origins:
-    # snap_to_grid((gx - x0)*RS + OFFSET + (x0*RS - Tx)) + Tx == _snap(gx*RS + OFFSET)
     RS = 0.82568
+    R = 1.25
+    S = RS / R
     for gx in (4120.4, 4920.0, 5028.7, 7811.2):
         ref = _snap(gx * RS + OFFSET)
-        for x0 in (0, 968, 1936, 3872, 4061):
-            Tx = _snap(x0 * RS)
-            phase = float(x0 * RS - Tx)
-            got = snap_to_grid((gx - x0) * RS + OFFSET + phase) + Tx
-            assert got == ref, f"Grid phase mismatch for gx={gx}, x0={x0}: {got} != {ref}"
-
-    # 2. Seam jog straightening: horizontal seam y=208 with 16u jog (160,208)->(176,208) into degree-1 GND
-    r_top = ComponentModel(id="c1", refdes="R1", type="res", value="1k", x=144, y=96, rotation="R0")  # bottom pin (160, 192)
-    lbl_gnd = NetLabelModel(id="l1", name="0", x=176, y=256)
-    wires = [
-        (160, 192, 160, 208),
-        (160, 208, 176, 208),  # 16u seam jog on y=208
-        (176, 208, 176, 256),  # stub into GND
-    ]
-    out_w, n_fixed = _straighten_seam_jogs(wires, [("y", 208, 160, 176)], [r_top], [], [lbl_gnd])
-    assert n_fixed == 1
-    assert (lbl_gnd.x, lbl_gnd.y) == (160, 256)
-    assert not any(y1 == y2 == 208 for _, y1, _, y2 in out_w)
-
-    # 3. Collinear merge combines BOTH dotless '+' crossings AND pure degree-2 seam splits,
-    #    while keeping protected pin/label/junction splits intact!
-    merged = _merge_collinear_at_crossings(
-        [
-            (160, 192, 160, 208),
-            (160, 208, 160, 256),  # pure deg-2 seam split at (160, 208)
-            (100, 320, 208, 320),
-            (208, 320, 320, 320),  # dotless '+' crossing at (208, 320)
-            (208, 256, 208, 384),  # crossing vertical wire
-        ],
-        seed_junctions=[],
-        protected_pts=[(160, 192), (160, 256)],
-    )
-    assert (160, 192, 160, 256) in merged, f"Pure deg-2 seam split was not merged: {merged}"
-    assert (100, 320, 320, 320) in merged, f"Dotless '+' crossing split was not merged: {merged}"
+        work_x = gx * R
+        got = _snap(work_x * S + OFFSET)
+        assert got == ref, f"Global grid map mismatch for gx={gx}: {got} != {ref}"

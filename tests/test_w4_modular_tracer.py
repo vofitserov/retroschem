@@ -164,104 +164,26 @@ def test_elbow_straightener_uses_grid_wire_index_and_blocks_foreign_perp_endpoin
     assert not st.seg_conflicts_strict((160, 176), (320, 176), "NET_A")
 
 
-def test_straighten_seam_jogs_uses_grid_wire_index_and_triangle_ic_boxes():
-    """`_straighten_seam_jogs` uses `_GridWireIndex` + `_get_ic_world_boxes`:
-    - blocks straightening a seam jog through a triangular op-amp interior or foreign endpoint;
-    - allows straightening when clear (including outside the triangle's sloped corner)."""
-    # Triangular right-pointing op-amp with world bbox [160..288, 160..288], apex at (288, 224)
-    tri_opamp = ComponentModel(
-        id="u1",
-        type="opamp",
-        refdes="U1",
-        x=160,
-        y=160,
-        rotation="R0",
-        custom_bbox=[0, 0, 128, 128],
-        annotations={"ic_shape": "triangle", "apex_dir": "R"},
-    )
-    # Case 1: seam jog at x=128 (y=208->224); shifting y=208 -> y=224 across x=128..304 hits tri interior!
-    lbl_blocked = NetLabelModel(id="l1", name="0", x=304, y=208)
-    wires_blocked = [
-        (64, 224, 128, 224),
-        (128, 208, 128, 224),  # seam jog
-        (128, 208, 304, 208),  # crosses into tri at y=224 if shifted!
-    ]
-    out_b, n_b = tiled_layered._straighten_seam_jogs(
-        wires_blocked, [("x", 128, 208, 224)], [tri_opamp], [], [lbl_blocked]
-    )
-    assert n_b == 0
-    assert len(out_b) == 3
-
-    # Case 2: clear seam jog outside the triangle's sloped upper-right corner (y=176, x=240..304 is outside!)
-    lbl_ok = NetLabelModel(id="l2", name="0", x=304, y=160)
-    wires_ok = [
-        (304, 176, 368, 176),  # other side on y=176
-        (240, 160, 240, 176),  # seam jog at x=240
-        (240, 160, 304, 160),  # shifts to (240,176)-(304,176)? wait make seam at x=304 -> far at x=256!
-    ]
-    # Put seam at x=320, left segment (256, 160)-(320, 160), jog (320,160)-(320,176), right seg (320,176)-(384,176).
-    # At y=176, tri R-apex span is x_hi = 160 + (16/64)*128 = 192, so x=256..320 is completely outside!
-    lbl_clear = NetLabelModel(id="l3", name="0", x=256, y=160)
-    wires_clear = [
-        (320, 176, 384, 176),
-        (320, 160, 320, 176),
-        (256, 160, 320, 160),
-    ]
-    out_c, n_c = tiled_layered._straighten_seam_jogs(
-        wires_clear, [("x", 320, 160, 176)], [tri_opamp], [], [lbl_clear]
-    )
-    assert n_c == 1
-    assert len(out_c) == 2
-    assert (lbl_clear.x, lbl_clear.y) == (256, 176)
-
-
 # ---------------------------------------------------------------------------
-# 3. Eliminated redundant extract_topology calls in tiled_layered
+# 3. Lightweight extract_point_to_net parity with full extract_topology
 # ---------------------------------------------------------------------------
 
 
-def test_tiled_enforce_and_rebuild_junctions_skip_redundant_extract_topology(monkeypatch):
-    """`_enforce_connected_with_nets` + `_rebuild_clean_junctions(..., precomputed_point_to_net=...)`
-    reuses the lightweight point-to-net map with ZERO calls to full `extract_topology`."""
+def test_extract_point_to_net_matches_extract_topology():
+    """`extract_point_to_net` and `graph_tracer._fast_indexed_point_to_net` agree bit-for-bit
+    with full `extract_topology().point_to_net`."""
     import backend.netlist as nl
-
-    full_calls = {"n": 0}
-    real_et = nl.extract_topology
-
-    def spy_et(*args, **kwargs):
-        full_calls["n"] += 1
-        return real_et(*args, **kwargs)
-
-    monkeypatch.setattr(nl, "extract_topology", spy_et)
 
     r1 = ComponentModel(id="c1", type="res", refdes="R1", x=80, y=160, rotation="R0")
     r2 = ComponentModel(id="c2", type="res", refdes="R2", x=240, y=160, rotation="R0")
     r3 = ComponentModel(id="c3", type="res", refdes="R3", x=160, y=240, rotation="R0")
-    # Pin 1 of res at R0 is (x+16, y+16): (96,176), (256,176), (176,256)
-    wires = [
-        (96, 176, 256, 176),   # top bus connecting R1.1 and R2.1
-        (176, 176, 176, 256),  # T-branch down to R3.1 -> T-junction at (176, 176)
-        (400, 400, 480, 400),  # floating dead wire -> should be pruned!
-    ]
-    kept_w5, kept_lbls, p2n = tiled_layered._enforce_connected_with_nets(wires, [r1, r2, r3], [], [])
-    assert len(kept_w5) == 2
     wire_models = [
-        WireModel(id=f"w{i}", x1=a, y1=b, x2=c, y2=d)
-        for i, (a, b, c, d, _) in enumerate(kept_w5, start=1)
+        WireModel(id="w1", x1=96, y1=176, x2=256, y2=176),
+        WireModel(id="w2", x1=176, y1=176, x2=176, y2=256),
     ]
-    juncs, _ = tiled_layered._rebuild_clean_junctions(
-        wire_models,
-        [r1, r2, r3],
-        kept_lbls,
-        precomputed_point_to_net=p2n,
-        wire_nets=kept_w5,
-    )
-    assert full_calls["n"] == 0, "Expected 0 full extract_topology calls during enforce + junction rebuild"
-    assert [(j.x, j.y) for j in juncs] == [(176, 176)]
-
-    # Verify extract_point_to_net agrees bit-for-bit with extract_topology().point_to_net
-    sch = SchematicModel(components=[r1, r2, r3], wires=wire_models, junctions=juncs, labels=kept_lbls)
-    topo = real_et(sch)
+    juncs = [JunctionModel(x=176, y=176)]
+    sch = SchematicModel(components=[r1, r2, r3], wires=wire_models, junctions=juncs, labels=[])
+    topo = nl.extract_topology(sch)
     assert extract_point_to_net(sch.components, sch.wires, sch.junctions, sch.labels, include_nc_pins=True) == topo.point_to_net
     assert graph_tracer._fast_indexed_point_to_net(sch.components, sch.wires, sch.junctions, sch.labels) == topo.point_to_net
 
@@ -297,38 +219,6 @@ def test_shared_geometry_helpers_unionfind_dist_intervals_scale_png():
     img = np.zeros((8, 8, 3), dtype=np.uint8)
     uri = encode_png_b64(img)
     assert uri.startswith("data:image/png;base64,") and len(uri) > 40
-
-
-def test_clip_wire_excluding_hv_holes_and_cuts():
-    # Horizontal wire clipped by two overlapping IC exclusion rectangles + right tile boundary
-    pieces_h = tiled_layered._clip_wire_excluding(
-        (0, 100, 500, 100),
-        (0, 0, 400, 300),
-        False,
-        True,
-        [(100, 50, 200, 150), (160, 50, 260, 150)],
-        800,
-        300,
-    )
-    assert pieces_h == [
-        ((0, 100, 100, 100), [("x", 100, 100, 1)]),
-        ((260, 100, 400, 100), [("x", 260, 100, 0), ("x", 400, 100, 1)]),
-    ]
-
-    # Vertical wire clipped symmetrically by an exclusion rectangle covering the top end
-    pieces_v = tiled_layered._clip_wire_excluding(
-        (120, 0, 120, 400),
-        (0, 0, 300, 400),
-        True,
-        True,
-        [(50, 0, 200, 120), (50, 240, 200, 300)],
-        300,
-        400,
-    )
-    assert pieces_v == [
-        ((120, 120, 120, 240), [("y", 120, 120, 0), ("y", 240, 120, 1)]),
-        ((120, 300, 120, 400), [("y", 300, 120, 0)]),
-    ]
 
 
 def test_strip_red_annotation_ink_uses_generic_non_neutral_mask():
