@@ -1893,6 +1893,67 @@ def _fit_dip_pin_sequence(
         side_b = [ld for ld in side_b if id(ld) not in drop_ids]
         na, nb = len(side_a), len(side_b)
 
+    # Symmetric DIP sub-pitch stray-pin guard: when opposing DIP sides differ by
+    # exactly 1 pin, drop an unnumbered (or contradictory/duplicate-OCR) sub-pitch
+    # low-confidence insert on the longer side whose neighbors both align with
+    # opposite-side pins while the insert itself has no opposite-side partner.
+    if abs(na - nb) == 1 and min(na, nb) >= 2:
+        long_side, opp_side = (side_a, side_b) if na > nb else (side_b, side_a)
+        if len(long_side) >= 4:
+            hi_coords = [float(ld[axis_k]) for ld in long_side if float(ld.get("nn_conf") or 0.0) >= 0.55]
+            reg_pitch = _median_pin_pitch(hi_coords, min_diff=10.0, min_diffs=2, default=0.0, already_sorted=True)
+            if len(hi_coords) >= 3 and reg_pitch > 0.0:
+                opp_coords = [float(old[axis_k]) for old in opp_side]
+                align_tol = 0.30 * reg_pitch
+                sym_cands: List[Tuple[float, int]] = []
+                for i in range(1, len(long_side) - 1):
+                    ld = long_side[i]
+                    nnc = ld.get("nn_conf")
+                    if nnc is None:
+                        continue
+                    nnc_f = float(nnc)
+                    prev_ld, next_ld = long_side[i - 1], long_side[i + 1]
+                    prev_nnc = float(prev_ld.get("nn_conf") or 0.0)
+                    next_nnc = float(next_ld.get("nn_conf") or 0.0)
+                    if prev_nnc < 0.55 or next_nnc < 0.55:
+                        continue
+                    cur_ocr = ld.get("ocr_pin")
+                    if cur_ocr is not None:
+                        prev_ocr, next_ocr = prev_ld.get("ocr_pin"), next_ld.get("ocr_pin")
+                        consec_neighbors = (
+                            prev_ocr is not None
+                            and next_ocr is not None
+                            and abs(int(next_ocr) - int(prev_ocr)) == 1
+                        )
+                        dup_stronger_ocr = any(
+                            other is not ld
+                            and other.get("ocr_pin") == cur_ocr
+                            and float(other.get("nn_conf") or 0.0) > nnc_f + 0.15
+                            for other in long_side
+                        )
+                        if not (consec_neighbors or dup_stronger_ocr):
+                            continue
+                    span = float(next_ld[axis_k]) - float(prev_ld[axis_k])
+                    if span > 1.35 * reg_pitch:
+                        continue
+                    if not (nnc_f < 0.55 and nnc_f < min(prev_nnc, next_nnc) - 0.15):
+                        continue
+                    prev_c = float(prev_ld[axis_k])
+                    next_c = float(next_ld[axis_k])
+                    cur_c = float(ld[axis_k])
+                    prev_aligned = any(abs(prev_c - oc) <= align_tol for oc in opp_coords)
+                    next_aligned = any(abs(next_c - oc) <= align_tol for oc in opp_coords)
+                    self_aligned = any(abs(cur_c - oc) <= align_tol for oc in opp_coords)
+                    if prev_aligned and next_aligned and not self_aligned:
+                        sym_cands.append((nnc_f, id(ld)))
+                if sym_cands:
+                    sym_cands.sort(key=lambda item: item[0])
+                    sym_drop_id = sym_cands[0][1]
+                    leads[:] = [ld for ld in leads if id(ld) != sym_drop_id]
+                    side_a = [ld for ld in side_a if id(ld) != sym_drop_id]
+                    side_b = [ld for ld in side_b if id(ld) != sym_drop_id]
+                    na, nb = len(side_a), len(side_b)
+
     gap_a, pitch_a = _has_pitch_gap(side_a, axis_k)
     gap_b, pitch_b = _has_pitch_gap(side_b, axis_k)
     if na >= 2 and nb >= 2 and not (gap_a or gap_b):

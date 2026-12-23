@@ -70,6 +70,10 @@ EVAL_SUITES: Dict[str, Dict[str, Any]] = {
         "cmd": ["tools/coil_bench.py"],
         "description": "Frozen held-out real coil-winding benchmark (winding F1, 4-way orientation, 2/3/4-pin accuracy, pin error).",
     },
+    "wires": {
+        "cmd": ["tools/wire_audit.py", "--suite", "all"],
+        "description": "Wire tracing & routing audit across eval20, hires, and shifted HA1137 crops (open-pin buckets A/B/C, NET0xx labels, shift consistency).",
+    },
 }
 
 
@@ -109,8 +113,8 @@ def train_model(
 
 
 def run_eval(suite: str, extra_args: Sequence[str] = (), *, dry_run: bool = False) -> int:
-    """Run one or all frozen evaluation suites (`golden`, `eval20`, `val80`, `ports`, `transistors`, `coils`, `all`)."""
-    targets = ["golden", "eval20", "ports", "transistors", "coils"] if suite == "all" else [suite]
+    """Run one or all frozen evaluation suites (`golden`, `eval20`, `val80`, `ports`, `transistors`, `coils`, `wires`, `all`)."""
+    targets = ["golden", "eval20", "ports", "transistors", "coils", "wires"] if suite == "all" else [suite]
     for tgt in targets:
         if tgt not in EVAL_SUITES:
             raise ValueError(f"Unknown eval suite {tgt!r}; expected one of {sorted(EVAL_SUITES)} or 'all'")
