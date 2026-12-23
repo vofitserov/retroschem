@@ -48,9 +48,10 @@ def test_layer4_reuses_layer1_dotted_detection_without_rerunning(monkeypatch):
     cv2.line(gray, (240, 40), (240, 260), 0, 2)
     binary = np.where(gray < 180, 255, 0).astype(np.uint8)
 
-    bg = layers.extract_background_layer(gray, binary, detect_fn=detect_dotted_dashed_outlines)
-    assert len(bg.dotted_tracks) >= 1
-    assert np.count_nonzero(bg.dotted_mask) > 0
+    dd = detect_dotted_dashed_outlines(binary)
+    assert len(dd.tracks) >= 1
+    assert np.count_nonzero(dd.mask) > 0
+    clean_binary = np.where((binary > 0) & (dd.mask == 0), 255, 0).astype(np.uint8)
 
     calls = {"count": 0}
 
@@ -61,21 +62,21 @@ def test_layer4_reuses_layer1_dotted_detection_without_rerunning(monkeypatch):
     vg = VectorGraph(
         width=480,
         height=320,
-        avg_stroke_width=bg.stroke_width,
-        border_segments=list(bg.border_segments),
+        avg_stroke_width=2.0,
+        border_segments=list(dd.border_segments),
     )
     res = trace_pin_connectivity(
-        bg.clean_binary,
+        clean_binary,
         vg,
         [],
-        dotted_mask=bg.dotted_mask,
-        dotted_tracks=bg.dotted_tracks,
-        dotted_counts=bg.counts_by_kind,
+        dotted_mask=dd.mask,
+        dotted_tracks=dd.tracks,
+        dotted_counts=dd.counts_by_kind,
         detect_dotted_fn=spy_detect,
         prune_unanchored_segments=False,
     )
     assert calls["count"] == 0, f"Expected 0 redundant dotted detections in Layer 4, got {calls['count']}"
-    assert res.dotted_counts == bg.counts_by_kind
+    assert res.dotted_counts == dd.counts_by_kind
     # Dashed track at y=80 must not leak into traced H segments
     for seg in res.traced_segments:
         if seg.orient == "H":
@@ -121,14 +122,7 @@ def test_heal_wire_intersections_not_repeated_redundantly(monkeypatch):
 
     monkeypatch.setattr(layers, "heal_wire_intersections_across_mask", spy_heal)
 
-    # Layer 1: must call heal_wire_intersections_across_mask exactly once
-    bg = layers.extract_background_layer(gray, binary, detect_fn=detect_dotted_dashed_outlines)
-    assert heal_calls["count"] == 1, f"Expected 1 heal call in Layer 1, got {heal_calls['count']}"
-    # Vertical crossing wire must remain continuous through y=100 in both canvases
-    assert np.any(bg.clean_binary[98:103, 238:243] > 0)
-    assert np.any(bg.symbol_clean_binary[98:103, 238:243] > 0)
-
-    # Layer 2 with mocked OCR erasing a small patch over the horizontal wire at y=220
+    # Layer 2 (text extraction) with mocked OCR erasing a small patch over the horizontal wire at y=220
     def fake_extract_ocr_tokens(orig_gray, orig_binary, **kwargs):
         no_txt = orig_binary.copy()
         no_txt[216:225, 195:205] = 0  # breaks horizontal wire at x=195..204
@@ -145,14 +139,11 @@ def test_heal_wire_intersections_not_repeated_redundantly(monkeypatch):
         lambda: SimpleNamespace(text_remover_enable_pass2_cleanup=False),
     )
 
-    heal_calls["count"] = 0
-    tl = layers.extract_text_layer(bg, enable_ocr=True)
-    # When clean_binary == symbol_clean_binary, Layer 2 heals ONCE (instead of 3x!)
-    assert np.array_equal(bg.clean_binary, bg.symbol_clean_binary)
-    assert heal_calls["count"] == 1, f"Expected 1 heal call in Layer 2, got {heal_calls['count']}"
-    # Horizontal wire at y=220 must be healed continuously across x=195..204 in BOTH canvases
+    tl = layers.extract_text_layer(gray, binary, enable_ocr=True)
+    # Single-canvas text extraction heals ONCE (no duplicate Layer-3 vs Layer-4 heal pass!)
+    assert heal_calls["count"] == 1, f"Expected 1 heal call in extract_text_layer, got {heal_calls['count']}"
+    # Horizontal wire at y=220 must be healed continuously across x=195..204
     assert np.all(tl.no_text_binary[220, 194:206] > 0)
-    assert np.all(tl.symbol_no_text_binary[220, 194:206] > 0)
 
 
 # ---------------------------------------------------------------------------
@@ -321,8 +312,8 @@ def test_extract_components_layer_params_and_exception_logging(monkeypatch, capl
 
     gray = np.full((120, 160), 255, dtype=np.uint8)
     binary = np.zeros((120, 160), dtype=np.uint8)
-    bg = layers.extract_background_layer(gray, binary)
-    tl = layers.extract_text_layer(bg, enable_ocr=False)
+    bg = layers.BackgroundLayer.from_scan(gray, binary)
+    tl = layers.extract_text_layer(gray, binary, enable_ocr=False)
 
     with pytest.raises(TypeError, match="unexpected keyword argument"):
         layers.extract_components_layer(bg, tl, use_vision_model=False, bogus_flag=True)

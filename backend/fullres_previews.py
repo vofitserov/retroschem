@@ -1034,8 +1034,8 @@ def _render_layer_text_removed_fullres(
     ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> bytes:
     """
-    Render full-native-resolution clean text-removed grayscale schematic — the exact
-    dotted-outline-free & text-free image fed into component recognition (zero overlay boxes).
+    Render full-native-resolution clean text-masked grayscale schematic — the text-free,
+    dotted-lines-intact image fed into YOLOv11n-pose component recognition (zero overlay boxes).
     """
     cv2 = _get_cv2()
     h, w = gray.shape[:2]

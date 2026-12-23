@@ -9,7 +9,7 @@
  *   - Metadata, Gemini audit diff badges, searchable table, collapsible raw YOLO .txt copy
  */
 
-import { createLayeredConversionViewer } from "./layered_viewer.js";
+import { createLayeredConversionViewer } from "./layered_viewer.js?v=20261223b";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
@@ -696,7 +696,7 @@ function renderSummary(data) {
   } else {
     $("heroEyebrow").textContent = "Real Vintage Service Manuals · 14 Schematics · Pioneer · Yamaha · Toshiba";
     $("heroSubtitle").textContent =
-      "Browse every labeled real-schematic training tile across Pioneer, Yamaha, and Toshiba models, with synthetically generated datasets kept cleanly separate. Open any tile to inspect YOLO-Pose keypoints, Gemini audits, OCR text boxes, external ports, or live 5-stage conversion layers.";
+      "Browse every labeled real-schematic training tile across Pioneer, Yamaha, and Toshiba models, with synthetically generated datasets kept cleanly separate. Open any tile to inspect YOLO-Pose keypoints, Gemini audits, OCR text boxes, external ports, or the step-by-step live conversion pipeline.";
     $("kpiTotalLabel").textContent = "Real Schematic Tiles";
     $("kpiTotalSub").textContent = "Train, val & held-out eval";
     $("brandExplorerHeading").textContent = "Explore by Brand & Receiver Model";
@@ -1065,13 +1065,13 @@ function buildTileCard(item, index) {
 
   article.appendChild(btn);
 
-  // Quick-action footer bar with 1-click jump straight into Conversion & 5-Stage Layers
+  // Quick-action footer bar with 1-click jump straight into the step-by-step pipeline view
   const footer = el("div", "tile-card-footer");
-  footer.appendChild(el("span", "tile-card-footer-hint", "Ground-Truth Labels"));
-  const layersBtn = el("button", "tile-layers-btn", "5 Layers");
+  footer.appendChild(el("span", "tile-card-footer-hint", "Labeled Data"));
+  const layersBtn = el("button", "tile-layers-btn", "Pipeline");
   layersBtn.type = "button";
-  layersBtn.title = "Open live Conversion & 5-Stage Layers viewer for this tile";
-  layersBtn.setAttribute("aria-label", `Inspect 5-stage conversion layers for ${item.tile_id}`);
+  layersBtn.title = "Open step-by-step pipeline viewer for this tile";
+  layersBtn.setAttribute("aria-label", `Inspect pipeline steps for ${item.tile_id}`);
   layersBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     state.lastOpenerEl = layersBtn;
@@ -1390,18 +1390,48 @@ function ensureLayeredViewer() {
   layeredViewer = createLayeredConversionViewer({
     mode: "render",
     containerEl: $("inspectorLayeredWorkspace"),
-    defaultView: state.lastLayeredView || "all_layers",
+    defaultView: state.activeWorkspace === "layers" ? (state.lastLayeredView || "all_layers") : "labeled_data",
     showSummaryBar: true,
     showPartsDrawer: true,
     scrollToStageOnFocus: true,
+    customLayer: {
+      viewId: "labeled_data",
+      label: "Labeled Data",
+      title: "Ground-truth labeled data (YOLO-Pose, Gemini, External Ports, OCR)",
+      panelEl: $("inspectorSplit"),
+    },
     onViewChange: (mode) => {
+      if (mode === "labeled_data") {
+        state.activeWorkspace = "labels";
+        writeFiltersToUrl();
+        requestAnimationFrame(() => {
+          if (stage.width > 0 && stage.height > 0 && stage.isFit) {
+            stage.fit();
+          }
+        });
+        return;
+      }
       state.lastLayeredView = mode;
+      state.activeWorkspace = "layers";
+      writeFiltersToUrl();
+      ensureSymbolLibrary();
+      const targetId = state.activeItemId || state.currentDetail?.item_id;
+      const curJobId = layeredViewer?.getState()?.jobId;
+      if (targetId && curJobId !== `training:${targetId}` && !state.layersAbort) {
+        loadLayersForTile(targetId, { refresh: false });
+      } else {
+        requestAnimationFrame(() => layeredViewer?.resize());
+      }
     },
     onRerun: () => {
       const targetId = state.activeItemId || state.currentDetail?.item_id;
-      if (targetId) {
-        loadLayersForTile(targetId, { refresh: true });
+      if (!targetId) return;
+      if (state.activeWorkspace !== "layers") {
+        state.activeWorkspace = "layers";
+        syncWorkspaceUI();
+        writeFiltersToUrl();
       }
+      loadLayersForTile(targetId, { refresh: true });
     },
   });
   if (state.symbolLib) {
@@ -1440,18 +1470,13 @@ function buildGtSummaryFromDetail(detail) {
 }
 
 function syncWorkspaceUI() {
-  const isLayers = state.activeWorkspace === "layers";
-  $("inspectorSplit").hidden = isLayers;
-  $("inspectorLayeredWorkspace").hidden = !isLayers;
-
-  const wsTabs = $("inspectorWorkspaceTabs");
-  if (wsTabs) {
-    for (const tab of wsTabs.querySelectorAll(".seg-tab")) {
-      const active = tab.dataset.workspace === state.activeWorkspace;
-      tab.classList.toggle("active", active);
-      tab.setAttribute("aria-selected", active ? "true" : "false");
-    }
-  }
+  const viewer = ensureLayeredViewer();
+  $("inspectorLayeredWorkspace").hidden = false;
+  const targetView =
+    state.activeWorkspace === "layers"
+      ? state.lastLayeredView || "all_layers"
+      : "labeled_data";
+  viewer.setViewMode(targetView, { silent: true });
 }
 
 function setInspectorWorkspace(nextWorkspace, { skipFetch = false } = {}) {
@@ -1517,8 +1542,8 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
   viewer.setLoading(
     true,
     refresh
-      ? "Re-running live YOLOv11n-pose + OCR + 5-stage wire tracer…"
-      : "Running live YOLOv11n-pose + OCR + 5-stage wire tracer…"
+      ? "Re-running live YOLOv11n-pose + OCR + step-by-step wire tracer…"
+      : "Running live YOLOv11n-pose + OCR + step-by-step wire tracer…"
   );
 
   try {
@@ -1566,7 +1591,7 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (state.activeItemId !== itemId) return;
-    viewer.setError(`Could not compute 5-stage layers: ${err.message || err}`, () => {
+    viewer.setError(`Could not compute pipeline layers: ${err.message || err}`, () => {
       loadLayersForTile(itemId, { refresh });
     });
   } finally {
@@ -1608,6 +1633,13 @@ async function openInspectorById(itemId, summaryItem = null, opts = {}) {
 
   if (opts.initialWorkspace === "layers" || opts.initialWorkspace === "labels") {
     state.activeWorkspace = opts.initialWorkspace;
+  }
+  const viewer = ensureLayeredViewer();
+  if (viewer.getState().jobId !== `training:${itemId}`) {
+    viewer.reset();
+  }
+  if (summaryItem) {
+    viewer.setGroundTruthSummary(buildGtSummaryFromDetail(summaryItem));
   }
   syncWorkspaceUI();
 
@@ -1723,6 +1755,7 @@ function applyInspectorDetail(detail) {
 
   const rawUrl = detail.overlay_urls?.raw || detail.image_url || "";
   $("btnOpenRawImg").href = rawUrl || "#";
+  layeredViewer?.setGroundTruthSummary(buildGtSummaryFromDetail(detail));
 
   // Edit & Revert header buttons
   const editableLayers = getEditableLayers(detail);
@@ -4818,26 +4851,7 @@ function wireEvents() {
     }
   });
 
-  // Inspector Workspace Switcher (Ground-Truth Labels vs Conversion & 5-Stage Layers)
-  const wsTabs = $("inspectorWorkspaceTabs");
-  if (wsTabs) {
-    wsTabs.addEventListener("click", (e) => {
-      const tab = e.target.closest(".seg-tab");
-      if (!tab || tab.hidden || tab.disabled) return;
-      setInspectorWorkspace(tab.dataset.workspace);
-    });
-    wsTabs.addEventListener("keydown", (e) => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      const tabs = [...wsTabs.querySelectorAll(".seg-tab")].filter((t) => !t.hidden && !t.disabled);
-      const i = tabs.indexOf(document.activeElement);
-      if (i < 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const next = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
-      next.focus();
-      setInspectorWorkspace(next.dataset.workspace);
-    });
-  }
+  // Unified viewer owns the tablist (including the separate Labeled Data layer tab).
 
   $("btnPrevTile").addEventListener("click", () => {
     if (state.currentIndex > 0) openInspectorAtIndex(state.currentIndex - 1);

@@ -775,26 +775,16 @@ def convert_gt_label_to_objects(
 
 def make_runtime_no_text_gray(bgr: np.ndarray, label: Dict[str, Any], objs: Sequence[Dict[str, Any]]) -> np.ndarray:
     """
-    Fast deterministic simulation of Layer 1 (`extract_background_layer` dash-dot/dotted
-    border removal) + Layer 2 (`text_layer.no_text_gray` text erasure):
-      - Runs real Layer 1 `extract_background_layer` (`symbol_clean_gray`) so dash-dot PCB
-        borders running through `ext_port` circles are erased identically to runtime!
+    Fast deterministic simulation of Step 2 (`text_layer.no_text_gray` text erasure):
+      - Keeps dotted/dashed outlines intact (matching runtime, where outlines are segmented
+        post-YOLO by 6-ch `wire_field.onnx` rather than erased before YOLO).
       - Erases GT text regions (`texts[]`) while preserving long horizontal/vertical wire
         lines AND never erasing `cap_plus` marks or non-IC component bodies.
       - Naturally erases digits inside IC pin badges -> real erased-badge hard negatives!
     """
-    from backend.vector_decomp import layers as L
-
     orig_gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr.copy()
     H, W = orig_gray.shape[:2]
-    try:
-        binary = cv2.adaptiveThreshold(
-            orig_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 12
-        )
-        bg = L.extract_background_layer(orig_gray, binary, bgr=bgr if bgr.ndim == 3 else None)
-        gray = bg.symbol_clean_gray if bg.symbol_clean_gray is not None else bg.clean_gray
-    except Exception:
-        gray = orig_gray
+    gray = orig_gray
     paper = int(np.clip(np.percentile(gray, 90), 235, 255))
 
     # Build a dark-ink mask and identify long H/V wires to protect during text erasure

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetroSchem — Unified Training Data Explorer</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/css/layered_viewer.css" />
-  <link rel="stylesheet" href="/training.css" />
+  <link rel="stylesheet" href="/css/layered_viewer.css?v=20261223b" />
+  <link rel="stylesheet" href="/training.css?v=20261223b" />
 </head>
 <body>
   <a class="skip-link" href="#mainContent">Skip to training tiles</a>
@@ -47,7 +47,7 @@
           <div id="heroEyebrow" class="eyebrow">Real Vintage Service Manuals &middot; 14 Schematics &middot; Pioneer &middot; Yamaha &middot; Toshiba</div>
           <h1 id="trainingHeading">Training Data Explorer</h1>
           <p id="heroSubtitle" class="hero-sub">
-            Browse every labeled real-schematic training tile across Pioneer, Yamaha, and Toshiba models, with synthetically generated datasets kept cleanly separate. Open any tile to inspect YOLO-Pose keypoints, Gemini audits, OCR text boxes, external ports, or live 5-stage conversion layers.
+            Browse every labeled real-schematic training tile across Pioneer, Yamaha, and Toshiba models, with synthetically generated datasets kept cleanly separate. Open any tile to inspect YOLO-Pose keypoints, Gemini audits, OCR text boxes, external ports, or the step-by-step live conversion pipeline.
           </p>
         </div>
 
@@ -268,15 +268,6 @@
           </div>
         </div>
 
-        <div id="inspectorWorkspaceTabs" class="seg-tabs inspector-workspace-tabs" role="tablist" aria-label="Inspector workspace">
-          <button type="button" class="seg-tab active" data-workspace="labels" role="tab" aria-selected="true">
-            Ground-Truth Labels
-          </button>
-          <button type="button" class="seg-tab seg-tab-layers" data-workspace="layers" role="tab" aria-selected="false">
-            Conversion &amp; 5-Stage Layers <span class="tab-pill">5</span>
-          </button>
-        </div>
-
         <div class="inspector-header-right">
           <span id="unsavedBadge" class="badge badge-unsaved" hidden>Unsaved changes</span>
           <button id="btnRevertOriginal" type="button" class="btn btn-danger-ghost btn-xs" hidden title="Restore original unedited labels from .bak backup">Revert Original</button>
@@ -470,13 +461,13 @@
         </aside>
       </div>
 
-      <!-- Conversion & 5-Stage Layers Workspace (mounted from shared /js/layered_viewer.js) -->
-      <div id="inspectorLayeredWorkspace" class="inspector-layered-workspace" hidden role="tabpanel" aria-label="Conversion and 5-stage detection layers"></div>
+      <!-- Unified Viewer Workspace (shared Storefront /js/layered_viewer.js + separate Labeled Data layer) -->
+      <div id="inspectorLayeredWorkspace" class="inspector-layered-workspace" aria-label="Unified pipeline and labeled data viewer"></div>
     </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="/js/training.js"></script>
+  <script type="module" src="/js/training.js?v=20261223b"></script>
 </body>
 </html>

@@ -22,21 +22,155 @@ let _instanceSeq = 0;
 const DEFAULT_HUD_HINT =
   "Scroll to zoom · Drag canvas to pan · Click any component to inspect";
 
+/**
+ * Exact runtime execution order of the RetroSchem pipeline (Steps 1 -> 6).
+ * Note: `meta.layers.catalog` preserves legacy `stage` 1..5 IDs for API compatibility;
+ * the UI always orders tabs, gallery cards, accordions, and Prev/Next stepping by this array.
+ */
+export const PIPELINE_STEPS = Object.freeze([
+  {
+    step: 1,
+    viewId: "original",
+    catalogId: null,
+    short: "Scan",
+    title: "Original Scan",
+    inputShort: "Uploaded image · no erasure",
+    input: "Uploaded image (deskewed / cropped; neither text nor dotted lines are removed)",
+    engine: "Preprocess only (outline removal deferred)",
+    diagnose: "Check scan contrast, skew, DPI, or clipping before any model runs.",
+  },
+  {
+    step: 2,
+    viewId: "layer_text",
+    catalogId: "layer_text",
+    short: "OCR",
+    title: "Text & OCR",
+    inputShort: "Original scan · dotted lines intact",
+    input: "Original grayscale scan (dotted lines & text intact)",
+    engine: "Multi-orientation OCR (H / V) + wire-safe text masker",
+    diagnose: "Missing or misread RefDes, values, or vertical labels start here. Magenta marks glyphs masked out for Step 3's YOLO input.",
+    auxView: { viewId: "layer_text_removed", label: "Inspect text-masked input" },
+  },
+  {
+    step: 3,
+    viewId: "layer_components",
+    catalogId: "layer_components",
+    short: "Components",
+    title: "Components & Topology",
+    inputShort: "Text-masked gray · dotted lines intact",
+    input: "Text-masked grayscale (dotted lines intact); IC pin digits & external ports read original scan",
+    engine: "YOLOv11n-pose + fusion + IC pin reader + external ports",
+    diagnose: "Missing symbols, wrong class/rotation, or misplaced pins/junctions start here. Toggle the text-masked input to check if OCR erasure clipped a symbol.",
+    auxView: { viewId: "layer_text_removed", label: "Raw YOLO input (text-masked)" },
+  },
+  {
+    step: 4,
+    viewId: "layer_background",
+    catalogId: "layer_background",
+    short: "Outlines (NN)",
+    title: "Neural Non-Wire Outlines",
+    inputShort: "Original BGR + body masks · soft-blocked",
+    input: "Original BGR scan + Step 3 component body masks (cached once for Step 5)",
+    engine: "wire_field.onnx (6-ch CNN, ch 5 non_wire_outline)",
+    diagnose: "Runs AFTER YOLO — never erased before OCR or YOLO. Check if a real wire was wrongly highlighted orange (false block) or a dashed border / shield box was missed.",
+  },
+  {
+    step: 5,
+    viewId: "layer_lines",
+    catalogId: "layer_lines",
+    short: "Wire Tracing",
+    title: "Wire Tracing & Nets",
+    inputShort: "Cached 6-ch wire_field + text-masked binary",
+    input: "Cached 6-ch wire_field probabilities (directional outline soft-blocking) + text-masked binary + external ports",
+    engine: "Soft-cost 2-layer Dijkstra + Kruskal + Steiner A* router",
+    diagnose: "Unwired pins, shorts across dashed dividers/crossings, or wrong net merges start here.",
+    auxView: { viewId: "wires", label: "Wire-only overlay" },
+  },
+  {
+    step: 6,
+    viewId: "detections",
+    catalogId: "detections",
+    short: "Labeling",
+    title: "Labeled Schematic",
+    inputShort: "Components + OCR + routed nets",
+    input: "Step 3 components + Step 2 OCR tokens + Step 5 routed nets",
+    engine: "Proximity RefDes / value / part-# association (zero auto-numbers)",
+    diagnose: "Wrong RefDes or value attached to a component (when Step 2 OCR read it correctly) starts here.",
+    auxView: { viewId: "schematic", label: "Open schematic →" },
+  },
+]);
+
+const AUX_STEP_VIEWS = Object.freeze({
+  layer_text_removed: {
+    badge: "STEP 2 → 3 INPUT",
+    title: "Text-Masked Grayscale (no_text_gray)",
+    defaultParent: "layer_components",
+    input: "Original grayscale minus OCR-masked glyphs (wires healed; dotted/dashed lines intact)",
+    engine: "Used by YOLOv11n-pose (Step 3) and analytical wire cost field (Step 5) — NOT used by OCR, IC pins, or 6-ch wire_field.onnx",
+    diagnose: "Check whether text masking accidentally erased part of a resistor, capacitor, or wire.",
+    prevView: { viewId: "layer_text", label: "← Step 2: OCR" },
+    nextView: { viewId: "layer_components", label: "Step 3: Components →" },
+  },
+  wires: {
+    badge: "STEP 5 OVERLAY",
+    title: "Traced Wire Graph",
+    defaultParent: "layer_lines",
+    input: "Original scan + Step 5 traced segments, junctions & crossings",
+    engine: "Soft-cost 2-layer wire tracer",
+    diagnose: "Compare traced wire centerlines directly against the underlying scan ink.",
+    prevView: { viewId: "layer_lines", label: "← Step 5: Wire Tracing" },
+    nextView: { viewId: "detections", label: "Step 6: Labeling →" },
+  },
+});
+
+const EXECUTION_CATALOG_ORDER = Object.freeze([
+  "layer_text",
+  "layer_components",
+  "layer_background",
+  "layer_lines",
+  "detections",
+]);
+
+function getExecutionStepNum(catalogId) {
+  const found = PIPELINE_STEPS.find((s) => s.catalogId === catalogId || s.viewId === catalogId);
+  return found ? found.step : 99;
+}
+
+function orderCatalogForExecution(catalog) {
+  const list = Array.isArray(catalog) ? [...catalog] : [];
+  list.sort((a, b) => {
+    const ia = EXECUTION_CATALOG_ORDER.indexOf(a?.id);
+    const ib = EXECUTION_CATALOG_ORDER.indexOf(b?.id);
+    const ra = ia === -1 ? 99 : ia;
+    const rb = ib === -1 ? 99 : ib;
+    return ra - rb;
+  });
+  return list;
+}
+
+function isNeuralOutlinesSummary(summary) {
+  if (!summary || typeof summary !== "object") return false;
+  if (summary.neural_outlines_used) return true;
+  const cbk = summary.counts_by_kind || {};
+  return Object.prototype.hasOwnProperty.call(cbk, "neural_outline") && Number(cbk.neural_outline) >= 0;
+}
+
 export const LAYER_LEGENDS = Object.freeze({
   layer_background: [
-    { sw: "sw-red", label: "Dotted Outline Masked" },
-    { sw: "sw-purple", label: "Border / Excluded Block" },
-    { sw: "sw-green", label: "Healed Wire Intersection" },
+    { sw: "sw-orange", label: "Non-Wire Outline (NN soft-blocked)" },
+    { sw: "sw-teal", label: "Untouched Circuit Ink" },
+    { sw: "sw-purple", label: "Excluded Non-Circuit Block" },
   ],
   layer_text: [
-    { sw: "sw-blue", label: "Horizontal OCR (H)" },
-    { sw: "sw-purple", label: "Vertical OCR (V)" },
-    { sw: "sw-green", label: "Assigned to Part" },
-    { sw: "sw-yellow", label: "Note / Unassigned" },
+    { sw: "sw-blue", label: "RefDes" },
+    { sw: "sw-green", label: "Nominal Value" },
+    { sw: "sw-purple", label: "Part # / IC" },
+    { sw: "sw-orange", label: "Voltage / Port" },
+    { sw: "sw-magenta", label: "Masked for YOLO Input" },
   ],
   layer_text_removed: [
-    { sw: "sw-teal", label: "Clean Text-Free Input to Component Recognition" },
-    { sw: "sw-green", label: "Wires & Intersections Preserved" },
+    { sw: "sw-teal", label: "Text-Masked Grayscale (YOLO Input Only)" },
+    { sw: "sw-green", label: "Dotted Lines & Wires Intact" },
   ],
   layer_components: [
     { sw: "sw-blue", label: "Component" },
@@ -49,7 +183,9 @@ export const LAYER_LEGENDS = Object.freeze({
   layer_lines: [
     { sw: "sw-teal", label: "Connected Net Wire" },
     { sw: "sw-green", label: "Junction Node" },
-    { sw: "sw-yellow", label: "Pin / Port Terminal" },
+    { sw: "sw-red", label: "Insulated Crossing" },
+    { sw: "sw-purple", label: "External Port" },
+    { sw: "sw-orange", label: "Soft-Blocked Outline" },
   ],
   wires: [
     { sw: "sw-teal", label: "Traced Wire Segment" },
@@ -57,7 +193,7 @@ export const LAYER_LEGENDS = Object.freeze({
     { sw: "sw-red", label: "Insulated Crossing" },
   ],
   detections: [
-    { sw: "sw-blue", label: "Component" },
+    { sw: "sw-blue", label: "Labeled Component" },
     { sw: "sw-yellow", label: "Pin Keypoint" },
     { sw: "sw-orange", label: "Cap (+) / Variable" },
     { sw: "sw-green", label: "Junction" },
@@ -242,8 +378,9 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
     {
       id: "layer_background",
       stage: 1,
-      title: "Background & Dotted Outlines",
-      short_label: "Background",
+      execution_step: 4,
+      title: "Neural Non-Wire Outlines",
+      short_label: "Outlines (NN)",
       preview_key: "layer_background",
       item_count:
         (bg.dotted_tracks || 0) + (bg.border_segments || 0) + (bg.excluded_blocks || 0),
@@ -255,14 +392,16 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
         counts_by_kind: bg.counts_by_kind || {},
         healed_intersections: bg.healed_intersections ?? 0,
         stroke_width: bg.stroke_width ?? 2.0,
+        neural_outlines_used: isNeuralOutlinesSummary(bg),
       },
       items: [],
     },
     {
       id: "layer_text",
       stage: 2,
-      title: "Text & OCR Labels",
-      short_label: "Text",
+      execution_step: 2,
+      title: "Text & OCR",
+      short_label: "OCR",
       preview_key: "layer_text",
       item_count: textItems.length || (tx.token_count ?? meta.ocr_tokens_detected ?? 0),
       summary: {
@@ -355,11 +494,20 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
 function getLayerCardMiniChips(layer) {
   const s = layer.summary || {};
   if (layer.id === "layer_background") {
-    return [
-      { text: `${s.dotted_tracks ?? 0} dotted`, tone: "" },
-      { text: `${s.excluded_blocks ?? 0} blocks`, tone: "" },
-      { text: `${s.healed_intersections ?? 0} healed`, tone: "hi-green" },
+    const neural = isNeuralOutlinesSummary(s);
+    const trCnt = Number(s.dotted_tracks ?? 0);
+    const chips = [
+      { text: neural ? "6-ch NN" : "Fallback", tone: neural ? "hi-teal" : "" },
+      { text: `${trCnt} ${trCnt === 1 ? "track" : "tracks"}`, tone: trCnt > 0 ? "hi-orange" : "" },
     ];
+    if ((s.dotted_pixels_masked ?? 0) > 0) {
+      chips.push({ text: `${Number(s.dotted_pixels_masked).toLocaleString()} px soft-blocked`, tone: "" });
+    } else if ((s.excluded_blocks ?? 0) > 0) {
+      chips.push({ text: `${s.excluded_blocks} blocks`, tone: "hi-purple" });
+    } else {
+      chips.push({ text: "No outlines", tone: "" });
+    }
+    return chips;
   }
   if (layer.id === "layer_text") {
     const bd = s.by_direction || {};
@@ -410,18 +558,19 @@ function getLayerCardMiniChips(layer) {
 function getLayerMetricPills(layer) {
   const s = layer.summary || {};
   if (layer.id === "layer_background") {
-    return [
-      { label: "Dotted Tracks", value: s.dotted_tracks ?? 0, tone: "tone-teal" },
+    const neural = isNeuralOutlinesSummary(s);
+    const pills = [
+      { label: "Mode", value: neural ? "6-ch Neural" : "Off / Legacy", tone: neural ? "tone-teal" : "" },
+      { label: "Outline Tracks", value: s.dotted_tracks ?? 0, tone: "tone-teal" },
       { label: "Border Segs", value: s.border_segments ?? 0 },
-      {
-        label: "Excluded Blocks",
-        value: s.excluded_blocks ?? 0,
-        tone: (s.excluded_blocks ?? 0) > 0 ? "tone-purple" : "",
-      },
-      { label: "Healed Crossings", value: s.healed_intersections ?? 0, tone: "tone-green" },
-      { label: "Pixels Masked", value: (s.dotted_pixels_masked ?? 0).toLocaleString() },
+      { label: "Soft-Blocked px", value: (s.dotted_pixels_masked ?? 0).toLocaleString() },
+      { label: "Excluded Blocks", value: s.excluded_blocks ?? 0, tone: (s.excluded_blocks ?? 0) > 0 ? "tone-purple" : "" },
       { label: "Stroke", value: `${s.stroke_width ?? 2}px` },
     ];
+    if (!neural && (s.healed_intersections ?? 0) > 0) {
+      pills.push({ label: "Healed Crossings", value: s.healed_intersections, tone: "tone-green" });
+    }
+    return pills;
   }
   if (layer.id === "layer_text") {
     const bd = s.by_direction || {};
@@ -503,7 +652,7 @@ function getSubFiltersForLayer(layer) {
       { key: "all", label: "All", count: arr.length },
       {
         key: "dotted_track",
-        label: "Dotted Tracks",
+        label: "Outline Tracks",
         count: arr.filter((i) => i.kind === "dotted_track").length,
       },
       {
@@ -664,8 +813,8 @@ function buildLayerTableHtml(
       rows,
       items.length,
       q
-        ? "No background outlines match your search."
-        : "Clean scan — no dotted circuit outlines or excluded blocks detected."
+        ? "No non-wire outlines match your search."
+        : "No non-wire outlines or excluded blocks detected."
     );
   }
 
@@ -945,8 +1094,14 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
   const uid = ++_instanceSeq;
   const showSummaryBar = Boolean(options.showSummaryBar);
   const showPartsDrawer = options.showPartsDrawer !== false;
+  const customLayer = options.customLayer && options.customLayer.viewId ? options.customLayer : null;
   const searchId = `lvSearchInput_${uid}`;
   const titleId = `lvContentsTitle_${uid}`;
+  const customTabHtml = customLayer
+    ? `
+          <span class="tab-sep" aria-hidden="true"></span>
+          <button type="button" class="seg-tab seg-tab-gt" data-view="${escapeHtml(customLayer.viewId)}" role="tab" aria-selected="false" tabindex="-1" title="${escapeHtml(customLayer.title || customLayer.label)}">${escapeHtml(customLayer.label)}</button>`
+    : "";
 
   const summaryHtml = showSummaryBar
     ? `
@@ -958,7 +1113,7 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
         </div>
         <div class="lv-summary-right">
           <span class="lv-summary-pill" data-lv="summaryMeta" hidden></span>
-          <button type="button" class="btn btn-secondary btn-xs" data-lv="btnRerun" title="Force fresh CV/OCR 5-stage pipeline execution (bypass cache)">
+          <button type="button" class="btn btn-secondary btn-xs" data-lv="btnRerun" title="Force fresh step-by-step CV/OCR pipeline execution (bypass cache)">
             Re-run Detection
           </button>
         </div>
@@ -990,17 +1145,16 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
     <div class="viewer-panel lv-root" data-lv="root">
       ${summaryHtml}
       <div class="viewer-toolbar" data-lv="toolbar">
-        <div class="seg-tabs viewer-layer-tabs" data-lv="viewModeTabs" role="tablist" aria-label="Schematic representation and detection layers">
-          <button type="button" class="seg-tab active" data-view="schematic" role="tab" aria-selected="true">Rendered Schematic</button>
-          <button type="button" class="seg-tab seg-tab-layers" data-view="all_layers" role="tab" aria-selected="false">All Layers</button>
-          <button type="button" class="seg-tab" data-view="layer_background" role="tab" aria-selected="false" title="Background &amp; Dotted Outlines">Background</button>
-          <button type="button" class="seg-tab" data-view="layer_text" role="tab" aria-selected="false" title="Text &amp; OCR Labels">Text</button>
-          <button type="button" class="seg-tab" data-view="layer_text_removed" role="tab" aria-selected="false" title="Text Removed — Clean schematic image fed into component recognition">Text Removed</button>
-          <button type="button" class="seg-tab" data-view="layer_components" role="tab" aria-selected="false" title="Components, Polarity &amp; Topology">Components</button>
-          <button type="button" class="seg-tab" data-view="layer_lines" role="tab" aria-selected="false" title="Connected Wire Lines &amp; Nets">Lines</button>
-          <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false" title="Final Annotated Symbols &amp; Pins">Symbols</button>
-          <button type="button" class="seg-tab" data-view="wires" role="tab" aria-selected="false" title="Traced Wire Graph">Wire Graph</button>
-          <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false" title="Original Scan">Original Scan</button>
+        <div class="seg-tabs viewer-layer-tabs" data-lv="viewModeTabs" role="tablist" aria-label="Algorithm pipeline steps and rendered schematic">
+          <button type="button" class="seg-tab active" data-view="schematic" role="tab" aria-selected="true" tabindex="0">Schematic</button>
+          <button type="button" class="seg-tab seg-tab-layers" data-view="all_layers" role="tab" aria-selected="false" tabindex="-1">All Steps</button>
+          <span class="tab-sep" aria-hidden="true"></span>
+          <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false" tabindex="-1" title="Step 1: Original deskewed scan (no dotted lines or text removed)"><span class="step-num">1</span>Scan</button>
+          <button type="button" class="seg-tab" data-view="layer_text" role="tab" aria-selected="false" tabindex="-1" title="Step 2: Multi-orientation OCR on original scan + wire-safe text mask"><span class="step-num">2</span>OCR</button>
+          <button type="button" class="seg-tab" data-view="layer_components" role="tab" aria-selected="false" tabindex="-1" title="Step 3: YOLOv11n-pose on text-masked grayscale (dotted lines intact) + IC pins &amp; ports"><span class="step-num">3</span>Components</button>
+          <button type="button" class="seg-tab" data-view="layer_background" role="tab" aria-selected="false" tabindex="-1" title="Step 4: Post-YOLO 6-ch wire_field.onnx non-wire outline segmentation (soft-blocked, never erased before OCR/YOLO)"><span class="step-num">4</span>Outlines (NN)</button>
+          <button type="button" class="seg-tab" data-view="layer_lines" role="tab" aria-selected="false" tabindex="-1" title="Step 5: Crossing-aware wire tracing fusing cached 6-ch wire_field + text-masked binary"><span class="step-num">5</span>Wire Tracing</button>
+          <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false" tabindex="-1" title="Step 6: Final RefDes, nominal value, part # &amp; net association"><span class="step-num">6</span>Labeling</button>${customTabHtml}
         </div>
 
         <div class="viewer-toolbar-right">
@@ -1024,17 +1178,19 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
         </div>
       </div>
 
+      <div class="lv-step-banner" data-lv="stepBanner" hidden></div>
+
       <div class="viewer-stage" data-lv="viewerStage">
         <div class="lv-state-overlay" data-lv="loadingOverlay" hidden role="status" aria-live="polite">
           <div class="lv-loading-pill">
             <div class="lv-spinner" aria-hidden="true"></div>
-            <span data-lv="loadingMessage">Running 5-stage detection pipeline…</span>
+            <span data-lv="loadingMessage">Running detection pipeline…</span>
           </div>
         </div>
 
         <div class="lv-state-overlay is-error" data-lv="errorOverlay" hidden role="alert">
           <div class="lv-error-card">
-            <strong>Unable to run 5-stage conversion</strong>
+            <strong>Unable to run conversion pipeline</strong>
             <p data-lv="errorMessage"></p>
             <button type="button" class="btn btn-secondary btn-xs" data-lv="btnRetry">Retry</button>
           </div>
@@ -1054,10 +1210,10 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
         <div class="all-layers-wrap" data-lv="allLayersWrap" hidden>
           <div class="all-layers-head">
             <div>
-              <strong>All 5 Detection Layers</strong>
-              <span class="muted">Click any layer card to zoom at native resolution and inspect every detected item.</span>
+              <strong>Algorithm Pipeline &mdash; Step by Step (1 &rarr; 6)</strong>
+              <span class="muted">Ordered by actual execution. Dotted lines are not erased before OCR or YOLO; they are soft-blocked in Step 4. Click any step to zoom and diagnose failures.</span>
             </div>
-            <span data-lv="allLayersSummaryBadge" class="status-badge badge-teal">5 Layers</span>
+            <span data-lv="allLayersSummaryBadge" class="status-badge badge-teal">6 Steps</span>
           </div>
           <div data-lv="allLayersGrid" class="all-layers-grid"></div>
         </div>
@@ -1078,20 +1234,20 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
       <section class="layer-contents-panel" data-lv="layerContentsPanel" aria-labelledby="${titleId}">
         <div class="layer-contents-head">
           <div class="layer-contents-title-row">
-            <span data-lv="layerContentsStagePill" class="stage-pill">ALL 5</span>
+            <span data-lv="layerContentsStagePill" class="stage-pill">STEPS 2–6</span>
             <div>
-              <h3 id="${titleId}" data-lv="layerContentsTitle">Detection Layers &amp; Contents</h3>
-              <p data-lv="layerContentsSubtitle" class="muted">Inspect what each of the 5 vision &amp; topology stages detected.</p>
+              <h3 id="${titleId}" data-lv="layerContentsTitle">Pipeline Step Contents</h3>
+              <p data-lv="layerContentsSubtitle" class="muted">Inspect what each execution step produced to isolate where a failure starts.</p>
             </div>
           </div>
           <div class="layer-contents-controls">
-            <div data-lv="layerQuickJump" class="layer-quick-jump" role="group" aria-label="Jump to detection layer">
+            <div data-lv="layerQuickJump" class="layer-quick-jump" role="group" aria-label="Jump to pipeline step">
               <button type="button" class="lq-btn active" data-jump="all_layers">All</button>
-              <button type="button" class="lq-btn" data-jump="layer_background">Background</button>
-              <button type="button" class="lq-btn" data-jump="layer_text">Text</button>
-              <button type="button" class="lq-btn" data-jump="layer_components">Components</button>
-              <button type="button" class="lq-btn" data-jump="layer_lines">Lines</button>
-              <button type="button" class="lq-btn" data-jump="detections">Final</button>
+              <button type="button" class="lq-btn" data-jump="layer_text">2. OCR</button>
+              <button type="button" class="lq-btn" data-jump="layer_components">3. Components</button>
+              <button type="button" class="lq-btn" data-jump="layer_background">4. Outlines (NN)</button>
+              <button type="button" class="lq-btn" data-jump="layer_lines">5. Wire Tracing</button>
+              <button type="button" class="lq-btn" data-jump="detections">6. Labeling</button>
             </div>
             <search class="layer-search-wrap">
               <label for="${searchId}" class="sr-only">Filter detected items</label>
@@ -1135,6 +1291,8 @@ export function createLayeredConversionViewer(options = {}) {
     options.mode ||
     (options.rootEl?.querySelector?.('[data-lv="viewerStage"]') ? "bind" : "render");
 
+  const customLayer = options.customLayer && options.customLayer.viewId ? options.customLayer : null;
+
   let rootEl;
   if (mode === "bind") {
     rootEl = options.rootEl || options.containerEl;
@@ -1150,10 +1308,20 @@ export function createLayeredConversionViewer(options = {}) {
     rootEl = renderLayeredViewerMarkup(host, {
       showSummaryBar: options.showSummaryBar,
       showPartsDrawer: options.showPartsDrawer,
+      customLayer,
     });
   }
 
   const q = (name) => rootEl.querySelector(`[data-lv="${name}"]`);
+
+  if (customLayer?.panelEl) {
+    const stageAnchor = q("viewerStage");
+    if (stageAnchor) {
+      stageAnchor.before(customLayer.panelEl);
+    } else {
+      rootEl.appendChild(customLayer.panelEl);
+    }
+  }
 
   const els = {
     summaryBar: q("summaryBar"),
@@ -1172,6 +1340,7 @@ export function createLayeredConversionViewer(options = {}) {
     btnZoomIn: q("btnZoomIn"),
     btnZoomFit: q("btnZoomFit"),
     viewerStage: q("viewerStage"),
+    stepBanner: q("stepBanner"),
     loadingOverlay: q("loadingOverlay"),
     loadingMessage: q("loadingMessage"),
     errorOverlay: q("errorOverlay"),
@@ -1337,26 +1506,8 @@ export function createLayeredConversionViewer(options = {}) {
   function renderSummaryBar() {
     if (!els.summaryBar) return;
     const job = state.currentJob;
-    if (!job) {
-      if (els.summaryLive) els.summaryLive.textContent = "Live Pipeline: —";
-      if (els.summaryGt) els.summaryGt.hidden = true;
-      if (els.summaryErc) els.summaryErc.hidden = true;
-      if (els.summaryMeta) els.summaryMeta.hidden = true;
-      return;
-    }
+    const gt = state.groundTruthSummary || job?.ground_truth_summary || null;
 
-    const comps = job.schematic?.components || [];
-    const erc = job.erc || {};
-    const l2 = state.layerCatalog.find((l) => l.id === "layer_text")?.summary || {};
-    const l4 = state.layerCatalog.find((l) => l.id === "layer_lines")?.summary || {};
-    const netsCount = erc.node_count ?? l4.nets ?? 0;
-    const ocrCount = l2.total ?? job.meta?.ocr_tokens_detected ?? 0;
-
-    if (els.summaryLive) {
-      els.summaryLive.innerHTML = `Live: <strong>${comps.length}</strong> parts &middot; <strong>${netsCount}</strong> nets &middot; <strong>${ocrCount}</strong> OCR`;
-    }
-
-    const gt = state.groundTruthSummary || job.ground_truth_summary || null;
     if (els.summaryGt) {
       if (gt && typeof gt === "object") {
         const bits = [];
@@ -1382,6 +1533,26 @@ export function createLayeredConversionViewer(options = {}) {
       } else {
         els.summaryGt.hidden = true;
       }
+    }
+
+    if (!job) {
+      if (els.summaryLive) els.summaryLive.textContent = "Live: not run yet";
+      if (els.summaryErc) els.summaryErc.hidden = true;
+      if (els.summaryMeta) els.summaryMeta.hidden = true;
+      if (els.btnRerun && !state.loading) els.btnRerun.textContent = "Run Detection";
+      return;
+    }
+
+    if (els.btnRerun && !state.loading) els.btnRerun.textContent = "Re-run Detection";
+    const comps = job.schematic?.components || [];
+    const erc = job.erc || {};
+    const l2 = state.layerCatalog.find((l) => l.id === "layer_text")?.summary || {};
+    const l4 = state.layerCatalog.find((l) => l.id === "layer_lines")?.summary || {};
+    const netsCount = erc.node_count ?? l4.nets ?? 0;
+    const ocrCount = l2.total ?? job.meta?.ocr_tokens_detected ?? 0;
+
+    if (els.summaryLive) {
+      els.summaryLive.innerHTML = `Live: <strong>${comps.length}</strong> parts &middot; <strong>${netsCount}</strong> nets &middot; <strong>${ocrCount}</strong> OCR`;
     }
 
     if (els.summaryErc) {
@@ -1417,47 +1588,130 @@ export function createLayeredConversionViewer(options = {}) {
     }
   }
 
+  function renderStepBanner(viewMode) {
+    const banner = els.stepBanner;
+    if (!banner) return;
+    if (!state.currentJob || viewMode === "all_layers" || viewMode === "schematic") {
+      banner.hidden = true;
+      banner.innerHTML = "";
+      return;
+    }
+
+    const stepIdx = PIPELINE_STEPS.findIndex((s) => s.viewId === viewMode);
+    if (stepIdx >= 0) {
+      const def = PIPELINE_STEPS[stepIdx];
+      const prev = stepIdx > 0 ? PIPELINE_STEPS[stepIdx - 1] : null;
+      const next = stepIdx < PIPELINE_STEPS.length - 1 ? PIPELINE_STEPS[stepIdx + 1] : null;
+      const auxBtnHtml = def.auxView
+        ? `<button type="button" class="lv-step-btn is-aux" data-step-goto="${escapeHtml(def.auxView.viewId)}">${escapeHtml(def.auxView.label)}</button>`
+        : "";
+      const prevBtnHtml = prev
+        ? `<button type="button" class="lv-step-btn" data-step-goto="${escapeHtml(prev.viewId)}">&larr; ${prev.step}. ${escapeHtml(prev.short)}</button>`
+        : `<button type="button" class="lv-step-btn" data-step-goto="all_layers">&larr; All Steps</button>`;
+      const nextBtnHtml = next
+        ? `<button type="button" class="lv-step-btn is-primary" data-step-goto="${escapeHtml(next.viewId)}">${next.step}. ${escapeHtml(next.short)} &rarr;</button>`
+        : `<button type="button" class="lv-step-btn is-primary" data-step-goto="schematic">Schematic &rarr;</button>`;
+
+      banner.innerHTML = `
+        <div class="lv-step-banner-main">
+          <div class="lv-step-banner-head">
+            <span class="lv-step-badge">STEP ${def.step} / ${PIPELINE_STEPS.length}</span>
+            <strong class="lv-step-title">${escapeHtml(def.title)}</strong>
+            <span class="lv-step-engine">${escapeHtml(def.engine)}</span>
+          </div>
+          <div class="lv-step-banner-meta">
+            <span><strong>Input:</strong> ${escapeHtml(def.input)}</span>
+            <span class="lv-step-sep" aria-hidden="true">&middot;</span>
+            <span><strong>Diagnose:</strong> ${escapeHtml(def.diagnose)}</span>
+          </div>
+        </div>
+        <div class="lv-step-banner-actions">
+          ${auxBtnHtml}
+          ${prevBtnHtml}
+          ${nextBtnHtml}
+        </div>
+      `;
+      banner.hidden = false;
+      banner.querySelectorAll("[data-step-goto]").forEach((btn) => {
+        btn.addEventListener("click", () => setViewMode(btn.dataset.stepGoto));
+      });
+      return;
+    }
+
+    const aux = AUX_STEP_VIEWS[viewMode];
+    if (aux) {
+      banner.innerHTML = `
+        <div class="lv-step-banner-main">
+          <div class="lv-step-banner-head">
+            <span class="lv-step-badge is-aux">${escapeHtml(aux.badge)}</span>
+            <strong class="lv-step-title">${escapeHtml(aux.title)}</strong>
+            <span class="lv-step-engine">${escapeHtml(aux.engine)}</span>
+          </div>
+          <div class="lv-step-banner-meta">
+            <span><strong>Input:</strong> ${escapeHtml(aux.input)}</span>
+            <span class="lv-step-sep" aria-hidden="true">&middot;</span>
+            <span><strong>Diagnose:</strong> ${escapeHtml(aux.diagnose)}</span>
+          </div>
+        </div>
+        <div class="lv-step-banner-actions">
+          <button type="button" class="lv-step-btn" data-step-goto="${escapeHtml(aux.prevView.viewId)}">${escapeHtml(aux.prevView.label)}</button>
+          <button type="button" class="lv-step-btn is-primary" data-step-goto="${escapeHtml(aux.nextView.viewId)}">${escapeHtml(aux.nextView.label)}</button>
+        </div>
+      `;
+      banner.hidden = false;
+      banner.querySelectorAll("[data-step-goto]").forEach((btn) => {
+        btn.addEventListener("click", () => setViewMode(btn.dataset.stepGoto));
+      });
+      return;
+    }
+
+    banner.hidden = true;
+    banner.innerHTML = "";
+  }
+
   function renderAllLayersGrid(job) {
     const grid = els.allLayersGrid;
     if (!grid) return;
     grid.innerHTML = "";
     const catalog = state.layerCatalog || [];
+    const byId = new Map(catalog.map((l) => [l.id, l]));
     const totalItems = catalog.reduce((acc, l) => acc + (Number(l.item_count) || 0), 0);
+    const ow = job?.meta?.orig_width || 0;
+    const oh = job?.meta?.orig_height || 0;
 
-    // Build visual gallery cards: all catalog layers + dedicated Text Removed input card right after Text
-    const cards = [];
-    for (const layer of catalog) {
-      cards.push({
-        viewId: layer.id,
-        previewKey: layer.preview_key || layer.id,
-        badge: layer.short_label || layer.title,
-        countText: `${layer.item_count ?? 0} items`,
-        title: layer.title,
-        chips: getLayerCardMiniChips(layer),
-      });
-      if (layer.id === "layer_text") {
-        const s = layer.summary || {};
-        const trChips = [];
-        if ((s.text_pixels_masked ?? 0) > 0) {
-          trChips.push({ text: `${s.text_pixels_masked} px masked`, tone: "tone-teal" });
-        }
-        if ((s.healed_intersections ?? 0) > 0) {
-          trChips.push({ text: `${s.healed_intersections} healed`, tone: "tone-green" });
-        }
-        trChips.push({ text: "Component recognizer input", tone: "" });
-        cards.push({
-          viewId: "layer_text_removed",
-          previewKey: "layer_text_removed",
-          badge: "Text Removed",
-          countText: "Clean Input",
-          title: "Text Removed (Component Input)",
-          chips: trChips,
-        });
+    // Build visual gallery cards in exact runtime execution order (Steps 1 -> 6)
+    const cards = PIPELINE_STEPS.map((def) => {
+      if (def.viewId === "original") {
+        const chips = [];
+        if (ow > 0 && oh > 0) chips.push({ text: `${ow}×${oh}px`, tone: "hi-teal" });
+        const skew = Number(job?.meta?.skew_corrected_deg || 0);
+        if (Math.abs(skew) >= 0.05) chips.push({ text: `deskew ${skew.toFixed(1)}°`, tone: "" });
+        chips.push({ text: "No erasure", tone: "hi-green" });
+        return {
+          viewId: def.viewId,
+          previewKey: "original",
+          badge: `STEP ${def.step}`,
+          countText: ow > 0 && oh > 0 ? `${ow}×${oh}` : "Input",
+          title: def.title,
+          inputShort: def.inputShort,
+          chips,
+        };
       }
-    }
+      const layer = byId.get(def.catalogId);
+      const countVal = layer?.item_count ?? 0;
+      return {
+        viewId: def.viewId,
+        previewKey: layer?.preview_key || def.viewId,
+        badge: `STEP ${def.step}`,
+        countText: `${countVal} ${countVal === 1 ? "item" : "items"}`,
+        title: def.title,
+        inputShort: def.inputShort,
+        chips: layer ? getLayerCardMiniChips(layer) : [],
+      };
+    });
 
     if (els.allLayersSummaryBadge) {
-      els.allLayersSummaryBadge.textContent = `${cards.length} Views · ${totalItems} Items`;
+      els.allLayersSummaryBadge.textContent = `${cards.length} Steps · ${totalItems} Items`;
     }
 
     for (const cItem of cards) {
@@ -1482,6 +1736,7 @@ export function createLayeredConversionViewer(options = {}) {
         </div>
         <div class="layer-card-body">
           <div class="layer-card-title">${escapeHtml(cItem.title)}</div>
+          <div class="layer-card-input">${escapeHtml(cItem.inputShort)}</div>
           <div class="layer-card-chips">
             ${cItem.chips
               .map((c) => `<span class="layer-mini-chip ${c.tone}">${escapeHtml(c.text)}</span>`)
@@ -1576,13 +1831,13 @@ export function createLayeredConversionViewer(options = {}) {
     }
 
     if (activeKey === "all_layers") {
-      if (els.layerContentsStagePill) els.layerContentsStagePill.textContent = "ALL 5";
+      if (els.layerContentsStagePill) els.layerContentsStagePill.textContent = "STEPS 2–6";
       if (els.layerContentsTitle) {
-        els.layerContentsTitle.textContent = "All 5 Detection Layers — Itemized Contents";
+        els.layerContentsTitle.textContent = "Pipeline Step Contents (Execution Order)";
       }
       if (els.layerContentsSubtitle) {
         els.layerContentsSubtitle.textContent =
-          "Expand any layer below to browse its exact OCR tokens, components, capacitor (+) marks, junctions, crossings, and traced nets.";
+          "Expand any step in execution order to inspect exact OCR tokens, components, neural non-wire outlines, traced nets, and final RefDes bindings.";
       }
 
       const l1 = catalog.find((l) => l.id === "layer_background")?.summary || {};
@@ -1591,18 +1846,17 @@ export function createLayeredConversionViewer(options = {}) {
       const l4 = catalog.find((l) => l.id === "layer_lines")?.summary || {};
       const l5 = catalog.find((l) => l.id === "detections")?.summary || {};
       const overviewPills = [
-        { label: "Healed", value: l1.healed_intersections ?? 0 },
         { label: "OCR Tokens", value: l2.total ?? 0, tone: "tone-teal" },
         { label: "Components", value: l3.components ?? 0, tone: "tone-teal" },
+        {
+          label: "Neural Outlines",
+          value: l1.dotted_tracks ?? 0,
+          tone: (l1.dotted_tracks ?? 0) > 0 ? "tone-amber" : "",
+        },
         {
           label: "Cap (+) Marks",
           value: l3.cap_plus_marks ?? 0,
           tone: (l3.cap_plus_marks ?? 0) > 0 ? "tone-amber" : "",
-        },
-        {
-          label: "Suppressed (+)-Junc",
-          value: l3.plus_junctions_suppressed ?? 0,
-          tone: (l3.plus_junctions_suppressed ?? 0) > 0 ? "tone-green" : "",
         },
         { label: "Traced Nets", value: l4.nets ?? 0, tone: "tone-purple" },
         {
@@ -1624,8 +1878,10 @@ export function createLayeredConversionViewer(options = {}) {
       subFiltersEl.hidden = true;
 
       const query = state.layerSearchQuery;
-      bodyEl.innerHTML = catalog
+      const orderedCatalog = orderCatalogForExecution(catalog);
+      bodyEl.innerHTML = orderedCatalog
         .map((layer) => {
+          const stepNum = layer.execution_step || getExecutionStepNum(layer.id);
           const pills = getLayerMetricPills(layer)
             .slice(0, 8)
             .map(
@@ -1649,7 +1905,7 @@ export function createLayeredConversionViewer(options = {}) {
             <details class="layer-accordion"${openAttr}>
               <summary>
                 <span class="acc-left">
-                  <span class="acc-stage">${escapeHtml(layer.short_label || layer.title)}</span>
+                  <span class="acc-stage">STEP ${stepNum} &middot; ${escapeHtml(layer.short_label || layer.title)}</span>
                   <span class="acc-title">${escapeHtml(layer.title)}</span>
                 </span>
                 <span class="acc-right">
@@ -1672,16 +1928,16 @@ export function createLayeredConversionViewer(options = {}) {
     }
 
     const layer = catalog.find((l) => l.id === activeKey) || catalog[0];
+    const stepNum = layer.execution_step || getExecutionStepNum(layer.id);
     if (els.layerContentsStagePill) {
-      els.layerContentsStagePill.textContent = layer.short_label || layer.title;
+      els.layerContentsStagePill.textContent = `STEP ${stepNum}`;
     }
     if (els.layerContentsTitle) {
       els.layerContentsTitle.textContent = layer.title;
     }
     if (els.layerContentsSubtitle) {
-      els.layerContentsSubtitle.textContent = `${
-        layer.item_count ?? 0
-      } items captured in this detection stage.`;
+      const desc = layer.description || `${layer.item_count ?? 0} items captured in this step.`;
+      els.layerContentsSubtitle.textContent = `${layer.item_count ?? 0} items · ${desc}`;
     }
 
     const pills = getLayerMetricPills(layer);
@@ -1802,12 +2058,43 @@ export function createLayeredConversionViewer(options = {}) {
   function setViewMode(nextMode, { silent = false } = {}) {
     state.activeView = nextMode;
     if (els.viewModeTabs) {
+      const auxDef = AUX_STEP_VIEWS[nextMode];
+      const tabMatch = auxDef ? auxDef.defaultParent : nextMode;
       els.viewModeTabs.querySelectorAll(".seg-tab").forEach((btn) => {
-        const active = btn.dataset.view === nextMode;
+        const active = btn.dataset.view === tabMatch;
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.setAttribute("tabindex", active ? "0" : "-1");
       });
     }
+
+    const isCustom = Boolean(customLayer && nextMode === customLayer.viewId);
+    rootEl.classList.toggle("is-custom-layer", isCustom);
+    if (customLayer?.panelEl) {
+      customLayer.panelEl.hidden = !isCustom;
+    }
+
+    if (isCustom) {
+      if (els.stepBanner) {
+        els.stepBanner.hidden = true;
+        els.stepBanner.innerHTML = "";
+      }
+      if (els.viewerStage) els.viewerStage.hidden = true;
+      if (els.layerContentsPanel) els.layerContentsPanel.hidden = true;
+      if (els.partsDrawer) els.partsDrawer.hidden = true;
+      if (els.canvasControls) els.canvasControls.hidden = true;
+      if (els.zoomToolbar) els.zoomToolbar.hidden = true;
+      if (!silent) {
+        options.onViewChange?.(nextMode);
+      }
+      return;
+    }
+
+    if (els.viewerStage) els.viewerStage.hidden = false;
+    if (els.layerContentsPanel) els.layerContentsPanel.hidden = false;
+    if (els.partsDrawer) els.partsDrawer.hidden = false;
+
+    renderStepBanner(nextMode);
 
     const isCanvas = nextMode === "schematic";
     const isGallery = nextMode === "all_layers";
@@ -1835,8 +2122,8 @@ export function createLayeredConversionViewer(options = {}) {
         state.layerSubFilter = nextMode === "layer_components" ? "components" : "all";
       }
     } else if (nextMode === "layer_text_removed") {
-      state.activeInspectorLayer = "layer_text";
-      state.layerSubFilter = "all";
+      state.activeInspectorLayer = "layer_components";
+      state.layerSubFilter = "components";
     } else if (nextMode === "wires") {
       state.activeInspectorLayer = "layer_lines";
       state.layerSubFilter = "all";
@@ -1918,7 +2205,7 @@ export function createLayeredConversionViewer(options = {}) {
     }
   }
 
-  function setLoading(isLoading, message = "Running 5-stage detection pipeline…") {
+  function setLoading(isLoading, message = "Running step-by-step detection pipeline…") {
     state.loading = Boolean(isLoading);
     if (els.loadingOverlay) {
       els.loadingOverlay.hidden = !state.loading;
@@ -1931,7 +2218,11 @@ export function createLayeredConversionViewer(options = {}) {
     }
     if (els.btnRerun) {
       els.btnRerun.disabled = state.loading;
-      els.btnRerun.textContent = state.loading ? "Running…" : "Re-run Detection";
+      els.btnRerun.textContent = state.loading
+        ? "Running…"
+        : state.currentJob
+          ? "Re-run Detection"
+          : "Run Detection";
     }
   }
 
@@ -2014,6 +2305,11 @@ export function createLayeredConversionViewer(options = {}) {
     renderer.setLibrary(state.symbolLib);
   }
 
+  function setGroundTruthSummary(gtSummary) {
+    state.groundTruthSummary = gtSummary || null;
+    renderSummaryBar();
+  }
+
   function resize() {
     if (state.activeView === "schematic") {
       renderer.resize();
@@ -2045,6 +2341,10 @@ export function createLayeredConversionViewer(options = {}) {
     if (els.layerSearchInput) els.layerSearchInput.value = "";
     if (els.layerPreviewImg) els.layerPreviewImg.removeAttribute("src");
     if (els.allLayersGrid) els.allLayersGrid.innerHTML = "";
+    if (els.stepBanner) {
+      els.stepBanner.hidden = true;
+      els.stepBanner.innerHTML = "";
+    }
     if (els.partsTableBody) els.partsTableBody.innerHTML = "";
     if (els.partsCountSpan) els.partsCountSpan.textContent = "0";
     renderSummaryBar();
@@ -2073,8 +2373,22 @@ export function createLayeredConversionViewer(options = {}) {
 
   // --- INTERNAL EVENT WIRING ---
   if (els.viewModeTabs) {
-    els.viewModeTabs.querySelectorAll(".seg-tab").forEach((btn) => {
+    const tabBtns = Array.from(els.viewModeTabs.querySelectorAll(".seg-tab"));
+    tabBtns.forEach((btn, idx) => {
       btn.addEventListener("click", () => setViewMode(btn.dataset.view));
+      btn.addEventListener("keydown", (e) => {
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabBtns.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabBtns.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          tabBtns[nextIdx].focus();
+          setViewMode(tabBtns[nextIdx].dataset.view);
+        }
+      });
     });
   }
 
@@ -2163,6 +2477,7 @@ export function createLayeredConversionViewer(options = {}) {
     renderer,
     layerZoomViewer,
     setLibrary,
+    setGroundTruthSummary,
     loadJob,
     setViewMode,
     setLoading,

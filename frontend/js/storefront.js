@@ -10,7 +10,7 @@ import {
   escapeHtml,
   getJobLayerUrl,
   getJobOriginalUrl,
-} from "./layered_viewer.js";
+} from "./layered_viewer.js?v=20261223b";
 import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
 
 const $ = (id) => document.getElementById(id);

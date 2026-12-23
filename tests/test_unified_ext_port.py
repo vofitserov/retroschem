@@ -31,7 +31,7 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
 from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
 from backend.vector_decomp.layers import (
-    extract_background_layer,
+    BackgroundLayer,
     extract_components_layer,
     extract_line_layer,
     extract_text_layer,
@@ -171,8 +171,8 @@ def test_pass_through_and_edge_ext_port_line_layout_wiring():
     cv2.line(gray, (120, 285), (520, 285), 0, 2)
 
     binary = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 14)
-    bg = extract_background_layer(gray, binary)
-    tl = extract_text_layer(bg, enable_ocr=True)
+    tl = extract_text_layer(gray, binary, enable_ocr=True)
+    bg = BackgroundLayer.from_scan(gray, binary)
 
     # Build deterministic ComponentsLayer with R1, R2 and fused/detected external port '25'
     comp_layer = extract_components_layer(bg, tl, use_vision_model=False, enable_local_ocr=True)
@@ -190,7 +190,7 @@ def test_pass_through_and_edge_ext_port_line_layout_wiring():
         ]
         comp_layer.external_ports = detect_external_edge_ports(
             bg.orig_gray, bg.orig_binary, comp_layer.elements, tl.tokens,
-            dotted_mask=bg.dotted_mask, border_tracks=bg.dotted_tracks, enable_local_ocr=True,
+            enable_local_ocr=True,
         )
 
     assert any(p.pin_number == "25" for p in comp_layer.external_ports), (

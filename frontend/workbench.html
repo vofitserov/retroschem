@@ -105,17 +105,15 @@
           </div>
         </div>
 
-        <div class="seg-tabs" id="cvLayerTabs" role="tablist" aria-label="Computer vision stage previews">
-          <button class="seg-tab active" data-layer="original" role="tab">Original</button>
-          <button class="seg-tab" data-layer="preprocessed" role="tab">Binarized</button>
-          <button class="seg-tab" data-layer="vectors" role="tab">Vectors</button>
-          <button class="seg-tab" data-layer="wires" role="tab">Wires</button>
-          <button class="seg-tab" data-layer="detections" role="tab">Symbols</button>
-          <button class="seg-tab" data-layer="layer_background" role="tab" title="Dotted/dashed outlines masked with solid wire intersections">Background</button>
-          <button class="seg-tab" data-layer="layer_text" role="tab" title="OCR tokens (coords, direction &amp; category) + masked text">Text</button>
-          <button class="seg-tab" data-layer="layer_text_removed" role="tab" title="Clean schematic image with text removed fed into component recognition">Text Removed</button>
-          <button class="seg-tab" data-layer="layer_components" role="tab" title="Components, ports, dot/T junctions, crossings &amp; external ports on text-free canvas">Components</button>
-          <button class="seg-tab" data-layer="layer_lines" role="tab" title="Connected wire graph linking ports, junctions &amp; external terminals">Lines</button>
+        <div class="seg-tabs" id="cvLayerTabs" role="tablist" aria-label="Pipeline step previews">
+          <button class="seg-tab active" data-layer="original" role="tab" title="Step 1: Original deskewed scan (no erasure)">1. Scan</button>
+          <button class="seg-tab" data-layer="layer_text" role="tab" title="Step 2: OCR on original scan + text mask for YOLO">2. OCR</button>
+          <button class="seg-tab" data-layer="layer_components" role="tab" title="Step 3: YOLOv11n-pose on text-masked gray (dotted lines intact) + IC pins &amp; ports">3. Components</button>
+          <button class="seg-tab" data-layer="layer_background" role="tab" title="Step 4: Post-YOLO 6-ch wire_field.onnx non-wire outlines (soft-blocked)">4. Outlines (NN)</button>
+          <button class="seg-tab" data-layer="layer_lines" role="tab" title="Step 5: Connected wire tracing &amp; nets">5. Wires</button>
+          <button class="seg-tab" data-layer="detections" role="tab" title="Step 6: Labeled symbols &amp; pins">6. Labeling</button>
+          <button class="seg-tab" data-layer="layer_text_removed" role="tab" title="Aux: Text-masked grayscale input fed to YOLO (dotted lines intact)">YOLO Input</button>
+          <button class="seg-tab" data-layer="wires" role="tab" title="Aux: Traced wire graph overlay">Wire Graph</button>
         </div>
 
         <div id="cvQualityWarn" class="cv-quality-warn" hidden>
@@ -326,15 +324,15 @@
       <!-- PANE 2b: DETECTION LAYERS & CONTENTS EXPLORER -->
       <div class="dock-pane" id="paneLayers">
         <div class="pane-actions layers-pane-head">
-          <div class="seg-tabs layers-dock-tabs" id="wbLayerDockTabs" role="tablist" aria-label="Detection layers">
+          <div class="seg-tabs layers-dock-tabs" id="wbLayerDockTabs" role="tablist" aria-label="Pipeline steps">
             <button type="button" class="seg-tab active" data-dock-layer="all_layers" role="tab">All</button>
-            <button type="button" class="seg-tab" data-dock-layer="layer_background" role="tab" title="Background &amp; Dotted Outlines">Background</button>
-            <button type="button" class="seg-tab" data-dock-layer="layer_text" role="tab" title="Text &amp; OCR Labels">Text</button>
-            <button type="button" class="seg-tab" data-dock-layer="layer_components" role="tab" title="Components, Polarity &amp; Topology">Components</button>
-            <button type="button" class="seg-tab" data-dock-layer="layer_lines" role="tab" title="Connected Wire Lines &amp; Nets">Lines</button>
-            <button type="button" class="seg-tab" data-dock-layer="detections" role="tab" title="Final Annotated Schematic">Final</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_text" role="tab" title="Step 2: Text &amp; OCR on original scan">2. OCR</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_components" role="tab" title="Step 3: Components, Pins &amp; Topology">3. Components</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_background" role="tab" title="Step 4: Post-YOLO Neural Non-Wire Outlines">4. Outlines</button>
+            <button type="button" class="seg-tab" data-dock-layer="layer_lines" role="tab" title="Step 5: Wire Tracing &amp; Nets">5. Wires</button>
+            <button type="button" class="seg-tab" data-dock-layer="detections" role="tab" title="Step 6: Labeled Schematic">6. Labeling</button>
           </div>
-          <button id="btnOpenAllLayersModal" type="button" class="btn btn-secondary btn-xs" title="Open full-screen All 5 Detection Layers gallery">&#x229E; Gallery</button>
+          <button id="btnOpenAllLayersModal" type="button" class="btn btn-secondary btn-xs" title="Open full-screen step-by-step pipeline gallery">&#x229E; Gallery</button>
         </div>
 
         <div class="layers-dock-meta">
@@ -432,18 +430,16 @@
       <div class="modal-head lightbox-head">
         <div class="lightbox-title-group">
           <h3 id="cvZoomTitle">CV Layer Inspector</h3>
-          <div class="seg-tabs lightbox-layer-tabs" id="cvLightboxTabs" role="tablist" aria-label="Full-screen CV layer views">
-            <button type="button" class="seg-tab seg-tab-gallery" data-layer="all_layers" role="tab">&#x229E; All 5</button>
-            <button type="button" class="seg-tab" data-layer="original" role="tab">Original</button>
-            <button type="button" class="seg-tab" data-layer="preprocessed" role="tab">Binarized</button>
-            <button type="button" class="seg-tab" data-layer="vectors" role="tab">Vectors</button>
-            <button type="button" class="seg-tab" data-layer="wires" role="tab">Wires</button>
-            <button type="button" class="seg-tab active" data-layer="detections" role="tab">Symbols</button>
-            <button type="button" class="seg-tab" data-layer="layer_background" role="tab">Background</button>
-            <button type="button" class="seg-tab" data-layer="layer_text" role="tab">Text</button>
-            <button type="button" class="seg-tab" data-layer="layer_text_removed" role="tab">Text Removed</button>
-            <button type="button" class="seg-tab" data-layer="layer_components" role="tab">Components</button>
-            <button type="button" class="seg-tab" data-layer="layer_lines" role="tab">Lines</button>
+          <div class="seg-tabs lightbox-layer-tabs" id="cvLightboxTabs" role="tablist" aria-label="Full-screen pipeline step views">
+            <button type="button" class="seg-tab seg-tab-gallery" data-layer="all_layers" role="tab">&#x229E; All Steps</button>
+            <button type="button" class="seg-tab" data-layer="original" role="tab">1. Scan</button>
+            <button type="button" class="seg-tab" data-layer="layer_text" role="tab">2. OCR</button>
+            <button type="button" class="seg-tab" data-layer="layer_components" role="tab">3. Components</button>
+            <button type="button" class="seg-tab" data-layer="layer_background" role="tab">4. Outlines (NN)</button>
+            <button type="button" class="seg-tab" data-layer="layer_lines" role="tab">5. Wires</button>
+            <button type="button" class="seg-tab active" data-layer="detections" role="tab">6. Labeling</button>
+            <button type="button" class="seg-tab" data-layer="layer_text_removed" role="tab">YOLO Input</button>
+            <button type="button" class="seg-tab" data-layer="wires" role="tab">Wire Graph</button>
           </div>
         </div>
         <div class="lightbox-head-actions">
@@ -463,7 +459,7 @@
       </div>
       <div id="cvLightboxGalleryWrap" class="cv-lightbox-gallery" hidden>
         <div class="lightbox-gallery-head">
-          <strong>All 5 Detection Layers Overview</strong>
+          <strong>Algorithm Pipeline &mdash; Step by Step (1 &rarr; 6)</strong>
           <span class="muted">Click any layer card to zoom at native resolution and inspect its itemized contents.</span>
         </div>
         <div id="cvLightboxGalleryGrid" class="lightbox-gallery-grid"></div>
@@ -495,6 +491,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=20261223b"></script>
 </body>
 </html>

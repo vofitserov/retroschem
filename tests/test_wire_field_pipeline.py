@@ -878,8 +878,8 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
             ports=[{"name": "p0", "x": 340.0, "y": 160.0, "side": "L", "source": "vision"}],
         )
 
-        bg = L.extract_background_layer(gray, binary, bgr=bgr, defer_outline_detection=True)
-        tl = L.extract_text_layer(bg, enable_ocr=False)
+        bg = L.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
+        tl = L.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
         vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
 
         old_wf = os.environ.get("RETROSCHEM_WIRE_FIELD")

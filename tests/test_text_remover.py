@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 
 from backend.cv_pipeline import CVOptions, _preprocess_vintage_image, decode_gif_bytes
-from backend.vector_decomp.layers import extract_background_layer, extract_text_layer
+from backend.vector_decomp.layers import extract_text_layer
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
 from backend.vector_decomp.text_remover import (
     TextRemovalBox,
@@ -120,8 +120,7 @@ def test_wire_intersection_and_t_corner_preservation_under_crossing_text():
     gray[155 : 155 + vrot.shape[0], 392 : 392 + vrot.shape[1]] = vrot
 
     binary = (gray < 140).astype(np.uint8) * 255
-    bg = extract_background_layer(gray, binary)
-    txt = extract_text_layer(bg, enable_ocr=True)
+    txt = extract_text_layer(gray, binary, enable_ocr=True)
 
     # Zero invented foreground pixels
     assert int(np.count_nonzero((txt.no_text_binary > 0) & (binary == 0))) == 0
@@ -258,8 +257,7 @@ def test_symbol_preservation_resistors_iec_diodes_caps_plus_coils_transistors():
     assert is_plus_cross_cc(binary[py0:py1, px0:px1] > 0) is True
 
     # Run full Layer 2 extraction (Pass 1 + Pass 2)
-    bg = extract_background_layer(gray, binary)
-    txt = extract_text_layer(bg, enable_ocr=True)
+    txt = extract_text_layer(gray, binary, enable_ocr=True)
 
     # Strictly zero invented foreground pixels
     assert int(np.count_nonzero((txt.no_text_binary > 0) & (binary == 0))) == 0
@@ -360,8 +358,7 @@ def test_faint_gray_and_red_ink_removal_on_no_text_gray_preserving_black_wires()
     assert int(np.count_nonzero((no_text_bin > 0) & (binary == 0))) == 0
 
     # 2. Run full Layer 2 extraction & check whitening on `no_text_gray`
-    bg = extract_background_layer(gray, binary, bgr=canvas)
-    txt = extract_text_layer(bg, enable_ocr=True)
+    txt = extract_text_layer(gray, binary, bgr=canvas, enable_ocr=True)
 
     # Black circuit wires remain 100% 8-connected (even where red '-2.9' touched x=280!)
     assert _is_connected(txt.no_text_binary, (40, 80), (510, 80))
@@ -443,12 +440,11 @@ def test_upscale_upgraded_text_removal_unit_and_real_gif_regression():
     gray_gif, bin_gif, _scale, _skew, _dense = _preprocess_vintage_image(
         bgr_gif, CVOptions(auto_deskew=False, enable_ocr=True)
     )
-    bg_gif = extract_background_layer(gray_gif, bin_gif, bgr=bgr_gif if bgr_gif.shape[:2] == gray_gif.shape[:2] else None)
-    tl_gif = extract_text_layer(bg_gif, enable_ocr=True)
+    tl_gif = extract_text_layer(gray_gif, bin_gif, bgr=bgr_gif if bgr_gif.shape[:2] == gray_gif.shape[:2] else None, enable_ocr=True)
     gif_sum = tl_gif.to_summary_dict()
     assert gif_sum["token_count"] >= 35, f"OCR recall regressed on esp_p37-fig1: {gif_sum}"
     assert gif_sum["pass1_boxes_erased"] >= 25, f"Upscale boxes not erased on esp_p37-fig1: {gif_sum}"
-    invented_gif = int(np.count_nonzero((tl_gif.no_text_binary > 0) & (bg_gif.clean_binary == 0)))
+    invented_gif = int(np.count_nonzero((tl_gif.no_text_binary > 0) & (bin_gif == 0)))
     assert invented_gif <= max(12, int(gif_sum["healed_intersections"]) * 32)
 
 
@@ -499,8 +495,7 @@ def test_closed_loop_pass2_verify_and_clean_and_telemetry():
     assert _ink_retention_in_roi(binary, p2_res.no_text_binary, roi_plus) >= 0.95
 
     # Verify `TextLayer.to_summary_dict()` telemetry keys
-    bg = extract_background_layer(gray, binary)
-    tl = extract_text_layer(bg, enable_ocr=True)
+    tl = extract_text_layer(gray, binary, enable_ocr=True)
     summary = tl.to_summary_dict()
     for req_k in (
         "token_count",

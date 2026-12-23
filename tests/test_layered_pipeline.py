@@ -19,8 +19,8 @@ import pytest
 from backend.cv_pipeline import _preprocess_vintage_image, decode_gif_bytes, extract_schematic_from_gif
 from backend.models import CVOptions, ComponentModel
 from backend.vector_decomp.layers import (
+    BackgroundLayer,
     _update_component_type_preserving_pins,
-    extract_background_layer,
     extract_components_layer,
     extract_line_layer,
     extract_text_layer,
@@ -87,21 +87,23 @@ def test_background_layer_masks_dotted_outline_and_keeps_crossing_wires_solid():
     # Solid horizontal wire crossing the vertical dashed outline at y=188
     cv2.line(gray, (240, 188), (416, 188), 0, 2)
 
+    from backend.vision_model.wire_field import detect_neural_outlines
+
     binary = (gray < 128).astype(np.uint8) * 255
-    bg = extract_background_layer(gray, binary)
+    dd = detect_neural_outlines(binary, gray=gray)
+    assert dd is not None
 
-    # Dotted/dashed outlines detected and masked
-    assert int(np.count_nonzero(bg.dotted_mask)) >= 80
-    assert len(bg.dotted_tracks) >= 1
+    # Dotted/dashed outlines detected without erasing perpendicular crossing wires
+    assert int(np.count_nonzero(dd.mask)) >= 80
+    assert len(dd.tracks) >= 1
 
-    # Dashed pixels away from crossings are erased on both clean_binary & clean_gray
-    assert bg.clean_binary[130, 50] == 0
-    assert bg.clean_gray[130, 50] >= 240
+    clean_binary = np.where((binary > 0) & (dd.mask == 0), 255, 0).astype(np.uint8)
+    assert clean_binary[130, 50] == 0
 
     # Both crossing vertical solid wires stay 100% solidly connected end-to-end!
-    assert _is_connected(bg.clean_binary, (104, 30), (104, 230))
-    assert _is_connected(bg.clean_binary, (234, 30), (234, 230))
-    assert _is_connected(bg.clean_binary, (250, 188), (412, 188))
+    assert _is_connected(clean_binary, (104, 30), (104, 230))
+    assert _is_connected(clean_binary, (234, 30), (234, 230))
+    assert _is_connected(clean_binary, (250, 188), (412, 188))
 
 
 def test_heal_wire_intersections_bridges_h_v_and_t_junction_breaks():
@@ -193,8 +195,7 @@ def test_text_layer_preserves_direction_and_keeps_intersecting_wire_connected():
     gray[150 : 150 + vrot.shape[0], 385 : 385 + vrot.shape[1]] = vrot
 
     binary = (gray < 140).astype(np.uint8) * 255
-    bg = extract_background_layer(gray, binary)
-    txt = extract_text_layer(bg, enable_ocr=True)
+    txt = extract_text_layer(gray, binary, enable_ocr=True)
 
     assert len(txt.tokens) >= 4
     texts_upper = {t.text.upper() for t in txt.tokens}
@@ -274,19 +275,15 @@ def test_strict_layer_ordering_and_separation_on_pioneer_af_muting():
     gray, binary, rsc, sk, dense = _preprocess_vintage_image(bgr, opts)
     bgr_work = bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None
 
-    # Layer 1
-    bg = extract_background_layer(gray, binary, bgr=bgr_work)
-    assert int(np.count_nonzero(bg.dotted_mask)) > 1000
-    assert len(bg.dotted_tracks) >= 2
-
-    # Layer 2
-    txt = extract_text_layer(bg, enable_ocr=True, is_dense_sheet=dense, min_wire_length=opts.min_wire_length)
+    # Step 2: OCR on untouched original scan (no pre-OCR dotted-line erasure!)
+    txt = extract_text_layer(gray, binary, bgr=bgr_work, enable_ocr=True, is_dense_sheet=dense, min_wire_length=opts.min_wire_length)
     assert len(txt.tokens) >= 20
     assert txt.counts_by_direction.get("H", 0) >= 8
     assert txt.counts_by_direction.get("V", 0) >= 10
     assert int(np.count_nonzero(txt.text_mask)) > 5000
 
-    # Layer 3 (strictly geometry-only: NO OCR RefDes/value labels yet!)
+    # Steps 3 & 4: Components (geometry-only) + post-YOLO neural non-wire outlines
+    bg = BackgroundLayer.from_scan(gray, binary, bgr=bgr_work)
     comp_layer = extract_components_layer(
         bg,
         txt,
@@ -296,6 +293,8 @@ def test_strict_layer_ordering_and_separation_on_pioneer_af_muting():
         use_vision_model=True,
         enable_local_ocr=True,
     )
+    assert int(np.count_nonzero(bg.dotted_mask)) > 1000
+    assert len(bg.dotted_tracks) >= 2
     assert len(comp_layer.elements) >= 16
     assert all(el.refdes is None and el.value is None and el.part_number is None for el in comp_layer.elements)
     assert (len(comp_layer.dot_junctions) + len(comp_layer.t_junctions)) >= 12

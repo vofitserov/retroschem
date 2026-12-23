@@ -1589,20 +1589,39 @@ body {
   color: var(--teal);
 }
 
-/* Conversion & 5-Stage Layers Workspace inside #inspectorDialog */
+/* Unified Viewer Workspace (shared Storefront layered viewer + Labeled Data layer) */
 .inspector-layered-workspace {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: #0a0f16;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-hi) transparent;
 }
 
 .inspector-layered-workspace .lv-root {
   border: none;
   border-radius: 0;
-  min-height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hi) transparent;
+}
+
+.inspector-layered-workspace .lv-root.is-custom-layer {
+  overflow: hidden;
+}
+
+.inspector-layered-workspace .lv-summary-bar,
+.inspector-layered-workspace .viewer-toolbar,
+.inspector-layered-workspace .lv-step-banner {
+  flex-shrink: 0;
+}
+
+.inspector-layered-workspace #inspectorSplit {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .inspector-layered-workspace .viewer-stage {

@@ -34,8 +34,8 @@ from backend.vector_decomp.graph_tracer import (
     trace_and_project_schematic_topology,
 )
 from backend.vector_decomp.layers import (
+    BackgroundLayer,
     _update_component_type_preserving_pins,
-    extract_background_layer,
     extract_components_layer,
     extract_line_layer,
     extract_text_layer,
@@ -564,8 +564,9 @@ def test_real_tiles_zero_2pin_swaps_zero_body_crossings_and_transistor_wiring(
     bgr, _ = decode_gif_bytes(raw)
     opts = CVOptions()
     gray, binary, rsc, sk, dense = _preprocess_vintage_image(bgr, opts)
-    bg = extract_background_layer(gray, binary, bgr=bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None)
-    txt = extract_text_layer(bg, enable_ocr=True, is_dense_sheet=dense, min_wire_length=opts.min_wire_length)
+    bgr_w = bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None
+    txt = extract_text_layer(gray, binary, bgr=bgr_w, enable_ocr=True, is_dense_sheet=dense, min_wire_length=opts.min_wire_length)
+    bg = BackgroundLayer.from_scan(gray, binary, bgr=bgr_w)
     cl = extract_components_layer(
         bg, txt, min_wire_length=opts.min_wire_length, gap_bridge=opts.gap_bridge,
         is_dense_sheet=dense, use_vision_model=True, enable_local_ocr=True,

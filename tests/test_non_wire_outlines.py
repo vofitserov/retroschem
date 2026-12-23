@@ -23,8 +23,8 @@ from backend.cv_pipeline import _preprocess_vintage_image, extract_schematic_fro
 from backend.models import CVOptions
 from backend.netlist import extract_topology
 from backend.vector_decomp.layers import (
+    BackgroundLayer,
     build_post_component_exclude_mask,
-    extract_background_layer,
     extract_components_layer,
     extract_text_layer,
     refine_dotted_outlines_post_components,
@@ -306,12 +306,12 @@ def test_refine_dotted_outlines_post_components_excludes_symbols_keeps_dividers_
     assert int(np.count_nonzero(dd_ref.mask[420:460, 310:490])) == 0
 
 
-def test_deferred_layer1_runs_post_layer3_refinement_and_syncs_canvases():
+def test_post_layer3_neural_outline_refinement_without_pre_ocr_erasure():
     """
-    When `extract_background_layer(..., defer_outline_detection=True)` is used,
-    Layer 1 leaves `symbol_clean_binary == orig_binary` (zero pre-YOLO erasure)
-    and Layer 3 executes single-pass post-component refinement, syncing `bg.dotted_mask`,
-    `bg.clean_binary`, `text_layer.no_text_binary`, and `vg.border_segments`.
+    `extract_text_layer` runs directly on the untouched scan (zero pre-OCR/pre-YOLO
+    outline erasure), and `extract_components_layer` runs single-pass post-YOLO
+    6-ch neural outline extraction onto `bg`, populating `bg.dotted_mask` and
+    `comp.vector_graph.border_segments` while leaving crossing wires & `tl.no_text_binary` intact.
     """
     h, w = 420, 560
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -319,22 +319,21 @@ def test_deferred_layer1_runs_post_layer3_refinement_and_syncs_canvases():
     cv2.line(gray, (40, 200), (520, 200), 0, 3)
     binary = np.where(gray < 180, 255, 0).astype(np.uint8)
 
-    bg = extract_background_layer(gray, binary, defer_outline_detection=True)
-    assert bg.outline_detection_deferred is True
-    assert int(np.count_nonzero(bg.dotted_mask)) == 0
-    assert np.array_equal(bg.symbol_clean_binary, bg.orig_binary)
+    tl = extract_text_layer(gray, binary, enable_ocr=False)
+    assert np.array_equal(tl.no_text_binary, binary)
 
-    tl = extract_text_layer(bg, enable_ocr=False)
+    bg = BackgroundLayer.from_scan(gray, binary)
+    assert int(np.count_nonzero(bg.dotted_mask)) == 0
     comp = extract_components_layer(bg, tl, use_vision_model=True, enable_local_ocr=False)
 
-    assert bg.outline_detection_deferred is False
     assert bg.neural_outlines_used is True
     assert bg.counts_by_kind.get("neural_outline", 0) >= 1
     assert int(np.count_nonzero(bg.dotted_mask)) > 400
     assert len(comp.vector_graph.border_segments) >= 1
-    # Background `clean_binary` strips the dashed outline while crossing wire stays connected!
-    assert int(np.count_nonzero(cv2.bitwise_and(bg.clean_binary, bg.dotted_mask))) == 0
-    _, cc_lbl = cv2.connectedComponents(bg.clean_binary, connectivity=8)
+    # `tl.no_text_binary` stays non-destructively untouched; crossing wire stays connected!
+    assert np.array_equal(tl.no_text_binary, binary)
+    unmasked = np.where((binary > 0) & (bg.dotted_mask == 0), 255, 0).astype(np.uint8)
+    _, cc_lbl = cv2.connectedComponents(unmasked, connectivity=8)
     assert cc_lbl[200, 50] > 0 and cc_lbl[200, 50] == cc_lbl[200, 510]
 
 

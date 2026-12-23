@@ -99,17 +99,26 @@ const editor = new SchematicEditor($("schematicCanvas"), {
 });
 
 const CV_LAYER_LABELS = {
-  original: "Original Scan",
-  preprocessed: "Binarized",
-  vectors: "Vectors",
-  wires: "Wire Graph",
-  detections: "Symbols & Pins",
-  layer_background: "Background (Dotted Masked)",
-  layer_text: "Text (OCR & Direction)",
-  layer_text_removed: "Text Removed (Component Recognition Input)",
-  layer_components: "Components, Junctions & Ports",
-  layer_lines: "Connected Lines",
+  original: "Step 1 · Original Scan",
+  preprocessed: "Aux · Binarized",
+  vectors: "Aux · Vectors",
+  wires: "Aux · Wire Graph Overlay",
+  detections: "Step 6 · Labeled Schematic",
+  layer_background: "Step 4 · Neural Non-Wire Outlines (Soft-Blocked)",
+  layer_text: "Step 2 · Text & OCR (Original Scan)",
+  layer_text_removed: "Aux · Text-Masked YOLO Input",
+  layer_components: "Step 3 · Components, Pins & Topology",
+  layer_lines: "Step 5 · Wire Tracing & Nets",
 };
+
+const WB_EXEC_ORDER = ["layer_text", "layer_components", "layer_background", "layer_lines", "detections"];
+function wbOrderCatalog(catalog) {
+  return [...(catalog || [])].sort((a, b) => {
+    const ia = WB_EXEC_ORDER.indexOf(a?.id);
+    const ib = WB_EXEC_ORDER.indexOf(b?.id);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+}
 
 const cvZoomViewer = new ImageZoomViewer($("previewWrap"), $("cvPreviewImg"), {
   padding: 4,
@@ -310,7 +319,7 @@ function showCVLayer(layer, { syncDock = true } = {}) {
       b.classList.toggle("active", b.dataset.layer === "all_layers");
     });
     if (lbDlg?.open) {
-      $("cvZoomTitle").textContent = "CV Layer Inspector — All 5 Detection Layers";
+      $("cvZoomTitle").textContent = "CV Layer Inspector — All Steps";
       $("cvLightboxWrap").hidden = true;
       $("cvLightboxZoomToolbar").hidden = true;
       $("cvLightboxGalleryWrap").hidden = false;
@@ -568,8 +577,9 @@ function buildWorkbenchDetectionCatalog(data) {
     {
       id: "layer_background",
       stage: 1,
-      title: "Background & Dotted Outlines",
-      short_label: "Background",
+      execution_step: 4,
+      title: "Neural Non-Wire Outlines",
+      short_label: "Outlines (NN)",
       preview_key: "layer_background",
       item_count: (bg.dotted_tracks || 0) + (bg.border_segments || 0) + (bg.excluded_blocks || 0),
       summary: {
@@ -586,8 +596,9 @@ function buildWorkbenchDetectionCatalog(data) {
     {
       id: "layer_text",
       stage: 2,
-      title: "Text & OCR Labels",
-      short_label: "Text",
+      execution_step: 2,
+      title: "Text & OCR",
+      short_label: "OCR",
       preview_key: "layer_text",
       item_count: textItems.length || (tx.token_count ?? meta.ocr_tokens_detected ?? 0),
       summary: {
@@ -693,10 +704,10 @@ function wbLayerMetricPills(layer) {
   const s = layer.summary || {};
   if (layer.id === "layer_background") {
     return [
-      { label: "Dotted", value: s.dotted_tracks ?? 0, tone: "tone-teal" },
+      { label: "Tracks", value: s.dotted_tracks ?? 0, tone: "tone-teal" },
       { label: "Borders", value: s.border_segments ?? 0 },
+      { label: "Soft-Blocked", value: s.dotted_pixels_masked ?? 0, tone: (s.dotted_pixels_masked ?? 0) > 0 ? "tone-amber" : "" },
       { label: "Blocks", value: s.excluded_blocks ?? 0, tone: (s.excluded_blocks ?? 0) > 0 ? "tone-purple" : "" },
-      { label: "Healed", value: s.healed_intersections ?? 0, tone: "tone-green" },
     ];
   }
   if (layer.id === "layer_text") {
@@ -988,30 +999,26 @@ function renderLightboxAllLayersGrid() {
     grid.innerHTML = '<div class="muted">No detection layers loaded yet.</div>';
     return;
   }
-  const cards = [];
-  for (const layer of catalog) {
+  const cards = [
+    {
+      viewId: "original",
+      previewKey: "original",
+      badge: "STEP 1",
+      countText: "Input",
+      title: "Original Scan (no erasure)",
+      pills: [],
+    },
+  ];
+  for (const layer of wbOrderCatalog(catalog)) {
+    const stepNum = layer.execution_step || (WB_EXEC_ORDER.indexOf(layer.id) + 2);
     cards.push({
       viewId: layer.id,
       previewKey: layer.preview_key || layer.id,
-      badge: layer.short_label || layer.title,
+      badge: `STEP ${stepNum}`,
       countText: `${layer.item_count ?? 0} items`,
       title: layer.title,
       pills: wbLayerMetricPills(layer).slice(0, 4),
     });
-    if (layer.id === "layer_text") {
-      const s = layer.summary || {};
-      cards.push({
-        viewId: "layer_text_removed",
-        previewKey: "layer_text_removed",
-        badge: "Text Removed",
-        countText: "Clean Input",
-        title: "Text Removed (Component Input)",
-        pills: [
-          { label: "Masked px", value: s.text_pixels_masked ?? 0, tone: "tone-teal" },
-          { label: "Healed", value: s.healed_intersections ?? 0, tone: "tone-green" },
-        ],
-      });
-    }
   }
   for (const cItem of cards) {
     const key = cItem.previewKey;
@@ -1075,8 +1082,8 @@ function renderWorkbenchLayersPane() {
 
   if (activeKey === "all_layers") {
     const totalItems = catalog.reduce((a, l) => a + (Number(l.item_count) || 0), 0);
-    $("wbLayerTitle").textContent = "All 5 Detection Layers";
-    $("wbLayerSubtitle").textContent = `${totalItems} total items across Stages 1–5 · Expand any layer or click Preview.`;
+    $("wbLayerTitle").textContent = "Pipeline Steps (Execution Order)";
+    $("wbLayerSubtitle").textContent = `${totalItems} total items across Steps 2–6 · Expand any step or click View.`;
     const l2 = catalog.find((l) => l.id === "layer_text")?.summary || {};
     const l3 = catalog.find((l) => l.id === "layer_components")?.summary || {};
     const l4 = catalog.find((l) => l.id === "layer_lines")?.summary || {};
@@ -1094,8 +1101,9 @@ function renderWorkbenchLayersPane() {
     subEl.hidden = true;
 
     const q = state.layerSearchQuery;
-    bodyEl.innerHTML = catalog
+    bodyEl.innerHTML = wbOrderCatalog(catalog)
       .map((layer) => {
+        const stepNum = layer.execution_step || (WB_EXEC_ORDER.indexOf(layer.id) + 2);
         const pills = wbLayerMetricPills(layer)
           .map((p) => `<span class="wb-metric-pill ${p.tone || ""}"><span>${escapeHtml(p.label)}</span><strong>${escapeHtml(String(p.value))}</strong></span>`)
           .join("");
@@ -1106,7 +1114,7 @@ function renderWorkbenchLayersPane() {
           <details class="wb-layer-accordion"${openAttr}>
             <summary>
               <span class="wb-acc-left">
-                <span class="wb-acc-stage">${escapeHtml(layer.short_label || layer.title)}</span>
+                <span class="wb-acc-stage">STEP ${stepNum}</span>
                 <span class="wb-acc-title">${escapeHtml(layer.title)}</span>
               </span>
               <span class="wb-acc-right">
@@ -1127,8 +1135,9 @@ function renderWorkbenchLayersPane() {
   }
 
   const layer = catalog.find((l) => l.id === activeKey) || catalog[0];
-  $("wbLayerTitle").textContent = layer.title;
-  $("wbLayerSubtitle").textContent = `${layer.item_count ?? 0} items detected in this layer.`;
+  const stepNum = layer.execution_step || (WB_EXEC_ORDER.indexOf(layer.id) + 2);
+  $("wbLayerTitle").textContent = `Step ${stepNum} · ${layer.title}`;
+  $("wbLayerSubtitle").textContent = layer.description || `${layer.item_count ?? 0} items detected in this step.`;
   metricsEl.innerHTML = wbLayerMetricPills(layer)
     .map((p) => `<span class="wb-metric-pill ${p.tone || ""}"><span>${escapeHtml(p.label)}</span><strong>${escapeHtml(String(p.value))}</strong></span>`)
     .join("");

@@ -24,7 +24,6 @@ from backend.cv_pipeline import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
 from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment, trace_pin_connectivity
-from backend.vector_decomp.layers import extract_background_layer
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.wire_repair import DottedDashedResult
@@ -220,23 +219,23 @@ def test_dotted_dashed_and_dash_dot_excluded_from_wires_preserving_crossings():
     # Resistor zigzag interior MUST be 100% untouched
     assert int(np.sum(dd.mask[210:240, 208:266] > 0)) == 0, "Resistor zigzag touched by dotted/dashed mask!"
 
-    # Verify Layer-1 background masking + Layer-4 wire extraction cleanly excludes ALL
-    # dotted/dashed/dash-dot outlines while preserving real solid electrical wires!
-    bg = extract_background_layer(gray, binary, detect_fn=detect_dotted_dashed_outlines)
-    assert len(bg.border_segments) >= 6
+    # Verify Layer-4 wire extraction cleanly excludes ALL dotted/dashed/dash-dot outlines
+    # while preserving real solid electrical wires!
+    clean_binary = np.where((binary > 0) & (dd.mask == 0), 255, 0).astype(np.uint8)
+    assert len(dd.border_segments) >= 6
     vg = VectorGraph(
         width=gray.shape[1],
         height=gray.shape[0],
-        avg_stroke_width=bg.stroke_width,
-        border_segments=list(bg.border_segments),
+        avg_stroke_width=2.0,
+        border_segments=list(dd.border_segments),
     )
     wire_segs = trace_pin_connectivity(
-        bg.clean_binary,
+        clean_binary,
         vg,
         [],
-        dotted_mask=bg.dotted_mask,
-        dotted_tracks=bg.dotted_tracks,
-        dotted_counts=bg.counts_by_kind,
+        dotted_mask=dd.mask,
+        dotted_tracks=dd.tracks,
+        dotted_counts=dd.counts_by_kind,
         prune_unanchored_segments=False,
     ).traced_segments
 
@@ -259,7 +258,7 @@ def test_dotted_dashed_and_dash_dot_excluded_from_wires_preserving_crossings():
     has_v_wire = any(ws.orient == "V" and abs(0.5 * (ws.x1 + ws.x2) - 295.0) <= 4.0 for ws in wire_segs)
     assert has_h_wire, "Real horizontal electrical wire missing from traced wire segments!"
     assert has_v_wire, "Real vertical electrical wire missing from traced wire segments!"
-    assert int(np.sum(cv2.bitwise_and(bg.clean_binary, bg.dotted_mask) > 0)) == 0, (
+    assert int(np.sum(cv2.bitwise_and(clean_binary, dd.mask) > 0)) == 0, (
         "clean_binary overlaps dotted/dashed outline mask!"
     )
 
@@ -322,9 +321,10 @@ def test_real_tiles_dotted_dashed_suppression_across_three_brands():
         gray8, bin8, *_ = _preprocess_vintage_image(cv2.imread(str(p8)), opts)
         dd8 = detect_dotted_dashed_outlines(bin8)
         assert dd8.counts_by_kind["dash_dot"] >= 3
-        bg8 = extract_background_layer(gray8, bin8)
-        assert len(bg8.border_segments) >= 3
-        assert int(np.sum(cv2.bitwise_and(bg8.clean_binary, bg8.dotted_mask) > 0)) == 0
+        from backend.vision_model.wire_field import detect_neural_outlines
+
+        dd8_nn = detect_neural_outlines(bin8, gray=gray8)
+        assert dd8_nn is not None and len(dd8_nn.border_segments) >= 3
 
     # 3. Pioneer SX-550 FM IF (`tile_05_fm_if_disc.png`) -> T5 vertical dashed shield walls caught
     p5 = PIONEER_HIRES_DIR / "tile_05_fm_if_disc.png"

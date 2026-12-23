@@ -117,9 +117,6 @@ def test_no_placeholder_value_stamping_and_erc_spice_compatibility():
         orig_gray=gray,
         orig_binary=binary,
         orig_bgr=None,
-        clean_gray=gray.copy(),
-        clean_binary=binary.copy(),
-        clean_bgr=None,
         dotted_mask=np.zeros_like(binary),
         stroke_width=2.0,
     )

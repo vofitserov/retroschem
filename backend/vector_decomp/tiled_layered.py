@@ -1399,20 +1399,25 @@ def _build_layers_meta(
                 "label": f"Excluded non-circuit block #{idx_blk} ({bw_b}x{bh_b}px)",
             }
         )
+    is_neural_tracks = bool("neural_outline" in dotted_counts) or any(
+        bool(o.get("neural_outlines_used")) for o in outs
+    )
     for idx_tr, (orient_t, coord_t, s0_t, s1_t) in enumerate(dotted_tracks[:400], start=1):
         span_t = round(abs(float(s1_t) - float(s0_t)), 1)
         if orient_t == "H":
             bbox_tr = [int(round(min(s0_t, s1_t))), int(round(coord_t)) - 2, max(1, int(round(span_t))), 4]
         else:
             bbox_tr = [int(round(coord_t)) - 2, int(round(min(s0_t, s1_t))), 4, max(1, int(round(span_t)))]
+        sub_t = "neural_outline" if is_neural_tracks else "outline"
+        lbl_t = "neural outline" if is_neural_tracks else "outline track"
         bg_items.append(
             {
                 "kind": "dotted_track",
-                "subtype": "dotted",
+                "subtype": sub_t,
                 "orient": str(orient_t),
                 "bbox": bbox_tr,
                 "length": span_t,
-                "label": f"{orient_t} dotted track #{idx_tr} ({int(round(span_t))}px)",
+                "label": f"{orient_t} {lbl_t} #{idx_tr} ({int(round(span_t))}px)",
             }
         )
 
@@ -1476,6 +1481,7 @@ def _build_layers_meta(
         "counts_by_kind": dict(dotted_counts),
         "healed_intersections": sum(int(o.get("bg_healed", 0)) for o in outs),
         "stroke_width": avg_sw,
+        "neural_outlines_used": is_neural_tracks,
     }
     txt_summary = {
         "token_count": len(sheet_tokens),
@@ -1538,6 +1544,14 @@ def _build_layers_meta(
     )
     return {
         "architecture": "5_stage_layered_global",
+        "pipeline_order": [
+            "original",
+            "layer_text",
+            "layer_components",
+            "layer_background",
+            "layer_lines",
+            "detections",
+        ],
         "background": bg_summary,
         "text": txt_summary,
         "components": comp_summary,
