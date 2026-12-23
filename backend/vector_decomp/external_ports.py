@@ -35,7 +35,7 @@ import numpy as np
 from ..common.scale import current_scale, param, px as _spx
 from ..ocr.classify import classify_text_token
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from .wire_repair import detect_dotted_dashed_outlines, estimate_wire_stroke_width
+from .wire_repair import estimate_wire_stroke_width
 import logging
 
 _log = logging.getLogger(__name__)
@@ -1506,11 +1506,18 @@ def detect_external_edge_ports(
     # explicit empty sequence `border_tracks=[]` (upstream neural/refined layer found 0 outlines).
     tracks_list: List[Tuple[str, float, float, float]] = list(border_tracks) if border_tracks is not None else []
     if dotted_mask is None or border_tracks is None:
-        dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw, vg=vg)
+        dd = None
+        try:
+            from ..vision_model.wire_field import detect_neural_outlines
+
+            dd = detect_neural_outlines(bin_u8, gray=gray, stroke_w=sw)
+        except Exception:
+            _log.warning("external_ports.detect_external_edge_ports: neural outline detection failed", exc_info=True)
+            dd = None
         if dotted_mask is None:
-            dotted_mask = dd.mask
+            dotted_mask = dd.mask if dd is not None else np.zeros((h, w), dtype=np.uint8)
         if border_tracks is None:
-            tracks_list = list(dd.tracks)
+            tracks_list = list(dd.tracks) if dd is not None else []
     if vg is not None:
         for bs in getattr(vg, "border_segments", []) or []:
             if bs.orient == "H":

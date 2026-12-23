@@ -91,7 +91,7 @@ from .ocr_annotator import (
 )
 from .schema import AnnotatedTextToken, DetectedElement, VecJunction, VecRect, VecSegment, VectorGraph
 from .transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
-from .wire_repair import DottedDashedResult, detect_dotted_dashed_outlines, estimate_wire_stroke_width
+from .wire_repair import DottedDashedResult, empty_dotted_dashed_result, estimate_wire_stroke_width
 from ..common.color import non_neutral_ink_mask
 from ..common.geometry import auto_grid_scale, encode_png_b64, iou_cover_xywh, stroke_width
 import logging
@@ -1338,17 +1338,18 @@ def refine_dotted_outlines_post_components(
     text_mask: Optional[np.ndarray] = None,
     extra_exclude_mask: Optional[np.ndarray] = None,
     protect_crossing_wires: bool = True,
+    detect_fn: Optional[Callable[..., DottedDashedResult]] = None,
 ) -> Tuple[DottedDashedResult, np.ndarray, int]:
     """
     Post-Layer-3 / post-OCR non-wire outline detection & refinement.
 
     Builds an exclusion mask from Layer 3 detected component bodies (excluding
     `ext_port` terminal posts), ground symbols, and Layer 2 confirmed OCR text
-    tokens, runs `detect_dotted_dashed_outlines(..., exclude_mask=...)`, protects
+    tokens, runs the supplied `detect_fn(..., exclude_mask=...)` (e.g. the offline
+    teacher `training.outline_teacher.detect_dotted_dashed_outlines`), protects
     perpendicular solid crossing wires, and heals solid wire intersections.
-
-    Reusable by both `layers.py` (before Layer 4 wire tracing & `layer_background`
-    preview) and `training/build_wire_field_dataset.py` (real-tile distillation).
+    When `detect_fn` is `None`, returns an empty mask (runtime production uses
+    the 6-channel neural `wire_field` path).
 
     Returns:
         `(refined_dd, clean_binary, healed_intersections)`
@@ -1359,6 +1360,8 @@ def refine_dotted_outlines_post_components(
 
     bin_u8 = np.where(orig_binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]
+    if detect_fn is None:
+        return empty_dotted_dashed_result((h, w)), bin_u8.copy(), 0
     sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_wire_stroke_width(bin_u8)
 
     exclude_mask = build_post_component_exclude_mask(
@@ -1372,7 +1375,7 @@ def refine_dotted_outlines_post_components(
     if extra_exclude_mask is not None and extra_exclude_mask.shape[:2] == (h, w):
         exclude_mask = cv2.bitwise_or(exclude_mask, np.where(extra_exclude_mask > 0, 255, 0).astype(np.uint8))
 
-    dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw, vg=vg, exclude_mask=exclude_mask)
+    dd = detect_fn(bin_u8, stroke_w=sw, vg=vg, exclude_mask=exclude_mask)
     if protect_crossing_wires:
         final_mask, clean_binary, healed_cnt = _protect_crossing_wires_and_heal_outlines(
             bin_u8, dd, stroke_w=sw, exclude_mask=exclude_mask
@@ -1400,6 +1403,7 @@ def _apply_post_component_outline_refinement(
     vg: Optional[VectorGraph] = None,
     *,
     allow_neural: bool = True,
+    detect_fn: Optional[Callable[..., DottedDashedResult]] = None,
 ) -> None:
     """
     Refine `bg_layer` (and sync `text_layer.no_text_binary` + `vg.border_segments`)
@@ -1536,12 +1540,16 @@ def _apply_post_component_outline_refinement(
                 return
             except Exception:
                 _log.warning(
-                    "layers._apply_post_component_outline_refinement: 6-ch neural outline pass failed; falling back to heuristic",
+                    "layers._apply_post_component_outline_refinement: 6-ch neural outline pass failed; skipping outline refinement",
                     exc_info=True,
                 )
                 bg_layer.neural_probs_u8 = None
                 bg_layer.neural_probs_stride = 0
                 bg_layer.neural_outlines_used = False
+
+    if detect_fn is None:
+        bg_layer.outline_detection_deferred = False
+        return
 
     has_deferred = bool(bg_layer.outline_detection_deferred)
     has_existing = bool(np.any(bg_layer.dotted_mask > 0))
@@ -1558,6 +1566,7 @@ def _apply_post_component_outline_refinement(
         stroke_w=bg_layer.stroke_width,
         text_mask=text_layer.raw_text_mask,
         protect_crossing_wires=True,
+        detect_fn=detect_fn,
     )
 
     changed = has_deferred or (not np.array_equal(refined_dd.mask, bg_layer.dotted_mask))
@@ -1612,6 +1621,7 @@ def extract_background_layer(
     stroke_w: Optional[float] = None,
     defer_outline_detection: bool = False,
     skip_symbol_outline_erasure: bool = False,
+    detect_fn: Optional[Callable[..., DottedDashedResult]] = None,
 ) -> BackgroundLayer:
     """
     Layer 1 — Background Layer:
@@ -1648,7 +1658,21 @@ def extract_background_layer(
             outline_detection_deferred=True,
         )
 
-    dd = detect_dotted_dashed_outlines(bin_u8, stroke_w=sw)
+    used_neural = False
+    if detect_fn is not None:
+        dd = detect_fn(bin_u8, stroke_w=sw)
+    else:
+        dd = None
+        try:
+            from backend.vision_model.wire_field import detect_neural_outlines
+
+            dd = detect_neural_outlines(bin_u8, gray=gray, bgr=bgr, stroke_w=sw)
+            used_neural = dd is not None
+        except Exception:
+            _log.warning("layers.extract_background_layer: neural outline detection failed", exc_info=True)
+            dd = None
+        if dd is None:
+            dd = empty_dotted_dashed_result((h, w))
     final_dotted_mask, clean_binary, healed_cnt = _protect_crossing_wires_and_heal_outlines(
         bin_u8, dd, stroke_w=sw
     )
@@ -1670,7 +1694,7 @@ def extract_background_layer(
                 or (bs.orient == "V" and (min(bs.x1, bs.x2) <= edge_band_x or max(bs.x1, bs.x2) >= w - edge_band_x))
             )
             is_block_outline = (
-                kind_b in ("dash_dot", "dotted")
+                kind_b in ("dash_dot", "dotted", "neural_outline")
                 or (span_b >= long_thr)
                 or (near_edge and span_b >= 160.0)
             )
@@ -1710,6 +1734,7 @@ def extract_background_layer(
         symbol_clean_binary=symbol_clean_binary,
         symbol_clean_gray=symbol_clean_gray,
         symbol_clean_bgr=symbol_clean_bgr,
+        neural_outlines_used=used_neural,
     )
 
 

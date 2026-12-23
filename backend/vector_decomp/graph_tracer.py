@@ -51,7 +51,6 @@ from .magnetic_grouping import (
     attach_extra_ind_spine_taps,
 )
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from .wire_repair import detect_dotted_dashed_outlines
 from .wire_schema import (
     GraphTraceResult,
     PinTouch,
@@ -93,6 +92,7 @@ def trace_pin_connectivity(
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
     dotted_counts: Optional[Dict[str, int]] = None,
     cost_field: Optional[WireCostField] = None,
+    detect_dotted_fn: Optional[Callable[..., Any]] = None,
 ) -> GraphTraceResult:
     """
     Crossing-aware planar wire connectivity tracer operating directly in working
@@ -118,7 +118,7 @@ def trace_pin_connectivity(
         dotted_tracks=dotted_tracks,
         dotted_counts=dotted_counts,
         cost_field=cost_field,
-        detect_dotted_fn=detect_dotted_dashed_outlines,
+        detect_dotted_fn=detect_dotted_fn,
     )
 
 
@@ -218,7 +218,6 @@ __all__ = [
     "attach_extra_ind_spine_taps",
     "build_analytical_wire_cost_field",
     "build_grid_aligned_ic_geometry",
-    "detect_dotted_dashed_outlines",
     "enforce_strictly_connected_wires",
     "project_trace_to_schematic_grid",
     "trace_and_project_schematic_topology",

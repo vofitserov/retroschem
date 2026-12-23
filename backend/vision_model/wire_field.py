@@ -1832,6 +1832,71 @@ def extract_neural_outline_tracks_and_mask(
     return neural_dotted_mask, dotted_tracks, border_segments
 
 
+def detect_neural_outlines(
+    orig_binary: np.ndarray,
+    *,
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+    stroke_w: Optional[float] = None,
+    comp_body_mask: Optional[np.ndarray] = None,
+    prob_thr: float = 0.50,
+) -> Optional[Any]:
+    """Run the 6-channel `wire_field` model to return a `DottedDashedResult` (or `None` if unavailable)."""
+    from backend.vector_decomp.wire_repair import (
+        DottedDashedResult,
+        empty_dotted_dashed_result,
+        estimate_wire_stroke_width,
+    )
+    from backend.vector_decomp.wire_schema import compute_lattice_stride
+
+    if orig_binary is None or orig_binary.size == 0:
+        return empty_dotted_dashed_result((0, 0))
+    if bgr is None and gray is None:
+        return None
+    pred = get_wire_field_predictor()
+    if not is_neural_outlines_enabled(pred):
+        return None
+    bin_u8 = np.where(orig_binary > 0, 255, 0).astype(np.uint8)
+    h, w = bin_u8.shape[:2]
+    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_wire_stroke_width(bin_u8)
+    if bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w):
+        bgr_in = bgr
+    elif gray is not None and gray.shape[:2] == (h, w):
+        bgr_in = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    else:
+        return None
+    lat_stride = compute_lattice_stride(sw)
+    probs_u8 = pred.predict_full_image(bgr_in, comp_body_mask, out_stride=lat_stride)
+    if probs_u8 is None or probs_u8.shape[0] < 6:
+        return None
+    p_h_lat = probs_u8[0].astype(np.float32) * (1.0 / 255.0)
+    p_v_lat = probs_u8[1].astype(np.float32) * (1.0 / 255.0)
+    p_d_lat = probs_u8[2].astype(np.float32) * (1.0 / 255.0)
+    p_wmax_lat = np.maximum(np.maximum(p_h_lat, p_v_lat), p_d_lat)
+    p_out_lat = probs_u8[5].astype(np.float32) * (1.0 / 255.0)
+    neural_mask, neural_tracks, neural_borders = extract_neural_outline_tracks_and_mask(
+        p_out_lat,
+        bin_u8,
+        stride=lat_stride,
+        stroke_w=sw,
+        p_wire_max_lat=p_wmax_lat,
+        p_h_lat=p_h_lat,
+        p_v_lat=p_v_lat,
+        prob_thr=prob_thr,
+    )
+    return DottedDashedResult(
+        mask=neural_mask,
+        border_segments=list(neural_borders),
+        tracks=list(neural_tracks),
+        counts_by_kind={
+            "dotted": 0,
+            "dashed": 0,
+            "dash_dot": 0,
+            "neural_outline": len(neural_tracks),
+        },
+    )
+
+
 __all__ = [
     "COMP_BODY_EXCLUDED_TYPES",
     "DEFAULT_WIRE_FIELD_WEIGHTS",
@@ -1844,6 +1909,7 @@ __all__ = [
     "WireFieldPredictor",
     "build_neural_wire_cost_field",
     "clear_wire_field_cache",
+    "detect_neural_outlines",
     "extract_neural_outline_tracks_and_mask",
     "get_neural_outlines_mode",
     "get_wire_field_predictor",

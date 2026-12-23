@@ -17,7 +17,6 @@ from ..common.color import chromatic_mask, non_neutral_ink_mask
 from ..common.geometry import UnionFind
 from ..common.scale import param as _sp, px as _spx
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from .wire_repair import detect_dotted_dashed_outlines
 
 
 @dataclass
@@ -2388,7 +2387,6 @@ __all__ = [
     "_vision_pin_points",
     "build_analytical_wire_cost_field",
     "compute_lattice_stride",
-    "detect_dotted_dashed_outlines",
     "lat_to_px",
     "px_to_lat",
 ]

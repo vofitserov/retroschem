@@ -27,8 +27,8 @@ from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment, trace_pin
 from backend.vector_decomp.layers import extract_background_layer
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from backend.vector_decomp.wire_repair import (
-    DottedDashedResult,
+from backend.vector_decomp.wire_repair import DottedDashedResult
+from training.outline_teacher import (
     build_dotted_dashed_outline_mask,
     detect_dotted_dashed_outlines,
 )
@@ -222,7 +222,7 @@ def test_dotted_dashed_and_dash_dot_excluded_from_wires_preserving_crossings():
 
     # Verify Layer-1 background masking + Layer-4 wire extraction cleanly excludes ALL
     # dotted/dashed/dash-dot outlines while preserving real solid electrical wires!
-    bg = extract_background_layer(gray, binary)
+    bg = extract_background_layer(gray, binary, detect_fn=detect_dotted_dashed_outlines)
     assert len(bg.border_segments) >= 6
     vg = VectorGraph(
         width=gray.shape[1],
@@ -541,14 +541,17 @@ def test_v2_reconnects_faint_broken_wires_l_bends_and_pin_to_pin_links():
     assert len({epn["ra1"]["p1"], epn["r0"]["p1"], epn["r1"]["p1"], epn["r2"]["p1"]}) == 4
 
 
-def test_v2_strictly_refuses_foreign_wire_shorts_bodies_dotted_and_white_gaps():
+def test_v2_strictly_refuses_foreign_wire_shorts_bodies_dotted_and_white_gaps(monkeypatch):
     """
     ZERO-SHORT SAFETY GUARD: Wire tracer MUST refuse to short:
       1. Across a bare perpendicular crossing wire,
       2. Through a foreign component body sitting in the gap,
-      3. Along a `dotted_mask` dashed outline, and
+      3. Along an explicit `dotted_mask` outline (tested with neural outline override off,
+         since 6-ch neural mode intentionally ignores false-positive heuristic masks over
+         continuous solid wires — see `test_6ch_prevents_heuristic_dotted_mask_false_positive_q13`),
       4. Across clean white paper between two distinct wires!
     """
+    monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "off")
     gray = _blank_canvas(600, 440)
 
     # Case 1 (y=70): H wire (60..360) crossing bare V wire (x=205, y=20..120) -> MUST stay insulated!

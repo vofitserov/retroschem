@@ -66,19 +66,24 @@ def test_graph_tracer_is_slim_facade_and_reexports_all_submodules():
 
 
 def test_graph_tracer_monkeypatch_hooks_survive_split(monkeypatch):
-    """Monkeypatching graph_tracer.detect_dotted_dashed_outlines and _bind_transistor_pins
-    must continue to intercept calls through graph_tracer entrypoints."""
-    # 1. detect_dotted_dashed_outlines
+    """Explicit `detect_dotted_fn` injection and monkeypatching `_bind_transistor_pins`
+    must continue to intercept calls through graph_tracer entrypoints, while the
+    retired 1D heuristic `detect_dotted_dashed_outlines` is no longer exposed on it."""
+    from backend.vector_decomp.wire_repair import empty_dotted_dashed_result
+
+    assert not hasattr(graph_tracer, "detect_dotted_dashed_outlines")
+
+    # 1. Explicit detect_dotted_fn hook
     called_dd = {"n": 0}
-    real_dd = graph_tracer.detect_dotted_dashed_outlines
 
-    def spy_dd(*args, **kwargs):
+    def spy_dd(binary, *args, **kwargs):
         called_dd["n"] += 1
-        return real_dd(*args, **kwargs)
+        return empty_dotted_dashed_result(binary.shape)
 
-    monkeypatch.setattr(graph_tracer, "detect_dotted_dashed_outlines", spy_dd)
     blank = np.zeros((120, 160), dtype=np.uint8)
-    graph_tracer.trace_pin_connectivity(blank, VectorGraph(width=160, height=120, avg_stroke_width=2.0), [])
+    graph_tracer.trace_pin_connectivity(
+        blank, VectorGraph(width=160, height=120, avg_stroke_width=2.0), [], detect_dotted_fn=spy_dd
+    )
     assert called_dd["n"] == 1
 
     # 2. _bind_transistor_pins

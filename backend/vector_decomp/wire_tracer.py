@@ -53,7 +53,6 @@ from .wire_schema import (
     _line_hits_mask,
     _vg_border_tracks,
     build_analytical_wire_cost_field,
-    detect_dotted_dashed_outlines,
     lat_to_px,
     px_to_lat,
 )
@@ -464,20 +463,30 @@ def _seed_all_terminals(
                         return True
                 return False
 
+            port_kind_ep = str((el.annotations or {}).get("port_kind") or "")
+            cxi_ep = max(0, min(w - 1, int(round(el.cx))))
+            cyi_ep = max(0, min(h - 1, int(round(el.cy))))
+            center_is_hollow = (
+                port_kind_ep in ("terminal_post", "square_pad")
+                and rad_ep >= 6.0
+                and not np.any(solid_bin[max(0, cyi_ep - 1) : min(h, cyi_ep + 2), max(0, cxi_ep - 1) : min(w, cxi_ep + 2)] > 0)
+            )
+
             ep_cells: List[Tuple[int, int]] = []
             ep_seen: Set[Tuple[int, int]] = set()
-            for cx_chk, cy_chk in ((px_f, py_f), (el.cx, el.cy)):
-                r0, c0 = px_to_lat(cx_chk, cy_chk, stride, lh, lw)
-                if (
-                    not cf.comp_body_lat[r0, c0]
-                    and not blocked_lat[r0, c0]
-                    and not no_sw[r0, c0]
-                    and cf.ink_support[r0, c0] >= 0.25
-                    and not _cell_too_close_to_other_ep((r0, c0))
-                ):
-                    if (r0, c0) not in ep_seen:
-                        ep_seen.add((r0, c0))
-                        ep_cells.append((r0, c0))
+            if not center_is_hollow:
+                for cx_chk, cy_chk in ((px_f, py_f), (el.cx, el.cy)):
+                    r0, c0 = px_to_lat(cx_chk, cy_chk, stride, lh, lw)
+                    if (
+                        not cf.comp_body_lat[r0, c0]
+                        and not blocked_lat[r0, c0]
+                        and not no_sw[r0, c0]
+                        and cf.ink_support[r0, c0] >= 0.25
+                        and not _cell_too_close_to_other_ep((r0, c0))
+                    ):
+                        if (r0, c0) not in ep_seen:
+                            ep_seen.add((r0, c0))
+                            ep_cells.append((r0, c0))
             for ox, oy in _DIR_VECS.values():
                 # Clamp reach so probe never crosses midpoint toward a neighboring ext_port
                 eff_step = step_out
@@ -486,8 +495,18 @@ def _seed_all_terminals(
                     perp = abs(-(ox_e - el.cx) * oy + (oy_e - el.cy) * ox)
                     if proj > 0.0 and perp <= max(rad_ep, or_e) + 12.0:
                         eff_step = min(eff_step, max(4, int(math.floor(proj - or_e - 4.0))))
+                # For hollow terminal posts/square pads, start probing right at the rim
+                # so soft neural wire probability bleeding inside the empty white interior
+                # (where seam_h/seam_v is closed) cannot trap the seed before the real rim.
+                if center_is_hollow:
+                    rim_off = max(0.0, min(rad_ep - max(2.0, stroke_w), float(eff_step - 4)))
+                else:
+                    rim_off = 0.0
+                sx_ep = el.cx + ox * rim_off
+                sy_ep = el.cy + oy * rim_off
+                rem_step = max(4, eff_step - int(math.floor(rim_off)))
                 cells_d, _, _, _ = _probe_port_exit_cells(
-                    el.cx, el.cy, ox, oy, eff_step, perp_ep, c_idx, cf, comp_owner, blocked_lat, stroke_w
+                    sx_ep, sy_ep, ox, oy, rem_step, perp_ep, c_idx, cf, comp_owner, blocked_lat, stroke_w
                 )
                 if not cells_d and math.hypot(px_f - el.cx, py_f - el.cy) >= 2.0:
                     cells_d, _, _, _ = _probe_port_exit_cells(
@@ -3219,9 +3238,8 @@ def trace_pin_connectivity(
             )
             resolved_dotted_counts = dict(dotted_counts or {})
             resolved_tracks = list(dotted_tracks)
-        else:
-            _detect_fn = detect_dotted_fn if detect_dotted_fn is not None else detect_dotted_dashed_outlines
-            dd_res = _detect_fn(
+        elif detect_dotted_fn is not None:
+            dd_res = detect_dotted_fn(
                 solid_bin,
                 stroke_w=stroke_w,
                 vg=vg,
@@ -3236,6 +3254,10 @@ def trace_pin_connectivity(
                 )
             resolved_dotted_counts = dict(dd_res.counts_by_kind or {})
             resolved_tracks = list(getattr(dd_res, "tracks", ()) or ())
+        else:
+            r_mask = dotted_mask.copy() if (dotted_mask is not None and dotted_mask.shape[:2] == (h, w)) else None
+            resolved_dotted_counts = dict(dotted_counts or {})
+            resolved_tracks = []
         # Mask any explicit VectorGraph border tracks not crossed by solid perpendicular wires
         if vg_tracks and r_mask is None:
             vg_bm = np.zeros((h, w), dtype=np.uint8)

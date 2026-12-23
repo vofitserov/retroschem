@@ -752,6 +752,7 @@ def _distill_one_real_tile_core(
     from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
     from backend.vector_decomp.wire_schema import _build_component_body_masks, _is_valid_gnd_element
     from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+    from training.outline_teacher import detect_dotted_dashed_outlines
 
     h, w = bgr.shape[:2]
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -772,6 +773,7 @@ def _distill_one_real_tile_core(
         ocr_tokens=ocr_tokens,
         stroke_w=stroke_w,
         protect_crossing_wires=True,
+        detect_fn=detect_dotted_dashed_outlines,
     )
     refined_dotted_mask = (
         refined_dd.mask

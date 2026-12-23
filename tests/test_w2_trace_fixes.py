@@ -22,6 +22,7 @@ from backend.vector_decomp.graph_tracer import (
 )
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 from backend.vector_decomp.wire_schema import _line_hits_mask
+from training.outline_teacher import detect_dotted_dashed_outlines
 
 
 def _draw_dashed_h(img: np.ndarray, y: int, x0: int, x1: int, dash: int = 16, gap: int = 10) -> None:
@@ -47,18 +48,15 @@ def test_layer4_reuses_layer1_dotted_detection_without_rerunning(monkeypatch):
     cv2.line(gray, (240, 40), (240, 260), 0, 2)
     binary = np.where(gray < 180, 255, 0).astype(np.uint8)
 
-    bg = layers.extract_background_layer(gray, binary)
+    bg = layers.extract_background_layer(gray, binary, detect_fn=detect_dotted_dashed_outlines)
     assert len(bg.dotted_tracks) >= 1
     assert np.count_nonzero(bg.dotted_mask) > 0
 
     calls = {"count": 0}
-    real_detect = graph_tracer.detect_dotted_dashed_outlines
 
     def spy_detect(*args, **kwargs):
         calls["count"] += 1
-        return real_detect(*args, **kwargs)
-
-    monkeypatch.setattr(graph_tracer, "detect_dotted_dashed_outlines", spy_detect)
+        return detect_dotted_dashed_outlines(*args, **kwargs)
 
     vg = VectorGraph(
         width=480,
@@ -73,6 +71,7 @@ def test_layer4_reuses_layer1_dotted_detection_without_rerunning(monkeypatch):
         dotted_mask=bg.dotted_mask,
         dotted_tracks=bg.dotted_tracks,
         dotted_counts=bg.counts_by_kind,
+        detect_dotted_fn=spy_detect,
         prune_unanchored_segments=False,
     )
     assert calls["count"] == 0, f"Expected 0 redundant dotted detections in Layer 4, got {calls['count']}"
@@ -82,11 +81,12 @@ def test_layer4_reuses_layer1_dotted_detection_without_rerunning(monkeypatch):
         if seg.orient == "H":
             assert abs(0.5 * (seg.y1 + seg.y2) - 80.0) > 6.0
 
-    # Fallback: direct caller without dotted_tracks still runs detection cleanly
+    # Fallback: direct caller without dotted_tracks runs injected detector cleanly
     res_fallback = trace_pin_connectivity(
         binary,
         VectorGraph(width=480, height=320, avg_stroke_width=2.0),
         [],
+        detect_dotted_fn=spy_detect,
         prune_unanchored_segments=False,
     )
     assert calls["count"] == 1
@@ -122,7 +122,7 @@ def test_heal_wire_intersections_not_repeated_redundantly(monkeypatch):
     monkeypatch.setattr(layers, "heal_wire_intersections_across_mask", spy_heal)
 
     # Layer 1: must call heal_wire_intersections_across_mask exactly once
-    bg = layers.extract_background_layer(gray, binary)
+    bg = layers.extract_background_layer(gray, binary, detect_fn=detect_dotted_dashed_outlines)
     assert heal_calls["count"] == 1, f"Expected 1 heal call in Layer 1, got {heal_calls['count']}"
     # Vertical crossing wire must remain continuous through y=100 in both canvases
     assert np.any(bg.clean_binary[98:103, 238:243] > 0)

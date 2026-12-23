@@ -28,7 +28,7 @@ from backend.vector_decomp.ocr_annotator import (
 )
 from backend.vector_decomp.schema import DetectedElement
 from backend.vector_decomp.vectorizer import VectorGraph
-from backend.vector_decomp.wire_repair import build_dotted_dashed_outline_mask
+from training.outline_teacher import build_dotted_dashed_outline_mask
 from backend.vintage_library import normalize_vintage_value
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint
 

@@ -632,7 +632,7 @@ def test_dotted_box_isolates_components_but_passes_solid_perpendicular_wire() ->
     _draw_wire(nt, gray, (142, 187), (156, 187), t=3)
     _draw_wire(nt, gray, (164, 203), (178, 203), t=3)
 
-    from backend.vector_decomp.wire_schema import detect_dotted_dashed_outlines
+    from training.outline_teacher import detect_dotted_dashed_outlines
 
     dotted_res = detect_dotted_dashed_outlines(nt, stroke_w=3.0)
     assert len(dotted_res.tracks) >= 1, "Expected vertical dashed track to be detected"
@@ -1031,10 +1031,20 @@ def test_collinear_terminal_posts_on_dash_dot_divider_never_short() -> None:
     _draw_wire(nt, gray, (109, 50), (258, 50), t=3)
     _draw_wire(nt, gray, (109, 100), (258, 100), t=3)
 
-    # Unmasked vertical board-divider dash directly between EP30 (y=59) and EP1 (y=91)
-    _draw_wire(nt, gray, (100, 60), (100, 90), t=5)
-    # Confirmed vertical dash-dot track below EP1 (y=155..380)
-    dotted_tracks = [("V", 100.0, 155.0, 380.0)]
+    # Unmasked vertical board-divider dash directly between EP30 (y=59) and EP1 (y=91),
+    # plus the actual vertical dash-dot board divider above EP30 and below EP1 so both
+    # 6-channel neural `wire_field.onnx` and legacy track-extension heuristics see a real divider!
+    _draw_wire(nt, gray, (100, 8), (100, 39), t=6)
+    _draw_wire(nt, gray, (100, 60), (100, 90), t=6)
+    y_cur = 112
+    while y_cur < 385:
+        _draw_wire(nt, gray, (100, y_cur), (100, min(390, y_cur + 48)), t=6)
+        y_dot = y_cur + 58
+        if y_dot < 385:
+            _draw_wire(nt, gray, (100, y_dot), (100, y_dot + 8), t=6)
+        y_cur += 76
+    # Confirmed vertical dash-dot track below EP1 (y=112..390)
+    dotted_tracks = [("V", 100.0, 112.0, 390.0)]
     vg = _make_vg(h, w, stroke_w=3.0)
 
     res = trace_pin_connectivity_direct(
