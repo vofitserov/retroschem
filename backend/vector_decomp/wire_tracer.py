@@ -3192,11 +3192,13 @@ def trace_pin_connectivity(
     comp_owner = _build_comp_owner_image(h, w, el_masks)
 
     vg_tracks = _vg_border_tracks(vg)
+    resolved_tracks: List[Tuple[str, float, float, float]] = []
     if dotted_tracks is not None:
         resolved_dotted_mask: Optional[np.ndarray] = (
-            dotted_mask if (dotted_mask is not None and dotted_mask.shape[:2] == (h, w)) else None
+            dotted_mask.copy() if (dotted_mask is not None and dotted_mask.shape[:2] == (h, w)) else None
         )
         resolved_dotted_counts: Dict[str, int] = dict(dotted_counts or {})
+        resolved_tracks = list(dotted_tracks)
     else:
         _detect_fn = detect_dotted_fn if detect_dotted_fn is not None else detect_dotted_dashed_outlines
         dd_res = _detect_fn(
@@ -3205,14 +3207,15 @@ def trace_pin_connectivity(
             vg=vg,
             exclude_mask=comp_body_mask,
         )
-        resolved_dotted_mask = dd_res.mask
+        resolved_dotted_mask = dd_res.mask.copy() if dd_res.mask is not None else None
         if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
             resolved_dotted_mask = (
                 cv2.bitwise_or(resolved_dotted_mask, dotted_mask)
                 if resolved_dotted_mask is not None
-                else dotted_mask
+                else dotted_mask.copy()
             )
         resolved_dotted_counts = dict(dd_res.counts_by_kind or {})
+        resolved_tracks = list(getattr(dd_res, "tracks", ()) or ())
     # Mask any explicit VectorGraph border tracks not crossed by solid perpendicular wires
     if vg_tracks and resolved_dotted_mask is None:
         vg_bm = np.zeros((h, w), dtype=np.uint8)
@@ -3222,6 +3225,83 @@ def trace_pin_connectivity(
             else:
                 cv2.line(vg_bm, (int(round(bc)), int(round(ba))), (int(round(bc)), int(round(bb))), 255, 3)
         resolved_dotted_mask = vg_bm
+        resolved_tracks.extend(vg_tracks)
+
+    # Extend confirmed board-boundary dotted/dash-dot tracks locally across collinear
+    # `terminal_post` elements (e.g. PIN_30 / PIN_1 / PIN_8 sitting directly on a dash-dot
+    # board divider) so unmasked dashes strictly between posts never short adjacent ports.
+    # Runs in Layer 4 AFTER Layer 3 YOLO, excludes `comp_body_mask`, hops locally (<=95px),
+    # and preserves every perpendicular crossing or T-wire (`ca | cb`)!
+    ext_posts_tr = [
+        el for el in comp_elements
+        if el.comp_type == "ext_port" and str((el.annotations or {}).get("port_kind") or "") == "terminal_post"
+    ]
+    if resolved_tracks and ext_posts_tr:
+        align_tol = max(12.0, stroke_w * 4.0)
+        hop_max = max(95.0, stroke_w * 28.0)
+        band_half = max(4, int(round(stroke_w * 1.8)))
+        clr_off = max(5, int(round(stroke_w * 1.9)))
+        cross_pad = max(2, int(round(stroke_w * 0.9)))
+        for bo, bc, ba, bb in resolved_tracks:
+            s_lo, s_hi = (ba, bb) if ba <= bb else (bb, ba)
+            if (s_hi - s_lo) < 120.0:
+                continue
+            col_posts = [
+                el for el in ext_posts_tr
+                if (abs(float(el.cy) - bc) <= align_tol if bo == "H" else abs(float(el.cx) - bc) <= align_tol)
+            ]
+            if not col_posts:
+                continue
+            p_coords = sorted(float(el.cx) if bo == "H" else float(el.cy) for el in col_posts)
+            # Expand locally hop-by-hop from [s_lo, s_hi] across nearby collinear posts
+            cur_lo, cur_hi = s_lo, s_hi
+            changed = True
+            while changed:
+                changed = False
+                for pc in p_coords:
+                    if pc < cur_lo and (cur_lo - pc) <= hop_max:
+                        cur_lo = pc
+                        changed = True
+                    elif pc > cur_hi and (pc - cur_hi) <= hop_max:
+                        cur_hi = pc
+                        changed = True
+            if cur_lo >= s_lo and cur_hi <= s_hi:
+                continue
+            ic = int(round(bc))
+            axis_lim = w if bo == "H" else h
+            perp_lim = h if bo == "H" else w
+            pa0, pa1 = max(0, ic - band_half), min(perp_lim, ic + band_half + 1)
+            ea0, ea1 = max(0, ic - clr_off - 1), max(0, ic - clr_off + 1)
+            eb0, eb1 = min(perp_lim, ic + clr_off), min(perp_lim, ic + clr_off + 2)
+            if pa1 <= pa0:
+                continue
+            if resolved_dotted_mask is None:
+                resolved_dotted_mask = np.zeros((h, w), dtype=np.uint8)
+            # Only paint the newly extended spans outside [s_lo, s_hi]
+            ext_spans = []
+            if cur_lo < s_lo:
+                ext_spans.append((max(0, int(math.floor(cur_lo))), min(axis_lim, int(math.ceil(s_lo)) + 2)))
+            if cur_hi > s_hi:
+                ext_spans.append((max(0, int(math.floor(s_hi)) - 2), min(axis_lim, int(math.ceil(cur_hi)))))
+            for ext_lo, ext_hi in ext_spans:
+                if ext_hi <= ext_lo:
+                    continue
+                if bo == "H":
+                    ca = np.any(solid_bin[ea0:ea1, ext_lo:ext_hi] > 0, axis=0) if ea1 > ea0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                    cb = np.any(solid_bin[eb0:eb1, ext_lo:ext_hi] > 0, axis=0) if eb1 > eb0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                    keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                    for ci in np.flatnonzero(ca | cb):
+                        keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
+                    safe = (~keep)[np.newaxis, :] & (comp_body_mask[pa0:pa1, ext_lo:ext_hi] == 0) & (solid_bin[pa0:pa1, ext_lo:ext_hi] > 0)
+                    resolved_dotted_mask[pa0:pa1, ext_lo:ext_hi][safe] = 255
+                else:
+                    ca = np.any(solid_bin[ext_lo:ext_hi, ea0:ea1] > 0, axis=1) if ea1 > ea0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                    cb = np.any(solid_bin[ext_lo:ext_hi, eb0:eb1] > 0, axis=1) if eb1 > eb0 else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                    keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
+                    for ci in np.flatnonzero(ca | cb):
+                        keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
+                    safe = (~keep)[:, np.newaxis] & (comp_body_mask[ext_lo:ext_hi, pa0:pa1] == 0) & (solid_bin[ext_lo:ext_hi, pa0:pa1] > 0)
+                    resolved_dotted_mask[ext_lo:ext_hi, pa0:pa1][safe] = 255
 
     # 2. Build (or use injected) WireCostField — auto-selects Stage 3 neural `wire_field.onnx`
     #    when available (controllable via `RETROSCHEM_WIRE_FIELD=auto|on|off`), falling back
@@ -3280,6 +3360,34 @@ def trace_pin_connectivity(
                 dot_bin=dot_bin,
                 dt_dot=dt_dot,
             )
+
+    # A detected GND symbol's horizontal top bar + hatch ticks can never be a bare 4-way
+    # wire crossing; clear any spurious `bare_img` crossing stamped right on a valid GND
+    # anchor so the incoming ground lead connects cleanly into the GND terminal.
+    if valid_gnds and cf.crossing_priors:
+        gnd_r = max(5.5, stroke_w * 2.0)
+        gnd_pts = [_gnd_anchor_px(g) for g in valid_gnds]
+        lh_cf, lw_cf = cf.shape
+        st_cf = cf.stride
+        new_cz = []
+        new_cp = []
+        removed_gnd_cross = False
+        for idx_c, (cx_p, cy_p, src_p) in enumerate(cf.crossing_priors):
+            cz_item = cf.crossing_zones[idx_c] if idx_c < len(cf.crossing_zones) else None
+            if src_p == "bare_img" and any(math.hypot(cx_p - gx, cy_p - gy) <= gnd_r for gx, gy in gnd_pts):
+                removed_gnd_cross = True
+                rx_z = cz_item[2] if cz_item is not None else max(4, st_cf + 2)
+                ry_z = cz_item[3] if cz_item is not None else max(4, st_cf + 2)
+                r0, c0 = px_to_lat(int(round(cx_p)) - rx_z, int(round(cy_p)) - ry_z, st_cf, lh_cf, lw_cf)
+                r1, c1 = px_to_lat(int(round(cx_p)) + rx_z, int(round(cy_p)) + ry_z, st_cf, lh_cf, lw_cf)
+                cf.p_cross[r0 : r1 + 1, c0 : c1 + 1] = 0.0
+                continue
+            new_cp.append((cx_p, cy_p, src_p))
+            if cz_item is not None:
+                new_cz.append(cz_item)
+        if removed_gnd_cross:
+            cf.crossing_priors[:] = new_cp
+            cf.crossing_zones[:] = new_cz
 
     flags_list = list(net_flags or [])
 

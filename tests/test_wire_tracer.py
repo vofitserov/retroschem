@@ -984,3 +984,136 @@ def test_boundary_grazed_sloped_opamp_rim_pinch_bridges_via_pass2b() -> None:
     n_r = _pin_net(res, 2, "L")
     assert n_c is not None and n_c == n_r, f"Pass 2b must bridge boundary-grazed pinch: {n_c} vs {n_r}"
 
+
+# ---------------------------------------------------------------------------
+# 9. Pioneer SX-550 regression tests (collinear terminal-post board divider,
+#    GND top-bar bare-crossing guard, and fat 3-way T-junction dot)
+# ---------------------------------------------------------------------------
+
+def test_collinear_terminal_posts_on_dash_dot_divider_never_short() -> None:
+    """Two hollow `terminal_post` circles sitting directly on a confirmed vertical
+    dash-dot board divider (e.g. Pioneer SX-550 PIN_30 & PIN_1) MUST stay on distinct
+    nets even when an unmasked collinear dash connects their outer rims."""
+    h, w = 420, 420
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    ep1 = DetectedElement(
+        id="EP30",
+        comp_type="ext_port",
+        bbox=(90, 40, 20, 20),
+        cx=100.0,
+        cy=50.0,
+        rotation="R0",
+        ports=[{"name": "1", "x": 100.0, "y": 50.0, "side": "C", "source": "vision"}],
+        annotations={"port_kind": "terminal_post"},
+    )
+    ep2 = DetectedElement(
+        id="EP1",
+        comp_type="ext_port",
+        bbox=(90, 90, 20, 20),
+        cx=100.0,
+        cy=100.0,
+        rotation="R0",
+        ports=[{"name": "1", "x": 100.0, "y": 100.0, "side": "C", "source": "vision"}],
+        annotations={"port_kind": "terminal_post"},
+    )
+    r_top = _make_res_h("RT", 280, 50)
+    r_bot = _make_res_h("RB", 280, 100)
+    _draw_res_body(nt, gray, r_top)
+    _draw_res_body(nt, gray, r_bot)
+
+    # Draw hollow circles for both terminal posts and horizontal signal wires to RT / RB
+    cv2.circle(nt, (100, 50), 9, 255, 3)
+    cv2.circle(gray, (100, 50), 9, 20, 3)
+    cv2.circle(nt, (100, 100), 9, 255, 3)
+    cv2.circle(gray, (100, 100), 9, 20, 3)
+    _draw_wire(nt, gray, (109, 50), (258, 50), t=3)
+    _draw_wire(nt, gray, (109, 100), (258, 100), t=3)
+
+    # Unmasked vertical board-divider dash directly between EP30 (y=59) and EP1 (y=91)
+    _draw_wire(nt, gray, (100, 60), (100, 90), t=5)
+    # Confirmed vertical dash-dot track below EP1 (y=155..380)
+    dotted_tracks = [("V", 100.0, 155.0, 380.0)]
+    vg = _make_vg(h, w, stroke_w=3.0)
+
+    res = trace_pin_connectivity_direct(
+        nt,
+        vg,
+        [ep1, ep2, r_top, r_bot],
+        gray=gray,
+        dotted_tracks=dotted_tracks,
+        promote_boundary_ports=False,
+    )
+    n_ep1 = res.comp_touches[0][0].net_name if res.comp_touches.get(0) else None
+    n_ep2 = res.comp_touches[1][0].net_name if res.comp_touches.get(1) else None
+    n_rt = _pin_net(res, 2, "L")
+    n_rb = _pin_net(res, 3, "L")
+    assert n_ep1 is not None and n_ep1 == n_rt
+    assert n_ep2 is not None and n_ep2 == n_rb
+    assert n_ep1 != n_ep2, f"Collinear terminal posts on dash-dot divider must NOT short: {n_ep1} == {n_ep2}"
+
+
+def test_gnd_horizontal_top_bar_not_blocked_by_spurious_bare_crossing() -> None:
+    """A GND symbol whose horizontal top bar sits 1-2 px above `comp_body_mask` (with
+    hatch ticks below) MUST NOT be stamped as a bare 4-way crossing; the incoming wire
+    connects cleanly onto GND net `'0'`."""
+    h, w = 260, 260
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    r_top = _make_res_v("R1", 130, 55)
+    _draw_res_body(nt, gray, r_top)
+    # Incoming vertical wire down to GND top bar at y=160
+    _draw_wire(nt, gray, (130, 77), (130, 160), t=5)
+    # GND top horizontal bar + 3 hatch strokes below
+    _draw_wire(nt, gray, (112, 160), (148, 160), t=3)
+    for dx in (-10, 0, 10):
+        _draw_wire(nt, gray, (130 + dx, 161), (124 + dx, 174), t=2)
+
+    gnd = DetectedElement(
+        id="G1",
+        comp_type="gnd",
+        bbox=(112, 162, 36, 16),
+        cx=130.0,
+        cy=170.0,
+        rotation="R0",
+        ports=[{"name": "gnd", "x": 130.0, "y": 160.0, "side": "T", "source": "vision"}],
+    )
+    vg = _make_vg(h, w, stroke_w=3.0)
+
+    res = trace_pin_connectivity_direct(
+        nt, vg, [r_top, gnd], gray=gray, promote_boundary_ports=False
+    )
+    assert _pin_net(res, 0, "B") == "0", f"R1 bottom pin must connect to GND '0', got {_pin_net(res, 0, 'B')}"
+
+
+def test_fat_3way_t_junction_dot_does_not_become_bare_crossing() -> None:
+    """A fat circular 3-way T-junction dot (`r_peak >= 6 px` on a 3 px wire, with zero
+    wire on the 4th side — Pioneer SX-550 C8 right pin) MUST connect all 3 arms cleanly
+    without stamping a bogus 4-way `bare_img` crossing."""
+    h, w = 260, 260
+    nt = np.zeros((h, w), dtype=np.uint8)
+    gray = np.full((h, w), 255, dtype=np.uint8)
+
+    r_top = _make_res_v("RT", 160, 50)
+    r_bot = _make_res_v("RB", 160, 210)
+    r_left = _make_res_h("C8", 90, 130)
+    for el in (r_top, r_bot, r_left):
+        _draw_res_body(nt, gray, el)
+
+    _draw_wire(nt, gray, (160, 72), (160, 188), t=3)
+    _draw_wire(nt, gray, (112, 130), (160, 130), t=3)
+    # Fat 15px diameter junction dot shifted 2px right of vertical wire center (like C8 dot)
+    cv2.circle(nt, (162, 131), 8, 255, -1)
+    cv2.circle(gray, (162, 131), 8, 15, -1)
+
+    vg = _make_vg(h, w, stroke_w=2.6)
+    res = trace_pin_connectivity_direct(
+        nt, vg, [r_top, r_bot, r_left], gray=gray, promote_boundary_ports=False
+    )
+    nets = {_pin_net(res, 0, "B"), _pin_net(res, 1, "T"), _pin_net(res, 2, "R")}
+    assert None not in nets and len(nets) == 1, f"Fat 3-way T-junction dot must connect all 3 arms, got {nets}"
+    assert not any(abs(c.x - 160) < 15 and abs(c.y - 130) < 15 for c in res.traced_crossings)
+
+

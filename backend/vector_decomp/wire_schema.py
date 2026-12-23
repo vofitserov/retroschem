@@ -1840,10 +1840,23 @@ def _detect_hv_crossings_and_junctions(
         pad_h = max(1, int(math.ceil(max(h_top, h_bot))) + 1)
         pad_v = max(1, int(math.ceil(max(v_left, v_right))) + 1)
 
-        arm_l = (hx0 <= ix - arm_s_h - 1) or _has_arm(px, py, -arm_e_h, -arm_s_h + 1, -pad_h, pad_h + 1, True, -1, h_hw)
-        arm_r = (hx1 >= ix + arm_s_h + 1) or _has_arm(px, py, arm_s_h, arm_e_h + 1, -pad_h, pad_h + 1, True, 1, h_hw)
-        arm_u = (vy0 <= iy - arm_s_v - 1) or _has_arm(px, py, -pad_v, pad_v + 1, -arm_e_v, -arm_s_v + 1, False, -1, v_hw)
-        arm_d = (vy1 >= iy + arm_s_v + 1) or _has_arm(px, py, -pad_v, pad_v + 1, arm_s_v, arm_e_v + 1, False, 1, v_hw)
+        fat_dot = r_peak >= max(3.5, stroke_w * 1.6)
+        arm_l = (
+            (hx0 <= (px - arm_s_h - 1 if fat_dot else ix - arm_s_h - 1))
+            or _has_arm(px, py, -arm_e_h, -arm_s_h + 1, -pad_h, pad_h + 1, True, -1, h_hw)
+        )
+        arm_r = (
+            (hx1 >= (px + arm_s_h + 1 if fat_dot else ix + arm_s_h + 1))
+            or _has_arm(px, py, arm_s_h, arm_e_h + 1, -pad_h, pad_h + 1, True, 1, h_hw)
+        )
+        arm_u = (
+            (vy0 <= (py - arm_s_v - 1 if fat_dot else iy - arm_s_v - 1))
+            or _has_arm(px, py, -pad_v, pad_v + 1, -arm_e_v, -arm_s_v + 1, False, -1, v_hw)
+        )
+        arm_d = (
+            (vy1 >= (py + arm_s_v + 1 if fat_dot else iy + arm_s_v + 1))
+            or _has_arm(px, py, -pad_v, pad_v + 1, arm_s_v, arm_e_v + 1, False, 1, v_hw)
+        )
         n_arms = int(arm_l) + int(arm_r) + int(arm_u) + int(arm_d)
 
         boundary_clipped_tee = (n_arms == 3) and (
