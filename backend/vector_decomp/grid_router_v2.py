@@ -1856,6 +1856,191 @@ def _project_wire_only_fallback(
     return sch_wires, sch_junctions, emitter.labels
 
 
+def _reconcile_partial_border_components(
+    trace: GraphTraceResult,
+    comp_elements: Sequence[DetectedElement],
+    components: Sequence[ComponentModel],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+) -> None:
+    """Cleanly reconcile pin binding / mirror chirality on border-clipped components:
+    1. Single-port 2-pin crystals (`len(pin_map) == 1`, `len(el.ports) == 1`): bind the
+       single traced net to whichever of the two world pins (`1`/`2`) lies closer in
+       schematic space to that single detected port (avoids arbitrary axis-midpoint flips).
+    2. Partial 2-lead transistors (`B` + one of `C`/`E`, missing the other): if a vision
+       keypoint for the unassigned role (`C`/`E`) sits right on the assigned lead's side
+       and mirroring across the base axis places that role on that exact side (matching
+       both the vision keypoint and conventional chirality), flip to that mirror rotation.
+    """
+    from .transistor_pins import TRANSISTOR_TYPES, best_rotation, pin_name as tr_pin_name, role_of
+
+    for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
+        pin_map = comp_pin_tnet.get(comp.id)
+        if not pin_map or comp.custom_pins:
+            continue
+
+        # 1. Single-port 2-pin crystal (e.g. border-clipped crystal with 1 visible lead)
+        if comp.type == "crystal" and len(pin_map) == 1 and len(el.ports) == 1:
+            p0 = el.ports[0]
+            if "x" in p0 and "y" in p0:
+                wps = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+                if len(wps) == 2:
+                    sx, sy = px_to_sch(float(p0["x"]), float(p0["y"]))
+                    best_wp = min(wps, key=lambda wp: (float(wp["x"]) - sx) ** 2 + (float(wp["y"]) - sy) ** 2)
+                    cur_pn, cur_net = next(iter(pin_map.items()))
+                    tgt_pn = str(best_wp["name"])
+                    if tgt_pn != cur_pn:
+                        pin_map.clear()
+                        pin_map[tgt_pn] = cur_net
+            continue
+
+        # 2. Partial 2-lead transistor whose unassigned role keypoint sits on the assigned C/E side
+        if comp.type in TRANSISTOR_TYPES and len(pin_map) == 2:
+            roles_map: Dict[str, Tuple[str, str]] = {}
+            for pn, net in pin_map.items():
+                r = role_of(pn)
+                if r:
+                    roles_map[r] = (pn, net)
+            if "B" not in roles_map:
+                continue
+            has_c, has_e = ("C" in roles_map), ("E" in roles_map)
+            if has_c == has_e:
+                continue
+            assigned_role = "C" if has_c else "E"
+            missing_role = "E" if has_c else "C"
+            kp_missing = [p for p in el.ports if role_of(p.get("name")) == missing_role and "x" in p and "y" in p]
+            kp_assigned = [p for p in el.ports if role_of(p.get("name")) == assigned_role and "x" in p and "y" in p]
+            if not kp_missing or kp_assigned:
+                continue
+            kp_b = [p for p in el.ports if role_of(p.get("name")) == "B" and "x" in p and "y" in p]
+            if not kp_b:
+                continue
+            ring = (el.annotations or {}).get("body_ring")
+            cx, cy = (float(ring[0]), float(ring[1])) if (ring and len(ring) >= 2) else (float(el.cx), float(el.cy))
+            _, assigned_net = roles_map[assigned_role]
+            touches = [t for t in trace.comp_touches.get(c_idx, []) if t.net_name == assigned_net]
+            if not touches:
+                continue
+            mx, my = float(kp_missing[0]["x"]) - cx, float(kp_missing[0]["y"]) - cy
+            mn = math.hypot(mx, my)
+            if mn < 1.0:
+                continue
+            tx_avg = sum(float(t.x) for t in touches) / len(touches) - cx
+            ty_avg = sum(float(t.y) for t in touches) / len(touches) - cy
+            tn = math.hypot(tx_avg, ty_avg)
+            if tn < 1.0 or (mx * tx_avg + my * ty_avg) / (mn * tn) < 0.70:
+                continue
+            bx_d, by_d = float(kp_b[0]["x"]) - cx, float(kp_b[0]["y"]) - cy
+            new_rot, _ = best_rotation(
+                comp.type,
+                {"B": (bx_d, by_d), missing_role: (tx_avg, ty_avg)},
+            )
+            if new_rot != comp.rotation:
+                comp.rotation = new_rot
+                old_pn, _ = roles_map[assigned_role]
+                new_pn = tr_pin_name(comp.type, missing_role)
+                del pin_map[old_pn]
+                pin_map[new_pn] = assigned_net
+
+
+def _separate_overlapping_2pin_bodies(
+    components: Sequence[ComponentModel],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+    *,
+    step: int = GRID_SIZE,
+) -> None:
+    """Minimally nudge collinear 2-pin components whose grid bodies strictly overlap
+    (e.g. stacked series diodes snapped 32u apart on a 64u body) so neither pin is trapped
+    inside the other component's hard body span."""
+    # Index all pin coordinates for collision checking
+    def _all_pin_nets(exclude_ids: Set[str]) -> Dict[SchPt, str]:
+        occ_p: Dict[SchPt, str] = {}
+        for c in components:
+            if c.id in exclude_ids:
+                continue
+            pa = comp_pin_tnet.get(c.id, {})
+            for wp in get_world_pins(c.type, c.x, c.y, c.rotation, custom_pins=c.custom_pins):
+                pt = (int(wp["x"]), int(wp["y"]))
+                occ_p[pt] = pa.get(wp["name"], f"__NC_{c.id}_{wp['name']}")
+        return occ_p
+
+    two_pins: List[Tuple[ComponentModel, str, int, int, int]] = []  # (comp, orient, fixed, lo, hi)
+    for c in components:
+        if c.custom_pins or (c.annotations or {}).get("magnetic_group_id"):
+            continue
+        wps = get_world_pins(c.type, c.x, c.y, c.rotation)
+        if len(wps) != 2:
+            continue
+        p0 = (int(wps[0]["x"]), int(wps[0]["y"]))
+        p1 = (int(wps[1]["x"]), int(wps[1]["y"]))
+        if p0[0] == p1[0] and p0[1] != p1[1]:
+            two_pins.append((c, "V", p0[0], min(p0[1], p1[1]), max(p0[1], p1[1])))
+        elif p0[1] == p1[1] and p0[0] != p1[0]:
+            two_pins.append((c, "H", p0[1], min(p0[0], p1[0]), max(p0[0], p1[0])))
+
+    by_track: Dict[Tuple[str, int], List[Tuple[ComponentModel, int, int]]] = defaultdict(list)
+    for c, ori, fix, lo, hi in two_pins:
+        by_track[(ori, fix)].append((c, lo, hi))
+
+    for (ori, _fix), items in by_track.items():
+        if len(items) < 2:
+            continue
+        items.sort(key=lambda it: (it[1], it[2]))
+        for idx in range(len(items) - 1):
+            ca, loa, hia = items[idx]
+            cb, lob, hib = items[idx + 1]
+            if lob >= hia:
+                continue
+            overlap = hia - lob
+            if overlap <= 0 or overlap > 4 * step:
+                continue
+            occ_other = _all_pin_nets({ca.id, cb.id})
+
+            def _pair_ok(da: int, db: int) -> bool:
+                dax, day = (da, 0) if ori == "H" else (0, da)
+                dbx, dby = (db, 0) if ori == "H" else (0, db)
+                pts_a: Dict[SchPt, str] = {}
+                pa = comp_pin_tnet.get(ca.id, {})
+                for wp in get_world_pins(ca.type, ca.x + dax, ca.y + day, ca.rotation):
+                    pt = (int(wp["x"]), int(wp["y"]))
+                    nm = pa.get(wp["name"], f"__NC_{ca.id}_{wp['name']}")
+                    if pt in occ_other and occ_other[pt] != nm:
+                        return False
+                    pts_a[pt] = nm
+                pb = comp_pin_tnet.get(cb.id, {})
+                for wp in get_world_pins(cb.type, cb.x + dbx, cb.y + dby, cb.rotation):
+                    pt = (int(wp["x"]), int(wp["y"]))
+                    nm = pb.get(wp["name"], f"__NC_{cb.id}_{wp['name']}")
+                    if pt in occ_other and occ_other[pt] != nm:
+                        return False
+                    if pt in pts_a and pts_a[pt] != nm:
+                        return False
+                return True
+
+            # Try balanced split first (minimum displacement for each), then single-side push
+            half_a = -((overlap // (2 * step)) * step)
+            half_b = overlap + half_a
+            # Also prefer leaving a 16u wire gap if possible, else 0u abutment (touching same-net pins)
+            candidates = [
+                (half_a, half_b),
+                (0, overlap),
+                (-overlap, 0),
+                (half_a - step, half_b),
+                (half_a, half_b + step),
+            ]
+            for da, db in candidates:
+                if (loa + da) + (hia - loa) <= (lob + db) and _pair_ok(da, db):
+                    if ori == "H":
+                        ca.x += da
+                        cb.x += db
+                    else:
+                        ca.y += da
+                        cb.y += db
+                    items[idx] = (ca, loa + da, hia + da)
+                    items[idx + 1] = (cb, lob + db, hib + db)
+                    break
+
+
 # ---------------------------------------------------------------------------
 # Public Entrypoint (Exact Signature Parity with `project_trace_to_schematic_grid`)
 # ---------------------------------------------------------------------------
@@ -1900,7 +2085,9 @@ def project_trace_to_schematic_grid_v2(
         return _project_wire_only_fallback(trace, seg_grid_map, px_to_sch, all_net_flags, ocr_tokens)
 
     _align_components_to_wire_tracks(trace, comp_elements, components, comp_pin_tnet, seg_grid_map, px_to_sch)
+    _reconcile_partial_border_components(trace, comp_elements, components, comp_pin_tnet, px_to_sch)
     _resolve_grid_pin_collisions(components, comp_pin_tnet)
+    _separate_overlapping_2pin_bodies(components, comp_pin_tnet)
     pins = _index_projected_pins(components, comp_pin_tnet)
     ic_world_boxes = _get_ic_world_boxes(components)
 

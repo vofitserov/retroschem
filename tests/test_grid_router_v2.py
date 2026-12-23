@@ -712,3 +712,141 @@ def test_astar_full_sheet_scale_routing_performance_and_zero_shorts():
     assert juncs == [], f"Bare 30x30 crossings must emit 0 junction dots, got {len(juncs)}"
     _assert_zero_shorts_and_connected(comps, wires, juncs, [], expected)
 
+
+def test_project_v2_separates_overlapping_collinear_series_diodes():
+    """Two collinear vertical series diodes snapped only 32u apart (overlapping 64u bodies,
+    e.g. `toshiba_sa304` D02/D04) must separate cleanly so neither pin is trapped inside
+    the other diode's body span and all 3 nets route with zero Bucket B drops."""
+    # diode R0 has pins at (x+16, y) [A] and (x+16, y+64) [K].
+    # Placing d1 at y=224 (pins 224..288) and d2 at y=256 (pins 256..320) strictly overlaps by 32u!
+    d1 = ComponentModel(id="d1", refdes="D1", type="diode", value="1S1555", x=288, y=224, rotation="R0")
+    d2 = ComponentModel(id="d2", refdes="D2", type="diode", value="1S1555", x=288, y=256, rotation="R0")
+    r_top = ComponentModel(id="r1", refdes="R1", type="res", value="10k", x=144, y=160, rotation="R270")
+    r_mid = ComponentModel(id="r2", refdes="R2", type="res", value="10k", x=416, y=272, rotation="R270")
+    r_bot = ComponentModel(id="r3", refdes="R3", type="res", value="10k", x=144, y=352, rotation="R270")
+
+    comps = [d1, d2, r_top, r_mid, r_bot]
+    els = [
+        DetectedElement(id="e_d1", comp_type="diode", bbox=(292, 224, 24, 64), cx=304.0, cy=256.0, rotation="R0"),
+        DetectedElement(id="e_d2", comp_type="diode", bbox=(292, 256, 24, 64), cx=304.0, cy=288.0, rotation="R0"),
+        DetectedElement(id="e_r1", comp_type="res", bbox=(160, 148, 80, 24), cx=200.0, cy=160.0, rotation="R270"),
+        DetectedElement(id="e_r2", comp_type="res", bbox=(432, 260, 80, 24), cx=472.0, cy=272.0, rotation="R270"),
+        DetectedElement(id="e_r3", comp_type="res", bbox=(160, 340, 80, 24), cx=200.0, cy=352.0, rotation="R270"),
+    ]
+    segs = [
+        TraceSegment(id=1, orient="H", x1=240.0, y1=160.0, x2=304.0, y2=160.0, hw=2.0, net_name="N_TOP"),
+        TraceSegment(id=2, orient="H", x1=304.0, y1=272.0, x2=432.0, y2=272.0, hw=2.0, net_name="N_MID"),
+        TraceSegment(id=3, orient="H", x1=240.0, y1=352.0, x2=304.0, y2=352.0, hw=2.0, net_name="N_BOT"),
+    ]
+    trace = GraphTraceResult(
+        comp_touches={
+            0: [PinTouch(304.0, 224.0, "N_TOP", "A", "T", 0, True), PinTouch(304.0, 288.0, "N_MID", "K", "B", 0, True)],
+            1: [PinTouch(304.0, 256.0, "N_MID", "A", "T", 0, True), PinTouch(304.0, 320.0, "N_BOT", "K", "B", 0, True)],
+            2: [PinTouch(240.0, 160.0, "N_TOP", "p1", "R", 0, True)],
+            3: [PinTouch(432.0, 272.0, "N_MID", "p0", "L", 0, True)],
+            4: [PinTouch(240.0, 352.0, "N_BOT", "p1", "R", 0, True)],
+        },
+        traced_segments=segs,
+        comp_elements=els,
+        net_to_comp_indices={"N_TOP": {0, 2}, "N_MID": {0, 1, 3}, "N_BOT": {1, 4}},
+        two_pin_is_horiz={0: False, 1: False, 2: True, 3: True, 4: True},
+    )
+
+    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+        trace, els, comps, [], [], lambda x, y: (snap_to_grid(x), snap_to_grid(y))
+    )
+    # Confirm bodies no longer strictly overlap after separation
+    p_d1 = {wp["name"]: (int(wp["x"]), int(wp["y"])) for wp in get_world_pins(d1.type, d1.x, d1.y, d1.rotation)}
+    p_d2 = {wp["name"]: (int(wp["x"]), int(wp["y"])) for wp in get_world_pins(d2.type, d2.x, d2.y, d2.rotation)}
+    assert max(p_d1["A"][1], p_d1["K"][1]) <= min(p_d2["A"][1], p_d2["K"][1])
+
+    _assert_zero_shorts_and_connected(
+        comps,
+        wires,
+        juncs,
+        labels,
+        {
+            "N_TOP": [("d1", "A"), ("r1", "2")],
+            "N_MID": [("d1", "K"), ("d2", "A"), ("r2", "1")],
+            "N_BOT": [("d2", "K"), ("r3", "2")],
+        },
+    )
+
+
+def test_project_v2_reconciles_partial_border_transistor_and_single_port_crystal():
+    """Border-clipped 2-lead NPN with B on R and low-conf C keypoint on T flips from R180
+    to conventional M0 so C wires cleanly at TOP; single-port border-clipped crystal binds
+    its traced net to the world pin closest to its single detected port."""
+    q1 = ComponentModel(id="q1", refdes="Q1", type="npn", value="2SC", x=112, y=224, rotation="R180")
+    r_b = ComponentModel(id="rb", refdes="R1", type="res", value="10k", x=240, y=224, rotation="R270")
+    r_c = ComponentModel(id="rc", refdes="R2", type="res", value="1k", x=176, y=80, rotation="R0")
+    x1 = ComponentModel(id="x1", refdes="X1", type="crystal", value="10.7M", x=480, y=224, rotation="R0")
+    r_x = ComponentModel(id="rx", refdes="R3", type="res", value="330", x=352, y=192, rotation="R270")
+
+    comps = [q1, r_b, r_c, x1, r_x]
+    els = [
+        DetectedElement(
+            id="e_q1",
+            comp_type="npn",
+            bbox=(64, 160, 64, 80),
+            cx=96.0,
+            cy=200.0,
+            rotation="R180",
+            ports=[
+                {"name": "B", "x": 124.0, "y": 200.0, "side": "R", "conf": 0.98, "source": "vision"},
+                {"name": "C", "x": 96.0, "y": 176.0, "side": "T", "conf": 0.36, "source": "vision"},
+            ],
+            annotations={"body_ring": [96.0, 200.0, 28.0, 6.0]},
+        ),
+        DetectedElement(id="e_rb", comp_type="res", bbox=(256, 212, 80, 24), cx=296.0, cy=224.0, rotation="R270"),
+        DetectedElement(id="e_rc", comp_type="res", bbox=(180, 96, 24, 80), cx=192.0, cy=136.0, rotation="R0"),
+        DetectedElement(
+            id="e_x1",
+            comp_type="crystal",
+            bbox=(480, 224, 32, 64),
+            cx=496.0,
+            cy=256.0,
+            rotation="R0",
+            ports=[{"name": "p0", "x": 496.0, "y": 240.0, "side": "L", "source": "vision"}],
+        ),
+        DetectedElement(id="e_rx", comp_type="res", bbox=(368, 180, 80, 24), cx=408.0, cy=192.0, rotation="R270"),
+    ]
+    segs = [
+        TraceSegment(id=1, orient="H", x1=128.0, y1=224.0, x2=256.0, y2=224.0, hw=2.0, net_name="N_BASE"),
+        TraceSegment(id=2, orient="H", x1=96.0, y1=176.0, x2=192.0, y2=176.0, hw=2.0, net_name="N_COL"),
+        TraceSegment(id=3, orient="H", x1=448.0, y1=224.0, x2=496.0, y2=224.0, hw=2.0, net_name="N_XTAL"),
+    ]
+    trace = GraphTraceResult(
+        comp_touches={
+            0: [
+                PinTouch(124.0, 200.0, "N_BASE", "B", "R", 0, True),
+                PinTouch(96.0, 172.0, "N_COL", None, "T", 0, False),
+            ],
+            1: [PinTouch(256.0, 224.0, "N_BASE", "p0", "L", 0, True)],
+            2: [PinTouch(192.0, 176.0, "N_COL", "p1", "B", 0, True)],
+            3: [PinTouch(496.0, 258.0, "N_XTAL", "p0", "L", 0, True)],
+            4: [PinTouch(448.0, 192.0, "N_XTAL", "p1", "R", 0, True)],
+        },
+        traced_segments=segs,
+        comp_elements=els,
+        net_to_comp_indices={"N_BASE": {0, 1}, "N_COL": {0, 2}, "N_XTAL": {3, 4}},
+        two_pin_is_horiz={1: True, 2: False, 3: False, 4: True},
+    )
+
+    wires, juncs, labels = project_trace_to_schematic_grid_v2(
+        trace, els, comps, [], [], lambda x, y: (snap_to_grid(x), snap_to_grid(y))
+    )
+    assert q1.rotation == "M0", f"Expected conventional M0 (B=R, C=T), got {q1.rotation}"
+    _assert_zero_shorts_and_connected(
+        comps,
+        wires,
+        juncs,
+        labels,
+        {
+            "N_BASE": [("q1", "B"), ("rb", "1")],
+            "N_COL": [("q1", "C"), ("rc", "2")],
+            "N_XTAL": [("x1", "1"), ("rx", "2")],
+        },
+    )
+
+

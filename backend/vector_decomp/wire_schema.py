@@ -413,6 +413,46 @@ def _detect_hv_crossings_and_junctions(
                 return False
         return True
 
+    def _arms_share_track(
+        px: int,
+        py: int,
+        arm_s: int,
+        arm_e: int,
+        cpad: int,
+        is_h: bool,
+        dilate_1px: bool = False,
+    ) -> bool:
+        """Return True iff the two opposing arms share at least one aligned track
+        (row for H-arms, column for V-arms) carrying continuous wire ink (>=40% fill).
+        Immune to nearby parallel wires or T-branches while rejecting offset double-Ts."""
+        span_end = min(arm_e, arm_s + 10)
+        if is_h:
+            ya, yb = max(0, py - cpad), min(h, py + cpad + 1)
+            xa0, xa1 = max(0, px - span_end), max(0, px - arm_s + 1)
+            xb0, xb1 = min(w, px + arm_s), min(w, px + span_end + 1)
+            if yb <= ya or xa1 <= xa0 or xb1 <= xb0:
+                return True
+            fa = (solid_bin[ya:yb, xa0:xa1] > 0).mean(axis=1) >= 0.40
+            fb = (solid_bin[ya:yb, xb0:xb1] > 0).mean(axis=1) >= 0.40
+        else:
+            xa, xb = max(0, px - cpad), min(w, px + cpad + 1)
+            ya0, ya1 = max(0, py - span_end), max(0, py - arm_s + 1)
+            yb0, yb1 = min(h, py + arm_s), min(h, py + span_end + 1)
+            if xb <= xa or ya1 <= ya0 or yb1 <= yb0:
+                return True
+            fa = (solid_bin[ya0:ya1, xa:xb] > 0).mean(axis=0) >= 0.40
+            fb = (solid_bin[yb0:yb1, xa:xb] > 0).mean(axis=0) >= 0.40
+        if not np.any(fa) or not np.any(fb):
+            return True
+        if dilate_1px and fb.size >= 2:
+            fb_d = fb.copy()
+            fb_d[:-1] |= fb[1:]
+            fb_d[1:] |= fb[:-1]
+            return bool(np.any(fa & fb_d))
+        return bool(np.any(fa & fb))
+
+    thin_wire = stroke_w <= 2.2
+
     # Prioritize main wire crossings (longest min(h_len, v_len)) before tiny stubs
     # so a small stub offset by 2-3px can never claim `visited_peaks` ahead of a true
     # H x V crossing (e.g. thick bus crossed by thin vertical wire)!
@@ -491,6 +531,19 @@ def _detect_hv_crossings_and_junctions(
                 p_junc[r0 : r1 + 1, c0 : c1 + 1] = 1.0
                 junction_priors.append((float(px), float(py), n_arms, src_tag))
             else:
+                # Verify opposing arms share an aligned wire track before stamping an
+                # insulated 4-way crossing barrier! Two offset T-junctions / Z-jogs have
+                # disjoint opposing arms (zero shared row/col) and are NEVER bare crossings.
+                arms_aligned = True
+                if src_tag != "yolo_crossing":
+                    cpad_h = pad_h + 2
+                    cpad_v = pad_v + 2
+                    if arm_l and arm_r and not _arms_share_track(px, py, arm_s_h, arm_e_h, cpad_h, True, dilate_1px=thin_wire):
+                        arms_aligned = False
+                    if arms_aligned and arm_u and arm_d and not _arms_share_track(px, py, arm_s_v, arm_e_v, cpad_v, False, dilate_1px=thin_wire):
+                        arms_aligned = False
+                if not arms_aligned:
+                    continue
                 # Cover full H & V wire band width + 1 lattice cell margin so H<->V switch
                 # cannot leak anywhere inside the crossing intersection!
                 rx_z = max(int(math.ceil(max(v_left, v_right))) + stride + 1, stride + 2, 4)
