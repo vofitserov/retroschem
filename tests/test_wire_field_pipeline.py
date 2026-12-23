@@ -274,8 +274,21 @@ class TestDatasetBuilderZeroLeakage(unittest.TestCase):
             p = Path(td) / "lbl.png"
             cv2.imwrite(str(p), packed, [cv2.IMWRITE_PNG_COMPRESSION, 6])
             reloaded = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
-        m5_out, cb_out, ign_out = unpack_label_bits(reloaded)
-        np.testing.assert_array_equal(m5, m5_out)
+        m_out, cb_out, ign_out = unpack_label_bits(reloaded)
+        self.assertIn(m_out.shape[0], (5, 6))
+        np.testing.assert_array_equal(m5, m_out[:5])
+        if m_out.shape[0] == 6:
+            self.assertEqual(int(np.count_nonzero(m_out[5])), 0)
+            m6 = (rng.random((6, h, w)) > 0.85).astype(np.uint8) * 255
+            packed6 = pack_label_bits(m6, cb, ign)
+            with tempfile.TemporaryDirectory() as td6:
+                p6 = Path(td6) / "lbl6.png"
+                cv2.imwrite(str(p6), packed6, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+                reloaded6 = cv2.imread(str(p6), cv2.IMREAD_GRAYSCALE)
+            m6_out, cb6_out, ign6_out = unpack_label_bits(reloaded6)
+            np.testing.assert_array_equal(m6, m6_out)
+            np.testing.assert_array_equal(cb, cb6_out)
+            np.testing.assert_array_equal(ign, ign6_out)
         np.testing.assert_array_equal(cb, cb_out)
         np.testing.assert_array_equal(ign, ign_out)
 
@@ -712,6 +725,215 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
             self.assertIn("outline_f1", metrics["history"][0]["synth_val"])
             self.assertIn("outline_iou", metrics["history"][0]["synth_val"])
             self.assertIn("loss_mutex", metrics["history"][0]["train"])
+
+
+# ---------------------------------------------------------------------------
+# 5. Phase 3A: 6-Channel Neural Outline Runtime Integration Tests (.venv)
+# ---------------------------------------------------------------------------
+
+class _SmoothGradient6ChMockSession:
+    """Deterministic 6-channel mock ONNX session with channel 5 = `non_wire_outline`."""
+
+    out_channels = 6
+
+    def __init__(self, *, supports_dynamic_batch: bool = False) -> None:
+        self.supports_dynamic_batch = supports_dynamic_batch
+        self.call_count = 0
+        self.max_batch_seen = 0
+
+    def run(self, _out_names, feed):
+        x = feed["input"]  # (B, 4, H, W)
+        self.call_count += 1
+        self.max_batch_seen = max(self.max_batch_seen, int(x.shape[0]))
+        p0 = np.clip(x[:, 0, ::2, ::2], 0.05, 0.95)
+        p1 = np.clip(x[:, 1, ::2, ::2], 0.05, 0.95)
+        p2 = np.clip(x[:, 2, ::2, ::2], 0.05, 0.95)
+        p3 = np.full_like(p0, 0.20)
+        p4 = np.clip(x[:, 3, ::2, ::2], 0.05, 0.95)
+        p5 = np.clip(1.0 - x[:, 0, ::2, ::2], 0.05, 0.95)
+        probs = np.stack([p0, p1, p2, p3, p4, p5], axis=1).astype(np.float32)
+        logits = np.log(probs / (1.0 - probs)).astype(np.float32)
+        return [logits]
+
+
+class TestWireField6ChRuntimeIntegration(unittest.TestCase):
+    def tearDown(self) -> None:
+        reset_wire_field_cache()
+
+    def test_6ch_predictor_properties_streaming_and_rot90_invariance(self) -> None:
+        from backend.vision_model.wire_field import (
+            NUM_WIRE_FIELD_CHANNELS,
+            WIRE_FIELD_CHANNELS,
+            rot90_wire_field_probs,
+        )
+
+        self.assertEqual(
+            WIRE_FIELD_CHANNELS,
+            ("wire_H", "wire_V", "wire_diag", "junction", "crossing", "non_wire_outline"),
+        )
+        self.assertEqual(NUM_WIRE_FIELD_CHANNELS, 6)
+
+        sess5 = _SmoothGradientMockSession()
+        pred5 = WireFieldPredictor(session=sess5, input_name="input", output_name="logits", out_channels=5)
+        self.assertEqual(pred5.out_channels, 5)
+        self.assertFalse(pred5.has_outline_channel)
+
+        sess6 = _SmoothGradient6ChMockSession(supports_dynamic_batch=True)
+        pred6 = WireFieldPredictor(
+            session=sess6,
+            input_name="input",
+            output_name="logits",
+            supports_dynamic_batch=True,
+        )
+        self.assertEqual(pred6.out_channels, 6)
+        self.assertTrue(pred6.has_outline_channel)
+
+        h, w = 800, 1100
+        yy = np.linspace(0.10, 0.90, h, dtype=np.float32)[:, None]
+        xx = np.linspace(0.10, 0.90, w, dtype=np.float32)[None, :]
+        rgb = np.zeros((h, w, 3), dtype=np.uint8)
+        rgb[:, :, 0] = np.rint(xx * 255.0).astype(np.uint8)
+        rgb[:, :, 1] = np.rint(yy * 255.0).astype(np.uint8)
+        rgb[:, :, 2] = np.rint(0.5 * (xx + yy) * 255.0).astype(np.uint8)
+        bgr = rgb[:, :, ::-1].copy()
+
+        # predict_tile returns 6 channels
+        tile6 = pred6.predict_tile(bgr[:256, :320])
+        self.assertEqual(tile6.shape, (6, 128, 160))
+
+        # predict_full_sheet (alias of predict_full_image) streams 6 channels with zero seam errors
+        out6 = pred6.predict_full_sheet(bgr, tile_size=512, overlap=96, batch_size=2, out_stride=2)
+        self.assertEqual(out6.shape, (6, 400, 550))
+        self.assertEqual(out6.dtype, np.uint8)
+        exp_out5 = np.rint(np.clip(1.0 - rgb[::2, ::2, 0].astype(np.float32) / 255.0, 0.05, 0.95) * 255.0).astype(np.int32)
+        self.assertLessEqual(int(np.max(np.abs(out6[5].astype(np.int32) - exp_out5))), 2)
+
+        # Verify 90° rotation swaps ch0 <-> ch1 while ch2..ch5 (`non_wire_outline`) stay channel-invariant
+        p_test = np.zeros((6, 32, 48), dtype=np.float32)
+        p_test[0, 5, 4:40] = 0.9   # wire_H (36 cells)
+        p_test[1, 3:28, 10] = 0.9  # wire_V (25 cells)
+        p_test[5, 2:30, 35] = 0.95 # non_wire_outline (28 cells)
+
+        r90 = rot90_wire_field_probs(p_test, k=1)
+        self.assertEqual(r90.shape, (6, 48, 32))
+        self.assertEqual(int(np.count_nonzero(r90[0] > 0.5)), 25)  # was V
+        self.assertEqual(int(np.count_nonzero(r90[1] > 0.5)), 36)  # was H
+        self.assertEqual(int(np.count_nonzero(r90[5] > 0.5)), 28)  # invariant!
+        np.testing.assert_array_equal(r90[5], np.rot90(p_test[5], k=1))
+
+        r180 = rot90_wire_field_probs(p_test, k=2)
+        self.assertEqual(int(np.count_nonzero(r180[0] > 0.5)), 36)
+        self.assertEqual(int(np.count_nonzero(r180[1] > 0.5)), 25)
+        np.testing.assert_array_equal(r180[5], np.rot90(p_test[5], k=2))
+
+    @unittest.skipUnless(HAS_SCIPY, "scipy required for layers/wire_tracer integration test")
+    def test_layers_caches_6ch_predictions_zero_redundant_onnx_calls(self) -> None:
+        from unittest import mock
+
+        from backend.vector_decomp import layers as L
+        from backend.vector_decomp.schema import DetectedElement, VectorGraph
+        from backend.vision_model import wire_field as wf
+
+        h, w = 320, 420
+        gray = np.full((h, w), 255, dtype=np.uint8)
+        # Vertical dash-dot divider at x=120
+        for y in range(20, 300, 36):
+            cv2.line(gray, (120, y), (120, min(300, y + 22)), 0, 3)
+        # Crossing horizontal solid wire at y=160 connecting R1(left) to R2(right)
+        cv2.line(gray, (60, 160), (340, 160), 0, 3)
+        # Draw R1 and R2 simple bodies
+        cv2.rectangle(gray, (20, 148), (60, 172), 0, 2)
+        cv2.rectangle(gray, (340, 148), (380, 172), 0, 2)
+        bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        binary = np.where(gray < 180, 255, 0).astype(np.uint8)
+
+        class _Counting6ChDividerSession:
+            out_channels = 6
+
+            def __init__(self) -> None:
+                self.call_count = 0
+
+            def run(self, _out_names, feed):
+                self.call_count += 1
+                x = feed["input"]
+                b, _, hp, wp = x.shape
+                oh, ow = hp // 2, wp // 2
+                probs = np.full((b, 6, oh, ow), 0.01, dtype=np.float32)
+                # Horizontal wire across y=160 -> row 79..81
+                probs[:, 0, 79:82, 30:171] = 0.95
+                # Vertical non-wire outline at x=120 -> col 59..61
+                probs[:, 5, 10:151, 59:62] = 0.95
+                logits = np.log(probs / (1.0 - probs)).astype(np.float32)
+                return [logits]
+
+        sess = _Counting6ChDividerSession()
+        pred = WireFieldPredictor(session=sess, input_name="input", output_name="logits")
+
+        r1 = DetectedElement(
+            id="R1", comp_type="res", bbox=(20, 148, 40, 24), cx=40.0, cy=160.0, rotation="R90",
+            ports=[{"name": "p1", "x": 60.0, "y": 160.0, "side": "R", "source": "vision"}],
+        )
+        r2 = DetectedElement(
+            id="R2", comp_type="res", bbox=(340, 148, 40, 24), cx=360.0, cy=160.0, rotation="R90",
+            ports=[{"name": "p0", "x": 340.0, "y": 160.0, "side": "L", "source": "vision"}],
+        )
+
+        bg = L.extract_background_layer(gray, binary, bgr=bgr, defer_outline_detection=True)
+        tl = L.extract_text_layer(bg, enable_ocr=False)
+        vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
+
+        old_wf = os.environ.get("RETROSCHEM_WIRE_FIELD")
+        old_no = os.environ.get("RETROSCHEM_NEURAL_OUTLINES")
+        try:
+            os.environ["RETROSCHEM_WIRE_FIELD"] = "auto"
+            os.environ["RETROSCHEM_NEURAL_OUTLINES"] = "auto"
+            with (
+                mock.patch.object(wf, "get_wire_field_predictor", return_value=pred),
+                mock.patch.object(wf, "is_wire_field_available", return_value=True),
+                mock.patch.object(L, "refine_dotted_outlines_post_components", side_effect=AssertionError("Heuristic should be skipped when 6-ch neural outlines active")),
+            ):
+                # Layer 3 post-component neural outline extraction runs wire_field ONCE and caches probs
+                L._apply_post_component_outline_refinement(bg, tl, [r1, r2], vg=vg, allow_neural=True)
+                self.assertEqual(sess.call_count, 1)
+                self.assertTrue(bg.neural_outlines_used)
+                self.assertIsNotNone(bg.neural_probs_u8)
+                self.assertEqual(bg.neural_probs_u8.shape[0], 6)
+                self.assertGreaterEqual(len(bg.dotted_tracks), 1)
+                self.assertGreaterEqual(len(bg.border_segments), 1)
+                self.assertGreater(int(np.count_nonzero(bg.dotted_mask)), 100)
+                # Crossing solid horizontal wire at y=160 stays intact (not erased into dotted_mask!)
+                self.assertEqual(int(np.count_nonzero(bg.dotted_mask[159:162, 118:123])), 0)
+
+                comp = L.ComponentsLayer(vector_graph=vg, elements=[r1, r2], grounds=[])
+                # Layer 4 reuses cached bg.neural_probs_u8 with ZERO additional ONNX calls!
+                line_layer = L.extract_line_layer(bg, tl, comp)
+                self.assertEqual(sess.call_count, 1, "Layer 4 made a redundant ONNX forward pass!")
+                r1_nets = set(line_layer.trace_result.element_pin_nets.get("R1", {}).values())
+                r2_nets = set(line_layer.trace_result.element_pin_nets.get("R2", {}).values())
+                self.assertTrue(r1_nets and r2_nets and (r1_nets & r2_nets), f"R1={r1_nets} R2={r2_nets}")
+
+                # UI layer_background preview renders neural dotted mask cleanly
+                decomp = L.LayeredDecomposition(
+                    background=bg,
+                    text=tl,
+                    components=comp,
+                    lines=line_layer,
+                    labeled_components=line_layer.components,
+                    labels=line_layer.labels,
+                    notes=[],
+                )
+                previews = L.render_layer_previews(decomp)
+                self.assertIn("layer_background", previews)
+                self.assertTrue(len(previews["layer_background"]) > 100)
+        finally:
+            if old_wf is None:
+                os.environ.pop("RETROSCHEM_WIRE_FIELD", None)
+            else:
+                os.environ["RETROSCHEM_WIRE_FIELD"] = old_wf
+            if old_no is None:
+                os.environ.pop("RETROSCHEM_NEURAL_OUTLINES", None)
+            else:
+                os.environ["RETROSCHEM_NEURAL_OUTLINES"] = old_no
 
 
 if __name__ == "__main__":
