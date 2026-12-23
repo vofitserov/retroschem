@@ -62,13 +62,25 @@ _DEFAULT_PREDICTOR: Optional["WireFieldPredictor"] = None
 # ---------------------------------------------------------------------------
 
 def resolve_wire_field_weights_path(weights_path: Optional[str | Path] = None) -> Path:
-    """Resolve `wire_field.onnx` weights path (explicit arg > env var > default path)."""
+    """Resolve `wire_field.onnx` weights path (explicit arg > env var > default path).
+
+    Setting `RETROSCHEM_WIRE_FIELD_WEIGHTS=""` or `"off"` / `"none"` explicitly disables loading.
+    """
     if weights_path is not None:
         return Path(weights_path)
-    env_override = os.environ.get(WIRE_FIELD_WEIGHTS_ENV, "").strip()
-    if env_override:
+    if WIRE_FIELD_WEIGHTS_ENV in os.environ:
+        env_override = os.environ.get(WIRE_FIELD_WEIGHTS_ENV, "").strip()
+        if env_override.lower() in ("", "off", "none", "0", "false"):
+            return Path("__wire_field_disabled__.onnx")
         return Path(env_override)
     return DEFAULT_WIRE_FIELD_WEIGHTS
+
+
+def is_wire_field_available(weights_path: Optional[str | Path] = None) -> bool:
+    """Return True iff ONNX Runtime is installed and resolved `wire_field.onnx` exists on disk."""
+    if ort is None:
+        return False
+    return resolve_wire_field_weights_path(weights_path).is_file()
 
 
 def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, Any]]]:
@@ -929,6 +941,7 @@ __all__ = [
     "build_neural_wire_cost_field",
     "clear_wire_field_cache",
     "get_wire_field_predictor",
+    "is_wire_field_available",
     "reset_wire_field_cache",
     "resolve_wire_field_weights_path",
 ]

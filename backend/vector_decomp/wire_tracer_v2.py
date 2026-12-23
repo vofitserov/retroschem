@@ -17,6 +17,7 @@ Replaces V1's hard-binary morphological wire extraction (`MORPH_OPEN(min_run)` a
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -3218,28 +3219,63 @@ def trace_pin_connectivity_v2(
                 cv2.line(vg_bm, (int(round(bc)), int(round(ba))), (int(round(bc)), int(round(bb))), 255, 3)
         resolved_dotted_mask = vg_bm
 
-    # 2. Build (or use injected) WireCostField
-    cf = (
-        cost_field
-        if cost_field is not None
-        else build_analytical_wire_cost_field(
-            no_text_bin,
-            stroke_w=stroke_w,
-            comp_elements=comp_elements,
-            comp_body_mask=comp_body_mask,
-            gray=gray,
-            bgr=bgr,
-            ocr_tokens=ocr_tokens,
-            yolo_junctions=yolo_junctions,
-            yolo_crossings=yolo_crossings,
-            core_bar_mask=core_bar_mask,
-            dotted_mask=resolved_dotted_mask,
-            solid_bin=solid_bin,
-            dt=dt,
-            dot_bin=dot_bin,
-            dt_dot=dt_dot,
-        )
-    )
+    # 2. Build (or use injected) WireCostField — auto-selects Stage 3 neural `wire_field.onnx`
+    #    when available (controllable via `RETROSCHEM_WIRE_FIELD=auto|on|off`), falling back
+    #    seamlessly to the Stage 1 analytical cost field otherwise.
+    if cost_field is not None:
+        cf = cost_field
+    else:
+        cf = None
+        wf_mode = os.environ.get("RETROSCHEM_WIRE_FIELD", "auto").strip().lower()
+        if wf_mode not in ("off", "0", "false", "none") and (bgr is not None or gray is not None):
+            try:
+                from ..vision_model.wire_field import (
+                    build_neural_wire_cost_field,
+                    is_wire_field_available,
+                )
+
+                if is_wire_field_available():
+                    bgr_in = (
+                        bgr
+                        if (bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w))
+                        else cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+                    )
+                    cf = build_neural_wire_cost_field(
+                        bgr=bgr_in,
+                        gray=gray,
+                        no_text_bin=no_text_bin,
+                        elements=comp_elements,
+                        el_masks=el_masks,
+                        stroke_w=stroke_w,
+                        comp_body_mask=comp_body_mask,
+                        ocr_tokens=ocr_tokens,
+                        yolo_junctions=yolo_junctions,
+                        yolo_crossings=yolo_crossings,
+                        core_bar_mask=core_bar_mask,
+                        dotted_mask=resolved_dotted_mask,
+                    )
+            except Exception:
+                if wf_mode in ("on", "1", "true", "force"):
+                    raise
+                cf = None
+        if cf is None:
+            cf = build_analytical_wire_cost_field(
+                no_text_bin,
+                stroke_w=stroke_w,
+                comp_elements=comp_elements,
+                comp_body_mask=comp_body_mask,
+                gray=gray,
+                bgr=bgr,
+                ocr_tokens=ocr_tokens,
+                yolo_junctions=yolo_junctions,
+                yolo_crossings=yolo_crossings,
+                core_bar_mask=core_bar_mask,
+                dotted_mask=resolved_dotted_mask,
+                solid_bin=solid_bin,
+                dt=dt,
+                dot_bin=dot_bin,
+                dt_dot=dt_dot,
+            )
 
     flags_list = list(net_flags or [])
 
