@@ -208,6 +208,7 @@ from .wire_mask import (
     _vg_border_tracks,
     _vision_pin_points,
 )
+from .grid_router_v2 import project_trace_to_schematic_grid_v2
 from .wire_repair import detect_dotted_dashed_outlines
 from .wire_schema import WireCostField, build_analytical_wire_cost_field
 from .wire_tracer_v2 import trace_pin_connectivity_v2
@@ -411,12 +412,31 @@ def project_trace_to_schematic_grid(
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     *,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
+    router_version: Optional[str] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
     """
     Unified spatially-indexed O(N) projection of a traced (or stitched multi-tile)
     `GraphTraceResult` onto the LTspice 16-unit schematic grid with strict zero-false-short,
     zero-2pin-crossover, chirality-matched transistor placement, and zero-grid-split guarantees.
+
+    Dispatches to Stage 2 Corridor-Guided Orthogonal A* Router (`project_trace_to_schematic_grid_v2`)
+    when `router_version="v2"` or `RETROSCHEM_GRID_ROUTER=v2`; defaults to `"v1"`.
     """
+    rver = (
+        router_version.strip().lower()
+        if router_version is not None
+        else os.environ.get("RETROSCHEM_GRID_ROUTER", "v1").strip().lower()
+    )
+    if rver == "v2":
+        return project_trace_to_schematic_grid_v2(
+            trace=trace,
+            comp_elements=comp_elements,
+            components=components,
+            net_flags=net_flags,
+            ocr_tokens=ocr_tokens,
+            px_to_sch=px_to_sch,
+            seam_sch_bounds=seam_sch_bounds,
+        )
     # 0. Grid-aligned IC geometry, 5+ pin coil spine tap fallback, 2-pin axes & transistor chirality
     for el, comp in zip(comp_elements, components):
         if not comp.custom_pins:
@@ -534,6 +554,7 @@ def trace_and_project_schematic_topology(
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
     dotted_counts: Optional[Dict[str, int]] = None,
     tracer_version: Optional[str] = None,
+    router_version: Optional[str] = None,
     cost_field: Optional[WireCostField] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel], GraphTraceResult]:
     """
@@ -573,6 +594,7 @@ def trace_and_project_schematic_topology(
         ocr_tokens=ocr_tokens,
         px_to_sch=px_to_sch,
         seam_sch_bounds=seam_sch_bounds,
+        router_version=router_version,
     )
     return sch_wires, sch_junctions, labels, trace
 
@@ -592,6 +614,7 @@ __all__ = [
     "detect_dotted_dashed_outlines",
     "enforce_strictly_connected_wires",
     "project_trace_to_schematic_grid",
+    "project_trace_to_schematic_grid_v2",
     "trace_and_project_schematic_topology",
     "trace_pin_connectivity",
     "trace_pin_connectivity_v2",
