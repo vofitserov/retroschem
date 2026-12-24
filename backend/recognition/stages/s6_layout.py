@@ -35,11 +35,11 @@ from backend.recognition.stages.s5_wires import (
     strip_red_annotation_ink,
     trace_wires,
 )
-from backend.vector_decomp.external_ports import ExternalPort
+from backend.recognition.ic import bind_traced_nets_to_ic_pins
+from backend.recognition.ports import ExternalPort
+from backend.recognition.wires.schema import GraphTraceResult
 from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
-from backend.vector_decomp.ic_pin_extractor import bind_traced_nets_to_ic_pins
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.wire_schema import GraphTraceResult
 from backend.vintage_library import (
     SYMBOL_LIBRARY,
     build_crystal_3pin_custom_pins,

@@ -47,8 +47,8 @@ from backend.recognition.tiling import (
     plan_tiles,
     stitch_tiles,
 )
+from backend.recognition.wires.schema import GraphTraceResult
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from backend.vector_decomp.wire_schema import GraphTraceResult
 from backend.vintage_library import GRID_SIZE, snap_to_grid
 
 _log = logging.getLogger(__name__)

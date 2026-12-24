@@ -32,8 +32,8 @@ from backend.recognition.stages.s3_components import (
     rescue_component_anchored_tokens,
 )
 from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition.ic import bind_traced_nets_to_ic_pins
 from backend.recognition.stages.s6_layout import LineLayer, merge_element_annotations
-from backend.vector_decomp.ic_pin_extractor import bind_traced_nets_to_ic_pins
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vintage_library import (

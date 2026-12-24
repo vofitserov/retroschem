@@ -25,10 +25,15 @@ from backend.common.color import non_neutral_ink_mask
 from backend.models import ComponentModel, WireModel
 from backend.recognition.core import StageContext
 from backend.recognition.stages.s2_ocr import heal_wire_intersections_across_mask
-from backend.vector_decomp import graph_tracer as _graph_tracer
+from backend.recognition.wires.body_masks import (
+    _build_component_body_masks,
+    _fill_small_pinholes,
+    _is_valid_gnd_element,
+)
+from backend.recognition.wires.schema import GraphTraceResult, WireCostField
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vector_decomp.magnetic_grouping import MagneticGroupingResult, detect_and_annotate_magnetic_groups
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from backend.vector_decomp.wire_schema import GraphTraceResult, WireCostField
 
 _log = logging.getLogger(__name__)
 
@@ -222,11 +227,6 @@ def build_cached_neural_cost_field(
 
     h, w = no_text_bin.shape[:2]
     try:
-        from backend.vector_decomp.wire_schema import (
-            _build_component_body_masks,
-            _fill_small_pinholes,
-            _is_valid_gnd_element,
-        )
         from backend.vision_model.wire_field import build_neural_wire_cost_field
 
         sw = max(1.0, float(stroke_w or 1.8))
@@ -342,7 +342,7 @@ def trace_wires(
     cost_field: Optional[WireCostField] = None,
 ) -> GraphTraceResult:
     """Run crossing-aware planar wire connectivity tracing across all elements & grounds."""
-    return _graph_tracer.trace_pin_connectivity(
+    return trace_pin_connectivity(
         no_text_bin=no_text_bin,
         vg=vg,
         elements=list(comp_elements) + list(gnd_elements),

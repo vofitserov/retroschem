@@ -33,11 +33,11 @@ from backend.ocr import raw_box as _ocr_raw_box
 from backend.ocr import subscript_refdes as _ocr_subscript
 from backend.ocr import vertical_ocr as _ocr_vertical
 from backend.recognition.core import StageContext, VerifierFlags
+from backend.recognition.ic import enrich_ic_elements_with_pins
+from backend.recognition.ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer, extract_tile_outlines
 from backend.vector_decomp.diode_verifier import sync_diode_zener_rotation
-from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
-from backend.vector_decomp.ic_pin_extractor import enrich_ic_elements_with_pins
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vision_model.polarity_tta import part_number_overrides_polarity

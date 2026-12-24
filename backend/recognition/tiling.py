@@ -49,8 +49,8 @@ from backend.recognition.core import (
     TileResult,
     TileSpec,
 )
+from backend.recognition.ports import ExternalPort
 from backend.recognition.stages import s1_scan, s2_ocr, s3_components, s4_outlines, s5_wires
-from backend.vector_decomp.external_ports import ExternalPort
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
 from backend.vintage_library import GRID_SIZE

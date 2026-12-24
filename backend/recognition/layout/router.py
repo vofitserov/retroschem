@@ -55,11 +55,8 @@ from backend.vector_decomp.ic_geometry import (
     _seg_hits_ic_interior,
 )
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.wire_schema import (
-    GraphTraceResult,
-    _TRANSISTOR_TYPES,
-    _is_global_rail_flag_name,
-)
+from backend.recognition.wires.net_naming import _is_global_rail_flag_name
+from backend.recognition.wires.schema import GraphTraceResult, _TRANSISTOR_TYPES
 from backend.vintage_library import GRID_SIZE, get_world_pins, snap_to_grid
 
 

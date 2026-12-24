@@ -51,7 +51,7 @@ from backend.vector_decomp.transistor_pins import (
     resolve_transistor_pins,
     role_of,
 )
-from backend.vector_decomp.wire_schema import (
+from backend.recognition.wires.schema import (
     GraphTraceResult,
     PinTouch,
     TraceSegment,

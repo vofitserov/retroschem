@@ -20,6 +20,12 @@ import numpy as np
 
 from backend.recognition.core import StageContext
 from backend.recognition.stages.s2_ocr import TextLayer, heal_wire_intersections_across_mask
+from backend.recognition.wires.body_masks import (
+    _build_component_body_masks,
+    _fill_small_pinholes,
+    _is_valid_gnd_element,
+)
+from backend.recognition.wires.schema import compute_lattice_stride
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES
 from backend.vector_decomp.wire_repair import (
@@ -347,12 +353,6 @@ def extract_tile_outlines(
         return
 
     try:
-        from backend.vector_decomp.wire_schema import (
-            _build_component_body_masks,
-            _fill_small_pinholes,
-            _is_valid_gnd_element,
-            compute_lattice_stride,
-        )
         from backend.vision_model.wire_field import extract_neural_outline_tracks_and_mask
 
         non_gnd = [el for el in detected_elements if el.comp_type != "gnd"]
@@ -513,12 +513,6 @@ def stitch_sheet_outlines(
 
     if use_global_neural_outlines:
         try:
-            from backend.vector_decomp.wire_schema import (
-                _build_component_body_masks,
-                _fill_small_pinholes,
-                _is_valid_gnd_element,
-                compute_lattice_stride,
-            )
             from backend.vision_model import wire_field as _wf
 
             lat_stride_glob = compute_lattice_stride(median_vg_stroke_w)
