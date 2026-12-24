@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .convert import convert_image
 from .schemas import (
     CheckoutConfirmRequest,
     CheckoutCreateRequest,
@@ -12,7 +13,6 @@ from .schemas import (
 from .service import (
     autofix_schematic,
     build_underlay_data_url,
-    convert_image,
     export_asc,
     export_asy,
     export_cir,

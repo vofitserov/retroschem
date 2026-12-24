@@ -212,7 +212,7 @@ def _compute_tile_layers_entry(
     orig_mime = _detect_mime(resolved, raw_bytes)
 
     # Strictly lazy imports — NEVER loaded at module import or FastAPI cold startup
-    from ..api.service import convert_image
+    from ..api.convert import convert_image
     from ..models import CVOptions
 
     opts = CVOptions(

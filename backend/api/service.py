@@ -12,45 +12,13 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ..erc_validator import auto_fix_schematic, run_erc
 from ..ltspice_asc import export_ltspice_asc, export_ltspice_asy_files, import_ltspice_asc
-from ..models import CVOptions, SchematicModel, SimulationRequest
+from ..models import SchematicModel, SimulationRequest
 from ..netlist import extract_topology, generate_spice_netlist
 from ..sample_circuits import SAMPLE_CIRCUITS, render_vintage_schematic_gif
 from ..vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS
+from .convert import convert_image
 from .schemas import ConversionBundle, ExportRequest, ImportAscRequest
-from .state import get_recognize_fn, get_run_simulation_fn
-
-
-def convert_image(
-    image_bytes: bytes,
-    *,
-    filename: str,
-    options: Optional[CVOptions] = None,
-    include_exports: bool = True,
-    recognize_fn: Optional[Callable[..., Any]] = None,
-) -> ConversionBundle:
-    """Single canonical image-to-schematic conversion pipeline used by all API & training routes."""
-    fn = recognize_fn or get_recognize_fn()
-    rec = fn(image_bytes, filename=filename, options=options)
-    sch: SchematicModel = rec.schematic
-    topo = extract_topology(sch)
-    erc = run_erc(sch, topo)
-    asc = export_ltspice_asc(sch) if include_exports else ""
-    asy_files = export_ltspice_asy_files(sch) if include_exports else {}
-    cir = generate_spice_netlist(sch, topo) if include_exports else ""
-    return ConversionBundle(
-        recognition=rec,
-        schematic=sch,
-        topology=topo,
-        erc=erc,
-        meta=dict(rec.meta or {}),
-        ocr_tokens=list(rec.ocr_tokens or []),
-        previews=dict(rec.previews or {}),
-        vector_summary=dict(rec.vector_summary or {}),
-        vector_svg=str(rec.vector_svg or ""),
-        asc=asc,
-        asy_files=asy_files,
-        cir=cir,
-    )
+from .state import get_run_simulation_fn
 
 
 def build_underlay_data_url(

@@ -1,0 +1,68 @@
+"""Stateless image-to-schematic conversion leaf module.
+
+Kept strictly independent of `backend.api.state` and `backend.training_browser` so
+`backend.training_browser.images` can invoke `convert_image()` lazily without
+creating any circular dependency across `backend/`. Heavy CV/ML/OCR modules
+(`backend.recognition.pipeline`) are imported strictly lazily inside
+`_resolve_recognize_fn()`.
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Any, Callable, Optional
+
+from ..erc_validator import run_erc
+from ..ltspice_asc import export_ltspice_asc, export_ltspice_asy_files
+from ..models import CVOptions, SchematicModel
+from ..netlist import extract_topology, generate_spice_netlist
+from .schemas import ConversionBundle
+
+
+def _resolve_recognize_fn() -> Callable[..., Any]:
+    """Resolve `recognize` via `backend.main` when patched, else lazily from `recognition.pipeline`."""
+    main_mod = sys.modules.get("backend.main")
+    if main_mod is not None and "recognize" in vars(main_mod):
+        return main_mod.recognize
+    from ..recognition.pipeline import recognize
+
+    return recognize
+
+
+def convert_image(
+    image_bytes: bytes,
+    *,
+    filename: str,
+    options: Optional[CVOptions] = None,
+    include_exports: bool = True,
+    recognize_fn: Optional[Callable[..., Any]] = None,
+) -> ConversionBundle:
+    """Single canonical image-to-schematic conversion pipeline used by all API & training routes."""
+    fn = recognize_fn or _resolve_recognize_fn()
+    rec = fn(image_bytes, filename=filename, options=options)
+    sch: SchematicModel = rec.schematic
+    topo = extract_topology(sch)
+    erc = run_erc(sch, topo)
+    asc = export_ltspice_asc(sch) if include_exports else ""
+    asy_files = export_ltspice_asy_files(sch) if include_exports else {}
+    cir = generate_spice_netlist(sch, topo) if include_exports else ""
+    return ConversionBundle(
+        recognition=rec,
+        schematic=sch,
+        topology=topo,
+        erc=erc,
+        meta=dict(rec.meta or {}),
+        ocr_tokens=list(rec.ocr_tokens or []),
+        previews=dict(rec.previews or {}),
+        vector_summary=dict(rec.vector_summary or {}),
+        vector_svg=str(rec.vector_svg or ""),
+        asc=asc,
+        asy_files=asy_files,
+        cir=cir,
+    )
+
+
+__all__ = [
+    "ConversionBundle",
+    "convert_image",
+]
