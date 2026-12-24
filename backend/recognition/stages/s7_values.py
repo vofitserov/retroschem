@@ -1,0 +1,555 @@
+"""Stage 7 — Global OCR Labeling, RefDes/Value Association & Pin-Preserving Type Refinement.
+
+Unifies the 1-tile labeling pass (`label_circuit_from_layers`) and multi-tile sheet
+OCR association (`associate_sheet_ocr`) behind a single stage module (Phase 2 will
+merge both into one global pass under its own regression gate).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from backend.models import ComponentModel, NetLabelModel, TextNoteModel, WireModel
+from backend.ocr import large_sheet as _ocr_large_sheet
+from backend.ocr import subscript_refdes as _ocr_subscript
+from backend.recognition.core import StageContext
+from backend.recognition.stages.s2_ocr import TextLayer
+from backend.recognition.stages.s3_components import ComponentsLayer, reconcile_pre_wire_ocr_types
+from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition.stages.s6_layout import LineLayer, merge_element_annotations
+from backend.vector_decomp.ic_pin_extractor import bind_traced_nets_to_ic_pins
+from backend.vector_decomp.schema import DetectedElement
+from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
+from backend.vintage_library import (
+    GRID_SIZE,
+    SYMBOL_LIBRARY,
+    VINTAGE_MODELS,
+    get_world_pins,
+    is_inline_transistor,
+    normalize_vintage_value,
+    snap_to_grid,
+)
+
+_MODEL_FROM_PART_TYPES = frozenset(
+    {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"}
+)
+_DEFAULT_GRID_OFFSET = 48.0
+
+
+def _snap(v: float) -> int:
+    return int(round(v / GRID_SIZE) * GRID_SIZE)
+
+
+def _point_touches_any_wire(pt: Tuple[int, int], wires: Sequence[WireModel]) -> bool:
+    """Return True if schematic point `pt` lies on any orthogonal wire in `wires`."""
+    px, py = pt
+    for w in wires:
+        if w.y1 == w.y2 and abs(py - w.y1) <= 2 and min(w.x1, w.x2) - 2 <= px <= max(w.x1, w.x2) + 2:
+            return True
+        if w.x1 == w.x2 and abs(px - w.x1) <= 2 and min(w.y1, w.y2) - 2 <= py <= max(w.y1, w.y2) + 2:
+            return True
+    return False
+
+
+def _append_wire_bridges(
+    wires: List[WireModel], segs: Sequence[Tuple[Tuple[int, int], Tuple[int, int]]]
+) -> None:
+    """Append orthogonal/L-elbow bridge wires with collision-free IDs."""
+    if not segs:
+        return
+    next_wid = len(wires) + 1
+    existing_ids = {w.id for w in wires}
+    for p_a, p_b in segs:
+        if p_a == p_b:
+            continue
+        legs = (
+            ((p_a, p_b),)
+            if (p_a[0] == p_b[0] or p_a[1] == p_b[1])
+            else ((p_a, (p_b[0], p_a[1])), ((p_b[0], p_a[1]), p_b))
+        )
+        for qa, qb in legs:
+            while f"w{next_wid}" in existing_ids:
+                next_wid += 1
+            wid = f"w{next_wid}"
+            existing_ids.add(wid)
+            wires.append(WireModel(id=wid, x1=qa[0], y1=qa[1], x2=qb[0], y2=qb[1]))
+
+
+def _trim_collinear_wire_tip(
+    op: Tuple[int, int],
+    np_pt: Tuple[int, int],
+    wires: Sequence[WireModel],
+    remove_wire_ids: Set[str],
+) -> None:
+    """If `op` is a dead-end wire tip on a single collinear wire through `np_pt`, trim back to `np_pt`."""
+    at_op = [w for w in wires if _point_touches_any_wire(op, (w,))]
+    if len(at_op) != 1:
+        return
+    w_only = at_op[0]
+    is_ep1, is_ep2 = (w_only.x1, w_only.y1) == op, (w_only.x2, w_only.y2) == op
+    if not ((is_ep1 or is_ep2) and _point_touches_any_wire(np_pt, (w_only,))):
+        return
+    if op[0] != np_pt[0] and op[1] != np_pt[1]:
+        return
+    is_v = op[0] == np_pt[0]
+    ax_c, op_p, np_p = (op[0], op[1], np_pt[1]) if is_v else (op[1], op[0], np_pt[0])
+    for w2 in wires:
+        if w2 is w_only:
+            continue
+        c_lo, c_hi = (min(w2.x1, w2.x2), max(w2.x1, w2.x2)) if is_v else (min(w2.y1, w2.y2), max(w2.y1, w2.y2))
+        p_lo, p_hi = (min(w2.y1, w2.y2), max(w2.y1, w2.y2)) if is_v else (min(w2.x1, w2.x2), max(w2.x1, w2.x2))
+        if c_lo - 2 <= ax_c <= c_hi + 2 and (
+            (op_p < np_p and p_lo < np_p and p_hi >= op_p) or (op_p > np_p and p_hi > np_p and p_lo <= op_p)
+        ):
+            return
+    if is_ep1:
+        w_only.x1, w_only.y1 = np_pt
+    else:
+        w_only.x2, w_only.y2 = np_pt
+    if (w_only.x1, w_only.y1) == (w_only.x2, w_only.y2):
+        remove_wire_ids.add(w_only.id)
+
+
+def update_component_type_preserving_pins(
+    comp: ComponentModel,
+    new_type: str,
+    new_rotation: str,
+    wires: Optional[List[WireModel]] = None,
+) -> None:
+    """
+    Update `comp.type` / `comp.rotation` from post-wire OCR refinement while shifting
+    `(comp.x, comp.y)` so every wired world pin stays strictly pinned to routed wires.
+    """
+    if comp.type == new_type and comp.rotation == new_rotation:
+        return
+    if comp.custom_pins:
+        from backend.vintage_library import build_inline_transistor_custom_pins
+
+        if is_inline_transistor(comp) and new_type in ("npn", "pnp", "njf", "pjf"):
+            ann = comp.annotations or {}
+            old_pins_inl = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+            new_cpins, new_cbbox = build_inline_transistor_custom_pins(
+                new_type,
+                inline_c=bool(ann.get("bjt_inline_c", False)),
+                inline_e=bool(ann.get("bjt_inline_e", False)),
+            )
+            new_pins_inl = get_world_pins(comp.type, comp.x, comp.y, new_rotation, custom_pins=new_cpins)
+            _rmap = {"B": "B", "G": "B", "C": "C", "D": "C", "E": "E", "S": "E"}
+            old_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in old_pins_inl}
+            new_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in new_pins_inl}
+            dx_i = snap_to_grid(old_by_r["B"][0] - new_by_r["B"][0]) if ("B" in old_by_r and "B" in new_by_r) else 0
+            dy_i = snap_to_grid(old_by_r["B"][1] - new_by_r["B"][1]) if ("B" in old_by_r and "B" in new_by_r) else 0
+            comp.type, comp.rotation, comp.custom_pins, comp.custom_bbox = new_type, new_rotation, new_cpins, new_cbbox
+            comp.x, comp.y = int(comp.x) + dx_i, int(comp.y) + dy_i
+            if wires is not None:
+                fin_pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+                fin_by_r = {_rmap.get(str(p["name"]).upper()): (int(p["x"]), int(p["y"])) for p in fin_pins}
+                _append_wire_bridges(
+                    wires,
+                    [
+                        (opt, fpt)
+                        for r_key, opt in old_by_r.items()
+                        if (fpt := fin_by_r.get(r_key)) is not None and fpt != opt and _point_touches_any_wire(opt, wires)
+                    ],
+                )
+            return
+        comp.type = new_type
+        return
+
+    old_pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+    new_sym = SYMBOL_LIBRARY.get(new_type)
+    new_pins_raw = get_world_pins(new_type, comp.x, comp.y, new_rotation) if new_sym else []
+    if not new_sym or not old_pins or not new_pins_raw:
+        return
+
+    if len(new_sym.pins) == len(old_pins):
+        align_old, align_new = old_pins, new_pins_raw
+    elif {comp.type, new_type} == {"res", "varres"} and len(old_pins) >= 2 and len(new_pins_raw) >= 2:
+        align_old, align_new = old_pins[:2], new_pins_raw[:2]
+    else:
+        return
+
+    dx = snap_to_grid(
+        0.5 * (min(p["x"] for p in align_old) + max(p["x"] for p in align_old))
+        - 0.5 * (min(p["x"] for p in align_new) + max(p["x"] for p in align_new))
+    )
+    dy = snap_to_grid(
+        0.5 * (min(p["y"] for p in align_old) + max(p["y"] for p in align_old))
+        - 0.5 * (min(p["y"] for p in align_new) + max(p["y"] for p in align_new))
+    )
+
+    if len(align_old) == 3 and comp.type in TRANSISTOR_TYPES and new_type in TRANSISTOR_TYPES:
+        old_by_nm = {str(p["name"]): (int(p["x"]), int(p["y"])) for p in align_old}
+        new_by_nm = {str(p["name"]): (int(p["x"]), int(p["y"])) for p in align_new}
+        o_c, o_a, o_b = ("B", "C", "E") if comp.type in ("npn", "pnp") else ("G", "D", "S")
+        n_c, n_a, n_b = ("B", "C", "E") if new_type in ("npn", "pnp") else ("G", "D", "S")
+        if {o_c, o_a, o_b} <= old_by_nm.keys() and {n_c, n_a, n_b} <= new_by_nm.keys():
+            oa, ob, oc = old_by_nm[o_a], old_by_nm[o_b], old_by_nm[o_c]
+            na, nb, nc = new_by_nm[n_a], new_by_nm[n_b], new_by_nm[n_c]
+            if oa[0] == ob[0] and na[0] == nb[0]:
+                dx, dy = snap_to_grid(oa[0] - na[0]), snap_to_grid(oc[1] - nc[1])
+            elif oa[1] == ob[1] and na[1] == nb[1]:
+                dx, dy = snap_to_grid(oc[0] - nc[0]), snap_to_grid(oa[1] - na[1])
+
+    bridge_segs: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
+    if wires is not None and len(align_old) == len(align_new):
+        if len(align_old) == 2:
+            old_pts = sorted((int(p["x"]), int(p["y"])) for p in align_old)
+            new_raw_pts = sorted((int(p["x"]), int(p["y"])) for p in align_new)
+            if set(old_pts) != {(p[0] + dx, p[1] + dy) for p in new_raw_pts}:
+                w0, w1 = _point_touches_any_wire(old_pts[0], wires), _point_touches_any_wire(old_pts[1], wires)
+                if w0 ^ w1:
+                    k_idx = 0 if w0 else 1
+                    dx, dy = old_pts[k_idx][0] - new_raw_pts[k_idx][0], old_pts[k_idx][1] - new_raw_pts[k_idx][1]
+                elif w0 and w1:
+                    for op, nr in zip(old_pts, new_raw_pts):
+                        np_pt = (nr[0] + dx, nr[1] + dy)
+                        if op != np_pt and (op[0] == np_pt[0] or op[1] == np_pt[1]):
+                            bridge_segs.append((op, np_pt))
+        elif len(align_old) == 3:
+            old_pts_3 = [(int(p["x"]), int(p["y"])) for p in align_old]
+            new_pts_3 = [(int(p["x"]) + dx, int(p["y"]) + dy) for p in align_new]
+            if set(old_pts_3) != set(new_pts_3):
+                perms = ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))
+                best_perm = min(
+                    perms,
+                    key=lambda pm: sum(
+                        math.hypot(old_pts_3[i][0] - new_pts_3[pm[i]][0], old_pts_3[i][1] - new_pts_3[pm[i]][1])
+                        for i in range(3)
+                    ),
+                )
+                remove_wire_ids: Set[str] = set()
+                for i in range(3):
+                    op, np_pt = old_pts_3[i], new_pts_3[best_perm[i]]
+                    if op == np_pt or not _point_touches_any_wire(op, wires) or abs(op[0] - np_pt[0]) + abs(op[1] - np_pt[1]) > 48:
+                        continue
+                    exact_stubs = [w for w in wires if {(w.x1, w.y1), (w.x2, w.y2)} == {op, np_pt}]
+                    if exact_stubs and not any(_point_touches_any_wire(op, (w,)) for w in wires if w not in exact_stubs):
+                        remove_wire_ids.update(sw.id for sw in exact_stubs)
+                    elif any(_point_touches_any_wire(op, (w,)) and _point_touches_any_wire(np_pt, (w,)) for w in wires):
+                        _trim_collinear_wire_tip(op, np_pt, wires, remove_wire_ids)
+                    else:
+                        bridge_segs.append((op, np_pt))
+                if remove_wire_ids:
+                    wires[:] = [w for w in wires if w.id not in remove_wire_ids]
+
+    comp.type, comp.rotation, comp.x, comp.y = new_type, new_rotation, int(comp.x + dx), int(comp.y + dy)
+    if wires is not None and bridge_segs:
+        _append_wire_bridges(wires, bridge_segs)
+
+
+_update_component_type_preserving_pins = update_component_type_preserving_pins
+
+
+def label_circuit_from_layers(
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+    comp_layer: ComponentsLayer,
+    line_layer: LineLayer,
+    *,
+    enable_ocr: bool = True,
+    is_dense_sheet: bool = False,
+    search_radius: float = 95.0,
+    core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
+    skip_global_assign: bool = False,
+    _pre_annotated_counts: Optional[Tuple[int, int]] = None,
+    ctx: Optional[StageContext] = None,
+) -> Tuple[List[ComponentModel], List[NetLabelModel], List[TextNoteModel], Dict[str, Any]]:
+    """Stage 7 (1-tile): Proximity OCR circuit labeling strictly preserving routed pin coordinates."""
+    comp_elements = line_layer.comp_elements
+    circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
+    components = line_layer.components
+
+    rescued_vertical_count = 0
+    types_refined = 0
+
+    if _pre_annotated_counts is not None:
+        rescued_vertical_count, types_refined = _pre_annotated_counts
+    elif enable_ocr and circuit_elements:
+        rescued_vertical_count, _ = reconcile_pre_wire_ocr_types(
+            bg_layer,
+            text_layer,
+            comp_layer,
+            circuit_elements,
+            is_dense_sheet=is_dense_sheet,
+            search_radius=search_radius,
+            core_bbox_px=core_bbox_px,
+            skip_global_assign=skip_global_assign,
+            ctx=ctx,
+        )
+        if skip_global_assign:
+            for comp, el in zip(components, comp_elements):
+                if comp.type == "ext_port":
+                    ann_ep = merge_element_annotations(el)
+                    ref_ep = (el.refdes or "").strip()
+                    if ref_ep and ann_ep.get("refdes_source") == "ocr":
+                        comp.refdes = ref_ep
+                        ann_ep["refdes_source"] = "ocr"
+                    else:
+                        comp.refdes = ""
+                        ann_ep["refdes_source"] = "none"
+                    comp.value = (el.value or ann_ep.get("pin_number") or ann_ep.get("port_label") or "").strip()
+                    comp.annotations = ann_ep
+            bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
+            return components, line_layer.labels, [], {
+                "refdes_assigned": 0,
+                "labeled_refdes": 0,
+                "unlabeled_refdes": len(components),
+                "values_assigned": 0,
+                "part_numbers_assigned": 0,
+                "types_refined": 0,
+                "vertical_tokens_rescued": rescued_vertical_count,
+                "tokens_used": 0,
+                "tokens_total": len(text_layer.tokens),
+                "notes_emitted": 0,
+            }
+
+    refdes_assigned = 0
+    values_assigned = 0
+    part_numbers_assigned = 0
+
+    valid_pairs: List[Tuple[ComponentModel, DetectedElement, Any]] = []
+    ext_port_pairs: List[Tuple[ComponentModel, DetectedElement]] = []
+    for comp, el in zip(components, comp_elements):
+        if comp.type == "ext_port":
+            ext_port_pairs.append((comp, el))
+            continue
+        prev_type = comp.type
+        if (
+            comp.type in TRANSISTOR_TYPES
+            and el.comp_type in TRANSISTOR_TYPES
+            and (not comp.custom_pins or is_inline_transistor(comp))
+        ):
+            el.rotation = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
+        if el.comp_type != comp.type or el.rotation != comp.rotation:
+            update_component_type_preserving_pins(comp, el.comp_type, el.rotation, wires=line_layer.wires)
+            if comp.type != prev_type:
+                types_refined += 1
+
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if not sym:
+            continue
+        valid_pairs.append((comp, el, sym))
+
+    for comp, el in ext_port_pairs:
+        ann_ep = merge_element_annotations(el)
+        ref_ep = (el.refdes or "").strip()
+        if ref_ep and ann_ep.get("refdes_source") == "ocr":
+            comp.refdes = ref_ep
+            ann_ep["refdes_source"] = "ocr"
+        else:
+            comp.refdes = ""
+            ann_ep["refdes_source"] = "none"
+        comp.value = (el.value or ann_ep.get("pin_number") or ann_ep.get("port_label") or "").strip()
+        comp.annotations = ann_ep
+
+    resolved_refs = _ocr_subscript.assign_collision_free_refdes([(el, sym.prefix) for _, el, sym in valid_pairs])
+
+    for (comp, el, sym), (refdes, refdes_source, dup_orig) in zip(valid_pairs, resolved_refs):
+        if refdes_source == "ocr" and refdes and refdes.strip():
+            final_refdes = refdes.strip()
+            final_source = "ocr"
+            refdes_assigned += 1
+        else:
+            final_refdes = ""
+            final_source = "none"
+            dup_orig = None
+        comp.refdes = final_refdes
+
+        part_number = el.part_number.strip() if el.part_number else None
+        ann = merge_element_annotations(el)
+        ann["refdes_source"] = final_source
+        if dup_orig:
+            ann.setdefault("orig_refdes", dup_orig)
+
+        model_name: Optional[str] = ann.get("spice_model")
+        if not model_name and part_number:
+            if part_number in VINTAGE_MODELS or comp.type in _MODEL_FROM_PART_TYPES:
+                model_name = part_number
+
+        if el.value:
+            value = normalize_vintage_value(el.value, comp.type)
+            if comp.type == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", value):
+                value = f"{value}u"
+            values_assigned += 1
+            ann["value_source"] = "ocr"
+        elif part_number:
+            value = part_number
+            ann["value_source"] = "ocr"
+        else:
+            value = ""
+            ann["value_source"] = "none"
+
+        if part_number:
+            part_numbers_assigned += 1
+
+        comp.value = value
+        comp.model = model_name
+        comp.part_number = part_number
+        comp.annotations = ann
+
+    bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
+
+    unmatched_notes: List[TextNoteModel] = []
+    note_id = 1
+    for tok in text_layer.tokens:
+        if tok.assigned_element_id is not None:
+            continue
+        if tok.role in ("refdes", "value", "part_number", "multi_refdes"):
+            lx, ly = line_layer.px_to_sch(tok.cx, tok.cy)
+            unmatched_notes.append(TextNoteModel(id=f"n{note_id}", text=tok.text, x=lx, y=ly, is_spice=False))
+            note_id += 1
+
+    unlabeled_refdes = max(0, len(valid_pairs) - refdes_assigned)
+    labeling_stats = {
+        "refdes_assigned": refdes_assigned,
+        "labeled_refdes": refdes_assigned,
+        "unlabeled_refdes": unlabeled_refdes,
+        "values_assigned": values_assigned,
+        "part_numbers_assigned": part_numbers_assigned,
+        "types_refined": types_refined,
+        "vertical_tokens_rescued": rescued_vertical_count,
+        "tokens_used": sum(1 for t in text_layer.tokens if t.assigned_element_id is not None),
+        "tokens_total": len(text_layer.tokens),
+        "notes_emitted": len(unmatched_notes),
+    }
+
+    return components, list(line_layer.labels), unmatched_notes, labeling_stats
+
+
+def associate_sheet_ocr(
+    components: List[ComponentModel],
+    wire_models: List[WireModel],
+    sheet_tokens: List[Any],
+    RS: float,
+    mode: str,
+    *,
+    offset: float = _DEFAULT_GRID_OFFSET,
+) -> Tuple[List[Any], List[TextNoteModel]]:
+    """Stage 7 (multi-tile): Sheet-global OCR association (`annotate_large_sheet_elements`)."""
+    from backend.vision_model.fusion import _reconcile_borderline_classes_with_ocr
+
+    if not sheet_tokens or mode == "off":
+        return sheet_tokens, []
+
+    circuit_indices: List[int] = []
+    elements: List[DetectedElement] = []
+    for idx, comp in enumerate(components):
+        if comp.type == "ext_port" or not comp.source_bbox or len(comp.source_bbox) != 4:
+            continue
+        bx, by, bw, bh = (int(v) for v in comp.source_bbox)
+        ann = dict(comp.annotations or {})
+        if mode == "full":
+            for k in ("token_roles", "shared_legend", "ocr_confidence", "orig_refdes"):
+                ann.pop(k, None)
+        el = DetectedElement(
+            id=comp.id,
+            comp_type=comp.type,
+            bbox=(bx, by, bw, bh),
+            cx=bx + 0.5 * bw,
+            cy=by + 0.5 * bh,
+            rotation=comp.rotation,
+            confidence=float(comp.confidence or 0.8),
+            annotations=ann,
+        )
+        circuit_indices.append(idx)
+        elements.append(el)
+
+    if not elements:
+        return sheet_tokens, []
+
+    _ocr_large_sheet.reconcile_polcap_diode_spatial(elements, sheet_tokens)
+    elements, sheet_tokens, _net_flags = _ocr_large_sheet.annotate_large_sheet_elements(elements, sheet_tokens)
+    _reconcile_borderline_classes_with_ocr(elements)
+
+    if mode == "fill":
+        for idx, el in zip(circuit_indices, elements):
+            comp = components[idx]
+            if comp.refdes and (comp.annotations or {}).get("refdes_source") == "ocr":
+                el.refdes = comp.refdes
+            if comp.part_number and not el.part_number:
+                el.part_number = comp.part_number
+            if comp.value and (comp.annotations or {}).get("value_source") == "ocr" and not el.value:
+                if not comp.part_number or comp.value != comp.part_number:
+                    el.value = comp.value
+
+    valid_pairs = []
+    for idx, el in zip(circuit_indices, elements):
+        comp = components[idx]
+        if mode == "full":
+            new_rot = el.rotation
+            if (
+                comp.type in TRANSISTOR_TYPES
+                and el.comp_type in TRANSISTOR_TYPES
+                and (not comp.custom_pins or is_inline_transistor(comp))
+            ):
+                new_rot = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
+            if el.comp_type != comp.type or new_rot != comp.rotation:
+                update_component_type_preserving_pins(comp, el.comp_type, new_rot, wires=wire_models)
+                el.comp_type = comp.type
+                el.rotation = comp.rotation
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if sym is not None:
+            valid_pairs.append((comp, el, sym))
+
+    resolved_refs = _ocr_subscript.assign_collision_free_refdes([(el, sym.prefix) for _, el, sym in valid_pairs])
+    for (comp, el, _sym), (refdes, refdes_source, dup_orig) in zip(valid_pairs, resolved_refs):
+        if refdes_source == "ocr" and refdes and refdes.strip():
+            final_refdes = refdes.strip()
+            final_source = "ocr"
+        else:
+            final_refdes = ""
+            final_source = "none"
+            dup_orig = None
+        comp.refdes = final_refdes
+
+        part_number = el.part_number.strip() if el.part_number else None
+        merged_ann = dict(comp.annotations or {})
+        merged_ann.update(merge_element_annotations(el))
+        merged_ann["refdes_source"] = final_source
+        if dup_orig:
+            merged_ann.setdefault("orig_refdes", dup_orig)
+
+        model_name: Optional[str] = merged_ann.get("spice_model")
+        if not model_name and part_number:
+            if part_number in VINTAGE_MODELS or comp.type in _MODEL_FROM_PART_TYPES:
+                model_name = part_number
+
+        if el.value:
+            value = normalize_vintage_value(el.value, comp.type)
+            if comp.type == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", value):
+                value = f"{value}u"
+            merged_ann["value_source"] = "ocr"
+        elif part_number:
+            value = part_number
+            merged_ann["value_source"] = "ocr"
+        else:
+            value = ""
+            merged_ann["value_source"] = "none"
+
+        comp.value = value
+        comp.model = model_name
+        comp.part_number = part_number
+        comp.annotations = merged_ann
+
+    notes: List[TextNoteModel] = []
+    for tok in sheet_tokens:
+        if tok.assigned_element_id is not None:
+            continue
+        if tok.role in ("refdes", "value", "part_number", "multi_refdes"):
+            lx, ly = _snap(tok.cx * RS + offset), _snap(tok.cy * RS + offset)
+            notes.append(TextNoteModel(id=f"n{len(notes) + 1}", text=tok.text, x=lx, y=ly, is_spice=False))
+    return sheet_tokens, notes
+
+
+__all__ = [
+    "_append_wire_bridges",
+    "_point_touches_any_wire",
+    "_trim_collinear_wire_tip",
+    "_update_component_type_preserving_pins",
+    "associate_sheet_ocr",
+    "label_circuit_from_layers",
+    "update_component_type_preserving_pins",
+]
