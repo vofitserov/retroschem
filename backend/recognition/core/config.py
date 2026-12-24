@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
+import logging
 import os
 from typing import Any, Dict, Mapping, Optional
 
 from backend.models import CVOptions
 from backend.vintage_library import GRID_SIZE
+
+_log = logging.getLogger(__name__)
 
 # Default orchestrator & tiling constants (matching cv_pipeline / layers / tiled_layered)
 DEFAULT_LARGE_SHEET_MIN_PX: int = 2200
@@ -202,11 +205,17 @@ class PipelineConfig:
             if "RETROSCHEM_TILED_WORKERS" in environ
             else 0
         )
-        tiled_ocr_mode = (
-            _normalize_tiled_ocr_mode(environ["RETROSCHEM_TILED_OCR"])
-            if "RETROSCHEM_TILED_OCR" in environ
-            else "full"
-        )
+        if "RETROSCHEM_TILED_OCR" in environ:
+            raw_tiled_ocr = environ["RETROSCHEM_TILED_OCR"]
+            tiled_ocr_mode = _normalize_tiled_ocr_mode(raw_tiled_ocr)
+            if raw_tiled_ocr.strip():
+                _log.warning(
+                    "RETROSCHEM_TILED_OCR=%r is deprecated; recognition now always uses "
+                    "the unified global OCR labeling pass.",
+                    raw_tiled_ocr,
+                )
+        else:
+            tiled_ocr_mode = "full"
 
         if strict is not None:
             resolved_strict = bool(strict)

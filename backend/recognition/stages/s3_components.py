@@ -1,17 +1,20 @@
 """Stage 3 — Per-Tile Component Detection, Fusion, IC Pins, External Ports & Pre-Wire OCR Reconciliation.
 
-Executes YOLOv11n-pose detection on the text-masked grayscale canvas, fuses pixel
-verifiers (`fuse_vision_and_vector_geometry`), extracts IC perimeter pins on the
-original scan, delegates post-YOLO 6-ch neural outline extraction to `s4_outlines`
-(strictly before external-port detection so `detect_external_edge_ports` receives
-`dotted_mask` and `border_tracks`), and exposes the Phase-1 pre-wire OCR
-type-reconciliation step (`reconcile_pre_wire_ocr_types`) cleanly as a named step.
+Executes YOLOv11n-pose detection on the text-masked grayscale canvas, fuses
+detections with the configurable verifier pipeline (`fuse_vision_and_vector_geometry`
+gated by `VerifierFlags`), extracts IC perimeter pins on the original scan,
+delegates post-YOLO 6-ch neural outline extraction to `s4_outlines` (strictly
+before external-port detection so `detect_external_edge_ports` receives
+`dotted_mask` and `border_tracks`), runs component-anchored OCR token rescues
+(`rescue_component_anchored_tokens`), and exposes the lightweight pre-wire
+type-reconciliation verifier (`ocr_type_reconcile`, gated by
+`VerifierFlags.ocr_type_reconcile`) that updates ONLY ambiguous component types
+ahead of wire tracing without running full multi-pass OCR association.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-import copy
 from dataclasses import dataclass, field
 import logging
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -21,22 +24,26 @@ import numpy as np
 
 from backend.common.geometry import iou_cover_xywh, stroke_width
 from backend.common.scale import median_symbol_span, update_scale
-from backend.ocr import associate as _ocr_associate
 from backend.ocr import classify as _ocr_classify
+from backend.ocr import common as _ocr_common
 from backend.ocr import engine as _ocr_engine
+from backend.ocr import large_sheet as _ocr_large_sheet
 from backend.ocr import parts as _ocr_parts
 from backend.ocr import raw_box as _ocr_raw_box
 from backend.ocr import subscript_refdes as _ocr_subscript
 from backend.ocr import vertical_ocr as _ocr_vertical
-from backend.recognition.core import StageContext
+from backend.recognition.core import StageContext, VerifierFlags
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer, extract_tile_outlines
+from backend.vector_decomp.diode_verifier import sync_diode_zener_rotation
 from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
 from backend.vector_decomp.ic_pin_extractor import enrich_ic_elements_with_pins
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
+from backend.vision_model.polarity_tta import part_number_overrides_polarity
 
 _log = logging.getLogger(__name__)
+_DIODE_TYPES = frozenset({"diode", "zener"})
 
 
 @dataclass
@@ -121,6 +128,7 @@ def extract_components_layer(
     enable_local_ocr: bool = True,
     is_tiled_crop: bool = False,
     seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
+    verifiers: Optional[VerifierFlags] = None,
     ctx: Optional[StageContext] = None,
     get_detector_fn: Optional[Callable[[], Any]] = None,
     log: Optional[logging.Logger] = None,
@@ -160,6 +168,7 @@ def extract_components_layer(
 
     # 2. YOLOv11n-pose detection strictly on text-free grayscale!
     vision_res: Optional[Any] = None
+    detector: Optional[Any] = None
     if use_vision_model:
         try:
             if get_detector_fn is not None:
@@ -202,14 +211,18 @@ def extract_components_layer(
             else:
                 active_log.warning("layers.extract_components_layer: vision detector failed", exc_info=True)
             vision_res = None
+            detector = None
 
-    # 3. Geometry-only fusion (components + pixel diode/bridge check + typed junctions/crossings)
+    # 3. Geometry-only fusion + configurable verifier pipeline (`VerifierFlags`)
+    active_verifiers = verifiers if verifiers is not None else (ctx.config.verifiers if ctx is not None else None)
     geom = fuse_vision_and_vector_geometry(
         vision_res=vision_res,
         vg=vg,
         binary=sym_bin,
         gray=text_layer.no_text_gray,
         bgr=text_layer.no_text_bgr,
+        verifiers=active_verifiers,
+        detector=detector,
     )
 
     # 4. Enrich rectangular DIP ICs & multi-pin op-amps with exact numbered pin coordinates.
@@ -376,32 +389,43 @@ def ocr_oversized_ic_tokens(
     return added
 
 
-def reconcile_pre_wire_ocr_types(
+def _refresh_text_layer_counts(text_layer: TextLayer) -> None:
+    cat_c: Counter[str] = Counter()
+    dir_c: Counter[str] = Counter()
+    for t in text_layer.tokens:
+        if not t.category:
+            t.category = _ocr_classify.classify_token_category(t)
+        cat_c[t.category] += 1
+        dir_c[t.direction] += 1
+    text_layer.counts_by_category = dict(cat_c)
+    text_layer.counts_by_direction = dict(dir_c)
+
+
+def rescue_component_anchored_tokens(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
     comp_layer: ComponentsLayer,
-    circuit_elements: List[DetectedElement],
+    circuit_elements: Sequence[DetectedElement],
     *,
     is_dense_sheet: bool = False,
-    search_radius: float = 95.0,
     core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
-    skip_global_assign: bool = False,
     ctx: Optional[StageContext] = None,
-) -> Tuple[int, int]:
+) -> int:
     """
-    Phase-1 Experiment 4a named step: run component-anchored OCR rescues (oversized IC,
-    vertical flanking strip, subscript RefDes) and optionally pre-wire proximity OCR
-    type reconciliation on `circuit_elements` in place.
+    Run pixel-level component-anchored OCR rescues (oversized IC interior OCR,
+    vertical flanking-strip OCR, and subscript RefDes rescue) on the untouched
+    tile scan and append rescued tokens onto `text_layer.tokens`.
 
-    Returns `(rescued_vertical_count, types_refined)`.
+    Performs pure token extraction ONLY — never stamps `refdes`/`value`/`part_number`
+    on elements and never sets `tok.assigned_element_id`.
     """
-    tokens_work = copy.deepcopy(text_layer.tokens)
-    rescued_vertical_count = 0
-    types_refined = 0
-    vision_active = bool(comp_layer.fusion_stats.get("vision_active", False))
-
     if not circuit_elements:
-        return 0, 0
+        text_layer._anchored_rescues_done = True  # type: ignore[attr-defined]
+        return 0
+
+    tokens_work = list(text_layer.tokens)
+    rescued_count = 0
+    vision_active = bool(comp_layer.fusion_stats.get("vision_active", False))
 
     if core_bbox_px is not None:
         cx0_p, cy0_p, cx1_p, cy1_p = core_bbox_px
@@ -411,7 +435,7 @@ def reconcile_pre_wire_ocr_types(
             if (cx0_p - 24) <= el.cx <= (cx1_p + 24) and (cy0_p - 24) <= el.cy <= (cy1_p + 24)
         ]
     else:
-        rescue_elements = circuit_elements
+        rescue_elements = list(circuit_elements)
 
     # 1. Downscaled interior display OCR for oversized shaded ICs / op-amps (>=350px)
     big_ic_boxes = [
@@ -430,7 +454,7 @@ def reconcile_pre_wire_ocr_types(
             if ctx is not None:
                 ctx.degrade("s3_components", "oversized IC OCR failed", exc=exc)
             else:
-                _log.warning("s3_components.reconcile_pre_wire_ocr_types: oversized IC OCR failed", exc_info=True)
+                _log.warning("s3_components.rescue_component_anchored_tokens: oversized IC OCR failed", exc_info=True)
 
     # 2. Component-anchored vertical flanking-strip OCR rescue on crisp bg_layer.orig_gray
     if vision_active and not is_dense_sheet and tokens_work and rescue_elements:
@@ -479,12 +503,12 @@ def reconcile_pre_wire_ocr_types(
                     if not skip_new:
                         filtered_toks.append(rtok)
                         tokens_work = filtered_toks
-                        rescued_vertical_count += 1
+                        rescued_count += 1
         except Exception as exc:
             if ctx is not None:
                 ctx.degrade("s3_components", "vertical flanking-strip OCR rescue failed", exc=exc)
             else:
-                _log.warning("s3_components.reconcile_pre_wire_ocr_types: vertical OCR failed", exc_info=True)
+                _log.warning("s3_components.rescue_component_anchored_tokens: vertical OCR failed", exc_info=True)
 
         # 3. Component-anchored subscript & constrained-CTC RefDes rescue
         try:
@@ -522,55 +546,345 @@ def reconcile_pre_wire_ocr_types(
                 if not skip_new:
                     filtered_toks_r.append(rtok)
                     tokens_work = filtered_toks_r
-                    rescued_vertical_count += 1
+                    rescued_count += 1
         except Exception as exc:
             if ctx is not None:
                 ctx.degrade("s3_components", "subscript RefDes OCR rescue failed", exc=exc)
             else:
-                _log.warning("s3_components.reconcile_pre_wire_ocr_types: subscript rescue failed", exc_info=True)
+                _log.warning("s3_components.rescue_component_anchored_tokens: subscript rescue failed", exc_info=True)
 
-    if skip_global_assign or (ctx is not None and not ctx.config.verifiers.ocr_type_reconcile):
-        text_layer.tokens = tokens_work
-        return rescued_vertical_count, 0
+    text_layer.tokens = tokens_work
+    _refresh_text_layer_counts(text_layer)
+    text_layer._anchored_rescues_done = True  # type: ignore[attr-defined]
+    return rescued_count
 
-    prev_types = [el.comp_type for el in circuit_elements]
-    prev_rots = [el.rotation for el in circuit_elements]
 
-    # 4. Joint weighted horizontal + vertical proximity OCR assignment
-    annotated_elements, tokens_out, _ = _ocr_associate.annotate_elements_with_ocr(
+def _closest_element_dist(
+    tok: AnnotatedTextToken,
+    pool: Sequence[DetectedElement],
+    *,
+    exclude: Optional[DetectedElement] = None,
+) -> float:
+    best = 1e9
+    for other in pool:
+        if other is exclude:
+            continue
+        d = _ocr_common._token_element_distance(tok, other)[0]
+        if d < best:
+            best = d
+    return best
+
+
+def ocr_type_reconcile(
+    elements: Sequence[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+    *,
+    verifiers: Optional[VerifierFlags] = None,
+    ctx: Optional[StageContext] = None,
+    search_radius: float = 95.0,
+) -> int:
+    """
+    Lightweight, explicit pre-wire OCR type-reconciliation verifier (gated by
+    `VerifierFlags.ocr_type_reconcile`).
+
+    Inspects nearby OCR tokens strictly to disambiguate visual component classes
+    before wire tracing (`cap <-> polcap`, `polcap <-> diode`, `diode <-> zener`,
+    `res -> varres`, `cap -> varcap`, tight cross-family `res`/`ind`, and
+    `npn <-> pnp`/`njf`/`nmos`), preserving pin roles and orientations.
+
+    Does NOT assign `refdes`, `value`, `part_number`, or `tok.assigned_element_id`
+    — full global OCR labeling runs ONCE in Stage 7 (`s7_values`).
+    Returns the number of component types refined.
+    """
+    flags = verifiers if verifiers is not None else (ctx.config.verifiers if ctx is not None else VerifierFlags())
+    if not flags.ocr_type_reconcile:
+        return 0
+
+    circuit_els = [el for el in elements if el.comp_type not in ("gnd", "ext_port")]
+    if not circuit_els or not tokens:
+        return 0
+
+    try:
+        return _run_ocr_type_reconcile(circuit_els, tokens, search_radius=search_radius)
+    except Exception as exc:
+        if ctx is not None:
+            ctx.degrade("s3_components", "ocr_type_reconcile failed", exc=exc)
+        else:
+            _log.warning("s3_components.ocr_type_reconcile: failed", exc_info=True)
+        return 0
+
+
+def _run_ocr_type_reconcile(
+    circuit_els: List[DetectedElement],
+    tokens: Sequence[AnnotatedTextToken],
+    *,
+    search_radius: float = 95.0,
+) -> int:
+    """
+    Strictly local mutual-nearest-neighbor pre-wire type reconciliation.
+
+    A token `tok` only reconciles `el.comp_type` when:
+      1. `tok` sits within a tight local radius of `el`
+      2. `tok` is the closest same-role/family token to `el` (never overrides a closer
+         same-family label such as `R3` at 16px vs `VR2A` at 88px, or `47n` vs `47u`)
+      3. `el` is strictly the closest compatible element to `tok`
+    """
+    non_ic_spans = [
+        float(max(el.bbox[2], el.bbox[3]))
+        for el in circuit_els
+        if el.comp_type not in ("ic", "transformer", "gnd", "opamp", "opamp2")
+        and max(el.bbox[2], el.bbox[3]) > 0
+    ]
+    med_span = float(np.median(non_ic_spans)) if len(non_ic_spans) >= 4 else 40.0
+    local_r = min(float(search_radius), max(55.0, 1.85 * med_span))
+    pn_r = min(float(search_radius) * 1.10, max(75.0, 2.15 * med_span))
+
+    before_types = [el.comp_type for el in circuit_els]
+
+    # 1. Spatially indexed compact polcap <-> diode disambiguation (borderline visual conf < 0.90)
+    _ocr_large_sheet.reconcile_polcap_diode_spatial(circuit_els, tokens)
+
+    ref_toks = [t for t in tokens if t.role == "refdes" and t.score >= 0.40]
+    val_toks = [t for t in tokens if t.role == "value" and t.score >= 0.40]
+    pn_toks = [
+        t
+        for t in tokens
+        if t.role == "part_number"
+        and t.score >= 0.45
+        and len(t.refdes_list or ()) < 2
+    ]
+    zener_kw_toks = [t for t in tokens if t.role == "other" and t.comp_hint == "zener"]
+
+    cap_pool = [e for e in circuit_els if e.comp_type in ("cap", "polcap", "varcap")]
+    polcap_pool = [e for e in circuit_els if e.comp_type == "polcap"]
+    res_pool = [e for e in circuit_els if e.comp_type in ("res", "varres")]
+    diode_pool = [e for e in circuit_els if e.comp_type in _DIODE_TYPES]
+    ind_pool = [e for e in circuit_els if e.comp_type == "ind"]
+    tx_pool = [e for e in circuit_els if e.comp_type in TRANSISTOR_TYPES]
+
+    def _nearest_tok(
+        el: DetectedElement,
+        pool: Sequence[AnnotatedTextToken],
+        *,
+        max_d: float,
+    ) -> Optional[Tuple[float, AnnotatedTextToken]]:
+        best: Optional[Tuple[float, AnnotatedTextToken]] = None
+        for t in pool:
+            d = _ocr_common._token_element_distance(t, el)[0]
+            if d <= max_d and (best is None or d < best[0]):
+                best = (d, t)
+        return best
+
+    cap_val_toks = [
+        t
+        for t in val_toks
+        if t.comp_hint in ("cap", "polcap", "varcap")
+        or (t.parsed_value is not None and 1e-6 <= float(t.parsed_value) < 0.1 and "u" in (t.text or "").lower())
+    ]
+    res_ref_toks = [t for t in ref_toks if t.comp_hint in ("res", "varres")]
+    cap_ref_toks = [t for t in ref_toks if t.comp_hint in ("cap", "polcap", "varcap")]
+    diode_pn_toks = [t for t in pn_toks if t.comp_hint in _DIODE_TYPES]
+    diode_ref_toks = [t for t in ref_toks if t.comp_hint in _DIODE_TYPES]
+    tx_pn_toks = [t for t in pn_toks if t.comp_hint in TRANSISTOR_TYPES]
+    tx_ref_toks = [t for t in ref_toks if t.comp_hint in TRANSISTOR_TYPES]
+
+    for el in circuit_els:
+        ct = el.comp_type
+
+        # 2. cap / voltage -> polcap ONLY on tight mutual-nearest electrolytic value
+        #    (never override a closer non-electrolytic cap value or steal from an existing polcap!)
+        if ct == "cap":
+            hit = _nearest_tok(el, cap_val_toks, max_d=min(local_r, 52.0))
+            if hit is not None:
+                d_val, tok = hit
+                is_elec = tok.comp_hint == "polcap" or (
+                    tok.parsed_value is not None
+                    and 1e-6 <= float(tok.parsed_value) < 0.1
+                    and "u" in (tok.text or "").lower()
+                )
+                if is_elec:
+                    nearest_other_cap = _closest_element_dist(tok, cap_pool, exclude=el)
+                    nearest_polcap = _closest_element_dist(tok, polcap_pool, exclude=el)
+                    if d_val + 4.0 <= nearest_other_cap and nearest_polcap > max(d_val + 35.0, 75.0):
+                        el.annotations.setdefault("type_refined_from", ct)
+                        el.comp_type = "polcap"
+                        ct = "polcap"
+                        polcap_pool.append(el)
+
+        elif ct == "voltage":
+            for tok in val_toks:
+                if tok.comp_hint != "polcap" or "/" not in (tok.raw_text or ""):
+                    continue
+                d = _ocr_common._token_element_distance(tok, el)[0]
+                if d <= 42.0 and d + 4.0 <= _closest_element_dist(tok, cap_pool, exclude=el):
+                    el.annotations.setdefault("type_refined_from", ct)
+                    el.comp_type = "polcap"
+                    ct = "polcap"
+                    cap_pool.append(el)
+                    polcap_pool.append(el)
+                    break
+
+        # 3. res -> varres and cap -> varcap ONLY when VR*/VC* is the closest RefDes of that family!
+        if ct == "res":
+            hit_r = _nearest_tok(el, res_ref_toks, max_d=local_r)
+            if (
+                hit_r is not None
+                and hit_r[1].comp_hint == "varres"
+                and hit_r[0] + 4.0 <= _closest_element_dist(hit_r[1], res_pool, exclude=el)
+            ):
+                el.annotations.setdefault("type_refined_from", ct)
+                el.comp_type = "varres"
+                ct = "varres"
+        elif ct == "cap":
+            hit_c = _nearest_tok(el, cap_ref_toks, max_d=local_r)
+            if (
+                hit_c is not None
+                and hit_c[1].comp_hint == "varcap"
+                and hit_c[0] + 4.0 <= _closest_element_dist(hit_c[1], cap_pool, exclude=el)
+            ):
+                el.annotations.setdefault("type_refined_from", ct)
+                el.comp_type = "varcap"
+                ct = "varcap"
+
+        # 4. diode <-> zener ONLY on mutual-nearest diode/zener part_number, ZD* refdes, or "zener" keyword
+        if ct in _DIODE_TYPES:
+            best_hint: Optional[str] = None
+            hit_dpn = _nearest_tok(el, diode_pn_toks, max_d=pn_r)
+            if (
+                hit_dpn is not None
+                and hit_dpn[0] + 4.0 <= _closest_element_dist(hit_dpn[1], diode_pool, exclude=el)
+            ):
+                best_hint = hit_dpn[1].comp_hint
+            if best_hint is None and ct == "diode":
+                hit_dref = _nearest_tok(el, diode_ref_toks, max_d=local_r)
+                if (
+                    hit_dref is not None
+                    and hit_dref[1].comp_hint == "zener"
+                    and hit_dref[0] + 4.0 <= _closest_element_dist(hit_dref[1], diode_pool, exclude=el)
+                ):
+                    best_hint = "zener"
+            if best_hint is None and ct == "diode":
+                hit_zkw = _nearest_tok(el, zener_kw_toks, max_d=55.0)
+                if (
+                    hit_zkw is not None
+                    and hit_zkw[0] + 4.0 <= _closest_element_dist(hit_zkw[1], diode_pool, exclude=el)
+                ):
+                    best_hint = "zener"
+            if best_hint and best_hint != ct:
+                el.annotations.setdefault("type_refined_from", ct)
+                sync_diode_zener_rotation(el, best_hint)
+                ct = el.comp_type
+
+        # 5. Tight cross-family passive rescue ONLY when strictly closer than any existing resistor/inductor
+        #    and el has NO nearby same-family token (borderline cases stay for Stage 7 global Hungarian!)
+        if ct in ("cap", "polcap", "voltage", "ind"):
+            efam = _ocr_common._family_of(ct)
+            has_own_tok = any(
+                _ocr_common._family_of(t.comp_hint) == efam
+                and _ocr_common._token_element_distance(t, el)[0] <= 55.0
+                for t in (*ref_toks, *val_toks)
+                if t.comp_hint
+            )
+            if not has_own_tok:
+                hit_rr = _nearest_tok(el, res_ref_toks, max_d=32.0)
+                hit_rv = _nearest_tok(
+                    el, [t for t in val_toks if t.comp_hint in ("res", "varres")], max_d=32.0
+                )
+                if (
+                    hit_rr is not None
+                    and hit_rv is not None
+                    and _closest_element_dist(hit_rr[1], res_pool, exclude=el) > 55.0
+                    and _closest_element_dist(hit_rv[1], res_pool, exclude=el) > 55.0
+                ):
+                    target_t = hit_rr[1].comp_hint or "res"
+                    el.annotations.setdefault("type_refined_from", ct)
+                    el.comp_type = target_t
+                    ct = target_t
+                    res_pool.append(el)
+                elif ct == "cap":
+                    hit_lv = _nearest_tok(
+                        el, [t for t in val_toks if t.comp_hint == "ind"], max_d=32.0
+                    )
+                    if hit_lv is not None and _closest_element_dist(hit_lv[1], ind_pool, exclude=el) > 55.0:
+                        el.annotations.setdefault("type_refined_from", ct)
+                        el.comp_type = "ind"
+                        ct = "ind"
+                        ind_pool.append(el)
+
+        # 6. Transistor subtype / polarity reconciliation ONLY on mutual-nearest semiconductor PN / J* RefDes
+        if ct in TRANSISTOR_TYPES:
+            best_tx_hint: Optional[str] = None
+            hit_tpn = _nearest_tok(el, tx_pn_toks, max_d=pn_r)
+            if (
+                hit_tpn is not None
+                and hit_tpn[0] + 4.0 <= _closest_element_dist(hit_tpn[1], tx_pool, exclude=el)
+            ):
+                best_tx_hint = hit_tpn[1].comp_hint
+            if best_tx_hint is None and ct in ("npn", "pnp"):
+                hit_tref = _nearest_tok(el, tx_ref_toks, max_d=local_r)
+                if (
+                    hit_tref is not None
+                    and hit_tref[1].comp_hint in ("njf", "nmos")
+                    and hit_tref[0] + 4.0 <= _closest_element_dist(hit_tref[1], tx_pool, exclude=el)
+                ):
+                    best_tx_hint = hit_tref[1].comp_hint
+            if best_tx_hint and best_tx_hint != ct:
+                allowed = True
+                if {ct, best_tx_hint} == {"npn", "pnp"}:
+                    allowed = part_number_overrides_polarity(el.annotations, ct, best_tx_hint)
+                if allowed:
+                    old_rot = el.rotation
+                    el.annotations.setdefault("type_refined_from", ct)
+                    el.comp_type = best_tx_hint
+                    el.rotation = rotation_preserving_roles(ct, old_rot, best_tx_hint)
+
+    return sum(1 for old_t, el in zip(before_types, circuit_els) if el.comp_type != old_t)
+
+
+def reconcile_pre_wire_ocr_types(
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+    comp_layer: ComponentsLayer,
+    circuit_elements: List[DetectedElement],
+    *,
+    is_dense_sheet: bool = False,
+    search_radius: float = 95.0,
+    core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
+    skip_global_assign: bool = False,
+    verifiers: Optional[VerifierFlags] = None,
+    ctx: Optional[StageContext] = None,
+) -> Tuple[int, int]:
+    """
+    Stage-3 pre-wire OCR step: runs pixel-anchored token rescues
+    (`rescue_component_anchored_tokens`) followed by lightweight type-only
+    reconciliation (`ocr_type_reconcile`, gated by `VerifierFlags.ocr_type_reconcile`).
+
+    Does NOT perform full multi-pass value/RefDes association — global labeling runs
+    ONCE in Stage 7 (`s7_values`). Returns `(rescued_token_count, types_refined)`.
+    """
+    if not circuit_elements:
+        return 0, 0
+
+    rescued_count = rescue_component_anchored_tokens(
+        bg_layer,
+        text_layer,
+        comp_layer,
         circuit_elements,
-        tokens_work,
+        is_dense_sheet=is_dense_sheet,
+        core_bbox_px=core_bbox_px,
+        ctx=ctx,
+    )
+    if skip_global_assign:
+        return rescued_count, 0
+
+    types_refined = ocr_type_reconcile(
+        circuit_elements,
+        text_layer.tokens,
+        verifiers=verifiers,
+        ctx=ctx,
         search_radius=search_radius,
     )
-
-    text_layer.tokens = tokens_out
-    cat_c: Counter[str] = Counter()
-    dir_c: Counter[str] = Counter()
-    for t in text_layer.tokens:
-        if not t.category:
-            t.category = _ocr_classify.classify_token_category(t)
-        cat_c[t.category] += 1
-        dir_c[t.direction] += 1
-    text_layer.counts_by_category = dict(cat_c)
-    text_layer.counts_by_direction = dict(dir_c)
-
-    el_by_id = {e.id: e for e in annotated_elements}
-    for i, el in enumerate(circuit_elements):
-        src_el = el_by_id.get(el.id) if el.id else (annotated_elements[i] if i < len(annotated_elements) else None)
-        if src_el is not None and src_el is not el:
-            el.comp_type = src_el.comp_type
-            el.rotation = src_el.rotation
-            el.refdes = src_el.refdes
-            el.value = src_el.value
-            el.part_number = src_el.part_number
-            el.annotations = dict(src_el.annotations)
-            el.ports = list(src_el.ports)
-        old_t, old_r = prev_types[i], prev_rots[i]
-        if el.comp_type != old_t:
-            types_refined += 1
-            if old_t in TRANSISTOR_TYPES and el.comp_type in TRANSISTOR_TYPES:
-                el.rotation = rotation_preserving_roles(old_t, old_r, el.comp_type)
-    return rescued_vertical_count, types_refined
+    return rescued_count, types_refined
 
 
 __all__ = [
@@ -578,5 +892,7 @@ __all__ = [
     "JunctionPoint",
     "extract_components_layer",
     "ocr_oversized_ic_tokens",
+    "ocr_type_reconcile",
     "reconcile_pre_wire_ocr_types",
+    "rescue_component_anchored_tokens",
 ]
