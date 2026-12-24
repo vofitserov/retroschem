@@ -13,6 +13,7 @@ import numpy as np
 from ..common.part_registry import E24_MANTISSAS
 from ..common.scale import param as _sp
 from ..vector_decomp.schema import AnnotatedTextToken
+from . import electronics_ocr as _electronics_ocr
 from . import engine as _ocr_engine_mod
 from .associate import _link_stacked_multi_refdes
 from .cc_residual import _extract_cc_residual_raw_items
@@ -803,15 +804,63 @@ def _merge_stacked_part_numbers(
     return nt
 
 
+def _merge_adjacent_part_numbers(
+    tokens: List[AnnotatedTextToken], ia: int, ta: AnnotatedTextToken, ta_txt: str, consumed: Set[int]
+) -> Optional[AnnotatedTextToken]:
+    """Merge two same-row adjacent horizontal fragments into a known part number (e.g. '1S24'+'73'->'1S2473')."""
+    if ta.direction != "H" or ta.role not in ("other", "refdes"):
+        return None
+    ta_up = _strip_edge_noise(_native_norm_semi_prefix(ta_txt))
+    if len(ta_up) < 2 or not any(ch.isalpha() for ch in ta_up):
+        return None
+    ax, ay, aw, ah = ta.bbox
+    best_match: Optional[Tuple[float, int, AnnotatedTextToken, Tuple[str, str, Optional[str]]]] = None
+    for ib, tb in enumerate(tokens):
+        if ib == ia or ib in consumed or tb.direction != "H" or tb.role != "other":
+            continue
+        tb_up = _strip_edge_noise((tb.text or tb.raw_text or "").strip().upper())
+        if not tb_up or not any(ch.isdigit() for ch in tb_up):
+            continue
+        bx, by, bw, bh = tb.bbox
+        min_h = max(1, min(ah, bh))
+        max_h = max(ah, bh, 1)
+        if bh < 0.45 * ah or bh > 2.20 * ah:
+            continue
+        v_ov = min(ay + ah, by + bh) - max(ay, by)
+        if v_ov < 0.55 * min_h:
+            continue
+        xgap = bx - (ax + aw)
+        if not (-int(round(0.20 * max_h)) <= xgap <= max(12, int(round(0.65 * max_h)))):
+            continue
+        cand = ta_up + tb_up
+        rep = _repair_part_number_ocr(cand)
+        if not _is_known_part_or_grade(rep) or _repair_part_number_ocr(ta_up) == rep:
+            continue
+        pn_m = _match_part_number(cand)
+        if pn_m is not None:
+            rank = abs(xgap) + 0.35 * abs(ta.cy - tb.cy)
+            if best_match is None or rank < best_match[0]:
+                best_match = (rank, ib, tb, pn_m)
+    if best_match is None:
+        return None
+    _, best_ib, tb, pn_m = best_match
+    nt = _merged_bbox_token(ta, tb, pn_m[0], "part_number", pn_m[1])
+    consumed.add(ia)
+    consumed.add(best_ib)
+    return nt
+
+
 def _merge_split_tokens(tokens: List[AnnotatedTextToken]) -> List[AnnotatedTextToken]:
-    """Merge vertically stacked two-line part numbers backed by `_KNOWN_PART_HINTS`."""
+    """Merge same-row adjacent or vertically stacked split part numbers backed by `_KNOWN_PART_HINTS`."""
     consumed: Set[int] = set()
     merged_extra: List[AnnotatedTextToken] = []
     for ia, ta in enumerate(tokens):
         if ia in consumed:
             continue
         ta_txt = (ta.text or ta.raw_text or "").strip()
-        nt = _merge_stacked_part_numbers(tokens, ia, ta, ta_txt, consumed)
+        nt = _merge_adjacent_part_numbers(tokens, ia, ta, ta_txt, consumed)
+        if nt is None:
+            nt = _merge_stacked_part_numbers(tokens, ia, ta, ta_txt, consumed)
         if nt is not None:
             merged_extra.append(nt)
     if consumed:
@@ -862,6 +911,69 @@ def _complete_edge_clipped_part(tok: AnnotatedTextToken, t_up: str, w: int) -> b
     return False
 
 
+def _rescue_right_clipped_interior_parts(
+    gray: Optional[np.ndarray],
+    tokens: List[AnnotatedTextToken],
+    removal_boxes: Optional[List[Any]],
+) -> None:
+    """Pixel-verify right-clipped interior known-part prefixes (e.g. 'M4C-4' -> 'M4C-41')."""
+    if gray is None or gray.size == 0:
+        return
+    h, gw = gray.shape[:2]
+    cands: List[Tuple[AnnotatedTextToken, str, Tuple[int, int, int, int], np.ndarray]] = []
+    for tok in tokens:
+        if tok.role != "other" or tok.direction != "H":
+            continue
+        t_up = (tok.text or tok.raw_text or "").strip().upper()
+        tx, ty, tw, th = tok.bbox
+        if th < 16 or tw < 16 or t_up not in _EDGE_PN_PREFIX_MAP:
+            continue
+        ex0, ey0 = max(0, tx - 3), max(0, ty - 3)
+        ex1, ey1 = min(gw, tx + tw + int(round(0.55 * th))), min(h, ty + th + 3)
+        if ex1 - ex0 <= tw + 6 or ey1 <= ey0 + 4:
+            continue
+        if any(
+            other is not tok
+            and tx + tw - 2 <= other.bbox[0] < ex1 - 2
+            and min(other.bbox[1] + other.bbox[3], ey1) - max(other.bbox[1], ey0) >= int(0.45 * th)
+            for other in tokens
+        ):
+            continue
+        sub = gray[ey0:ey1, ex0:ex1]
+        if sub.size > 0:
+            cands.append((tok, t_up, (ex0, ey0, ex1, ey1), sub))
+    if not cands:
+        return
+    try:
+        preds = _electronics_ocr.recognize_general_ocr_crops([c[3] for c in cands])
+    except Exception:
+        _log.warning("extract._rescue_right_clipped_interior_parts: crop recognition failed", exc_info=True)
+        return
+    for (tok, t_up, (ex0, ey0, ex1, ey1), _sub), (pred, conf) in zip(cands, preds):
+        if float(conf) < 0.85 or not pred:
+            continue
+        info = classify_text_token(pred)
+        if info.get("role") != "part_number":
+            continue
+        pn_txt = str(info.get("text") or "").strip()
+        if len(pn_txt) <= len(t_up) or not pn_txt.upper().startswith(t_up):
+            continue
+        tok.text, tok.raw_text, tok.role = pn_txt, pred, "part_number"
+        tok.comp_hint = info.get("comp_hint")
+        tok.category = classify_token_category(tok)
+        tok.bbox = (ex0, ey0, ex1 - ex0, ey1 - ey0)
+        tok.cx, tok.cy = 0.5 * (ex0 + ex1), 0.5 * (ey0 + ey1)
+        tok.score = max(float(tok.score), float(conf))
+        if removal_boxes is not None:
+            removal_boxes.append(
+                TextRemovalBox(
+                    x0=ex0, y0=ey0, x1=ex1, y1=ey1, raw_text=pn_txt, score=float(conf),
+                    det_conf=float(conf), direction="H", source="right_clipped_pn_rescue",
+                    is_prose=False, is_red_ink=False, has_domain_token=True, domain_roles=("part_number",),
+                )
+            )
+
+
 def _rescue_clipped_part_numbers(
     gray: Optional[np.ndarray],
     tokens: List[AnnotatedTextToken],
@@ -869,14 +981,13 @@ def _rescue_clipped_part_numbers(
     *,
     removal_boxes: Optional[List[Any]] = None,
 ) -> None:
-    """Complete or classify image-edge clipped part numbers (`tx <= 4` or `tx + tw >= w - 4`)
-    backed by `_KNOWN_PART_HINTS`."""
-    del gray, removal_boxes
+    """Complete image-edge clipped part numbers and right-clipped interior known-part prefixes."""
     if not tokens:
         return
     for tok in tokens:
         t_up = (tok.text or tok.raw_text or "").strip().upper()
         _complete_edge_clipped_part(tok, t_up, w)
+    _rescue_right_clipped_interior_parts(gray, tokens, removal_boxes)
 
 
 def _forward_suppressed_raw_boxes_for_erasure(
