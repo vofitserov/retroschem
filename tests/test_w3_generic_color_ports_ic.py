@@ -12,16 +12,15 @@ from backend.vector_decomp.diode_verifier import (
     classify_diode_or_polcap,
     extract_clean_black_ink,
 )
-from backend.vector_decomp.external_ports import (
+from backend.recognition.ports.nn_ports import (
     _element_exclusion_boxes,
-    _is_global_port_name,
-    _normalize_port_label,
     _point_near_gnd_box,
     detect_external_edge_ports,
 )
-from backend.vector_decomp.ic_pin_extractor import (
+from backend.recognition.ports.port_labels import _is_global_port_name, _normalize_port_label
+from backend.recognition.ic.frame_snap import _fit_opamp_triangle_geom
+from backend.recognition.ic.pin_ocr import (
     _fit_dip_pin_sequence,
-    _fit_opamp_triangle_geom,
     _match_opamp_pin_cands,
     _match_rect_ic_pin_cands,
 )

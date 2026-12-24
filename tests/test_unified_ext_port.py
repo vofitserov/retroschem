@@ -29,14 +29,12 @@ from backend.ltspice_asc import export_ltspice_asc
 from backend.models import ComponentModel, SchematicModel, WireModel
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
-from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
-from backend.vector_decomp.layers import (
-    BackgroundLayer,
-    extract_components_layer,
-    extract_line_layer,
-    extract_text_layer,
-    label_circuit_from_layers,
-)
+from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edge_ports
+from backend.recognition.stages.s2_ocr import extract_text_layer
+from backend.recognition.stages.s3_components import extract_components_layer
+from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition.stages.s6_layout import extract_line_layer
+from backend.recognition.stages.s7_values import label_circuit_from_layers
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.detector import DEFAULT_WEIGHTS_PATH, VisionDetector

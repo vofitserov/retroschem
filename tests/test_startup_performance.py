@@ -49,12 +49,12 @@ _HEAVY_MODULES = (
     "onnxruntime",
     "rapidocr_onnxruntime",
     "httpx",
-    "backend.cv_pipeline",
+    "backend.recognition.pipeline",
     "backend.vision_model",
     "backend.vision_model.detector",
     "backend.vision_model.fusion",
     "backend.simulator",
-    "backend.vector_decomp.graph_tracer",
+    "backend.recognition.wires",
 )
 
 
@@ -336,7 +336,7 @@ client = TestClient(main_mod.app)
 resp = client.post("/api/samples/ce_preamp/load?mode=reference")
 body = resp.json()
 ml_loaded = [
-    m for m in ("onnxruntime", "rapidocr_onnxruntime", "scipy", "backend.cv_pipeline", "backend.vision_model", "backend.simulator")
+    m for m in ("onnxruntime", "rapidocr_onnxruntime", "scipy", "backend.recognition.pipeline", "backend.vision_model", "backend.simulator")
     if m in sys.modules
 ]
 print(json.dumps({{

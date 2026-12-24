@@ -2505,17 +2505,17 @@ class TrainingDataCatalog:
             orig_mime = _detect_mime(resolved, raw_bytes)
 
             # Strictly lazy imports — NEVER loaded at module import or FastAPI cold startup
-            from .cv_pipeline import extract_schematic_from_gif
             from .erc_validator import run_erc
             from .models import CVOptions
             from .netlist import extract_topology
+            from .recognition.pipeline import recognize_dict
 
             opts = CVOptions(
                 use_vision_model=True,
                 enable_ocr=True,
                 auto_deskew=True,
             )
-            cv_res = extract_schematic_from_gif(
+            cv_res = recognize_dict(
                 raw_bytes,
                 filename=resolved.name,
                 options=opts,

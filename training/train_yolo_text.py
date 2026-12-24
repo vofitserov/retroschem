@@ -49,7 +49,7 @@ if str(REPO_ROOT) not in sys.path:
 import cv2
 import numpy as np
 
-from backend.vector_decomp.schematic_ocr_engine import (
+from backend.ocr.schematic_ocr_engine import (
     DEFAULT_YOLO_TEXT_WEIGHTS_PATH,
     NUM_TEXT_CLASSES,
     SchematicOCREngine,

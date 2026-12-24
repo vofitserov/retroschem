@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.models import CVOptions
 from backend.netlist import extract_topology
 from tests.tile_benchmark.gemini_oracle import OracleElement, TileGroundTruth, extract_ground_truth_with_gemini

@@ -7,26 +7,21 @@ import numpy as np
 from backend.erc_validator import run_erc
 from backend.models import ComponentModel, SchematicModel, WireModel
 from backend.netlist import generate_spice_netlist
-from backend.vector_decomp.external_ports import _point_near_gnd_box, detect_external_edge_ports
-from backend.vector_decomp.graph_tracer import GraphTraceResult, PinTouch, _assign_2pin_along_world_axis
-from backend.vector_decomp.ic_pin_extractor import (
-    _fit_opamp_triangle_geom,
-    extract_ic_pins_and_numbers,
-)
-from backend.vector_decomp.layers import (
-    BackgroundLayer,
-    ComponentsLayer,
-    DetectedElement,
-    LineLayer,
-    TextLayer,
-    label_circuit_from_layers,
-)
+from backend.recognition.ports.nn_ports import _point_near_gnd_box, detect_external_edge_ports
+from backend.recognition.layout.placement import _assign_2pin_along_world_axis
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch
+from backend.recognition.ic.frame_snap import _fit_opamp_triangle_geom
+from backend.recognition.ic.nn_pins import extract_ic_pins_and_numbers
+from backend.recognition.stages.s2_ocr import TextLayer
+from backend.recognition.stages.s3_components import ComponentsLayer
+from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition.stages.s6_layout import LineLayer
+from backend.recognition.stages.s7_values import label_circuit_from_layers
+from backend.vector_decomp.schema import DetectedElement
 from backend.vector_decomp.vectorizer import VectorGraph
-from backend.vector_decomp.ocr_annotator import (
-    AnnotatedTextToken,
-    annotate_elements_with_ocr,
-    classify_text_token,
-)
+from backend.ocr.associate import annotate_elements_with_ocr
+from backend.ocr.classify import classify_text_token
+from backend.vector_decomp.schema import AnnotatedTextToken
 
 
 def test_vintage_ocr_values_and_dc_callout_filtering():

@@ -188,7 +188,7 @@ builtins.open = _orig_open
 heavy_tb = [
     m for m in (
         "cv2", "numpy", "PIL", "onnxruntime", "scipy",
-        "backend.cv_pipeline", "backend.vision_model",
+        "backend.recognition.pipeline", "backend.vision_model",
     )
     if m in sys.modules
 ]
@@ -223,7 +223,7 @@ import json, sys
 import backend.training_browser as tb
 forbidden = [
     "cv2", "numpy", "PIL", "onnxruntime", "scipy",
-    "backend.cv_pipeline", "backend.erc_validator",
+    "backend.recognition.pipeline", "backend.erc_validator",
     "backend.netlist", "backend.models", "backend.vision_model",
 ]
 loaded = [m for m in forbidden if m in sys.modules]
@@ -429,7 +429,7 @@ def test_layer_cache_lru_eviction_model_invalidation_and_cold_image_fetch(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Verify bounded LRU eviction, registry/model stat auto-invalidation, image mtime invalidation, and cold image fetch."""
-    import backend.cv_pipeline as cv_mod
+    import backend.recognition.pipeline as rec_mod
 
     call_count = 0
 
@@ -438,7 +438,7 @@ def test_layer_cache_lru_eviction_model_invalidation_and_cold_image_fetch(
         call_count += 1
         return _build_stub_cv_result(image_bytes, filename)
 
-    monkeypatch.setattr(cv_mod, "extract_schematic_from_gif", _fake_extract)
+    monkeypatch.setattr(rec_mod, "recognize_dict", _fake_extract)
 
     train_root = _build_mini_training_root(tmp_path, ["tile_a", "tile_b", "tile_c"])
     weights_dir = tmp_path / "weights"
@@ -516,7 +516,7 @@ def test_per_item_lock_deduplicates_parallel_cv_inference(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Parallel requests for the same cold tile must invoke CV inference only once."""
-    import backend.cv_pipeline as cv_mod
+    import backend.recognition.pipeline as rec_mod
 
     call_lock = threading.Lock()
     call_count = 0
@@ -528,7 +528,7 @@ def test_per_item_lock_deduplicates_parallel_cv_inference(
             call_count += 1
         return _build_stub_cv_result(image_bytes, filename)
 
-    monkeypatch.setattr(cv_mod, "extract_schematic_from_gif", _slow_extract)
+    monkeypatch.setattr(rec_mod, "recognize_dict", _slow_extract)
 
     train_root = _build_mini_training_root(tmp_path, ["tile_parallel"])
     cat = TrainingDataCatalog(training_root=train_root, max_layer_cache=4)

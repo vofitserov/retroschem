@@ -16,13 +16,13 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 
 from backend.models import ComponentModel, JunctionModel, TextNoteModel, WireModel
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.wire_schema import (
+from backend.recognition.wires.schema import (
     GraphTraceResult,
     TraceSegment,
     TracedCrossing,
     TracedJunction,
 )
+from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 
 PIPELINE_ORDER: Tuple[str, ...] = (
     "original",

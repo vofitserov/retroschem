@@ -40,13 +40,11 @@ from backend.recognition.ic import (
     pin_ocr,
     snap_ic_bbox_to_frame,
 )
-from backend.vector_decomp import ic_pin_extractor as facade_mod
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vision_model.schema import IC_PIN_CLASS_ID, VisionDetection, VisionKeypoint
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 IC_DIR = REPO_ROOT / "backend" / "recognition" / "ic"
-FACADE_PATH = REPO_ROOT / "backend" / "vector_decomp" / "ic_pin_extractor.py"
 
 
 def _make_nn_pin(px: float, py: float, ex: float, ey: float, conf: float = 0.92, r: int = 12) -> VisionDetection:
@@ -208,64 +206,17 @@ def test_ic_package_import_is_isolated_in_fresh_subprocess() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_facade_slimness_identity_and_deleted_legacy_paths() -> None:
-    facade_loc = len(FACADE_PATH.read_text(encoding="utf-8").splitlines())
-    assert facade_loc <= 220, f"ic_pin_extractor.py facade should be slim, got {facade_loc} LOC"
+def test_ic_exports_identity_and_deleted_legacy_paths() -> None:
+    assert not (REPO_ROOT / "backend" / "vector_decomp" / "ic_pin_extractor.py").exists()
 
-    # Public + private symbol identity across recognition.ic <-> ic_pin_extractor facade
+    # Public + private symbol identity across backend.recognition.ic
     assert extract_ic_pins_and_geometry is extract_ic_pins_and_numbers
     assert ic_pkg.extract_ic_pins_and_geometry is nn_pins.extract_ic_pins_and_numbers
-    assert facade_mod.extract_ic_pins_and_geometry is nn_pins.extract_ic_pins_and_numbers
-    assert facade_mod.extract_ic_pins_and_numbers is nn_pins.extract_ic_pins_and_numbers
-    assert facade_mod.bind_traced_nets_to_ic_pins is nn_pins.bind_traced_nets_to_ic_pins
-
-    for name in (
-        "measure_ic_frame_walls",
-        "has_valid_ic_frame",
-        "snap_ic_bbox_to_frame",
-        "_fit_opamp_triangle_geom",
-        "_strip_chromatic_red_pink",
-        "_median_pin_pitch",
-        "_estimate_side_pitches",
-        "_side_min_separations",
-        "_point_to_segment_dist",
-    ):
-        assert getattr(facade_mod, name) is getattr(frame_snap, name)
-
-    for name in (
-        "_parse_pin_int",
-        "_parse_voltage_callout",
-        "_recognize_isolated_pin_crops",
-        "_ocr_strip_pin_tokens",
-        "_fit_dip_pin_sequence",
-        "_match_rect_ic_pin_cands",
-        "_match_opamp_pin_cands",
-    ):
-        assert getattr(facade_mod, name) is getattr(pin_ocr, name)
-
-    for name in (
-        "_associate_vision_ic_pins",
-        "_detect_nn_pin_circular_badge",
-        "_verify_nn_pin_exit_wire",
-        "_probe_circled_badge_exit_wire",
-        "_reject_off_triangle_nn_pins",
-    ):
-        assert getattr(facade_mod, name) is getattr(nn_pins, name)
-
-    for name in (
-        "_detect_rect_perimeter_leads",
-        "_nn_dip_needs_hybrid_completion",
-        "_complete_nn_rect_ic_leads",
-        "_complete_nn_opamp_leads",
-        "_detect_opamp_perimeter_leads",
-        "_opamp_leads_horizontal",
-        "_opamp_leads_vertical",
-        "_discover_opamp_exterior_digit_cands",
-        "_maybe_reclassify_boxed_opamp_as_ic",
-        "_promote_triangular_multi_pin_ic",
-        "_extrapolate_tri_edge_sequence",
-    ):
-        assert getattr(facade_mod, name) is getattr(legacy_pins, name)
+    assert ic_pkg.extract_ic_pins_and_numbers is nn_pins.extract_ic_pins_and_numbers
+    assert ic_pkg.bind_traced_nets_to_ic_pins is nn_pins.bind_traced_nets_to_ic_pins
+    assert ic_pkg.measure_ic_frame_walls is frame_snap.measure_ic_frame_walls
+    assert ic_pkg.has_valid_ic_frame is frame_snap.has_valid_ic_frame
+    assert ic_pkg.snap_ic_bbox_to_frame is frame_snap.snap_ic_bbox_to_frame
 
     # Verify all 9 ablation-pruned legacy functions stay deleted
     deleted_legacy = (
@@ -280,7 +231,7 @@ def test_facade_slimness_identity_and_deleted_legacy_paths() -> None:
         "_align_tri_base_badges",
     )
     for gone in deleted_legacy:
-        assert not hasattr(facade_mod, gone), f"Deleted legacy helper {gone} leaked in facade"
+        assert not hasattr(ic_pkg, gone), f"Deleted legacy helper {gone} leaked in ic_pkg"
         assert not hasattr(nn_pins, gone), f"Deleted legacy helper {gone} leaked in nn_pins"
         assert not hasattr(legacy_pins, gone), f"Deleted legacy helper {gone} leaked in legacy_pins"
 

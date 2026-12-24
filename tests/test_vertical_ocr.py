@@ -16,14 +16,13 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import CVOptions, extract_schematic_from_gif
-from backend.vector_decomp.ocr_annotator import (
-    _extract_tokens_from_raw_box,
-    annotate_elements_with_ocr,
-    classify_text_token,
-)
+from backend.models import CVOptions
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.ocr.associate import annotate_elements_with_ocr
+from backend.ocr.classify import classify_text_token
+from backend.ocr.raw_box import _extract_tokens_from_raw_box
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.vertical_ocr import (
+from backend.ocr.vertical_ocr import (
     align_lowered_subscript_crop,
     clean_vertical_text_crop,
     recognize_vertical_crops_dual_orientation,
@@ -66,13 +65,13 @@ def test_clean_vertical_text_crop_erases_intruding_resistor_teeth():
 
 
 def test_dual_orientation_prefers_domain_zener_over_upside_down_gibberish(monkeypatch):
-    monkeypatch.setattr("backend.vector_decomp.electronics_ocr.is_electronics_ocr_available", lambda: True)
+    monkeypatch.setattr("backend.ocr.electronics_ocr.is_electronics_ocr_available", lambda: True)
     dummy_crop = np.full((32, 80, 3), 255, dtype=np.uint8)
     cv2.putText(dummy_crop, "WZ 061", (4, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (10, 10, 10), 2)
 
     # First half (0°): returns 'WZ 061' (0.72); second half (180°): returns '190ZM' (0.76)
     monkeypatch.setattr(
-        "backend.vector_decomp.electronics_ocr.recognize_general_ocr_crops",
+        "backend.ocr.electronics_ocr.recognize_general_ocr_crops",
         lambda imgs, **kwargs: [("WZ 061", 0.72), ("190ZM", 0.76)],
     )
     out = recognize_vertical_crops_dual_orientation(None, [dummy_crop], classify_text_token)
@@ -82,7 +81,7 @@ def test_dual_orientation_prefers_domain_zener_over_upside_down_gibberish(monkey
     # Reverse case: if 0° reads upside-down gibberish '190ZM' (0.76) and 180° reads 'WZ 061' (0.72),
     # domain-scored dual-orientation MUST pick 'WZ 061'!
     monkeypatch.setattr(
-        "backend.vector_decomp.electronics_ocr.recognize_general_ocr_crops",
+        "backend.ocr.electronics_ocr.recognize_general_ocr_crops",
         lambda imgs, **kwargs: [("190ZM", 0.76), ("WZ 061", 0.72)],
     )
     out2 = recognize_vertical_crops_dual_orientation(None, [dummy_crop], classify_text_token)

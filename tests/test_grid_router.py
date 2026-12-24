@@ -24,15 +24,15 @@ from typing import Dict, List, Set, Tuple
 
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
-from backend.vector_decomp.grid_placement import _emit_clean_same_net_junctions
-from backend.vector_decomp.grid_router import (
+from backend.recognition.layout.router import _emit_clean_same_net_junctions
+from backend.recognition.layout.router import (
     NetRouteSpec,
     project_trace_to_schematic_grid,
     route_schematic_nets_astar,
 )
 from backend.vector_decomp.ic_geometry import _seg_hits_ic_interior
 from backend.vector_decomp.schema import DetectedElement
-from backend.vector_decomp.wire_schema import GraphTraceResult, PinTouch, TraceSegment
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.vintage_library import get_world_pins, snap_to_grid
 from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity
 from training.pipeline.golden_eval import audit_schematic_routing_quality

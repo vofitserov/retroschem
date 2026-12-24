@@ -149,10 +149,9 @@ def cmd_resample(_args: argparse.Namespace) -> int:
 
 @contextmanager
 def _record_contexts(sink: List[Any]) -> Iterator[None]:
-    import backend.cv_pipeline as cvp
     from backend.common import scale
 
-    orig = cvp.use_scale
+    orig = scale.use_scale
 
     @contextmanager
     def recording(ctx: Any = None) -> Iterator[Any]:
@@ -162,15 +161,15 @@ def _record_contexts(sink: List[Any]) -> Iterator[None]:
             finally:
                 sink.append(scale.current_scale())
 
-    cvp.use_scale = recording
+    scale.use_scale = recording
     try:
         yield
     finally:
-        cvp.use_scale = orig
+        scale.use_scale = orig
 
 
 def cmd_measure_refs(args: argparse.Namespace) -> int:
-    from backend.cv_pipeline import extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
     from backend.models import CVOptions
 
     seen: Dict[str, Dict[str, Any]] = {}

@@ -13,10 +13,10 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.models import CVOptions
 from backend.netlist import extract_topology
-from backend.vector_decomp.graph_tracer import trace_pin_connectivity
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vector_decomp.schema import (
     DetectedElement,
     VecJunction,

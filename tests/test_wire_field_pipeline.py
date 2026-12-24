@@ -211,7 +211,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         return bgr, gray, no_text_bin, elements, vg
 
     def test_neural_cost_field_bridges_text_gap_and_insulates_bare_crossing(self) -> None:
-        from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+        from backend.recognition.wires.tracer import trace_pin_connectivity
         from backend.vision_model.wire_field import build_neural_wire_cost_field
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
@@ -234,7 +234,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         self.assertGreaterEqual(len(tr.traced_crossings), 1)
 
     def test_neural_cost_field_unifies_connected_dot_junction(self) -> None:
-        from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+        from backend.recognition.wires.tracer import trace_pin_connectivity
         from backend.vision_model.wire_field import build_neural_wire_cost_field
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
@@ -830,7 +830,9 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
     def test_layers_caches_6ch_predictions_zero_redundant_onnx_calls(self) -> None:
         from unittest import mock
 
-        from backend.vector_decomp import layers as L
+        from backend.recognition.layered import LayeredDecomposition
+        from backend.recognition.report import render_layer_previews
+        from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout
         from backend.vector_decomp.schema import DetectedElement, VectorGraph
         from backend.vision_model import wire_field as wf
 
@@ -878,8 +880,8 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
             ports=[{"name": "p0", "x": 340.0, "y": 160.0, "side": "L", "source": "vision"}],
         )
 
-        bg = L.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
-        tl = L.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
+        bg = s4_outlines.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
+        tl = s2_ocr.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
         vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
 
         old_wf = os.environ.get("RETROSCHEM_WIRE_FIELD")
@@ -890,10 +892,10 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
             with (
                 mock.patch.object(wf, "get_wire_field_predictor", return_value=pred),
                 mock.patch.object(wf, "is_wire_field_available", return_value=True),
-                mock.patch.object(L, "refine_dotted_outlines_post_components", side_effect=AssertionError("Heuristic should be skipped when 6-ch neural outlines active")),
+                mock.patch.object(s4_outlines, "refine_dotted_outlines_post_components", side_effect=AssertionError("Heuristic should be skipped when 6-ch neural outlines active")),
             ):
                 # Layer 3 post-component neural outline extraction runs wire_field ONCE and caches probs
-                L._apply_post_component_outline_refinement(bg, tl, [r1, r2], vg=vg, allow_neural=True)
+                s4_outlines.extract_tile_outlines(bg, tl, [r1, r2], vg=vg, allow_neural=True)
                 self.assertEqual(sess.call_count, 1)
                 self.assertTrue(bg.neural_outlines_used)
                 self.assertIsNotNone(bg.neural_probs_u8)
@@ -904,16 +906,16 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
                 # Crossing solid horizontal wire at y=160 stays intact (not erased into dotted_mask!)
                 self.assertEqual(int(np.count_nonzero(bg.dotted_mask[159:162, 118:123])), 0)
 
-                comp = L.ComponentsLayer(vector_graph=vg, elements=[r1, r2], grounds=[])
+                comp = s3_components.ComponentsLayer(vector_graph=vg, elements=[r1, r2], grounds=[])
                 # Layer 4 reuses cached bg.neural_probs_u8 with ZERO additional ONNX calls!
-                line_layer = L.extract_line_layer(bg, tl, comp)
+                line_layer = s6_layout.extract_line_layer(bg, tl, comp)
                 self.assertEqual(sess.call_count, 1, "Layer 4 made a redundant ONNX forward pass!")
                 r1_nets = set(line_layer.trace_result.element_pin_nets.get("R1", {}).values())
                 r2_nets = set(line_layer.trace_result.element_pin_nets.get("R2", {}).values())
                 self.assertTrue(r1_nets and r2_nets and (r1_nets & r2_nets), f"R1={r1_nets} R2={r2_nets}")
 
                 # UI layer_background preview renders neural dotted mask cleanly
-                decomp = L.LayeredDecomposition(
+                decomp = LayeredDecomposition(
                     background=bg,
                     text=tl,
                     components=comp,
@@ -922,7 +924,7 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
                     labels=line_layer.labels,
                     notes=[],
                 )
-                previews = L.render_layer_previews(decomp)
+                previews = render_layer_previews(decomp)
                 self.assertIn("layer_background", previews)
                 self.assertTrue(len(previews["layer_background"]) > 100)
         finally:

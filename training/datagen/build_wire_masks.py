@@ -696,7 +696,7 @@ def _erase_gt_text_safely(
     stroke_w: float,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Mask GT text boxes from `clean_binary` while healing crossing straight wires."""
-    from backend.vector_decomp.layers import heal_wire_intersections_across_mask
+    from backend.recognition.stages.s2_ocr import heal_wire_intersections_across_mask
 
     h, w = clean_binary.shape[:2]
     text_box_mask = np.zeros((h, w), dtype=np.uint8)
@@ -743,11 +743,11 @@ def _distill_one_real_tile_core(
         `n_unverified_nets`, `n_outline_pixels`, `n_outline_tracks`, `ignore_fraction`,
         `stroke_w`).
     """
-    from backend.vector_decomp.layers import refine_dotted_outlines_post_components
+    from backend.recognition.stages.s4_outlines import refine_dotted_outlines_post_components
     from backend.vector_decomp.schema import VectorGraph
     from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
-    from backend.vector_decomp.wire_schema import _build_component_body_masks, _is_valid_gnd_element
-    from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+    from backend.recognition.wires.body_masks import _build_component_body_masks, _is_valid_gnd_element
+    from backend.recognition.wires.tracer import trace_pin_connectivity
     from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
     h, w = bgr.shape[:2]

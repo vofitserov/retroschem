@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 import pytest
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions, ComponentModel, SchematicModel
 from backend.netlist import generate_spice_netlist

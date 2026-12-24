@@ -634,10 +634,7 @@ def evaluate_onnx_on_gemini_val(
     char accuracy (1 - CER), CER, and CPU ms/crop across ALL schematic categories.
     """
     import cv2
-    from backend.vector_decomp.electronics_ocr import (
-        clear_electronics_ocr_cache,
-        recognize_general_ocr_crops,
-    )
+    from backend.ocr.electronics_ocr import clear_electronics_ocr_cache, recognize_general_ocr_crops
 
     if not onnx_path.is_file() or not val_jsonl.is_file():
         return {"error": f"Missing onnx ({onnx_path.is_file()}) or val_jsonl ({val_jsonl.is_file()})"}

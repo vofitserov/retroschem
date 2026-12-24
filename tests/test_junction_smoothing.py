@@ -14,19 +14,17 @@ from typing import Dict, List, Set, Tuple
 
 import pytest
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.ltspice_asc import export_ltspice_asc, import_ltspice_asc
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
 from backend.sample_circuits import SAMPLE_CIRCUITS, render_vintage_schematic_gif
-from backend.vector_decomp.graph_tracer import (
-    GraphTraceResult,
-    PinTouch,
-    TraceSegment,
+from backend.recognition.layout.router import (
     _emit_clean_same_net_junctions,
     enforce_strictly_connected_wires,
     project_trace_to_schematic_grid,
 )
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import get_world_pins, snap_to_grid
 

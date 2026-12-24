@@ -6,7 +6,7 @@ import math
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.erc_validator import auto_fix_schematic, run_erc
 from backend.ltspice_asc import export_ltspice_asc, import_ltspice_asc
 from backend.main import app

@@ -265,7 +265,7 @@ def _match_world_pins_to_element_ports(
     offset_y: float,
 ) -> Dict[str, Dict[str, Any]]:
     """Map each schematic world pin name -> ``{px, py, side, port_name}`` in working image space."""
-    from backend.vector_decomp.wire_schema import _VISION_PIN_TO_LTSPICE
+    from backend.recognition.wires.schema import _VISION_PIN_TO_LTSPICE
 
     def _inv_sch(wx: float, wy: float) -> Tuple[float, float]:
         gs = max(1e-6, float(grid_scale))
@@ -441,7 +441,7 @@ def audit_decomposition(
     from backend.models import SchematicModel
     from backend.netlist import extract_topology
     from backend.vintage_library import get_component_world_pins
-    from backend.vector_decomp.grid_placement import _assign_component_pin_nets
+    from backend.recognition.layout.placement import _assign_component_pin_nets
 
     schematic = SchematicModel(
         components=list(components),
@@ -1013,13 +1013,13 @@ def _run_pipeline_on_tile(
     save_overlay_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     from backend.common.scale import param as _sp, use_scale
-    from backend.cv_pipeline import (
+    from backend.recognition.stages.s1_scan import (
         _preprocess_vintage_image,
-        _symbol_normalization,
+        compute_symbol_normalization as _symbol_normalization,
         decode_gif_bytes,
     )
     from backend.models import CVOptions
-    from backend.vector_decomp.layers import run_layered_decomposition
+    from backend.recognition.layered import run_layered_decomposition
     from backend.vision_model.scale_norm import detector_input_rescale
 
     t0 = time.perf_counter()

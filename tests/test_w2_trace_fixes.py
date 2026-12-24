@@ -13,15 +13,15 @@ import pytest
 
 from backend.models import ComponentModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
-from backend.vector_decomp import graph_tracer, layers
-from backend.vector_decomp.graph_tracer import (
+from backend.recognition.stages import s2_ocr, s3_components, s4_outlines
+from backend.recognition.wires.body_masks import (
     _CroppedMask,
     _build_comp_owner_image,
     _build_component_body_masks,
-    trace_pin_connectivity,
 )
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
-from backend.vector_decomp.wire_schema import _line_hits_mask
+from backend.recognition.wires.body_masks import _line_hits_mask
 from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
 
@@ -114,13 +114,13 @@ def test_heal_wire_intersections_not_repeated_redundantly(monkeypatch):
     binary = np.where(gray < 180, 255, 0).astype(np.uint8)
 
     heal_calls = {"count": 0}
-    real_heal = layers.heal_wire_intersections_across_mask
+    real_heal = s2_ocr.heal_wire_intersections_across_mask
 
     def spy_heal(*args, **kwargs):
         heal_calls["count"] += 1
         return real_heal(*args, **kwargs)
 
-    monkeypatch.setattr(layers, "heal_wire_intersections_across_mask", spy_heal)
+    monkeypatch.setattr(s2_ocr, "heal_wire_intersections_across_mask", spy_heal)
 
     # Layer 2 (text extraction) with mocked OCR erasing a small patch over the horizontal wire at y=220
     def fake_extract_ocr_tokens(orig_gray, orig_binary, **kwargs):
@@ -132,14 +132,18 @@ def test_heal_wire_intersections_not_repeated_redundantly(monkeypatch):
             erasure_out["pass1_boxes"] = [(195, 216, 205, 225)]
         return [], no_txt
 
-    monkeypatch.setattr(layers, "extract_ocr_tokens", fake_extract_ocr_tokens)
     # Disable pass2 for deterministic pass-1 count check
     monkeypatch.setattr(
-        "backend.vector_decomp.ocr_recall_config.get_ocr_recall_config",
+        "backend.ocr.ocr_recall_config.get_ocr_recall_config",
         lambda: SimpleNamespace(text_remover_enable_pass2_cleanup=False),
     )
 
-    tl = layers.extract_text_layer(gray, binary, enable_ocr=True)
+    tl = s2_ocr.extract_text_layer(
+        gray,
+        binary,
+        enable_ocr=True,
+        extract_ocr_tokens_fn=fake_extract_ocr_tokens,
+    )
     # Single-canvas text extraction heals ONCE (no duplicate Layer-3 vs Layer-4 heal pass!)
     assert heal_calls["count"] == 1, f"Expected 1 heal call in extract_text_layer, got {heal_calls['count']}"
     # Horizontal wire at y=220 must be healed continuously across x=195..204
@@ -306,24 +310,25 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
 def test_extract_components_layer_params_and_exception_logging(monkeypatch, caplog):
     """Unused min_wire_length/gap_bridge params are removed from extract_components_layer
     signature, unknown kwargs raise TypeError, and swallowed exceptions log warnings."""
-    params = inspect.signature(layers.extract_components_layer).parameters
+    params = inspect.signature(s3_components.extract_components_layer).parameters
     assert "min_wire_length" not in params
     assert "gap_bridge" not in params
 
     gray = np.full((120, 160), 255, dtype=np.uint8)
     binary = np.zeros((120, 160), dtype=np.uint8)
-    bg = layers.BackgroundLayer.from_scan(gray, binary)
-    tl = layers.extract_text_layer(gray, binary, enable_ocr=False)
+    bg = s4_outlines.BackgroundLayer.from_scan(gray, binary)
+    tl = s2_ocr.extract_text_layer(gray, binary, enable_ocr=False)
 
     with pytest.raises(TypeError, match="unexpected keyword argument"):
-        layers.extract_components_layer(bg, tl, use_vision_model=False, bogus_flag=True)
+        s3_components.extract_components_layer(bg, tl, use_vision_model=False, bogus_flag=True)
 
     # Vision detector exception must be logged with exc_info instead of silently swallowed
     def exploding_detector():
         raise RuntimeError("boom detector")
 
-    monkeypatch.setattr(layers, "_get_vision_detector", exploding_detector)
-    with caplog.at_level(logging.WARNING, logger="backend.vector_decomp.layers"):
-        comp_layer = layers.extract_components_layer(bg, tl, use_vision_model=True, enable_local_ocr=False)
+    with caplog.at_level(logging.WARNING, logger="backend.recognition.stages.s3_components"):
+        comp_layer = s3_components.extract_components_layer(
+            bg, tl, use_vision_model=True, enable_local_ocr=False, get_detector_fn=exploding_detector
+        )
     assert comp_layer.vision_res is None
     assert any("vision detector failed" in r.getMessage() and r.exc_info for r in caplog.records)

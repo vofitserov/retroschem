@@ -78,21 +78,23 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.cv_pipeline import (
-    CVOptions,
+from backend.models import CVOptions
+from backend.recognition.stages.s1_scan import (
     _preprocess_vintage_image,
     detect_page_orientation_90,
     rotate_image_ccw,
 )
 from training.pipeline.golden_eval import load_golden_exclusions
-from backend.vector_decomp.ic_pin_extractor import (
+from backend.recognition.ic.frame_snap import (
     _fit_opamp_triangle_geom,
-    _strip_chromatic_red_pink,
-    enrich_ic_elements_with_pins,
     has_valid_ic_frame,
     snap_ic_bbox_to_frame,
 )
-from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
+from backend.recognition.ic.nn_pins import (
+    _strip_chromatic_red_pink,
+    enrich_ic_elements_with_pins,
+)
+from backend.ocr.extract import extract_ocr_tokens
 from backend.vector_decomp.schema import DetectedElement
 from backend.vision_model.detector import VisionDetector, get_detector
 from backend.vision_model.schema import CLASS_NAMES, ID_TO_CLASS, VisionDetection

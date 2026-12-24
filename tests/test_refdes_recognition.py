@@ -16,14 +16,12 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import CVOptions, extract_schematic_from_gif
-from backend.vector_decomp.ocr_annotator import (
-    _compatibility_weight,
-    annotate_elements_with_ocr,
-    classify_text_token,
-)
+from backend.models import CVOptions
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.ocr.associate import _compatibility_weight, annotate_elements_with_ocr
+from backend.ocr.classify import classify_text_token
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.subscript_refdes import (
+from backend.ocr.subscript_refdes import (
     _extract_nonblank_runs,
     assign_collision_free_refdes,
     decode_full_refdes_ctc,

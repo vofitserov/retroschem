@@ -30,11 +30,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import main as main_mod
-from backend.cv_pipeline import (
-    decode_gif_bytes,
-    extract_schematic_from_gif,
-    rotate_image_ccw,
-)
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import decode_gif_bytes, rotate_image_ccw
 from backend.erc_validator import run_erc
 from backend.fullres_previews import FullResAssetCache
 from backend.ltspice_asc import (
@@ -51,7 +48,7 @@ from backend.models import (
 )
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.storage_payments import SchematicStore
-from backend.vector_decomp.graph_tracer import build_grid_aligned_ic_geometry
+from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
 from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import (
     get_component_world_bbox,

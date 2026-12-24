@@ -203,7 +203,8 @@ def net_correctness(comp: Any, sch: Any, topo: Any, g: Dict[str, Any]) -> Dict[s
 
 # ------------------------------------------------------------------------ pipeline
 def run_pipeline(img_path: Path):
-    from backend.cv_pipeline import CVOptions, extract_schematic_from_gif
+    from backend.models import CVOptions
+    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 
     res = extract_schematic_from_gif(img_path.read_bytes(), filename=img_path.name, options=CVOptions())
     return res["schematic"], res.get("image_meta") or res.get("meta") or {}
@@ -458,7 +459,8 @@ def full_mode(args) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         gts = full_gt(sheet, tiles)
         t0 = time.time()
         img = REPO / FULL_SHEETS[sheet]
-        from backend.cv_pipeline import CVOptions, extract_schematic_from_gif
+        from backend.models import CVOptions
+        from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 
         res = extract_schematic_from_gif(img.read_bytes(), filename=img.name, options=CVOptions())
         sch = res["schematic"]

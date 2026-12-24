@@ -32,12 +32,12 @@ OUT_DIR = REPO / "tools/ablation_results/scale_eval"
 
 
 def _run_set(name: str, params: Dict[str, Any]) -> Dict[str, Any]:
-    import backend.cv_pipeline as cvp
+    import backend.recognition.pipeline as rec_pipeline
     from backend.common.scale import override_params
     from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
 
     metas: Dict[str, Any] = {}
-    orig = cvp.extract_schematic_from_gif
+    orig = rec_pipeline.recognize_dict
 
     def wrapped(raw, filename="", options=None, **kw):
         res = orig(raw, filename=filename, options=options, **kw)
@@ -51,7 +51,7 @@ def _run_set(name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         }
         return res
 
-    cvp.extract_schematic_from_gif = wrapped
+    rec_pipeline.recognize_dict = wrapped
     t0 = time.perf_counter()
     with override_params(params):
         res = evaluate_pipeline_on_golden_set(manifest_path=SETS[name])

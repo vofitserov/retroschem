@@ -1,11 +1,11 @@
 """
-Vector-first analog schematic decomposition package.
+Shared vector schema and auxiliary geometry/physics verifiers.
 
-Pipeline stages:
-1. vectorizer.py         - Raster-to-vector line/polyline/arc/circle/rect/triangle extraction
-2. layers.py             - Layered decomposition (background, text, YOLO components, lines, labeling)
-3. ports.py              - Wire port detection for component bounding boxes
-4. ocr_annotator.py      - Text extraction + joint component annotation (RefDes, Value, Part Number)
+Core staged schematic recognition lives in ``backend.recognition`` and OCR lives
+in ``backend.ocr``. This package holds leaf vector dataclasses (``schema.py``)
+and specialized pixel/geometry helpers (``diode_verifier.py``, ``ic_geometry.py``,
+``magnetic_grouping.py``, ``modules.py``, ``transistor_arrow.py``,
+``transistor_pins.py``, ``vectorizer.py``, ``wire_repair.py``).
 """
 
 from .schema import (

@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import extract_schematic_from_gif
-from backend.vector_decomp.external_ports import _is_solid_dot_not_hollow_post
-from backend.vector_decomp.graph_tracer import (
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.ports.nn_ports import _is_solid_dot_not_hollow_post
+from backend.vector_decomp.ic_geometry import (
     _clip_seg_outside_ic_boxes,
     _pt_in_ic_interior,
     _seg_hits_ic_interior,
@@ -160,10 +160,8 @@ def test_toshiba_q201_upc1161_all_16_circled_pins_exact_ocr() -> None:
 def test_pitch_gapped_dip_sequence_and_tri_edge_extrapolation() -> None:
     """Verify pitch-gap-aware DIP sequence fitting (missing NC pin 15 on HA1137) and
     conservative sloped-edge triangular IC pin extrapolation."""
-    from backend.vector_decomp.ic_pin_extractor import (
-        _extrapolate_tri_edge_sequence,
-        _fit_dip_pin_sequence,
-    )
+    from backend.recognition.ic.legacy_pins import _extrapolate_tri_edge_sequence
+    from backend.recognition.ic.pin_ocr import _fit_dip_pin_sequence
 
     # 1. Wide horizontal 16-pin DIP missing NC pin 15 on top row (pins 16, _, 14..9 left-to-right)
     frame = (100, 100, 320, 90)

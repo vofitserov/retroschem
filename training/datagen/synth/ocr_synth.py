@@ -281,10 +281,7 @@ def _tighten_and_clean_crop(
     is_refdes: bool = False,
 ) -> Optional[np.ndarray]:
     """Strip border wires/teeth, tighten around ink, and reject badly contaminated crops."""
-    from backend.vector_decomp.subscript_refdes import (
-        segment_prefix_and_subscript,
-        strip_crop_borders_smooth,
-    )
+    from backend.ocr.subscript_refdes import segment_prefix_and_subscript, strip_crop_borders_smooth
 
     if crop_gray is None or crop_gray.size == 0:
         return None
@@ -458,7 +455,7 @@ def harvest_real_crops(
     max_tiles: Optional[int] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
     """Harvest high-agreement real OCR crops from non-excluded tiles + accepted_ocr staging."""
-    from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
+    from backend.ocr.extract import extract_ocr_tokens
 
     real_crops_dir.mkdir(parents=True, exist_ok=True)
     specs = _collect_real_tile_specs(exclusions)
@@ -815,10 +812,7 @@ def ingest_accepted_ocr_crops(
         # and auto-recovers un-rotated vertical crops when 90-deg rotation aligns cleanly with the literal label).
         dual_view_hard = False
         try:
-            from backend.vector_decomp.electronics_ocr import (
-                DEFAULT_WEIGHTS_PATH,
-                recognize_general_ocr_crops,
-            )
+            from backend.ocr.electronics_ocr import DEFAULT_WEIGHTS_PATH, recognize_general_ocr_crops
 
             def _edit_dist(a: str, b: str) -> int:
                 if a == b:
@@ -941,7 +935,7 @@ def _strip_and_tighten_general_crop(crop_gray: np.ndarray) -> np.ndarray:
     Mirror `electronics_ocr._to_tight_grayscale_crop(..., strip_borders=True)` so
     real Gemini training crops cover BOTH raw tight crops AND border-stripped crops.
     """
-    from backend.vector_decomp.subscript_refdes import strip_crop_borders_smooth
+    from backend.ocr.subscript_refdes import strip_crop_borders_smooth
 
     gray = cv2.cvtColor(crop_gray, cv2.COLOR_BGR2GRAY) if crop_gray.ndim == 3 else crop_gray
     if gray is None or gray.size == 0 or gray.shape[0] < 5 or gray.shape[1] < 4:

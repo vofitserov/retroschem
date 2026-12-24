@@ -19,16 +19,17 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import _preprocess_vintage_image, extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.netlist import extract_topology
-from backend.vector_decomp.layers import (
+from backend.recognition.layered import run_layered_decomposition
+from backend.recognition.stages.s2_ocr import extract_text_layer
+from backend.recognition.stages.s3_components import extract_components_layer
+from backend.recognition.stages.s4_outlines import (
     BackgroundLayer,
     build_post_component_exclude_mask,
-    extract_components_layer,
-    extract_text_layer,
     refine_dotted_outlines_post_components,
-    run_layered_decomposition,
 )
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vintage_library import get_world_pins
@@ -529,7 +530,7 @@ def test_6ch_directional_soft_blocking_blocks_divider_preserves_crossing_wire(mo
          `ink_support`, `ink_px`, `p_junc`, `p_cross`, and raise `cost_d >= 120.0`.
     """
     from backend.vector_decomp.schema import VectorGraph
-    from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+    from backend.recognition.wires.tracer import trace_pin_connectivity
     from backend.vision_model.wire_field import build_neural_wire_cost_field
 
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
@@ -635,7 +636,7 @@ def test_6ch_prevents_heuristic_dotted_mask_false_positive_q13(monkeypatch):
     When `RETROSCHEM_NEURAL_OUTLINES=off`, heuristic `dotted_mask` is still honored.
     """
     from backend.vector_decomp.schema import VectorGraph
-    from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+    from backend.recognition.wires.tracer import trace_pin_connectivity
     from backend.vision_model.wire_field import build_neural_wire_cost_field
 
     h, w = 280, 240
@@ -800,7 +801,7 @@ def test_6ch_horizontal_outline_blocks_horiz_preserves_vertical_crossing(monkeyp
     vertical solid wire (`p_v=0.95, p_h=0.02, p_outline=0.92`) crosses straight through!
     """
     from backend.vector_decomp.schema import VectorGraph
-    from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+    from backend.recognition.wires.tracer import trace_pin_connectivity
     from backend.vision_model.wire_field import build_neural_wire_cost_field
 
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
@@ -880,7 +881,7 @@ def test_tiled_full_sheet_6ch_seam_stitching_and_preview():
     """
     import base64
 
-    from backend.vector_decomp.tiled_layered import _build_sheet_previews
+    from backend.recognition.report import build_sheet_previews as _build_sheet_previews
     from backend.vision_model.wire_field import extract_neural_outline_tracks_and_mask
 
     h, w = 400, 600
@@ -926,11 +927,10 @@ def test_extract_tiled_layered_end_to_end_6ch_stitching_zero_extra_onnx(monkeypa
     """
     import base64
 
+    import backend.recognition.pipeline as rec_pipeline
     import backend.vision_model.detector as det_mod
     import backend.vision_model.tiler as tiler_mod
     import backend.vision_model.wire_field as wf
-    from backend.vector_decomp import layers as L
-    from backend.vector_decomp import tiled_layered
     from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
     from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
 
@@ -1019,7 +1019,6 @@ def test_extract_tiled_layered_end_to_end_6ch_stitching_zero_extra_onnx(monkeypa
     mock_pred = _Counting6ChTilePredictor()
 
     monkeypatch.setattr(det_mod, "get_detector", lambda *a, **kw: mock_det)
-    monkeypatch.setattr(L, "_get_vision_detector", lambda *a, **kw: mock_det)
     monkeypatch.setattr(tiler_mod, "estimate_symbol_scale_and_plan_tiles", lambda *a, **kw: fixed_plan)
     monkeypatch.setattr(tiler_mod, "detect_non_circuit_blocks", lambda *a, **kw: [])
     monkeypatch.setattr(wf, "get_wire_field_predictor", lambda *a, **kw: mock_pred)
@@ -1027,13 +1026,15 @@ def test_extract_tiled_layered_end_to_end_6ch_stitching_zero_extra_onnx(monkeypa
     monkeypatch.setenv("RETROSCHEM_WIRE_FIELD", "auto")
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
 
-    res = tiled_layered.extract_tiled_layered(
+    res = rec_pipeline.recognize_sheet_bgr(
         bgr=img,
         img_meta={"orig_width": W, "orig_height": H},
         filename="synthetic_2tile_6ch_outline.png",
-        opts=CVOptions(enable_ocr=False, use_vision_model=True),
+        options=CVOptions(enable_ocr=False, use_vision_model=True),
+        force_tiled=True,
         max_workers=1,
-    )
+        get_detector_fn=lambda: mock_det,
+    ).to_legacy_dict()
 
     # 1. Exactly 2 tile passes -> ZERO redundant ONNX calls in global wire tracing!
     assert mock_pred.full_image_calls == 2, (

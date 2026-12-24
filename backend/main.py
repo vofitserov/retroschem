@@ -37,7 +37,7 @@ def _get_extract_schematic_from_gif():
     fn = globals().get("extract_schematic_from_gif")
     if fn is not None:
         return fn
-    from .cv_pipeline import extract_schematic_from_gif as _extract
+    from .recognition.pipeline import recognize_dict as _extract
 
     return _extract
 
@@ -52,9 +52,9 @@ def _get_run_simulation():
 
 
 def __getattr__(name: str) -> Any:
-    """Lazy backwards-compatible exports for heavy CV/simulation symbols."""
+    """Lazy backwards-compatible exports for heavy recognition/simulation symbols."""
     if name == "extract_schematic_from_gif":
-        from .cv_pipeline import extract_schematic_from_gif as _extract
+        from .recognition.pipeline import recognize_dict as _extract
 
         return _extract
     if name == "run_simulation":

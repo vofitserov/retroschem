@@ -34,7 +34,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from backend.vector_decomp.electronics_ocr import (
+from backend.ocr.electronics_ocr import (
     DEFAULT_WEIGHTS_PATH as DEFAULT_OCR_WEIGHTS_PATH,
     is_electronics_ocr_available,
     recognize_electronics_crops,
@@ -474,7 +474,7 @@ def test_active_promoted_yolo_23cls_and_electronics_ocr_runtime():
     )
 
     # (c) Production registry.json records ALL THREE models (yolo_pose, electronics_ocr, yolo_text) & valid SHA-256s
-    from backend.vector_decomp.schematic_ocr_engine import (
+    from backend.ocr.schematic_ocr_engine import (
         DEFAULT_YOLO_TEXT_WEIGHTS_PATH,
         SchematicOCREngine,
         is_yolo_text_available,

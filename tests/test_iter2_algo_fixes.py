@@ -4,21 +4,21 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from backend.cv_pipeline import CVOptions, _preprocess_vintage_image
-from backend.vector_decomp.external_ports import detect_external_edge_ports
-from backend.vector_decomp.graph_tracer import PinTouch, _assign_3pin_crystal_pins
-from backend.vector_decomp.ic_pin_extractor import (
+from backend.models import CVOptions
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.ports.nn_ports import detect_external_edge_ports
+from backend.recognition.layout.placement import _assign_3pin_crystal_pins
+from backend.recognition.wires.schema import PinTouch
+from backend.recognition.ic.nn_pins import (
     _associate_vision_ic_pins,
     _detect_nn_pin_circular_badge,
     enrich_ic_elements_with_pins,
     extract_ic_pins_and_numbers,
 )
-from backend.vector_decomp.ocr_annotator import (
-    AnnotatedTextToken,
-    _set_token_extra,
-    annotate_elements_with_ocr,
-    classify_text_token,
-)
+from backend.ocr.associate import annotate_elements_with_ocr
+from backend.ocr.classify import classify_text_token
+from backend.ocr.common import _set_token_extra
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vector_decomp.schema import DetectedElement
 from backend.vector_decomp.vectorizer import VectorGraph
 from backend.vision_model.fusion import _filter_and_dedup_vision_detections

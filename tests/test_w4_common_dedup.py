@@ -14,32 +14,34 @@ import pytest
 
 from backend.common.geometry import iou_cover_xywh
 from backend.common.scale import PARAMS_PATH, registry
-from backend.cv_pipeline import _probe_symbol_span, _remove_halftone_stipple_bands
-from backend.vector_decomp.external_ports import (
+from backend.recognition.stages.s1_scan import (
+    probe_symbol_span_from_image as _probe_symbol_span,
+    _remove_halftone_stipple_bands,
+)
+from backend.recognition.ports.legacy_ports import (
     _verify_circled_number_ring,
     _verify_hollow_ring,
     measure_circular_interior_hollowness,
     sample_circular_ring_coverage,
 )
-from backend.vector_decomp.ic_pin_extractor import (
+from backend.recognition.ic.frame_snap import (
     _estimate_side_pitches,
     _median_pin_pitch,
-    _opamp_leads_horizontal,
-    _opamp_leads_vertical,
     _point_to_segment_dist,
     _side_min_separations,
-    bind_traced_nets_to_ic_pins,
 )
-from backend.vector_decomp.graph_tracer import trace_pin_connectivity
+from backend.recognition.ic.legacy_pins import _opamp_leads_horizontal, _opamp_leads_vertical
+from backend.recognition.ic.nn_pins import bind_traced_nets_to_ic_pins
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
-from backend.vector_decomp.text_remover import (
+from backend.ocr.text_remover import (
     _AMBIGUOUS_SINGLE_CHARS,
     TextRemovalBox,
     _box_overlaps_any_pass1,
     remove_text_from_schematic,
     should_erase_box,
 )
-from backend.vector_decomp.ocr_recall_config import OCRRecallConfig
+from backend.ocr.ocr_recall_config import OCRRecallConfig
 from backend.vector_decomp.wire_repair import find_2d_stipple_dot_ids
 from backend.vision_model.detector import _compute_tile_windows
 from backend.vision_model.fusion import _bbox_metrics
@@ -72,18 +74,15 @@ def test_probe_symbol_span_shared_and_consistent(monkeypatch):
     )
     assert probe_symbol_span(res_excl) is None
 
-    # cv_pipeline._probe_symbol_span delegates to canonical probe_symbol_span
+    # s1_scan.probe_symbol_span_from_image delegates to canonical probe_symbol_span
     class _FakeDet:
         is_available = True
 
         def detect(self, _img, **_kw):
             return res_strict
 
-    import backend.cv_pipeline as cvp
-
-    monkeypatch.setattr(cvp, "_get_vision_detector", lambda: _FakeDet())
     dummy = np.full((64, 64, 3), 255, dtype=np.uint8)
-    assert _probe_symbol_span(dummy) == pytest.approx(48.0)
+    assert _probe_symbol_span(dummy, get_detector_fn=lambda: _FakeDet()) == pytest.approx(48.0)
 
 
 @pytest.mark.parametrize(

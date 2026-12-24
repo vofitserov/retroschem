@@ -398,7 +398,7 @@ def temporary_model_weights(
         if not ocr_p.is_file():
             raise FileNotFoundError(f"Candidate Electronics OCR weights not found: {ocr_p}")
         try:
-            from backend.vector_decomp import electronics_ocr as ocr_mod
+            from backend.ocr import electronics_ocr as ocr_mod
 
             state["ocr_module_available"] = True
             for attr in (
@@ -423,7 +423,7 @@ def temporary_model_weights(
         if not ytext_p.is_file():
             raise FileNotFoundError(f"Candidate YOLO-Text weights not found: {ytext_p}")
         try:
-            from backend.vector_decomp import schematic_ocr_engine as ytext_mod
+            from backend.ocr import schematic_ocr_engine as ytext_mod
 
             state["yolo_text_module_available"] = True
             orig_ytext_override = getattr(ytext_mod, "_WEIGHTS_OVERRIDE", None)
@@ -928,7 +928,7 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
     import numpy as np
     from scipy.optimize import linear_sum_assignment
 
-    from backend.cv_pipeline import extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
     from backend.models import CVOptions
     from backend.netlist import extract_topology
 
@@ -1409,7 +1409,7 @@ def _harvest_golden_ocr_crops(manifest_path: Optional[Path] = None) -> List[Dict
 
     import cv2
 
-    from backend.vector_decomp.ocr_annotator import _get_ocr_engine
+    from backend.ocr.engine import _get_ocr_engine
 
     manifest = load_golden_manifest(p)
     engine = _get_ocr_engine()
@@ -1552,11 +1552,11 @@ def evaluate_ocr_model_on_golden_crops(
         }
 
     try:
-        from backend.vector_decomp import electronics_ocr as eocr
+        from backend.ocr import electronics_ocr as eocr
     except ImportError as exc:
         return {
             "available": False,
-            "error": f"backend.vector_decomp.electronics_ocr not installed: {exc}",
+            "error": f"backend.ocr.electronics_ocr not installed: {exc}",
             "weights_path": str(weights_p),
             "exact_match_accuracy": 0.0,
             "total_crops": 0,

@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.ltspice_asc import export_ltspice_asc, export_ltspice_asy_files
 from backend.models import (
     CVOptions,
@@ -36,14 +36,12 @@ from backend.models import (
 )
 from backend.netlist import extract_topology
 from backend.sample_circuits import SAMPLE_CIRCUITS, render_vintage_schematic_gif
-from backend.vector_decomp.graph_tracer import (
-    GraphTraceResult,
-    PinTouch,
-    TraceSegment,
+from backend.recognition.layout.router import (
     enforce_strictly_connected_wires,
     project_trace_to_schematic_grid,
 )
-from backend.vector_decomp.ic_pin_extractor import enrich_ic_elements_with_pins
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
+from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins
 from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import get_world_pins, snap_to_grid
 

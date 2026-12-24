@@ -60,7 +60,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.vector_decomp.schematic_ocr_engine import (
+from backend.ocr.schematic_ocr_engine import (
     NUM_TEXT_CLASSES,
     TEXT_CLASS_NAMES,
     TEXT_H_CLASS_ID,

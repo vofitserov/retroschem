@@ -20,14 +20,10 @@ import pytest
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import ComponentModel, NetLabelModel, SchematicModel, WireModel
 from backend.netlist import extract_topology, generate_spice_netlist
-from backend.vector_decomp.graph_tracer import (
-    GraphTraceResult,
-    PinTouch,
-    TraceSegment,
-    attach_extra_ind_spine_taps,
-    project_trace_to_schematic_grid,
-    trace_and_project_schematic_topology,
-)
+from backend.recognition.layout.router import project_trace_to_schematic_grid
+from backend.recognition.stages.s6_layout import trace_and_project_schematic_topology
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
+from backend.vector_decomp.magnetic_grouping import attach_extra_ind_spine_taps
 from backend.vector_decomp.magnetic_grouping import (
     classify_core_bar_strip,
     detect_and_annotate_magnetic_groups,

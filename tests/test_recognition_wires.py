@@ -39,7 +39,6 @@ from backend.recognition.wires import (
     tracer,
     voronoi_kruskal,
 )
-from backend.vector_decomp import graph_tracer, wire_schema, wire_tracer
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -275,80 +274,23 @@ def test_wires_import_is_isolated_in_fresh_subprocess() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_backward_compat_facades_preserve_exact_identity_and_slimness() -> None:
-    ws_loc = len((REPO_ROOT / "backend/vector_decomp/wire_schema.py").read_text(encoding="utf-8").splitlines())
-    wt_loc = len((REPO_ROOT / "backend/vector_decomp/wire_tracer.py").read_text(encoding="utf-8").splitlines())
-    gt_loc = len((REPO_ROOT / "backend/vector_decomp/graph_tracer.py").read_text(encoding="utf-8").splitlines())
+def test_wires_package_schema_slimness_and_retired_facades() -> None:
+    assert not (REPO_ROOT / "backend/vector_decomp/wire_schema.py").exists()
+    assert not (REPO_ROOT / "backend/vector_decomp/wire_tracer.py").exists()
+    assert not (REPO_ROOT / "backend/vector_decomp/graph_tracer.py").exists()
     schema_loc = len((WIRES_DIR / "schema.py").read_text(encoding="utf-8").splitlines())
-
-    assert ws_loc <= 160, f"wire_schema.py facade should be slim, got {ws_loc} LOC"
-    assert wt_loc <= 90, f"wire_tracer.py facade should be slim, got {wt_loc} LOC"
-    assert 120 <= gt_loc <= 260, f"graph_tracer.py facade must stay in [120, 260], got {gt_loc} LOC"
     assert 150 <= schema_loc <= 300, f"wires/schema.py should hold schema types only, got {schema_loc} LOC"
 
-    # Public + private symbol identity across wires -> wire_schema -> graph_tracer
-    for name in (
-        "GraphTraceResult",
-        "PinTouch",
-        "TraceSegment",
-        "TracedCrossing",
-        "TracedJunction",
-        "WireCostField",
-        "compute_lattice_stride",
-        "lat_to_px",
-        "px_to_lat",
-        "_VISION_PIN_TO_LTSPICE",
-        "_TRANSISTOR_TYPES",
-        "_SYMMETRIC_2PIN_TYPES",
-        "_POLARIZED_2PIN_TYPES",
-        "_DIR_VECS",
-        "_IntUnionFind",
-        "_INF_COST",
-        "_BODY_COST",
-        "_HALO_COST",
-        "_OCR_BRIDGE_COST",
-    ):
-        assert getattr(wire_schema, name) is getattr(schema, name)
-
-    for name in (
-        "_CroppedMask",
-        "_build_component_body_masks",
-        "_is_valid_gnd_element",
-        "_fill_small_pinholes",
-        "_line_hits_mask",
-        "_build_text_box_mask",
-        "_build_diag_zone_mask",
-        "_gnd_anchor_px",
-    ):
-        assert getattr(wire_schema, name) is getattr(body_masks, name)
-
-    for name in (
-        "_extract_runs_from_axis_mask",
-        "_detect_hv_crossings_and_junctions",
-        "_classify_4way_intersection",
-        "_normalize_xyc_list",
-        "_vg_border_tracks",
-    ):
-        assert getattr(wire_schema, name) is getattr(hv_graph, name)
-
-    assert wire_schema.build_analytical_wire_cost_field is analytical_cost.build_analytical_wire_cost_field
-    assert wire_schema._block_max_2d is analytical_cost._block_max_2d
-    assert wire_schema._is_global_rail_flag_name is net_naming._is_global_rail_flag_name
-
-    # wire_tracer & graph_tracer facade parity
-    assert wire_tracer.trace_pin_connectivity is tracer.trace_pin_connectivity
-    assert wire_tracer.trace_pin_connectivity is wires_pkg.trace_pin_connectivity
-    assert wire_tracer._build_comp_owner_image is body_masks._build_comp_owner_image
-    assert wire_tracer._seed_all_terminals is terminal_seeding._seed_all_terminals
-    assert wire_tracer._verify_candidate_path is path_verifier._verify_candidate_path
-    assert wire_tracer._run_voronoi_kruskal_and_rescue is voronoi_kruskal._run_voronoi_kruskal_and_rescue
-    assert wire_tracer._coalesce_net_segments is net_naming._coalesce_net_segments
-
-    assert graph_tracer.GraphTraceResult is GraphTraceResult
-    assert graph_tracer.WireCostField is WireCostField
-    assert graph_tracer._trace_pin_connectivity is trace_pin_connectivity
-    assert graph_tracer._build_comp_owner_image is body_masks._build_comp_owner_image
-    assert callable(graph_tracer.trace_and_project_schematic_topology)
+    assert wires_pkg.GraphTraceResult is schema.GraphTraceResult
+    assert wires_pkg.WireCostField is schema.WireCostField
+    assert wires_pkg.trace_pin_connectivity is tracer.trace_pin_connectivity
+    assert wires_pkg.build_analytical_wire_cost_field is analytical_cost.build_analytical_wire_cost_field
+    assert hasattr(body_masks, "_build_component_body_masks")
+    assert hasattr(hv_graph, "_detect_hv_crossings_and_junctions")
+    assert hasattr(terminal_seeding, "_seed_all_terminals")
+    assert hasattr(path_verifier, "_verify_candidate_path")
+    assert hasattr(voronoi_kruskal, "_run_voronoi_kruskal_and_rescue")
+    assert hasattr(net_naming, "_coalesce_net_segments")
 
 
 # ---------------------------------------------------------------------------
@@ -471,9 +413,9 @@ def test_net_naming_global_rail_classification_and_facade_trace_parity() -> None
     res_new = trace_pin_connectivity(
         nt, vg, [r1, r2], gray=gray, ocr_tokens=[tok], promote_boundary_ports=False, cost_field=cf
     )
-    res_old = graph_tracer.trace_pin_connectivity(
+    res_pkg = wires_pkg.trace_pin_connectivity(
         nt, vg, [r1, r2], gray=gray, ocr_tokens=[tok], promote_boundary_ports=False, cost_field=cf
     )
-    assert res_new.element_pin_nets == res_old.element_pin_nets
-    assert res_new.traced_segments == res_old.traced_segments
+    assert res_new.element_pin_nets == res_pkg.element_pin_nets
+    assert res_new.traced_segments == res_pkg.traced_segments
     assert _pin_net(res_new, 0, "R") == _pin_net(res_new, 1, "L")

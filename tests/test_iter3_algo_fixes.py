@@ -8,24 +8,18 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import _preprocess_vintage_image, extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.netlist import extract_topology
-from backend.vector_decomp.graph_tracer import (
-    _build_component_body_masks,
-    _extract_runs_from_axis_mask,
-    trace_pin_connectivity,
-)
-from backend.vector_decomp.ic_pin_extractor import (
-    enrich_ic_elements_with_pins,
-    extract_ic_pins_and_numbers,
-)
-from backend.vector_decomp.ocr_annotator import (
-    AnnotatedTextToken,
-    _extract_tokens_from_raw_box,
-    annotate_elements_with_ocr,
-    classify_text_token,
-)
+from backend.recognition.wires.body_masks import _build_component_body_masks
+from backend.recognition.wires.hv_graph import _extract_runs_from_axis_mask
+from backend.recognition.wires.tracer import trace_pin_connectivity
+from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins, extract_ic_pins_and_numbers
+from backend.ocr.associate import annotate_elements_with_ocr
+from backend.ocr.classify import classify_text_token
+from backend.ocr.raw_box import _extract_tokens_from_raw_box
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vector_decomp.schema import DetectedElement
 from backend.vector_decomp.vectorizer import VectorGraph
 from training.datagen.synth.outline_teacher import build_dotted_dashed_outline_mask

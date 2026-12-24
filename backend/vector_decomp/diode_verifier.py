@@ -934,7 +934,7 @@ def reconcile_diodes_and_polcaps_pixel(
     zener_toks: List[AnnotatedTextToken] = []
     polcap_toks: List[AnnotatedTextToken] = []
     if ocr_tokens:
-        from .ocr_annotator import classify_text_token
+        from ..ocr.classify import classify_text_token
 
         for tok in ocr_tokens:
             if tok.score < 0.45:
@@ -1031,7 +1031,7 @@ def reconcile_diodes_and_polcaps_pixel(
             target_type = el.comp_type
             has_plain_diode_pn = False
             if el.part_number:
-                from .ocr_annotator import classify_text_token
+                from ..ocr.classify import classify_text_token
 
                 pn_hint = classify_text_token(el.part_number).get("comp_hint")
                 if pn_hint == "diode":

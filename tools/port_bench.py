@@ -7,7 +7,8 @@ Usage: ./.venv/bin/python tools/port_bench.py
 import json, sys, math
 from pathlib import Path
 sys.path.insert(0, ".")
-from backend.cv_pipeline import extract_schematic_from_gif, CVOptions
+from backend.models import CVOptions
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 root = Path("training/benchmarks/external_ports")
 m = json.load(open(root / "manifest.json"))
 tot = hit = pred_tot = 0

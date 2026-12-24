@@ -22,9 +22,10 @@ sys.path.insert(0, str(REPO))
 
 from tools.ablate import _empty, _noop, layout_score, score  # noqa: E402
 
-IC = "backend.vector_decomp.ic_pin_extractor"
+IC = "backend.recognition.ic.legacy_pins"
+IC_SNAP = "backend.recognition.ic.frame_snap"
 FUS = "backend.vision_model.fusion"
-LAY = "backend.vector_decomp.layers"
+LAY = "backend.recognition.stages.s3_components"
 
 
 def _keep_bbox(*a: Any, **_k: Any):
@@ -47,13 +48,13 @@ CANDIDATES: Dict[str, List[Tuple[str, str, Callable]]] = {
     "hybrid_badge_merge": [(IC, "_merge_hybrid_badge_leads", lambda gray, clean_bin, frame, leads, *, is_triangle: frame)],
     "large_badge_refine": [(IC, "_refine_large_nn_badges", _noop)],
     "dip_tb_symmetry": [(IC, "_clean_wide_dip_tb_symmetry", lambda leads, frame, clean_bin: leads)],
-    "ic_frame_snap": [(IC, "snap_ic_bbox_to_frame", lambda binary, bbox: tuple(int(v) for v in bbox))],
+    "ic_frame_snap": [(IC_SNAP, "snap_ic_bbox_to_frame", lambda binary, bbox: tuple(int(v) for v in bbox))],
     "unify_ic_frames": [(IC, "_unify_snapped_ic_frames", _noop)],
     "merge_collinear_ic": [("backend.vision_model.tiler", "merge_collinear_ic_detections", lambda dets, img_w, img_h, max_gap_px=22.0: list(dets))],
     # --- other pixel heuristics ---
     "coil_refine": [(FUS, "refine_coil_ports_and_taps", lambda *a, **k: {})],
     "crystal_gnd_check": [(FUS, "_crystal_has_physical_gnd_lead", lambda binary, bbox, ports: True)],
-    "deterministic_ext_posts": [("backend.vector_decomp.external_ports", "_detect_terminal_post_candidates", _empty)],
+    "deterministic_ext_posts": [("backend.recognition.ports.legacy_ports", "_detect_terminal_post_candidates", _empty)],
     "vector_plain_crossings": [(FUS, "_extract_vector_plain_crossings", _empty)],
     "ocr_ghost_filter": [(FUS, "_is_ocr_text_ghost_vision_fp", lambda *a, **k: False)],
     "border_distractor_filter": [(FUS, "_is_border_terminal_distractor", lambda *a, **k: False)],

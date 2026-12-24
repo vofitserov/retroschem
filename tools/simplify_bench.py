@@ -31,16 +31,16 @@ from tools.ablate import ABLATIONS, _empty, _noop, patched, score  # noqa: E402
 from tools.greedy_ablate import CANDIDATES as GREEDY  # noqa: E402
 
 OUT = REPO / "tools/ablation_results/simplify"
-IC = "backend.vector_decomp.ic_pin_extractor"
+IC = "backend.recognition.ic.legacy_pins"
 FUS = "backend.vision_model.fusion"
-LAY = "backend.vector_decomp.layers"
+LAY = "backend.recognition.stages.s5_wires"
 
 Spec = List[Tuple[str, str, Callable]]
 
 
 def _noop_text_pass2(no_text_gray: Any, no_text_binary: Any, **_k: Any):
     import numpy as np
-    from backend.vector_decomp.text_remover import TextRemovalResult
+    from backend.ocr.text_remover import TextRemovalResult
 
     h, w = no_text_binary.shape[:2]
     z = np.zeros((h, w), dtype=np.uint8)
@@ -54,20 +54,15 @@ CANDIDATES.update(GREEDY)
 CANDIDATES.update({
     "borderline_ocr_reclass": [(FUS, "_reconcile_borderline_classes_with_ocr", _noop)],
     "infer_struct_meta": [(FUS, "_infer_missing_structural_metadata", _noop)],
-    "red_ink_strip": [(LAY, "_strip_red_annotation_ink", lambda b, bg: b)],
-    "vertical_ocr_rescue": [("backend.vector_decomp.vertical_ocr", "extract_component_anchored_vertical_tokens", _empty)],
-    "subscript_refdes_tokens": [("backend.vector_decomp.subscript_refdes", "rescue_subscript_refdes_tokens", _noop)],
-    "diode_polcap_stage5a": [(LAY, "reconcile_diodes_and_polcaps_pixel", _noop)],
-    "ext_port_boundary_wires": [("backend.vector_decomp.external_ports", "_detect_boundary_wire_ports", _empty)],
+    "red_ink_strip": [(LAY, "strip_red_annotation_ink", lambda b, bg, sw=1.8: b)],
+    "vertical_ocr_rescue": [("backend.ocr.vertical_ocr", "extract_component_anchored_vertical_tokens", _empty)],
+    "subscript_refdes_tokens": [("backend.ocr.subscript_refdes", "rescue_subscript_refdes_tokens", _noop)],
+    "ext_port_boundary_wires": [("backend.recognition.ports.nn_ports", "_detect_boundary_wire_ports", _empty)],
     "ic_legacy_fallbacks": [
         (IC, "_complete_nn_pins", lambda gray, cb, el, frame, leads, tri, ucb, toks: (frame, leads)),
-        (IC, "_extract_legacy_rect_ic_leads", lambda gray, cb, el, bbox, toks, snap: (bbox, [])),
         (IC, "_extract_legacy_opamp_leads", lambda cb, el, bbox: (bbox, [], None)),
     ],
-    "text_remover_pass2": [("backend.vector_decomp.text_remover", "verify_and_clean_residual_text_pass2", _noop_text_pass2)],
-    "bjt_erased_badge_fp": [(LAY, "_is_empty_or_erased_bjt_fp", lambda *a, **k: False)],
-    "cap_junction_overhang": [(LAY, "_trim_cap_junction_overhang", _noop)],
-    "low_conf_diode_rescue": [(LAY, "_rescue_low_conf_diode_dets", _noop)],
+    "text_remover_pass2": [("backend.ocr.text_remover", "verify_and_clean_residual_text_pass2", _noop_text_pass2)],
 })
 for _gone in ("var_passive_promotion", "cap_plus_pixel"):  # functions no longer called by the pipeline
     CANDIDATES.pop(_gone, None)
@@ -86,7 +81,8 @@ def _live(spec: Spec) -> bool:
 
 
 def port_bench() -> Dict[str, Any]:
-    from backend.cv_pipeline import CVOptions, extract_schematic_from_gif
+    from backend.models import CVOptions
+    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 
     root = REPO / "training/benchmarks/external_ports"
     man = json.loads((root / "manifest.json").read_text())

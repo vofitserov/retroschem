@@ -22,8 +22,8 @@ from backend.vector_decomp.schema import (
     VecSegment,
     VectorGraph,
 )
+from backend.recognition.wires.schema import GraphTraceResult
 from backend.vector_decomp.vectorizer import render_vector_preview
-from backend.vector_decomp.wire_schema import GraphTraceResult
 
 _DEFAULT_GRID_OFFSET = 48.0
 

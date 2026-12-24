@@ -19,14 +19,14 @@ import numpy as np
 import pytest
 from scipy.optimize import linear_sum_assignment
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
-from backend.vector_decomp.grid_router import project_trace_to_schematic_grid
-from backend.vector_decomp.ocr_annotator import annotate_large_sheet_elements
+from backend.recognition.layout.router import project_trace_to_schematic_grid
+from backend.ocr.large_sheet import annotate_large_sheet_elements
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from backend.vector_decomp.wire_tracer import trace_pin_connectivity
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vision_model import (
     CLASS_TO_ID,
     VisionCrossing,
@@ -401,7 +401,7 @@ def test_local_ocr_spatial_partitioning_linear_time_and_no_cross_module_collisio
 def test_portal_wire_stitches_adjacent_tiles_and_preserves_insulated_crossing():
     """Verify full-sheet global V2 wire tracing connects wires across a tile seam
     WITHOUT shorting a dotless '+' crossing sitting right on the seam."""
-    from backend.vector_decomp.layers import build_line_layer_components
+    from backend.recognition.stages.s6_layout import build_line_layer_components
 
     h, w = 640, 1600
     no_text_bin = np.zeros((h, w), dtype=np.uint8)
@@ -466,7 +466,7 @@ def test_portal_wire_stitches_adjacent_tiles_and_preserves_insulated_crossing():
 def test_portal_wire_corridor_bridging_and_global_ground_unification():
     """Verify global V2 wire tracing bridges across a wide 0-component corridor and unifies separate grounds to '0'."""
     from backend.models import SchematicModel
-    from backend.vector_decomp.layers import build_line_layer_components
+    from backend.recognition.stages.s6_layout import build_line_layer_components
 
     h, w = 480, 1600
     no_text_bin = np.zeros((h, w), dtype=np.uint8)

@@ -30,10 +30,10 @@ from typing import Dict, List, Set, Tuple
 import pytest
 from PIL import Image
 
-from backend.cv_pipeline import (
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import (
     decode_gif_bytes,
     detect_page_orientation_90,
-    extract_schematic_from_gif,
     rotate_image_ccw,
 )
 from backend.fullres_previews import FullResAssetCache, render_fullres_layer
@@ -41,12 +41,10 @@ from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.vintage_library import get_world_pins
-from backend.vector_decomp.ocr_annotator import (
-    _extract_tokens_from_raw_box,
-    _get_ocr_worker_engines,
-    classify_text_token,
-)
-from backend.vector_decomp.schematic_ocr_engine import SchematicOCREngine
+from backend.ocr.classify import classify_text_token
+from backend.ocr.engine import _get_ocr_worker_engines
+from backend.ocr.raw_box import _extract_tokens_from_raw_box
+from backend.ocr.schematic_ocr_engine import SchematicOCREngine
 
 YAMAHA_PATH = Path(__file__).resolve().parent.parent / "schematics" / "yamaha_cr620.jpg"
 FULL_SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"

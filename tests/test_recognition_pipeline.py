@@ -28,7 +28,6 @@ import cv2
 import numpy as np
 import pytest
 
-from backend import cv_pipeline
 from backend.models import CVOptions, ComponentModel, WireModel
 import backend.recognition as recognition_pkg
 from backend.recognition import recognize, recognize_dict
@@ -56,10 +55,9 @@ from backend.recognition.report import (
 )
 from backend.recognition.stages import s5_wires
 from backend.recognition.tiling import plan_tiles, stitch_tiles
-from backend.vector_decomp import layers, tiled_layered
-from backend.vector_decomp.external_ports import ExternalPort
+from backend.recognition.ports.nn_ports import ExternalPort
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.wire_schema import GraphTraceResult, PinTouch
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
 from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
 
@@ -171,21 +169,16 @@ def test_recognition_package_lazy_exports_preserve_isolation():
     assert proc.returncode == 0, f"Subprocess failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
 
 
-def test_legacy_facades_delegate_to_canonical_recognition_symbols():
-    """Legacy facades re-export exact canonical functions rather than maintaining duplicate bodies."""
-    assert cv_pipeline._encode_png_b64 is encode_png_b64
-    assert cv_pipeline._build_diagnostic_previews is build_diagnostic_previews
-    assert layers._encode_png_b64 is encode_png_b64
-    assert layers._net_sort_key is net_sort_key
-    assert layers.build_layers_catalog is build_layers_catalog
-    assert layers.render_layer_previews is render_layer_previews
-    assert layers.prune_disconnected_ext_ports is s5_wires.prune_disconnected_ext_ports
-    assert tiled_layered._encode_png_b64 is encode_png_b64
-    assert tiled_layered._build_layers_meta is build_tiled_layers_meta
-    assert tiled_layered._build_sheet_previews is build_sheet_previews
-    assert tiled_layered._build_compact_vector_svg is build_compact_vector_svg
-    assert tiled_layered._build_detected_modules is build_detected_modules
-    assert tiled_layered._filter_disconnected_ext_ports is s5_wires.prune_disconnected_ext_ports
+def test_legacy_facades_retired_and_recognition_exports_canonical():
+    """All legacy facade files are retired and `backend.recognition` exports canonical symbols."""
+    for gone in (
+        "backend/cv_pipeline.py",
+        "backend/ocr/_compat.py",
+        "backend/vector_decomp/layers.py",
+        "backend/vector_decomp/tiled_layered.py",
+        "backend/vector_decomp/ocr_annotator.py",
+    ):
+        assert not (REPO_ROOT / gone).exists(), f"Legacy facade still exists: {gone}"
     assert recognition_pkg.recognize is recognize
     assert recognition_pkg.recognize_dict is recognize_dict
 
@@ -293,11 +286,11 @@ def test_recognize_1tile_schema_observability_and_cv_pipeline_parity(monkeypatch
     for stage_key in ("s1_scan", "plan_tiles", "s2_ocr", "s3_components", "stitch_tiles", "s5_wires", "s6_layout", "s7_values", "report"):
         assert stage_key in timings and timings[stage_key] >= 0.0
 
-    # `extract_schematic_from_gif` delegates cleanly to `recognize_dict` with identical schematic
-    via_legacy = cv_pipeline.extract_schematic_from_gif(png_bytes, filename="demo_1tile.png", options=opts)
-    assert via_legacy["schematic"].model_dump() == res.schematic.model_dump()
-    assert via_legacy["vector_summary"] == res.vector_summary
-    assert set(via_legacy["previews"].keys()) == set(res.previews.keys())
+    # `recognize_dict` returns the exact legacy dict schema with identical schematic
+    via_dict = recognize_dict(png_bytes, filename="demo_1tile.png", options=opts)
+    assert via_dict["schematic"].model_dump() == res.schematic.model_dump()
+    assert via_dict["vector_summary"] == res.vector_summary
+    assert set(via_dict["previews"].keys()) == set(res.previews.keys())
 
 
 def test_recognize_multitile_auto_routing_and_observability(monkeypatch):

@@ -10,9 +10,10 @@ import cv2
 import numpy as np
 import pytest
 
-import backend.vector_decomp.ic_pin_extractor as ic_pin_mod
+import backend.recognition.ic.frame_snap as ic_frame_mod
+import backend.recognition.ic.nn_pins as ic_pin_mod
 import backend.vision_model.tiler as tiler_mod
-from backend.vector_decomp.ocr_annotator import AnnotatedTextToken
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 from backend.vision_model.detector import (
     VisionDetector,
@@ -260,7 +261,7 @@ def test_enrich_ic_elements_caches_associate_vision_ic_pins_and_frame_snap(monke
         return orig_assoc(element, *args, **kwargs)
 
     snap_calls = 0
-    orig_snap = ic_pin_mod.snap_ic_bbox_to_frame
+    orig_snap = ic_frame_mod.snap_ic_bbox_to_frame
 
     def _spy_snap(*args: Any, **kwargs: Any) -> tuple[int, int, int, int]:
         nonlocal snap_calls
@@ -268,7 +269,7 @@ def test_enrich_ic_elements_caches_associate_vision_ic_pins_and_frame_snap(monke
         return orig_snap(*args, **kwargs)
 
     monkeypatch.setattr(ic_pin_mod, "_associate_vision_ic_pins", _spy_assoc)
-    monkeypatch.setattr(ic_pin_mod, "snap_ic_bbox_to_frame", _spy_snap)
+    monkeypatch.setattr(ic_frame_mod, "snap_ic_bbox_to_frame", _spy_snap)
 
     elements = [ic_rect, ic_badge, op_tri]
     enriched = ic_pin_mod.enrich_ic_elements_with_pins(

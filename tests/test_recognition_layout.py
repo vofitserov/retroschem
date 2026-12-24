@@ -45,17 +45,14 @@ from backend.recognition.layout import (
 from backend.recognition.layout import placement as layout_placement
 from backend.recognition.layout import router as layout_router
 from backend.recognition.stages import s6_layout
-from backend.vector_decomp import graph_tracer, grid_placement, grid_router
-from backend.vector_decomp.external_ports import ExternalPort
+from backend.recognition.ports.nn_ports import ExternalPort
 from backend.vector_decomp.schema import DetectedElement
-from backend.vector_decomp.wire_schema import GraphTraceResult, PinTouch, TraceSegment
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.vintage_library import get_world_pins, snap_to_grid
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAYOUT_DIR = REPO_ROOT / "backend" / "recognition" / "layout"
 S6_LAYOUT_PATH = REPO_ROOT / "backend" / "recognition" / "stages" / "s6_layout.py"
-FACADE_PLACEMENT_PATH = REPO_ROOT / "backend" / "vector_decomp" / "grid_placement.py"
-FACADE_ROUTER_PATH = REPO_ROOT / "backend" / "vector_decomp" / "grid_router.py"
 
 
 def _parse_imports(path: Path) -> List[str]:
@@ -354,114 +351,13 @@ def test_wire_only_empty_components_and_bind_transistor_hook():
 # ---------------------------------------------------------------------------
 
 
-def test_legacy_facades_are_thin_and_preserve_every_symbol_identity():
-    """`grid_placement.py` and `grid_router.py` must be thin re-export facades preserving
-    exact object identity for every historical public and private symbol."""
-    gp_loc = len(FACADE_PLACEMENT_PATH.read_text(encoding="utf-8").splitlines())
-    gr_loc = len(FACADE_ROUTER_PATH.read_text(encoding="utf-8").splitlines())
-    assert gp_loc <= 130, f"grid_placement.py facade too large: {gp_loc} LOC"
-    assert gr_loc <= 110, f"grid_router.py facade too large: {gr_loc} LOC"
+def test_layout_package_exports_and_retired_facades():
+    """Legacy `grid_placement.py`, `grid_router.py`, and `graph_tracer.py` facades are removed;
+    `backend.recognition.layout` exports canonical placement & routing symbols directly."""
+    assert not (REPO_ROOT / "backend" / "vector_decomp" / "grid_placement.py").exists()
+    assert not (REPO_ROOT / "backend" / "vector_decomp" / "grid_router.py").exists()
+    assert not (REPO_ROOT / "backend" / "vector_decomp" / "graph_tracer.py").exists()
 
-    # Placement symbols on grid_placement facade -> exact identity with layout.placement
-    placement_syms = (
-        "GridPlacementResult",
-        "SchPt",
-        "_FLIP_180",
-        "_ProjectedPinIndex",
-        "_WireTrackAligner",
-        "_align_component_orientations_to_trace",
-        "_align_components_to_wire_tracks",
-        "_align_ext_ports_to_tracks",
-        "_align_transistors_to_tracks",
-        "_align_two_pin_orientation",
-        "_align_two_pins_to_tracks",
-        "_anchor_ic_pins_to_tracks",
-        "_assign_2pin_along_world_axis",
-        "_assign_3pin_crystal_pins",
-        "_assign_axial_plus_side_pins",
-        "_assign_component_pin_nets",
-        "_assign_custom_ic_pins",
-        "_assign_named_keypoint_touches",
-        "_assign_remaining_pins_by_geometry",
-        "_assign_touches_to_world_pins",
-        "_bind_transistor_pins",
-        "_build_snapped_wire_tracks",
-        "_index_projected_pins",
-        "_is_anchored_net",
-        "_pt_to_segment_dist",
-        "_reconcile_partial_border_components",
-        "_resolve_grid_pin_collisions",
-        "_separate_overlapping_2pin_bodies",
-        "_set_rotation_preserving_pin_midpoint",
-        "_transistor_track_shift",
-        "_two_pin_track_shift",
-        "place_components_on_grid",
-    )
-    for name in placement_syms:
-        assert getattr(grid_placement, name) is getattr(layout_placement, name), f"grid_placement.{name} mismatch"
-
-    # Moved wire/junction/label symbols still re-exported on grid_placement facade -> layout.router
-    moved_to_router_syms = (
-        "_ElbowStraightener",
-        "_GridWireIndex",
-        "_LabelEmitter",
-        "_axis_of",
-        "_choose_emit_net_names",
-        "_drop_net_merging_labels",
-        "_emit_clean_same_net_junctions",
-        "_emit_ground_labels",
-        "_emit_net_flag_labels",
-        "_fast_indexed_point_to_net",
-        "_index_pin_outward_axes",
-        "_label_floating_custom_pins",
-        "_label_split_net_clusters",
-        "_merge_1d_intervals",
-        "_planarize_net_segments",
-        "_pt_on_same_net_adj",
-        "_reconstruct_maximal_wires",
-        "_snap_flag_label_point",
-        "enforce_strictly_connected_wires",
-    )
-    for name in moved_to_router_syms:
-        assert getattr(grid_placement, name) is getattr(layout_router, name), f"grid_placement.{name} mismatch"
-
-    # Router symbols on grid_router facade -> layout.router (+ moved placement helpers -> layout.placement)
-    router_syms = (
-        "AStarRouteResult",
-        "GridPt",
-        "NetRouteSpec",
-        "SchPt",
-        "_AXIS_H",
-        "_AXIS_V",
-        "_CorridorField",
-        "_DIR_TO_VEC",
-        "_OPPOSITE_DIR",
-        "_ObstacleMap",
-        "_RouterOccupancy",
-        "_astar_connect_to_terminal",
-        "_build_net_route_specs",
-        "_collect_pin_outward_sides_and_soft_interiors",
-        "_compute_net_bbox_g",
-        "_nudge_anchor_off_obstacles",
-        "_pin_exit_penalty",
-        "_project_wire_only_fallback",
-        "_pt_to_orth_seg_dist",
-        "_route_single_net_steiner",
-        "_split_global_rail_into_spatial_clusters",
-        "_step_dir_label",
-        "_to_grid",
-        "_to_sch",
-        "_verify_zero_cross_net_shorts",
-        "project_trace_to_schematic_grid",
-        "route_placed_components",
-        "route_schematic_nets_astar",
-    )
-    for name in router_syms:
-        assert getattr(grid_router, name) is getattr(layout_router, name), f"grid_router.{name} mismatch"
-    assert grid_router._reconcile_partial_border_components is layout_placement._reconcile_partial_border_components
-    assert grid_router._separate_overlapping_2pin_bodies is layout_placement._separate_overlapping_2pin_bodies
-
-    # Package & graph_tracer identity checks
     assert layout_pkg.place_components_on_grid is layout_placement.place_components_on_grid
     assert layout_pkg.route_placed_components is layout_router.route_placed_components
     assert layout_pkg.project_trace_to_schematic_grid is layout_router.project_trace_to_schematic_grid
@@ -469,10 +365,9 @@ def test_legacy_facades_are_thin_and_preserve_every_symbol_identity():
     assert layout_pkg.NetRouteSpec is NetRouteSpec
     assert layout_pkg.AStarRouteResult is AStarRouteResult
     assert layout_pkg.enforce_strictly_connected_wires is enforce_strictly_connected_wires
-    assert graph_tracer._project_trace_to_schematic_grid is layout_router.project_trace_to_schematic_grid
-    assert graph_tracer._GridWireIndex is layout_router._GridWireIndex
-    assert graph_tracer._ElbowStraightener is layout_router._ElbowStraightener
-    assert graph_tracer.enforce_strictly_connected_wires is layout_router.enforce_strictly_connected_wires
+    assert hasattr(layout_placement, "_reconcile_partial_border_components")
+    assert hasattr(layout_placement, "_separate_overlapping_2pin_bodies")
+    assert callable(s6_layout.trace_and_project_schematic_topology)
 
 
 # ---------------------------------------------------------------------------

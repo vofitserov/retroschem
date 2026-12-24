@@ -30,16 +30,11 @@ from backend.ltspice_asc import export_ltspice_asc, export_ltspice_asy_files, im
 from backend.models import ComponentModel, NetLabelModel, SchematicModel, SimulationRequest, WireModel
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
-from backend.vector_decomp import ic_pin_extractor as icpe
-from backend.vector_decomp.graph_tracer import (
-    project_trace_to_schematic_grid,
-    trace_pin_connectivity,
-)
-from backend.vector_decomp.ic_pin_extractor import (
-    enrich_ic_elements_with_pins,
-    extract_ic_pins_and_numbers,
-)
-from backend.vector_decomp.ocr_annotator import annotate_elements_with_ocr, classify_text_token
+from backend.recognition.layout.router import project_trace_to_schematic_grid
+from backend.recognition.wires.tracer import trace_pin_connectivity
+from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins, extract_ic_pins_and_numbers
+from backend.ocr.associate import annotate_elements_with_ocr
+from backend.ocr.classify import classify_text_token
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vintage_library import (
     SYMBOL_LIBRARY,
@@ -279,7 +274,9 @@ def test_nn_ic_pins_drive_primary_extraction_without_legacy_perimeter_scan(monke
     def _forbid(*args, **kwargs):
         raise AssertionError("Legacy ad-hoc perimeter scanner must NOT be called when >=2 NN ic_pins exist!")
 
-    monkeypatch.setattr(icpe, "_detect_rect_perimeter_leads", _forbid)
+    from backend.recognition.ic import legacy_pins
+
+    monkeypatch.setattr(legacy_pins, "_detect_rect_perimeter_leads", _forbid)
 
     enriched = enrich_ic_elements_with_pins(gray, binary, [el], ocr_tokens=[], vision_ic_pins=nn_pins)
     assert enriched == 1

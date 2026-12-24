@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.models import CVOptions, ComponentModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
 from training.pipeline.golden_eval import (
@@ -16,14 +16,10 @@ from training.pipeline.golden_eval import (
     audit_schematic_routing_quality,
     load_golden_manifest,
 )
-from backend.vector_decomp.graph_tracer import (
-    GraphTraceResult,
-    PinTouch,
-    TraceSegment,
-    _build_snapped_wire_tracks,
-    project_trace_to_schematic_grid,
-)
-from backend.vector_decomp.layers import _update_component_type_preserving_pins
+from backend.recognition.layout.placement import _build_snapped_wire_tracks
+from backend.recognition.layout.router import project_trace_to_schematic_grid
+from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
+from backend.recognition.stages.s7_values import _update_component_type_preserving_pins
 from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import get_world_pins, snap_to_grid
 
@@ -290,7 +286,7 @@ def test_two_pin_micro_elbow_to_gnd_label_and_track_snap_straightening():
          during `project_trace_to_schematic_grid` with 0 elbows.
     """
     from backend.models import NetLabelModel
-    from backend.vector_decomp.graph_tracer import _ElbowStraightener
+    from backend.recognition.layout.router import _ElbowStraightener
 
     # Case 1: Vertical R103 at x=352 (pins at (368, 864) and (368, 944)), bottom pin has 16u elbow to GND at (384, 992)
     r103 = ComponentModel(id="c1", refdes="R103", type="res", value="6.8k", x=352, y=848, rotation="R0")
@@ -342,7 +338,8 @@ def test_two_pin_micro_elbow_to_gnd_label_and_track_snap_straightening():
 
 def test_tiled_layered_global_grid_phase_alignment():
     """Verify global grid-phase coordinate mapping aligns identically across native and working scales."""
-    from backend.vector_decomp.tiled_layered import OFFSET, _snap
+    from backend.recognition.core import DEFAULT_GRID_OFFSET as OFFSET
+    from backend.recognition.tiling import _snap
 
     RS = 0.82568
     R = 1.25

@@ -27,9 +27,9 @@ import numpy as np
 import pytest
 
 from backend.common.geometry import encode_png_b64 as common_encode_png_b64
-from backend.cv_pipeline import (
-    _build_diagnostic_previews as legacy_build_diagnostic_previews,
-    _encode_png_b64 as cv_encode_png_b64,
+from backend.recognition.report import (
+    build_diagnostic_previews as legacy_build_diagnostic_previews,
+    encode_png_b64 as cv_encode_png_b64,
 )
 from backend.fullres_previews import _parse_vector_svg
 from backend.models import (
@@ -68,33 +68,32 @@ from backend.recognition.report import (
     serialize_external_ports,
     serialize_ocr_tokens,
 )
-from backend.vector_decomp.external_ports import ExternalPort
-from backend.vector_decomp.layers import (
-    BackgroundLayer,
-    ComponentsLayer,
-    JunctionPoint,
-    LayeredDecomposition,
-    LineLayer,
-    TextLayer,
-    _net_sort_key as legacy_net_sort_key,
-    _populate_diagnostic_vector_graph as legacy_populate_diagnostic_vector_graph,
+from backend.recognition.ports.nn_ports import ExternalPort
+from backend.recognition.layered import LayeredDecomposition
+from backend.recognition.report import (
+    net_sort_key as legacy_net_sort_key,
+    populate_diagnostic_vector_graph as legacy_populate_diagnostic_vector_graph,
     build_layers_catalog as legacy_build_layers_catalog,
     render_layer_previews as legacy_render_layer_previews,
 )
+from backend.recognition.stages.s2_ocr import TextLayer
+from backend.recognition.stages.s3_components import ComponentsLayer, JunctionPoint
+from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition.stages.s6_layout import LineLayer
 from backend.vector_decomp.schema import (
     AnnotatedTextToken,
     DetectedElement,
     VecSegment,
     VectorGraph,
 )
-from backend.vector_decomp.tiled_layered import (
-    OFFSET as TILED_OFFSET,
-    _build_compact_vector_svg as legacy_build_compact_vector_svg,
-    _build_detected_modules as legacy_build_detected_modules,
-    _build_layers_meta as legacy_build_layers_meta,
-    _build_sheet_previews as legacy_build_sheet_previews,
+from backend.recognition.core import DEFAULT_GRID_OFFSET as TILED_OFFSET
+from backend.recognition.report import (
+    build_compact_vector_svg as legacy_build_compact_vector_svg,
+    build_detected_modules as legacy_build_detected_modules,
+    build_tiled_layers_meta as legacy_build_layers_meta,
+    build_sheet_previews as legacy_build_sheet_previews,
 )
-from backend.vector_decomp.wire_schema import (
+from backend.recognition.wires.schema import (
     GraphTraceResult,
     PinTouch,
     TraceSegment,

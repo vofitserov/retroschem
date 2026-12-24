@@ -832,7 +832,7 @@ def _apply_directional_outline_soft_blocking(
       `solid_bin`, and `raw_dark_px` strictly on pure outline pixels, clears orphan white
       halos adjacent only to pure outlines, and prunes spurious outline crossing/junction priors.
     """
-    from backend.vector_decomp.wire_schema import px_to_lat
+    from backend.recognition.wires.schema import px_to_lat
 
     lh, lw = p_outline.shape
     block_cost = np.float32(120.0)
@@ -974,17 +974,21 @@ def build_neural_wire_cost_field(
         adjacent seams) while leaving perpendicular solid crossing wires untouched and
         ignoring heuristic `dotted_mask` over-masking!
     """
-    from backend.vector_decomp.wire_schema import (
+    from backend.recognition.wires.analytical_cost import (
+        _block_max_2d,
+        build_analytical_wire_cost_field,
+    )
+    from backend.recognition.wires.body_masks import (
+        _build_diag_zone_mask,
+        _build_text_box_mask,
+    )
+    from backend.recognition.wires.hv_graph import _normalize_xyc_list
+    from backend.recognition.wires.schema import (
         WireCostField,
         _BODY_COST,
         _HALO_COST,
         _INF_COST,
         _OCR_BRIDGE_COST,
-        _block_max_2d,
-        _build_diag_zone_mask,
-        _build_text_box_mask,
-        _normalize_xyc_list,
-        build_analytical_wire_cost_field,
         compute_lattice_stride,
         px_to_lat,
     )
@@ -1847,7 +1851,7 @@ def detect_neural_outlines(
         empty_dotted_dashed_result,
         estimate_wire_stroke_width,
     )
-    from backend.vector_decomp.wire_schema import compute_lattice_stride
+    from backend.recognition.wires.schema import compute_lattice_stride
 
     if orig_binary is None or orig_binary.size == 0:
         return empty_dotted_dashed_result((0, 0))

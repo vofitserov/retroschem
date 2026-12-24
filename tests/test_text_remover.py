@@ -29,10 +29,11 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import CVOptions, _preprocess_vintage_image, decode_gif_bytes
-from backend.vector_decomp.layers import extract_text_layer
-from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
-from backend.vector_decomp.text_remover import (
+from backend.models import CVOptions
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image, decode_gif_bytes
+from backend.recognition.stages.s2_ocr import extract_text_layer
+from backend.ocr.extract import extract_ocr_tokens
+from backend.ocr.text_remover import (
     TextRemovalBox,
     is_plus_cross_cc,
     remove_text_from_schematic,
@@ -73,7 +74,7 @@ def _ink_retention_in_roi(
 
 def test_text_remover_zero_rapidocr_imports():
     """`text_remover.py` must contain zero `rapidocr` imports anywhere."""
-    tr_path = REPO_ROOT / "backend" / "vector_decomp" / "text_remover.py"
+    tr_path = REPO_ROOT / "backend" / "ocr" / "text_remover.py"
     assert tr_path.is_file()
     tree = ast.parse(tr_path.read_text(encoding="utf-8"), filename=str(tr_path))
     for node in ast.walk(tree):

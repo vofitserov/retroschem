@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend import main as main_mod
-from backend.cv_pipeline import extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.erc_validator import auto_fix_schematic, run_erc
 from backend.fullres_previews import VALID_LAYERS, FullResAssetCache
 from backend.ltspice_asc import export_ltspice_asc, import_ltspice_asc
@@ -47,9 +47,9 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
 from backend.storage_payments import SchematicStore
 from backend.training_browser import TrainingDataCatalog
-from backend.vector_decomp.ocr_annotator import classify_text_token
+from backend.ocr.classify import classify_text_token
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
-from backend.vector_decomp.subscript_refdes import assign_collision_free_refdes
+from backend.ocr.subscript_refdes import assign_collision_free_refdes
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.fusion import (
     PLUS_SIDE_TO_POLCAP_ROT,

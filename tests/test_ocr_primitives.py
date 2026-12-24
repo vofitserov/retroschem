@@ -14,7 +14,7 @@ from backend.ocr import classify as ocr_classify
 from backend.ocr import common as ocr_common
 from backend.ocr import extract as ocr_extract
 from backend.ocr import primitives as ocr_prim
-from backend.vector_decomp import electronics_ocr, schematic_ocr_engine, subscript_refdes, vertical_ocr
+from backend.ocr import electronics_ocr, schematic_ocr_engine, subscript_refdes, vertical_ocr
 from backend.vector_decomp.schema import DetectedElement
 
 

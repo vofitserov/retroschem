@@ -185,7 +185,7 @@ def sheet_grid_tiles() -> List[Dict[str, Any]]:
     Tile PNGs are regenerable (gitignored) under training/benchmarks/transistors/sheet_tiles/.
     """
     import cv2
-    from backend.cv_pipeline import rotate_image_ccw
+    from backend.recognition.stages.s1_scan import rotate_image_ccw
 
     man = json.loads(TILES_MANIFEST.read_text())
     out = []
@@ -335,7 +335,7 @@ def make_zoom_crops(gt_paths: List[Path]) -> None:
                 sc = man["schematics"][sid]
                 sheet = cv2.imread(str(REPO / sc["source_schematic"]), cv2.IMREAD_COLOR)
                 if sc.get("rotate_ccw"):
-                    from backend.cv_pipeline import rotate_image_ccw
+                    from backend.recognition.stages.s1_scan import rotate_image_ccw
                     sheet = rotate_image_ccw(sheet, int(sc["rotate_ccw"]))
             src, ox, oy, f = (sheet, nx0, ny0, s) if s > 1.05 else (cv2.imread(str(REPO / g["image_path"])), 0, 0, 1.0)
             H, W = src.shape[:2]

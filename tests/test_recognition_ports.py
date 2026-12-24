@@ -34,13 +34,11 @@ from backend.recognition.ports import (
     nn_ports,
     port_labels,
 )
-from backend.vector_decomp import external_ports as facade_mod
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vision_model.schema import EXT_PORT_CLASS_ID, VisionDetection, VisionKeypoint
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PORTS_DIR = REPO_ROOT / "backend" / "recognition" / "ports"
-FACADE_PATH = REPO_ROOT / "backend" / "vector_decomp" / "external_ports.py"
 
 
 def _parse_imports(path: Path) -> List[Tuple[str, int]]:
@@ -164,51 +162,17 @@ def test_ports_import_is_isolated_in_fresh_subprocess() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_external_ports_facade_slimness_zero_vision_import_and_parity() -> None:
-    """``backend/vector_decomp/external_ports.py`` must stay slim, vision_model-free, and identity-exact."""
-    facade_lines = FACADE_PATH.read_text(encoding="utf-8").splitlines()
-    assert len(facade_lines) <= 95, f"external_ports.py facade should be slim (<=95 LOC), got {len(facade_lines)}"
-
-    facade_imports = _parse_imports(FACADE_PATH)
-    for imp_str, lineno in facade_imports:
-        assert "vision_model" not in imp_str, f"vision_model import leaked into external_ports.py:{lineno}: {imp_str}"
-        assert "cv_pipeline" not in imp_str, f"cv_pipeline import leaked into external_ports.py:{lineno}: {imp_str}"
+def test_external_ports_package_exports_and_retired_facade() -> None:
+    """Legacy `backend/vector_decomp/external_ports.py` facade is retired; `backend.recognition.ports` exports canonical symbols."""
+    assert not (REPO_ROOT / "backend" / "vector_decomp" / "external_ports.py").exists()
 
     # Package public re-exports
     assert ports_pkg.ExternalPort is nn_ports.ExternalPort
     assert ports_pkg.detect_external_edge_ports is nn_ports.detect_external_edge_ports
     assert ports_pkg.sample_circular_ring_coverage is legacy_ports.sample_circular_ring_coverage
     assert ports_pkg.measure_circular_interior_hollowness is legacy_ports.measure_circular_interior_hollowness
-
-    # Exact identity across facade -> canonical modules
-    expected_map = {
-        "ExternalPort": nn_ports.ExternalPort,
-        "detect_external_edge_ports": nn_ports.detect_external_edge_ports,
-        "_dist_to_border_tracks": nn_ports._dist_to_border_tracks,
-        "_element_exclusion_boxes": nn_ports._element_exclusion_boxes,
-        "_gnd_exclusion_boxes": nn_ports._gnd_exclusion_boxes,
-        "_is_solid_dot_not_hollow_post": nn_ports._is_solid_dot_not_hollow_post,
-        "_near_ic_perimeter_or_badge": nn_ports._near_ic_perimeter_or_badge,
-        "_point_in_boxes": nn_ports._point_in_boxes,
-        "_point_near_gnd_box": nn_ports._point_near_gnd_box,
-        "_probe_terminal_wires": nn_ports._probe_terminal_wires,
-        "_resolve_symbol_px": nn_ports._resolve_symbol_px,
-        "sample_circular_ring_coverage": legacy_ports.sample_circular_ring_coverage,
-        "measure_circular_interior_hollowness": legacy_ports.measure_circular_interior_hollowness,
-        "_verify_hollow_ring": legacy_ports._verify_hollow_ring,
-        "_verify_circled_number_ring": legacy_ports._verify_circled_number_ring,
-        "_detect_terminal_post_candidates": legacy_ports._detect_terminal_post_candidates,
-        "_detect_circled_number_posts": legacy_ports._detect_circled_number_posts,
-        "_is_global_port_name": port_labels._is_global_port_name,
-        "_is_rejected_component_token": port_labels._is_rejected_component_token,
-        "_is_valid_signal_tag": port_labels._is_valid_signal_tag,
-        "_match_label_for_terminal": port_labels._match_label_for_terminal,
-        "_normalize_port_label": port_labels._normalize_port_label,
-        "_run_local_port_ocr": port_labels._run_local_port_ocr,
-        "_sanitize_spice_label": port_labels._sanitize_spice_label,
-    }
-    for sym, target in expected_map.items():
-        assert getattr(facade_mod, sym) is target, f"Facade identity mismatch for {sym}"
+    assert callable(port_labels._normalize_port_label)
+    assert callable(port_labels._match_label_for_terminal)
 
 
 # ---------------------------------------------------------------------------

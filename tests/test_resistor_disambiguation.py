@@ -32,16 +32,15 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import _preprocess_vintage_image, extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
-from backend.vector_decomp.ocr_annotator import (
-    _E24_BARE_RES_VALS,
-    _extract_tokens_from_raw_box,
-    annotate_elements_with_ocr,
-    annotate_large_sheet_elements,
-    classify_text_token,
-    extract_ocr_tokens,
-)
+from backend.ocr.associate import annotate_elements_with_ocr
+from backend.ocr.classify import classify_text_token
+from backend.ocr.common import _E24_BARE_RES_VALS
+from backend.ocr.extract import extract_ocr_tokens
+from backend.ocr.large_sheet import annotate_large_sheet_elements
+from backend.ocr.raw_box import _extract_tokens_from_raw_box
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vintage_library import parse_spice_value
 

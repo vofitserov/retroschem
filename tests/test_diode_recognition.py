@@ -12,7 +12,8 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import CVOptions, extract_schematic_from_gif
+from backend.models import CVOptions
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
 from backend.vector_decomp.diode_verifier import (
     cathode_dir_to_rotation,
     classify_diode_or_polcap,
@@ -21,10 +22,8 @@ from backend.vector_decomp.diode_verifier import (
     rotation_to_cathode_dir,
     sync_diode_zener_rotation,
 )
-from backend.vector_decomp.ocr_annotator import (
-    _refine_comp_type_from_evidence,
-    classify_text_token,
-)
+from backend.ocr.associate import _refine_comp_type_from_evidence
+from backend.ocr.classify import classify_text_token
 from backend.vector_decomp.schema import DetectedElement
 from backend.vision_model.fusion import _reconcile_borderline_classes_with_ocr
 

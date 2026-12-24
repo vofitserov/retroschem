@@ -22,56 +22,57 @@ from backend.common.geometry import (
 )
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, SchematicModel, WireModel
 from backend.netlist import extract_point_to_net, extract_topology
-from backend.vector_decomp import (
-    graph_tracer,
-    grid_placement,
-    grid_router,
-    ic_geometry,
-    layers,
-    magnetic_grouping,
-    tiled_layered,
-    wire_schema,
-    wire_tracer,
-)
+from backend.recognition import report as rec_report
+from backend.recognition.layout import placement as layout_placement
+from backend.recognition.layout import router as layout_router
+from backend.recognition.stages import s5_wires
+from backend.recognition.wires import body_masks as wire_body_masks
+from backend.recognition.wires import schema as wire_schema
+from backend.recognition.wires import tracer as wire_tracer
+from backend.vector_decomp import ic_geometry, magnetic_grouping
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 
 
 # ---------------------------------------------------------------------------
-# 1. Modular split & backwards-compatible re-export facade
+# 1. Modular split & canonical homes (legacy facades retired)
 # ---------------------------------------------------------------------------
 
 
-def test_graph_tracer_is_slim_facade_and_reexports_all_submodules():
+def test_recognition_submodules_have_canonical_homes():
     repo_root = Path(__file__).resolve().parent.parent
-    gt_lines = (repo_root / "backend/vector_decomp/graph_tracer.py").read_text().splitlines()
-    assert 120 <= len(gt_lines) <= 260, f"graph_tracer.py should be a slim facade, got {len(gt_lines)} LOC"
+    for gone in (
+        "backend/cv_pipeline.py",
+        "backend/vector_decomp/graph_tracer.py",
+        "backend/vector_decomp/grid_placement.py",
+        "backend/vector_decomp/grid_router.py",
+        "backend/vector_decomp/layers.py",
+        "backend/vector_decomp/tiled_layered.py",
+        "backend/vector_decomp/wire_schema.py",
+        "backend/vector_decomp/wire_tracer.py",
+    ):
+        assert not (repo_root / gone).exists(), f"Legacy facade still exists: {gone}"
 
-    # Canonical home checks (identity equality, not duplicated copies)
-    assert graph_tracer.TraceSegment is wire_schema.TraceSegment
-    assert graph_tracer.GraphTraceResult is wire_schema.GraphTraceResult
-    assert graph_tracer._CroppedMask is wire_schema._CroppedMask
-    assert graph_tracer._build_component_body_masks is wire_schema._build_component_body_masks
-    assert graph_tracer.WireCostField is wire_schema.WireCostField
-    assert graph_tracer._trace_pin_connectivity is wire_tracer.trace_pin_connectivity
-    assert graph_tracer._project_trace_to_schematic_grid is grid_router.project_trace_to_schematic_grid
-    assert graph_tracer.build_grid_aligned_ic_geometry is ic_geometry.build_grid_aligned_ic_geometry
-    assert graph_tracer._get_ic_world_boxes is ic_geometry._get_ic_world_boxes
-    assert graph_tracer._GridWireIndex is grid_placement._GridWireIndex
-    assert graph_tracer._ElbowStraightener is grid_placement._ElbowStraightener
-    assert graph_tracer.enforce_strictly_connected_wires is grid_placement.enforce_strictly_connected_wires
-    assert graph_tracer._attach_extra_ind_spine_taps is magnetic_grouping._attach_extra_ind_spine_taps
-    assert graph_tracer.attach_extra_ind_spine_taps is magnetic_grouping.attach_extra_ind_spine_taps
-    assert layers._encode_png_b64 is encode_png_b64
-    assert tiled_layered._encode_png_b64 is encode_png_b64
+    assert hasattr(wire_schema, "TraceSegment")
+    assert hasattr(wire_schema, "GraphTraceResult")
+    assert hasattr(wire_body_masks, "_CroppedMask")
+    assert hasattr(wire_body_masks, "_build_component_body_masks")
+    assert hasattr(wire_schema, "WireCostField")
+    assert callable(wire_tracer.trace_pin_connectivity)
+    assert callable(layout_router.project_trace_to_schematic_grid)
+    assert callable(ic_geometry.build_grid_aligned_ic_geometry)
+    assert hasattr(layout_router, "_GridWireIndex")
+    assert hasattr(layout_router, "_ElbowStraightener")
+    assert callable(layout_router.enforce_strictly_connected_wires)
+    assert callable(magnetic_grouping.attach_extra_ind_spine_taps)
+    assert rec_report.encode_png_b64 is encode_png_b64
 
 
-def test_graph_tracer_monkeypatch_hooks_survive_split(monkeypatch):
-    """Explicit `detect_dotted_fn` injection and monkeypatching `_bind_transistor_pins`
-    must continue to intercept calls through graph_tracer entrypoints, while the
-    retired 1D heuristic `detect_dotted_dashed_outlines` is no longer exposed on it."""
+def test_tracer_and_router_injection_hooks_survive_split(monkeypatch):
+    """Explicit `detect_dotted_fn` injection and `bind_transistor_fn` hook work directly
+    on `wires.tracer` and `layout.router`, while retired 1D heuristic is not exposed."""
     from backend.vector_decomp.wire_repair import empty_dotted_dashed_result
 
-    assert not hasattr(graph_tracer, "detect_dotted_dashed_outlines")
+    assert not hasattr(wire_tracer, "detect_dotted_dashed_outlines")
 
     # 1. Explicit detect_dotted_fn hook
     called_dd = {"n": 0}
@@ -81,33 +82,33 @@ def test_graph_tracer_monkeypatch_hooks_survive_split(monkeypatch):
         return empty_dotted_dashed_result(binary.shape)
 
     blank = np.zeros((120, 160), dtype=np.uint8)
-    graph_tracer.trace_pin_connectivity(
+    wire_tracer.trace_pin_connectivity(
         blank, VectorGraph(width=160, height=120, avg_stroke_width=2.0), [], detect_dotted_fn=spy_dd
     )
     assert called_dd["n"] == 1
 
-    # 2. _bind_transistor_pins
+    # 2. bind_transistor_fn hook
     called_tx = {"n": 0}
-    real_bind = graph_tracer._bind_transistor_pins
+    real_bind = layout_placement._bind_transistor_pins
 
     def spy_bind(*args, **kwargs):
         called_tx["n"] += 1
         return real_bind(*args, **kwargs)
 
-    monkeypatch.setattr(graph_tracer, "_bind_transistor_pins", spy_bind)
     el = DetectedElement(id="q1", comp_type="npn", bbox=(40, 40, 40, 40), cx=60.0, cy=60.0)
     comp = ComponentModel(id="q1", type="npn", refdes="Q1", x=160, y=160, rotation="R0")
-    trace = graph_tracer.GraphTraceResult(
+    trace = wire_schema.GraphTraceResult(
         comp_elements=[el],
-        comp_touches={0: [graph_tracer.PinTouch(x=40.0, y=60.0, net_name="NB", port_name="B", from_keypoint=True)]},
+        comp_touches={0: [wire_schema.PinTouch(x=40.0, y=60.0, net_name="NB", port_name="B", from_keypoint=True)]},
     )
-    graph_tracer.project_trace_to_schematic_grid(
+    layout_router.project_trace_to_schematic_grid(
         trace=trace,
         comp_elements=[el],
         components=[comp],
         net_flags=[],
         ocr_tokens=[],
         px_to_sch=lambda x, y: (int(round(x / 16.0) * 16), int(round(y / 16.0) * 16)),
+        bind_transistor_fn=spy_bind,
     )
     assert called_tx["n"] == 1
 
@@ -118,7 +119,7 @@ def test_graph_tracer_monkeypatch_hooks_survive_split(monkeypatch):
 
 
 def test_grid_wire_index_incremental_unindex_pins_and_allow_end():
-    idx = grid_placement._GridWireIndex(track_accepted=False)
+    idx = layout_router._GridWireIndex(track_accepted=False)
     idx.index_existing(160, 160, 320, 160, "NET_A")
     assert idx.conflicts(200, 160, 280, 160, "NET_B")
     # Perpendicular wire whose endpoint lands on NET_A conflicts unless exempt via allow_end
@@ -152,7 +153,7 @@ def test_elbow_straightener_uses_grid_wire_index_and_blocks_foreign_perp_endpoin
         # Foreign NET_B vertical wire whose top endpoint sits at (240, 176)
         (240, 176, 240, 256, "NET_B"),
     ]
-    st = grid_placement._ElbowStraightener(
+    st = layout_router._ElbowStraightener(
         accepted_wires=wires,
         components=[],
         labels=[],
@@ -160,7 +161,7 @@ def test_elbow_straightener_uses_grid_wire_index_and_blocks_foreign_perp_endpoin
         two_pin_bodies=[],
         pin_coord_to_tnet={},
     )
-    assert isinstance(st.wire_idx, grid_placement._GridWireIndex)
+    assert isinstance(st.wire_idx, layout_router._GridWireIndex)
     assert not hasattr(st, "_build_foreign_index")
     # Passing horizontally through NET_B's vertical endpoint (240, 176) MUST conflict!
     assert st.seg_conflicts_strict((160, 176), (320, 176), "NET_A")
@@ -192,7 +193,7 @@ def test_extract_point_to_net_matches_extract_topology():
     sch = SchematicModel(components=[r1, r2, r3], wires=wire_models, junctions=juncs, labels=[])
     topo = nl.extract_topology(sch)
     assert extract_point_to_net(sch.components, sch.wires, sch.junctions, sch.labels, include_nc_pins=True) == topo.point_to_net
-    assert graph_tracer._fast_indexed_point_to_net(sch.components, sch.wires, sch.junctions, sch.labels) == topo.point_to_net
+    assert layout_router._fast_indexed_point_to_net(sch.components, sch.wires, sch.junctions, sch.labels) == topo.point_to_net
 
 
 # ---------------------------------------------------------------------------
@@ -216,10 +217,9 @@ def test_shared_geometry_helpers_unionfind_dist_intervals_scale_png():
     assert subtract_open_intervals(0, 100, [(20, 40), (30, 50), (80, 120)]) == [(0, 20), (50, 80)]
     assert subtract_open_intervals(0, 100, [(0, 100)]) == []
 
-    # auto_grid_scale parity with tiled_layered._auto_grid_scale
+    # auto_grid_scale
     els = [SimpleNamespace(comp_type="res", bbox=(0, 0, 50, 20)), SimpleNamespace(comp_type="npn", bbox=(0, 0, 60, 60))]
     expected = auto_grid_scale(els, 1000)
-    assert tiled_layered._auto_grid_scale(SimpleNamespace(elements=els), 1000) == pytest.approx(expected)
     assert expected == pytest.approx(80.0 / 55.0)
 
     # encode_png_b64
@@ -238,8 +238,7 @@ def test_strip_red_annotation_ink_uses_generic_non_neutral_mask():
     cv2.line(bgr_red, (100, 200), (500, 200), (15, 15, 15), 3)     # black wire
     cv2.line(bgr_red, (300, 194), (300, 206), (40, 40, 220), 3)    # red annotation touching wire
     no_txt = np.where(cv2.cvtColor(bgr_red, cv2.COLOR_BGR2GRAY) < 200, 255, 0).astype(np.uint8)
-    bg_red = SimpleNamespace(orig_bgr=bgr_red, stroke_width=2.5)
-    cleaned = layers._strip_red_annotation_ink(no_txt, bg_red)
+    cleaned = s5_wires.strip_red_annotation_ink(no_txt, bgr_red, 2.5)
     assert cleaned[80, 100] == 0, "Red annotation ink should be stripped"
     assert cleaned[200, 200] > 0, "Black wire ink must survive"
 
@@ -247,6 +246,5 @@ def test_strip_red_annotation_ink_uses_generic_non_neutral_mask():
     bgr_multi = bgr_red.copy()
     cv2.rectangle(bgr_multi, (300, 300), (460, 380), (40, 220, 40), -1)  # green patch
     no_txt_m = np.where(cv2.cvtColor(bgr_multi, cv2.COLOR_BGR2GRAY) < 200, 255, 0).astype(np.uint8)
-    bg_multi = SimpleNamespace(orig_bgr=bgr_multi, stroke_width=2.5)
-    untouched = layers._strip_red_annotation_ink(no_txt_m, bg_multi)
+    untouched = s5_wires.strip_red_annotation_ink(no_txt_m, bgr_multi, 2.5)
     assert untouched is no_txt_m

@@ -28,7 +28,7 @@ def _logged(cand: str) -> str:
 
 
 spec = []
-for mod in ("backend.ocr.classify", "backend.ocr.raw_box", "backend.vector_decomp.ocr_annotator", "backend.ocr.repair"):
+for mod in ("backend.ocr.classify", "backend.ocr.raw_box", "backend.ocr.associate", "backend.ocr.repair"):
     spec.append((mod, "_repair_part_number_ocr", _logged))
 res = ablate.score(spec)
 res.pop("check_per_tile", None)

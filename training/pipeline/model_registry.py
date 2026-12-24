@@ -121,16 +121,16 @@ def _clear_runtime_cache(model_kind: str) -> None:
             if hasattr(mod, "_DEFAULT_DETECTOR"):
                 mod._DEFAULT_DETECTOR = None
     elif model_kind == "electronics_ocr":
-        mod = sys.modules.get("backend.vector_decomp.electronics_ocr")
+        mod = sys.modules.get("backend.ocr.electronics_ocr")
         if mod is not None and hasattr(mod, "clear_electronics_ocr_cache"):
             mod.clear_electronics_ocr_cache()
     elif model_kind == "yolo_text":
-        mod = sys.modules.get("backend.vector_decomp.schematic_ocr_engine")
+        mod = sys.modules.get("backend.ocr.schematic_ocr_engine")
         if mod is not None and hasattr(mod, "clear_yolo_text_cache"):
             mod.clear_yolo_text_cache()
-        ann_mod = sys.modules.get("backend.vector_decomp.ocr_annotator")
-        if ann_mod is not None and hasattr(ann_mod, "_OCR_ENGINE"):
-            ann_mod._OCR_ENGINE = None
+        eng_mod = sys.modules.get("backend.ocr.engine")
+        if eng_mod is not None and hasattr(eng_mod, "_OCR_ENGINE"):
+            eng_mod._OCR_ENGINE = None
     elif model_kind == "wire_field":
         mod = sys.modules.get("backend.vision_model.wire_field")
         if mod is not None and hasattr(mod, "reset_wire_field_cache"):

@@ -19,8 +19,9 @@ sys.path.insert(0, str(REPO))
 
 import cv2  # noqa: E402
 
-from backend.cv_pipeline import CVOptions, _preprocess_vintage_image  # noqa: E402
-from backend.vector_decomp.ocr_annotator import extract_ocr_tokens  # noqa: E402
+from backend.models import CVOptions  # noqa: E402
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.ocr.extract import extract_ocr_tokens  # noqa: E402
 
 
 def _iou(a, b) -> float:

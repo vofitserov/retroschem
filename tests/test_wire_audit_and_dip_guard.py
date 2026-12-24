@@ -17,9 +17,9 @@ import numpy as np
 import pytest
 
 from backend.models import ComponentModel, NetLabelModel, WireModel
-from backend.vector_decomp.ic_pin_extractor import _fit_dip_pin_sequence
+from backend.recognition.ic.pin_ocr import _fit_dip_pin_sequence
 from backend.vector_decomp.schema import DetectedElement
-from backend.vector_decomp.wire_schema import GraphTraceResult
+from backend.recognition.wires.schema import GraphTraceResult
 from tools import wire_audit
 from training.pipeline.trainers import EVAL_SUITES
 

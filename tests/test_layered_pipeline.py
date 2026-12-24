@@ -16,20 +16,20 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import _preprocess_vintage_image, decode_gif_bytes, extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image, decode_gif_bytes
 from backend.models import CVOptions, ComponentModel
-from backend.vector_decomp.layers import (
-    BackgroundLayer,
+from backend.recognition.layered import run_layered_decomposition
+from backend.recognition.report import render_layer_previews
+from backend.recognition.stages.s2_ocr import extract_text_layer, heal_wire_intersections_across_mask
+from backend.recognition.stages.s3_components import extract_components_layer
+from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition.stages.s6_layout import extract_line_layer
+from backend.recognition.stages.s7_values import (
     _update_component_type_preserving_pins,
-    extract_components_layer,
-    extract_line_layer,
-    extract_text_layer,
-    heal_wire_intersections_across_mask,
     label_circuit_from_layers,
-    render_layer_previews,
-    run_layered_decomposition,
 )
-from backend.vector_decomp.ocr_annotator import classify_token_category
+from backend.ocr.classify import classify_token_category
 from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vintage_library import get_world_pins
 

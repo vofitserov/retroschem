@@ -18,28 +18,30 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import CVOptions, decode_gif_bytes, extract_schematic_from_gif, _preprocess_vintage_image
+from backend.models import CVOptions
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import decode_gif_bytes, _preprocess_vintage_image
 from backend.models import ComponentModel, WireModel
-from backend.vector_decomp.graph_tracer import (
+from backend.recognition.layout.placement import (
+    _align_component_orientations_to_trace,
+    _assign_touches_to_world_pins,
+)
+from backend.recognition.layout.router import project_trace_to_schematic_grid
+from backend.recognition.stages.s6_layout import trace_and_project_schematic_topology
+from backend.recognition.wires.schema import (
     GraphTraceResult,
     PinTouch,
     TraceSegment,
     _POLARIZED_2PIN_TYPES,
     _SYMMETRIC_2PIN_TYPES,
     _TRANSISTOR_TYPES,
-    _align_component_orientations_to_trace,
-    _assign_touches_to_world_pins,
-    _clip_seg_outside_2pin_bodies,
-    project_trace_to_schematic_grid,
-    trace_and_project_schematic_topology,
 )
-from backend.vector_decomp.layers import (
-    BackgroundLayer,
-    _update_component_type_preserving_pins,
-    extract_components_layer,
-    extract_line_layer,
-    extract_text_layer,
-)
+from backend.vector_decomp.ic_geometry import _clip_seg_outside_2pin_bodies
+from backend.recognition.stages.s2_ocr import extract_text_layer
+from backend.recognition.stages.s3_components import extract_components_layer
+from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition.stages.s6_layout import extract_line_layer
+from backend.recognition.stages.s7_values import _update_component_type_preserving_pins
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 from backend.vintage_library import build_tapped_ind_custom_pins, get_world_pins, snap_to_grid
 from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity

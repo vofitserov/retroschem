@@ -20,11 +20,12 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.cv_pipeline import _preprocess_vintage_image
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
-from backend.vector_decomp.external_ports import ExternalPort, detect_external_edge_ports
-from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment, trace_pin_connectivity
-from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
+from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edge_ports
+from backend.recognition.wires.schema import PinTouch, TraceSegment
+from backend.recognition.wires.tracer import trace_pin_connectivity
+from backend.ocr.extract import extract_ocr_tokens
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.wire_repair import DottedDashedResult
 from training.datagen.synth.outline_teacher import (

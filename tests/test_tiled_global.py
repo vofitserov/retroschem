@@ -26,13 +26,17 @@ import numpy as np
 
 from backend.models import CVOptions
 from backend.netlist import extract_topology
-from backend.vector_decomp import layers, tiled_layered
-from backend.vector_decomp.external_ports import ExternalPort
+from backend.recognition import layered as rec_layered
+from backend.recognition import pipeline as rec_pipeline
+from backend.recognition import report as rec_report
+from backend.recognition import tiling as tiled_layered
+from backend.recognition.stages import s6_layout, s7_values
+from backend.recognition.ports.nn_ports import ExternalPort
 from backend.vector_decomp.schema import DetectedElement
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
 from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
 
-TILED_LAYERED_PATH = Path(__file__).resolve().parents[1] / "backend" / "vector_decomp" / "tiled_layered.py"
+TILED_LAYERED_PATH = Path(__file__).resolve().parents[1] / "backend" / "recognition" / "tiling.py"
 
 
 def test_tiled_layered_has_no_legacy_imports_or_obsolete_stitchers():
@@ -79,15 +83,15 @@ def test_run_layered_decomposition_skip_layer4_runs_perception_only(monkeypatch)
         called["stage5"] += 1
         raise AssertionError("label_circuit_from_layers must not be called when skip_layer4=True")
 
-    monkeypatch.setattr(layers, "extract_line_layer", _boom_l4)
-    monkeypatch.setattr(layers, "label_circuit_from_layers", _boom_s5)
+    monkeypatch.setattr(s6_layout, "extract_line_layer", _boom_l4)
+    monkeypatch.setattr(s7_values, "label_circuit_from_layers", _boom_s5)
 
     gray = np.full((256, 256), 255, dtype=np.uint8)
     cv2.line(gray, (32, 128), (224, 128), 0, 3)
     binary = (gray < 128).astype(np.uint8) * 255
     bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 
-    decomp = layers.run_layered_decomposition(
+    decomp = rec_layered.run_layered_decomposition(
         gray,
         binary,
         bgr=bgr,
@@ -107,7 +111,7 @@ def test_run_layered_decomposition_skip_layer4_runs_perception_only(monkeypatch)
     # Diagnostic metadata & previews must still succeed gracefully when lines is None
     meta = decomp.to_meta_dict()
     assert meta["lines"]["wire_count"] == 0
-    previews = layers.render_layer_previews(decomp)
+    previews = rec_report.render_layer_previews(decomp)
     assert "layer_components" in previews and "layer_lines" in previews
 
 
@@ -299,7 +303,6 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
     import backend.vision_model.tiler as tiler_mod
 
     monkeypatch.setattr(det_mod, "get_detector", lambda *a, **kw: mock_det)
-    monkeypatch.setattr(layers, "_get_vision_detector", lambda *a, **kw: mock_det)
     monkeypatch.setattr(tiler_mod, "estimate_symbol_scale_and_plan_tiles", lambda *a, **kw: fixed_plan)
     monkeypatch.setattr(tiler_mod, "detect_non_circuit_blocks", lambda *a, **kw: [])
     monkeypatch.setenv("RETROSCHEM_WIRE_FIELD", "off")  # Deterministic analytical test on synthetic clean lines
@@ -311,15 +314,17 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
         l4_calls["n"] += 1
         raise AssertionError("Per-tile extract_line_layer MUST NOT be called in global tiled pipeline!")
 
-    monkeypatch.setattr(layers, "extract_line_layer", _forbid_layer4)
+    monkeypatch.setattr(s6_layout, "extract_line_layer", _forbid_layer4)
 
-    res = tiled_layered.extract_tiled_layered(
+    res = rec_pipeline.recognize_sheet_bgr(
         bgr=img,
         img_meta={"orig_width": W, "orig_height": H},
         filename="synthetic_3tile_global.png",
-        opts=CVOptions(enable_ocr=False, use_vision_model=True),
+        options=CVOptions(enable_ocr=False, use_vision_model=True),
+        force_tiled=True,
         max_workers=1,
-    )
+        get_detector_fn=lambda: mock_det,
+    ).to_legacy_dict()
 
     assert l4_calls["n"] == 0, f"extract_line_layer was called {l4_calls['n']} times!"
 

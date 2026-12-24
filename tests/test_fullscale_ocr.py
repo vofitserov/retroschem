@@ -20,21 +20,17 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import _preprocess_vintage_image, extract_schematic_from_gif
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
-from backend.vector_decomp.ocr_annotator import (
-    _get_ocr_engine,
-    _get_ocr_worker_engines,
-    _link_stacked_multi_refdes,
-    _pad_crop_for_native_ocr,
-    _repair_noisy_refdes_pair,
-    annotate_large_sheet_elements,
-    classify_text_token,
-    extract_ocr_tokens,
-    parse_shared_legend,
-)
+from backend.ocr.associate import _link_stacked_multi_refdes
+from backend.ocr.classify import classify_text_token, parse_shared_legend
+from backend.ocr.engine import _get_ocr_engine, _get_ocr_worker_engines, _pad_crop_for_native_ocr
+from backend.ocr.extract import extract_ocr_tokens
+from backend.ocr.large_sheet import annotate_large_sheet_elements
+from backend.ocr.repair import _repair_noisy_refdes_pair
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
-from backend.vector_decomp.schematic_ocr_engine import SchematicOCREngine, YoloTextDetector
+from backend.ocr.schematic_ocr_engine import SchematicOCREngine, YoloTextDetector
 
 FULL_SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
 

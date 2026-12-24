@@ -31,16 +31,13 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.vector_decomp import graph_tracer, wire_schema
-from backend.vector_decomp.graph_tracer import trace_pin_connectivity
+import backend.recognition.wires as wires_pkg
+from backend.recognition.wires import schema as wire_schema
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from backend.vector_decomp.wire_schema import (
-    WireCostField,
-    build_analytical_wire_cost_field,
-    compute_lattice_stride,
-    px_to_lat,
-)
-from backend.vector_decomp.wire_tracer import trace_pin_connectivity as trace_pin_connectivity_direct
+from backend.recognition.wires.analytical_cost import build_analytical_wire_cost_field
+from backend.recognition.wires.schema import WireCostField, compute_lattice_stride, px_to_lat
+from backend.recognition.wires.tracer import trace_pin_connectivity as trace_pin_connectivity_direct
 
 
 # ---------------------------------------------------------------------------
@@ -144,13 +141,13 @@ def _all_comp_nets(res: wire_schema.GraphTraceResult, comp_idx: int) -> Dict[str
 # ---------------------------------------------------------------------------
 
 def test_schema_identity_and_dispatch() -> None:
-    """`wire_schema` dataclasses preserve exact identity with `graph_tracer`,
-    and `trace_pin_connectivity` dispatches directly to `wire_tracer`."""
-    assert wire_schema.GraphTraceResult is graph_tracer.GraphTraceResult
-    assert wire_schema.TraceSegment is graph_tracer.TraceSegment
-    assert wire_schema.PinTouch is graph_tracer.PinTouch
-    assert wire_schema.TracedJunction is graph_tracer.TracedJunction
-    assert wire_schema.TracedCrossing is graph_tracer.TracedCrossing
+    """`wires.schema` dataclasses preserve exact identity with `backend.recognition.wires`,
+    and `trace_pin_connectivity` dispatches directly to `wires.tracer`."""
+    assert wire_schema.GraphTraceResult is wires_pkg.GraphTraceResult
+    assert wire_schema.TraceSegment is wires_pkg.TraceSegment
+    assert wire_schema.PinTouch is wires_pkg.PinTouch
+    assert wire_schema.TracedJunction is wires_pkg.TracedJunction
+    assert wire_schema.TracedCrossing is wires_pkg.TracedCrossing
 
     h, w = 220, 320
     nt = np.zeros((h, w), dtype=np.uint8)
@@ -734,7 +731,7 @@ def test_pioneer_h02_ha1137_center_end_to_end() -> None:
     if tile_path is None:
         pytest.skip("pioneer_tr_h02_ha1137_center.png not available in RETROSCHEM_DATA_ROOT")
 
-    from backend.cv_pipeline import extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
     from backend.models import CVOptions
     from backend.netlist import extract_topology
 

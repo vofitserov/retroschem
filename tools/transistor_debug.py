@@ -13,7 +13,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tools"))
 
 import transistor_bench as tb  # noqa: E402
-from backend.vector_decomp import graph_tracer as gt_mod  # noqa: E402
+from backend.recognition.layout import placement as gt_mod  # noqa: E402
 
 _LOG = []
 

@@ -32,19 +32,20 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.cv_pipeline import CVOptions, _preprocess_vintage_image
+from backend.models import CVOptions
+from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from training.pipeline.golden_eval import (
     DEFAULT_GOLDEN_MANIFEST_PATH,
     load_golden_exclusions,
 )
-from backend.vector_decomp.electronics_ocr import (
+from backend.ocr.electronics_ocr import (
     DEFAULT_VOCAB_CHARS,
     is_electronics_ocr_available,
     recognize_general_dual_orientation,
     recognize_general_ocr_crops,
 )
-from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
-from backend.vector_decomp.ocr_recall_config import (
+from backend.ocr.extract import extract_ocr_tokens
+from backend.ocr.ocr_recall_config import (
     LEGACY_BASELINE_CONFIG,
     OCRRecallConfig,
     TUNED_CONFIG_PATH,

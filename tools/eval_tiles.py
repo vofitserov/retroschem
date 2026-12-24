@@ -489,7 +489,7 @@ def nearest_pin(pred: Pred, comp: Any, x: float, y: float) -> Optional[Tuple[str
 
 
 def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> Dict[str, Any]:
-    from backend.cv_pipeline import extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
     from backend.models import CVOptions
     from training.pipeline import golden_eval as ge
 

@@ -30,11 +30,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.cv_pipeline import (
-    decode_gif_bytes,
-    detect_page_orientation_90,
-    extract_schematic_from_gif,
-)
+from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.stages.s1_scan import decode_gif_bytes, detect_page_orientation_90
 from backend.ltspice_asc import export_ltspice_asc, export_ltspice_asy_files
 from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
