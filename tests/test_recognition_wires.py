@@ -166,6 +166,8 @@ def test_wires_package_has_expected_modules_and_strict_acyclic_dag() -> None:
         "body_masks",
         "hv_graph",
         "analytical_cost",
+        "neural_outlines",
+        "neural_cost",
         "terminal_seeding",
         "path_verifier",
         "voronoi_kruskal",
@@ -205,10 +207,14 @@ def test_wires_package_has_expected_modules_and_strict_acyclic_dag() -> None:
     assert deps["hv_graph"] <= {"schema"}
     assert deps["path_verifier"] <= {"schema"}
     assert deps["analytical_cost"] <= {"schema", "body_masks", "hv_graph"}
+    assert deps["neural_outlines"] <= {"schema", "repair"}
+    assert deps["neural_cost"] <= {"schema", "profiles", "analytical_cost"}
     assert deps["terminal_seeding"] <= {"schema", "profiles", "body_masks"}
     assert deps["voronoi_kruskal"] <= {"schema", "profiles", "path_verifier"}
     assert deps["net_naming"] <= {"schema", "body_masks"}
     assert "tracer" not in deps["analytical_cost"]
+    assert "tracer" not in deps["neural_cost"]
+    assert "tracer" not in deps["neural_outlines"]
     assert "tracer" not in deps["voronoi_kruskal"]
 
 
@@ -244,7 +250,7 @@ def test_wires_package_forbids_pipeline_and_legacy_imports() -> None:
             assert node.module.split(".")[0] not in {"cv2", "scipy"}
 
     # No unnecessary deferred in-function imports inside wires/ (except optional on-demand
-    # backend.vision_model.wire_field inside tracer._resolve_wire_cost_field)
+    # backend.recognition.wires.neural_cost inside tracer._resolve_wire_cost_field)
     for py_file in sorted(WIRES_DIR.glob("*.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
@@ -256,7 +262,7 @@ def test_wires_package_forbids_pipeline_and_legacy_imports() -> None:
                             if isinstance(sub, ast.ImportFrom)
                             else ",".join(a.name for a in sub.names)
                         )
-                        assert py_file.stem == "tracer" and mod_target == "backend.vision_model.wire_field", (
+                        assert py_file.stem == "tracer" and mod_target == "backend.recognition.wires.neural_cost", (
                             f"Unexpected deferred import {mod_target!r} in {py_file.name}:{node.name}"
                         )
 
@@ -291,8 +297,9 @@ def test_wires_import_is_isolated_in_fresh_subprocess() -> None:
 
 def test_wires_package_schema_slimness_and_retired_facades() -> None:
     assert not (REPO_ROOT / "backend" / "vector_decomp").exists()
+    assert not (REPO_ROOT / "backend" / "vision_model" / "wire_field.py").exists()
     schema_loc = len((WIRES_DIR / "schema.py").read_text(encoding="utf-8").splitlines())
-    assert 150 <= schema_loc <= 300, f"wires/schema.py should hold schema types only, got {schema_loc} LOC"
+    assert 150 <= schema_loc <= 380, f"wires/schema.py should hold schema types only, got {schema_loc} LOC"
 
     assert wires_pkg.GraphTraceResult is schema.GraphTraceResult
     assert wires_pkg.WireCostField is schema.WireCostField
@@ -366,7 +373,7 @@ def test_body_masks_cropped_mask_and_component_owner() -> None:
     _draw_body(nt, gray, r2)
 
     body_mask, el_masks, two_pin_horiz = body_masks._build_component_body_masks(
-        h, w, [r1, r2], [], _make_vg(h, w), nt, stroke_w=3.0
+        h, w, [r1, r2], [], nt, stroke_w=3.0
     )
     assert len(el_masks) == 2
     assert all(isinstance(m, body_masks._CroppedMask) for m in el_masks)
@@ -450,7 +457,7 @@ def test_net_naming_global_rail_classification_and_facade_trace_parity() -> None
     vg = _make_vg(h, w, stroke_w=3.0)
 
     # Build cost field directly and compare modular package vs legacy facade
-    body_m, _, _ = body_masks._build_component_body_masks(h, w, [r1, r2], [], vg, nt, 3.0)
+    body_m, _, _ = body_masks._build_component_body_masks(h, w, [r1, r2], [], nt, 3.0)
     cf = build_analytical_wire_cost_field(
         nt, stroke_w=3.0, comp_elements=[r1, r2], comp_body_mask=body_m, gray=gray, ocr_tokens=[tok]
     )
@@ -465,3 +472,27 @@ def test_net_naming_global_rail_classification_and_facade_trace_parity() -> None
     assert res_new.element_pin_nets == res_pkg.element_pin_nets
     assert res_new.traced_segments == res_pkg.traced_segments
     assert _pin_net(res_new, 0, "R") == _pin_net(res_new, 1, "L")
+
+
+def test_wire_field_infer_has_zero_recognition_imports_and_no_switch_lat_property() -> None:
+    """`wire_field_infer.py` is strictly pure ONNX inference (0 recognition imports),
+    and `WireCostField.no_switch_lat` uses exact `(p_cross > 0.5) & (p_junc <= 0.5)` semantics."""
+    wfi_path = REPO_ROOT / "backend" / "vision_model" / "wire_field_infer.py"
+    tree = ast.parse(wfi_path.read_text(encoding="utf-8"), filename=str(wfi_path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert "backend.recognition" not in alias.name, f"Forbidden import {alias.name!r}"
+        elif isinstance(node, ast.ImportFrom):
+            assert "backend.recognition" not in (node.module or ""), f"Forbidden import {node.module!r}"
+
+    p_cross = np.array([[0.5, 0.51], [0.9, 0.9]], dtype=np.float32)
+    p_junc = np.array([[0.0, 0.50], [0.51, 0.49]], dtype=np.float32)
+    z = np.zeros((2, 2), dtype=np.float32)
+    b = np.zeros((2, 2), dtype=np.bool_)
+    cf = WireCostField(
+        cost_h=z, cost_v=z, cost_d=z, p_junc=p_junc, p_cross=p_cross,
+        ink_support=z, text_mask_lat=b, comp_body_lat=b, origin_hw=(4, 4), stride=2,
+    )
+    expected = np.array([[False, True], [False, True]], dtype=np.bool_)
+    np.testing.assert_array_equal(cf.no_switch_lat, expected)

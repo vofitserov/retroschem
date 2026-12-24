@@ -323,7 +323,7 @@ def test_real_tiles_dotted_dashed_suppression_across_three_brands():
         gray8, bin8, *_ = _preprocess_vintage_image(cv2.imread(str(p8)), opts)
         dd8 = detect_dotted_dashed_outlines(bin8)
         assert dd8.counts_by_kind["dash_dot"] >= 3
-        from backend.vision_model.wire_field import detect_neural_outlines
+        from backend.recognition.wires.neural_outlines import detect_neural_outlines
 
         dd8_nn = detect_neural_outlines(bin8, gray=gray8)
         assert dd8_nn is not None and len(dd8_nn.border_segments) >= 3

@@ -63,26 +63,14 @@ def test_recognition_submodules_have_canonical_homes():
 
 
 def test_tracer_and_router_injection_hooks_survive_split(monkeypatch):
-    """Explicit `detect_dotted_fn` injection and `bind_transistor_fn` hook work directly
-    on `wires.tracer` and `layout.router`, while retired 1D heuristic is not exposed."""
-    from backend.recognition.wires.repair import empty_dotted_dashed_result
+    """`bind_transistor_fn` hook works directly on `layout.router`, while retired
+    1D heuristic and dead `detect_dotted_fn` hook are not exposed on `wires.tracer`."""
+    import inspect
 
     assert not hasattr(wire_tracer, "detect_dotted_dashed_outlines")
+    assert "detect_dotted_fn" not in inspect.signature(wire_tracer.trace_pin_connectivity).parameters
 
-    # 1. Explicit detect_dotted_fn hook
-    called_dd = {"n": 0}
-
-    def spy_dd(binary, *args, **kwargs):
-        called_dd["n"] += 1
-        return empty_dotted_dashed_result(binary.shape)
-
-    blank = np.zeros((120, 160), dtype=np.uint8)
-    wire_tracer.trace_pin_connectivity(
-        blank, VectorGraph(width=160, height=120, avg_stroke_width=2.0), [], detect_dotted_fn=spy_dd
-    )
-    assert called_dd["n"] == 1
-
-    # 2. bind_transistor_fn hook
+    # 1. bind_transistor_fn hook
     called_tx = {"n": 0}
     real_bind = layout_placement._bind_transistor_pins
 

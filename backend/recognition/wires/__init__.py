@@ -7,6 +7,8 @@ Acyclic intra-package DAG:
   - ``body_masks``: component body masks, pin exclusion, GND validation, blocking masks
   - ``hv_graph``: H/V axis stroke runs and 4-way crossing vs. junction classification
   - ``analytical_cost``: isolated Stage-1 analytical ``WireCostField`` builder
+  - ``neural_outlines``: Stage-3 6-channel neural outline track & mask extraction (lazy ML boundary)
+  - ``neural_cost``: Stage-3 hybrid neural + analytical ``WireCostField`` fusion (lazy ML boundary)
   - ``terminal_seeding``: pin, rim, ext_port, ground, net-flag, and border seeding
   - ``path_verifier``: 4-invariant candidate wire-path verifier
   - ``voronoi_kruskal``: 2-layer CSR graph, Voronoi Dijkstra, Kruskal MST, rescue passes

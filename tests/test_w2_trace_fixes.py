@@ -54,12 +54,6 @@ def test_layer4_reuses_layer1_dotted_detection_without_rerunning(monkeypatch):
     assert np.count_nonzero(dd.mask) > 0
     clean_binary = np.where((binary > 0) & (dd.mask == 0), 255, 0).astype(np.uint8)
 
-    calls = {"count": 0}
-
-    def spy_detect(*args, **kwargs):
-        calls["count"] += 1
-        return detect_dotted_dashed_outlines(*args, **kwargs)
-
     vg = VectorGraph(
         width=480,
         height=320,
@@ -73,27 +67,11 @@ def test_layer4_reuses_layer1_dotted_detection_without_rerunning(monkeypatch):
         dotted_mask=dd.mask,
         dotted_tracks=dd.tracks,
         dotted_counts=dd.counts_by_kind,
-        detect_dotted_fn=spy_detect,
         prune_unanchored_segments=False,
     )
-    assert calls["count"] == 0, f"Expected 0 redundant dotted detections in Layer 4, got {calls['count']}"
     assert res.dotted_counts == dd.counts_by_kind
     # Dashed track at y=80 must not leak into traced H segments
     for seg in res.traced_segments:
-        if seg.orient == "H":
-            assert abs(0.5 * (seg.y1 + seg.y2) - 80.0) > 6.0
-
-    # Fallback: direct caller without dotted_tracks runs injected detector cleanly
-    res_fallback = trace_pin_connectivity(
-        binary,
-        VectorGraph(width=480, height=320, avg_stroke_width=2.0),
-        [],
-        detect_dotted_fn=spy_detect,
-        prune_unanchored_segments=False,
-    )
-    assert calls["count"] == 1
-    assert any(res_fallback.dotted_counts.values())
-    for seg in res_fallback.traced_segments:
         if seg.orient == "H":
             assert abs(0.5 * (seg.y1 + seg.y2) - 80.0) > 6.0
 
@@ -261,7 +239,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
         )
 
     comp_body_mask, el_masks, two_pin = _build_component_body_masks(
-        h, w, elements, [], vg, solid, stroke_w=2.0
+        h, w, elements, [], solid, stroke_w=2.0
     )
 
     assert len(el_masks) == len(elements) == 40

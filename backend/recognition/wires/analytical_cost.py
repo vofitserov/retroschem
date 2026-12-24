@@ -375,9 +375,6 @@ def build_analytical_wire_cost_field(
     core_bar_mask: Optional[np.ndarray] = None,
     dotted_mask: Optional[np.ndarray] = None,
     solid_bin: Optional[np.ndarray] = None,
-    dt: Optional[np.ndarray] = None,
-    dot_bin: Optional[np.ndarray] = None,
-    dt_dot: Optional[np.ndarray] = None,
 ) -> WireCostField:
     """Build Stage 1's zero-ML analytical ``WireCostField`` at lattice resolution ``(lh, lw)``."""
     h, w = no_text_bin.shape[:2]
@@ -385,7 +382,6 @@ def build_analytical_wire_cost_field(
     lh = (h + stride - 1) // stride
     lw = (w + stride - 1) // stride
 
-    _ = (dt, dot_bin, dt_dot)  # retained in signature for backward compatibility
     if solid_bin is None:
         solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
 

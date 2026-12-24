@@ -46,22 +46,35 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 _ZERO_DEFERRED_MODULES: Tuple[str, ...] = (
     "backend/ocr/text_remover.py",
     "backend/recognition/wires/analytical_cost.py",
+    "backend/recognition/wires/neural_cost.py",
+    "backend/recognition/wires/neural_outlines.py",
     "backend/recognition/report/vectorizer.py",
     "backend/recognition/verifiers/transistor_arrow.py",
     "backend/recognition/wires/repair.py",
     "backend/recognition/report/modules.py",
     "backend/vision_model/polarity_tta.py",
+    "backend/vision_model/wire_field_infer.py",
+    "backend/vision_model/tile_planner.py",
+    "backend/vision_model/tile_stitcher.py",
+    "backend/vision_model/tiler.py",
 )
 
 _ALL_CLEANED_IMPORT_NAMES: Tuple[str, ...] = (
     "backend.ocr.text_remover",
     "backend.recognition.wires.analytical_cost",
+    "backend.recognition.wires.neural_cost",
+    "backend.recognition.wires.neural_outlines",
     "backend.recognition.wires.tracer",
     "backend.recognition.report.vectorizer",
     "backend.recognition.verifiers.transistor_arrow",
     "backend.recognition.wires.repair",
     "backend.recognition.report.modules",
+    "backend.vision_model.onnx_runtime",
     "backend.vision_model.polarity_tta",
+    "backend.vision_model.wire_field_infer",
+    "backend.vision_model.tile_planner",
+    "backend.vision_model.tile_stitcher",
+    "backend.vision_model.tiler",
 )
 
 
@@ -94,12 +107,12 @@ def test_cleaned_modules_have_zero_deferred_imports(rel_path: str) -> None:
 
 
 def test_tracer_only_defers_optional_wire_field_ml_hook() -> None:
-    """`tracer.py` keeps ONLY the cycle-free lazy `backend.vision_model.wire_field` import."""
+    """`tracer.py` keeps ONLY the cycle-free lazy `backend.recognition.wires.neural_cost` import."""
     found = _find_deferred_imports(REPO_ROOT / "backend/recognition/wires/tracer.py")
     assert len(found) == 1
     fn_name, _, mod_target = found[0]
     assert fn_name == "_resolve_wire_cost_field"
-    assert mod_target == "backend.vision_model.wire_field"
+    assert mod_target == "backend.recognition.wires.neural_cost"
 
 
 def test_cleaned_modules_import_acyclically_in_fresh_subprocesses() -> None:
@@ -255,7 +268,7 @@ def test_analytical_cost_field_skips_dead_dt_and_preserves_fallback_contract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`build_analytical_wire_cost_field` computes distanceTransform only once (on despeckled wire mask)
-    while accepting legacy `dt=` kwarg, and `RETROSCHEM_WIRE_FIELD=off` routes analytically."""
+    and `RETROSCHEM_WIRE_FIELD=off` routes analytically."""
     h, w = 200, 320
     nt = np.zeros((h, w), dtype=np.uint8)
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -269,7 +282,7 @@ def test_analytical_cost_field_skips_dead_dt_and_preserves_fallback_contract(
     cv2.line(gray, (92, 100), (228, 100), 20, 3)
 
     vg = VectorGraph(width=w, height=h, avg_stroke_width=3.0)
-    body, _, _ = body_masks_mod._build_component_body_masks(h, w, [r1, r2], [], vg, nt, stroke_w=3.0)
+    body, _, _ = body_masks_mod._build_component_body_masks(h, w, [r1, r2], [], nt, stroke_w=3.0)
 
     dt_calls = {"count": 0}
     orig_dt = cv2.distanceTransform
@@ -280,23 +293,12 @@ def test_analytical_cost_field_skips_dead_dt_and_preserves_fallback_contract(
 
     monkeypatch.setattr(analytical_cost_mod.cv2, "distanceTransform", _spy_dt)
 
-    # Without passing dt=, only ONE distanceTransform (dt_wire) should execute
+    # Only ONE distanceTransform (dt_wire) should execute
     cf = build_analytical_wire_cost_field(
         nt, stroke_w=3.0, comp_elements=[r1, r2], comp_body_mask=body, gray=gray
     )
     assert dt_calls["count"] == 1
     assert isinstance(cf, WireCostField)
-
-    # Backward-compatible `dt=` kwarg is still accepted cleanly
-    cf_compat = build_analytical_wire_cost_field(
-        nt,
-        stroke_w=3.0,
-        comp_elements=[r1, r2],
-        comp_body_mask=body,
-        gray=gray,
-        dt=np.zeros((h, w), dtype=np.float32),
-    )
-    assert np.array_equal(cf.cost_h, cf_compat.cost_h)
 
     # `trace_pin_connectivity` with an injected `cost_field` must run ZERO distanceTransform calls!
     dt_calls["count"] = 0
@@ -322,7 +324,7 @@ def test_resolve_wire_cost_field_runs_heuristic_dotted_at_most_once_on_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When neural wire_field fails after heuristic dotted returns None, fallback must not re-run it."""
-    import backend.vision_model.wire_field as wf_mod
+    import backend.recognition.wires.neural_cost as nc_mod
 
     h, w = 120, 160
     nt = np.zeros((h, w), dtype=np.uint8)
@@ -338,10 +340,10 @@ def test_resolve_wire_cost_field_runs_heuristic_dotted_at_most_once_on_fallback(
 
     monkeypatch.setenv("RETROSCHEM_WIRE_FIELD", "auto")
     monkeypatch.setattr(tracer_mod, "_resolve_heuristic_dotted_mask", _spy_dotted)
-    monkeypatch.setattr(wf_mod, "is_wire_field_available", lambda: True)
-    monkeypatch.setattr(wf_mod, "is_neural_outlines_enabled", lambda: False)
+    monkeypatch.setattr(nc_mod, "is_wire_field_available", lambda: True)
+    monkeypatch.setattr(nc_mod, "is_neural_outlines_enabled", lambda: False)
     monkeypatch.setattr(
-        wf_mod, "build_neural_wire_cost_field", lambda **kw: (_ for _ in ()).throw(RuntimeError("boom"))
+        nc_mod, "build_neural_wire_cost_field", lambda **kw: (_ for _ in ()).throw(RuntimeError("boom"))
     )
 
     cf, _ = tracer_mod._resolve_wire_cost_field(
@@ -362,7 +364,6 @@ def test_resolve_wire_cost_field_runs_heuristic_dotted_at_most_once_on_fallback(
         dotted_mask=None,
         dotted_tracks=None,
         dotted_counts=None,
-        detect_dotted_fn=None,
     )
     assert isinstance(cf, WireCostField)
     assert dotted_calls["count"] == 1

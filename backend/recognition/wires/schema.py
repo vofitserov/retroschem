@@ -7,7 +7,7 @@ dependencies on sibling ``wires`` modules.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -132,6 +132,11 @@ class WireCostField:
     def shape(self) -> Tuple[int, int]:
         return (int(self.cost_h.shape[0]), int(self.cost_h.shape[1]))
 
+    @property
+    def no_switch_lat(self) -> np.ndarray:
+        """Lattice mask of bare insulated crossings where H<->V layer switching is forbidden."""
+        return (self.p_cross > 0.5) & (self.p_junc <= 0.5)
+
 
 # ---------------------------------------------------------------------------
 # Internal Tracing Data Structures
@@ -180,6 +185,51 @@ class _LatticeGraph:
     g_ink: csr_matrix  # (2*n_cells, 2*n_cells) pure-ink subgraph
     g_full: csr_matrix  # (2*n_cells, 2*n_cells) full soft-cost graph
     no_switch_lat: np.ndarray  # (lh, lw) bool
+
+
+@dataclass(frozen=True)
+class _TraceEnv:
+    """Immutable lattice/pixel geometry, masks, and cost-field bundle for one trace run."""
+
+    cf: WireCostField
+    comp_owner: np.ndarray
+    comp_body_mask: np.ndarray
+    solid_bin: np.ndarray
+    raw_solid_bin: np.ndarray
+    ink_px: np.ndarray
+    text_box_px: np.ndarray
+    blocked_px: np.ndarray
+    blocked_lat: np.ndarray
+    no_sw: np.ndarray
+    stroke_w: float
+    comp_elements: Sequence[Element] = ()
+    el_masks: Sequence[_MaskLike] = ()
+    two_pin_is_horiz: Dict[int, bool] = field(default_factory=dict)
+
+    @property
+    def origin_hw(self) -> Tuple[int, int]:
+        return self.cf.origin_hw
+
+    @property
+    def shape(self) -> Tuple[int, int]:
+        return self.cf.shape
+
+    @property
+    def stride(self) -> int:
+        return self.cf.stride
+
+
+@dataclass
+class _SolveState:
+    """Mutable connectivity solver state across Voronoi-Kruskal, pinch, and rescue passes."""
+
+    terminals: List[_Terminal]
+    uf: _IntUnionFind
+    accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]] = field(default_factory=list)
+    term_connected: Set[int] = field(default_factory=set)
+    stats: Dict[str, int] = field(default_factory=dict)
+    pin_seed_nodes: Set[int] = field(default_factory=set)
+    pin_seed_side: Dict[int, Optional[str]] = field(default_factory=dict)
 
 
 class _IntUnionFind(UnionFind[int]):
@@ -235,6 +285,7 @@ _POLARIZED_2PIN_TYPES: frozenset[str] = frozenset({"polcap", "diode", "zener", "
 _DIR_VECS: Dict[str, Tuple[float, float]] = {
     "L": (-1.0, 0.0), "R": (1.0, 0.0), "T": (0.0, -1.0), "B": (0.0, 1.0),
 }
+_OPPOSITE_SIDE: Dict[str, str] = {"L": "R", "R": "L", "T": "B", "B": "T"}
 
 _INF_COST: float = 1e4
 _BODY_COST: float = 1e5
@@ -283,10 +334,13 @@ __all__ = [
     "_LatticeGraph",
     "_MaskLike",
     "_OCR_BRIDGE_COST",
+    "_OPPOSITE_SIDE",
     "_POLARIZED_2PIN_TYPES",
     "_SYMMETRIC_2PIN_TYPES",
+    "_SolveState",
     "_TRANSISTOR_TYPES",
     "_Terminal",
+    "_TraceEnv",
     "_VISION_PIN_TO_LTSPICE",
     "compute_lattice_stride",
     "lat_to_px",

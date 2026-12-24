@@ -85,7 +85,7 @@ def test_background_layer_masks_dotted_outline_and_keeps_crossing_wires_solid():
     # Solid horizontal wire crossing the vertical dashed outline at y=188
     cv2.line(gray, (240, 188), (416, 188), 0, 2)
 
-    from backend.vision_model.wire_field import detect_neural_outlines
+    from backend.recognition.wires.neural_outlines import detect_neural_outlines
 
     binary = (gray < 128).astype(np.uint8) * 255
     dd = detect_neural_outlines(binary, gray=gray)

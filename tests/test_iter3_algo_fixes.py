@@ -101,7 +101,7 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
 
     # Body mask must use the triangle polygon, leaving C307's center strictly unmasked
     body_mask, _, _ = _build_component_body_masks(
-        h, w, [tri_ic], [], VectorGraph(width=w, height=h), clean_bin, 3.0
+        h, w, [tri_ic], [], clean_bin, 3.0
     )
     assert body_mask[144, 532] == 0, "Triangular IC body mask swallowed neighbor C307!"
     assert body_mask[300, 300] > 0, "Triangular IC interior should be masked"
@@ -260,7 +260,7 @@ def test_varres_uses_axial_body_mask_without_blocking_wiper_rim_walk():
         ],
     )
     mask, el_masks, two_pin = _build_component_body_masks(
-        h, w, [vr], [], VectorGraph(width=w, height=h), solid, 2.0
+        h, w, [vr], [], solid, 2.0
     )
     assert np.count_nonzero(el_masks[0]) > 0 and mask[120, 120] == 255
     assert mask[120, 79] == 0 and mask[120, 160] == 0

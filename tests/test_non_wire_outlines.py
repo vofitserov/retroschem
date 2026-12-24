@@ -564,7 +564,7 @@ def test_6ch_directional_soft_blocking_blocks_divider_preserves_crossing_wire(mo
     """
     from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
-    from backend.vision_model.wire_field import build_neural_wire_cost_field
+    from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
 
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
     h, w = 320, 420
@@ -670,7 +670,7 @@ def test_6ch_prevents_heuristic_dotted_mask_false_positive_q13(monkeypatch):
     """
     from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
-    from backend.vision_model.wire_field import build_neural_wire_cost_field
+    from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
 
     h, w = 280, 240
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -738,7 +738,7 @@ def test_extract_neural_outline_tracks_and_mask_external_ports_and_shield_boxes(
         _extract_dashed_shield_boxes,
         detect_and_annotate_magnetic_groups,
     )
-    from backend.vision_model.wire_field import extract_neural_outline_tracks_and_mask
+    from backend.recognition.wires.neural_outlines import extract_neural_outline_tracks_and_mask
 
     h, w = 520, 680
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -835,7 +835,7 @@ def test_6ch_horizontal_outline_blocks_horiz_preserves_vertical_crossing(monkeyp
     """
     from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
-    from backend.vision_model.wire_field import build_neural_wire_cost_field
+    from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
 
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
     h, w = 320, 400
@@ -915,7 +915,7 @@ def test_tiled_full_sheet_6ch_seam_stitching_and_preview():
     import base64
 
     from backend.recognition.report import build_sheet_previews as _build_sheet_previews
-    from backend.vision_model.wire_field import extract_neural_outline_tracks_and_mask
+    from backend.recognition.wires.neural_outlines import extract_neural_outline_tracks_and_mask
 
     h, w = 400, 600
     bgr = np.full((h, w, 3), 255, dtype=np.uint8)
@@ -963,7 +963,7 @@ def test_extract_tiled_layered_end_to_end_6ch_stitching_zero_extra_onnx(monkeypa
     import backend.recognition.pipeline as rec_pipeline
     import backend.vision_model.detector as det_mod
     import backend.vision_model.tiler as tiler_mod
-    import backend.vision_model.wire_field as wf
+    import backend.vision_model.wire_field_infer as wf
     from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
     from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
 
