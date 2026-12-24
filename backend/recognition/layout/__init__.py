@@ -1,12 +1,23 @@
 """CAD Schematic Grid Placement and Corridor-Guided Orthogonal Steiner A* Routing.
 
-Strictly separates pre-routing component placement (`placement.py`) from pure
-obstacle-aware A* net routing, wire cleanup, junction dot emission, and net
-labeling (`router.py`):
-  - `placement`: `GridPlacementResult`, `place_components_on_grid`, `SchPt`
-  - `router`: `NetRouteSpec`, `AStarRouteResult`, `GridPt`,
-    `route_schematic_nets_astar`, `route_placed_components`,
-    `project_trace_to_schematic_grid`, `enforce_strictly_connected_wires`
+Strictly layered acyclic DAG inside ``backend/recognition/layout/``:
+  - ``pin_binding`` (Layer 0): 2-pin axis/polarity alignment, 8-way transistor
+    chirality + inline-pin binding, IC/crystal/axial+side/Hungarian pin assignment,
+    and border-clipped partial component reconciliation.
+  - ``planar`` (Layer 0): planar wire coalescing, ``_GridWireIndex``,
+    ``enforce_strictly_connected_wires``, ``_emit_clean_same_net_junctions``,
+    and ``_ElbowStraightener``.
+  - ``placement`` (Layer 1 -> ``pin_binding``): wire-track clustering & alignment,
+    collision/overlap separation, ``GridPlacementResult``, ``place_components_on_grid``,
+    ``SchPt``.
+  - ``astar`` (Layer 1 -> ``planar``): ``CorridorDistanceField``, 2-layer H/V
+    occupancy grid, obstacle index, ``NetRouteSpec``, ``AStarRouteResult``,
+    ``GridPt``, ``route_schematic_nets_astar``.
+  - ``labels`` (Layer 2 -> ``planar``, ``placement``): ground, net-flag,
+    split-cluster, and floating-custom-pin label emission + short filtering.
+  - ``router`` (Layer 3 -> ``placement``, ``astar``, ``planar``, ``labels``):
+    ``route_placed_components``, ``project_trace_to_schematic_grid``, and full
+    backward-compatible re-exports.
 """
 
 from __future__ import annotations
@@ -18,6 +29,7 @@ from .placement import (
 )
 from .router import (
     AStarRouteResult,
+    CorridorDistanceField,
     GridPt,
     NetRouteSpec,
     enforce_strictly_connected_wires,
@@ -28,6 +40,7 @@ from .router import (
 
 __all__ = [
     "AStarRouteResult",
+    "CorridorDistanceField",
     "GridPlacementResult",
     "GridPt",
     "NetRouteSpec",

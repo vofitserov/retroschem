@@ -42,7 +42,11 @@ from backend.recognition.layout import (
     route_placed_components,
     route_schematic_nets_astar,
 )
+from backend.recognition.layout import astar as layout_astar
+from backend.recognition.layout import labels as layout_labels
+from backend.recognition.layout import pin_binding as layout_pin_binding
 from backend.recognition.layout import placement as layout_placement
+from backend.recognition.layout import planar as layout_planar
 from backend.recognition.layout import router as layout_router
 from backend.recognition.stages import s6_layout
 from backend.recognition.ports.nn_ports import ExternalPort
@@ -87,9 +91,28 @@ def _find_deferred_imports(path: Path) -> List[Tuple[str, int]]:
 # ---------------------------------------------------------------------------
 
 
+def _parse_layout_internal_deps(path: Path) -> set[str]:
+    """Return intra-package submodule stems imported by `path` inside `backend.recognition.layout`."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    deps: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if node.level == 1 and mod:
+                deps.add(mod.split(".")[0])
+            elif node.level == 0 and mod.startswith("backend.recognition.layout."):
+                deps.add(mod.split(".")[3])
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("backend.recognition.layout."):
+                    deps.add(alias.name.split(".")[3])
+    return deps
+
+
 def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
     """`backend/recognition/layout/` must have zero forbidden imports, zero deferred
-    in-function imports, and strict one-way `router -> placement` dependency."""
+    in-function imports, and a strict acyclic intra-package DAG with placement
+    isolated from routing, netlist, and wire/junction/label models."""
     forbidden = (
         "cv_pipeline",
         "vector_decomp.layers",
@@ -105,7 +128,15 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
         "grid_router",
     )
     py_files = sorted(LAYOUT_DIR.glob("*.py"))
-    assert [p.name for p in py_files] == ["__init__.py", "placement.py", "router.py"]
+    assert [p.name for p in py_files] == [
+        "__init__.py",
+        "astar.py",
+        "labels.py",
+        "pin_binding.py",
+        "placement.py",
+        "planar.py",
+        "router.py",
+    ]
 
     for path in py_files:
         imports = _parse_imports(path)
@@ -115,13 +146,32 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
         deferred = _find_deferred_imports(path)
         assert not deferred, f"{path.name} has deferred in-function imports: {deferred}"
 
-    # placement.py must NEVER depend on router.py, netlist, or wire/junction/label models
-    placement_imports = _parse_imports(LAYOUT_DIR / "placement.py")
-    for imp in placement_imports:
-        assert "router" not in imp, f"placement.py must not import router: {imp!r}"
-        assert "backend.netlist" not in imp, f"placement.py must not import netlist: {imp!r}"
-        for wire_model in ("WireModel", "JunctionModel", "NetLabelModel"):
-            assert wire_model not in imp, f"placement.py must not import {wire_model}: {imp!r}"
+    # Strict acyclic intra-package DAG: exact allowed dependency edges per submodule
+    allowed_dag = {
+        "pin_binding": set(),
+        "planar": set(),
+        "placement": {"pin_binding"},
+        "astar": {"planar"},
+        "labels": {"planar", "placement"},
+        "router": {"placement", "planar", "astar", "labels"},
+        "__init__": {"placement", "router"},
+    }
+    topo_order = ["pin_binding", "planar", "placement", "astar", "labels", "router", "__init__"]
+    topo_rank = {name: idx for idx, name in enumerate(topo_order)}
+    for stem, allowed in allowed_dag.items():
+        deps = _parse_layout_internal_deps(LAYOUT_DIR / f"{stem}.py")
+        assert deps <= allowed, f"{stem}.py has disallowed intra-layout deps: {deps - allowed}"
+        for dep in deps:
+            assert topo_rank[dep] < topo_rank[stem], f"DAG cycle/back-edge: {stem} -> {dep}"
+
+    # placement.py & pin_binding.py must NEVER depend on routing, netlist, or wire/junction/label models
+    for plc_name in ("placement.py", "pin_binding.py"):
+        plc_imports = _parse_imports(LAYOUT_DIR / plc_name)
+        for imp in plc_imports:
+            for bad_route in ("router", "planar", "astar", "labels", "backend.netlist"):
+                assert bad_route not in imp, f"{plc_name} must not import {bad_route}: {imp!r}"
+            for wire_model in ("WireModel", "JunctionModel", "NetLabelModel"):
+                assert wire_model not in imp, f"{plc_name} must not import {wire_model}: {imp!r}"
 
     # s6_layout.py imports directly from backend.recognition.layout, not graph_tracer/grid_router
     s6_imports = _parse_imports(S6_LAYOUT_PATH)
@@ -162,36 +212,64 @@ def test_layout_import_is_isolated_in_fresh_subprocess():
 
 
 def test_canonical_module_ownership_placement_vs_router():
-    """All component-mutation helpers belong to `placement.py`; all pure routing, wire
-    cleanup, junction, and label helpers belong to `router.py`."""
-    placement_owned = (
-        layout_placement.place_components_on_grid,
-        layout_placement._align_component_orientations_to_trace,
-        layout_placement._bind_transistor_pins,
-        layout_placement._align_components_to_wire_tracks,
-        layout_placement._reconcile_partial_border_components,
-        layout_placement._resolve_grid_pin_collisions,
-        layout_placement._separate_overlapping_2pin_bodies,
-        layout_placement._index_projected_pins,
-        layout_placement._assign_component_pin_nets,
-        layout_placement._build_snapped_wire_tracks,
-    )
-    for fn in placement_owned:
-        assert fn.__module__ == "backend.recognition.layout.placement", f"{fn.__name__} in {fn.__module__}"
+    """Each layout submodule owns its canonical responsibilities while `placement.py` and
+    `router.py` re-export all backward-compatible symbols with exact identity."""
+    canonical_owners = {
+        "backend.recognition.layout.placement": (
+            layout_placement.place_components_on_grid,
+            layout_placement._align_components_to_wire_tracks,
+            layout_placement._resolve_grid_pin_collisions,
+            layout_placement._separate_overlapping_2pin_bodies,
+            layout_placement._index_projected_pins,
+            layout_placement._build_snapped_wire_tracks,
+        ),
+        "backend.recognition.layout.pin_binding": (
+            layout_placement._align_component_orientations_to_trace,
+            layout_placement._bind_transistor_pins,
+            layout_placement._reconcile_partial_border_components,
+            layout_placement._assign_component_pin_nets,
+        ),
+        "backend.recognition.layout.planar": (
+            layout_router.enforce_strictly_connected_wires,
+            layout_router._GridWireIndex,
+            layout_router._ElbowStraightener,
+            layout_router._emit_clean_same_net_junctions,
+            layout_router._merge_1d_intervals,
+            layout_router._planarize_net_segments,
+            layout_router._reconstruct_maximal_wires,
+        ),
+        "backend.recognition.layout.labels": (
+            layout_router._LabelEmitter,
+            layout_router._drop_net_merging_labels,
+            layout_router._choose_emit_net_names,
+            layout_router._emit_ground_labels,
+            layout_router._emit_net_flag_labels,
+            layout_router._label_split_net_clusters,
+            layout_router._label_floating_custom_pins,
+        ),
+        "backend.recognition.layout.astar": (
+            layout_router.CorridorDistanceField,
+            layout_router._CorridorField,
+            layout_router.route_schematic_nets_astar,
+            layout_router._astar_connect_to_terminal,
+            layout_router._route_single_net_steiner,
+        ),
+        "backend.recognition.layout.router": (
+            layout_router.route_placed_components,
+            layout_router.project_trace_to_schematic_grid,
+            layout_router._verify_zero_cross_net_shorts,
+        ),
+    }
+    for expected_mod, objs in canonical_owners.items():
+        for obj in objs:
+            assert obj.__module__ == expected_mod, f"{obj.__name__} in {obj.__module__}, expected {expected_mod}"
 
-    router_owned = (
-        layout_router.route_schematic_nets_astar,
-        layout_router.route_placed_components,
-        layout_router.project_trace_to_schematic_grid,
-        layout_router.enforce_strictly_connected_wires,
-        layout_router._GridWireIndex,
-        layout_router._ElbowStraightener,
-        layout_router._LabelEmitter,
-        layout_router._emit_clean_same_net_junctions,
-        layout_router._verify_zero_cross_net_shorts,
-    )
-    for obj in router_owned:
-        assert obj.__module__ == "backend.recognition.layout.router", f"{obj.__name__} in {obj.__module__}"
+    assert layout_placement._bind_transistor_pins is layout_pin_binding._bind_transistor_pins
+    assert layout_router.enforce_strictly_connected_wires is layout_planar.enforce_strictly_connected_wires
+    assert layout_router._LabelEmitter is layout_labels._LabelEmitter
+    assert layout_router.route_schematic_nets_astar is layout_astar.route_schematic_nets_astar
+    assert layout_router.CorridorDistanceField is layout_astar.CorridorDistanceField
+    assert layout_astar._CorridorField is layout_astar.CorridorDistanceField
 
 
 def _build_separation_fixture() -> Tuple[GraphTraceResult, List[Element], List[ComponentModel]]:
