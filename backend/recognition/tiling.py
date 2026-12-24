@@ -367,11 +367,17 @@ def plan_tiles(
     coarse_ncb: List[Tuple[int, int, int, int]] = []
     ic_cores_px: List[Tuple[int, int, int, int]] = []
     if detector is not None and len(active) > 1:
-        coarse_vr, plan = _tiler_mod.detect_large_schematic_tiled(bgr, detector, plan=plan)
-        coarse_ncb = _tiler_mod.detect_non_circuit_blocks(plan, coarse_vr)
-        ic_cores_px = _plan_dedicated_ic_cores(
-            coarse_vr, coarse_ncb, inner_bx_px, inner_by_px, plan.tile_size, est_sym, W, H
-        )
+        try:
+            coarse_vr, plan = _tiler_mod.detect_large_schematic_tiled(bgr, detector, plan=plan)
+            coarse_ncb = _tiler_mod.detect_non_circuit_blocks(plan, coarse_vr)
+            ic_cores_px = _plan_dedicated_ic_cores(
+                coarse_vr, coarse_ncb, inner_bx_px, inner_by_px, plan.tile_size, est_sym, W, H
+            )
+        except Exception as exc:
+            ctx.degrade("plan_tiles", "coarse tiled vision pre-scan failed", exc=exc)
+            coarse_vr = None
+            coarse_ncb = []
+            ic_cores_px = []
 
     tile_specs: List[TileSpec] = []
     skipped_ncb = 0
@@ -502,7 +508,6 @@ def perceive_tile(
     W_work: Optional[int] = None,
     H_work: Optional[int] = None,
     ocr_engine: Any = None,
-    skip_global_assign: bool = True,
     get_detector_fn: Optional[Callable[[], Any]] = None,
 ) -> TileResult:
     """Execute perception stages `s1..s3` (+ tile `s4_outlines` 6-ch probs) on one tile.
@@ -565,7 +570,8 @@ def perceive_tile(
                     ctx=ctx,
                     get_detector_fn=get_detector_fn,
                 )
-                # Phase-1 Experiment 4a: Reconcile OCR types ahead of wire tracing
+                # Component-anchored OCR rescues + lightweight pre-wire type reconciliation
+                # (full OCR value/RefDes association runs ONCE globally in Stage 7 `s7_values`).
                 pre_annotated_counts: Optional[Tuple[int, int]] = None
                 if cfg.enable_ocr and comp_layer.elements:
                     ordered_for_ocr = sorted(
@@ -693,7 +699,8 @@ def perceive_tile(
             cw = max(0, min(gx1 - gx0, w - lx0))
             ch = max(0, min(gy1 - gy0, h - ly0))
 
-            # Tile-local component-anchored OCR rescues
+            # Tile-local component-anchored OCR rescues + lightweight pre-wire type check
+            # (full global RefDes/value association runs ONCE on the stitched sheet in s7_values).
             if tile_cfg.enable_ocr and comp.elements:
                 circuit_els = [el for el in comp.elements if el.comp_type != "ext_port"]
                 s3_components.reconcile_pre_wire_ocr_types(
@@ -703,34 +710,11 @@ def perceive_tile(
                     circuit_els,
                     is_dense_sheet=dense,
                     core_bbox_px=(lx0, ly0, lx0 + cw, ly0 + ch),
-                    skip_global_assign=skip_global_assign,
                     ctx=child_ctx,
                 )
 
-        # Strip single-hue colored annotations & run per-tile magnetic grouping for core_bar_mask
+        # Strip single-hue colored annotations (magnetic grouping runs ONCE globally in s5_wires)
         wire_no_text_bin = s5_wires.strip_red_annotation_ink(text.no_text_binary, bg.orig_bgr, bg.stroke_width)
-
-        core_bar_mask: Optional[np.ndarray] = None
-        if sum(1 for el in comp.elements if el.comp_type in ("ind", "ind_tapped")) >= 2:
-            core_ink_bin = bg.orig_binary
-            if (
-                text.text_mask is not None
-                and text.text_mask.shape == core_ink_bin.shape
-                and np.any(text.text_mask)
-            ):
-                core_ink_bin = core_ink_bin.copy()
-                core_ink_bin[text.text_mask > 0] = 0
-            mag_grouping, _ = s5_wires.apply_magnetic_grouping_and_sync_taps(
-                comp.elements,
-                None,
-                binary=core_ink_bin,
-                dotted_mask=bg.dotted_mask,
-                dotted_tracks=bg.dotted_tracks,
-                ocr_tokens=text.tokens,
-                bgr=bg.orig_bgr,
-                stroke_w=bg.stroke_width,
-            )
-            core_bar_mask = mag_grouping.core_bar_mask
 
     vres = comp.vision_res
     plus_marks_global: List[Dict[str, Any]] = []
@@ -758,7 +742,7 @@ def perceive_tile(
         else None
     )
     dotted_core = _crop_core_mask(bg.dotted_mask, ly0, lx0, ch, cw)
-    core_bar_core = _crop_core_mask(core_bar_mask, ly0, lx0, ch, cw)
+    core_bar_core: Optional[np.ndarray] = None
 
     probs_core: Optional[np.ndarray] = None
     if bg.neural_probs_u8 is not None and ch > 0 and cw > 0 and h > 0 and w > 0:
@@ -836,7 +820,6 @@ def perceive_tiles(
         return [res], 1, time.perf_counter() - t0
 
     cfg = ctx.config
-    skip_tile_global_ocr = bool(cfg.enable_ocr and cfg.tiled_ocr_mode == "full")
     n_workers = (
         max_workers
         or int(cfg.tiled_workers or 0)
@@ -865,7 +848,6 @@ def perceive_tiles(
             W_work=W_work,
             H_work=H_work,
             ocr_engine=ocr_workers[ts.idx % len(ocr_workers)],
-            skip_global_assign=skip_tile_global_ocr,
             get_detector_fn=get_detector_fn,
         )
 
@@ -1526,9 +1508,7 @@ def stitch_tiles(
 
     global_no_text_bin = np.zeros((H_work, W_work), dtype=np.uint8)
     global_dotted_mask = np.zeros((H_work, W_work), dtype=np.uint8)
-    global_core_bar_mask = np.zeros((H_work, W_work), dtype=np.uint8)
     has_dotted_mask = False
-    has_core_bar_mask = False
     global_dotted_counts: Dict[str, int] = defaultdict(int)
     tile_stats: List[Dict[str, Any]] = []
 
@@ -1545,12 +1525,6 @@ def stitch_tiles(
                 has_dotted_mask = True
             elif tr.is_ic_tile:
                 global_dotted_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = 0
-            cb_c = tr.masks.core_bar_core
-            if cb_c is not None:
-                global_core_bar_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = cb_c
-                has_core_bar_mask = True
-            elif tr.is_ic_tile:
-                global_core_bar_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = 0
         # Drop per-tile raster refs immediately (keep `probs_core` for s4_outlines.stitch_sheet_outlines)
         tr.masks.no_text_core = None
         tr.masks.dotted_core = None
@@ -1721,14 +1695,17 @@ def stitch_tiles(
                 and max(el.bbox[2] * inv_r, el.bbox[3] * inv_r) >= 350.0
             ]
             if big_ic_boxes:
-                gray_native = work_gray if (W_work == W and H_work == H) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-                extra_ic_toks = s3_components.ocr_oversized_ic_tokens(
-                    gray_native, bgr, big_ic_boxes, sheet_tokens, ctx=ctx
-                )
-                if extra_ic_toks:
-                    sheet_tokens = _dedupe_sheet_tokens(
-                        tile_results, tile_specs, W, H, non_circuit_blocks, extra_tokens=extra_ic_toks
+                try:
+                    gray_native = work_gray if (W_work == W and H_work == H) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                    extra_ic_toks = s3_components.ocr_oversized_ic_tokens(
+                        gray_native, bgr, big_ic_boxes, sheet_tokens, ctx=ctx
                     )
+                    if extra_ic_toks:
+                        sheet_tokens = _dedupe_sheet_tokens(
+                            tile_results, tile_specs, W, H, non_circuit_blocks, extra_tokens=extra_ic_toks
+                        )
+                except Exception as exc:
+                    ctx.degrade("stitch_tiles", "global oversized IC OCR failed", exc=exc)
 
     global_tokens_work = _scale_tokens_to_work(sheet_tokens, R_eff)
     global_net_flags = s5_wires.build_rail_and_port_flags(global_tokens_work, global_external_ports)
@@ -1778,7 +1755,7 @@ def stitch_tiles(
         vector_graph=global_vg,
         no_text_bin=global_no_text_bin,
         dotted_mask=global_dotted_mask,
-        core_bar_mask=global_core_bar_mask,
+        core_bar_mask=None,
         work_bgr=work_bgr,
         work_gray=work_gray,
         stroke_width=float(median_stroke_w),
@@ -1796,7 +1773,6 @@ def stitch_tiles(
         "global_yolo_crossings": global_yolo_crossings,
         "paste_order": paste_order,
         "has_dotted_mask": has_dotted_mask,
-        "has_core_bar_mask": has_core_bar_mask,
         "tile_stats": tile_stats,
         "plan": plan,
     }

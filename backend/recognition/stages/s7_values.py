@@ -1,26 +1,40 @@
-"""Stage 7 — Global OCR Labeling, RefDes/Value Association & Pin-Preserving Type Refinement.
+"""Stage 7 — Unified Global OCR Labeling, RefDes/Value Association & Pin-Preserving Type Refinement.
 
-Unifies the 1-tile labeling pass (`label_circuit_from_layers`) and multi-tile sheet
-OCR association (`associate_sheet_ocr`) behind a single stage module (Phase 2 will
-merge both into one global pass under its own regression gate).
+Provides ONE global OCR labeling pass (`label_sheet_components`) shared cleanly
+by both single-tile (`label_circuit_from_layers`) and multi-tile (`associate_sheet_ocr`)
+sheets:
+  - Runs component-anchored rescues once if not already run in Stage 3
+  - Runs ONE global proximity OCR association pass (`annotate_elements_with_ocr` for
+    single-tile, `annotate_large_sheet_elements` + borderline reconciliation for multi-tile)
+  - Applies pin-preserving type/rotation updates, collision-free RefDes assignment,
+    vintage value/SPICE model normalization, IC pin net binding, and unmatched notes
+  - Routes recoverable OCR failures through `ctx.degrade("s7_values", ...)`
 """
 
 from __future__ import annotations
 
+from collections import Counter
+import copy
+import logging
 import math
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from backend.models import ComponentModel, NetLabelModel, TextNoteModel, WireModel
+from backend.ocr import associate as _ocr_associate
+from backend.ocr import classify as _ocr_classify
 from backend.ocr import large_sheet as _ocr_large_sheet
 from backend.ocr import subscript_refdes as _ocr_subscript
 from backend.recognition.core import StageContext
 from backend.recognition.stages.s2_ocr import TextLayer
-from backend.recognition.stages.s3_components import ComponentsLayer, reconcile_pre_wire_ocr_types
+from backend.recognition.stages.s3_components import (
+    ComponentsLayer,
+    rescue_component_anchored_tokens,
+)
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import LineLayer, merge_element_annotations
 from backend.vector_decomp.ic_pin_extractor import bind_traced_nets_to_ic_pins
-from backend.vector_decomp.schema import DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vintage_library import (
     GRID_SIZE,
@@ -31,6 +45,9 @@ from backend.vintage_library import (
     normalize_vintage_value,
     snap_to_grid,
 )
+from backend.vision_model.fusion import _reconcile_borderline_classes_with_ocr
+
+_log = logging.getLogger(__name__)
 
 _MODEL_FROM_PART_TYPES = frozenset(
     {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"}
@@ -243,95 +260,53 @@ def update_component_type_preserving_pins(
 _update_component_type_preserving_pins = update_component_type_preserving_pins
 
 
-def label_circuit_from_layers(
-    bg_layer: BackgroundLayer,
-    text_layer: TextLayer,
-    comp_layer: ComponentsLayer,
-    line_layer: LineLayer,
+def _finalize_labeled_components(
+    components: List[ComponentModel],
+    element_pairs: Sequence[Tuple[ComponentModel, DetectedElement]],
+    ext_port_pairs: Sequence[Tuple[ComponentModel, DetectedElement]],
+    tokens: Sequence[AnnotatedTextToken],
+    wires: Optional[List[WireModel]],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
     *,
-    enable_ocr: bool = True,
-    is_dense_sheet: bool = False,
-    search_radius: float = 95.0,
-    core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
-    skip_global_assign: bool = False,
-    _pre_annotated_counts: Optional[Tuple[int, int]] = None,
-    ctx: Optional[StageContext] = None,
-) -> Tuple[List[ComponentModel], List[NetLabelModel], List[TextNoteModel], Dict[str, Any]]:
-    """Stage 7 (1-tile): Proximity OCR circuit labeling strictly preserving routed pin coordinates."""
-    comp_elements = line_layer.comp_elements
-    circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
-    components = line_layer.components
-
-    rescued_vertical_count = 0
-    types_refined = 0
-
-    if _pre_annotated_counts is not None:
-        rescued_vertical_count, types_refined = _pre_annotated_counts
-    elif enable_ocr and circuit_elements:
-        rescued_vertical_count, _ = reconcile_pre_wire_ocr_types(
-            bg_layer,
-            text_layer,
-            comp_layer,
-            circuit_elements,
-            is_dense_sheet=is_dense_sheet,
-            search_radius=search_radius,
-            core_bbox_px=core_bbox_px,
-            skip_global_assign=skip_global_assign,
-            ctx=ctx,
-        )
-        if skip_global_assign:
-            for comp, el in zip(components, comp_elements):
-                if comp.type == "ext_port":
-                    ann_ep = merge_element_annotations(el)
-                    ref_ep = (el.refdes or "").strip()
-                    if ref_ep and ann_ep.get("refdes_source") == "ocr":
-                        comp.refdes = ref_ep
-                        ann_ep["refdes_source"] = "ocr"
-                    else:
-                        comp.refdes = ""
-                        ann_ep["refdes_source"] = "none"
-                    comp.value = (el.value or ann_ep.get("pin_number") or ann_ep.get("port_label") or "").strip()
-                    comp.annotations = ann_ep
-            bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
-            return components, line_layer.labels, [], {
-                "refdes_assigned": 0,
-                "labeled_refdes": 0,
-                "unlabeled_refdes": len(components),
-                "values_assigned": 0,
-                "part_numbers_assigned": 0,
-                "types_refined": 0,
-                "vertical_tokens_rescued": rescued_vertical_count,
-                "tokens_used": 0,
-                "tokens_total": len(text_layer.tokens),
-                "notes_emitted": 0,
-            }
-
+    preserve_existing_annotations: bool = False,
+    prior_types_refined: int = 0,
+    rescued_vertical_count: int = 0,
+    emit_notes: bool = True,
+) -> Tuple[List[TextNoteModel], Dict[str, Any]]:
+    """
+    Single shared component-labeling finalizer for both 1-tile and multi-tile sheets:
+      1. Pin-preserving type/rotation sync (`update_component_type_preserving_pins`)
+      2. External port RefDes/value normalization
+      3. Collision-free RefDes assignment (`assign_collision_free_refdes`)
+      4. SPICE model, vintage value normalization & `refdes_source`/`value_source` tags
+      5. Unmatched `TextNoteModel` emission & summary statistics
+    """
+    types_refined = int(prior_types_refined)
     refdes_assigned = 0
     values_assigned = 0
     part_numbers_assigned = 0
 
     valid_pairs: List[Tuple[ComponentModel, DetectedElement, Any]] = []
-    ext_port_pairs: List[Tuple[ComponentModel, DetectedElement]] = []
-    for comp, el in zip(components, comp_elements):
-        if comp.type == "ext_port":
-            ext_port_pairs.append((comp, el))
-            continue
+    for comp, el in element_pairs:
         prev_type = comp.type
+        new_rot = el.rotation
         if (
             comp.type in TRANSISTOR_TYPES
             and el.comp_type in TRANSISTOR_TYPES
             and (not comp.custom_pins or is_inline_transistor(comp))
         ):
-            el.rotation = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
-        if el.comp_type != comp.type or el.rotation != comp.rotation:
-            update_component_type_preserving_pins(comp, el.comp_type, el.rotation, wires=line_layer.wires)
+            new_rot = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
+            el.rotation = new_rot
+        if el.comp_type != comp.type or new_rot != comp.rotation:
+            update_component_type_preserving_pins(comp, el.comp_type, new_rot, wires=wires)
+            el.comp_type = comp.type
+            el.rotation = comp.rotation
             if comp.type != prev_type:
                 types_refined += 1
 
         sym = SYMBOL_LIBRARY.get(comp.type)
-        if not sym:
-            continue
-        valid_pairs.append((comp, el, sym))
+        if sym is not None:
+            valid_pairs.append((comp, el, sym))
 
     for comp, el in ext_port_pairs:
         ann_ep = merge_element_annotations(el)
@@ -347,7 +322,7 @@ def label_circuit_from_layers(
 
     resolved_refs = _ocr_subscript.assign_collision_free_refdes([(el, sym.prefix) for _, el, sym in valid_pairs])
 
-    for (comp, el, sym), (refdes, refdes_source, dup_orig) in zip(valid_pairs, resolved_refs):
+    for (comp, el, _sym), (refdes, refdes_source, dup_orig) in zip(valid_pairs, resolved_refs):
         if refdes_source == "ocr" and refdes and refdes.strip():
             final_refdes = refdes.strip()
             final_source = "ocr"
@@ -359,7 +334,11 @@ def label_circuit_from_layers(
         comp.refdes = final_refdes
 
         part_number = el.part_number.strip() if el.part_number else None
-        ann = merge_element_annotations(el)
+        if preserve_existing_annotations:
+            ann = dict(comp.annotations or {})
+            ann.update(merge_element_annotations(el))
+        else:
+            ann = merge_element_annotations(el)
         ann["refdes_source"] = final_source
         if dup_orig:
             ann.setdefault("orig_refdes", dup_orig)
@@ -390,17 +369,16 @@ def label_circuit_from_layers(
         comp.part_number = part_number
         comp.annotations = ann
 
-    bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
-
     unmatched_notes: List[TextNoteModel] = []
-    note_id = 1
-    for tok in text_layer.tokens:
-        if tok.assigned_element_id is not None:
-            continue
-        if tok.role in ("refdes", "value", "part_number", "multi_refdes"):
-            lx, ly = line_layer.px_to_sch(tok.cx, tok.cy)
-            unmatched_notes.append(TextNoteModel(id=f"n{note_id}", text=tok.text, x=lx, y=ly, is_spice=False))
-            note_id += 1
+    if emit_notes:
+        note_id = 1
+        for tok in tokens:
+            if tok.assigned_element_id is not None:
+                continue
+            if tok.role in ("refdes", "value", "part_number", "multi_refdes"):
+                lx, ly = px_to_sch(tok.cx, tok.cy)
+                unmatched_notes.append(TextNoteModel(id=f"n{note_id}", text=tok.text, x=lx, y=ly, is_spice=False))
+                note_id += 1
 
     unlabeled_refdes = max(0, len(valid_pairs) - refdes_assigned)
     labeling_stats = {
@@ -411,39 +389,117 @@ def label_circuit_from_layers(
         "part_numbers_assigned": part_numbers_assigned,
         "types_refined": types_refined,
         "vertical_tokens_rescued": rescued_vertical_count,
-        "tokens_used": sum(1 for t in text_layer.tokens if t.assigned_element_id is not None),
-        "tokens_total": len(text_layer.tokens),
+        "tokens_used": sum(1 for t in tokens if t.assigned_element_id is not None),
+        "tokens_total": len(tokens),
         "notes_emitted": len(unmatched_notes),
     }
+    return unmatched_notes, labeling_stats
 
-    return components, list(line_layer.labels), unmatched_notes, labeling_stats
+
+def _refresh_text_layer_token_counts(text_layer: TextLayer) -> None:
+    cat_c: Counter[str] = Counter()
+    dir_c: Counter[str] = Counter()
+    for t in text_layer.tokens:
+        if not t.category:
+            t.category = _ocr_classify.classify_token_category(t)
+        cat_c[t.category] += 1
+        dir_c[t.direction] += 1
+    text_layer.counts_by_category = dict(cat_c)
+    text_layer.counts_by_direction = dict(dir_c)
 
 
-def associate_sheet_ocr(
-    components: List[ComponentModel],
-    wire_models: List[WireModel],
-    sheet_tokens: List[Any],
-    RS: float,
-    mode: str,
+def label_sheet_components(
     *,
-    offset: float = _DEFAULT_GRID_OFFSET,
-) -> Tuple[List[Any], List[TextNoteModel]]:
-    """Stage 7 (multi-tile): Sheet-global OCR association (`annotate_large_sheet_elements`)."""
-    from backend.vision_model.fusion import _reconcile_borderline_classes_with_ocr
+    components: List[ComponentModel],
+    wires: List[WireModel],
+    tokens: List[AnnotatedTextToken],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    comp_elements: Optional[List[DetectedElement]] = None,
+    is_tiled: bool = False,
+    enable_ocr: bool = True,
+    search_radius: float = 95.0,
+    prior_types_refined: int = 0,
+    rescued_vertical_count: int = 0,
+    ctx: Optional[StageContext] = None,
+) -> Tuple[List[AnnotatedTextToken], List[TextNoteModel], Dict[str, Any]]:
+    """
+    Unified Stage-7 global OCR labeling pass shared by BOTH single-tile and multi-tile
+    sheets. Executes ONE global association pass (`annotate_elements_with_ocr` for
+    single-tile, `annotate_large_sheet_elements` + borderline reconciliation for
+    multi-tile) followed by `_finalize_labeled_components`.
+    """
+    if not is_tiled:
+        assert comp_elements is not None, "Single-tile label_sheet_components requires comp_elements"
+        circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
+        tokens_out = list(tokens)
+        if enable_ocr and circuit_elements:
+            tokens_work = copy.deepcopy(tokens_out)
+            try:
+                annotated_elements, tokens_out, _ = _ocr_associate.annotate_elements_with_ocr(
+                    circuit_elements,
+                    tokens_work,
+                    search_radius=search_radius,
+                )
+                el_by_id = {e.id: e for e in annotated_elements}
+                for i, el in enumerate(circuit_elements):
+                    src_el = (
+                        el_by_id.get(el.id)
+                        if el.id
+                        else (annotated_elements[i] if i < len(annotated_elements) else None)
+                    )
+                    if src_el is not None and src_el is not el:
+                        el.comp_type = src_el.comp_type
+                        el.rotation = src_el.rotation
+                        el.refdes = src_el.refdes
+                        el.value = src_el.value
+                        el.part_number = src_el.part_number
+                        el.annotations = dict(src_el.annotations)
+                        el.ports = list(src_el.ports)
+            except Exception as exc:
+                if ctx is not None:
+                    ctx.degrade("s7_values", "OCR element association failed", exc=exc)
+                else:
+                    _log.warning("s7_values.label_sheet_components: OCR association failed", exc_info=True)
 
-    if not sheet_tokens or mode == "off":
-        return sheet_tokens, []
+        circuit_pairs = [(c, el) for c, el in zip(components, comp_elements) if c.type != "ext_port"]
+        ext_port_pairs = [(c, el) for c, el in zip(components, comp_elements) if c.type == "ext_port"]
+        notes, stats = _finalize_labeled_components(
+            components,
+            circuit_pairs,
+            ext_port_pairs,
+            tokens_out,
+            wires,
+            px_to_sch,
+            preserve_existing_annotations=False,
+            prior_types_refined=prior_types_refined,
+            rescued_vertical_count=rescued_vertical_count,
+        )
+        return tokens_out, notes, stats
 
-    circuit_indices: List[int] = []
-    elements: List[DetectedElement] = []
-    for idx, comp in enumerate(components):
+    # Multi-tile global labeling pass (single unified sheet-wide pass)
+    if not enable_ocr or not tokens:
+        return tokens, [], {
+            "refdes_assigned": 0,
+            "labeled_refdes": 0,
+            "unlabeled_refdes": sum(1 for c in components if c.type != "ext_port"),
+            "values_assigned": 0,
+            "part_numbers_assigned": 0,
+            "types_refined": prior_types_refined,
+            "vertical_tokens_rescued": rescued_vertical_count,
+            "tokens_used": 0,
+            "tokens_total": len(tokens),
+            "notes_emitted": 0,
+        }
+
+    circuit_pairs_mt: List[Tuple[ComponentModel, DetectedElement]] = []
+    elements_mt: List[DetectedElement] = []
+    for comp in components:
         if comp.type == "ext_port" or not comp.source_bbox or len(comp.source_bbox) != 4:
             continue
         bx, by, bw, bh = (int(v) for v in comp.source_bbox)
         ann = dict(comp.annotations or {})
-        if mode == "full":
-            for k in ("token_roles", "shared_legend", "ocr_confidence", "orig_refdes"):
-                ann.pop(k, None)
+        for k in ("token_roles", "shared_legend", "ocr_confidence", "orig_refdes"):
+            ann.pop(k, None)
         el = DetectedElement(
             id=comp.id,
             comp_type=comp.type,
@@ -454,94 +510,171 @@ def associate_sheet_ocr(
             confidence=float(comp.confidence or 0.8),
             annotations=ann,
         )
-        circuit_indices.append(idx)
-        elements.append(el)
+        circuit_pairs_mt.append((comp, el))
+        elements_mt.append(el)
 
-    if not elements:
+    if not elements_mt:
+        return tokens, [], {
+            "refdes_assigned": 0,
+            "labeled_refdes": 0,
+            "unlabeled_refdes": 0,
+            "values_assigned": 0,
+            "part_numbers_assigned": 0,
+            "types_refined": prior_types_refined,
+            "vertical_tokens_rescued": rescued_vertical_count,
+            "tokens_used": 0,
+            "tokens_total": len(tokens),
+            "notes_emitted": 0,
+        }
+
+    sheet_tokens_out = list(tokens)
+    try:
+        _ocr_large_sheet.reconcile_polcap_diode_spatial(elements_mt, sheet_tokens_out)
+        elements_mt, sheet_tokens_out, _ = _ocr_large_sheet.annotate_large_sheet_elements(
+            elements_mt, sheet_tokens_out
+        )
+        _reconcile_borderline_classes_with_ocr(elements_mt)
+    except Exception as exc:
+        if ctx is not None:
+            ctx.degrade("s7_values", "global sheet OCR association failed", exc=exc)
+        else:
+            _log.warning("s7_values.label_sheet_components: global sheet OCR association failed", exc_info=True)
+        return sheet_tokens_out, [], {
+            "refdes_assigned": 0,
+            "labeled_refdes": 0,
+            "unlabeled_refdes": len(elements_mt),
+            "values_assigned": 0,
+            "part_numbers_assigned": 0,
+            "types_refined": prior_types_refined,
+            "vertical_tokens_rescued": rescued_vertical_count,
+            "tokens_used": 0,
+            "tokens_total": len(sheet_tokens_out),
+            "notes_emitted": 0,
+        }
+
+    rebound_pairs = [(comp, el) for (comp, _), el in zip(circuit_pairs_mt, elements_mt)]
+    notes_mt, stats_mt = _finalize_labeled_components(
+        components,
+        rebound_pairs,
+        [],
+        sheet_tokens_out,
+        wires,
+        px_to_sch,
+        preserve_existing_annotations=True,
+        prior_types_refined=prior_types_refined,
+        rescued_vertical_count=rescued_vertical_count,
+    )
+    return sheet_tokens_out, notes_mt, stats_mt
+
+
+def label_circuit_from_layers(
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+    comp_layer: ComponentsLayer,
+    line_layer: LineLayer,
+    *,
+    enable_ocr: bool = True,
+    is_dense_sheet: bool = False,
+    search_radius: float = 95.0,
+    core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
+    skip_global_assign: bool = False,
+    _pre_annotated_counts: Optional[Tuple[int, int]] = None,
+    ctx: Optional[StageContext] = None,
+) -> Tuple[List[ComponentModel], List[NetLabelModel], List[TextNoteModel], Dict[str, Any]]:
+    """Stage 7 (1-tile): Unified global proximity OCR circuit labeling preserving routed pin coordinates."""
+    comp_elements = line_layer.comp_elements
+    circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
+    components = line_layer.components
+
+    rescued_vertical_count = int(_pre_annotated_counts[0]) if _pre_annotated_counts is not None else 0
+    prior_types_refined = int(_pre_annotated_counts[1]) if _pre_annotated_counts is not None else 0
+
+    if enable_ocr and circuit_elements:
+        if not getattr(text_layer, "_anchored_rescues_done", False):
+            rescued_vertical_count += rescue_component_anchored_tokens(
+                bg_layer,
+                text_layer,
+                comp_layer,
+                circuit_elements,
+                is_dense_sheet=is_dense_sheet,
+                core_bbox_px=core_bbox_px,
+                ctx=ctx,
+            )
+        if skip_global_assign:
+            for comp, el in zip(components, comp_elements):
+                if comp.type == "ext_port":
+                    ann_ep = merge_element_annotations(el)
+                    ref_ep = (el.refdes or "").strip()
+                    if ref_ep and ann_ep.get("refdes_source") == "ocr":
+                        comp.refdes = ref_ep
+                        ann_ep["refdes_source"] = "ocr"
+                    else:
+                        comp.refdes = ""
+                        ann_ep["refdes_source"] = "none"
+                    comp.value = (el.value or ann_ep.get("pin_number") or ann_ep.get("port_label") or "").strip()
+                    comp.annotations = ann_ep
+            bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
+            return components, list(line_layer.labels), [], {
+                "refdes_assigned": 0,
+                "labeled_refdes": 0,
+                "unlabeled_refdes": len(components),
+                "values_assigned": 0,
+                "part_numbers_assigned": 0,
+                "types_refined": prior_types_refined,
+                "vertical_tokens_rescued": rescued_vertical_count,
+                "tokens_used": 0,
+                "tokens_total": len(text_layer.tokens),
+                "notes_emitted": 0,
+            }
+
+    tokens_out, unmatched_notes, labeling_stats = label_sheet_components(
+        components=components,
+        wires=line_layer.wires,
+        tokens=text_layer.tokens,
+        px_to_sch=line_layer.px_to_sch,
+        comp_elements=comp_elements,
+        is_tiled=False,
+        enable_ocr=enable_ocr,
+        search_radius=search_radius,
+        prior_types_refined=prior_types_refined,
+        rescued_vertical_count=rescued_vertical_count,
+        ctx=ctx,
+    )
+    if enable_ocr and circuit_elements:
+        text_layer.tokens = tokens_out
+        _refresh_text_layer_token_counts(text_layer)
+
+    bind_traced_nets_to_ic_pins(comp_elements, components, line_layer.trace_result)
+    return components, list(line_layer.labels), unmatched_notes, labeling_stats
+
+
+def associate_sheet_ocr(
+    components: List[ComponentModel],
+    wire_models: List[WireModel],
+    sheet_tokens: List[Any],
+    RS: float,
+    mode: str = "full",
+    *,
+    offset: float = _DEFAULT_GRID_OFFSET,
+    ctx: Optional[StageContext] = None,
+) -> Tuple[List[Any], List[TextNoteModel]]:
+    """Stage 7 (multi-tile): Unified global sheet OCR association delegating to `label_sheet_components`."""
+    if not sheet_tokens or mode == "off":
         return sheet_tokens, []
 
-    _ocr_large_sheet.reconcile_polcap_diode_spatial(elements, sheet_tokens)
-    elements, sheet_tokens, _net_flags = _ocr_large_sheet.annotate_large_sheet_elements(elements, sheet_tokens)
-    _reconcile_borderline_classes_with_ocr(elements)
+    def _px_to_sch(px: float, py: float) -> Tuple[int, int]:
+        return _snap(px * RS + offset), _snap(py * RS + offset)
 
-    if mode == "fill":
-        for idx, el in zip(circuit_indices, elements):
-            comp = components[idx]
-            if comp.refdes and (comp.annotations or {}).get("refdes_source") == "ocr":
-                el.refdes = comp.refdes
-            if comp.part_number and not el.part_number:
-                el.part_number = comp.part_number
-            if comp.value and (comp.annotations or {}).get("value_source") == "ocr" and not el.value:
-                if not comp.part_number or comp.value != comp.part_number:
-                    el.value = comp.value
-
-    valid_pairs = []
-    for idx, el in zip(circuit_indices, elements):
-        comp = components[idx]
-        if mode == "full":
-            new_rot = el.rotation
-            if (
-                comp.type in TRANSISTOR_TYPES
-                and el.comp_type in TRANSISTOR_TYPES
-                and (not comp.custom_pins or is_inline_transistor(comp))
-            ):
-                new_rot = rotation_preserving_roles(comp.type, comp.rotation, el.comp_type)
-            if el.comp_type != comp.type or new_rot != comp.rotation:
-                update_component_type_preserving_pins(comp, el.comp_type, new_rot, wires=wire_models)
-                el.comp_type = comp.type
-                el.rotation = comp.rotation
-        sym = SYMBOL_LIBRARY.get(comp.type)
-        if sym is not None:
-            valid_pairs.append((comp, el, sym))
-
-    resolved_refs = _ocr_subscript.assign_collision_free_refdes([(el, sym.prefix) for _, el, sym in valid_pairs])
-    for (comp, el, _sym), (refdes, refdes_source, dup_orig) in zip(valid_pairs, resolved_refs):
-        if refdes_source == "ocr" and refdes and refdes.strip():
-            final_refdes = refdes.strip()
-            final_source = "ocr"
-        else:
-            final_refdes = ""
-            final_source = "none"
-            dup_orig = None
-        comp.refdes = final_refdes
-
-        part_number = el.part_number.strip() if el.part_number else None
-        merged_ann = dict(comp.annotations or {})
-        merged_ann.update(merge_element_annotations(el))
-        merged_ann["refdes_source"] = final_source
-        if dup_orig:
-            merged_ann.setdefault("orig_refdes", dup_orig)
-
-        model_name: Optional[str] = merged_ann.get("spice_model")
-        if not model_name and part_number:
-            if part_number in VINTAGE_MODELS or comp.type in _MODEL_FROM_PART_TYPES:
-                model_name = part_number
-
-        if el.value:
-            value = normalize_vintage_value(el.value, comp.type)
-            if comp.type == "polcap" and re.fullmatch(r"\d+(?:\.\d+)?", value):
-                value = f"{value}u"
-            merged_ann["value_source"] = "ocr"
-        elif part_number:
-            value = part_number
-            merged_ann["value_source"] = "ocr"
-        else:
-            value = ""
-            merged_ann["value_source"] = "none"
-
-        comp.value = value
-        comp.model = model_name
-        comp.part_number = part_number
-        comp.annotations = merged_ann
-
-    notes: List[TextNoteModel] = []
-    for tok in sheet_tokens:
-        if tok.assigned_element_id is not None:
-            continue
-        if tok.role in ("refdes", "value", "part_number", "multi_refdes"):
-            lx, ly = _snap(tok.cx * RS + offset), _snap(tok.cy * RS + offset)
-            notes.append(TextNoteModel(id=f"n{len(notes) + 1}", text=tok.text, x=lx, y=ly, is_spice=False))
-    return sheet_tokens, notes
+    tokens_out, notes, _ = label_sheet_components(
+        components=components,
+        wires=wire_models,
+        tokens=sheet_tokens,
+        px_to_sch=_px_to_sch,
+        is_tiled=True,
+        enable_ocr=True,
+        ctx=ctx,
+    )
+    return tokens_out, notes
 
 
 __all__ = [
@@ -551,5 +684,6 @@ __all__ = [
     "_update_component_type_preserving_pins",
     "associate_sheet_ocr",
     "label_circuit_from_layers",
+    "label_sheet_components",
     "update_component_type_preserving_pins",
 ]

@@ -1,38 +1,48 @@
 """
 Hybrid Vision + Vector + OCR fusion module for RetroSchem.
 
-Fuses offline YOLOv11n-pose detections (symbols, pixel-accurate pin keypoints,
-wire junctions, and insulated 4-way wire crossings) with VectorGraph geometry and
-pixel-level verifiers into a single unified set of `DetectedElement`s +
-high-precision junctions & crossings for deterministic wire graph tracing
-(`backend/vector_decomp/graph_tracer.py`). Post-OCR borderline class
-reconciliation (`_reconcile_borderline_classes_with_ocr`) is used by the
-large-sheet pipeline.
+Splits Layer-3 fusion cleanly into:
+  1. Pure `vision_to_elements(...)`: converts offline YOLOv11n-pose detections
+     (boxes, pixel-accurate pin keypoints, junctions, crossings) into
+     `DetectedElement`s + deduplicated junctions/crossings WITHOUT touching pixel
+     buffers or running verifiers.
+  2. Configurable `VERIFIER_PIPELINE` + `run_verifiers(...)`: named, ordered
+     pixel/polarity verification steps gated by `VerifierFlags`
+     (`bjt_polarity_tta`, `diode_pixel`, `ind_tap_sides`, `polcap_plus`,
+     `junction_dot_vs_tee`).
+  3. Backward-compatible `fuse_vision_and_vector_geometry(...)` composing
+     `vision_to_elements` -> `run_verifiers`.
 """
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+import logging
+import math
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from backend.common.geometry import iou_cover_xywh
+from backend.ocr.classify import classify_text_token
+from backend.recognition.core.config import VerifierFlags
+from backend.vector_decomp import transistor_arrow as _transistor_arrow_mod
 from backend.vector_decomp.diode_verifier import (
     detect_diagonal_bridge_diodes,
     reconcile_diodes_and_polcaps_pixel,
     sync_diode_zener_rotation,
 )
-from backend.vector_decomp.ocr_annotator import classify_text_token
 from backend.vector_decomp.schema import (
     DetectedElement,
     VectorGraph,
 )
+from backend.vintage_library import transform_point, transform_side
+from backend.vision_model import detector as _detector_mod
+from backend.vision_model import polarity_tta as _polarity_tta_mod
+from backend.vision_model import tiler as _tiler_mod
 from backend.vision_model.detector import suppress_crystal_cross_class_conflicts
 from backend.vision_model.polarity_tta import part_number_overrides_polarity
-from backend.vision_model.schema import VisionDetection, VisionResult
-import logging
+from backend.vision_model.schema import VisionDetection, VisionResult, infer_port_side
 
 _log = logging.getLogger(__name__)
 
@@ -144,9 +154,7 @@ def _filter_and_dedup_vision_detections(
 
     if not collinear_ics_merged:
         # Unify any co-linear wide DIP IC box fragments (e.g. left/right halves of a 16-pin DIP)
-        from backend.vision_model.tiler import merge_collinear_ic_detections
-
-        filtered = merge_collinear_ic_detections(filtered, 0, 0)
+        filtered = _tiler_mod.merge_collinear_ic_detections(filtered, 0, 0)
 
     # Resolve cross-class crystal conflicts (vs IC/cap/polcap/opamp/ind) via shared detector helper
     filtered = suppress_crystal_cross_class_conflicts(filtered)
@@ -220,8 +228,6 @@ def compute_ind_tap_geometry(
     exit side (`"R"` = bulge side `dx=48`, `"L"` = spine side `dx=-16`), and
     world exit side (`"L"|"R"|"T"|"B"`) across all 4 rigid rotations (`R0/R90/R180/R270`).
     """
-    from backend.vintage_library import transform_point, transform_side
-
     rot = str(rotation or "R0").upper()
     if rot not in ("R0", "R90", "R180", "R270"):
         rot = "R0"
@@ -267,9 +273,6 @@ def _build_ind_ports_and_taps(
     Convert an `ind` VisionDetection's `(p0, p1, tap1, tap2)` keypoints into
     normalized ports and `coil_taps` metadata (with local R0 `"L"`/`"R"` exit sides).
     """
-    from backend.vision_model.schema import infer_port_side
-    from backend.vintage_library import transform_point
-
     rot = str(det.rotation or "R0").upper()
     if rot not in ("R0", "R90", "R180", "R270"):
         rot = "R90" if det.bbox[2] > det.bbox[3] * 1.15 else "R0"
@@ -394,7 +397,6 @@ def _refine_ind_tap_sides_pixel(
     """
     if binary is None or binary.size == 0:
         return
-    from backend.vintage_library import transform_point, transform_side
 
     bin_u8 = (binary > 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]
@@ -965,7 +967,7 @@ def _attach_vision_cap_plus_marks(
     return {"attached": attached, "promoted": promoted}
 
 
-def _fuse_junctions_and_crossings_typed(
+def _dedup_junctions_and_crossings(
     vision_res: Optional[VisionResult],
     vg: VectorGraph,
     *,
@@ -973,19 +975,16 @@ def _fuse_junctions_and_crossings_typed(
     cross_conf_thresh: float = 0.28,
     cap_plus_suppress_conf: float = 0.35,
     cap_plus_suppress_radius_px: float = 14.0,
-    binary: Optional[np.ndarray] = None,
 ) -> Tuple[
-    List[Tuple[float, float, float]],
-    List[Tuple[float, float, float]],
     List[Tuple[float, float, float]],
     List[Tuple[float, float, float]],
 ]:
     """
-    Deduplicate YOLO-predicted junctions & insulated crossings into conflict-free
-    `(all_junctions, dot_junctions, t_junctions, plain_crossings)`.
+    Pure NN junction & insulated crossing deduplication (zero pixel access).
 
     Suppresses any YOLO `junction` or `crossing` within `14px` of a confident YOLO
-    `cap_plus` detection (`conf >= 0.35`).
+    `cap_plus` detection (`conf >= 0.35`), then resolves overlapping junction/crossing
+    pairs by confidence priority.
     """
     sw = max(1.0, float(vg.avg_stroke_width or 2.0))
     merge_r = max(9.0, 2.8 * sw)
@@ -1024,8 +1023,6 @@ def _fuse_junctions_and_crossings_typed(
                 crosses.append([float(vc.x), float(vc.y), float(vc.confidence)])
 
     final_juncs: List[Tuple[float, float, float]] = []
-    dot_juncs: List[Tuple[float, float, float]] = []
-    tee_juncs: List[Tuple[float, float, float]] = []
     final_crosses: List[Tuple[float, float, float]] = []
 
     suppressed_cross: Set[int] = set()
@@ -1042,24 +1039,365 @@ def _fuse_junctions_and_crossings_typed(
                     keep_j = False
                     break
         if keep_j:
-            pt = (round(jx, 2), round(jy, 2), round(float(jconf), 4))
-            final_juncs.append(pt)
-            jkind = _classify_junction_dot_vs_tee(jx, jy, binary=binary, stroke_w=sw)
-            if jkind == "dot":
-                dot_juncs.append(pt)
-            else:
-                tee_juncs.append(pt)
+            final_juncs.append((round(jx, 2), round(jy, 2), round(float(jconf), 4)))
 
     for ci, c in enumerate(crosses):
         if ci not in suppressed_cross:
             final_crosses.append((round(c[0], 2), round(c[1], 2), round(float(c[2]), 4)))
 
+    return final_juncs, final_crosses
+
+
+def _fuse_junctions_and_crossings_typed(
+    vision_res: Optional[VisionResult],
+    vg: VectorGraph,
+    *,
+    junc_conf_thresh: float = 0.28,
+    cross_conf_thresh: float = 0.28,
+    cap_plus_suppress_conf: float = 0.35,
+    cap_plus_suppress_radius_px: float = 14.0,
+    binary: Optional[np.ndarray] = None,
+) -> Tuple[
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+]:
+    """
+    Deduplicate YOLO-predicted junctions & insulated crossings into conflict-free
+    `(all_junctions, dot_junctions, t_junctions, plain_crossings)`.
+
+    Suppresses any YOLO `junction` or `crossing` within `14px` of a confident YOLO
+    `cap_plus` detection (`conf >= 0.35`).
+    """
+    final_juncs, final_crosses = _dedup_junctions_and_crossings(
+        vision_res,
+        vg,
+        junc_conf_thresh=junc_conf_thresh,
+        cross_conf_thresh=cross_conf_thresh,
+        cap_plus_suppress_conf=cap_plus_suppress_conf,
+        cap_plus_suppress_radius_px=cap_plus_suppress_radius_px,
+    )
+    sw = max(1.0, float(vg.avg_stroke_width or 2.0))
+    dot_juncs: List[Tuple[float, float, float]] = []
+    tee_juncs: List[Tuple[float, float, float]] = []
+    for pt in final_juncs:
+        jkind = _classify_junction_dot_vs_tee(pt[0], pt[1], binary=binary, stroke_w=sw)
+        if jkind == "dot":
+            dot_juncs.append(pt)
+        else:
+            tee_juncs.append(pt)
     return final_juncs, dot_juncs, tee_juncs, final_crosses
+
+
+# ---------------------------------------------------------------------------
+# Pure Vision-to-Elements Conversion & Named Verifier Pipeline
+# ---------------------------------------------------------------------------
+
+
+def _has_vision_payload(vision_res: Optional[VisionResult]) -> bool:
+    return (
+        vision_res is not None
+        and (
+            bool(getattr(vision_res, "model_name", ""))
+            or bool(vision_res.detections)
+            or bool(vision_res.junctions)
+            or bool(vision_res.crossings)
+            or bool(getattr(vision_res, "cap_plus_marks", None))
+        )
+    )
+
+
+def vision_to_elements(
+    vision_res: Optional[VisionResult],
+    vg: VectorGraph,
+    *,
+    vision_conf_thresh: float = 0.28,
+    junc_conf_thresh: float = 0.28,
+    cross_conf_thresh: float = 0.28,
+) -> GeometryFusionResult:
+    """
+    Pure NN conversion step: filter, cross-class-NMS, and convert `VisionResult`
+    boxes/keypoints/junctions/crossings into `DetectedElement`s + deduplicated
+    junctions & crossings WITHOUT reading pixel arrays or running pixel verifiers.
+    """
+    if not _has_vision_payload(vision_res):
+        return GeometryFusionResult(
+            elements=[],
+            junctions=[],
+            dot_junctions=[],
+            t_junctions=[],
+            crossings=[],
+            vision_active=False,
+            stats={
+                "vision_active": False,
+                "vision_accepted": 0,
+                "junctions_fused": 0,
+                "dot_junctions_fused": 0,
+                "t_junctions_fused": 0,
+                "crossings_fused": 0,
+            },
+        )
+
+    assert vision_res is not None
+
+    kept_vis = _filter_and_dedup_vision_detections(
+        vision_res.detections,
+        vg,
+        vision_conf_thresh,
+        collinear_ics_merged=bool(getattr(vision_res, "_collinear_ics_merged", False)),
+    )
+    elements: List[DetectedElement] = []
+    for idx, (det, alt) in enumerate(kept_vis, start=1):
+        el = _vision_det_to_element(det, alt)
+        el.id = f"vis_{idx}"
+        elements.append(el)
+
+    all_j, all_c = _dedup_junctions_and_crossings(
+        vision_res,
+        vg,
+        junc_conf_thresh=junc_conf_thresh,
+        cross_conf_thresh=cross_conf_thresh,
+    )
+
+    return GeometryFusionResult(
+        elements=elements,
+        junctions=all_j,
+        dot_junctions=list(all_j),
+        t_junctions=[],
+        crossings=all_c,
+        vision_active=True,
+        stats={
+            "vision_active": True,
+            "vision_model": vision_res.model_name,
+            "vision_inference_ms": round(float(vision_res.inference_ms), 2),
+            "vision_accepted": len(elements),
+            "junctions_fused": len(all_j),
+            "dot_junctions_fused": len(all_j),
+            "t_junctions_fused": 0,
+            "crossings_fused": len(all_c),
+            "cap_plus_detected": len(getattr(vision_res, "cap_plus_marks", None) or ()),
+            "cap_plus_attached": 0,
+            "cap_plus_promoted_polcaps": 0,
+        },
+    )
+
+
+@dataclass
+class VerifierContext:
+    """Mutable working state threaded through the ordered `VERIFIER_PIPELINE`."""
+
+    elements: List[DetectedElement]
+    vg: VectorGraph
+    vision_res: Optional[VisionResult] = None
+    junctions: List[Tuple[float, float, float]] = field(default_factory=list)
+    dot_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
+    t_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
+    crossings: List[Tuple[float, float, float]] = field(default_factory=list)
+    binary: Optional[np.ndarray] = None
+    gray: Optional[np.ndarray] = None
+    bgr: Optional[np.ndarray] = None
+    vision_active: bool = False
+    detector: Optional[Any] = None
+    stats: Dict[str, Any] = field(default_factory=dict)
+    executed: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class VerifierStep:
+    """Named, flag-gated verification step in `VERIFIER_PIPELINE`."""
+
+    name: str
+    fn: Callable[[VerifierContext], None]
+
+
+def _verify_bjt_polarity_tta(vctx: VerifierContext) -> None:
+    """Pixel BJT body-ring / emitter-arrow check + multi-view TTA polarity refinement."""
+    if not vctx.vision_active or vctx.gray is None:
+        return
+    _transistor_arrow_mod.annotate_transistor_pixels(vctx.elements, vctx.gray)
+    if any(el.comp_type in ("npn", "pnp") for el in vctx.elements):
+        det = vctx.detector if vctx.detector is not None else _detector_mod.get_detector()
+        _polarity_tta_mod.refine_bjt_polarity(vctx.gray, vctx.elements, det)
+
+
+def _verify_diode_pixel(vctx: VerifierContext) -> None:
+    """Recover 45° diagonal bridge diodes and pixel-verify diode/zener/polcap orientation & class."""
+    binary = vctx.binary
+    if binary is None:
+        return
+    if not vctx.vg.is_dense_sheet:
+        if vctx.vision_active:
+            non_diode_existing = [el for el in vctx.elements if el.comp_type not in _DIODE_TYPES]
+            diag_diodes = detect_diagonal_bridge_diodes(
+                binary,
+                existing_elements=non_diode_existing,
+                bgr=vctx.bgr,
+            )
+            if diag_diodes:
+                new_diag_diodes: List[DetectedElement] = []
+                for bd in diag_diodes:
+                    matched_diode: Optional[DetectedElement] = None
+                    for el in vctx.elements:
+                        if el.comp_type not in _DIODE_TYPES:
+                            continue
+                        iou_d, contain_d, _ = _bbox_metrics(bd.bbox, el.bbox)
+                        if iou_d >= 0.20 or contain_d >= 0.25:
+                            matched_diode = el
+                            break
+                    if matched_diode is not None:
+                        matched_diode.annotations["diagonal_bridge_diode"] = True
+                        matched_diode.vector_evidence["diagonal_bridge_diode"] = True
+                        if bd.annotations.get("diagonal_rot_dir"):
+                            matched_diode.annotations.setdefault(
+                                "diagonal_rot_dir", bd.annotations["diagonal_rot_dir"]
+                            )
+                        if bd.ports:
+                            matched_diode.ports = [dict(p) for p in bd.ports]
+                            matched_diode.annotations["ports"] = [dict(p) for p in bd.ports]
+                        matched_diode.rotation = bd.rotation
+                    else:
+                        new_diag_diodes.append(bd)
+
+                for idx_d, bd in enumerate(new_diag_diodes, start=1):
+                    bd.id = f"diag_{idx_d}"
+                    vctx.elements.append(bd)
+        else:
+            diag_diodes = detect_diagonal_bridge_diodes(
+                binary,
+                existing_elements=vctx.elements,
+                bgr=vctx.bgr,
+            )
+            for idx_d, bd in enumerate(diag_diodes, start=1):
+                bd.id = f"diag_{idx_d}"
+                vctx.elements.append(bd)
+
+    reconcile_diodes_and_polcaps_pixel(
+        binary,
+        vctx.elements,
+        gray=vctx.gray,
+        bgr=vctx.bgr,
+        ocr_tokens=None,
+    )
+
+
+def _verify_ind_tap_sides(vctx: VerifierContext) -> None:
+    """Probe exiting tap wire ink on borderline spine-aligned `ind` middle taps."""
+    if vctx.binary is None:
+        return
+    sw = float(getattr(vctx.vg, "avg_stroke_width", 2.4) or 2.4)
+    _refine_ind_tap_sides_pixel(vctx.binary, vctx.elements, sw)
+
+
+def _verify_polcap_plus(vctx: VerifierContext) -> None:
+    """Attach confident YOLO `cap_plus` marks to adjacent `cap`/`polcap` elements."""
+    cap_plus_stats = _attach_vision_cap_plus_marks(
+        vctx.vision_res,
+        vctx.elements,
+        binary=vctx.binary,
+        min_conf=0.35,
+    )
+    vctx.stats["cap_plus_attached"] = cap_plus_stats["attached"]
+    vctx.stats["cap_plus_promoted_polcaps"] = cap_plus_stats["promoted"]
+
+
+def _verify_junction_dot_vs_tee(vctx: VerifierContext) -> None:
+    """Classify fused junction points into filled solder `'dot'` vs 3-way `'tee'` junctions."""
+    sw = max(1.0, float(vctx.vg.avg_stroke_width or 2.0))
+    dot_j: List[Tuple[float, float, float]] = []
+    tee_j: List[Tuple[float, float, float]] = []
+    for pt in vctx.junctions:
+        jkind = _classify_junction_dot_vs_tee(pt[0], pt[1], binary=vctx.binary, stroke_w=sw)
+        if jkind == "dot":
+            dot_j.append(pt)
+        else:
+            tee_j.append(pt)
+    vctx.dot_junctions = dot_j
+    vctx.t_junctions = tee_j
+
+
+VERIFIER_PIPELINE: Tuple[VerifierStep, ...] = (
+    VerifierStep("bjt_polarity_tta", _verify_bjt_polarity_tta),
+    VerifierStep("diode_pixel", _verify_diode_pixel),
+    VerifierStep("ind_tap_sides", _verify_ind_tap_sides),
+    VerifierStep("polcap_plus", _verify_polcap_plus),
+    VerifierStep("junction_dot_vs_tee", _verify_junction_dot_vs_tee),
+)
+
+
+def run_verifiers(
+    elements: List[DetectedElement],
+    *,
+    vg: VectorGraph,
+    vision_res: Optional[VisionResult] = None,
+    junctions: Optional[Sequence[Tuple[float, float, float]]] = None,
+    crossings: Optional[Sequence[Tuple[float, float, float]]] = None,
+    binary: Optional[np.ndarray] = None,
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+    verifiers: Optional[VerifierFlags] = None,
+    vision_active: Optional[bool] = None,
+    detector: Optional[Any] = None,
+) -> GeometryFusionResult:
+    """
+    Execute the ordered `VERIFIER_PIPELINE` steps enabled by `verifiers` (all enabled
+    when `verifiers=None`) against `elements` and `junctions`.
+
+    Mutates `elements` in place and returns a `GeometryFusionResult` with verified
+    elements, separated dot/tee junctions, crossings, and verifier telemetry.
+    """
+    flags = verifiers if verifiers is not None else VerifierFlags()
+    is_vis = bool(vision_active) if vision_active is not None else _has_vision_payload(vision_res)
+    j_list = list(junctions or ())
+    c_list = list(crossings or ())
+
+    vctx = VerifierContext(
+        elements=elements,
+        vg=vg,
+        vision_res=vision_res,
+        junctions=j_list,
+        dot_junctions=list(j_list),
+        t_junctions=[],
+        crossings=c_list,
+        binary=binary,
+        gray=gray,
+        bgr=bgr,
+        vision_active=is_vis,
+        detector=detector,
+        stats={},
+    )
+
+    for step in VERIFIER_PIPELINE:
+        if bool(getattr(flags, step.name, True)):
+            step.fn(vctx)
+            vctx.executed.append(step.name)
+
+    stats: Dict[str, Any] = {
+        "junctions_fused": len(vctx.junctions),
+        "dot_junctions_fused": len(vctx.dot_junctions),
+        "t_junctions_fused": len(vctx.t_junctions),
+        "crossings_fused": len(vctx.crossings),
+        "verifiers_run": list(vctx.executed),
+    }
+    if is_vis:
+        stats["cap_plus_attached"] = int(vctx.stats.get("cap_plus_attached", 0))
+        stats["cap_plus_promoted_polcaps"] = int(vctx.stats.get("cap_plus_promoted_polcaps", 0))
+
+    return GeometryFusionResult(
+        elements=vctx.elements,
+        junctions=vctx.junctions,
+        dot_junctions=vctx.dot_junctions,
+        t_junctions=vctx.t_junctions,
+        crossings=vctx.crossings,
+        vision_active=is_vis,
+        stats=stats,
+    )
 
 
 # ---------------------------------------------------------------------------
 # Public Entry Point
 # ---------------------------------------------------------------------------
+
 
 def fuse_vision_and_vector_geometry(
     vision_res: Optional[VisionResult],
@@ -1071,176 +1409,35 @@ def fuse_vision_and_vector_geometry(
     binary: Optional[np.ndarray] = None,
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,
+    verifiers: Optional[VerifierFlags] = None,
+    detector: Optional[Any] = None,
 ) -> GeometryFusionResult:
     """
-    Layer 3 Geometry-Only Fusion: fuse YOLOv11n-pose detections + VectorGraph structural
-    metadata + pixel-verified diode/polcap & 45° bridge diodes +
-    separated dot junctions, T-junctions, and plain crossings — WITHOUT performing
-    OCR label assignment (which runs strictly in Stage 5 after LineLayer tracing).
+    Layer 3 Geometry-Only Fusion: pure `vision_to_elements(...)` followed by
+    configurable `run_verifiers(...)` (`verifiers=None` enables all verifiers).
     """
-    has_vision = (
-        vision_res is not None
-        and (
-            bool(getattr(vision_res, "model_name", ""))
-            or bool(vision_res.detections)
-            or bool(vision_res.junctions)
-            or bool(vision_res.crossings)
-            or bool(getattr(vision_res, "cap_plus_marks", None))
-        )
-    )
-
-    if not has_vision:
-        raw_elements: List[DetectedElement] = []
-        if binary is not None and not vg.is_dense_sheet:
-            diag_diodes = detect_diagonal_bridge_diodes(
-                binary,
-                existing_elements=raw_elements,
-                bgr=bgr,
-            )
-            for idx_d, bd in enumerate(diag_diodes, start=1):
-                bd.id = f"diag_{idx_d}"
-                raw_elements.append(bd)
-        if binary is not None:
-            reconcile_diodes_and_polcaps_pixel(
-                binary, raw_elements, gray=gray, bgr=bgr, ocr_tokens=None
-            )
-        all_j, dot_j, tee_j, all_c = _fuse_junctions_and_crossings_typed(
-            None,
-            vg,
-            junc_conf_thresh=junc_conf_thresh,
-            cross_conf_thresh=cross_conf_thresh,
-            binary=binary,
-        )
-        return GeometryFusionResult(
-            elements=raw_elements,
-            junctions=all_j,
-            dot_junctions=dot_j,
-            t_junctions=tee_j,
-            crossings=all_c,
-            vision_active=False,
-            stats={
-                "vision_active": False,
-                "vision_accepted": 0,
-                "junctions_fused": len(all_j),
-                "dot_junctions_fused": len(dot_j),
-                "t_junctions_fused": len(tee_j),
-                "crossings_fused": len(all_c),
-            },
-        )
-
-    assert vision_res is not None
-
-    # 1. Convert filtered & cross-class-NMS'd VisionDetections -> DetectedElements
-    kept_vis = _filter_and_dedup_vision_detections(
-        vision_res.detections,
-        vg,
-        vision_conf_thresh,
-        collinear_ics_merged=bool(getattr(vision_res, "_collinear_ics_merged", False)),
-    )
-    vis_elements: List[DetectedElement] = [
-        _vision_det_to_element(det, alt) for det, alt in kept_vis
-    ]
-    from ..vector_decomp.transistor_arrow import annotate_transistor_pixels
-    from .detector import get_detector
-    from .polarity_tta import refine_bjt_polarity
-
-    annotate_transistor_pixels(vis_elements, gray)
-    if gray is not None:
-        refine_bjt_polarity(gray, vis_elements, get_detector())
-
-    # 2. Assign deterministic unique element IDs
-    fused_elements: List[DetectedElement] = []
-    for idx, el in enumerate(vis_elements, start=1):
-        el.id = f"vis_{idx}"
-        fused_elements.append(el)
-
-    # 4b. Recover 45-degree diagonal diamond bridge rectifier diodes (e.g. Toshiba D901 M4C-41)
-    #     and propagate `diagonal_bridge_diode` metadata onto any native YOLO diode that
-    #     already covers a confirmed 45° bridge arm!
-    if binary is not None and not vg.is_dense_sheet:
-        non_diode_existing = [el for el in fused_elements if el.comp_type not in _DIODE_TYPES]
-        diag_diodes = detect_diagonal_bridge_diodes(
-            binary,
-            existing_elements=non_diode_existing,
-            bgr=bgr,
-        )
-        if diag_diodes:
-            new_diag_diodes: List[DetectedElement] = []
-            for bd in diag_diodes:
-                matched_diode: Optional[DetectedElement] = None
-                for el in fused_elements:
-                    if el.comp_type not in _DIODE_TYPES:
-                        continue
-                    iou_d, contain_d, _ = _bbox_metrics(bd.bbox, el.bbox)
-                    if iou_d >= 0.20 or contain_d >= 0.25:
-                        matched_diode = el
-                        break
-                if matched_diode is not None:
-                    matched_diode.annotations["diagonal_bridge_diode"] = True
-                    matched_diode.vector_evidence["diagonal_bridge_diode"] = True
-                    if bd.annotations.get("diagonal_rot_dir"):
-                        matched_diode.annotations.setdefault(
-                            "diagonal_rot_dir", bd.annotations["diagonal_rot_dir"]
-                        )
-                    if bd.ports:
-                        matched_diode.ports = [dict(p) for p in bd.ports]
-                        matched_diode.annotations["ports"] = [dict(p) for p in bd.ports]
-                    matched_diode.rotation = bd.rotation
-                else:
-                    new_diag_diodes.append(bd)
-
-            for idx_d, bd in enumerate(new_diag_diodes, start=1):
-                bd.id = f"diag_{idx_d}"
-                fused_elements.append(bd)
-
-    # 4c. Pure pixel-level diode/zener/polcap verification & coil tap side refinement
-    if binary is not None:
-        reconcile_diodes_and_polcaps_pixel(
-            binary,
-            fused_elements,
-            gray=gray,
-            bgr=bgr,
-            ocr_tokens=None,
-        )
-        _xtal_sw = float(getattr(vg, "avg_stroke_width", 2.4) or 2.4)
-        _refine_ind_tap_sides_pixel(binary, fused_elements, _xtal_sw)
-
-    # 4d. Attach confident native YOLO `cap_plus` polarity marks to adjacent caps/polcaps
-    cap_plus_stats = _attach_vision_cap_plus_marks(
-        vision_res,
-        fused_elements,
-        binary=binary,
-        min_conf=0.35,
-    )
-
-    # 5. Fuse YOLO + vector dot junctions, T-junctions, and plain crossings
-    all_j, dot_j, tee_j, all_c = _fuse_junctions_and_crossings_typed(
+    base = vision_to_elements(
         vision_res,
         vg,
+        vision_conf_thresh=vision_conf_thresh,
         junc_conf_thresh=junc_conf_thresh,
         cross_conf_thresh=cross_conf_thresh,
+    )
+    verified = run_verifiers(
+        base.elements,
+        vg=vg,
+        vision_res=vision_res,
+        junctions=base.junctions,
+        crossings=base.crossings,
         binary=binary,
+        gray=gray,
+        bgr=bgr,
+        verifiers=verifiers,
+        vision_active=base.vision_active,
+        detector=detector,
     )
-
-    return GeometryFusionResult(
-        elements=fused_elements,
-        junctions=all_j,
-        dot_junctions=dot_j,
-        t_junctions=tee_j,
-        crossings=all_c,
-        vision_active=True,
-        stats={
-            "vision_active": True,
-            "vision_model": vision_res.model_name,
-            "vision_inference_ms": round(float(vision_res.inference_ms), 2),
-            "vision_accepted": len(vis_elements),
-            "junctions_fused": len(all_j),
-            "dot_junctions_fused": len(dot_j),
-            "t_junctions_fused": len(tee_j),
-            "crossings_fused": len(all_c),
-            "cap_plus_detected": len(getattr(vision_res, "cap_plus_marks", None) or ()),
-            "cap_plus_attached": cap_plus_stats["attached"],
-            "cap_plus_promoted_polcaps": cap_plus_stats["promoted"],
-        },
-    )
+    merged_stats = dict(base.stats)
+    merged_stats.update(verified.stats)
+    verified.stats = merged_stats
+    return verified
 

@@ -11,14 +11,17 @@ Records per-stage timings, frozen configuration, and recoverable degradations vi
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from backend.common.geometry import auto_grid_scale
 from backend.common.scale import ensure_scale
-from backend.models import CVOptions, TextNoteModel
+from backend.models import CVOptions, ComponentModel, JunctionModel, NetLabelModel, TextNoteModel, WireModel
 from backend.recognition.core import PipelineConfig, RecognitionResult, SheetState, StageContext
 from backend.recognition.report import (
     build_compact_vector_svg,
@@ -44,7 +47,9 @@ from backend.recognition.tiling import (
     plan_tiles,
     stitch_tiles,
 )
-from backend.vintage_library import GRID_SIZE
+from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.wire_schema import GraphTraceResult
+from backend.vintage_library import GRID_SIZE, snap_to_grid
 
 _log = logging.getLogger(__name__)
 
@@ -76,6 +81,159 @@ def _resolve_detector(
         return None
 
 
+@dataclass
+class _SheetStagesOutput:
+    """Shared output of unified sheet-global Stages 5 (`s5_wires`) and 6 (`s6_layout`)."""
+
+    components: List[ComponentModel]
+    comp_elements: List[DetectedElement]
+    wires: List[WireModel]
+    junctions: List[JunctionModel]
+    labels: List[NetLabelModel]
+    trace: GraphTraceResult
+    t_trace_s: float
+    t_route_s: float
+
+
+def _run_sheet_wire_and_layout(
+    ctx: StageContext,
+    *,
+    components: List[ComponentModel],
+    comp_elements: List[DetectedElement],
+    ext_port_start_idx: int,
+    grounds: Sequence[DetectedElement],
+    external_ports: Sequence[Any],
+    yolo_junctions: Sequence[Any],
+    yolo_crossings: Sequence[Any],
+    net_flags: List[Dict[str, Any]],
+    ocr_tokens: List[AnnotatedTextToken],
+    vg: VectorGraph,
+    wire_no_text_bin: np.ndarray,
+    core_ink_bin: np.ndarray,
+    work_bgr: Optional[np.ndarray],
+    work_gray: Optional[np.ndarray],
+    stroke_width: float,
+    vg_stroke_width: float,
+    probs_u8: Optional[np.ndarray],
+    dotted_mask: Optional[np.ndarray],
+    dotted_tracks: Sequence[Tuple[str, float, float, float]],
+    dotted_counts: Dict[str, int],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    comp_body_mask: Optional[np.ndarray] = None,
+    el_masks: Optional[Any] = None,
+    release_rasters_fn: Optional[Callable[[], None]] = None,
+    rescale_annotations_r_eff: float = 1.0,
+) -> _SheetStagesOutput:
+    """
+    Unified sheet-global execution of Stage 5 (`s5_wires`) and Stage 6 (`s6_layout`)
+    shared by BOTH single-tile and multi-tile sheets:
+      - Magnetic grouping runs ONCE globally (unconditional when >= 2 `ind` elements)
+      - Cached neural `WireCostField` built from precomputed 6-ch `probs_u8`
+      - ONE global wire trace (`s5_wires.trace_wires`)
+      - Optional raster release before CAD routing
+      - ONE global CAD grid route (`s6_layout.route_schematic_grid`)
+    """
+    t_tr0 = time.perf_counter()
+    with ctx.stage("s5_wires"):
+        core_bar_mask: Optional[np.ndarray] = None
+        if sum(1 for el in comp_elements if el.comp_type in ("ind", "ind_tapped")) >= 2:
+            try:
+                _, core_bar_mask = s5_wires.apply_magnetic_grouping_and_sync_taps(
+                    comp_elements,
+                    components,
+                    binary=core_ink_bin,
+                    dotted_mask=dotted_mask,
+                    dotted_tracks=dotted_tracks,
+                    ocr_tokens=ocr_tokens,
+                    bgr=work_bgr,
+                    stroke_w=stroke_width,
+                )
+            except Exception as exc:
+                ctx.degrade("s5_wires", "magnetic grouping failed", exc=exc)
+                core_bar_mask = None
+
+        cost_field = s5_wires.build_cached_neural_cost_field(
+            bgr=work_bgr,
+            gray=work_gray,
+            no_text_bin=wire_no_text_bin,
+            elements=comp_elements,
+            grounds=grounds,
+            vg=vg,
+            probs_u8=probs_u8,
+            stroke_w=vg_stroke_width,
+            ocr_tokens=ocr_tokens,
+            yolo_junctions=yolo_junctions,
+            yolo_crossings=yolo_crossings,
+            core_bar_mask=core_bar_mask,
+            dotted_mask=dotted_mask,
+            comp_body_mask=comp_body_mask,
+            el_masks=el_masks,
+            ctx=ctx,
+        )
+
+        trace = s5_wires.trace_wires(
+            no_text_bin=wire_no_text_bin,
+            vg=vg,
+            comp_elements=comp_elements,
+            gnd_elements=grounds,
+            yolo_junctions=yolo_junctions,
+            yolo_crossings=yolo_crossings,
+            net_flags=net_flags,
+            ocr_tokens=ocr_tokens,
+            gray=work_gray,
+            bgr=work_bgr,
+            external_ports=external_ports,
+            promote_boundary_ports=True,
+            prune_unanchored_segments=True,
+            seam_margins_px=None,
+            core_bar_mask=core_bar_mask,
+            dotted_mask=dotted_mask,
+            dotted_tracks=dotted_tracks,
+            dotted_counts=dict(dotted_counts),
+            cost_field=cost_field,
+        )
+    t_trace_s = time.perf_counter() - t_tr0
+
+    del core_bar_mask, cost_field
+    if release_rasters_fn is not None:
+        release_rasters_fn()
+
+    t_rt0 = time.perf_counter()
+    with ctx.stage("s6_layout"):
+        components, comp_elements, wire_models, junction_models, labels = s6_layout.route_schematic_grid(
+            trace=trace,
+            comp_elements=comp_elements,
+            components=components,
+            net_flags=net_flags,
+            ocr_tokens=ocr_tokens,
+            px_to_sch=px_to_sch,
+            ext_port_start_idx=ext_port_start_idx,
+            seam_sch_bounds=None,
+        )
+        if rescale_annotations_r_eff != 1.0:
+            inv_r = 1.0 / rescale_annotations_r_eff
+            for comp in components:
+                ann_c = comp.annotations
+                if not isinstance(ann_c, dict):
+                    continue
+                if ann_c.get("ic_pins"):
+                    ann_c["ic_pins"] = [_shift_port_dict(ip, 0.0, 0.0, inv_r) for ip in ann_c["ic_pins"]]
+                if ann_c.get("coil_taps"):
+                    ann_c["coil_taps"] = [_shift_port_dict(tp, 0.0, 0.0, inv_r) for tp in ann_c["coil_taps"]]
+    t_route_s = time.perf_counter() - t_rt0
+
+    return _SheetStagesOutput(
+        components=components,
+        comp_elements=comp_elements,
+        wires=wire_models,
+        junctions=junction_models,
+        labels=labels,
+        trace=trace,
+        t_trace_s=t_trace_s,
+        t_route_s=t_route_s,
+    )
+
+
 def _finish_single_tile(
     ctx: StageContext,
     state: SheetState,
@@ -103,14 +261,80 @@ def _finish_single_tile(
     is_dense_sheet = bool(state.is_dense_sheet)
     h, w = binary.shape
 
-    # Stages 5 & 6: Wire tracing + CAD grid layout & routing
-    line_layer = s6_layout.extract_line_layer(
-        bg_layer,
-        text_layer,
-        comp_layer,
+    grid_scale = auto_grid_scale(comp_layer.elements, w) * float(cfg.grid_scale)
+    offset_x = float(cfg.grid_offset)
+    offset_y = float(cfg.grid_offset)
+
+    def px_to_sch(px: float, py: float) -> Tuple[int, int]:
+        return snap_to_grid(px * grid_scale + offset_x), snap_to_grid(py * grid_scale + offset_y)
+
+    components_init, comp_elements_init, ext_port_start_idx = s6_layout.build_line_layer_components(
+        comp_layer.elements,
+        comp_layer.external_ports,
+        px_to_sch=px_to_sch,
+        grid_scale=grid_scale,
+        offset_x=offset_x,
+        offset_y=offset_y,
         resize_scale=resize_scale,
-        grid_scale_mult=float(cfg.grid_scale),
-        ctx=ctx,
+    )
+
+    net_flags = s5_wires.build_rail_and_port_flags(text_layer.tokens, comp_layer.external_ports)
+    wire_no_text_bin = s5_wires.strip_red_annotation_ink(
+        text_layer.no_text_binary, bg_layer.orig_bgr, bg_layer.stroke_width
+    )
+    core_ink_bin = bg_layer.orig_binary
+    if (
+        text_layer.text_mask is not None
+        and text_layer.text_mask.shape == core_ink_bin.shape
+        and np.any(text_layer.text_mask)
+    ):
+        core_ink_bin = core_ink_bin.copy()
+        core_ink_bin[text_layer.text_mask > 0] = 0
+
+    vg_sw = max(1.0, float(getattr(comp_layer.vector_graph, "avg_stroke_width", 1.8) or 1.8))
+
+    # Stages 5 & 6: Unified global wire tracing + CAD grid layout & routing
+    sheet_out = _run_sheet_wire_and_layout(
+        ctx,
+        components=components_init,
+        comp_elements=comp_elements_init,
+        ext_port_start_idx=ext_port_start_idx,
+        grounds=comp_layer.grounds,
+        external_ports=comp_layer.external_ports,
+        yolo_junctions=comp_layer.junction_tuples,
+        yolo_crossings=comp_layer.crossing_tuples,
+        net_flags=net_flags,
+        ocr_tokens=text_layer.tokens,
+        vg=comp_layer.vector_graph,
+        wire_no_text_bin=wire_no_text_bin,
+        core_ink_bin=core_ink_bin,
+        work_bgr=bg_layer.orig_bgr,
+        work_gray=bg_layer.orig_gray,
+        stroke_width=float(bg_layer.stroke_width),
+        vg_stroke_width=vg_sw,
+        probs_u8=bg_layer.neural_probs_u8,
+        dotted_mask=bg_layer.dotted_mask,
+        dotted_tracks=bg_layer.dotted_tracks,
+        dotted_counts=bg_layer.counts_by_kind,
+        px_to_sch=px_to_sch,
+    )
+
+    merged_dotted: Dict[str, int] = dict(bg_layer.counts_by_kind)
+    for k, v in (getattr(sheet_out.trace, "dotted_counts", None) or {}).items():
+        merged_dotted[k] = max(int(merged_dotted.get(k, 0)), int(v))
+    sheet_out.trace.dotted_counts = merged_dotted
+
+    line_layer = s6_layout.LineLayer(
+        components=sheet_out.components,
+        comp_elements=sheet_out.comp_elements,
+        wires=sheet_out.wires,
+        junctions=sheet_out.junctions,
+        labels=sheet_out.labels,
+        trace_result=sheet_out.trace,
+        grid_scale=grid_scale,
+        offset_x=offset_x,
+        offset_y=offset_y,
+        px_to_sch=px_to_sch,
     )
     populate_diagnostic_vector_graph(
         comp_layer.vector_graph,
@@ -118,7 +342,7 @@ def _finish_single_tile(
         list(comp_layer.elements) + list(comp_layer.grounds),
     )
 
-    # Stage 7: Proximity circuit labeling
+    # Stage 7: ONE global proximity circuit labeling pass
     with ctx.stage("s7_values"):
         components, labels, unmatched_notes, labeling_stats = s7_values.label_circuit_from_layers(
             bg_layer,
@@ -160,8 +384,6 @@ def _finish_single_tile(
         )
 
         # Build lightweight duck-typed view for read-only report builders
-        from types import SimpleNamespace
-
         decomp_view = SimpleNamespace(
             background=bg_layer,
             text=text_layer,
@@ -263,7 +485,6 @@ def _finish_multi_tile(
     global_yolo_crossings = bundle["global_yolo_crossings"]
     paste_order = bundle["paste_order"]
     has_dotted_mask = bool(bundle["has_dotted_mask"])
-    has_core_bar_mask = bool(bundle["has_core_bar_mask"])
     tile_stats = bundle["tile_stats"]
 
     H, W = plan.native_h, plan.native_w
@@ -272,11 +493,9 @@ def _finish_multi_tile(
     RS = R_eff * S
     offset = float(cfg.grid_offset)
     grid_step = int(cfg.grid_step)
-    sheet_ocr_mode = cfg.tiled_ocr_mode
 
     assert state.no_text_bin is not None
     assert state.dotted_mask is not None
-    assert state.core_bar_mask is not None
     assert state.work_bgr is not None
     assert state.work_gray is not None
     assert state.vector_graph is not None
@@ -293,18 +512,6 @@ def _finish_multi_tile(
         offset_y=offset,
         resize_scale=R_eff,
     )
-    if cfg.enable_ocr and sheet_ocr_mode != "full":
-        for comp, el in zip(components, comp_elements):
-            if comp.type == "ext_port":
-                continue
-            if el.refdes:
-                comp.refdes = el.refdes.strip()
-                comp.annotations["refdes_source"] = "ocr"
-            if el.part_number:
-                comp.part_number = el.part_number.strip()
-            if el.value:
-                comp.value = el.value.strip()
-                comp.annotations["value_source"] = "ocr"
 
     # Stage 4 (sheet-global): Stitch per-tile 6-ch neural outlines & extract global tracks/shield boxes
     with ctx.stage("s4_outlines"):
@@ -326,113 +533,68 @@ def _finish_multi_tile(
             ctx=ctx,
         )
 
-    global_dotted_mask = outlines.dotted_mask
-    has_dotted_mask = outlines.has_dotted_mask
-    global_core_bar_mask = state.core_bar_mask
+    global_dotted_mask = outlines.dotted_mask if outlines.has_dotted_mask else None
+    global_dotted_tracks = outlines.dotted_tracks
+    if not global_dotted_tracks:
+        global_dotted_tracks = [
+            (orient, float(coord) * R_eff, float(s0) * R_eff, float(s1) * R_eff)
+            for tr in state.tile_results
+            for orient, coord, s0, s1 in (tr.dotted_tracks or ())
+        ]
+    global_dotted_counts = dict(
+        outlines.dotted_counts_override if outlines.dotted_counts_override is not None else state.dotted_counts
+    )
 
-    # Stage 5 (sheet-global): Magnetic grouping + cached neural WireCostField + ONE global wire trace
+    # Stages 5 & 6 (sheet-global): Unified magnetic grouping (ONCE) + WireCostField + wire trace + CAD route
     t_assemble = time.perf_counter() - t_assemble_start
-    t_tr0 = time.perf_counter()
-    with ctx.stage("s5_wires"):
-        if outlines.probs_u8 is not None and outlines.probs_u8.shape[0] >= 6:
-            if sum(1 for el in comp_elements if el.comp_type in ("ind", "ind_tapped")) >= 2:
-                _, merged_cb = s5_wires.apply_magnetic_grouping_and_sync_taps(
-                    comp_elements,
-                    components,
-                    binary=state.no_text_bin,
-                    dotted_mask=global_dotted_mask,
-                    dotted_tracks=outlines.dotted_tracks,
-                    ocr_tokens=state.tokens_work,
-                    bgr=state.work_bgr,
-                    stroke_w=state.stroke_width,
-                    existing_core_bar_mask=global_core_bar_mask,
-                )
-                if merged_cb is not None:
-                    global_core_bar_mask = merged_cb
-                    has_core_bar_mask = True
+    probs_u8 = outlines.probs_u8
+    outlines.probs_u8 = None
+    sheet_out = _run_sheet_wire_and_layout(
+        ctx,
+        components=components,
+        comp_elements=comp_elements,
+        ext_port_start_idx=ext_port_start_idx,
+        grounds=global_grounds,
+        external_ports=state.external_ports,
+        yolo_junctions=global_yolo_junctions,
+        yolo_crossings=global_yolo_crossings,
+        net_flags=state.net_flags,
+        ocr_tokens=state.tokens_work,
+        vg=state.vector_graph,
+        wire_no_text_bin=state.no_text_bin,
+        core_ink_bin=state.no_text_bin,
+        work_bgr=state.work_bgr,
+        work_gray=state.work_gray,
+        stroke_width=float(state.stroke_width),
+        vg_stroke_width=float(state.vg_stroke_width),
+        probs_u8=probs_u8,
+        dotted_mask=global_dotted_mask,
+        dotted_tracks=global_dotted_tracks,
+        dotted_counts=global_dotted_counts,
+        px_to_sch=px_to_sch,
+        comp_body_mask=outlines.comp_body_mask,
+        el_masks=outlines.el_masks,
+        release_rasters_fn=state.release_rasters,
+        rescale_annotations_r_eff=R_eff,
+    )
+    del probs_u8, global_dotted_mask
 
-        global_cost_field = s5_wires.build_cached_neural_cost_field(
-            bgr=state.work_bgr,
-            gray=state.work_gray,
-            no_text_bin=state.no_text_bin,
-            elements=comp_elements,
-            grounds=global_grounds,
-            vg=state.vector_graph,
-            probs_u8=outlines.probs_u8,
-            stroke_w=state.vg_stroke_width,
-            ocr_tokens=state.tokens_work,
-            yolo_junctions=global_yolo_junctions,
-            yolo_crossings=global_yolo_crossings,
-            core_bar_mask=(global_core_bar_mask if has_core_bar_mask else None),
-            dotted_mask=(global_dotted_mask if has_dotted_mask else None),
-            comp_body_mask=outlines.comp_body_mask,
-            el_masks=outlines.el_masks,
-            ctx=ctx,
-        )
-        outlines.probs_u8 = None
+    components = sheet_out.components
+    wire_models = sheet_out.wires
+    junction_models = sheet_out.junctions
+    labels = sheet_out.labels
+    global_trace = sheet_out.trace
+    t_global_trace = sheet_out.t_trace_s
+    t_global_route = sheet_out.t_route_s
 
-        global_trace = s5_wires.trace_wires(
-            no_text_bin=state.no_text_bin,
-            vg=state.vector_graph,
-            comp_elements=comp_elements,
-            gnd_elements=global_grounds,
-            yolo_junctions=global_yolo_junctions,
-            yolo_crossings=global_yolo_crossings,
-            net_flags=state.net_flags,
-            ocr_tokens=state.tokens_work,
-            gray=state.work_gray,
-            bgr=state.work_bgr,
-            external_ports=state.external_ports,
-            promote_boundary_ports=True,
-            prune_unanchored_segments=True,
-            seam_margins_px=None,
-            core_bar_mask=(global_core_bar_mask if has_core_bar_mask else None),
-            dotted_mask=(global_dotted_mask if has_dotted_mask else None),
-            dotted_tracks=outlines.dotted_tracks,
-            dotted_counts=dict(
-                outlines.dotted_counts_override if outlines.dotted_counts_override is not None else state.dotted_counts
-            ),
-            cost_field=global_cost_field,
-        )
-    t_global_trace = time.perf_counter() - t_tr0
-
-    # Release large pixel buffers immediately before CAD grid routing
-    state.release_rasters()
-    del global_dotted_mask, global_core_bar_mask, global_cost_field
-
-    # Stage 6 (sheet-global): ONE Global CAD Grid Route
-    t_rt0 = time.perf_counter()
-    with ctx.stage("s6_layout"):
-        components, comp_elements, wire_models, junction_models, labels = s6_layout.route_schematic_grid(
-            trace=global_trace,
-            comp_elements=comp_elements,
-            components=components,
-            net_flags=state.net_flags,
-            ocr_tokens=state.tokens_work,
-            px_to_sch=px_to_sch,
-            ext_port_start_idx=ext_port_start_idx,
-            seam_sch_bounds=None,
-        )
-        if R_eff != 1.0:
-            inv_r = 1.0 / R_eff
-            for comp in components:
-                ann_c = comp.annotations
-                if not isinstance(ann_c, dict):
-                    continue
-                if ann_c.get("ic_pins"):
-                    ann_c["ic_pins"] = [_shift_port_dict(ip, 0.0, 0.0, inv_r) for ip in ann_c["ic_pins"]]
-                if ann_c.get("coil_taps"):
-                    ann_c["coil_taps"] = [_shift_port_dict(tp, 0.0, 0.0, inv_r) for tp in ann_c["coil_taps"]]
-    t_global_route = time.perf_counter() - t_rt0
-
-    # Stage 7 (sheet-global): OCR association
+    # Stage 7 (sheet-global): ONE unified global OCR labeling pass
     t_post0 = time.perf_counter()
     sheet_tokens = state.tokens
     notes: List[TextNoteModel] = []
     with ctx.stage("s7_values"):
-        if cfg.enable_ocr and sheet_ocr_mode != "off":
+        if cfg.enable_ocr:
             sheet_tokens, notes = s7_values.associate_sheet_ocr(
-                components, wire_models, sheet_tokens, RS, sheet_ocr_mode, offset=offset
+                components, wire_models, sheet_tokens, RS, offset=offset, ctx=ctx
             )
 
     # Reporting (pure read-only)
@@ -528,7 +690,7 @@ def _finish_multi_tile(
         grid_scale=S,
         dense_tile_frac=plan.dense_tile_frac,
         workers=n_workers,
-        sheet_ocr_mode=sheet_ocr_mode,
+        sheet_ocr_mode="unified",
         t_plan=plan.plan_time_s,
         t_tiles=t_tiles,
         t_assemble=t_assemble,
