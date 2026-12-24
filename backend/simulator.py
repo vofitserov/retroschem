@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -86,6 +86,67 @@ class _CompiledDevice:
     params: Dict[str, Any] = None  # type: ignore[assignment]
 
 
+class _StampContext:
+    __slots__ = (
+        "A",
+        "rhs",
+        "x",
+        "gmin",
+        "source_scale",
+        "tran_dt",
+        "tran_t",
+        "prev_x",
+        "prev_cap_i",
+        "use_trap",
+    )
+
+    def __init__(
+        self,
+        A: np.ndarray,
+        rhs: np.ndarray,
+        x: np.ndarray,
+        gmin: float,
+        source_scale: float,
+        tran_dt: Optional[float],
+        tran_t: float,
+        prev_x: Optional[np.ndarray],
+        prev_cap_i: Optional[Dict[str, float]],
+        use_trap: bool,
+    ) -> None:
+        self.A = A
+        self.rhs = rhs
+        self.x = x
+        self.gmin = gmin
+        self.source_scale = source_scale
+        self.tran_dt = tran_dt
+        self.tran_t = tran_t
+        self.prev_x = prev_x
+        self.prev_cap_i = prev_cap_i
+        self.use_trap = use_trap
+
+
+class _CompileContext:
+    __slots__ = ("unconnected_keys", "magnetic_groups")
+
+    def __init__(
+        self,
+        unconnected_keys: Set[Tuple[str, str]],
+        magnetic_groups: Dict[str, Tuple[List[ComponentModel], List[Tuple[int, float]]]],
+    ) -> None:
+        self.unconnected_keys = unconnected_keys
+        self.magnetic_groups = magnetic_groups
+
+
+_TRANSISTOR_DEFAULTS: Dict[str, Tuple[str, float]] = {
+    "npn": ("2N2222", 1.0),
+    "pnp": ("2N3906", -1.0),
+    "njf": ("2N5457", 1.0),
+    "pjf": ("2N5460", -1.0),
+    "nmos": ("2N7000", 1.0),
+    "pmos": ("BS250", -1.0),
+}
+
+
 class _MNACircuit:
     def __init__(self, schematic: SchematicModel, topo: ExtractedTopology) -> None:
         self.schematic = schematic
@@ -101,227 +162,274 @@ class _MNACircuit:
         self.devices: List[_CompiledDevice] = []
         self.coupled_groups: List[Tuple[List[Tuple[int, float]], float]] = []
         self.n_branches = 0
-        unconnected_keys = {(c.id, pname) for c, pname, _ in topo.unconnected_pins}
-        magnetic_groups: Dict[str, Tuple[List[ComponentModel], List[Tuple[int, float]]]] = {}
 
+        ctx = _CompileContext(
+            unconnected_keys={(c.id, pname) for c, pname, _ in topo.unconnected_pins},
+            magnetic_groups={},
+        )
         for comp in schematic.components:
             sym = SYMBOL_LIBRARY.get(comp.type)
             if not sym:
                 continue
+            handler = self._COMPILE_HANDLERS.get(comp.type)
+            if handler is None:
+                continue
             pmap = topo.component_pin_nets.get(comp.id, {})
             ordered = sorted(sym.pins, key=lambda p: p.order)
             nodes = [self.node_to_idx.get(pmap.get(p.name, "0"), -1) for p in ordered]
+            handler(self, comp, sym, pmap, nodes, ctx)
 
-            if comp.type == "res":
-                r = parse_spice_value(comp.value)
-                r = max(1e-3, r if r and r > 0 else 10_000.0)
-                self.devices.append(_CompiledDevice(comp, nodes, val_num=r, params={}))
-            elif comp.type == "varres":
-                r = parse_spice_value(comp.value)
-                r = max(1e-3, r if r and r > 0 else 10_000.0)
-                try:
-                    w_pos = float((comp.params or {}).get("wiper", 0.5))
-                except (TypeError, ValueError):
-                    w_pos = 0.5
-                w_pos = max(1e-3, min(1.0 - 1e-3, w_pos))
-                w_net = pmap.get("W", "")
-                use_wiper = (
-                    len(nodes) >= 3
-                    and (comp.id, "W") not in unconnected_keys
-                    and w_net not in ("", "NC", pmap.get("1", ""), pmap.get("2", ""))
-                )
-                self.devices.append(
-                    _CompiledDevice(comp, nodes, val_num=r, params={"wiper": w_pos, "use_wiper": use_wiper})
-                )
-            elif comp.type in ("cap", "polcap", "varcap"):
-                c = parse_spice_value(comp.value)
-                default_c = 50e-12 if comp.type == "varcap" else 1e-7
-                c = max(1e-15, c if c and c > 0 else default_c)
-                self.devices.append(_CompiledDevice(comp, nodes, val_num=c, params={}))
-            elif comp.type == "crystal":
-                # Small-signal static holder capacitance (5pF) so AC/DC/tran simulate cleanly
-                self.devices.append(_CompiledDevice(comp, nodes, val_num=5e-12, params={}))
-            elif comp.type in ("ind", "ind_tapped"):
-                lval = parse_spice_value(comp.value)
-                lval = max(1e-12, lval if lval and lval > 0 else 1e-2)
-                mag_gid = get_magnetic_group_id(comp)
-                if is_tapped_inductor(comp):
-                    ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
-                    raw_fracs = get_tapped_ind_tap_fractions(comp)
-                    n_ord = len(ordered_taps)
-                    if len(raw_fracs) >= n_ord and n_ord > 0:
-                        paired_fracs = list(raw_fracs[:n_ord])
-                    elif n_ord == 1:
-                        paired_fracs = [raw_fracs[0] if raw_fracs else get_tapped_ind_tap_fraction(comp)]
-                    else:
-                        paired_fracs = [
-                            max(0.1, min(0.9, float(i + 1) / float(n_ord + 1)))
-                            for i in range(n_ord)
-                        ]
-                    n1_name = pmap.get("1", "")
-                    n2_name = pmap.get("2", "")
-                    active_taps: List[Tuple[str, float]] = []
-                    prev_net = n1_name
-                    for tp, tf in zip(ordered_taps, paired_fracs):
-                        tname = str(tp.get("name", "TAP"))
-                        if tname not in pmap and tname == "TAP" and "CT" in pmap:
-                            tname = "CT"
-                        tnet = pmap.get(tname, "")
-                        if (
-                            (comp.id, tname) not in unconnected_keys
-                            and tnet not in ("", "NC", n1_name, n2_name, prev_net)
-                        ):
-                            active_taps.append((tnet, tf))
-                            prev_net = tnet
-
-                    if active_taps:
-                        k_self = 0.99
-                        raw_ck = (comp.annotations or {}).get("coupling_k")
-                        if raw_ck is not None:
-                            try:
-                                kv = float(raw_ck)
-                                if 0.0 < kv < 1.0:
-                                    k_self = kv
-                            except (TypeError, ValueError):
-                                pass
-                        active_fracs = [tf for _, tf in active_taps]
-                        seg_ls, k_val = split_multi_tapped_inductance(lval, active_fracs, k=k_self)
-                        if len(seg_ls) != len(active_taps) + 1:
-                            active_fracs = [
-                                max(0.1, min(0.9, float(i + 1) / float(len(active_taps) + 1)))
-                                for i in range(len(active_taps))
-                            ]
-                            seg_ls, k_val = split_multi_tapped_inductance(lval, active_fracs, k=k_self)
-                        pts_f = [0.0, *active_fracs, 1.0]
-                        node_chain = [
-                            nodes[0],
-                            *[self.node_to_idx.get(tnet, -1) for tnet, _ in active_taps],
-                            nodes[1],
-                        ]
-                        seg_branches: List[Tuple[int, float]] = []
-                        for s_i, seg_l in enumerate(seg_ls):
-                            b_seg = self.n_nodes + self.n_branches
-                            self.n_branches += 1
-                            dt_i = max(0.05, pts_f[s_i + 1] - pts_f[s_i])
-                            self.devices.append(
-                                _CompiledDevice(
-                                    comp,
-                                    [node_chain[s_i], node_chain[s_i + 1]],
-                                    branch_idx=b_seg,
-                                    val_num=seg_l,
-                                    params={"rser": max(1e-3, 0.02 * dt_i)},
-                                )
-                            )
-                            seg_branches.append((b_seg, seg_l))
-                        if mag_gid:
-                            grp_c, grp_b = magnetic_groups.setdefault(mag_gid, ([], []))
-                            grp_c.append(comp)
-                            grp_b.extend(seg_branches)
-                        else:
-                            self.coupled_groups.append((seg_branches, k_val))
-                        continue
-                b = self.n_nodes + self.n_branches
-                self.n_branches += 1
-                self.devices.append(_CompiledDevice(comp, nodes[:2], branch_idx=b, val_num=lval, params={"rser": 0.01}))
-                if mag_gid:
-                    grp_c, grp_b = magnetic_groups.setdefault(mag_gid, ([], []))
-                    grp_c.append(comp)
-                    grp_b.append((b, lval))
-            elif comp.type == "transformer":
-                lp, ls, k = parse_transformer_value(comp.value)
-                b1 = self.n_nodes + self.n_branches
-                b2 = self.n_nodes + self.n_branches + 1
-                self.n_branches += 2
-                m = k * math.sqrt(lp * ls)
-                self.devices.append(
-                    _CompiledDevice(
-                        comp,
-                        nodes,
-                        branch_idx=b1,
-                        branch_idx2=b2,
-                        val_num=k,
-                        params={"lp": lp, "ls": ls, "m": m, "rp": 0.05, "rs": 0.05},
-                    )
-                )
-            elif comp.type == "voltage":
-                spec = parse_source_spec(comp.value, comp.params)
-                b = self.n_nodes + self.n_branches
-                self.n_branches += 1
-                self.devices.append(_CompiledDevice(comp, nodes, branch_idx=b, val_num=spec["dc"], params=spec))
-            elif comp.type == "current":
-                spec = parse_source_spec(comp.value, comp.params)
-                self.devices.append(_CompiledDevice(comp, nodes, val_num=spec["dc"], params=spec))
-            elif comp.type in ("diode", "zener"):
-                mname = (comp.model or comp.value or ("1N4733A" if comp.type == "zener" else "1N4148")).strip()
-                resolved = resolve_vintage_model(mname)
-                info = resolved[1] if resolved else None
-                if not info or info["kind"] not in ("diode", "zener"):
-                    info = VINTAGE_MODELS["1N4733A" if comp.type == "zener" else "1N4148"]
-                p = dict(info["params"])
-                p["is_zener"] = (comp.type == "zener" or info["kind"] == "zener")
-                self.devices.append(_CompiledDevice(comp, nodes, params=p))
-            elif comp.type in ("npn", "pnp"):
-                mname = (comp.model or comp.value or ("2N3906" if comp.type == "pnp" else "2N2222")).strip()
-                resolved = resolve_vintage_model(mname)
-                info = resolved[1] if resolved else None
-                if not info or info["kind"] != comp.type:
-                    info = VINTAGE_MODELS["2N3906" if comp.type == "pnp" else "2N2222"]
-                p = dict(info["params"])
-                p["pol"] = 1.0 if comp.type == "npn" else -1.0
-                self.devices.append(_CompiledDevice(comp, nodes, params=p))
-            elif comp.type in ("njf", "pjf"):
-                mname = (comp.model or comp.value or ("2N5460" if comp.type == "pjf" else "2N5457")).strip()
-                resolved = resolve_vintage_model(mname)
-                info = resolved[1] if resolved else None
-                if not info or info["kind"] != comp.type:
-                    info = VINTAGE_MODELS["2N5460" if comp.type == "pjf" else "2N5457"]
-                p = dict(info["params"])
-                p["pol"] = 1.0 if comp.type == "njf" else -1.0
-                self.devices.append(_CompiledDevice(comp, nodes, params=p))
-            elif comp.type in ("nmos", "pmos"):
-                mname = (comp.model or comp.value or ("BS250" if comp.type == "pmos" else "2N7000")).strip()
-                resolved = resolve_vintage_model(mname)
-                info = resolved[1] if resolved else None
-                if not info or info["kind"] != comp.type:
-                    info = VINTAGE_MODELS["BS250" if comp.type == "pmos" else "2N7000"]
-                p = dict(info["params"])
-                p["pol"] = 1.0 if comp.type == "nmos" else -1.0
-                self.devices.append(_CompiledDevice(comp, nodes, params=p))
-            elif comp.type in ("opamp", "opamp2"):
-                mname = (comp.model or comp.value or "uA741").strip()
-                resolved = resolve_vintage_model(mname)
-                info = resolved[1] if resolved else None
-                if not info or info["kind"] not in ("opamp", "opamp2"):
-                    info = VINTAGE_MODELS["uA741"]
-                p = dict(info["params"])
-                self.devices.append(_CompiledDevice(comp, nodes, params=p))
-            elif comp.type == "ic":
-                mname = (comp.part_number or comp.model or comp.value or "IC").strip()
-                resolved = resolve_vintage_model(mname)
-                info = resolved[1] if resolved else None
-                p = dict(info["params"]) if (info and isinstance(info.get("params"), dict)) else {}
-                p.setdefault("Rin", 100e3)
-                p.setdefault("Rout", 10e3)
-                self.devices.append(_CompiledDevice(comp, nodes, params=p))
-            elif comp.type == "antenna":
-                raw_val = (comp.value or sym.default_value).strip()
-                spec = parse_source_spec(
-                    raw_val if any(k in raw_val.lower() for k in ("sin", "pulse", "ac")) else sym.default_value,
-                    comp.params,
-                )
-                if spec["ac_mag"] <= 0:
-                    spec["ac_mag"] = 1.0
-                ann_type = (comp.annotations or {}).get("antenna_type", "")
-                rs = 300.0 if ("300" in raw_val or ann_type == "dipole") else (75.0 if "75" in raw_val else 50.0)
-                spec["rs"] = rs
-                self.devices.append(_CompiledDevice(comp, nodes, val_num=spec["dc"], params=spec))
-
-        for grp_comps, grp_branches in magnetic_groups.values():
+        for grp_comps, grp_branches in ctx.magnetic_groups.values():
             if len(grp_branches) >= 2:
                 k_grp = get_magnetic_group_coupling_k(grp_comps)
                 self.coupled_groups.append((grp_branches, k_grp))
 
         self.size = self.n_nodes + self.n_branches
+
+    def _alloc_branch(self) -> int:
+        b = self.n_nodes + self.n_branches
+        self.n_branches += 1
+        return b
+
+    def _compile_res(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        r = parse_spice_value(comp.value)
+        r = max(1e-3, r if r and r > 0 else 10_000.0)
+        self.devices.append(_CompiledDevice(comp, nodes, val_num=r, params={}))
+
+    def _compile_varres(
+        self, comp: ComponentModel, _sym: Any, pmap: Dict[str, str], nodes: List[int], ctx: _CompileContext
+    ) -> None:
+        r = parse_spice_value(comp.value)
+        r = max(1e-3, r if r and r > 0 else 10_000.0)
+        try:
+            w_pos = float((comp.params or {}).get("wiper", 0.5))
+        except (TypeError, ValueError):
+            w_pos = 0.5
+        w_pos = max(1e-3, min(1.0 - 1e-3, w_pos))
+        w_net = pmap.get("W", "")
+        use_wiper = (
+            len(nodes) >= 3
+            and (comp.id, "W") not in ctx.unconnected_keys
+            and w_net not in ("", "NC", pmap.get("1", ""), pmap.get("2", ""))
+        )
+        self.devices.append(
+            _CompiledDevice(comp, nodes, val_num=r, params={"wiper": w_pos, "use_wiper": use_wiper})
+        )
+
+    def _compile_cap(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        if comp.type == "crystal":
+            # Small-signal static holder capacitance (5pF) so AC/DC/tran simulate cleanly
+            self.devices.append(_CompiledDevice(comp, nodes, val_num=5e-12, params={}))
+            return
+        c = parse_spice_value(comp.value)
+        default_c = 50e-12 if comp.type == "varcap" else 1e-7
+        c = max(1e-15, c if c and c > 0 else default_c)
+        self.devices.append(_CompiledDevice(comp, nodes, val_num=c, params={}))
+
+    def _compile_tapped_inductor(
+        self,
+        comp: ComponentModel,
+        pmap: Dict[str, str],
+        nodes: List[int],
+        lval: float,
+        mag_gid: Optional[str],
+        ctx: _CompileContext,
+    ) -> bool:
+        ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
+        raw_fracs = get_tapped_ind_tap_fractions(comp)
+        n_ord = len(ordered_taps)
+        if len(raw_fracs) >= n_ord and n_ord > 0:
+            paired_fracs = list(raw_fracs[:n_ord])
+        elif n_ord == 1:
+            paired_fracs = [raw_fracs[0] if raw_fracs else get_tapped_ind_tap_fraction(comp)]
+        else:
+            paired_fracs = [max(0.1, min(0.9, float(i + 1) / float(n_ord + 1))) for i in range(n_ord)]
+
+        n1_name, n2_name = pmap.get("1", ""), pmap.get("2", "")
+        active_taps: List[Tuple[str, float]] = []
+        prev_net = n1_name
+        for tp, tf in zip(ordered_taps, paired_fracs):
+            tname = str(tp.get("name", "TAP"))
+            if tname not in pmap and tname == "TAP" and "CT" in pmap:
+                tname = "CT"
+            tnet = pmap.get(tname, "")
+            if (comp.id, tname) not in ctx.unconnected_keys and tnet not in ("", "NC", n1_name, n2_name, prev_net):
+                active_taps.append((tnet, tf))
+                prev_net = tnet
+
+        if not active_taps:
+            return False
+
+        k_self = 0.99
+        raw_ck = (comp.annotations or {}).get("coupling_k")
+        if raw_ck is not None:
+            try:
+                kv = float(raw_ck)
+                if 0.0 < kv < 1.0:
+                    k_self = kv
+            except (TypeError, ValueError):
+                pass
+        active_fracs = [tf for _, tf in active_taps]
+        seg_ls, k_val = split_multi_tapped_inductance(lval, active_fracs, k=k_self)
+        if len(seg_ls) != len(active_taps) + 1:
+            active_fracs = [max(0.1, min(0.9, float(i + 1) / float(len(active_taps) + 1))) for i in range(len(active_taps))]
+            seg_ls, k_val = split_multi_tapped_inductance(lval, active_fracs, k=k_self)
+
+        pts_f = [0.0, *active_fracs, 1.0]
+        node_chain = [nodes[0], *[self.node_to_idx.get(tnet, -1) for tnet, _ in active_taps], nodes[1]]
+        seg_branches: List[Tuple[int, float]] = []
+        for s_i, seg_l in enumerate(seg_ls):
+            b_seg = self._alloc_branch()
+            dt_i = max(0.05, pts_f[s_i + 1] - pts_f[s_i])
+            self.devices.append(
+                _CompiledDevice(
+                    comp,
+                    [node_chain[s_i], node_chain[s_i + 1]],
+                    branch_idx=b_seg,
+                    val_num=seg_l,
+                    params={"rser": max(1e-3, 0.02 * dt_i)},
+                )
+            )
+            seg_branches.append((b_seg, seg_l))
+
+        if mag_gid:
+            grp_c, grp_b = ctx.magnetic_groups.setdefault(mag_gid, ([], []))
+            grp_c.append(comp)
+            grp_b.extend(seg_branches)
+        else:
+            self.coupled_groups.append((seg_branches, k_val))
+        return True
+
+    def _compile_inductor(
+        self, comp: ComponentModel, _sym: Any, pmap: Dict[str, str], nodes: List[int], ctx: _CompileContext
+    ) -> None:
+        lval = parse_spice_value(comp.value)
+        lval = max(1e-12, lval if lval and lval > 0 else 1e-2)
+        mag_gid = get_magnetic_group_id(comp)
+        if is_tapped_inductor(comp) and self._compile_tapped_inductor(comp, pmap, nodes, lval, mag_gid, ctx):
+            return
+        b = self._alloc_branch()
+        self.devices.append(_CompiledDevice(comp, nodes[:2], branch_idx=b, val_num=lval, params={"rser": 0.01}))
+        if mag_gid:
+            grp_c, grp_b = ctx.magnetic_groups.setdefault(mag_gid, ([], []))
+            grp_c.append(comp)
+            grp_b.append((b, lval))
+
+    def _compile_transformer(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        lp, ls, k = parse_transformer_value(comp.value)
+        b1 = self._alloc_branch()
+        b2 = self._alloc_branch()
+        m = k * math.sqrt(lp * ls)
+        self.devices.append(
+            _CompiledDevice(
+                comp,
+                nodes,
+                branch_idx=b1,
+                branch_idx2=b2,
+                val_num=k,
+                params={"lp": lp, "ls": ls, "m": m, "rp": 0.05, "rs": 0.05},
+            )
+        )
+
+    def _compile_source(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        spec = parse_source_spec(comp.value, comp.params)
+        b = self._alloc_branch() if comp.type == "voltage" else -1
+        self.devices.append(_CompiledDevice(comp, nodes, branch_idx=b, val_num=spec["dc"], params=spec))
+
+    def _compile_diode(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        default_m = "1N4733A" if comp.type == "zener" else "1N4148"
+        mname = (comp.model or comp.value or default_m).strip()
+        resolved = resolve_vintage_model(mname)
+        info = resolved[1] if resolved else None
+        if not info or info["kind"] not in ("diode", "zener"):
+            info = VINTAGE_MODELS[default_m]
+        p = dict(info["params"])
+        p["is_zener"] = (comp.type == "zener" or info["kind"] == "zener")
+        self.devices.append(_CompiledDevice(comp, nodes, params=p))
+
+    def _compile_transistor(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        default_m, pol = _TRANSISTOR_DEFAULTS[comp.type]
+        mname = (comp.model or comp.value or default_m).strip()
+        resolved = resolve_vintage_model(mname)
+        info = resolved[1] if resolved else None
+        if not info or info["kind"] != comp.type:
+            info = VINTAGE_MODELS[default_m]
+        p = dict(info["params"])
+        p["pol"] = pol
+        self.devices.append(_CompiledDevice(comp, nodes, params=p))
+
+    def _compile_opamp(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        mname = (comp.model or comp.value or "uA741").strip()
+        resolved = resolve_vintage_model(mname)
+        info = resolved[1] if resolved else None
+        if not info or info["kind"] not in ("opamp", "opamp2"):
+            info = VINTAGE_MODELS["uA741"]
+        self.devices.append(_CompiledDevice(comp, nodes, params=dict(info["params"])))
+
+    def _compile_ic(
+        self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        mname = (comp.part_number or comp.model or comp.value or "IC").strip()
+        resolved = resolve_vintage_model(mname)
+        info = resolved[1] if resolved else None
+        p = dict(info["params"]) if (info and isinstance(info.get("params"), dict)) else {}
+        p.setdefault("Rin", 100e3)
+        p.setdefault("Rout", 10e3)
+        self.devices.append(_CompiledDevice(comp, nodes, params=p))
+
+    def _compile_antenna(
+        self, comp: ComponentModel, sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
+    ) -> None:
+        raw_val = (comp.value or sym.default_value).strip()
+        spec = parse_source_spec(
+            raw_val if any(k in raw_val.lower() for k in ("sin", "pulse", "ac")) else sym.default_value,
+            comp.params,
+        )
+        if spec["ac_mag"] <= 0:
+            spec["ac_mag"] = 1.0
+        ann_type = (comp.annotations or {}).get("antenna_type", "")
+        spec["rs"] = 300.0 if ("300" in raw_val or ann_type == "dipole") else (75.0 if "75" in raw_val else 50.0)
+        self.devices.append(_CompiledDevice(comp, nodes, val_num=spec["dc"], params=spec))
+
+    _COMPILE_HANDLERS: Dict[str, Callable[..., None]] = {
+        "res": _compile_res,
+        "varres": _compile_varres,
+        "cap": _compile_cap,
+        "polcap": _compile_cap,
+        "varcap": _compile_cap,
+        "crystal": _compile_cap,
+        "ind": _compile_inductor,
+        "ind_tapped": _compile_inductor,
+        "transformer": _compile_transformer,
+        "voltage": _compile_source,
+        "current": _compile_source,
+        "diode": _compile_diode,
+        "zener": _compile_diode,
+        "npn": _compile_transistor,
+        "pnp": _compile_transistor,
+        "njf": _compile_transistor,
+        "pjf": _compile_transistor,
+        "nmos": _compile_transistor,
+        "pmos": _compile_transistor,
+        "opamp": _compile_opamp,
+        "opamp2": _compile_opamp,
+        "ic": _compile_ic,
+        "antenna": _compile_antenna,
+    }
 
     @staticmethod
     def _v(x: np.ndarray, idx: int) -> float:
@@ -529,6 +637,256 @@ class _MNACircuit:
         dv_dvd = aol * sech2
         return v_target, dv_dvd, 1.0 / rout
 
+    def _stamp_mna_res(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        nodes = dev.nodes
+        if dev.comp.type == "varres" and dev.params.get("use_wiper") and len(nodes) >= 3:
+            w_pos = dev.params["wiper"]
+            r_a = max(1e-3, dev.val_num * (1.0 - w_pos))
+            r_b = max(1e-3, dev.val_num * w_pos)
+            self._stamp_g(ctx.A, nodes[0], nodes[2], 1.0 / r_a)
+            self._stamp_g(ctx.A, nodes[2], nodes[1], 1.0 / r_b)
+        else:
+            self._stamp_g(ctx.A, nodes[0], nodes[1], 1.0 / dev.val_num)
+
+    def _stamp_mna_cap(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        nodes = dev.nodes
+        if ctx.tran_dt is not None and ctx.prev_x is not None:
+            c = dev.val_num
+            v_prev = self._v(ctx.prev_x, nodes[0]) - self._v(ctx.prev_x, nodes[1])
+            if ctx.use_trap and ctx.prev_cap_i is not None:
+                geq = 2.0 * c / ctx.tran_dt
+                iprev = ctx.prev_cap_i.get(dev.comp.id, 0.0)
+                ieq = -geq * v_prev - iprev
+            else:
+                geq = c / ctx.tran_dt
+                ieq = -geq * v_prev
+            self._stamp_g(ctx.A, nodes[0], nodes[1], geq)
+            self._stamp_i(ctx.rhs, nodes[0], nodes[1], ieq)
+        else:
+            # Open in DC (Gmin keeps floating nodes well-conditioned)
+            self._stamp_g(ctx.A, nodes[0], nodes[1], ctx.gmin)
+
+    def _stamp_mna_inductor(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        if dev.params.get("is_tapped"):
+            self._stamp_mna_transformer(dev, ctx)
+            return
+        n1, n2 = dev.nodes[0], dev.nodes[1]
+        b = dev.branch_idx
+        rser = dev.params["rser"]
+        if n1 >= 0:
+            ctx.A[n1, b] += 1.0
+            ctx.A[b, n1] += 1.0
+        if n2 >= 0:
+            ctx.A[n2, b] -= 1.0
+            ctx.A[b, n2] -= 1.0
+        if ctx.tran_dt is not None and ctx.prev_x is not None:
+            req = rser + dev.val_num / ctx.tran_dt
+            ctx.A[b, b] -= req
+            ctx.rhs[b] -= (dev.val_num / ctx.tran_dt) * float(ctx.prev_x[b])
+        else:
+            ctx.A[b, b] -= rser
+
+    def _stamp_mna_transformer(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        p1, p2, s1, s2 = dev.nodes[0], dev.nodes[1], dev.nodes[2], dev.nodes[3]
+        b1, b2 = dev.branch_idx, dev.branch_idx2
+        rp, rs = dev.params["rp"], dev.params["rs"]
+        lp, ls, m = dev.params["lp"], dev.params["ls"], dev.params["m"]
+        for na, nb, bi in ((p1, p2, b1), (s1, s2, b2)):
+            if na >= 0:
+                ctx.A[na, bi] += 1.0
+                ctx.A[bi, na] += 1.0
+            if nb >= 0:
+                ctx.A[nb, bi] -= 1.0
+                ctx.A[bi, nb] -= 1.0
+        if ctx.tran_dt is not None and ctx.prev_x is not None:
+            ctx.A[b1, b1] -= rp + lp / ctx.tran_dt
+            ctx.A[b1, b2] -= m / ctx.tran_dt
+            ctx.A[b2, b1] -= m / ctx.tran_dt
+            ctx.A[b2, b2] -= rs + ls / ctx.tran_dt
+            ip_p = float(ctx.prev_x[b1])
+            is_p = float(ctx.prev_x[b2])
+            ctx.rhs[b1] -= (lp / ctx.tran_dt) * ip_p + (m / ctx.tran_dt) * is_p
+            ctx.rhs[b2] -= (m / ctx.tran_dt) * ip_p + (ls / ctx.tran_dt) * is_p
+        else:
+            ctx.A[b1, b1] -= rp
+            ctx.A[b2, b2] -= rs
+
+    def _stamp_mna_source(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        nodes = dev.nodes
+        val = eval_source_at_time(dev.params, ctx.tran_t) if ctx.tran_dt is not None else dev.params["dc"]
+        if dev.comp.type == "voltage":
+            n1, n2 = nodes[0], nodes[1]
+            b = dev.branch_idx
+            if n1 >= 0:
+                ctx.A[n1, b] += 1.0
+                ctx.A[b, n1] += 1.0
+            if n2 >= 0:
+                ctx.A[n2, b] -= 1.0
+                ctx.A[b, n2] -= 1.0
+            ctx.rhs[b] += val * ctx.source_scale
+        else:
+            self._stamp_i(ctx.rhs, nodes[0], nodes[1], val * ctx.source_scale)
+
+    def _stamp_mna_diode(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        na, nk = dev.nodes[0], dev.nodes[1]
+        vd = self._v(ctx.x, na) - self._v(ctx.x, nk)
+        id_val, gd = self._eval_diode(dev, vd, ctx.gmin)
+        ieq = id_val - gd * vd
+        self._stamp_g(ctx.A, na, nk, gd)
+        self._stamp_i(ctx.rhs, na, nk, ieq)
+
+    def _stamp_mna_bjt(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        nc, nb, ne = dev.nodes[0], dev.nodes[1], dev.nodes[2]
+        pol = dev.params["pol"]
+        vbe = pol * (self._v(ctx.x, nb) - self._v(ctx.x, ne))
+        vbc = pol * (self._v(ctx.x, nb) - self._v(ctx.x, nc))
+        ic, ib, dic_dbe, dic_dbc, dib_dbe, dib_dbc = self._eval_bjt(dev, vbe, vbc, ctx.gmin)
+
+        # Linearized terminal currents entering C, B, E (since pol^2 = 1):
+        ic_eq = pol * (ic - dic_dbe * vbe - dic_dbc * vbc)
+        ib_eq = pol * (ib - dib_dbe * vbe - dib_dbc * vbc)
+        ie_eq = -(ic_eq + ib_eq)
+        A, rhs = ctx.A, ctx.rhs
+
+        if nc >= 0:
+            if nb >= 0:
+                A[nc, nb] += dic_dbe + dic_dbc
+            if ne >= 0:
+                A[nc, ne] -= dic_dbe
+            A[nc, nc] -= dic_dbc
+            rhs[nc] -= ic_eq
+        if nb >= 0:
+            A[nb, nb] += dib_dbe + dib_dbc
+            if ne >= 0:
+                A[nb, ne] -= dib_dbe
+            if nc >= 0:
+                A[nb, nc] -= dib_dbc
+            rhs[nb] -= ib_eq
+        if ne >= 0:
+            if nb >= 0:
+                A[ne, nb] -= (dic_dbe + dic_dbc + dib_dbe + dib_dbc)
+            A[ne, ne] += (dic_dbe + dib_dbe)
+            if nc >= 0:
+                A[ne, nc] += (dic_dbc + dib_dbc)
+            rhs[ne] -= ie_eq
+
+    def _stamp_fet_channel(
+        self, ctx: _StampContext, nd: int, ng: int, ns: int, gm: float, gds: float, id_eq: float
+    ) -> None:
+        self._stamp_g(ctx.A, nd, ns, gds)
+        if nd >= 0:
+            if ng >= 0:
+                ctx.A[nd, ng] += gm
+            if ns >= 0:
+                ctx.A[nd, ns] -= gm
+            ctx.rhs[nd] -= id_eq
+        if ns >= 0:
+            if ng >= 0:
+                ctx.A[ns, ng] -= gm
+            ctx.A[ns, ns] += gm
+            ctx.rhs[ns] += id_eq
+
+    def _stamp_mna_jfet(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        nd, ng, ns = dev.nodes[0], dev.nodes[1], dev.nodes[2]
+        pol = dev.params["pol"]
+        vgs = pol * (self._v(ctx.x, ng) - self._v(ctx.x, ns))
+        vds = pol * (self._v(ctx.x, nd) - self._v(ctx.x, ns))
+        id_val, ig, gm, gds, ggs = self._eval_jfet(dev, vgs, vds, ctx.gmin)
+
+        ig_eq = pol * (ig - ggs * vgs)
+        self._stamp_g(ctx.A, ng, ns, ggs)
+        self._stamp_i(ctx.rhs, ng, ns, ig_eq)
+
+        id_eq = pol * (id_val - gm * vgs - gds * vds)
+        self._stamp_fet_channel(ctx, nd, ng, ns, gm, gds, id_eq)
+
+    def _stamp_mna_mosfet(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        nd, ng, ns = dev.nodes[0], dev.nodes[1], dev.nodes[2]
+        pol = dev.params["pol"]
+        vgs = pol * (self._v(ctx.x, ng) - self._v(ctx.x, ns))
+        vds = pol * (self._v(ctx.x, nd) - self._v(ctx.x, ns))
+        id_val, gm, gds = self._eval_mosfet(dev, vgs, vds, ctx.gmin)
+        id_eq = pol * (id_val - gm * vgs - gds * vds)
+        self._stamp_fet_channel(ctx, nd, ng, ns, gm, gds, id_eq)
+
+    def _stamp_mna_opamp(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        nodes = dev.nodes
+        vp, vn = nodes[0], nodes[1]
+        vout = nodes[4] if (dev.comp.type == "opamp2" and len(nodes) >= 5) else nodes[2]
+        rin = max(1e3, dev.params.get("Rin", 2e6))
+        self._stamp_g(ctx.A, vp, vn, 1.0 / rin)
+        # Tiny input bias resistor to ground so purely floating inputs stay conditioned
+        self._stamp_g(ctx.A, vp, -1, 1e-9)
+        self._stamp_g(ctx.A, vn, -1, 1e-9)
+
+        v_target, dv_dvd, gout = self._eval_opamp(dev, ctx.x)
+        vd = self._v(ctx.x, vp) - self._v(ctx.x, vn)
+        gm_out = gout * dv_dvd
+        v_eq = v_target - dv_dvd * vd
+        if vout >= 0:
+            ctx.A[vout, vout] += gout
+            if vp >= 0:
+                ctx.A[vout, vp] -= gm_out
+            if vn >= 0:
+                ctx.A[vout, vn] += gm_out
+            ctx.rhs[vout] += gout * v_eq
+
+    def _stamp_mna_ic(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        rin = max(1e3, float(dev.params.get("Rin", 100e3)))
+        rout = max(100.0, float(dev.params.get("Rout", 10e3)))
+        g_in, g_out = 1.0 / rin, 1.0 / rout
+        for p_idx, n in enumerate(dev.nodes):
+            if n >= 0:
+                self._stamp_g(ctx.A, n, -1, g_in if p_idx < 2 else g_out)
+
+    def _stamp_mna_antenna(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        n0 = dev.nodes[0]
+        rs = max(1.0, float(dev.params.get("rs", 50.0)))
+        self._stamp_g(ctx.A, n0, -1, 1.0 / rs)
+        val = eval_source_at_time(dev.params, ctx.tran_t) if ctx.tran_dt is not None else dev.params["dc"]
+        self._stamp_i(ctx.rhs, -1, n0, (val * ctx.source_scale) / rs)
+
+    def _stamp_mna_coupled_groups(self, ctx: _StampContext) -> None:
+        if ctx.tran_dt is None or ctx.prev_x is None:
+            return
+        for branches, k_val in self.coupled_groups:
+            n_b = len(branches)
+            for i in range(n_b):
+                bi, li = branches[i]
+                for j in range(i + 1, n_b):
+                    bj, lj = branches[j]
+                    m_ij = k_val * math.sqrt(li * lj)
+                    ctx.A[bi, bj] -= m_ij / ctx.tran_dt
+                    ctx.A[bj, bi] -= m_ij / ctx.tran_dt
+                    ctx.rhs[bi] -= (m_ij / ctx.tran_dt) * float(ctx.prev_x[bj])
+                    ctx.rhs[bj] -= (m_ij / ctx.tran_dt) * float(ctx.prev_x[bi])
+
+    _MNA_STAMPERS: Dict[str, Callable[..., None]] = {
+        "res": _stamp_mna_res,
+        "varres": _stamp_mna_res,
+        "cap": _stamp_mna_cap,
+        "polcap": _stamp_mna_cap,
+        "varcap": _stamp_mna_cap,
+        "crystal": _stamp_mna_cap,
+        "ind": _stamp_mna_inductor,
+        "ind_tapped": _stamp_mna_inductor,
+        "transformer": _stamp_mna_transformer,
+        "voltage": _stamp_mna_source,
+        "current": _stamp_mna_source,
+        "diode": _stamp_mna_diode,
+        "zener": _stamp_mna_diode,
+        "npn": _stamp_mna_bjt,
+        "pnp": _stamp_mna_bjt,
+        "njf": _stamp_mna_jfet,
+        "pjf": _stamp_mna_jfet,
+        "nmos": _stamp_mna_mosfet,
+        "pmos": _stamp_mna_mosfet,
+        "opamp": _stamp_mna_opamp,
+        "opamp2": _stamp_mna_opamp,
+        "ic": _stamp_mna_ic,
+        "antenna": _stamp_mna_antenna,
+    }
+
     def _assemble_nonlinear_mna(
         self,
         x: np.ndarray,
@@ -548,246 +906,14 @@ class _MNACircuit:
         for i in range(self.n_nodes):
             A[i, i] += gmin
 
+        ctx = _StampContext(A, rhs, x, gmin, source_scale, tran_dt, tran_t, prev_x, prev_cap_i, use_trap)
         for dev in self.devices:
-            ct = dev.comp.type
-            nodes = dev.nodes
-
-            if ct == "res":
-                self._stamp_g(A, nodes[0], nodes[1], 1.0 / dev.val_num)
-
-            elif ct == "varres":
-                if dev.params.get("use_wiper") and len(nodes) >= 3:
-                    w_pos = dev.params["wiper"]
-                    r_a = max(1e-3, dev.val_num * (1.0 - w_pos))
-                    r_b = max(1e-3, dev.val_num * w_pos)
-                    self._stamp_g(A, nodes[0], nodes[2], 1.0 / r_a)
-                    self._stamp_g(A, nodes[2], nodes[1], 1.0 / r_b)
-                else:
-                    self._stamp_g(A, nodes[0], nodes[1], 1.0 / dev.val_num)
-
-            elif ct in ("cap", "polcap", "varcap", "crystal"):
-                if tran_dt is not None and prev_x is not None:
-                    c = dev.val_num
-                    v_prev = self._v(prev_x, nodes[0]) - self._v(prev_x, nodes[1])
-                    if use_trap and prev_cap_i is not None:
-                        geq = 2.0 * c / tran_dt
-                        iprev = prev_cap_i.get(dev.comp.id, 0.0)
-                        ieq = -geq * v_prev - iprev
-                    else:
-                        geq = c / tran_dt
-                        ieq = -geq * v_prev
-                    self._stamp_g(A, nodes[0], nodes[1], geq)
-                    self._stamp_i(rhs, nodes[0], nodes[1], ieq)
-                else:
-                    # Open in DC (Gmin keeps floating nodes well-conditioned)
-                    self._stamp_g(A, nodes[0], nodes[1], gmin)
-
-            elif ct in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
-                n1, n2 = nodes[0], nodes[1]
-                b = dev.branch_idx
-                rser = dev.params["rser"]
-                if n1 >= 0:
-                    A[n1, b] += 1.0
-                    A[b, n1] += 1.0
-                if n2 >= 0:
-                    A[n2, b] -= 1.0
-                    A[b, n2] -= 1.0
-                if tran_dt is not None and prev_x is not None:
-                    req = rser + dev.val_num / tran_dt
-                    A[b, b] -= req
-                    rhs[b] -= (dev.val_num / tran_dt) * float(prev_x[b])
-                else:
-                    A[b, b] -= rser
-
-            elif ct == "transformer" or (ct in ("ind", "ind_tapped") and dev.params.get("is_tapped")):
-                p1, p2, s1, s2 = nodes[0], nodes[1], nodes[2], nodes[3]
-                b1, b2 = dev.branch_idx, dev.branch_idx2
-                rp, rs = dev.params["rp"], dev.params["rs"]
-                lp, ls, m = dev.params["lp"], dev.params["ls"], dev.params["m"]
-                for na, nb, bi in ((p1, p2, b1), (s1, s2, b2)):
-                    if na >= 0:
-                        A[na, bi] += 1.0
-                        A[bi, na] += 1.0
-                    if nb >= 0:
-                        A[nb, bi] -= 1.0
-                        A[bi, nb] -= 1.0
-                if tran_dt is not None and prev_x is not None:
-                    A[b1, b1] -= rp + lp / tran_dt
-                    A[b1, b2] -= m / tran_dt
-                    A[b2, b1] -= m / tran_dt
-                    A[b2, b2] -= rs + ls / tran_dt
-                    ip_p = float(prev_x[b1])
-                    is_p = float(prev_x[b2])
-                    rhs[b1] -= (lp / tran_dt) * ip_p + (m / tran_dt) * is_p
-                    rhs[b2] -= (m / tran_dt) * ip_p + (ls / tran_dt) * is_p
-                else:
-                    A[b1, b1] -= rp
-                    A[b2, b2] -= rs
-
-            elif ct == "voltage":
-                n1, n2 = nodes[0], nodes[1]
-                b = dev.branch_idx
-                if n1 >= 0:
-                    A[n1, b] += 1.0
-                    A[b, n1] += 1.0
-                if n2 >= 0:
-                    A[n2, b] -= 1.0
-                    A[b, n2] -= 1.0
-                val = eval_source_at_time(dev.params, tran_t) if tran_dt is not None else dev.params["dc"]
-                rhs[b] += val * source_scale
-
-            elif ct == "current":
-                val = eval_source_at_time(dev.params, tran_t) if tran_dt is not None else dev.params["dc"]
-                self._stamp_i(rhs, nodes[0], nodes[1], val * source_scale)
-
-            elif ct in ("diode", "zener"):
-                na, nk = nodes[0], nodes[1]
-                vd = self._v(x, na) - self._v(x, nk)
-                id_val, gd = self._eval_diode(dev, vd, gmin)
-                ieq = id_val - gd * vd
-                self._stamp_g(A, na, nk, gd)
-                self._stamp_i(rhs, na, nk, ieq)
-
-            elif ct in ("npn", "pnp"):
-                nc, nb, ne = nodes[0], nodes[1], nodes[2]
-                pol = dev.params["pol"]
-                vbe = pol * (self._v(x, nb) - self._v(x, ne))
-                vbc = pol * (self._v(x, nb) - self._v(x, nc))
-                ic, ib, dic_dbe, dic_dbc, dib_dbe, dib_dbc = self._eval_bjt(dev, vbe, vbc, gmin)
-
-                # Linearized terminal currents entering C, B, E:
-                # I_C = pol * (ic + dic_dbe*(vbe_var - vbe) + dic_dbc*(vbc_var - vbc))
-                # Since pol*vbe_var = (V_B - V_E) and pol*vbc_var = (V_B - V_C), pol^2 = 1!
-                ic_eq = pol * (ic - dic_dbe * vbe - dic_dbc * vbc)
-                ib_eq = pol * (ib - dib_dbe * vbe - dib_dbc * vbc)
-                ie_eq = -(ic_eq + ib_eq)
-
-                # Stamp row C: +dic_dbe*(Vb - Ve) + dic_dbc*(Vb - Vc)
-                if nc >= 0:
-                    if nb >= 0:
-                        A[nc, nb] += dic_dbe + dic_dbc
-                    if ne >= 0:
-                        A[nc, ne] -= dic_dbe
-                    A[nc, nc] -= dic_dbc
-                    rhs[nc] -= ic_eq
-                # Stamp row B: +dib_dbe*(Vb - Ve) + dib_dbc*(Vb - Vc)
-                if nb >= 0:
-                    A[nb, nb] += dib_dbe + dib_dbc
-                    if ne >= 0:
-                        A[nb, ne] -= dib_dbe
-                    if nc >= 0:
-                        A[nb, nc] -= dib_dbc
-                    rhs[nb] -= ib_eq
-                # Stamp row E: -(row C + row B)
-                if ne >= 0:
-                    if nb >= 0:
-                        A[ne, nb] -= (dic_dbe + dic_dbc + dib_dbe + dib_dbc)
-                    A[ne, ne] += (dic_dbe + dib_dbe)
-                    if nc >= 0:
-                        A[ne, nc] += (dic_dbc + dib_dbc)
-                    rhs[ne] -= ie_eq
-
-            elif ct in ("njf", "pjf"):
-                nd, ng, ns = nodes[0], nodes[1], nodes[2]
-                pol = dev.params["pol"]
-                vgs = pol * (self._v(x, ng) - self._v(x, ns))
-                vds = pol * (self._v(x, nd) - self._v(x, ns))
-                id_val, ig, gm, gds, ggs = self._eval_jfet(dev, vgs, vds, gmin)
-
-                # Gate-source diode stamp
-                ig_eq = pol * (ig - ggs * vgs)
-                self._stamp_g(A, ng, ns, ggs)
-                self._stamp_i(rhs, ng, ns, ig_eq)
-
-                # Drain-source channel stamp: I_D enters D, leaves S
-                id_eq = pol * (id_val - gm * vgs - gds * vds)
-                self._stamp_g(A, nd, ns, gds)
-                if nd >= 0:
-                    if ng >= 0:
-                        A[nd, ng] += gm
-                    if ns >= 0:
-                        A[nd, ns] -= gm
-                    rhs[nd] -= id_eq
-                if ns >= 0:
-                    if ng >= 0:
-                        A[ns, ng] -= gm
-                    A[ns, ns] += gm
-                    rhs[ns] += id_eq
-
-            elif ct in ("nmos", "pmos"):
-                nd, ng, ns = nodes[0], nodes[1], nodes[2]
-                pol = dev.params["pol"]
-                vgs = pol * (self._v(x, ng) - self._v(x, ns))
-                vds = pol * (self._v(x, nd) - self._v(x, ns))
-                id_val, gm, gds = self._eval_mosfet(dev, vgs, vds, gmin)
-                id_eq = pol * (id_val - gm * vgs - gds * vds)
-                self._stamp_g(A, nd, ns, gds)
-                if nd >= 0:
-                    if ng >= 0:
-                        A[nd, ng] += gm
-                    if ns >= 0:
-                        A[nd, ns] -= gm
-                    rhs[nd] -= id_eq
-                if ns >= 0:
-                    if ng >= 0:
-                        A[ns, ng] -= gm
-                    A[ns, ns] += gm
-                    rhs[ns] += id_eq
-
-            elif ct in ("opamp", "opamp2"):
-                vp, vn = nodes[0], nodes[1]
-                vout = nodes[4] if (ct == "opamp2" and len(nodes) >= 5) else nodes[2]
-                rin = max(1e3, dev.params.get("Rin", 2e6))
-                self._stamp_g(A, vp, vn, 1.0 / rin)
-                # Tiny input bias resistor to ground so purely floating inputs stay conditioned
-                self._stamp_g(A, vp, -1, 1e-9)
-                self._stamp_g(A, vn, -1, 1e-9)
-
-                v_target, dv_dvd, gout = self._eval_opamp(dev, x)
-                vd = self._v(x, vp) - self._v(x, vn)
-                # Norton output stage: I_out_leaving_vout = gout*(V_out - (v_target + dv_dvd*(Vd - vd)))
-                gm_out = gout * dv_dvd
-                v_eq = v_target - dv_dvd * vd
-                if vout >= 0:
-                    A[vout, vout] += gout
-                    if vp >= 0:
-                        A[vout, vp] -= gm_out
-                    if vn >= 0:
-                        A[vout, vn] += gm_out
-                    rhs[vout] += gout * v_eq
-
-            elif ct == "ic":
-                # Passive high-Z input / finite output conductance to GND so DIP IC circuits never crash
-                rin = max(1e3, float(dev.params.get("Rin", 100e3)))
-                rout = max(100.0, float(dev.params.get("Rout", 10e3)))
-                g_in = 1.0 / rin
-                g_out = 1.0 / rout
-                for p_idx, n in enumerate(nodes):
-                    if n >= 0:
-                        self._stamp_g(A, n, -1, g_in if p_idx < 2 else g_out)
-
-            elif ct == "antenna":
-                # Norton equivalent of weak RF voltage source in series with 50/75/300 ohm to GND
-                n0 = nodes[0]
-                rs = max(1.0, float(dev.params.get("rs", 50.0)))
-                self._stamp_g(A, n0, -1, 1.0 / rs)
-                val = eval_source_at_time(dev.params, tran_t) if tran_dt is not None else dev.params["dc"]
-                self._stamp_i(rhs, -1, n0, (val * source_scale) / rs)
+            stamper = self._MNA_STAMPERS.get(dev.comp.type)
+            if stamper is not None:
+                stamper(self, dev, ctx)
 
         # Stamp N-winding mutual coupling (multi-tap coils & coupled magnetic groups) in transient
-        if tran_dt is not None and prev_x is not None:
-            for branches, k_val in self.coupled_groups:
-                n_b = len(branches)
-                for i in range(n_b):
-                    bi, li = branches[i]
-                    for j in range(i + 1, n_b):
-                        bj, lj = branches[j]
-                        m_ij = k_val * math.sqrt(li * lj)
-                        A[bi, bj] -= m_ij / tran_dt
-                        A[bj, bi] -= m_ij / tran_dt
-                        rhs[bi] -= (m_ij / tran_dt) * float(prev_x[bj])
-                        rhs[bj] -= (m_ij / tran_dt) * float(prev_x[bi])
-
+        self._stamp_mna_coupled_groups(ctx)
         return A, rhs
 
     def _newton_solve(
@@ -876,6 +1002,190 @@ class _MNACircuit:
         x_fin, ok_fin, it_fin = self._newton_solve(x, gmin=GMIN_DEFAULT, source_scale=1.0, max_iter=60)
         return x_fin, ok_fin, total_iters + it_fin
 
+    def _select_ac_sources(self, input_source_ref: Optional[str]) -> Tuple[Set[str], Optional[str]]:
+        """Pick AC stimulus source (explicit ref > AC mag > SINE/PULSE > VIN/VSIG > first V/antenna)."""
+        ac_devs: List[_CompiledDevice] = []
+        for dev in self.devices:
+            if dev.comp.type in ("voltage", "current", "antenna"):
+                if input_source_ref and (dev.comp.refdes or "").upper() == input_source_ref.upper():
+                    ac_devs = [dev]
+                    break
+                if dev.params.get("ac_mag", 0.0) > 0:
+                    ac_devs.append(dev)
+        if not ac_devs:
+            for dev in self.devices:
+                if dev.comp.type in ("voltage", "antenna") and dev.params.get("wave") in ("sine", "pulse"):
+                    ac_devs = [dev]
+                    break
+        if not ac_devs:
+            for dev in self.devices:
+                if dev.comp.type == "voltage" and (dev.comp.refdes or "").upper() in ("VIN", "VSIG", "V2", "VAC"):
+                    ac_devs = [dev]
+                    break
+        if not ac_devs:
+            for dev in self.devices:
+                if dev.comp.type in ("voltage", "antenna"):
+                    ac_devs = [dev]
+                    break
+        source_used = (ac_devs[0].comp.refdes or ac_devs[0].comp.id) if ac_devs else None
+        return {d.comp.id for d in ac_devs}, source_used
+
+    def _build_ac_dc_base(self, dc_x: np.ndarray) -> np.ndarray:
+        """Build base real Jacobian from DC operating point, stripping freq-dependent terms."""
+        A_dc_base, _ = self._assemble_nonlinear_mna(dc_x, gmin=GMIN_DEFAULT, source_scale=1.0)
+        for dev in self.devices:
+            ct = dev.comp.type
+            if ct in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
+                A_dc_base[dev.branch_idx, dev.branch_idx] = -dev.params["rser"]
+            elif ct == "transformer" or (ct in ("ind", "ind_tapped") and dev.params.get("is_tapped")):
+                A_dc_base[dev.branch_idx, dev.branch_idx] = -dev.params["rp"]
+                A_dc_base[dev.branch_idx2, dev.branch_idx2] = -dev.params["rs"]
+            elif ct in ("opamp", "opamp2"):
+                vout = dev.nodes[4] if (ct == "opamp2" and len(dev.nodes) >= 5) else dev.nodes[2]
+                vp, vn = dev.nodes[0], dev.nodes[1]
+                _, dv_dvd, gout = self._eval_opamp(dev, dc_x)
+                gm_out = gout * dv_dvd
+                if vout >= 0:
+                    if vp >= 0:
+                        A_dc_base[vout, vp] += gm_out
+                    if vn >= 0:
+                        A_dc_base[vout, vn] -= gm_out
+        return A_dc_base
+
+    def _stamp_ac_cap(
+        self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
+    ) -> None:
+        self._stamp_g(Ac, dev.nodes[0], dev.nodes[1], jw * dev.val_num)
+
+    def _stamp_ac_inductor(
+        self, dev: _CompiledDevice, Ac: np.ndarray, rhsc: np.ndarray, jw: complex, dc_x: np.ndarray, ac_ids: Set[str]
+    ) -> None:
+        if dev.params.get("is_tapped"):
+            self._stamp_ac_transformer(dev, Ac, rhsc, jw, dc_x, ac_ids)
+            return
+        Ac[dev.branch_idx, dev.branch_idx] -= jw * dev.val_num
+
+    def _stamp_ac_transformer(
+        self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
+    ) -> None:
+        b1, b2 = dev.branch_idx, dev.branch_idx2
+        Ac[b1, b1] -= jw * dev.params["lp"]
+        Ac[b2, b2] -= jw * dev.params["ls"]
+        Ac[b1, b2] -= jw * dev.params["m"]
+        Ac[b2, b1] -= jw * dev.params["m"]
+
+    def _stamp_ac_diode(
+        self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
+    ) -> None:
+        self._stamp_g(Ac, dev.nodes[0], dev.nodes[1], jw * dev.params.get("Cjo", 4e-12))
+
+    def _stamp_ac_bjt(
+        self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
+    ) -> None:
+        nc, nb, ne = dev.nodes[0], dev.nodes[1], dev.nodes[2]
+        self._stamp_g(Ac, nb, ne, jw * dev.params.get("Cje", 10e-12))
+        self._stamp_g(Ac, nb, nc, jw * dev.params.get("Cjc", 5e-12))
+
+    def _stamp_ac_fet(
+        self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
+    ) -> None:
+        nd, ng, ns = dev.nodes[0], dev.nodes[1], dev.nodes[2]
+        self._stamp_g(Ac, ng, ns, jw * dev.params.get("Cgs", 4e-12))
+        self._stamp_g(Ac, ng, nd, jw * dev.params.get("Cgd", 2e-12))
+
+    def _stamp_ac_opamp(
+        self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, dc_x: np.ndarray, _ac_ids: Set[str]
+    ) -> None:
+        nodes = dev.nodes
+        vp, vn = nodes[0], nodes[1]
+        vout = nodes[4] if (dev.comp.type == "opamp2" and len(nodes) >= 5) else nodes[2]
+        _, dv_dvd, gout = self._eval_opamp(dev, dc_x)
+        aol_nom = max(100.0, dev.params.get("Aol", 200_000.0))
+        gbw = max(1e4, dev.params.get("Gbw", 1e6))
+        wp = 2.0 * math.pi * (gbw / aol_nom)
+        gm_jw = gout * (dv_dvd / (1.0 + jw / wp))
+        if vout >= 0:
+            if vp >= 0:
+                Ac[vout, vp] -= gm_jw
+            if vn >= 0:
+                Ac[vout, vn] += gm_jw
+
+    def _stamp_ac_source(
+        self, dev: _CompiledDevice, _Ac: np.ndarray, rhsc: np.ndarray, _jw: complex, _dc_x: np.ndarray, ac_ids: Set[str]
+    ) -> None:
+        if dev.comp.id not in ac_ids:
+            return
+        ct = dev.comp.type
+        ph = math.radians(dev.params.get("ac_phase", 0.0))
+        phasor = complex(math.cos(ph), math.sin(ph))
+        if ct == "voltage":
+            mag = dev.params.get("ac_mag", 0.0)
+            if mag <= 0:
+                mag = 1.0
+            rhsc[dev.branch_idx] += mag * phasor
+        elif ct == "current":
+            mag = dev.params.get("ac_mag", 0.0) or 1.0
+            self._stamp_i(rhsc, dev.nodes[0], dev.nodes[1], mag * phasor)
+        else:
+            mag = dev.params.get("ac_mag", 0.0) or 1.0
+            rs = max(1.0, float(dev.params.get("rs", 50.0)))
+            self._stamp_i(rhsc, -1, dev.nodes[0], (mag / rs) * phasor)
+
+    def _stamp_ac_coupled_groups(self, Ac: np.ndarray, jw: complex) -> None:
+        for branches, k_val in self.coupled_groups:
+            n_b = len(branches)
+            for i in range(n_b):
+                bi, li = branches[i]
+                for j in range(i + 1, n_b):
+                    bj, lj = branches[j]
+                    m_ij = k_val * math.sqrt(li * lj)
+                    Ac[bi, bj] -= jw * m_ij
+                    Ac[bj, bi] -= jw * m_ij
+
+    def _compute_ac_metrics(
+        self, freq_list: List[float], mag_db: Dict[str, List[float]]
+    ) -> Dict[str, Dict[str, Any]]:
+        metrics: Dict[str, Dict[str, Any]] = {}
+        for name in self.node_names:
+            mags = mag_db[name]
+            if not mags:
+                continue
+            peak_db = max(mags)
+            peak_idx = mags.index(peak_db)
+            thresh = peak_db - 3.0
+            f_low = next((freq_list[idx] for idx in range(peak_idx, -1, -1) if mags[idx] < thresh), None)
+            f_high = next((freq_list[idx] for idx in range(peak_idx, len(mags)) if mags[idx] < thresh), None)
+            metrics[name] = {
+                "peak_db": round(peak_db, 2),
+                "peak_freq_hz": freq_list[peak_idx],
+                "f_low_3db_hz": f_low,
+                "f_high_3db_hz": f_high,
+            }
+        return metrics
+
+    _AC_STAMPERS: Dict[str, Callable[..., None]] = {
+        "cap": _stamp_ac_cap,
+        "polcap": _stamp_ac_cap,
+        "varcap": _stamp_ac_cap,
+        "crystal": _stamp_ac_cap,
+        "ind": _stamp_ac_inductor,
+        "ind_tapped": _stamp_ac_inductor,
+        "transformer": _stamp_ac_transformer,
+        "diode": _stamp_ac_diode,
+        "zener": _stamp_ac_diode,
+        "npn": _stamp_ac_bjt,
+        "pnp": _stamp_ac_bjt,
+        "njf": _stamp_ac_fet,
+        "pjf": _stamp_ac_fet,
+        "nmos": _stamp_ac_fet,
+        "pmos": _stamp_ac_fet,
+        "opamp": _stamp_ac_opamp,
+        "opamp2": _stamp_ac_opamp,
+        "voltage": _stamp_ac_source,
+        "current": _stamp_ac_source,
+        "antenna": _stamp_ac_source,
+    }
+
     def solve_ac(
         self,
         dc_x: np.ndarray,
@@ -891,130 +1201,23 @@ class _MNACircuit:
         n_pts = max(12, min(400, int(round(decades * max(5, pts_per_dec))) + 1))
         freqs = np.logspace(math.log10(f_start), math.log10(f_stop), n_pts)
 
-        # Pick AC stimulus source (explicit AC magnitude > SINE source > specified ref > first voltage/antenna source)
-        ac_devs: List[_CompiledDevice] = []
-        for dev in self.devices:
-            if dev.comp.type in ("voltage", "current", "antenna"):
-                if input_source_ref and (dev.comp.refdes or "").upper() == input_source_ref.upper():
-                    ac_devs = [dev]
-                    break
-                if dev.params.get("ac_mag", 0.0) > 0:
-                    ac_devs.append(dev)
-        if not ac_devs:
-            # Prefer a SINE / PULSE source, otherwise a signal source named VIN/VSIG, else first non-VCC voltage source
-            for dev in self.devices:
-                if dev.comp.type in ("voltage", "antenna") and dev.params.get("wave") in ("sine", "pulse"):
-                    ac_devs = [dev]
-                    break
-        if not ac_devs:
-            for dev in self.devices:
-                if dev.comp.type == "voltage" and (dev.comp.refdes or "").upper() in ("VIN", "VSIG", "V2", "VAC"):
-                    ac_devs = [dev]
-                    break
-        if not ac_devs:
-            for dev in self.devices:
-                if dev.comp.type in ("voltage", "antenna"):
-                    ac_devs = [dev]
-                    break
+        active_ac_ids, source_used = self._select_ac_sources(input_source_ref)
+        A_dc_base = self._build_ac_dc_base(dc_x)
 
-        active_ac_ids = {d.comp.id for d in ac_devs}
-        source_used = (ac_devs[0].comp.refdes or ac_devs[0].comp.id) if ac_devs else None
-
-        # Precompute small-signal linearized conductances from DC operating point
-        # Base real Jacobian (resistive + linearized semiconductor transconductances)
-        A_dc_base, _ = self._assemble_nonlinear_mna(dc_x, gmin=GMIN_DEFAULT, source_scale=1.0)
-        # Zero out inductor/transformer branch diagonal & op-amp output rows (we stamp freq-dependent ones per omega)
-        for dev in self.devices:
-            if dev.comp.type in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
-                A_dc_base[dev.branch_idx, dev.branch_idx] = -dev.params["rser"]
-            elif dev.comp.type == "transformer" or (dev.comp.type in ("ind", "ind_tapped") and dev.params.get("is_tapped")):
-                A_dc_base[dev.branch_idx, dev.branch_idx] = -dev.params["rp"]
-                A_dc_base[dev.branch_idx2, dev.branch_idx2] = -dev.params["rs"]
-            elif dev.comp.type in ("opamp", "opamp2"):
-                vout = dev.nodes[4] if (dev.comp.type == "opamp2" and len(dev.nodes) >= 5) else dev.nodes[2]
-                vp, vn = dev.nodes[0], dev.nodes[1]
-                _, dv_dvd, gout = self._eval_opamp(dev, dc_x)
-                gm_out = gout * dv_dvd
-                if vout >= 0:
-                    if vp >= 0:
-                        A_dc_base[vout, vp] += gm_out
-                    if vn >= 0:
-                        A_dc_base[vout, vn] -= gm_out
-
-        # Compute complex node voltages across all frequencies
         mag_db: Dict[str, List[float]] = {n: [] for n in self.node_names}
         phase_deg: Dict[str, List[float]] = {n: [] for n in self.node_names}
 
         for f in freqs:
-            w = 2.0 * math.pi * float(f)
-            jw = 1j * w
+            jw = 1j * (2.0 * math.pi * float(f))
             Ac = A_dc_base.astype(np.complex128).copy()
             rhsc = np.zeros(self.size, dtype=np.complex128)
 
             for dev in self.devices:
-                ct = dev.comp.type
-                nodes = dev.nodes
-                if ct in ("cap", "polcap", "varcap", "crystal"):
-                    self._stamp_g(Ac, nodes[0], nodes[1], jw * dev.val_num)
-                elif ct in ("ind", "ind_tapped") and not dev.params.get("is_tapped"):
-                    Ac[dev.branch_idx, dev.branch_idx] -= jw * dev.val_num
-                elif ct == "transformer" or (ct in ("ind", "ind_tapped") and dev.params.get("is_tapped")):
-                    b1, b2 = dev.branch_idx, dev.branch_idx2
-                    Ac[b1, b1] -= jw * dev.params["lp"]
-                    Ac[b2, b2] -= jw * dev.params["ls"]
-                    Ac[b1, b2] -= jw * dev.params["m"]
-                    Ac[b2, b1] -= jw * dev.params["m"]
-                elif ct in ("diode", "zener"):
-                    cjo = dev.params.get("Cjo", 4e-12)
-                    self._stamp_g(Ac, nodes[0], nodes[1], jw * cjo)
-                elif ct in ("npn", "pnp"):
-                    nc, nb, ne = nodes[0], nodes[1], nodes[2]
-                    self._stamp_g(Ac, nb, ne, jw * dev.params.get("Cje", 10e-12))
-                    self._stamp_g(Ac, nb, nc, jw * dev.params.get("Cjc", 5e-12))
-                elif ct in ("njf", "pjf", "nmos", "pmos"):
-                    nd, ng, ns = nodes[0], nodes[1], nodes[2]
-                    self._stamp_g(Ac, ng, ns, jw * dev.params.get("Cgs", 4e-12))
-                    self._stamp_g(Ac, ng, nd, jw * dev.params.get("Cgd", 2e-12))
-                elif ct in ("opamp", "opamp2"):
-                    vp, vn = nodes[0], nodes[1]
-                    vout = nodes[4] if (ct == "opamp2" and len(nodes) >= 5) else nodes[2]
-                    _, dv_dvd, gout = self._eval_opamp(dev, dc_x)
-                    aol_nom = max(100.0, dev.params.get("Aol", 200_000.0))
-                    gbw = max(1e4, dev.params.get("Gbw", 1e6))
-                    wp = 2.0 * math.pi * (gbw / aol_nom)
-                    a_jw = dv_dvd / (1.0 + jw / wp)
-                    gm_jw = gout * a_jw
-                    if vout >= 0:
-                        if vp >= 0:
-                            Ac[vout, vp] -= gm_jw
-                        if vn >= 0:
-                            Ac[vout, vn] += gm_jw
-                elif ct == "voltage" and dev.comp.id in active_ac_ids:
-                    mag = dev.params.get("ac_mag", 0.0)
-                    if mag <= 0:
-                        mag = 1.0
-                    ph = math.radians(dev.params.get("ac_phase", 0.0))
-                    rhsc[dev.branch_idx] += mag * complex(math.cos(ph), math.sin(ph))
-                elif ct == "current" and dev.comp.id in active_ac_ids:
-                    mag = dev.params.get("ac_mag", 0.0) or 1.0
-                    ph = math.radians(dev.params.get("ac_phase", 0.0))
-                    self._stamp_i(rhsc, nodes[0], nodes[1], mag * complex(math.cos(ph), math.sin(ph)))
-                elif ct == "antenna" and dev.comp.id in active_ac_ids:
-                    mag = dev.params.get("ac_mag", 0.0) or 1.0
-                    ph = math.radians(dev.params.get("ac_phase", 0.0))
-                    rs = max(1.0, float(dev.params.get("rs", 50.0)))
-                    self._stamp_i(rhsc, -1, nodes[0], (mag / rs) * complex(math.cos(ph), math.sin(ph)))
+                stamper = self._AC_STAMPERS.get(dev.comp.type)
+                if stamper is not None:
+                    stamper(self, dev, Ac, rhsc, jw, dc_x, active_ac_ids)
 
-            # Stamp N-winding mutual inductance -j*w*M_ij for multi-tap coils & magnetic groups
-            for branches, k_val in self.coupled_groups:
-                n_b = len(branches)
-                for i in range(n_b):
-                    bi, li = branches[i]
-                    for j in range(i + 1, n_b):
-                        bj, lj = branches[j]
-                        m_ij = k_val * math.sqrt(li * lj)
-                        Ac[bi, bj] -= jw * m_ij
-                        Ac[bj, bi] -= jw * m_ij
+            self._stamp_ac_coupled_groups(Ac, jw)
 
             try:
                 xc = np.linalg.solve(Ac, rhsc)
@@ -1027,39 +1230,13 @@ class _MNACircuit:
                 mag_db[name].append(round(20.0 * math.log10(mag), 3))
                 phase_deg[name].append(round(math.degrees(math.atan2(val.imag, val.real)), 2))
 
-        # Compute summary metrics (midband gain & -3dB bandwidth) per node
-        metrics: Dict[str, Dict[str, Any]] = {}
         freq_list = [round(float(f), 3) for f in freqs]
-        for name in self.node_names:
-            mags = mag_db[name]
-            if not mags:
-                continue
-            peak_db = max(mags)
-            peak_idx = mags.index(peak_db)
-            thresh = peak_db - 3.0
-            f_low = None
-            f_high = None
-            for idx in range(peak_idx, -1, -1):
-                if mags[idx] < thresh:
-                    f_low = freq_list[idx]
-                    break
-            for idx in range(peak_idx, len(mags)):
-                if mags[idx] < thresh:
-                    f_high = freq_list[idx]
-                    break
-            metrics[name] = {
-                "peak_db": round(peak_db, 2),
-                "peak_freq_hz": freq_list[peak_idx],
-                "f_low_3db_hz": f_low,
-                "f_high_3db_hz": f_high,
-            }
-
         return {
             "source": source_used,
             "frequencies_hz": freq_list,
             "magnitude_db": mag_db,
             "phase_deg": phase_deg,
-            "metrics": metrics,
+            "metrics": self._compute_ac_metrics(freq_list, mag_db),
         }
 
     def solve_transient(
@@ -1153,178 +1330,220 @@ class _MNACircuit:
             "converged_ratio": round(converged_steps / float(steps), 3),
         }
 
+    def _summarize_res(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        nodes = dev.nodes
+        v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
+        curr = v / dev.val_num
+        return {
+            "refdes": disp_ref,
+            "type": "Resistor",
+            "value": dev.comp.value,
+            "v_drop": round(v, 4),
+            "current_ma": round(curr * 1e3, 4),
+            "power_mw": round(abs(v * curr) * 1e3, 3),
+            "status": "Overload (>250mW)" if abs(v * curr) > 0.25 else "Normal",
+        }
+
+    def _summarize_varres(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        nodes = dev.nodes
+        w_pos = dev.params.get("wiper", 0.5)
+        v12 = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
+        if dev.params.get("use_wiper") and len(nodes) >= 3:
+            v1w = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[2])
+            vw2 = self._v(dc_x, nodes[2]) - self._v(dc_x, nodes[1])
+            ra = max(1e-3, dev.val_num * (1.0 - w_pos))
+            rb = max(1e-3, dev.val_num * w_pos)
+            ia, ib = v1w / ra, vw2 / rb
+            pwr = abs(v1w * ia) + abs(vw2 * ib)
+            curr = ia
+        else:
+            curr = v12 / dev.val_num
+            pwr = abs(v12 * curr)
+        return {
+            "refdes": disp_ref,
+            "type": "Variable Resistor",
+            "value": dev.comp.value,
+            "v_drop": round(v12, 4),
+            "current_ma": round(curr * 1e3, 4),
+            "power_mw": round(pwr * 1e3, 3),
+            "status": "Overload (>250mW)" if pwr > 0.25 else f"Wiper {int(round(w_pos * 100))}%",
+        }
+
+    def _summarize_cap(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        ct = dev.comp.type
+        v = self._v(dc_x, dev.nodes[0]) - self._v(dc_x, dev.nodes[1])
+        cap_labels = {
+            "crystal": "Crystal / Filter",
+            "polcap": "Electrolytic Cap",
+            "varcap": "Variable Cap",
+            "cap": "Capacitor",
+        }
+        return {
+            "refdes": disp_ref,
+            "type": cap_labels[ct],
+            "value": dev.comp.value,
+            "v_drop": round(v, 4),
+            "current_ma": 0.0,
+            "power_mw": 0.0,
+            "status": "REVERSE BIAS!" if (ct == "polcap" and v < -0.5) else "Charged (DC Open)",
+        }
+
+    def _summarize_branch_device(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        ct = dev.comp.type
+        v = self._v(dc_x, dev.nodes[0]) - self._v(dc_x, dev.nodes[1])
+        curr = float(dc_x[dev.branch_idx])
+        return {
+            "refdes": disp_ref,
+            "type": "Voltage Source" if ct == "voltage" else "Inductor",
+            "value": dev.comp.value,
+            "v_drop": round(v, 4),
+            "current_ma": round(curr * 1e3, 4),
+            "power_mw": round(abs(v * curr) * 1e3, 3),
+            "status": "Supplying" if (ct == "voltage" and v * curr < 0) else "Active",
+        }
+
+    def _summarize_diode(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        ct = dev.comp.type
+        vd = self._v(dc_x, dev.nodes[0]) - self._v(dc_x, dev.nodes[1])
+        id_val, _ = self._eval_diode(dev, vd, GMIN_DEFAULT)
+        if vd > 0.35 and id_val > 1e-5:
+            st = "Forward Conducting"
+        elif ct == "zener" and id_val < -1e-4:
+            st = "Zener Regulating"
+        else:
+            st = "Reverse Blocked"
+        return {
+            "refdes": disp_ref,
+            "type": "Zener" if ct == "zener" else "Diode",
+            "value": dev.comp.model or dev.comp.value,
+            "v_drop": round(vd, 4),
+            "current_ma": round(id_val * 1e3, 4),
+            "power_mw": round(abs(vd * id_val) * 1e3, 3),
+            "status": st,
+        }
+
+    def _summarize_bjt(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        nodes = dev.nodes
+        pol = dev.params["pol"]
+        vbe = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[2]))
+        vbc = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[0]))
+        vce = vbe - vbc
+        ic, ib, *_ = self._eval_bjt(dev, vbe, vbc, GMIN_DEFAULT)
+        if ic < 1e-5 and vbe < 0.45:
+            region = "Cutoff"
+        elif vbe >= 0.45 and vce <= 0.25:
+            region = "Saturation"
+        elif vbe >= 0.45 and vce > 0.25:
+            region = "Forward Active"
+        else:
+            region = "Reverse Active"
+        return {
+            "refdes": disp_ref,
+            "type": dev.comp.type.upper(),
+            "value": dev.comp.model or dev.comp.value,
+            "v_drop": round(vce, 4),
+            "current_ma": round(ic * 1e3, 4),
+            "power_mw": round(abs(vce * ic + vbe * ib) * 1e3, 3),
+            "status": f"{region} (Vbe={vbe:.2f}V, Vce={vce:.2f}V)",
+        }
+
+    def _summarize_fet(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        ct = dev.comp.type
+        nodes = dev.nodes
+        pol = dev.params["pol"]
+        vgs = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[2]))
+        vds = pol * (self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[2]))
+        if ct in ("njf", "pjf"):
+            id_val, *_ = self._eval_jfet(dev, vgs, vds, GMIN_DEFAULT)
+            vov = vgs - dev.params.get("Vto", -1.8)
+        else:
+            id_val, *_ = self._eval_mosfet(dev, vgs, vds, GMIN_DEFAULT)
+            vov = vgs - abs(dev.params.get("Vto", 2.0))
+        region = "Cutoff" if vov <= 0 else ("Saturation" if vds >= vov else "Triode / Linear")
+        return {
+            "refdes": disp_ref,
+            "type": ct.upper(),
+            "value": dev.comp.model or dev.comp.value,
+            "v_drop": round(vds, 4),
+            "current_ma": round(id_val * 1e3, 4),
+            "power_mw": round(abs(vds * id_val) * 1e3, 3),
+            "status": f"{region} (Vgs={vgs:.2f}V, Vds={vds:.2f}V)",
+        }
+
+    def _summarize_opamp(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        nodes = dev.nodes
+        vout_idx = nodes[4] if (dev.comp.type == "opamp2" and len(nodes) >= 5) else nodes[2]
+        vo = self._v(dc_x, vout_idx)
+        vd = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
+        _, dv_dvd, _ = self._eval_opamp(dev, dc_x)
+        sat = abs(dv_dvd) < dev.params.get("Aol", 200_000.0) * 0.2
+        return {
+            "refdes": disp_ref,
+            "type": "Op-Amp",
+            "value": dev.comp.model or dev.comp.value,
+            "v_drop": round(vo, 4),
+            "current_ma": 0.0,
+            "power_mw": 0.0,
+            "status": f"{'Rail Saturated' if sat else 'Linear'} (Vout={vo:.2f}V, Vd={vd*1e3:.2f}mV)",
+        }
+
+    def _summarize_ic(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        v_out = self._v(dc_x, dev.nodes[2]) if len(dev.nodes) > 2 else 0.0
+        return {
+            "refdes": disp_ref,
+            "type": "IC",
+            "value": dev.comp.part_number or dev.comp.model or dev.comp.value,
+            "v_drop": round(v_out, 4),
+            "current_ma": 0.0,
+            "power_mw": 0.0,
+            "status": "Passive Behavioral Model",
+        }
+
+    def _summarize_antenna(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        v_rf = self._v(dc_x, dev.nodes[0])
+        rs = max(1.0, float(dev.params.get("rs", 50.0)))
+        curr = (dev.params.get("dc", 0.0) - v_rf) / rs
+        return {
+            "refdes": disp_ref,
+            "type": "Antenna",
+            "value": dev.comp.value,
+            "v_drop": round(v_rf, 4),
+            "current_ma": round(curr * 1e3, 4),
+            "power_mw": round(abs(v_rf * curr) * 1e3, 3),
+            "status": f"RF Port ({int(round(rs))}Ω)",
+        }
+
+    _DC_SUMMARIZERS: Dict[str, Callable[..., Dict[str, Any]]] = {
+        "res": _summarize_res,
+        "varres": _summarize_varres,
+        "cap": _summarize_cap,
+        "polcap": _summarize_cap,
+        "varcap": _summarize_cap,
+        "crystal": _summarize_cap,
+        "ind": _summarize_branch_device,
+        "voltage": _summarize_branch_device,
+        "diode": _summarize_diode,
+        "zener": _summarize_diode,
+        "npn": _summarize_bjt,
+        "pnp": _summarize_bjt,
+        "njf": _summarize_fet,
+        "pjf": _summarize_fet,
+        "nmos": _summarize_fet,
+        "pmos": _summarize_fet,
+        "opamp": _summarize_opamp,
+        "opamp2": _summarize_opamp,
+        "ic": _summarize_ic,
+        "antenna": _summarize_antenna,
+    }
+
     def summarize_dc_devices(self, dc_x: np.ndarray) -> List[Dict[str, Any]]:
         """Compute readable DC currents, voltages, power dissipation, and operating regions."""
         rows: List[Dict[str, Any]] = []
         for dev in self.devices:
-            ct = dev.comp.type
-            nodes = dev.nodes
-            disp_ref = (dev.comp.refdes or "").strip() or f"{ct} ({dev.comp.id})"
-            if ct == "res":
-                v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
-                curr = v / dev.val_num
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": "Resistor",
-                    "value": dev.comp.value,
-                    "v_drop": round(v, 4),
-                    "current_ma": round(curr * 1e3, 4),
-                    "power_mw": round(abs(v * curr) * 1e3, 3),
-                    "status": "Overload (>250mW)" if abs(v * curr) > 0.25 else "Normal",
-                })
-            elif ct == "varres":
-                w_pos = dev.params.get("wiper", 0.5)
-                v12 = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
-                if dev.params.get("use_wiper") and len(nodes) >= 3:
-                    v1w = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[2])
-                    vw2 = self._v(dc_x, nodes[2]) - self._v(dc_x, nodes[1])
-                    ra = max(1e-3, dev.val_num * (1.0 - w_pos))
-                    rb = max(1e-3, dev.val_num * w_pos)
-                    ia = v1w / ra
-                    ib = vw2 / rb
-                    pwr = abs(v1w * ia) + abs(vw2 * ib)
-                    curr = ia
-                else:
-                    curr = v12 / dev.val_num
-                    pwr = abs(v12 * curr)
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": "Variable Resistor",
-                    "value": dev.comp.value,
-                    "v_drop": round(v12, 4),
-                    "current_ma": round(curr * 1e3, 4),
-                    "power_mw": round(pwr * 1e3, 3),
-                    "status": "Overload (>250mW)" if pwr > 0.25 else f"Wiper {int(round(w_pos * 100))}%",
-                })
-            elif ct in ("cap", "polcap", "varcap", "crystal"):
-                v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
-                status = "REVERSE BIAS!" if (ct == "polcap" and v < -0.5) else "Charged (DC Open)"
-                cap_label = (
-                    "Crystal / Filter"
-                    if ct == "crystal"
-                    else ("Electrolytic Cap" if ct == "polcap" else ("Variable Cap" if ct == "varcap" else "Capacitor"))
-                )
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": cap_label,
-                    "value": dev.comp.value,
-                    "v_drop": round(v, 4),
-                    "current_ma": 0.0,
-                    "power_mw": 0.0,
-                    "status": status,
-                })
-            elif ct in ("ind", "voltage"):
-                v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
-                curr = float(dc_x[dev.branch_idx])
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": "Voltage Source" if ct == "voltage" else "Inductor",
-                    "value": dev.comp.value,
-                    "v_drop": round(v, 4),
-                    "current_ma": round(curr * 1e3, 4),
-                    "power_mw": round(abs(v * curr) * 1e3, 3),
-                    "status": "Supplying" if (ct == "voltage" and v * curr < 0) else "Active",
-                })
-            elif ct in ("diode", "zener"):
-                vd = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
-                id_val, _ = self._eval_diode(dev, vd, GMIN_DEFAULT)
-                if vd > 0.35 and id_val > 1e-5:
-                    st = "Forward Conducting"
-                elif ct == "zener" and id_val < -1e-4:
-                    st = "Zener Regulating"
-                else:
-                    st = "Reverse Blocked"
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": "Zener" if ct == "zener" else "Diode",
-                    "value": dev.comp.model or dev.comp.value,
-                    "v_drop": round(vd, 4),
-                    "current_ma": round(id_val * 1e3, 4),
-                    "power_mw": round(abs(vd * id_val) * 1e3, 3),
-                    "status": st,
-                })
-            elif ct in ("npn", "pnp"):
-                pol = dev.params["pol"]
-                vbe = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[2]))
-                vbc = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[0]))
-                vce = vbe - vbc
-                ic, ib, *_ = self._eval_bjt(dev, vbe, vbc, GMIN_DEFAULT)
-                if ic < 1e-5 and vbe < 0.45:
-                    region = "Cutoff"
-                elif vbe >= 0.45 and vce <= 0.25:
-                    region = "Saturation"
-                elif vbe >= 0.45 and vce > 0.25:
-                    region = "Forward Active"
-                else:
-                    region = "Reverse Active"
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": ct.upper(),
-                    "value": dev.comp.model or dev.comp.value,
-                    "v_drop": round(vce, 4),
-                    "current_ma": round(ic * 1e3, 4),
-                    "power_mw": round(abs(vce * ic + vbe * ib) * 1e3, 3),
-                    "status": f"{region} (Vbe={vbe:.2f}V, Vce={vce:.2f}V)",
-                })
-            elif ct in ("njf", "pjf", "nmos", "pmos"):
-                pol = dev.params["pol"]
-                vgs = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[2]))
-                vds = pol * (self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[2]))
-                if ct in ("njf", "pjf"):
-                    id_val, *_ = self._eval_jfet(dev, vgs, vds, GMIN_DEFAULT)
-                    vov = vgs - dev.params.get("Vto", -1.8)
-                else:
-                    id_val, *_ = self._eval_mosfet(dev, vgs, vds, GMIN_DEFAULT)
-                    vov = vgs - abs(dev.params.get("Vto", 2.0))
-                region = "Cutoff" if vov <= 0 else ("Saturation" if vds >= vov else "Triode / Linear")
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": ct.upper(),
-                    "value": dev.comp.model or dev.comp.value,
-                    "v_drop": round(vds, 4),
-                    "current_ma": round(id_val * 1e3, 4),
-                    "power_mw": round(abs(vds * id_val) * 1e3, 3),
-                    "status": f"{region} (Vgs={vgs:.2f}V, Vds={vds:.2f}V)",
-                })
-            elif ct in ("opamp", "opamp2"):
-                vout_idx = nodes[4] if (ct == "opamp2" and len(nodes) >= 5) else nodes[2]
-                vo = self._v(dc_x, vout_idx)
-                vd = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
-                v_target, dv_dvd, _ = self._eval_opamp(dev, dc_x)
-                sat = abs(dv_dvd) < dev.params.get("Aol", 200_000.0) * 0.2
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": "Op-Amp",
-                    "value": dev.comp.model or dev.comp.value,
-                    "v_drop": round(vo, 4),
-                    "current_ma": 0.0,
-                    "power_mw": 0.0,
-                    "status": f"{'Rail Saturated' if sat else 'Linear'} (Vout={vo:.2f}V, Vd={vd*1e3:.2f}mV)",
-                })
-            elif ct == "ic":
-                v_out = self._v(dc_x, nodes[2]) if len(nodes) > 2 else 0.0
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": "IC",
-                    "value": dev.comp.part_number or dev.comp.model or dev.comp.value,
-                    "v_drop": round(v_out, 4),
-                    "current_ma": 0.0,
-                    "power_mw": 0.0,
-                    "status": "Passive Behavioral Model",
-                })
-            elif ct == "antenna":
-                v_rf = self._v(dc_x, nodes[0])
-                rs = max(1.0, float(dev.params.get("rs", 50.0)))
-                curr = (dev.params.get("dc", 0.0) - v_rf) / rs
-                rows.append({
-                    "refdes": disp_ref,
-                    "type": "Antenna",
-                    "value": dev.comp.value,
-                    "v_drop": round(v_rf, 4),
-                    "current_ma": round(curr * 1e3, 4),
-                    "power_mw": round(abs(v_rf * curr) * 1e3, 3),
-                    "status": f"RF Port ({int(round(rs))}Ω)",
-                })
+            summarizer = self._DC_SUMMARIZERS.get(dev.comp.type)
+            if summarizer is not None:
+                disp_ref = (dev.comp.refdes or "").strip() or f"{dev.comp.type} ({dev.comp.id})"
+                rows.append(summarizer(self, dev, dc_x, disp_ref))
         return rows
 
 

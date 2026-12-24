@@ -18,7 +18,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 import heapq
 import math
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 from scipy.ndimage import distance_transform_cdt
@@ -120,8 +120,26 @@ class CorridorDistanceField:
         if not self.has_guide:
             return
 
-        # Keep only segments that intersect or lie near our search box, and index exact grid edges
-        pad = clamp + 2
+        clipped = self._clip_corridor_segments(corridor_segs_g, min_gx, min_gy, max_gx, max_gy, clamp + 2)
+        if not clipped:
+            self.has_guide = False
+            return
+
+        self._segs_g = clipped
+        if self.w * self.h <= self._MAX_DENSE_CELLS:
+            if not self._build_dense_distance_table(clipped):
+                self.has_guide = False
+
+    def _clip_corridor_segments(
+        self,
+        corridor_segs_g: Sequence[Tuple[int, int, int, int]],
+        min_gx: int,
+        min_gy: int,
+        max_gx: int,
+        max_gy: int,
+        pad: int,
+    ) -> List[Tuple[int, int, int, int]]:
+        """Filter segments intersecting/near the search box and index exact H/V corridor edges."""
         clipped: List[Tuple[int, int, int, int]] = []
         h_edges = self.h_edges
         v_edges = self.v_edges
@@ -132,57 +150,50 @@ class CorridorDistanceField:
                 continue
             clipped.append((lo_x, lo_y, hi_x, hi_y))
             if lo_y == hi_y and min_gy <= lo_y <= max_gy:
-                ex0 = max(min_gx, lo_x)
-                ex1 = min(max_gx, hi_x)
-                for gx in range(ex0, ex1):
+                for gx in range(max(min_gx, lo_x), min(max_gx, hi_x)):
                     h_edges.add((gx, lo_y))
             elif lo_x == hi_x and min_gx <= lo_x <= max_gx:
-                ey0 = max(min_gy, lo_y)
-                ey1 = min(max_gy, hi_y)
-                for gy in range(ey0, ey1):
+                for gy in range(max(min_gy, lo_y), min(max_gy, hi_y)):
                     v_edges.add((lo_x, gy))
+        return clipped
 
-        if not clipped:
-            self.has_guide = False
-            return
-
-        self._segs_g = clipped
-        if self.w * self.h <= self._MAX_DENSE_CELLS:
-            mask = np.ones((self.h, self.w), dtype=np.uint8)
-            any_on = False
-            for lo_x, lo_y, hi_x, hi_y in clipped:
-                if lo_y == hi_y:
-                    if min_gy <= lo_y <= max_gy:
-                        c0 = max(min_gx, lo_x) - min_gx
-                        c1 = min(max_gx, hi_x) - min_gx
-                        if c1 >= c0:
-                            mask[lo_y - min_gy, c0 : c1 + 1] = 0
-                            any_on = True
-                elif lo_x == hi_x:
-                    if min_gx <= lo_x <= max_gx:
-                        r0 = max(min_gy, lo_y) - min_gy
-                        r1 = min(max_gy, hi_y) - min_gy
-                        if r1 >= r0:
-                            mask[r0 : r1 + 1, lo_x - min_gx] = 0
-                            any_on = True
-                else:
-                    # Rasterize diagonal guide via integer steps
-                    steps = max(abs(hi_x - lo_x), abs(hi_y - lo_y), 1)
-                    for k in range(steps + 1):
-                        gx = int(round(lo_x + (hi_x - lo_x) * (k / steps)))
-                        gy = int(round(lo_y + (hi_y - lo_y) * (k / steps)))
-                        if min_gx <= gx <= max_gx and min_gy <= gy <= max_gy:
-                            mask[gy - min_gy, gx - min_gx] = 0
-                            any_on = True
-            if any_on:
-                dt = distance_transform_cdt(mask, metric="taxicab")
-                np.minimum(dt, clamp, out=dt)
-                cost_arr = dt.astype(np.float64) * weight
-                if off_corridor_base > 0.0:
-                    cost_arr[dt > 0] += off_corridor_base
-                self._table = cost_arr.ravel().tolist()
+    def _build_dense_distance_table(self, clipped: Sequence[Tuple[int, int, int, int]]) -> bool:
+        """Rasterize clipped corridor segments and compute O(1) clamped Manhattan cost table."""
+        min_gx, min_gy, max_gx, max_gy = self.min_gx, self.min_gy, self.max_gx, self.max_gy
+        mask = np.ones((self.h, self.w), dtype=np.uint8)
+        any_on = False
+        for lo_x, lo_y, hi_x, hi_y in clipped:
+            if lo_y == hi_y:
+                if min_gy <= lo_y <= max_gy:
+                    c0 = max(min_gx, lo_x) - min_gx
+                    c1 = min(max_gx, hi_x) - min_gx
+                    if c1 >= c0:
+                        mask[lo_y - min_gy, c0 : c1 + 1] = 0
+                        any_on = True
+            elif lo_x == hi_x:
+                if min_gx <= lo_x <= max_gx:
+                    r0 = max(min_gy, lo_y) - min_gy
+                    r1 = min(max_gy, hi_y) - min_gy
+                    if r1 >= r0:
+                        mask[r0 : r1 + 1, lo_x - min_gx] = 0
+                        any_on = True
             else:
-                self.has_guide = False
+                steps = max(abs(hi_x - lo_x), abs(hi_y - lo_y), 1)
+                for k in range(steps + 1):
+                    gx = int(round(lo_x + (hi_x - lo_x) * (k / steps)))
+                    gy = int(round(lo_y + (hi_y - lo_y) * (k / steps)))
+                    if min_gx <= gx <= max_gx and min_gy <= gy <= max_gy:
+                        mask[gy - min_gy, gx - min_gx] = 0
+                        any_on = True
+        if not any_on:
+            return False
+        dt = distance_transform_cdt(mask, metric="taxicab")
+        np.minimum(dt, self.clamp, out=dt)
+        cost_arr = dt.astype(np.float64) * self.weight
+        if self.off_corridor_base > 0.0:
+            cost_arr[dt > 0] += self.off_corridor_base
+        self._table = cost_arr.ravel().tolist()
+        return True
 
     def cost_at_idx(self, cell_idx: int, gx: int, gy: int) -> float:
         """Corridor deviation penalty at grid point `(gx, gy)` (O(1) when dense table is active)."""
@@ -246,7 +257,13 @@ class _ObstacleMap:
         self.pin_escape_h: Dict[str, Set[GridPt]] = defaultdict(set)
         self.pin_escape_v: Dict[str, Set[GridPt]] = defaultdict(set)
 
-        # 1. Precompute exact blocked points & unit edges for all IC / triangle op-amp / magnetic-core obstacles
+        self._populate_ic_obstacles(ic_world_boxes, step)
+        self._populate_body_obstacles(h_bodies_by_y, v_bodies_by_x, step)
+        if pin_coord_to_tnet:
+            self._populate_pin_escapes(pin_coord_to_tnet, pin_sides or {}, step)
+
+    def _populate_ic_obstacles(self, ic_world_boxes: Sequence[IcObstacle], step: int) -> None:
+        """Precompute exact blocked points & unit edges for IC / op-amp / magnetic-core obstacles."""
         for box in ic_world_boxes:
             ix0, iy0, ix1, iy1 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
             gx0 = int(math.floor(ix0 / float(step)))
@@ -276,7 +293,13 @@ class _ObstacleMap:
                     elif (sx == ix0 or sx == ix1) and iy0 <= sy and (sy + step) <= iy1:
                         self.ic_wall_v.add((gx, gy))
 
-        # 2. Precompute collinear-blocked edges AND interior spine points for 2-pin component bodies
+    def _populate_body_obstacles(
+        self,
+        h_bodies_by_y: Dict[int, List[Tuple[int, int]]],
+        v_bodies_by_x: Dict[int, List[Tuple[int, int]]],
+        step: int,
+    ) -> None:
+        """Precompute collinear-blocked edges AND interior spine points for 2-pin component bodies."""
         for y, spans in h_bodies_by_y.items():
             gy = int(round(y / float(step)))
             for blo, bhi in spans:
@@ -301,43 +324,43 @@ class _ObstacleMap:
                 for gy in range(g_lo + 1, g_hi):
                     self.body_interior_pts.add((gx, gy))
 
-        # 3. Guarantee every real component pin can escape outward even if a sloped triangle wall
-        #    quantized slightly outside the snapped 16u pin coordinate (strictly scoped to the pin's own net!)
-        if pin_coord_to_tnet:
-            sides_map = pin_sides or {}
-            for pt, net_nm in pin_coord_to_tnet.items():
-                if not net_nm or net_nm.startswith("__NC_"):
-                    continue
-                gpt = _to_grid(pt, step)
-                sd = sides_map.get(pt)
-                dirs_to_try: List[Tuple[int, int]] = []
-                if sd in _DIR_TO_VEC:
-                    dirs_to_try.append(_DIR_TO_VEC[sd])
-                if gpt in self.hard_pts:
-                    self.pin_escape_pts[net_nm].add(gpt)
-                    if not dirs_to_try:
-                        dirs_to_try = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    for dx, dy in dirs_to_try:
-                        cx, cy = gpt
-                        for _step_i in range(2):
-                            nx, ny = cx + dx, cy + dy
-                            if dy == 0:
-                                self.pin_escape_h[net_nm].add((min(cx, nx), cy))
-                            else:
-                                self.pin_escape_v[net_nm].add((cx, min(cy, ny)))
-                            if (nx, ny) not in self.hard_pts:
-                                break
-                            self.pin_escape_pts[net_nm].add((nx, ny))
-                            cx, cy = nx, ny
-                elif dirs_to_try:
-                    # Pin sits on the boundary, check if its immediate outward step clips a sloped edge
-                    dx, dy = dirs_to_try[0]
-                    nx, ny = gpt[0] + dx, gpt[1] + dy
-                    if (nx, ny) not in self.hard_pts:
-                        if dy == 0 and (min(gpt[0], nx), gpt[1]) in self.hard_h:
-                            self.pin_escape_h[net_nm].add((min(gpt[0], nx), gpt[1]))
-                        elif dx == 0 and (gpt[0], min(gpt[1], ny)) in self.hard_v:
-                            self.pin_escape_v[net_nm].add((gpt[0], min(gpt[1], ny)))
+    def _populate_pin_escapes(
+        self,
+        pin_coord_to_tnet: Dict[SchPt, str],
+        sides_map: Dict[SchPt, str],
+        step: int,
+    ) -> None:
+        """Allow real component pins quantized near sloped walls to escape strictly on their own net."""
+        for pt, net_nm in pin_coord_to_tnet.items():
+            if not net_nm or net_nm.startswith("__NC_"):
+                continue
+            gpt = _to_grid(pt, step)
+            sd = sides_map.get(pt)
+            dirs_to_try: List[Tuple[int, int]] = [_DIR_TO_VEC[sd]] if sd in _DIR_TO_VEC else []
+            if gpt in self.hard_pts:
+                self.pin_escape_pts[net_nm].add(gpt)
+                if not dirs_to_try:
+                    dirs_to_try = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                for dx, dy in dirs_to_try:
+                    cx, cy = gpt
+                    for _step_i in range(2):
+                        nx, ny = cx + dx, cy + dy
+                        if dy == 0:
+                            self.pin_escape_h[net_nm].add((min(cx, nx), cy))
+                        else:
+                            self.pin_escape_v[net_nm].add((cx, min(cy, ny)))
+                        if (nx, ny) not in self.hard_pts:
+                            break
+                        self.pin_escape_pts[net_nm].add((nx, ny))
+                        cx, cy = nx, ny
+            elif dirs_to_try:
+                dx, dy = dirs_to_try[0]
+                nx, ny = gpt[0] + dx, gpt[1] + dy
+                if (nx, ny) not in self.hard_pts:
+                    if dy == 0 and (min(gpt[0], nx), gpt[1]) in self.hard_h:
+                        self.pin_escape_h[net_nm].add((min(gpt[0], nx), gpt[1]))
+                    elif dx == 0 and (gpt[0], min(gpt[1], ny)) in self.hard_v:
+                        self.pin_escape_v[net_nm].add((gpt[0], min(gpt[1], ny)))
 
 
 class _RouterOccupancy:
@@ -625,6 +648,342 @@ def _pin_exit_penalty(
     return ic_off_axis_pen if (pin_pt in ic_pins_g) else passive_off_axis_pen
 
 
+_SPARSE_OFF = 100_000
+_SPARSE_STRIDE = 200_000
+_ASTAR_INF = 1e18
+_CARDINAL_MOVES: Tuple[Tuple[int, int, int], ...] = (
+    (1, 0, _AXIS_H),
+    (-1, 0, _AXIS_H),
+    (0, 1, _AXIS_V),
+    (0, -1, _AXIS_V),
+)
+
+
+class _AStarStepContext:
+    """Prebound read-only tables and penalty weights for one A* terminal search."""
+
+    __slots__ = (
+        "tx",
+        "ty",
+        "min_gx",
+        "min_gy",
+        "w",
+        "net_name",
+        "same_net_pins_g",
+        "pin_sides_g",
+        "ic_pins_g",
+        "hard_pts",
+        "hard_h",
+        "hard_v",
+        "esc_pts",
+        "esc_h",
+        "esc_v",
+        "ic_wall_h",
+        "ic_wall_v",
+        "body_int",
+        "soft_int",
+        "term_owner",
+        "h_edge_owner",
+        "v_edge_owner",
+        "has_foreign_wire",
+        "is_pure_cross",
+        "corr_cost",
+        "corr_has_guide",
+        "corr_off_base",
+        "corr_h_edges",
+        "corr_v_edges",
+        "bend_penalty",
+        "crossing_penalty",
+        "congestion_base_penalty",
+        "history_h",
+        "history_v",
+        "history_pt",
+        "allow_foreign",
+        "use_history",
+    )
+
+    def __init__(
+        self,
+        *,
+        tx: int,
+        ty: int,
+        min_gx: int,
+        min_gy: int,
+        w: int,
+        net_name: str,
+        same_net_pins_g: Set[GridPt],
+        pin_sides_g: Dict[GridPt, str],
+        ic_pins_g: Set[GridPt],
+        obs: _ObstacleMap,
+        occ: _RouterOccupancy,
+        corridor: CorridorDistanceField,
+        bend_penalty: float,
+        crossing_penalty: float,
+        congestion_base_penalty: float,
+        history_h: Dict[GridPt, float],
+        history_v: Dict[GridPt, float],
+        history_pt: Dict[GridPt, float],
+        allow_foreign: bool,
+        use_history: bool,
+    ) -> None:
+        self.tx = tx
+        self.ty = ty
+        self.min_gx = min_gx
+        self.min_gy = min_gy
+        self.w = w
+        self.net_name = net_name
+        self.same_net_pins_g = same_net_pins_g
+        self.pin_sides_g = pin_sides_g
+        self.ic_pins_g = ic_pins_g
+        self.hard_pts = obs.hard_pts
+        self.hard_h = obs.hard_h
+        self.hard_v = obs.hard_v
+        self.esc_pts = obs.pin_escape_pts.get(net_name, ())
+        self.esc_h = obs.pin_escape_h.get(net_name, ())
+        self.esc_v = obs.pin_escape_v.get(net_name, ())
+        self.ic_wall_h = obs.ic_wall_h
+        self.ic_wall_v = obs.ic_wall_v
+        self.body_int = obs.body_interior_pts
+        self.soft_int = obs.soft_interior_pts
+        self.term_owner = occ.terminal_owner
+        self.h_edge_owner = occ.h_edge_owner
+        self.v_edge_owner = occ.v_edge_owner
+        self.has_foreign_wire = occ.has_foreign_wire
+        self.is_pure_cross = occ.is_pure_foreign_crossing
+        self.corr_cost = corridor.cost_at_idx
+        self.corr_has_guide = corridor.has_guide
+        self.corr_off_base = corridor.off_corridor_base
+        self.corr_h_edges = corridor.h_edges
+        self.corr_v_edges = corridor.v_edges
+        self.bend_penalty = bend_penalty
+        self.crossing_penalty = crossing_penalty
+        self.congestion_base_penalty = congestion_base_penalty
+        self.history_h = history_h
+        self.history_v = history_v
+        self.history_pt = history_pt
+        self.allow_foreign = allow_foreign
+        self.use_history = use_history
+
+
+def _pack_astar_state(gx: int, gy: int, axis: int, min_gx: int, min_gy: int, w: int, use_dense: bool) -> int:
+    if use_dense:
+        return ((gy - min_gy) * w + (gx - min_gx)) * 2 + axis
+    return ((gy + _SPARSE_OFF) * _SPARSE_STRIDE + (gx + _SPARSE_OFF)) * 2 + axis
+
+
+def _unpack_astar_state(key: int, min_gx: int, min_gy: int, w: int, use_dense: bool) -> Tuple[int, int, int]:
+    axis = key & 1
+    cell = key >> 1
+    if use_dense:
+        return (cell % w) + min_gx, (cell // w) + min_gy, axis
+    return (cell % _SPARSE_STRIDE) - _SPARSE_OFF, (cell // _SPARSE_STRIDE) - _SPARSE_OFF, axis
+
+
+def _seed_astar_sources(
+    sources: Set[GridPt],
+    tx: int,
+    ty: int,
+    net_name: str,
+    same_net_pins_g: Set[GridPt],
+    occ: _RouterOccupancy,
+    min_gx: int,
+    min_gy: int,
+    max_gx: int,
+    max_gy: int,
+    w: int,
+    use_dense: bool,
+    g_cost: Any,
+    heap: List[Tuple[float, int, int]],
+) -> Set[GridPt]:
+    """Seed valid Steiner tree nodes into the A* open set with exact departure-axis costs."""
+    h_node_deg = occ.h_node_deg
+    v_node_deg = occ.v_node_deg
+    seed_pts: Set[GridPt] = set()
+    for sx, sy in sources:
+        if sx < min_gx or sx > max_gx or sy < min_gy or sy > max_gy:
+            continue
+        pt = (sx, sy)
+        seed_pts.add(pt)
+        is_term = pt in same_net_pins_g
+        has_own_h = net_name in h_node_deg.get(pt, ())
+        has_own_v = net_name in v_node_deg.get(pt, ())
+        mh = abs(sx - tx) + abs(sy - ty)
+        for ax in (_AXIS_H, _AXIS_V):
+            # Prefer departing directly from a terminal (0.0) or along an existing tree wire axis (0.0);
+            # a small T-branch cost (0.35) avoids redundant parallel branches while keeping T-junctions cheap.
+            if is_term or (ax == _AXIS_H and has_own_h) or (ax == _AXIS_V and has_own_v) or (not has_own_h and not has_own_v):
+                init_g = 0.0
+            else:
+                init_g = 0.35
+            st = _pack_astar_state(sx, sy, ax, min_gx, min_gy, w, use_dense)
+            old_g = g_cost[st] if use_dense else g_cost.get(st, _ASTAR_INF)
+            if init_g < old_g:
+                g_cost[st] = init_g
+                heapq.heappush(heap, (init_g + mh * 1.0001, mh, st))
+    return seed_pts
+
+
+def _eval_astar_neighbor_cost(
+    ctx: _AStarStepContext,
+    ux: int,
+    uy: int,
+    cur_ax: int,
+    u_is_seed: bool,
+    vx: int,
+    vy: int,
+    move_ax: int,
+) -> Optional[float]:
+    """Return total step cost for `(ux, uy) -> (vx, vy)` along `move_ax`, or None if blocked."""
+    u_pt = (ux, uy)
+    v_pt = (vx, vy)
+    # 1. Static hard obstacles (IC interiors, magnetic cores, collinear 2-pin bodies, foreign pins/terminals)
+    if v_pt in ctx.hard_pts and v_pt not in ctx.esc_pts:
+        return None
+    t_own = ctx.term_owner.get(v_pt)
+    if t_own is not None and t_own != ctx.net_name:
+        return None
+
+    if move_ax == _AXIS_H:
+        edge = (ux if ux < vx else vx, uy)
+        if edge in ctx.hard_h and edge not in ctx.esc_h:
+            return None
+        e_owner = ctx.h_edge_owner.get(edge)
+        wall_pen = 1.2 if (edge in ctx.ic_wall_h and not (u_pt in ctx.same_net_pins_g and v_pt in ctx.same_net_pins_g)) else 0.0
+        hist_e = ctx.history_h.get(edge, 0.0) if ctx.use_history else 0.0
+    else:
+        edge = (ux, uy if uy < vy else vy)
+        if edge in ctx.hard_v and edge not in ctx.esc_v:
+            return None
+        e_owner = ctx.v_edge_owner.get(edge)
+        wall_pen = 1.2 if (edge in ctx.ic_wall_v and not (u_pt in ctx.same_net_pins_g and v_pt in ctx.same_net_pins_g)) else 0.0
+        hist_e = ctx.history_v.get(edge, 0.0) if ctx.use_history else 0.0
+
+    # 2. Dynamic wire conflicts & legal bare perpendicular crossings
+    extra = wall_pen + hist_e
+    if e_owner is not None and e_owner != ctx.net_name:
+        if not ctx.allow_foreign:
+            return None
+        extra += ctx.congestion_base_penalty
+
+    v_is_goal = (vx == ctx.tx and vy == ctx.ty)
+    if ctx.has_foreign_wire(v_pt, ctx.net_name):
+        if v_is_goal:
+            if not ctx.allow_foreign:
+                return None
+            extra += ctx.congestion_base_penalty + (ctx.history_pt.get(v_pt, 0.0) if ctx.use_history else 0.0)
+        elif ctx.is_pure_cross(v_pt, ctx.net_name, move_ax):
+            if e_owner != ctx.net_name:
+                extra += ctx.crossing_penalty
+        else:
+            if not ctx.allow_foreign:
+                return None
+            extra += ctx.congestion_base_penalty + (ctx.history_pt.get(v_pt, 0.0) if ctx.use_history else 0.0)
+
+    if ctx.use_history and v_pt in ctx.history_pt:
+        extra += ctx.history_pt[v_pt]
+
+    # 3. Step + bend + edge-exact corridor + pin-exit + soft component-body avoidance costs
+    step_c = 1.0 + extra
+    on_corr_edge = (
+        (edge in ctx.corr_h_edges) if move_ax == _AXIS_H else (edge in ctx.corr_v_edges)
+    ) if ctx.corr_has_guide else False
+
+    if move_ax != cur_ax and not u_is_seed:
+        step_c += 0.45 if on_corr_edge else ctx.bend_penalty
+
+    if not on_corr_edge:
+        if u_pt in ctx.pin_sides_g:
+            step_c += _pin_exit_penalty(u_pt, v_pt, ctx.pin_sides_g, ctx.ic_pins_g, ctx.same_net_pins_g)
+        if v_is_goal and v_pt in ctx.pin_sides_g:
+            step_c += _pin_exit_penalty(v_pt, u_pt, ctx.pin_sides_g, ctx.ic_pins_g, ctx.same_net_pins_g)
+
+    if v_pt in ctx.body_int:
+        step_c += 14.0
+    elif v_pt in ctx.soft_int:
+        step_c += 6.0
+
+    if ctx.corr_has_guide and not on_corr_edge:
+        cell_v = (vy - ctx.min_gy) * ctx.w + (vx - ctx.min_gx)
+        c_dev = ctx.corr_cost(cell_v, vx, vy)
+        step_c += c_dev if c_dev >= ctx.corr_off_base else ctx.corr_off_base
+
+    return step_c
+
+
+def _reconstruct_astar_path(
+    best_goal_state: int,
+    parent: Any,
+    min_gx: int,
+    min_gy: int,
+    w: int,
+    use_dense: bool,
+) -> List[GridPt]:
+    """Reconstruct grid polyline from seed -> goal from packed parent pointers."""
+    rev_pts: List[GridPt] = []
+    cur = best_goal_state
+    while cur >= 0:
+        px, py, _ = _unpack_astar_state(cur, min_gx, min_gy, w, use_dense)
+        rev_pts.append((px, py))
+        cur = parent[cur] if use_dense else parent.get(cur, -1)
+    rev_pts.reverse()
+    return rev_pts
+
+
+def _run_astar_loop(
+    ctx: _AStarStepContext,
+    g_cost: Any,
+    parent: Any,
+    heap: List[Tuple[float, int, int]],
+    seed_pts: Set[GridPt],
+    max_gx: int,
+    max_gy: int,
+    use_dense: bool,
+    max_expansions: int,
+) -> int:
+    """Run main A* open-set expansion loop; returns packed goal state or -1."""
+    tx, ty, min_gx, min_gy, w = ctx.tx, ctx.ty, ctx.min_gx, ctx.min_gy, ctx.w
+    allow_foreign = ctx.allow_foreign
+    net_name = ctx.net_name
+    has_foreign_wire = ctx.has_foreign_wire
+    expansions = 0
+
+    while heap:
+        f_cur, _mh_cur, cur_st = heapq.heappop(heap)
+        cur_g = g_cost[cur_st] if use_dense else g_cost.get(cur_st, _ASTAR_INF)
+        ux, uy, cur_ax = _unpack_astar_state(cur_st, min_gx, min_gy, w, use_dense)
+        if f_cur > cur_g + (abs(ux - tx) + abs(uy - ty)) * 1.0001 + 1e-6:
+            continue
+        if ux == tx and uy == ty:
+            return cur_st
+        expansions += 1
+        if expansions > max_expansions:
+            break
+
+        u_pt = (ux, uy)
+        u_is_seed = u_pt in seed_pts
+        u_locked_straight = (not allow_foreign) and (not u_is_seed) and has_foreign_wire(u_pt, net_name)
+
+        for dx, dy, move_ax in _CARDINAL_MOVES:
+            if u_locked_straight and move_ax != cur_ax:
+                continue
+            vx, vy = ux + dx, uy + dy
+            if vx < min_gx or vx > max_gx or vy < min_gy or vy > max_gy:
+                continue
+            step_c = _eval_astar_neighbor_cost(ctx, ux, uy, cur_ax, u_is_seed, vx, vy, move_ax)
+            if step_c is None:
+                continue
+            nxt_g = cur_g + step_c
+            nxt_st = _pack_astar_state(vx, vy, move_ax, min_gx, min_gy, w, use_dense)
+            old_g = g_cost[nxt_st] if use_dense else g_cost.get(nxt_st, _ASTAR_INF)
+            if nxt_g < old_g:
+                g_cost[nxt_st] = nxt_g
+                parent[nxt_st] = cur_st
+                mh_v = abs(vx - tx) + abs(vy - ty)
+                heapq.heappush(heap, (nxt_g + mh_v * 1.0001, mh_v, nxt_st))
+
+    return -1
+
+
 def _astar_connect_to_terminal(
     *,
     sources: Set[GridPt],
@@ -664,219 +1023,28 @@ def _astar_connect_to_terminal(
     w = max_gx - min_gx + 1
     h = max_gy - min_gy + 1
     use_dense = (w * h) <= 160_000
-    n_states = w * h * 2
-
-    INF = 1e18
-    if use_dense:
-        g_cost: Any = [INF] * n_states
-        parent: Any = [-1] * n_states
-    else:
-        g_cost = {}
-        parent = {}
-
-    # Priority queue entries: (f, h_tie, state_key)
+    g_cost: Any = [_ASTAR_INF] * (w * h * 2) if use_dense else {}
+    parent: Any = [-1] * (w * h * 2) if use_dense else {}
     heap: List[Tuple[float, int, int]] = []
-    # For sparse mode we pack (gx, gy, axis) as ((gy + 100000) * 200000 + (gx + 100000)) * 2 + axis
-    _SPARSE_OFF = 100_000
-    _SPARSE_STRIDE = 200_000
 
-    def _pack(gx: int, gy: int, axis: int) -> int:
-        if use_dense:
-            return ((gy - min_gy) * w + (gx - min_gx)) * 2 + axis
-        return ((gy + _SPARSE_OFF) * _SPARSE_STRIDE + (gx + _SPARSE_OFF)) * 2 + axis
-
-    def _unpack(key: int) -> Tuple[int, int, int]:
-        axis = key & 1
-        cell = key >> 1
-        if use_dense:
-            return (cell % w) + min_gx, (cell // w) + min_gy, axis
-        return (cell % _SPARSE_STRIDE) - _SPARSE_OFF, (cell // _SPARSE_STRIDE) - _SPARSE_OFF, axis
-
-    # Seed all valid tree nodes with exact departure axis costs
-    h_node_deg = occ.h_node_deg
-    v_node_deg = occ.v_node_deg
-    seed_pts: Set[GridPt] = set()
-    for sx, sy in sources:
-        if sx < min_gx or sx > max_gx or sy < min_gy or sy > max_gy:
-            continue
-        pt = (sx, sy)
-        seed_pts.add(pt)
-        is_term = pt in same_net_pins_g
-        has_own_h = net_name in h_node_deg.get(pt, ())
-        has_own_v = net_name in v_node_deg.get(pt, ())
-        mh = abs(sx - tx) + abs(sy - ty)
-        for ax in (_AXIS_H, _AXIS_V):
-            # Prefer departing directly from a terminal (0.0) or along an existing tree wire axis (0.0);
-            # a small T-branch cost (0.35) avoids redundant parallel branches while keeping T-junctions cheap.
-            if is_term or (ax == _AXIS_H and has_own_h) or (ax == _AXIS_V and has_own_v) or (not has_own_h and not has_own_v):
-                init_g = 0.0
-            else:
-                init_g = 0.35
-            st = _pack(sx, sy, ax)
-            if use_dense:
-                if init_g < g_cost[st]:
-                    g_cost[st] = init_g
-                    heapq.heappush(heap, (init_g + mh * 1.0001, mh, st))
-            else:
-                if init_g < g_cost.get(st, INF):
-                    g_cost[st] = init_g
-                    heapq.heappush(heap, (init_g + mh * 1.0001, mh, st))
-
-    hard_pts = obs.hard_pts
-    hard_h = obs.hard_h
-    hard_v = obs.hard_v
-    esc_pts = obs.pin_escape_pts.get(net_name, ())
-    esc_h = obs.pin_escape_h.get(net_name, ())
-    esc_v = obs.pin_escape_v.get(net_name, ())
-    ic_wall_h = obs.ic_wall_h
-    ic_wall_v = obs.ic_wall_v
-    body_int = obs.body_interior_pts
-    soft_int = obs.soft_interior_pts
-    term_owner = occ.terminal_owner
-    h_edge_owner = occ.h_edge_owner
-    v_edge_owner = occ.v_edge_owner
-    has_foreign_wire = occ.has_foreign_wire
-    is_pure_cross = occ.is_pure_foreign_crossing
-    corr_cost = corridor.cost_at_idx
-    corr_has_guide = corridor.has_guide
-    corr_off_base = corridor.off_corridor_base
-    corr_h_edges = corridor.h_edges
-    corr_v_edges = corridor.v_edges
-
-    expansions = 0
-    best_goal_state = -1
-
-    while heap:
-        f_cur, _mh_cur, cur_st = heapq.heappop(heap)
-        cur_g = g_cost[cur_st] if use_dense else g_cost.get(cur_st, INF)
-        ux, uy, cur_ax = _unpack(cur_st)
-        mh_u = abs(ux - tx) + abs(uy - ty)
-        if f_cur > cur_g + mh_u * 1.0001 + 1e-6:
-            continue
-
-        if ux == tx and uy == ty:
-            best_goal_state = cur_st
-            break
-
-        expansions += 1
-        if expansions > max_expansions:
-            break
-
-        u_pt = (ux, uy)
-        u_is_seed = u_pt in seed_pts
-        # If `u_pt` carries a foreign crossing wire, bending at `u_pt` is strictly forbidden in normal mode!
-        u_locked_straight = (not allow_foreign) and (not u_is_seed) and has_foreign_wire(u_pt, net_name)
-
-        # Explore 4 orthogonal neighbors
-        for dx, dy, move_ax in ((1, 0, _AXIS_H), (-1, 0, _AXIS_H), (0, 1, _AXIS_V), (0, -1, _AXIS_V)):
-            if u_locked_straight and move_ax != cur_ax:
-                continue
-            vx, vy = ux + dx, uy + dy
-            if vx < min_gx or vx > max_gx or vy < min_gy or vy > max_gy:
-                continue
-
-            v_pt = (vx, vy)
-            # 1. Static hard obstacles (IC interiors, magnetic cores, collinear 2-pin bodies, foreign pins/terminals)
-            if v_pt in hard_pts and v_pt not in esc_pts:
-                continue
-            t_own = term_owner.get(v_pt)
-            if t_own is not None and t_own != net_name:
-                continue
-
-            if move_ax == _AXIS_H:
-                edge = (ux if ux < vx else vx, uy)
-                if edge in hard_h and edge not in esc_h:
-                    continue
-                e_owner = h_edge_owner.get(edge)
-                wall_pen = 1.2 if (edge in ic_wall_h and not (u_pt in same_net_pins_g and v_pt in same_net_pins_g)) else 0.0
-                hist_e = history_h.get(edge, 0.0) if use_history else 0.0
-            else:
-                edge = (ux, uy if uy < vy else vy)
-                if edge in hard_v and edge not in esc_v:
-                    continue
-                e_owner = v_edge_owner.get(edge)
-                wall_pen = 1.2 if (edge in ic_wall_v and not (u_pt in same_net_pins_g and v_pt in same_net_pins_g)) else 0.0
-                hist_e = history_v.get(edge, 0.0) if use_history else 0.0
-
-            # 2. Dynamic wire conflicts & legal bare perpendicular crossings
-            extra = wall_pen + hist_e
-            if e_owner is not None and e_owner != net_name:
-                if not allow_foreign:
-                    continue
-                extra += congestion_base_penalty
-
-            v_is_goal = (vx == tx and vy == ty)
-            if has_foreign_wire(v_pt, net_name):
-                if v_is_goal:
-                    if not allow_foreign:
-                        continue
-                    extra += congestion_base_penalty + (history_pt.get(v_pt, 0.0) if use_history else 0.0)
-                elif is_pure_cross(v_pt, net_name, move_ax):
-                    if e_owner != net_name:
-                        extra += crossing_penalty
-                else:
-                    if not allow_foreign:
-                        continue
-                    extra += congestion_base_penalty + (history_pt.get(v_pt, 0.0) if use_history else 0.0)
-
-            if use_history and v_pt in history_pt:
-                extra += history_pt[v_pt]
-
-            # 3. Step + bend + edge-exact corridor + pin-exit + soft component-body avoidance costs
-            step_c = 1.0 + extra
-            on_corr_edge = (
-                (edge in corr_h_edges) if move_ax == _AXIS_H else (edge in corr_v_edges)
-            ) if corr_has_guide else False
-
-            if move_ax != cur_ax and not u_is_seed:
-                # Following a real traced schematic corner onto a corridor edge is cheap;
-                # bending off-corridor in open white space pays the full bend penalty.
-                step_c += 0.45 if on_corr_edge else bend_penalty
-
-            if not on_corr_edge:
-                if u_pt in pin_sides_g:
-                    step_c += _pin_exit_penalty(u_pt, v_pt, pin_sides_g, ic_pins_g, same_net_pins_g)
-                if v_is_goal and v_pt in pin_sides_g:
-                    step_c += _pin_exit_penalty(v_pt, u_pt, pin_sides_g, ic_pins_g, same_net_pins_g)
-
-            if v_pt in body_int:
-                step_c += 14.0
-            elif v_pt in soft_int:
-                step_c += 6.0
-
-            cell_v = (vy - min_gy) * w + (vx - min_gx)
-            if corr_has_guide and not on_corr_edge:
-                c_dev = corr_cost(cell_v, vx, vy)
-                step_c += c_dev if c_dev >= corr_off_base else corr_off_base
-
-            nxt_g = cur_g + step_c
-            nxt_st = (cell_v * 2 + move_ax) if use_dense else _pack(vx, vy, move_ax)
-            old_g = g_cost[nxt_st] if use_dense else g_cost.get(nxt_st, INF)
-            if nxt_g < old_g:
-                if use_dense:
-                    g_cost[nxt_st] = nxt_g
-                    parent[nxt_st] = cur_st
-                else:
-                    g_cost[nxt_st] = nxt_g
-                    parent[nxt_st] = cur_st
-                mh_v = abs(vx - tx) + abs(vy - ty)
-                heapq.heappush(heap, (nxt_g + mh_v * 1.0001, mh_v, nxt_st))
-
+    seed_pts = _seed_astar_sources(
+        sources, tx, ty, net_name, same_net_pins_g, occ,
+        min_gx, min_gy, max_gx, max_gy, w, use_dense, g_cost, heap,
+    )
+    ctx = _AStarStepContext(
+        tx=tx, ty=ty, min_gx=min_gx, min_gy=min_gy, w=w, net_name=net_name,
+        same_net_pins_g=same_net_pins_g, pin_sides_g=pin_sides_g, ic_pins_g=ic_pins_g,
+        obs=obs, occ=occ, corridor=corridor, bend_penalty=bend_penalty,
+        crossing_penalty=crossing_penalty, congestion_base_penalty=congestion_base_penalty,
+        history_h=history_h, history_v=history_v, history_pt=history_pt,
+        allow_foreign=allow_foreign, use_history=use_history,
+    )
+    best_goal_state = _run_astar_loop(
+        ctx, g_cost, parent, heap, seed_pts, max_gx, max_gy, use_dense, max_expansions
+    )
     if best_goal_state < 0:
         return None
-
-    # Reconstruct grid path from seed -> goal
-    rev_pts: List[GridPt] = []
-    cur = best_goal_state
-    while cur >= 0:
-        px, py, _ = _unpack(cur)
-        rev_pts.append((px, py))
-        if use_dense:
-            cur = parent[cur]
-        else:
-            cur = parent.get(cur, -1)
-    rev_pts.reverse()
-    return rev_pts
+    return _reconstruct_astar_path(best_goal_state, parent, min_gx, min_gy, w, use_dense)
 
 
 def _compute_net_bbox_g(
@@ -907,6 +1075,128 @@ def _compute_net_bbox_g(
             min_gy = min(min_gy, by0 - 4)
             max_gy = max(max_gy, by1 + 4)
     return min_gx, min_gy, max_gx, max_gy
+
+
+def _initial_steiner_pair_order(terms_g: Sequence[GridPt]) -> Tuple[List[GridPt], List[GridPt]]:
+    """Seed Steiner tree ordering from the closest Manhattan terminal pair."""
+    best_i, best_j = 0, 1
+    best_d = abs(terms_g[0][0] - terms_g[1][0]) + abs(terms_g[0][1] - terms_g[1][1])
+    if len(terms_g) > 2:
+        for i in range(len(terms_g)):
+            ax, ay = terms_g[i]
+            for j in range(i + 1, len(terms_g)):
+                d = abs(ax - terms_g[j][0]) + abs(ay - terms_g[j][1])
+                if d < best_d:
+                    best_d = d
+                    best_i, best_j = i, j
+    connected = [terms_g[best_i]]
+    remaining = [terms_g[best_j]] + [p for idx, p in enumerate(terms_g) if idx not in (best_i, best_j)]
+    return connected, remaining
+
+
+class _SteinerPairRouter:
+    """Runs A* on a tight corridor box with lazy wider-margin + gentle-corridor fallback."""
+
+    def __init__(
+        self,
+        *,
+        net_name: str,
+        terms_g: Sequence[GridPt],
+        corridor_g: Sequence[Tuple[int, int, int, int]],
+        pin_sides_g: Dict[GridPt, str],
+        ic_pins_g: Set[GridPt],
+        obs: _ObstacleMap,
+        occ: _RouterOccupancy,
+        ic_world_boxes: Sequence[IcObstacle],
+        step: int,
+        bend_penalty: float,
+        crossing_penalty: float,
+        corridor_weight: float,
+        corridor_clamp: int,
+        congestion_base_penalty: float,
+        history_h: Dict[GridPt, float],
+        history_v: Dict[GridPt, float],
+        history_pt: Dict[GridPt, float],
+        use_history: bool,
+        max_expansions: int,
+    ) -> None:
+        self.net_name = net_name
+        self.terms_g = terms_g
+        self.corridor_g = corridor_g
+        self.same_net_pins_g = set(terms_g)
+        self.pin_sides_g = pin_sides_g
+        self.ic_pins_g = ic_pins_g
+        self.obs = obs
+        self.occ = occ
+        self.ic_world_boxes = ic_world_boxes
+        self.step = step
+        self.bend_penalty = bend_penalty
+        self.crossing_penalty = crossing_penalty
+        self.congestion_base_penalty = congestion_base_penalty
+        self.history_h = history_h
+        self.history_v = history_v
+        self.history_pt = history_pt
+        self.use_history = use_history
+        self.max_expansions = max_expansions
+        self.bbox_small = _compute_net_bbox_g(terms_g, corridor_g, ic_world_boxes, step, margin=12)
+        self.corr_small = CorridorDistanceField(
+            corridor_g, *self.bbox_small, clamp=corridor_clamp, weight=corridor_weight
+        )
+        self.bbox_wide: Optional[Tuple[int, int, int, int]] = None
+        self.corr_wide: Optional[CorridorDistanceField] = None
+
+    def _run_in_box(
+        self,
+        sources: Set[GridPt],
+        target: GridPt,
+        bbox: Tuple[int, int, int, int],
+        corridor: CorridorDistanceField,
+        *,
+        allow_foreign: bool,
+        max_expansions: int,
+    ) -> Optional[List[GridPt]]:
+        return _astar_connect_to_terminal(
+            sources=sources,
+            goal=target,
+            net_name=self.net_name,
+            same_net_pins_g=self.same_net_pins_g,
+            pin_sides_g=self.pin_sides_g,
+            ic_pins_g=self.ic_pins_g,
+            obs=self.obs,
+            occ=self.occ,
+            corridor=corridor,
+            min_gx=bbox[0],
+            min_gy=bbox[1],
+            max_gx=bbox[2],
+            max_gy=bbox[3],
+            bend_penalty=self.bend_penalty,
+            crossing_penalty=self.crossing_penalty,
+            congestion_base_penalty=self.congestion_base_penalty,
+            history_h=self.history_h,
+            history_v=self.history_v,
+            history_pt=self.history_pt,
+            allow_foreign=allow_foreign,
+            use_history=self.use_history,
+            max_expansions=max_expansions,
+        )
+
+    def run(self, sources: Set[GridPt], target: GridPt, *, allow_foreign: bool) -> Optional[List[GridPt]]:
+        path = self._run_in_box(
+            sources, target, self.bbox_small, self.corr_small,
+            allow_foreign=allow_foreign, max_expansions=self.max_expansions,
+        )
+        if path is not None:
+            return path
+        if self.bbox_wide is None:
+            self.bbox_wide = _compute_net_bbox_g(self.terms_g, self.corridor_g, self.ic_world_boxes, self.step, margin=28)
+            self.corr_wide = CorridorDistanceField(
+                self.corridor_g, *self.bbox_wide, clamp=12, weight=0.45, off_corridor_base=0.85
+            )
+        assert self.corr_wide is not None
+        return self._run_in_box(
+            sources, target, self.bbox_wide, self.corr_wide,
+            allow_foreign=allow_foreign, max_expansions=self.max_expansions * 2,
+        )
 
 
 def _route_single_net_steiner(
@@ -942,98 +1232,19 @@ def _route_single_net_steiner(
       - `diag_pts`: contested vertices along congestion-mode paths
     """
     net_name = spec.net_name
-    same_net_pins_g = set(terms_g)
     if len(terms_g) < 2:
         return [], set(), [], []
 
-    # Precompute initial corridor field (margin=12) and build wider box lazily only if a pair fails
-    bbox_small = _compute_net_bbox_g(terms_g, corridor_g, ic_world_boxes, step, margin=12)
-    corr_small = CorridorDistanceField(
-        corridor_g, *bbox_small, clamp=corridor_clamp, weight=corridor_weight
+    pair_router = _SteinerPairRouter(
+        net_name=net_name, terms_g=terms_g, corridor_g=corridor_g, pin_sides_g=pin_sides_g,
+        ic_pins_g=ic_pins_g, obs=obs, occ=occ, ic_world_boxes=ic_world_boxes, step=step,
+        bend_penalty=bend_penalty, crossing_penalty=crossing_penalty,
+        corridor_weight=corridor_weight, corridor_clamp=corridor_clamp,
+        congestion_base_penalty=congestion_base_penalty,
+        history_h=history_h, history_v=history_v, history_pt=history_pt,
+        use_history=use_history, max_expansions=max_expansions,
     )
-    bbox_wide: Optional[Tuple[int, int, int, int]] = None
-    corr_wide: Optional[CorridorDistanceField] = None
-
-    def _run_pair(sources: Set[GridPt], target: GridPt, *, allow_foreign: bool) -> Optional[List[GridPt]]:
-        nonlocal bbox_wide, corr_wide
-        path = _astar_connect_to_terminal(
-            sources=sources,
-            goal=target,
-            net_name=net_name,
-            same_net_pins_g=same_net_pins_g,
-            pin_sides_g=pin_sides_g,
-            ic_pins_g=ic_pins_g,
-            obs=obs,
-            occ=occ,
-            corridor=corr_small,
-            min_gx=bbox_small[0],
-            min_gy=bbox_small[1],
-            max_gx=bbox_small[2],
-            max_gy=bbox_small[3],
-            bend_penalty=bend_penalty,
-            crossing_penalty=crossing_penalty,
-            congestion_base_penalty=congestion_base_penalty,
-            history_h=history_h,
-            history_v=history_v,
-            history_pt=history_pt,
-            allow_foreign=allow_foreign,
-            use_history=use_history,
-            max_expansions=max_expansions,
-        )
-        if path is not None:
-            return path
-        # Automatic margin + gentle-corridor fallback (handles wide detours or sparse global rails)
-        if bbox_wide is None:
-            bbox_wide = _compute_net_bbox_g(terms_g, corridor_g, ic_world_boxes, step, margin=28)
-            corr_wide = CorridorDistanceField(
-                corridor_g,
-                *bbox_wide,
-                clamp=12,
-                weight=0.45,
-                off_corridor_base=0.85,
-            )
-        assert corr_wide is not None
-        return _astar_connect_to_terminal(
-            sources=sources,
-            goal=target,
-            net_name=net_name,
-            same_net_pins_g=same_net_pins_g,
-            pin_sides_g=pin_sides_g,
-            ic_pins_g=ic_pins_g,
-            obs=obs,
-            occ=occ,
-            corridor=corr_wide,
-            min_gx=bbox_wide[0],
-            min_gy=bbox_wide[1],
-            max_gx=bbox_wide[2],
-            max_gy=bbox_wide[3],
-            bend_penalty=bend_penalty,
-            crossing_penalty=crossing_penalty,
-            congestion_base_penalty=congestion_base_penalty,
-            history_h=history_h,
-            history_v=history_v,
-            history_pt=history_pt,
-            allow_foreign=allow_foreign,
-            use_history=use_history,
-            max_expansions=max_expansions * 2,
-        )
-
-    # Order multi-pin Steiner tree: start from the closest terminal pair (Manhattan)
-    best_i, best_j = 0, 1
-    best_d = abs(terms_g[0][0] - terms_g[1][0]) + abs(terms_g[0][1] - terms_g[1][1])
-    if len(terms_g) > 2:
-        for i in range(len(terms_g)):
-            ax, ay = terms_g[i]
-            for j in range(i + 1, len(terms_g)):
-                d = abs(ax - terms_g[j][0]) + abs(ay - terms_g[j][1])
-                if d < best_d:
-                    best_d = d
-                    best_i, best_j = i, j
-
-    connected: List[GridPt] = [terms_g[best_i]]
-    remaining: List[GridPt] = [terms_g[best_j]] + [
-        p for idx, p in enumerate(terms_g) if idx not in (best_i, best_j)
-    ]
+    connected, remaining = _initial_steiner_pair_order(terms_g)
 
     failed_terms: List[GridPt] = []
     diag_blockers: Set[int] = set()
@@ -1041,7 +1252,6 @@ def _route_single_net_steiner(
     diag_pts: List[GridPt] = []
 
     while remaining:
-        # Pick the remaining terminal closest to the already-connected terminal set
         if len(remaining) > 1 and len(connected) > 1:
             best_rem_idx = min(
                 range(len(remaining)),
@@ -1058,14 +1268,13 @@ def _route_single_net_steiner(
             failed_terms.append(nxt)
             continue
 
-        path = _run_pair(tree_sources, nxt, allow_foreign=False)
+        path = pair_router.run(tree_sources, nxt, allow_foreign=False)
         if path is not None:
             occ.commit_path(route_id, net_name, path)
             connected.append(nxt)
         else:
             failed_terms.append(nxt)
-            # Run diagnostic congestion-allowed A* to identify blocking foreign net(s)
-            cong_path = _run_pair(tree_sources, nxt, allow_foreign=True)
+            cong_path = pair_router.run(tree_sources, nxt, allow_foreign=True)
             if cong_path is not None:
                 b_ids, c_edges, c_pts = occ.blocking_routes_along_path(cong_path, net_name)
                 b_ids.discard(route_id)
@@ -1074,6 +1283,230 @@ def _route_single_net_steiner(
                 diag_pts.extend(c_pts)
 
     return failed_terms, diag_blockers, diag_edges, diag_pts
+
+
+_PreparedRoute = Tuple[NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int]], Dict[GridPt, str], Set[GridPt]]
+
+
+def _route_sort_key(
+    item: Tuple[int, NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int]], Dict[GridPt, str], Set[GridPt]]
+) -> Tuple[int, int, int, int, str, int]:
+    """Deterministic net ordering: short local 2-pin & tight IC-fanout nets first, long rails/GND last."""
+    raw_idx, spec, terms_g, _corr_g, _sides_g, ic_g = item
+    xs = [p[0] for p in terms_g]
+    ys = [p[1] for p in terms_g]
+    hpwl = (max(xs) - min(xs)) + (max(ys) - min(ys))
+    has_ic = 0 if (ic_g and len(terms_g) <= 3 and hpwl <= 24) else 1
+    bucket = 0 if len(terms_g) == 2 else (1 if len(terms_g) <= 4 else 2)
+    return (1 if spec.is_global_rail else 0, has_ic, bucket, hpwl, spec.net_name, raw_idx)
+
+
+def _prepare_routable_nets(
+    net_specs: Sequence[NetRouteSpec],
+    pin_coord_to_tnet: Dict[SchPt, str],
+    obs: _ObstacleMap,
+    step: int,
+) -> Tuple[Dict[GridPt, str], Dict[int, _PreparedRoute], List[int]]:
+    """Reserve terminals, filter/convert net geometries to grid coords, and sort deterministically."""
+    terminal_owner: Dict[GridPt, str] = {_to_grid(pt, step): tn for pt, tn in pin_coord_to_tnet.items()}
+    for spec in net_specs:
+        for pt in spec.terminals:
+            terminal_owner.setdefault(_to_grid(pt, step), spec.net_name)
+
+    prepared: List[Tuple[int, NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int]], Dict[GridPt, str], Set[GridPt]]] = []
+    for raw_idx, spec in enumerate(net_specs):
+        esc_pts_n = obs.pin_escape_pts.get(spec.net_name, ())
+        uniq_terms_g: List[GridPt] = []
+        seen_t: Set[GridPt] = set()
+        for pt in spec.terminals:
+            gpt = _to_grid(pt, step)
+            if gpt in seen_t or (gpt in obs.hard_pts and gpt not in esc_pts_n):
+                continue
+            t_own = terminal_owner.get(gpt)
+            if t_own is not None and t_own != spec.net_name:
+                continue
+            seen_t.add(gpt)
+            uniq_terms_g.append(gpt)
+        if len(uniq_terms_g) < 2:
+            continue
+        corr_g: List[Tuple[int, int, int, int]] = []
+        for x1, y1, x2, y2 in spec.corridor_segs:
+            gx1, gy1 = _to_grid((x1, y1), step)
+            gx2, gy2 = _to_grid((x2, y2), step)
+            if (gx1, gy1) != (gx2, gy2):
+                corr_g.append((gx1, gy1, gx2, gy2))
+        sides_g = {_to_grid(pt, step): sd for pt, sd in spec.pin_sides.items() if sd in _DIR_TO_VEC}
+        ic_g = {_to_grid(pt, step) for pt in spec.ic_pin_pts}
+        prepared.append((raw_idx, spec, uniq_terms_g, corr_g, sides_g, ic_g))
+
+    prepared.sort(key=_route_sort_key)
+    by_id: Dict[int, _PreparedRoute] = {}
+    route_order: List[int] = []
+    for rid, (_raw, spec, terms_g, corr_g, sides_g, ic_g) in enumerate(prepared):
+        by_id[rid] = (spec, terms_g, corr_g, sides_g, ic_g)
+        route_order.append(rid)
+    return terminal_owner, by_id, route_order
+
+
+def _bump_conflict_history(
+    history_h: Dict[GridPt, float],
+    history_v: Dict[GridPt, float],
+    history_pt: Dict[GridPt, float],
+    c_edges: Iterable[Tuple[int, GridPt]],
+    c_pts: Iterable[GridPt],
+    delta: float,
+) -> None:
+    """Increment PathFinder historical congestion penalties on contested edges and vertices."""
+    for ax, edge in c_edges:
+        if ax == _AXIS_H:
+            history_h[edge] += delta
+        else:
+            history_v[edge] += delta
+    for pt in c_pts:
+        history_pt[pt] += delta
+
+
+def _attempt_ripup_group(
+    rid: int,
+    b_ids: List[int],
+    by_id: Dict[int, _PreparedRoute],
+    occ: _RouterOccupancy,
+    failed_by_route: Dict[int, List[GridPt]],
+    blockers_by_route: Dict[int, Set[int]],
+    route_one: Callable[[int, bool], Tuple[List[GridPt], Set[int], List[Tuple[int, GridPt]], List[GridPt]]],
+    history_h: Dict[GridPt, float],
+    history_v: Dict[GridPt, float],
+    history_pt: Dict[GridPt, float],
+    history_increment: float,
+) -> Tuple[bool, int]:
+    """Snapshot, rip up, and reroute a blocked net with its blockers; rollback if unimproved."""
+    group = [rid] + b_ids
+    before_fail_total = sum(len(failed_by_route.get(g_id, ())) for g_id in group)
+    snapshots: Dict[int, Tuple[Set[GridPt], Set[GridPt], List[GridPt], Set[int]]] = {}
+    for g_id in group:
+        old_h, old_v = occ.rip_up_route(g_id)
+        snapshots[g_id] = (
+            old_h,
+            old_v,
+            list(failed_by_route.get(g_id, ())),
+            set(blockers_by_route.get(g_id, ())),
+        )
+
+    new_fails: Dict[int, List[GridPt]] = {}
+    new_blockers: Dict[int, Set[int]] = {}
+    new_c_edges: List[Tuple[int, GridPt]] = []
+    new_c_pts: List[GridPt] = []
+    for idx_g, g_id in enumerate(group):
+        f_t, b_g, ce_g, cp_g = route_one(g_id, idx_g > 0)
+        new_fails[g_id] = f_t
+        new_blockers[g_id] = b_g
+        new_c_edges.extend(ce_g)
+        new_c_pts.extend(cp_g)
+
+    after_fail_total = sum(len(new_fails[g_id]) for g_id in group)
+    if after_fail_total < before_fail_total:
+        for g_id in group:
+            if new_fails[g_id]:
+                failed_by_route[g_id] = new_fails[g_id]
+                blockers_by_route[g_id] = new_blockers[g_id]
+            else:
+                failed_by_route.pop(g_id, None)
+                blockers_by_route.pop(g_id, None)
+        _bump_conflict_history(history_h, history_v, history_pt, new_c_edges, new_c_pts, history_increment)
+        return True, len(b_ids)
+
+    # Roll back cleanly to prior strictly valid state, still bumping history for next pass
+    for g_id in group:
+        occ.rip_up_route(g_id)
+    for g_id in group:
+        old_h, old_v, old_f, old_b = snapshots[g_id]
+        occ.restore_route(g_id, by_id[g_id][0].net_name, old_h, old_v)
+        if old_f:
+            failed_by_route[g_id] = old_f
+            blockers_by_route[g_id] = old_b
+        else:
+            failed_by_route.pop(g_id, None)
+            blockers_by_route.pop(g_id, None)
+    _bump_conflict_history(history_h, history_v, history_pt, new_c_edges, new_c_pts, history_increment * 0.75)
+    return False, len(b_ids)
+
+
+def _run_pathfinder_ripup_passes(
+    route_order: List[int],
+    by_id: Dict[int, _PreparedRoute],
+    occ: _RouterOccupancy,
+    failed_by_route: Dict[int, List[GridPt]],
+    blockers_by_route: Dict[int, Set[int]],
+    route_one: Callable[[int, bool], Tuple[List[GridPt], Set[int], List[Tuple[int, GridPt]], List[GridPt]]],
+    history_h: Dict[GridPt, float],
+    history_v: Dict[GridPt, float],
+    history_pt: Dict[GridPt, float],
+    *,
+    max_ripup_passes: int,
+    history_increment: float,
+) -> Tuple[int, int]:
+    """Run bounded PathFinder rip-up-and-reroute passes over blocked nets."""
+    ripped_up_count = 0
+    reroute_passes = 0
+    for pass_i in range(max_ripup_passes):
+        pending_rids = [rid for rid in route_order if failed_by_route.get(rid) and blockers_by_route.get(rid)]
+        if not pending_rids:
+            break
+        reroute_passes += 1
+        any_improved = False
+        for rid in pending_rids:
+            if not failed_by_route.get(rid):
+                continue
+            b_ids = sorted(b for b in blockers_by_route.get(rid, ()) if b != rid and b in by_id)
+            if not b_ids:
+                continue
+            improved, ripped = _attempt_ripup_group(
+                rid, b_ids, by_id, occ, failed_by_route, blockers_by_route,
+                route_one, history_h, history_v, history_pt, history_increment,
+            )
+            ripped_up_count += ripped
+            if improved:
+                any_improved = True
+        if not any_improved and pass_i >= 1:
+            break
+    return ripped_up_count, reroute_passes
+
+
+def _build_astar_route_result(
+    route_order: List[int],
+    by_id: Dict[int, _PreparedRoute],
+    failed_by_route: Dict[int, List[GridPt]],
+    occ: _RouterOccupancy,
+    step: int,
+    ripped_up_count: int,
+    reroute_passes: int,
+) -> AStarRouteResult:
+    """Export coalesced schematic wires and summarize per-net routing statistics."""
+    wires_by_net, accepted_wires = occ.export_coalesced_wires(step)
+    unrouted_nets: Set[str] = set()
+    unrouted_terminals: Dict[str, List[SchPt]] = defaultdict(list)
+    per_net_stats: Dict[str, Dict[str, Any]] = {}
+
+    for rid in route_order:
+        spec, terms_g, _cg, _sg, _icg = by_id[rid]
+        f_terms = failed_by_route.get(rid, [])
+        if f_terms:
+            unrouted_nets.add(spec.net_name)
+            unrouted_terminals[spec.net_name].extend(_to_sch(p, step) for p in f_terms)
+        st = per_net_stats.setdefault(spec.net_name, {"terminals": 0, "failed": 0, "clusters": 0})
+        st["terminals"] += len(terms_g)
+        st["failed"] += len(f_terms)
+        st["clusters"] += 1
+
+    return AStarRouteResult(
+        wires_by_net=wires_by_net,
+        accepted_wires=accepted_wires,
+        unrouted_nets=unrouted_nets,
+        unrouted_terminals=dict(unrouted_terminals),
+        ripped_up_count=ripped_up_count,
+        reroute_passes=reroute_passes,
+        per_net_stats=per_net_stats,
+    )
 
 
 def route_schematic_nets_astar(
@@ -1105,8 +1538,6 @@ def route_schematic_nets_astar(
         pass strictly in wire interiors with no bend, endpoint, or junction dot).
       - Strictly acyclic Steiner trees whose leaves are real net terminals (zero dangling stubs).
     """
-    h_bodies = h_bodies_by_y or {}
-    v_bodies = v_bodies_by_x or {}
     soft_pts_g: Set[GridPt] = (
         {_to_grid(pt, step) for pt in comp_soft_interior_pts} if comp_soft_interior_pts else set()
     )
@@ -1115,230 +1546,44 @@ def route_schematic_nets_astar(
         for pt, sd in spec.pin_sides.items():
             all_pin_sides.setdefault(pt, sd)
     obs = _ObstacleMap(
-        ic_world_boxes,
-        h_bodies,
-        v_bodies,
-        step=step,
-        comp_soft_interior_pts=soft_pts_g,
-        pin_coord_to_tnet=pin_coord_to_tnet,
-        pin_sides=all_pin_sides,
+        ic_world_boxes, h_bodies_by_y or {}, v_bodies_by_x or {},
+        step=step, comp_soft_interior_pts=soft_pts_g,
+        pin_coord_to_tnet=pin_coord_to_tnet, pin_sides=all_pin_sides,
     )
 
-    # Reserve all fixed component pins + all net terminals so no early net runs over a later net's terminal
-    terminal_owner: Dict[GridPt, str] = {}
-    for pt, tn in pin_coord_to_tnet.items():
-        terminal_owner[_to_grid(pt, step)] = tn
-    for spec in net_specs:
-        for pt in spec.terminals:
-            gpt = _to_grid(pt, step)
-            terminal_owner.setdefault(gpt, spec.net_name)
-
-    # Pre-convert per-spec geometry to grid coordinates and filter out invalid (<2 unique terminals)
-    prepared: List[Tuple[int, NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int]], Dict[GridPt, str], Set[GridPt]]] = []
-    for raw_idx, spec in enumerate(net_specs):
-        esc_pts_n = obs.pin_escape_pts.get(spec.net_name, ())
-        uniq_terms_g: List[GridPt] = []
-        seen_t: Set[GridPt] = set()
-        for pt in spec.terminals:
-            gpt = _to_grid(pt, step)
-            if gpt in seen_t or (gpt in obs.hard_pts and gpt not in esc_pts_n):
-                continue
-            t_own = terminal_owner.get(gpt)
-            if t_own is not None and t_own != spec.net_name:
-                continue
-            seen_t.add(gpt)
-            uniq_terms_g.append(gpt)
-        if len(uniq_terms_g) < 2:
-            continue
-        corr_g: List[Tuple[int, int, int, int]] = []
-        for x1, y1, x2, y2 in spec.corridor_segs:
-            gx1, gy1 = _to_grid((x1, y1), step)
-            gx2, gy2 = _to_grid((x2, y2), step)
-            if (gx1, gy1) != (gx2, gy2):
-                corr_g.append((gx1, gy1, gx2, gy2))
-        sides_g = {_to_grid(pt, step): sd for pt, sd in spec.pin_sides.items() if sd in _DIR_TO_VEC}
-        ic_g = {_to_grid(pt, step) for pt in spec.ic_pin_pts}
-        prepared.append((raw_idx, spec, uniq_terms_g, corr_g, sides_g, ic_g))
-
-    # Deterministic net ordering: short local 2-pin & tight IC-fanout nets first, long rails/GND last
-    def _route_sort_key(
-        item: Tuple[int, NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int]], Dict[GridPt, str], Set[GridPt]]
-    ) -> Tuple[int, int, int, int, str, int]:
-        raw_idx, spec, terms_g, _corr_g, _sides_g, ic_g = item
-        xs = [p[0] for p in terms_g]
-        ys = [p[1] for p in terms_g]
-        hpwl = (max(xs) - min(xs)) + (max(ys) - min(ys))
-        has_ic = 0 if (ic_g and len(terms_g) <= 3 and hpwl <= 24) else 1
-        bucket = 0 if len(terms_g) == 2 else (1 if len(terms_g) <= 4 else 2)
-        return (1 if spec.is_global_rail else 0, has_ic, bucket, hpwl, spec.net_name, raw_idx)
-
-    prepared.sort(key=_route_sort_key)
-
-    by_id: Dict[int, Tuple[NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int]], Dict[GridPt, str], Set[GridPt]]] = {}
-    route_order: List[int] = []
-    for rid, (_raw, spec, terms_g, corr_g, sides_g, ic_g) in enumerate(prepared):
-        by_id[rid] = (spec, terms_g, corr_g, sides_g, ic_g)
-        route_order.append(rid)
-
+    terminal_owner, by_id, route_order = _prepare_routable_nets(net_specs, pin_coord_to_tnet, obs, step)
     occ = _RouterOccupancy(terminal_owner)
     history_h: Dict[GridPt, float] = defaultdict(float)
     history_v: Dict[GridPt, float] = defaultdict(float)
     history_pt: Dict[GridPt, float] = defaultdict(float)
-
     failed_by_route: Dict[int, List[GridPt]] = {}
     blockers_by_route: Dict[int, Set[int]] = {}
 
-    def _route_one(rid: int, *, use_history: bool) -> Tuple[List[GridPt], Set[int], List[Tuple[int, GridPt]], List[GridPt]]:
+    def _route_one(rid: int, use_history: bool) -> Tuple[List[GridPt], Set[int], List[Tuple[int, GridPt]], List[GridPt]]:
         spec, terms_g, corr_g, sides_g, ic_g = by_id[rid]
         return _route_single_net_steiner(
-            rid,
-            spec,
-            terms_g,
-            corr_g,
-            sides_g,
-            ic_g,
-            obs,
-            occ,
-            ic_world_boxes,
-            step=step,
-            bend_penalty=bend_penalty,
-            crossing_penalty=crossing_penalty,
-            corridor_weight=corridor_weight,
-            corridor_clamp=corridor_clamp,
+            rid, spec, terms_g, corr_g, sides_g, ic_g, obs, occ, ic_world_boxes,
+            step=step, bend_penalty=bend_penalty, crossing_penalty=crossing_penalty,
+            corridor_weight=corridor_weight, corridor_clamp=corridor_clamp,
             congestion_base_penalty=congestion_base_penalty,
-            history_h=history_h,
-            history_v=history_v,
-            history_pt=history_pt,
-            use_history=use_history,
-            max_expansions=max_expansions_per_pair,
+            history_h=history_h, history_v=history_v, history_pt=history_pt,
+            use_history=use_history, max_expansions=max_expansions_per_pair,
         )
 
     # Pass 0: Initial strict routing pass across all nets
     for rid in route_order:
-        f_terms, b_ids, c_edges, c_pts = _route_one(rid, use_history=False)
+        f_terms, b_ids, c_edges, c_pts = _route_one(rid, False)
         if f_terms:
             failed_by_route[rid] = f_terms
             blockers_by_route[rid] = b_ids
-            for ax, edge in c_edges:
-                if ax == _AXIS_H:
-                    history_h[edge] += history_increment
-                else:
-                    history_v[edge] += history_increment
-            for pt in c_pts:
-                history_pt[pt] += history_increment
+            _bump_conflict_history(history_h, history_v, history_pt, c_edges, c_pts, history_increment)
 
-    # Bounded PathFinder Rip-Up-and-Reroute (up to `max_ripup_passes`)
-    ripped_up_count = 0
-    reroute_passes = 0
-
-    for _pass_i in range(max_ripup_passes):
-        pending_rids = [rid for rid in route_order if failed_by_route.get(rid) and blockers_by_route.get(rid)]
-        if not pending_rids:
-            break
-        reroute_passes += 1
-        any_improved = False
-
-        for rid in pending_rids:
-            if not failed_by_route.get(rid):
-                continue
-            b_ids = sorted(b for b in blockers_by_route.get(rid, ()) if b != rid and b in by_id)
-            if not b_ids:
-                continue
-
-            group = [rid] + b_ids
-            before_fail_total = sum(len(failed_by_route.get(g_id, ())) for g_id in group)
-
-            # Snapshot group edges so we can cleanly roll back if rerouting doesn't improve
-            snapshots: Dict[int, Tuple[Set[GridPt], Set[GridPt], List[GridPt], Set[int]]] = {}
-            for g_id in group:
-                old_h, old_v = occ.rip_up_route(g_id)
-                snapshots[g_id] = (
-                    old_h,
-                    old_v,
-                    list(failed_by_route.get(g_id, ())),
-                    set(blockers_by_route.get(g_id, ())),
-                )
-            ripped_up_count += len(b_ids)
-
-            # Reroute the previously-blocked net FIRST (priority), then each blocker with history active
-            new_fails: Dict[int, List[GridPt]] = {}
-            new_blockers: Dict[int, Set[int]] = {}
-            new_c_edges: List[Tuple[int, GridPt]] = []
-            new_c_pts: List[GridPt] = []
-
-            for idx_g, g_id in enumerate(group):
-                f_t, b_g, ce_g, cp_g = _route_one(g_id, use_history=(idx_g > 0))
-                new_fails[g_id] = f_t
-                new_blockers[g_id] = b_g
-                new_c_edges.extend(ce_g)
-                new_c_pts.extend(cp_g)
-
-            after_fail_total = sum(len(new_fails[g_id]) for g_id in group)
-            if after_fail_total < before_fail_total:
-                any_improved = True
-                for g_id in group:
-                    if new_fails[g_id]:
-                        failed_by_route[g_id] = new_fails[g_id]
-                        blockers_by_route[g_id] = new_blockers[g_id]
-                    else:
-                        failed_by_route.pop(g_id, None)
-                        blockers_by_route.pop(g_id, None)
-                for ax, edge in new_c_edges:
-                    if ax == _AXIS_H:
-                        history_h[edge] += history_increment
-                    else:
-                        history_v[edge] += history_increment
-                for pt in new_c_pts:
-                    history_pt[pt] += history_increment
-            else:
-                # Roll back cleanly to prior strictly valid state, still bumping history for next pass
-                for g_id in group:
-                    occ.rip_up_route(g_id)
-                for g_id in group:
-                    old_h, old_v, old_f, old_b = snapshots[g_id]
-                    occ.restore_route(g_id, by_id[g_id][0].net_name, old_h, old_v)
-                    if old_f:
-                        failed_by_route[g_id] = old_f
-                        blockers_by_route[g_id] = old_b
-                    else:
-                        failed_by_route.pop(g_id, None)
-                        blockers_by_route.pop(g_id, None)
-                for ax, edge in new_c_edges:
-                    if ax == _AXIS_H:
-                        history_h[edge] += history_increment * 0.75
-                    else:
-                        history_v[edge] += history_increment * 0.75
-                for pt in new_c_pts:
-                    history_pt[pt] += history_increment * 0.75
-
-        if not any_improved and _pass_i >= 1:
-            break
-
-    wires_by_net, accepted_wires = occ.export_coalesced_wires(step)
-    unrouted_nets: Set[str] = set()
-    unrouted_terminals: Dict[str, List[SchPt]] = defaultdict(list)
-    per_net_stats: Dict[str, Dict[str, Any]] = {}
-
-    for rid in route_order:
-        spec, terms_g, _cg, _sg, _icg = by_id[rid]
-        f_terms = failed_by_route.get(rid, [])
-        if f_terms:
-            unrouted_nets.add(spec.net_name)
-            unrouted_terminals[spec.net_name].extend(_to_sch(p, step) for p in f_terms)
-        st = per_net_stats.setdefault(spec.net_name, {"terminals": 0, "failed": 0, "clusters": 0})
-        st["terminals"] += len(terms_g)
-        st["failed"] += len(f_terms)
-        st["clusters"] += 1
-
-    return AStarRouteResult(
-        wires_by_net=wires_by_net,
-        accepted_wires=accepted_wires,
-        unrouted_nets=unrouted_nets,
-        unrouted_terminals=dict(unrouted_terminals),
-        ripped_up_count=ripped_up_count,
-        reroute_passes=reroute_passes,
-        per_net_stats=per_net_stats,
+    ripped_up_count, reroute_passes = _run_pathfinder_ripup_passes(
+        route_order, by_id, occ, failed_by_route, blockers_by_route, _route_one,
+        history_h, history_v, history_pt,
+        max_ripup_passes=max_ripup_passes, history_increment=history_increment,
     )
+    return _build_astar_route_result(route_order, by_id, failed_by_route, occ, step, ripped_up_count, reroute_passes)
 
 
 # ---------------------------------------------------------------------------
@@ -1394,27 +1639,13 @@ def _pt_to_orth_seg_dist(px: int, py: int, seg: Tuple[int, int, int, int]) -> fl
     return math.hypot(dx, dy)
 
 
-def _split_global_rail_into_spatial_clusters(
-    net_name: str,
-    comp_pins: Sequence[SchPt],
-    anchors: Sequence[SchPt],
+def _build_global_rail_clusters_uf(
+    all_pts: Sequence[SchPt],
+    anchor_set: Set[SchPt],
     corridor_segs: Sequence[Tuple[int, int, int, int]],
-    pin_sides: Dict[SchPt, str],
-    ic_pin_pts: Set[SchPt],
-) -> List[NetRouteSpec]:
-    """
-    Partition a global rail (`"0"` / GND or multi-flag power rail) into natural local
-    wire-connected clusters so separate local GND symbols never spawn spider-web cross-sheet
-    wires, while every physically connected GND bus or nearby grounded pin routes cleanly.
-    """
-    all_pts = list(dict.fromkeys(list(comp_pins) + list(anchors)))
-    if not all_pts:
-        return []
-    anchor_set = set(anchors)
-    comp_pin_set = set(comp_pins)
-
-    n_s = len(corridor_segs)
-    n_p = len(all_pts)
+) -> UnionFind[int]:
+    """Union-Find grouping touching corridor segments and nearby pins/anchors of a global rail."""
+    n_s, n_p = len(corridor_segs), len(all_pts)
     uf: UnionFind[int] = UnionFind(prefer_min=True)
     for k in range(n_s + n_p):
         uf.add(k)
@@ -1434,15 +1665,13 @@ def _split_global_rail_into_spatial_clusters(
     # 2. Attach each pin / anchor to all nearby corridor segments (<= 64u)
     for p_i, (px, py) in enumerate(all_pts):
         p_node = n_s + p_i
-        best_s = -1
-        best_d = 96.0
+        best_s, best_d = -1, 96.0
         for s_i, seg in enumerate(corridor_segs):
             d = _pt_to_orth_seg_dist(px, py, seg)
             if d <= 48.0:
                 uf.union(p_node, s_i)
             if d < best_d:
-                best_d = d
-                best_s = s_i
+                best_d, best_s = d, s_i
         if best_s >= 0 and best_d <= 80.0:
             uf.union(p_node, best_s)
 
@@ -1451,12 +1680,61 @@ def _split_global_rail_into_spatial_clusters(
         px1, py1 = all_pts[i]
         for j in range(i + 1, n_p):
             px2, py2 = all_pts[j]
-            md = abs(px1 - px2) + abs(py1 - py2)
             thr = 96 if (all_pts[i] in anchor_set or all_pts[j] in anchor_set) else 64
-            if md <= thr:
+            if abs(px1 - px2) + abs(py1 - py2) <= thr:
                 uf.union(n_s + i, n_s + j)
+    return uf
 
-    # Group points and segments per cluster
+
+def _merge_lone_comp_pin_clusters(
+    cl_pts: Dict[int, List[SchPt]],
+    cl_segs: Dict[int, List[Tuple[int, int, int, int]]],
+    comp_pin_set: Set[SchPt],
+    anchor_set: Set[SchPt],
+) -> None:
+    """Merge lone anchorless 1-pin clusters within <= 160u of another cluster for a physical wire."""
+    roots = [r for r in cl_pts if cl_pts[r]]
+    if len(roots) < 2:
+        return
+    for r in list(roots):
+        pts_r = cl_pts.get(r, [])
+        if len(pts_r) == 1 and pts_r[0] in comp_pin_set and pts_r[0] not in anchor_set:
+            px, py = pts_r[0]
+            best_other = None
+            best_md = 160
+            for o in roots:
+                if o == r or not cl_pts.get(o):
+                    continue
+                md = min(abs(px - qx) + abs(py - qy) for qx, qy in cl_pts[o])
+                if md <= best_md:
+                    best_md, best_other = md, o
+            if best_other is not None:
+                cl_pts[best_other].extend(pts_r)
+                cl_segs[best_other].extend(cl_segs.get(r, []))
+                cl_pts[r] = []
+
+
+def _split_global_rail_into_spatial_clusters(
+    net_name: str,
+    comp_pins: Sequence[SchPt],
+    anchors: Sequence[SchPt],
+    corridor_segs: Sequence[Tuple[int, int, int, int]],
+    pin_sides: Dict[SchPt, str],
+    ic_pin_pts: Set[SchPt],
+) -> List[NetRouteSpec]:
+    """
+    Partition a global rail (`"0"` / GND or multi-flag power rail) into natural local
+    wire-connected clusters so separate local GND symbols never spawn spider-web cross-sheet
+    wires, while every physically connected GND bus or nearby grounded pin routes cleanly.
+    """
+    all_pts = list(dict.fromkeys(list(comp_pins) + list(anchors)))
+    if not all_pts:
+        return []
+    anchor_set = set(anchors)
+    comp_pin_set = set(comp_pins)
+    n_s = len(corridor_segs)
+    uf = _build_global_rail_clusters_uf(all_pts, anchor_set, corridor_segs)
+
     cl_pts: Dict[int, List[SchPt]] = defaultdict(list)
     cl_segs: Dict[int, List[Tuple[int, int, int, int]]] = defaultdict(list)
     for s_i, seg in enumerate(corridor_segs):
@@ -1464,46 +1742,22 @@ def _split_global_rail_into_spatial_clusters(
     for p_i, pt in enumerate(all_pts):
         cl_pts[uf.find(n_s + p_i)].append(pt)
 
-    # 4. If a lone comp-pin cluster (no anchor, 1 pin) sits within <= 160u of another cluster,
-    #    merge it into the nearest cluster so it gets a clean physical ground wire!
-    roots = [r for r in cl_pts if cl_pts[r]]
-    if len(roots) >= 2:
-        for r in list(roots):
-            pts_r = cl_pts.get(r, [])
-            if len(pts_r) == 1 and pts_r[0] in comp_pin_set and pts_r[0] not in anchor_set:
-                px, py = pts_r[0]
-                best_other = None
-                best_md = 160
-                for o in roots:
-                    if o == r or not cl_pts.get(o):
-                        continue
-                    md = min(abs(px - qx) + abs(py - qy) for qx, qy in cl_pts[o])
-                    if md <= best_md:
-                        best_md = md
-                        best_other = o
-                if best_other is not None:
-                    cl_pts[best_other].extend(pts_r)
-                    cl_segs[best_other].extend(cl_segs.get(r, []))
-                    cl_pts[r] = []
+    _merge_lone_comp_pin_clusters(cl_pts, cl_segs, comp_pin_set, anchor_set)
 
     specs: List[NetRouteSpec] = []
     for r in sorted(cl_pts.keys()):
         pts_r = list(dict.fromkeys(cl_pts[r]))
         if len(pts_r) < 2:
             continue
-        # Ensure cluster has at least one component pin (unless global seam bridge)
         if comp_pin_set and not any(p in comp_pin_set for p in pts_r):
             continue
-        segs_r = cl_segs.get(r, [])
-        p_sides = {p: pin_sides[p] for p in pts_r if p in pin_sides}
-        ic_pts = {p for p in pts_r if p in ic_pin_pts}
         specs.append(
             NetRouteSpec(
                 net_name=net_name,
                 terminals=pts_r,
-                corridor_segs=segs_r,
-                pin_sides=p_sides,
-                ic_pin_pts=ic_pts,
+                corridor_segs=cl_segs.get(r, []),
+                pin_sides={p: pin_sides[p] for p in pts_r if p in pin_sides},
+                ic_pin_pts={p for p in pts_r if p in ic_pin_pts},
                 is_global_rail=True,
             )
         )

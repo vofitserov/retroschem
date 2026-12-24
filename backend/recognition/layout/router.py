@@ -172,27 +172,27 @@ def _collect_pin_outward_sides_and_soft_interiors(
     return pin_sides, ic_pin_pts, soft_interiors
 
 
-def _build_net_route_specs(
+def _nearest_corridor_endpoint(
+    lx: int, ly: int, net_corr: Sequence[Tuple[int, int, int, int]]
+) -> Tuple[SchPt, float]:
+    best_ep = min(
+        (ep for x1, y1, x2, y2 in net_corr for ep in ((x1, y1), (x2, y2))),
+        key=lambda p: math.hypot(p[0] - lx, p[1] - ly),
+    )
+    return best_ep, math.hypot(best_ep[0] - lx, best_ep[1] - ly)
+
+
+def _collect_corridors_and_seam_anchors(
     trace: GraphTraceResult,
     components: Sequence[ComponentModel],
-    all_net_flags: Sequence[Dict[str, Any]],
-    comp_pin_tnet: Dict[str, Dict[str, str]],
     seg_grid_map: Dict[int, Tuple[int, int, int, int]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     pins: _ProjectedPinIndex,
     ic_world_boxes: Sequence[IcObstacle],
     valid_proj_nets: Set[str],
-    pin_sides: Dict[SchPt, str],
-    ic_pin_pts: Set[SchPt],
-    *,
-    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
-) -> Tuple[List[NetRouteSpec], Set[SchPt]]:
-    """
-    Assemble `NetRouteSpec`s for all routable nets from component pins, GND symbols,
-    external-port / flag anchors, and tile-seam boundary anchors.
-    Returns `(specs, seam_anchor_pts)`.
-    """
-    # 1. Group projected corridor segments by net
+    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]],
+) -> Tuple[Dict[str, List[Tuple[int, int, int, int]]], Dict[str, Set[SchPt]], Set[SchPt]]:
+    """Group projected corridor segments by net and collect obstacle-free tile-seam anchors."""
     corridor_by_net: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
     seam_anchors_by_net: Dict[str, Set[SchPt]] = defaultdict(set)
     all_seam_anchors: Set[SchPt] = set()
@@ -220,27 +220,50 @@ def _build_net_route_specs(
                     if clr is not None:
                         seam_anchors_by_net[net_nm].add(clr)
                         all_seam_anchors.add(clr)
+    return corridor_by_net, seam_anchors_by_net, all_seam_anchors
 
-    # 2. Collect GND ("0") symbol anchors
+
+def _collect_gnd_anchors(
+    trace: GraphTraceResult,
+    components: Sequence[ComponentModel],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    pins: _ProjectedPinIndex,
+    ic_world_boxes: Sequence[IcObstacle],
+    valid_proj_nets: Set[str],
+    corridor_by_net: Dict[str, List[Tuple[int, int, int, int]]],
+) -> List[SchPt]:
+    """Collect obstacle-free GND ('0') symbol anchor coordinates."""
     gnd_anchors: List[SchPt] = []
-    if (not components) or ("0" in valid_proj_nets):
-        gnd_corr = corridor_by_net.get("0", [])
-        for g in trace.valid_gnd_elements:
-            port = next((p for p in g.pins if p.name == "gnd" or p.side == "T"), None)
-            if port is None and g.pins:
-                port = g.pins[0]
-            raw_pt = (
-                px_to_sch(float(port.x), float(port.y))
-                if port is not None and port.x is not None and port.y is not None
-                else px_to_sch(g.cx, float(g.bbox[1]))
-            )
-            clr = _nudge_anchor_off_obstacles(
-                raw_pt, "0", pins.pin_coord_to_tnet, ic_world_boxes, gnd_corr
-            )
-            if clr is not None:
-                gnd_anchors.append(clr)
+    if components and "0" not in valid_proj_nets:
+        return gnd_anchors
+    gnd_corr = corridor_by_net.get("0", [])
+    for g in trace.valid_gnd_elements:
+        port = next((p for p in g.pins if p.name == "gnd" or p.side == "T"), None)
+        if port is None and g.pins:
+            port = g.pins[0]
+        raw_pt = (
+            px_to_sch(float(port.x), float(port.y))
+            if port is not None and port.x is not None and port.y is not None
+            else px_to_sch(g.cx, float(g.bbox[1]))
+        )
+        clr = _nudge_anchor_off_obstacles(raw_pt, "0", pins.pin_coord_to_tnet, ic_world_boxes, gnd_corr)
+        if clr is not None:
+            gnd_anchors.append(clr)
+    return gnd_anchors
 
-    # 3. Collect external-port & flag anchors (avoiding spurious spurs to floating OCR text centroids)
+
+def _collect_flag_anchors(
+    trace: GraphTraceResult,
+    components: Sequence[ComponentModel],
+    all_net_flags: Sequence[Dict[str, Any]],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    pins: _ProjectedPinIndex,
+    ic_world_boxes: Sequence[IcObstacle],
+    valid_proj_nets: Set[str],
+    corridor_by_net: Dict[str, List[Tuple[int, int, int, int]]],
+) -> Tuple[Dict[str, List[SchPt]], Set[str]]:
+    """Collect external-port & flag anchors while avoiding spurs to floating OCR centroids."""
     ext_port_pin_locs: List[Tuple[int, int, str]] = [
         (int(c.x), int(c.y), comp_pin_tnet.get(c.id, {}).get("1", ""))
         for c in components
@@ -256,7 +279,6 @@ def _build_net_route_specs(
         is_glob = _is_global_rail_flag_name(lname, bool(nf.get("is_ground")))
         is_ext = bool(nf.get("is_external_port"))
 
-        # Snap external-port flags to matching `ext_port` component pin (avoids 16u duplicate stub)
         snapped_to_ext_comp = False
         if is_ext and ext_port_pin_locs:
             near_eps = [
@@ -277,57 +299,70 @@ def _build_net_route_specs(
         if is_glob:
             global_flag_nets.add(target_tnet)
         if snapped_to_ext_comp:
-            # Already represented by the ext_port component's pin
             continue
 
         net_pins = list(dict.fromkeys(pins.tnet_to_pin_coords.get(target_tnet, ())))
         net_corr = corridor_by_net.get(target_tnet, [])
+        cand_pt: Optional[SchPt] = None
         if is_ext:
-            # External edge port: route right out to the border coordinate (or nearest corridor tip <= 48u)
             cand_pt = (lx, ly)
             if net_corr:
-                # If raw flag lies slightly off the corridor endpoint, keep (lx, ly) if clear & collinear
-                best_ep = min(
-                    (ep for x1, y1, x2, y2 in net_corr for ep in ((x1, y1), (x2, y2))),
-                    key=lambda p: math.hypot(p[0] - lx, p[1] - ly),
-                )
-                if math.hypot(best_ep[0] - lx, best_ep[1] - ly) <= 32.0 and not any(
-                    _pt_to_orth_seg_dist(lx, ly, seg) == 0.0 for seg in net_corr
-                ):
+                best_ep, best_d = _nearest_corridor_endpoint(lx, ly, net_corr)
+                if best_d <= 32.0 and not any(_pt_to_orth_seg_dist(lx, ly, seg) == 0.0 for seg in net_corr):
                     cand_pt = best_ep
-            clr = _nudge_anchor_off_obstacles(
-                cand_pt, target_tnet, pins.pin_coord_to_tnet, ic_world_boxes, net_corr
-            )
-            if clr is not None:
-                flag_anchors_by_net[target_tnet].append(clr)
         elif is_glob or len(net_pins) == 1:
-            # Global rail anchor OR 1-pin named signal net: snap onto the nearest corridor endpoint
-            # (within <= 96u) so OCR text offset above a wire never creates an ugly stub!
-            cand_pt: Optional[SchPt] = None
             if net_corr:
-                best_ep = min(
-                    (ep for x1, y1, x2, y2 in net_corr for ep in ((x1, y1), (x2, y2))),
-                    key=lambda p: math.hypot(p[0] - lx, p[1] - ly),
-                )
-                if math.hypot(best_ep[0] - lx, best_ep[1] - ly) <= 96.0:
+                best_ep, best_d = _nearest_corridor_endpoint(lx, ly, net_corr)
+                if best_d <= 96.0:
                     cand_pt = best_ep
             if cand_pt is None and len(net_pins) == 1:
                 px0, py0 = net_pins[0]
                 if math.hypot(lx - px0, ly - py0) <= 96.0:
                     cand_pt = (lx, ly)
-            if cand_pt is not None:
-                clr = _nudge_anchor_off_obstacles(
-                    cand_pt, target_tnet, pins.pin_coord_to_tnet, ic_world_boxes, net_corr
-                )
-                if clr is not None:
-                    flag_anchors_by_net[target_tnet].append(clr)
 
-    # 4. Assemble final NetRouteSpecs
+        if cand_pt is not None:
+            clr = _nudge_anchor_off_obstacles(
+                cand_pt, target_tnet, pins.pin_coord_to_tnet, ic_world_boxes, net_corr
+            )
+            if clr is not None:
+                flag_anchors_by_net[target_tnet].append(clr)
+
+    return flag_anchors_by_net, global_flag_nets
+
+
+def _build_net_route_specs(
+    trace: GraphTraceResult,
+    components: Sequence[ComponentModel],
+    all_net_flags: Sequence[Dict[str, Any]],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+    seg_grid_map: Dict[int, Tuple[int, int, int, int]],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    pins: _ProjectedPinIndex,
+    ic_world_boxes: Sequence[IcObstacle],
+    valid_proj_nets: Set[str],
+    pin_sides: Dict[SchPt, str],
+    ic_pin_pts: Set[SchPt],
+    *,
+    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
+) -> Tuple[List[NetRouteSpec], Set[SchPt]]:
+    """
+    Assemble `NetRouteSpec`s for all routable nets from component pins, GND symbols,
+    external-port / flag anchors, and tile-seam boundary anchors.
+    Returns `(specs, seam_anchor_pts)`.
+    """
+    corridor_by_net, seam_anchors_by_net, all_seam_anchors = _collect_corridors_and_seam_anchors(
+        trace, components, seg_grid_map, px_to_sch, pins, ic_world_boxes, valid_proj_nets, seam_sch_bounds
+    )
+    gnd_anchors = _collect_gnd_anchors(
+        trace, components, px_to_sch, pins, ic_world_boxes, valid_proj_nets, corridor_by_net
+    )
+    flag_anchors_by_net, global_flag_nets = _collect_flag_anchors(
+        trace, components, all_net_flags, comp_pin_tnet, px_to_sch, pins, ic_world_boxes, valid_proj_nets, corridor_by_net
+    )
+
     specs: List[NetRouteSpec] = []
     all_net_names = sorted(
-        valid_proj_nets
-        | set(pins.tnet_to_pin_coords.keys())
-        | set(seam_anchors_by_net.keys())
+        valid_proj_nets | set(pins.tnet_to_pin_coords.keys()) | set(seam_anchors_by_net.keys())
     )
     for net_nm in all_net_names:
         if not net_nm or net_nm.startswith("__NC_"):
@@ -339,9 +374,7 @@ def _build_net_route_specs(
         extra_anchors.extend(flag_anchors_by_net.get(net_nm, ()))
         corr_segs = corridor_by_net.get(net_nm, [])
 
-        is_global = (net_nm == "0") or (
-            net_nm in global_flag_nets and len(set(extra_anchors)) >= 2
-        )
+        is_global = (net_nm == "0") or (net_nm in global_flag_nets and len(set(extra_anchors)) >= 2)
         if is_global:
             specs.extend(
                 _split_global_rail_into_spatial_clusters(
@@ -353,15 +386,13 @@ def _build_net_route_specs(
         terms = list(dict.fromkeys(comp_pins_n + extra_anchors))
         if len(terms) < 2:
             continue
-        p_sides = {p: pin_sides[p] for p in terms if p in pin_sides}
-        ic_pts = {p for p in terms if p in ic_pin_pts}
         specs.append(
             NetRouteSpec(
                 net_name=net_nm,
                 terminals=terms,
                 corridor_segs=corr_segs,
-                pin_sides=p_sides,
-                ic_pin_pts=ic_pts,
+                pin_sides={p: pin_sides[p] for p in terms if p in pin_sides},
+                ic_pin_pts={p for p in terms if p in ic_pin_pts},
                 is_global_rail=False,
             )
         )
@@ -423,89 +454,16 @@ def _project_wire_only_fallback(
 # Placement -> Routing Orchestrator (`project_trace_to_schematic_grid`)
 # ---------------------------------------------------------------------------
 
-def route_placed_components(
-    *,
-    trace: GraphTraceResult,
+def _cleanup_and_coalesce_routed_wires(
+    accepted_wires: List[Tuple[int, int, int, int, str]],
+    labels: List[NetLabelModel],
     components: List[ComponentModel],
-    placement: GridPlacementResult,
-    net_flags: List[Dict[str, Any]],
-    ocr_tokens: List[AnnotatedTextToken],
-    px_to_sch: Callable[[float, float], Tuple[int, int]],
-    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
-) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """
-    Pure CAD routing, wire cleanup, junction dot emission, and net label emission operating on
-    already-placed components (`placement = place_components_on_grid(...)`).
-    """
-    comp_pin_tnet = placement.comp_pin_tnet
-    seg_grid_map = placement.seg_grid_map
-    pins = placement.pins
-    ic_world_boxes = placement.ic_world_boxes
-    valid_proj_nets = placement.valid_proj_nets
-
-    all_net_flags = list(net_flags) + list(getattr(trace, "promoted_boundary_flags", ()) or ())
-    if not components:
-        return _project_wire_only_fallback(trace, seg_grid_map, px_to_sch, all_net_flags, ocr_tokens)
-
-    # Build net specs, run corridor-guided Steiner A* + PathFinder rip-up-and-reroute
-    pin_sides, ic_pin_pts, soft_interiors = _collect_pin_outward_sides_and_soft_interiors(components, pins)
-    net_specs, seam_anchors = _build_net_route_specs(
-        trace,
-        components,
-        all_net_flags,
-        comp_pin_tnet,
-        seg_grid_map,
-        px_to_sch,
-        pins,
-        ic_world_boxes,
-        valid_proj_nets,
-        pin_sides,
-        ic_pin_pts,
-        seam_sch_bounds=seam_sch_bounds,
-    )
-
-    route_res = route_schematic_nets_astar(
-        net_specs,
-        pin_coord_to_tnet=pins.pin_coord_to_tnet,
-        ic_world_boxes=ic_world_boxes,
-        h_bodies_by_y=pins.h_bodies_by_y,
-        v_bodies_by_x=pins.v_bodies_by_x,
-        comp_soft_interior_pts=soft_interiors,
-        step=GRID_SIZE,
-    )
-
-    # Populate spatial index for GND / net-flag labels, coalesce & straighten micro-elbows
-    wire_idx = _GridWireIndex(
-        pins_by_y=pins.pins_by_y,
-        pins_by_x=pins.pins_by_x,
-        ic_world_boxes=ic_world_boxes,
-        h_bodies_by_y=pins.h_bodies_by_y,
-        v_bodies_by_x=pins.v_bodies_by_x,
-        track_accepted=True,
-    )
-    for x1, y1, x2, y2, net_nm in route_res.accepted_wires:
-        wire_idx.index_existing(x1, y1, x2, y2, net_nm)
-
-    emitter = _LabelEmitter()
-    if "0" in valid_proj_nets:
-        _emit_ground_labels(trace, px_to_sch, wire_idx, pins, emitter)
-    _emit_net_flag_labels(
-        trace,
-        components,
-        all_net_flags,
-        comp_pin_tnet,
-        ocr_tokens,
-        px_to_sch,
-        valid_proj_nets,
-        wire_idx,
-        pins,
-        emitter,
-    )
-
-    # Clean post-route micro-elbow cleanup (ext_port corner snaps + <=32u pin L/Z-elbow collapse,
-    # keeping placed 2-pin component coordinates locked to their true image-space positions!)
-    accepted_wires = list(wire_idx.accepted_wires)
-    labels = list(emitter.labels)
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+    pins: _ProjectedPinIndex,
+    ic_world_boxes: Sequence[IcObstacle],
+    seam_anchors: Set[SchPt],
+) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]:
+    """Prune floating wires, collapse micro-elbows, and planar-coalesce maximal net segments."""
     real_comp_pins: Set[SchPt] = {
         pt for pt, tn in pins.pin_coord_to_tnet.items() if not tn.startswith("__NC_")
     }
@@ -535,8 +493,6 @@ def route_placed_components(
                 extra_anchors=seam_anchors or None,
             )
 
-    # Final planar coalescing pass per net to guarantee maximal clean segments
-    coalesced: List[Tuple[int, int, int, int, str]] = []
     by_net_final: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
     for x1, y1, x2, y2, wn in accepted_wires:
         if (x1, y1) != (x2, y2):
@@ -546,20 +502,23 @@ def route_placed_components(
     for pt in set(pins.pin_coord_to_tnet.keys()) | {(int(l.x), int(l.y)) for l in labels} | seam_anchors:
         anc_by_y[pt[1]].append(pt[0])
         anc_by_x[pt[0]].append(pt[1])
+
+    coalesced: List[Tuple[int, int, int, int, str]] = []
     for net_nm, segs in sorted(by_net_final.items()):
         adj, _ = _planarize_net_segments(segs, anc_by_y, anc_by_x, anchor_tol=0)
         coalesced.extend(_reconstruct_maximal_wires(adj, net_nm))
-    accepted_wires = coalesced
+    return coalesced, labels
 
-    emitter.reset(labels)
-    sch_wires = [
-        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
-        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
-    ]
-    sch_junctions = _emit_clean_same_net_junctions(accepted_wires, pins.pin_coord_to_tnet)
 
-    # Topology verification: drop any shorting label, rejoin only truly unroutable split nets,
-    # and label truly isolated custom IC pins
+def _finalize_routed_labels_and_verify(
+    components: Sequence[ComponentModel],
+    accepted_wires: List[Tuple[int, int, int, int, str]],
+    sch_wires: List[WireModel],
+    sch_junctions: List[JunctionModel],
+    pins: _ProjectedPinIndex,
+    emitter: _LabelEmitter,
+) -> None:
+    """Drop shorting labels, label split/floating net clusters, and re-verify zero cross-net shorts."""
     point_to_net = _drop_net_merging_labels(components, sch_wires, sch_junctions, pins, emitter)
     tnet_to_emit_name, safe_idx = _choose_emit_net_names(
         pins.tnet_to_pin_coords, emitter.labels, point_to_net
@@ -567,12 +526,76 @@ def route_placed_components(
     _label_split_net_clusters(tnet_to_emit_name, pins.tnet_to_pin_coords, point_to_net, emitter)
     if pins.custom_connected_pin_coords:
         _label_floating_custom_pins(accepted_wires, tnet_to_emit_name, safe_idx, pins, emitter)
-
-    # Final zero-short invariant check via `extract_point_to_net`: if any newly emitted fallback
-    # label accidentally merged two distinct traced nets, strip only that offending label cleanly.
     if _verify_zero_cross_net_shorts(components, sch_wires, sch_junctions, emitter.labels, pins):
         _drop_net_merging_labels(components, sch_wires, sch_junctions, pins, emitter)
 
+
+def route_placed_components(
+    *,
+    trace: GraphTraceResult,
+    components: List[ComponentModel],
+    placement: GridPlacementResult,
+    net_flags: List[Dict[str, Any]],
+    ocr_tokens: List[AnnotatedTextToken],
+    px_to_sch: Callable[[float, float], Tuple[int, int]],
+    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
+) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
+    """
+    Pure CAD routing, wire cleanup, junction dot emission, and net label emission operating on
+    already-placed components (`placement = place_components_on_grid(...)`).
+    """
+    comp_pin_tnet = placement.comp_pin_tnet
+    seg_grid_map = placement.seg_grid_map
+    pins = placement.pins
+    ic_world_boxes = placement.ic_world_boxes
+    valid_proj_nets = placement.valid_proj_nets
+
+    all_net_flags = list(net_flags) + list(getattr(trace, "promoted_boundary_flags", ()) or ())
+    if not components:
+        return _project_wire_only_fallback(trace, seg_grid_map, px_to_sch, all_net_flags, ocr_tokens)
+
+    pin_sides, ic_pin_pts, soft_interiors = _collect_pin_outward_sides_and_soft_interiors(components, pins)
+    net_specs, seam_anchors = _build_net_route_specs(
+        trace, components, all_net_flags, comp_pin_tnet, seg_grid_map, px_to_sch,
+        pins, ic_world_boxes, valid_proj_nets, pin_sides, ic_pin_pts,
+        seam_sch_bounds=seam_sch_bounds,
+    )
+    route_res = route_schematic_nets_astar(
+        net_specs,
+        pin_coord_to_tnet=pins.pin_coord_to_tnet,
+        ic_world_boxes=ic_world_boxes,
+        h_bodies_by_y=pins.h_bodies_by_y,
+        v_bodies_by_x=pins.v_bodies_by_x,
+        comp_soft_interior_pts=soft_interiors,
+        step=GRID_SIZE,
+    )
+
+    wire_idx = _GridWireIndex(
+        pins_by_y=pins.pins_by_y, pins_by_x=pins.pins_by_x, ic_world_boxes=ic_world_boxes,
+        h_bodies_by_y=pins.h_bodies_by_y, v_bodies_by_x=pins.v_bodies_by_x, track_accepted=True,
+    )
+    for x1, y1, x2, y2, net_nm in route_res.accepted_wires:
+        wire_idx.index_existing(x1, y1, x2, y2, net_nm)
+
+    emitter = _LabelEmitter()
+    if "0" in valid_proj_nets:
+        _emit_ground_labels(trace, px_to_sch, wire_idx, pins, emitter)
+    _emit_net_flag_labels(
+        trace, components, all_net_flags, comp_pin_tnet, ocr_tokens,
+        px_to_sch, valid_proj_nets, wire_idx, pins, emitter,
+    )
+
+    accepted_wires, labels = _cleanup_and_coalesce_routed_wires(
+        list(wire_idx.accepted_wires), list(emitter.labels),
+        components, comp_pin_tnet, pins, ic_world_boxes, seam_anchors,
+    )
+    emitter.reset(labels)
+    sch_wires = [
+        WireModel(id=f"w{idx}", x1=x1, y1=y1, x2=x2, y2=y2)
+        for idx, (x1, y1, x2, y2, _) in enumerate(accepted_wires, start=1)
+    ]
+    sch_junctions = _emit_clean_same_net_junctions(accepted_wires, pins.pin_coord_to_tnet)
+    _finalize_routed_labels_and_verify(components, accepted_wires, sch_wires, sch_junctions, pins, emitter)
     return sch_wires, sch_junctions, emitter.labels
 
 
