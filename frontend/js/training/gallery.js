@@ -6,7 +6,7 @@
  * paginated tile card grid, and gallery event listeners.
  */
 
-import { api } from "../api.js?v=20261224b";
+import { api } from "../api.js";
 import {
   $,
   NUM_FMT,
@@ -20,8 +20,9 @@ import {
   shortModelLabel,
   showToast,
   state,
+  syncSchemaFromSummary,
   writeFiltersToUrl,
-} from "./state.js?v=20261224b";
+} from "./state.js";
 
 export function createGalleryController({ onOpenTile }) {
   function populateModelSelectForCurrentBrand() {
@@ -371,6 +372,7 @@ export function createGalleryController({ onOpenTile }) {
     try {
       const data = await api.training.summary({ origin });
       state.summary = data;
+      syncSchemaFromSummary(data);
       renderSummary(data);
       syncFilterControls();
     } catch (err) {

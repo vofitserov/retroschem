@@ -878,7 +878,7 @@ def test_training_frontend_assets_include_editor_controls(isolated_env):
     assert r_tokens_css.status_code == 200
     assert "--teal:" in r_tokens_css.text
 
-    r_css = client.get("/training.css")
+    r_css = client.get("/css/training.css")
     assert r_css.status_code == 200
     assert ".editor-toolbar" in r_css.text
     assert ".ov-resize-handle-box" in r_css.text

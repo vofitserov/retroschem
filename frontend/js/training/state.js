@@ -6,6 +6,9 @@
  * URL query sync helpers, and annotation geometry/visibility accessors.
  */
 
+import { showToast } from "../ui_utils.js";
+export { showToast };
+
 export const SVG_NS = "http://www.w3.org/2000/svg";
 export const $ = (id) => document.getElementById(id);
 
@@ -68,7 +71,8 @@ export const CLASS_COLORS = Object.freeze({
   other: "#94a3b8",
 });
 
-export const YOLO_CLASSES = Object.freeze([
+// Initial static fallback synced live from `/api/training-data/summary` via `syncSchemaFromSummary`.
+export const YOLO_CLASSES = [
   "res",
   "cap",
   "polcap",
@@ -95,9 +99,9 @@ export const YOLO_CLASSES = Object.freeze([
   "ext_port",
   "ic_pin",
   "crystal",
-]);
+];
 
-export const YOLO_PIN_NAMES = Object.freeze({
+export const YOLO_PIN_NAMES = {
   gnd: ["gnd"],
   antenna: ["p0"],
   ext_port: ["pin"],
@@ -124,18 +128,14 @@ export const YOLO_PIN_NAMES = Object.freeze({
   opamp: ["in_pos", "in_neg", "out"],
   transformer: ["pri1", "pri2", "sec1", "sec2"],
   ic: ["p0", "p1", "p2", "p3"],
-});
+};
 
-export const GEMINI_CLASSES = Object.freeze([
-  ...YOLO_CLASSES,
-  "varres",
-  "varcap",
+const _GEMINI_EXTRA_CLASSES = Object.freeze([
   "potentiometer",
   "trimmer",
   "switch",
   "relay",
   "fuse",
-  "crystal",
   "filter",
   "ceramic_filter",
   "led",
@@ -155,6 +155,28 @@ export const GEMINI_CLASSES = Object.freeze([
   "battery",
   "unknown",
 ]);
+
+export const GEMINI_CLASSES = [...new Set([...YOLO_CLASSES, ..._GEMINI_EXTRA_CLASSES])];
+
+/**
+ * Sync `YOLO_CLASSES`, `YOLO_PIN_NAMES`, and `GEMINI_CLASSES` in-place from
+ * the backend's canonical `/api/training-data/summary` schema payload.
+ */
+export function syncSchemaFromSummary(summary) {
+  if (!Array.isArray(summary?.classes) || summary.classes.length === 0) return;
+  const ordered = [...summary.classes].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+  YOLO_CLASSES.splice(0, YOLO_CLASSES.length, ...ordered.map((c) => c.name));
+  for (const key of Object.keys(YOLO_PIN_NAMES)) {
+    delete YOLO_PIN_NAMES[key];
+  }
+  for (const c of ordered) {
+    if (c?.name && Array.isArray(c.pin_names) && c.pin_names.length > 0) {
+      YOLO_PIN_NAMES[c.name] = [...c.pin_names];
+    }
+  }
+  const mergedGemini = [...new Set([...YOLO_CLASSES, ..._GEMINI_EXTRA_CLASSES])];
+  GEMINI_CLASSES.splice(0, GEMINI_CLASSES.length, ...mergedGemini);
+}
 
 export const EDGE_SIDES = Object.freeze(["L", "R", "T", "B", "BOARD", "LEFT", "RIGHT", "TOP", "BOTTOM"]);
 export const PORT_KINDS = Object.freeze(["terminal_post", "boundary_wire", "module_pin", "connector_pin"]);
@@ -279,18 +301,6 @@ export function populateSelect(selectEl, defaultLabel, options) {
     selectEl.appendChild(o);
   }
   if (prevValue) selectEl.value = prevValue;
-}
-
-let toastTimer = null;
-export function showToast(msg, ms = 2800, isError = false) {
-  const node = $("toast");
-  node.textContent = msg;
-  node.classList.toggle("toast-error", Boolean(isError));
-  node.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    node.hidden = true;
-  }, ms);
 }
 
 export async function copyText(text) {

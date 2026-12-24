@@ -5,8 +5,8 @@
  * voltage probe selection/coloring, and `api.workbench.simulate` execution.
  */
 
-import { api } from "./api.js?v=20261224b";
-import { escapeHtml, formatRefDesHtml } from "./layered_catalog.js?v=20261224b";
+import { api } from "./api.js";
+import { escapeHtml, formatRefDesHtml } from "./layered_catalog.js";
 import { BodePlotter, PROBE_PALETTE, TransientScope } from "./plots.js";
 
 const $ = (id) => document.getElementById(id);

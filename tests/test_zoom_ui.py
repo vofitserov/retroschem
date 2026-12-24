@@ -48,8 +48,11 @@ def test_all_frontend_pages_and_zoom_assets_serve_200(isolated_client):
     routes = [
         "/",
         "/workbench.html",
-        "/storefront.css",
-        "/styles.css",
+        "/css/tokens.css",
+        "/css/layered_viewer.css",
+        "/css/storefront.css",
+        "/css/workbench.css",
+        "/js/ui_utils.js",
         "/js/zoom_viewer.js",
         "/js/storefront.js",
         "/js/canvas.js",
@@ -95,10 +98,12 @@ def test_zoom_viewer_and_canvas_module_apis(isolated_client):
         assert feature in zv_js, f"Missing ImageZoomViewer feature: {feature}"
     assert "0.005" in zv_js, "Expected ImageZoomViewer/CropZoomController to support fitting huge 9527x6806 images"
 
-    # Zoomable & pannable crop canvas controller
+    # Zoomable & pannable crop canvas controller + shared modal helper
     assert "export class CropZoomController" in zv_js
+    assert "export function createCropModal" in zv_js
     for feature in ("togglePanMode(", "setPanMode(", '"Space"', "getSelection(", "zoomIn(", "zoomOut(", "fit("):
         assert feature in zv_js, f"Missing CropZoomController feature: {feature}"
+    assert "controller.zoomIn()" in zv_js and "controller.zoomOut()" in zv_js and "controller.fit()" in zv_js
 
     # Interactive schematic editor canvas zoom range & public methods
     canvas_js = client.get("/js/canvas.js").text
@@ -126,10 +131,10 @@ def test_storefront_has_wired_zoom_for_all_views_and_full_sheet_demo(isolated_cl
     assert not missing, f"storefront.js references missing index.html DOM IDs: {sorted(missing)}"
 
     # Imports & instantiations
-    assert "ImageZoomViewer" in js and "CropZoomController" in js and "./zoom_viewer.js" in js
+    assert "ImageZoomViewer" in js and "createCropModal" in js and "./zoom_viewer.js" in js
     assert "SchematicEditor" in js and "./canvas.js" in js
     assert "new ImageZoomViewer" in js
-    assert "new CropZoomController" in js
+    assert "createCropModal(" in js
 
     # Views 1-4: Rendered Schematic Canvas + Raster Layer Views (AI Detections, Wire Graph, Original)
     for dom_id in (
@@ -153,7 +158,7 @@ def test_storefront_has_wired_zoom_for_all_views_and_full_sheet_demo(isolated_cl
     assert "renderer.resetZoom()" in js and "layerZoomViewer.reset100()" in js
     assert "renderer.fitToView()" in js and "layerZoomViewer.fit()" in js
 
-    # View 5: Crop Subcircuit Dialog zoom + pan controls
+    # View 5: Crop Subcircuit Dialog zoom + pan controls (wired via shared createCropModal)
     for dom_id in (
         "cropDialog",
         "cropCanvas",
@@ -165,7 +170,7 @@ def test_storefront_has_wired_zoom_for_all_views_and_full_sheet_demo(isolated_cl
         "btnCropZoomFit",
     ):
         assert f'id="{dom_id}"' in html, f"Missing storefront crop zoom DOM ID: {dom_id}"
-    assert "cropZoom.zoomIn()" in js and "cropZoom.zoomOut()" in js and "cropZoom.fit()" in js
+    assert "cropModal?.open(" in js
 
     # Full-sheet Pioneer SX-550 demo button, tiling stats & full-resolution URL/HUD wiring
     assert 'data-demo="full_sx550_hires"' in html
@@ -177,7 +182,8 @@ def test_storefront_has_wired_zoom_for_all_views_and_full_sheet_demo(isolated_cl
     assert "preview_urls" in js
     assert "getJobLayerUrl(" in js
     assert "getJobOriginalUrl(" in js
-    assert "Full Scale" in js
+    zv_js = client.get("/js/zoom_viewer.js").text
+    assert "Full Scale" in zv_js
 
 
 def test_workbench_has_wired_zoom_for_canvas_cv_inspector_lightbox_and_crop(isolated_client):
@@ -195,10 +201,10 @@ def test_workbench_has_wired_zoom_for_canvas_cv_inspector_lightbox_and_crop(isol
     assert not missing, f"app.js references missing workbench.html DOM IDs: {sorted(missing)}"
 
     # Imports & instantiations
-    assert "ImageZoomViewer" in js and "CropZoomController" in js and "./zoom_viewer.js" in js
+    assert "ImageZoomViewer" in js and "createCropModal" in js and "./zoom_viewer.js" in js
     assert "SchematicEditor" in js and "./canvas.js" in js
     assert js.count("new ImageZoomViewer") >= 2, "Expected ImageZoomViewer for both left-dock CV Inspector and full-screen Lightbox"
-    assert "new CropZoomController" in js
+    assert "createCropModal(" in js
 
     # View 6: Main Interactive Schematic Editor Canvas zoom toolbar
     for dom_id in (
@@ -239,7 +245,7 @@ def test_workbench_has_wired_zoom_for_canvas_cv_inspector_lightbox_and_crop(isol
     assert "cvZoomViewer.zoomIn()" in js and "cvZoomViewer.zoomOut()" in js and "cvZoomViewer.fit()" in js
     assert "cvLightboxZoom.zoomIn()" in js and "cvLightboxZoom.zoomOut()" in js and "cvLightboxZoom.fit()" in js
 
-    # View 8: Workbench Crop Subcircuit Dialog zoom + pan controls
+    # View 8: Workbench Crop Subcircuit Dialog zoom + pan controls (wired via shared createCropModal)
     for dom_id in (
         "cropDialog",
         "cropCanvas",
@@ -251,7 +257,7 @@ def test_workbench_has_wired_zoom_for_canvas_cv_inspector_lightbox_and_crop(isol
         "btnCropZoomFit",
     ):
         assert f'id="{dom_id}"' in html, f"Missing workbench crop zoom DOM ID: {dom_id}"
-    assert "cropZoom.zoomIn()" in js and "cropZoom.zoomOut()" in js and "cropZoom.fit()" in js
+    assert "cropModal," in js
 
     # Full-resolution URL preference & resolution HUD badges across Workbench views
     for dom_id in ("cvPreviewResBadge", "cvLightboxResBadge", "hudGhostRes"):
@@ -259,7 +265,8 @@ def test_workbench_has_wired_zoom_for_canvas_cv_inspector_lightbox_and_crop(isol
     assert "preview_urls" in js
     assert "previewUrls" in js
     assert "getLayerSrc(" in js
-    assert "Full Scale" in js
+    zv_js = client.get("/js/zoom_viewer.js").text
+    assert "Full Scale" in zv_js
 
 
 @pytest.mark.skipif(not _FULL_SX550.is_file(), reason="Full Pioneer SX-550 scan not present")

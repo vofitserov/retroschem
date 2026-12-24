@@ -6,13 +6,14 @@
  * LTspice `.asc` Import/Export.
  */
 
-import { api } from "./api.js?v=20261224b";
+import { api } from "./api.js";
 import { SchematicEditor } from "./canvas.js";
-import { formatResolutionBadge } from "./layered_catalog.js?v=20261224b";
-import { createWorkbenchDockController } from "./workbench_dock.js?v=20261224c";
-import { createWorkbenchExtractController } from "./workbench_extract.js?v=20261224c";
-import { createWorkbenchSimController } from "./workbench_sim.js?v=20261224b";
-import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
+import { formatResolutionBadge } from "./layered_catalog.js";
+import { showToast } from "./ui_utils.js";
+import { createWorkbenchDockController } from "./workbench_dock.js";
+import { createWorkbenchExtractController } from "./workbench_extract.js";
+import { createWorkbenchSimController } from "./workbench_sim.js";
+import { ImageZoomViewer, createCropModal } from "./zoom_viewer.js";
 
 const state = {
   symbolLib: {},
@@ -50,17 +51,6 @@ const $ = (id) => document.getElementById(id);
 
 function getLayerSrc(layer) {
   return state.previewUrls?.[layer] || state.previews?.[layer] || "";
-}
-
-let toastTimer = null;
-function showToast(msg, ms = 3200) {
-  const el = $("toastMsg");
-  el.textContent = msg;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.hidden = true;
-  }, ms);
 }
 
 function downloadTextFile(filename, text, mimeType = "text/plain;charset=utf-8") {
@@ -156,26 +146,25 @@ const cvLightboxZoom = new ImageZoomViewer($("cvLightboxWrap"), $("cvLightboxImg
   },
 });
 
-const cropZoom = new CropZoomController($("cropCanvas"), {
+const cropModal = createCropModal({
+  dialogEl: $("cropDialog"),
+  canvasEl: $("cropCanvas"),
+  dimsLabelEl: $("cropDimsLabel"),
+  applyBtnEl: $("btnApplyCrop"),
+  closeBtnEl: $("btnCloseCrop"),
+  cancelBtnEl: $("btnCancelCrop"),
+  panBtnEl: $("btnCropPanMode"),
+  zoomOutBtnEl: $("btnCropZoomOut"),
+  zoomResetBtnEl: $("btnCropZoomReset"),
+  zoomInBtnEl: $("btnCropZoomIn"),
+  zoomFitBtnEl: $("btnCropZoomFit"),
   strokeColor: "#f5a623",
   minPixelSpan: 24,
-  onZoomChange: (pct) => {
-    $("btnCropZoomReset").textContent = `${pct}%`;
-  },
-  onModeChange: (isPan) => {
-    const btn = $("btnCropPanMode");
-    btn.classList.toggle("active", isPan);
-    btn.setAttribute("aria-pressed", isPan ? "true" : "false");
-  },
-  onSelectionChange: (validRect, img, rawRect) => {
-    if (rawRect && img) {
-      const pw = Math.round(rawRect.w * (img.naturalWidth || img.width));
-      const ph = Math.round(rawRect.h * (img.naturalHeight || img.height));
-      $("cropDimsLabel").textContent = `Selection: ${pw}×${ph} px`;
-    } else if (img) {
-      $("cropDimsLabel").textContent = `Full sheet: ${img.naturalWidth}×${img.naturalHeight} px · Full Scale — drag to select a subcircuit block`;
-    }
-    $("btnApplyCrop").disabled = !validRect;
+  fullLabelPrefix: "Full sheet",
+  selectedLabelPrefix: "Selection",
+  idlePrompt: "drag to select a subcircuit block",
+  onApply: (norm) => {
+    if (state.uploadedFile) extractCtrl.uploadAndExtractFile(state.uploadedFile, norm);
   },
 });
 
@@ -205,7 +194,7 @@ const extractCtrl = createWorkbenchExtractController({
   editor,
   cvZoomViewer,
   cvLightboxZoom,
-  cropZoom,
+  cropModal,
   dockCtrl,
   simCtrl,
   showToast,
@@ -363,13 +352,6 @@ window.addEventListener("keydown", (e) => {
     cvLightboxZoom.reset100();
   }
 });
-
-// Crop Dialog Zoom & Pan Controls
-$("btnCropPanMode").addEventListener("click", () => cropZoom.togglePanMode());
-$("btnCropZoomOut").addEventListener("click", () => cropZoom.zoomOut());
-$("btnCropZoomReset").addEventListener("click", () => cropZoom.reset100());
-$("btnCropZoomIn").addEventListener("click", () => cropZoom.zoomIn());
-$("btnCropZoomFit").addEventListener("click", () => cropZoom.fit());
 
 // Canvas Toolbar
 document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {

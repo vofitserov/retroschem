@@ -30,7 +30,7 @@ import {
   showToast,
   state,
   svgEl,
-} from "./state.js?v=20261224b";
+} from "./state.js";
 
 // ---------------------------------------------------------------------------
 // Zoom & Pan Stage Controller (Image + Pixel-Aligned SVG)

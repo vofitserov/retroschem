@@ -8,8 +8,8 @@
  * pointer drag/resize/draw to `./editor_pointer.js`.
  */
 
-import { api } from "../api.js?v=20261224b";
-import { createEditorPointerEngine } from "./editor_pointer.js?v=20261224c";
+import { api } from "../api.js";
+import { createEditorPointerEngine } from "./editor_pointer.js";
 import {
   $,
   DEFAULT_STAGE_HUD_TEXT,
@@ -31,7 +31,7 @@ import {
   showToast,
   state,
   updateTabCountsUI,
-} from "./state.js?v=20261224b";
+} from "./state.js";
 
 export function createLabelEditor({
   stageView,

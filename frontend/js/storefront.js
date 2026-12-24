@@ -4,15 +4,16 @@
  * interactively via shared Layered Conversion Viewer -> $1.00 payment checkout -> Server-gated downloads.
  */
 
-import { api } from "./api.js?v=20261224b";
+import { api } from "./api.js";
 import { SchematicEditor } from "./canvas.js";
 import {
   createLayeredConversionViewer,
   escapeHtml,
   getJobLayerUrl,
   getJobOriginalUrl,
-} from "./layered_viewer.js?v=20261224b";
-import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
+} from "./layered_viewer.js";
+import { showToast } from "./ui_utils.js";
+import { ImageZoomViewer, createCropModal } from "./zoom_viewer.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,17 +46,6 @@ function saveToken(jobId, token) {
   } catch {
     // Ignore storage quota issues
   }
-}
-
-let toastTimer = null;
-function showToast(msg, ms = 3400) {
-  const el = $("toast");
-  el.textContent = msg;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.hidden = true;
-  }, ms);
 }
 
 // Shared Conversion & 5-Stage Layered Viewer bound to Storefront's legacy DOM IDs
@@ -451,8 +441,7 @@ async function refreshStoreStats() {
 }
 
 // --- CROP DIALOG (ZOOMABLE & PANNABLE) ---
-let cropImg = null;
-let cropZoom = null;
+let cropModal = null;
 
 function openCropModal() {
   const cropSrc =
@@ -460,59 +449,30 @@ function openCropModal() {
     getJobOriginalUrl(state.currentJob) ||
     getJobLayerUrl(state.currentJob, "original") ||
     state.currentJob?.preview_urls?.original;
-  if (!cropSrc) return;
-  const img = new Image();
-  img.onload = () => {
-    cropImg = img;
-    $("btnApplyCrop").disabled = true;
-    $("cropDimsLabel").textContent = `Full image: ${img.naturalWidth}×${img.naturalHeight}px · Full Scale — drag to crop a stage`;
-    $("cropDialog").showModal();
-    requestAnimationFrame(() => {
-      cropZoom?.setImage(img);
-    });
-  };
-  img.src = cropSrc;
+  cropModal?.open(cropSrc);
 }
 
 function setupCropInteractions() {
-  cropZoom = new CropZoomController($("cropCanvas"), {
+  cropModal = createCropModal({
+    dialogEl: $("cropDialog"),
+    canvasEl: $("cropCanvas"),
+    dimsLabelEl: $("cropDimsLabel"),
+    applyBtnEl: $("btnApplyCrop"),
+    closeBtnEl: $("btnCloseCrop"),
+    cancelBtnEl: $("btnCancelCrop"),
+    panBtnEl: $("btnCropPanMode"),
+    zoomOutBtnEl: $("btnCropZoomOut"),
+    zoomResetBtnEl: $("btnCropZoomReset"),
+    zoomInBtnEl: $("btnCropZoomIn"),
+    zoomFitBtnEl: $("btnCropZoomFit"),
     strokeColor: "#2dd4bf",
     minPixelSpan: 24,
-    onZoomChange: (pct) => {
-      $("btnCropZoomReset").textContent = `${pct}%`;
+    fullLabelPrefix: "Full image",
+    selectedLabelPrefix: "Selected",
+    idlePrompt: "drag to crop a stage",
+    onApply: async (sel) => {
+      await uploadAndConvert(sel);
     },
-    onModeChange: (isPan) => {
-      const btn = $("btnCropPanMode");
-      btn.classList.toggle("active", isPan);
-      btn.setAttribute("aria-pressed", isPan ? "true" : "false");
-    },
-    onSelectionChange: (validRect, img, rawRect) => {
-      if (rawRect && img) {
-        const nw = img.naturalWidth || img.width;
-        const nh = img.naturalHeight || img.height;
-        const pw = Math.round(rawRect.w * nw);
-        const ph = Math.round(rawRect.h * nh);
-        $("cropDimsLabel").textContent = `Selected: ${pw}×${ph}px`;
-      } else if (img) {
-        $("cropDimsLabel").textContent = `Full image: ${img.naturalWidth}×${img.naturalHeight}px — drag to crop a stage`;
-      }
-      $("btnApplyCrop").disabled = !validRect;
-    },
-  });
-
-  $("btnCropPanMode").addEventListener("click", () => cropZoom.togglePanMode());
-  $("btnCropZoomOut").addEventListener("click", () => cropZoom.zoomOut());
-  $("btnCropZoomReset").addEventListener("click", () => cropZoom.reset100());
-  $("btnCropZoomIn").addEventListener("click", () => cropZoom.zoomIn());
-  $("btnCropZoomFit").addEventListener("click", () => cropZoom.fit());
-
-  $("btnCloseCrop").addEventListener("click", () => $("cropDialog").close());
-  $("btnCancelCrop").addEventListener("click", () => $("cropDialog").close());
-  $("btnApplyCrop").addEventListener("click", async () => {
-    const sel = cropZoom.getSelection();
-    if (!sel) return;
-    $("cropDialog").close();
-    await uploadAndConvert(sel);
   });
 }
 
@@ -614,11 +574,10 @@ function wireEvents() {
   $("btnCancelCheckout").addEventListener("click", () => $("checkoutDialog").close());
 
   // Light-dismiss backdrop click on native <dialog>
-  for (const dlg of [$("checkoutDialog"), $("cropDialog")]) {
-    dlg.addEventListener("click", (e) => {
-      if (e.target === dlg) dlg.close();
-    });
-  }
+  const checkoutDlg = $("checkoutDialog");
+  checkoutDlg.addEventListener("click", (e) => {
+    if (e.target === checkoutDlg) checkoutDlg.close();
+  });
 
   setupCropInteractions();
   window.addEventListener("resize", () => viewer.resize());

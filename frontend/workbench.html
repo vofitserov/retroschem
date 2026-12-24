@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetroSchem — Vintage Circuit GIF to LTspice (.asc) & Analog Simulator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/css/tokens.css?v=20261224c" />
-  <link rel="stylesheet" href="/styles.css?v=20261224c" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/layered_viewer.css" />
+  <link rel="stylesheet" href="/css/workbench.css" />
 </head>
 <body>
   <!-- Top Workbench Header -->
@@ -323,7 +324,7 @@
       </div>
 
       <!-- PANE 2b: DETECTION LAYERS & CONTENTS EXPLORER -->
-      <div class="dock-pane" id="paneLayers">
+      <div class="dock-pane layer-explorer-compact" id="paneLayers">
         <div class="pane-actions layers-pane-head">
           <div class="seg-tabs layers-dock-tabs" id="wbLayerDockTabs" role="tablist" aria-label="Pipeline steps">
             <button type="button" class="seg-tab active" data-dock-layer="all_layers" role="tab">All</button>
@@ -348,9 +349,9 @@
           <input id="wbLayerSearchInput" type="search" placeholder="Filter RefDes, OCR text, (+), type, net…" autocomplete="off" />
         </search>
 
-        <div id="wbLayerMetricsStrip" class="wb-metrics-strip"></div>
-        <div id="wbLayerSubFilters" class="wb-subfilters" hidden></div>
-        <div id="wbLayerContentsBody" class="wb-layers-body">
+        <div id="wbLayerMetricsStrip" class="layer-metrics-strip"></div>
+        <div id="wbLayerSubFilters" class="layer-subfilters" hidden></div>
+        <div id="wbLayerContentsBody" class="layer-contents-body">
           <p class="muted">No extraction loaded yet. Upload a GIF/PNG or click Extract Sample GIF to explore Layers 1&ndash;5.</p>
         </div>
       </div>
@@ -492,6 +493,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/js/app.js?v=20261224c"></script>
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>
