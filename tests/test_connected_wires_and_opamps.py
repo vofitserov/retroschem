@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -447,49 +448,45 @@ def test_triangular_opamp_asy_export_and_frontend_canvas_triangle_rendering():
     assert "LINE Normal -96 64 96 0" in asy
     assert "PIN 96 0 RIGHT 8" in asy
 
-    # Execute symbols.js drawComponent on a mock canvas context via JavaScriptCore if available
+    # Execute symbols.js drawComponent on a mock canvas context via JavaScriptCore ES module mode if available
     jsc = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc")
     runner = str(jsc) if jsc.is_file() else shutil.which("node")
     if runner and runner.endswith("jsc"):
-        js_code = """
-        let src = read(arguments[0]);
-        src = src.replace(/^\\s*import\\s+[\\s\\S]*?from\\s+["'][^"']+["']\\s*;?/gm, "");
-        src = src.replace(/^\\s*export\\s+(default\\s+)?(?=(function|async\\s+function|class|const|let|var)\\b)/gm, "");
-        src = src.replace(/^\\s*export\\s+\\{[^}]*\\}\\s*;?/gm, "");
-        eval(src);
+        js_code = f"""
+        import {{ drawComponent }} from {json.dumps(str(SYMBOLS_JS))};
         let closedPolys = [];
         let curPoly = [];
-        const ctx = {
-          save(){}, restore(){}, setLineDash(){}, roundRect(){}, strokeRect(){},
-          beginPath(){ curPoly = []; },
-          moveTo(x,y){ curPoly.push([x,y]); },
-          lineTo(x,y){ curPoly.push([x,y]); },
-          closePath(){ closedPolys.push(curPoly.slice()); },
-          arc(){}, fill(){}, stroke(){}, fillText(){},
-          measureText(s){ return { width: s.length * 6 }; },
-        };
-        const comp = {
+        const ctx = {{
+          save(){{}}, restore(){{}}, setLineDash(){{}}, roundRect(){{}}, strokeRect(){{}},
+          beginPath(){{ curPoly = []; }},
+          moveTo(x,y){{ curPoly.push([x,y]); }},
+          lineTo(x,y){{ curPoly.push([x,y]); }},
+          closePath(){{ closedPolys.push(curPoly.slice()); }},
+          arc(){{}}, fill(){{}}, stroke(){{}}, fillText(){{}},
+          measureText(s){{ return {{ width: s.length * 6 }}; }},
+        }};
+        const comp = {{
           id: "u1", refdes: "U1", type: "opamp", part_number: "TA7136P",
           x: 320, y: 256, rotation: "R0",
           custom_bbox: [-96, -64, 96, 64],
-          annotations: { ic_shape: "triangle", apex_dir: "R" },
+          annotations: {{ ic_shape: "triangle", apex_dir: "R" }},
           custom_pins: [
-            { name: "1", dx: -96, dy: -48, order: 1, side: "L", connected: true },
-            { name: "2", dx: -96, dy: 48, order: 2, side: "L", connected: true },
-            { name: "5", dx: 16, dy: -64, order: 5, side: "T", connected: true },
-            { name: "6", dx: 96, dy: 0, order: 6, side: "R", connected: true },
-            { name: "7", dx: -48, dy: -64, order: 7, side: "T", connected: true }
+            {{ name: "1", dx: -96, dy: -48, order: 1, side: "L", connected: true }},
+            {{ name: "2", dx: -96, dy: 48, order: 2, side: "L", connected: true }},
+            {{ name: "5", dx: 16, dy: -64, order: 5, side: "T", connected: true }},
+            {{ name: "6", dx: 96, dy: 0, order: 6, side: "R", connected: true }},
+            {{ name: "7", dx: -48, dy: -64, order: 7, side: "T", connected: true }}
           ]
-        };
-        drawComponent(ctx, comp, {}, {});
+        }};
+        drawComponent(ctx, comp, {{}}, {{}});
         const triFound = closedPolys.some(p => p.length === 3);
         const rectFound = closedPolys.some(p => p.length === 4);
-        if (!triFound || rectFound) {
+        if (!triFound || rectFound) {{
           throw new Error("Expected 3-vertex triangle (not 4-vertex rect), got: " + JSON.stringify(closedPolys));
-        }
+        }}
         print("TRI_RENDER_OK");
         """
-        proc = subprocess.run([runner, "-e", js_code, "--", str(SYMBOLS_JS)], capture_output=True, text=True, check=False)
+        proc = subprocess.run([runner, "-m", "-e", js_code], capture_output=True, text=True, check=False)
         assert proc.returncode == 0 and "TRI_RENDER_OK" in proc.stdout, proc.stderr or proc.stdout
 
 
