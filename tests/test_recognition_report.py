@@ -558,6 +558,7 @@ def test_report_package_obeys_strict_dag_ast():
         "layers",
         "tiled_layered",
         "stages",
+        "pipeline",
         "backend.ocr",
         "vision_model",
         "external_ports",
@@ -567,7 +568,14 @@ def test_report_package_obeys_strict_dag_ast():
         "ocr_annotator",
     )
     py_files = sorted(REPORT_DIR.glob("*.py"))
-    assert len(py_files) == 5
+    assert [p.name for p in py_files] == [
+        "__init__.py",
+        "catalog.py",
+        "meta.py",
+        "overlay_draw.py",
+        "previews.py",
+        "schematic.py",
+    ]
 
     for path in py_files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -576,10 +584,49 @@ def test_report_package_obeys_strict_dag_ast():
                 for alias in node.names:
                     for bad in forbidden_substrings:
                         assert bad not in alias.name, f"{path.name} imports forbidden module {alias.name!r}"
+                    if path.name == "overlay_draw.py":
+                        assert not alias.name.startswith("backend"), (
+                            f"overlay_draw.py must not depend on backend.* ({alias.name!r})"
+                        )
             elif isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
                 for bad in forbidden_substrings:
                     assert bad not in mod, f"{path.name} imports from forbidden module {mod!r}"
+                if path.name == "overlay_draw.py":
+                    assert not mod.startswith("backend") and node.level == 0, (
+                        f"overlay_draw.py must not depend on backend.* ({mod!r})"
+                    )
+
+        # Strict report DAG: zero deferred in-function imports in overlay_draw.py & previews.py
+        if path.name in ("overlay_draw.py", "previews.py"):
+            for fn in ast.walk(tree):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for inner in ast.walk(fn):
+                        assert not isinstance(inner, (ast.Import, ast.ImportFrom)), (
+                            f"{path.name}:{fn.name} contains a forbidden deferred in-function import"
+                        )
+
+
+def test_fullres_previews_cold_import_skips_overlay_draw_and_cv():
+    """Importing `backend.fullres_previews` must never eagerly load cv2/numpy/PIL/report/overlay_draw."""
+    code = (
+        "import sys; "
+        "import backend.fullres_previews as fp; "
+        "forbidden = ('cv2', 'numpy', 'PIL', 'backend.recognition.report', "
+        "'backend.recognition.report.overlay_draw', 'backend.recognition.pipeline', 'backend.vision_model'); "
+        "loaded = [m for m in forbidden if m in sys.modules]; "
+        "assert not loaded, f'Cold import of fullres_previews eagerly loaded: {loaded}'; "
+        "assert len(fp.VALID_LAYERS) == 10"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(REPO_ROOT),
+        env={**dict(__import__("os").environ), "PYTHONPATH": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Subprocess failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
 
 
 def test_report_import_is_isolated_in_fresh_subprocess():
@@ -1361,3 +1408,201 @@ def test_serialize_ocr_tokens_and_vector_summary():
         "is_dense_sheet": False,
         "large_sheet_tiled": True,
     }
+
+
+# ---------------------------------------------------------------------------
+# 6. Shared Pure OpenCV Overlay Primitives (`overlay_draw.py`) & Fullres Parity
+# ---------------------------------------------------------------------------
+
+
+def test_overlay_draw_palettes_colors_and_geometry_extractors():
+    from backend.recognition.report import overlay_draw as od
+
+    assert od.component_layer_color("varres") == (55, 205, 195)
+    assert od.component_layer_color("polcap") == (35, 165, 245)
+    assert od.component_layer_color("unknown_part") == od.COMPONENT_LAYER_DEFAULT_COLOR
+
+    assert od.detection_component_color("crystal") == (120, 225, 85)
+    assert od.detection_component_color("res", is_vision=True) == (235, 130, 30)
+    assert od.detection_component_color("res", is_vision=False, confidence=0.85) == (40, 195, 110)
+    assert od.detection_component_color("res", is_vision=False, confidence=0.50) == (30, 170, 240)
+
+    assert od.direction_badge("H") == "H"
+    assert od.direction_badge("V") == "V"
+    assert od.direction_badge("V_DOWN") == "V↓"
+    assert od.compute_fullres_scale(1200, 800) == 1.0
+    assert od.compute_fullres_scale(4800, 2400) == 2.0
+    assert od.compute_coord_scale({"work_width": 200, "work_height": 100}, 400, 300) == (2.0, 3.0)
+    assert od.compute_coord_scale({}, 400, 300) == (1.0, 1.0)
+
+    assert od.extract_xy({"x": 12.5, "y": 34.0}) == (12.5, 34.0)
+    assert od.extract_xy((7, 9)) == (7.0, 9.0)
+    assert od.extract_xy(SimpleNamespace(x=3, y=4)) == (3.0, 4.0)
+    assert od._extract_xy is od.extract_xy
+
+    assert od.extract_port_geom({"x": 10, "y": 20, "center_x": 8, "center_y": 20, "radius": 9, "name": "IN"}) == (
+        10.0, 20.0, 8.0, 20.0, 9.0, "IN",
+    )
+    assert od.extract_port_geom(
+        SimpleNamespace(x=5, y=6, center_x=4, center_y=6, radius=7, label_name="OUT")
+    ) == (5.0, 6.0, 4.0, 6.0, 7.0, "OUT")
+    assert od._extract_port_geom is od.extract_port_geom
+    assert od._draw_plus_badge is od.draw_plus_badge
+
+
+def test_overlay_draw_label_pill_halo_text_and_plus_badge_dedup():
+    from backend.recognition.report import overlay_draw as od
+
+    canvas = np.full((120, 200, 3), 240, dtype=np.uint8)
+    pill_box = od.draw_label_pill(canvas, "R101", (20, 30), bg_color=(40, 100, 200))
+    x0, y0, x1, y1 = pill_box
+    assert 0 <= x0 < x1 < 200 and 0 <= y0 < y1 < 120
+    assert np.any(np.all(canvas[y0:y1, x0:x1] == np.array([40, 100, 200], dtype=np.uint8), axis=2))
+
+    od.draw_halo_text(canvas, "C12", (20, 60), color=(35, 165, 245), halo=True)
+    od.draw_halo_text(canvas, "", (20, 80), color=(35, 165, 245), halo=True)
+
+    seen: List[tuple[int, int]] = []
+    assert od.draw_plus_badge(canvas, seen, 100.0, 60.0, "T", dedup_radius_px=8) is True
+    assert od.draw_plus_badge(canvas, seen, 104.0, 62.0, "T", dedup_radius_px=8) is False
+    assert od.draw_plus_badge(canvas, seen, 140.0, 60.0, "L", dedup_radius_px=8) is True
+    assert len(seen) == 2
+
+    od.draw_plus_marks(
+        canvas,
+        [{"x": 70.0, "y": 30.0, "side": "R"}, {"x": 100.0, "y": 60.0}],
+        drawn_plus=seen,
+        sx=1.0,
+        sy=1.0,
+    )
+    assert len(seen) == 3
+
+
+def test_overlay_draw_blueprints_outlines_ocr_and_topology():
+    from backend.recognition.report import overlay_draw as od
+
+    gray = np.full((160, 220), 255, dtype=np.uint8)
+    cv2.line(gray, (20, 40), (180, 40), 0, 2)
+    idx = od.binarize_to_index(gray)
+    assert idx.dtype == np.uint8 and set(np.unique(idx).tolist()) <= {0, 1}
+    assert int(np.count_nonzero(idx == 1)) > 100
+
+    # Dashed/outline tracks + excluded blocks on index canvas
+    excl = od.draw_dashed_outline_tracks_index(
+        idx,
+        [
+            {"kind": "neural_outline", "bbox": [10, 80, 120, 4]},
+            {"kind": "neural_outline", "bbox": [150, 20, 4, 90]},
+            {"kind": "excluded_block", "bbox": [160, 100, 50, 50]},
+        ],
+    )
+    assert len(excl) == 1
+    assert int(np.count_nonzero(idx == 2)) > 100
+    od.draw_excluded_blocks_index(idx, excl, thickness=2, hatch_step=12)
+    assert int(np.count_nonzero(idx == 4)) > 50
+
+    # Blueprint canvas + outline mask overlay + dashed BGR track
+    binary = (idx == 1).astype(np.uint8) * 255
+    bp = od.draw_blueprint_canvas(binary)
+    assert np.all(bp[0, 0] == np.array(od.PREPROCESSED_BGR_BG, dtype=np.uint8))
+    mask_small = np.zeros((80, 110), dtype=np.uint8)
+    mask_small[20:25, 10:60] = 255
+    bp_copy = od.draw_outline_mask_overlay(bp, mask_small, copy_on_draw=True)
+    assert bp_copy is not bp
+    assert int(np.count_nonzero(np.all(bp_copy == np.array(od.BACKGROUND_BGR_OUTLINE, dtype=np.uint8), axis=2))) > 200
+    od.draw_dashed_track_bgr(bp_copy, 10, 140, 190, 140, dash_len=8, gap_len=6)
+    od.draw_excluded_blocks_bgr(bp_copy, [(5, 5, 30, 30)], scale=1.0)
+
+    # Text tint, text masking & OCR overlay
+    txt_canvas = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    tmask = np.zeros((160, 220), dtype=np.uint8)
+    tmask[10:25, 20:60] = 255
+    od.apply_text_mask_tint(txt_canvas, tmask)
+    assert not np.all(txt_canvas[15, 30] == np.array([255, 255, 255], dtype=np.uint8))
+
+    dict_tokens = [{"bbox": [20, 10, 40, 15], "text": "R1", "category": "refdes", "direction": "V_DOWN"}]
+    od.draw_ocr_token_overlay(txt_canvas, dict_tokens, halo=True)
+    clean_canvas = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    od.mask_text_boxes(clean_canvas, dict_tokens)
+    assert np.all(clean_canvas[12, 25] == np.array(od.TEXT_REMOVED_FILL_BGR, dtype=np.uint8))
+
+    # Components, junctions (auto dot/tee), crossings, external ports, net wires & index topology
+    scene = _make_synthetic_scene()
+    comp_canvas = cv2.cvtColor(scene["gray"], cv2.COLOR_GRAY2BGR)
+    seen_p, deferred_p = od.draw_component_layer_elements(
+        comp_canvas,
+        [c.model_dump() for c in scene["components"]],
+        draw_plus_inline=False,
+        halo=True,
+    )
+    assert len(deferred_p) == 1 and seen_p == []
+    od.draw_junctions(comp_canvas, [{"x": 50, "y": 50, "kind": "dot"}, {"x": 80, "y": 50, "kind": "tee"}], kind="auto")
+    od.draw_crossings(comp_canvas, [(100, 60)], circle_radius=6)
+    od.draw_external_ports(comp_canvas, scene["ext_ports"], style="square", halo=True)
+    od.draw_module_frames(comp_canvas, [{"name": "PSU", "component_count": 4, "bbox_norm": [0.1, 0.1, 0.4, 0.4]}])
+
+    net_canvas = np.zeros_like(comp_canvas)
+    cmap = od.draw_net_colored_segments(net_canvas, scene["trace_result"].traced_segments)
+    assert cmap["0"] == (90, 235, 110)
+    assert set(cmap.keys()) == {"IN", "N1", "0", "OUT"}
+
+    idx_lines = od.binarize_to_index(scene["gray"])
+    od.draw_wires_and_topology_index(
+        idx_lines,
+        [(20.0, 60.0, 180.0, 60.0)],
+        [(140.0, 60.0)],
+        [(100, 60)],
+        wire_t=2,
+        junc_r=5,
+        cross_sz=10,
+        cross_t=2,
+        external_ports=[{"x": 20, "y": 60}],
+    )
+    for ci in (2, 3, 4, 5):
+        assert int(np.count_nonzero(idx_lines == ci)) > 0
+
+
+def test_fullres_previews_all_layers_render_cleanly_via_overlay_draw():
+    from backend.fullres_previews import VALID_LAYERS, parse_png_dimensions, render_fullres_layer
+
+    scene = _make_synthetic_scene()
+    ok, png_buf = cv2.imencode(".png", scene["bgr"])
+    assert ok
+    raw_png = png_buf.tobytes()
+    h, w = scene["bgr"].shape[:2]
+
+    layers_meta = build_layered_decomposition_meta(scene["decomp"])
+    meta: Dict[str, Any] = {
+        "orig_width": w,
+        "orig_height": h,
+        "work_width": w,
+        "work_height": h,
+        "large_sheet_tiled": True,
+        "non_circuit_blocks": [[10, 190, 80, 230]],
+        "detected_modules": [{"id": "m1", "name": "Amp Stage", "component_count": 3, "bbox_norm": [0.1, 0.1, 0.5, 0.5]}],
+        "external_ports": serialize_external_ports(scene["ext_ports"]),
+        "layers": layers_meta,
+    }
+    schematic_dict = {
+        "components": [c.model_dump() for c in scene["components"]],
+    }
+    svg = build_compact_vector_svg(w, h, scene["wires"], scene["components"], scene["junctions"], RS=1.0)
+    ocr_dicts = serialize_ocr_tokens(scene["tokens"])
+
+    for layer in VALID_LAYERS:
+        img_bytes, mime, out_w, out_h = render_fullres_layer(
+            layer,
+            raw_bytes=raw_png,
+            filename="synthetic_sheet.png",
+            content_type="image/png",
+            schematic=schematic_dict,
+            meta=meta,
+            vector_svg=svg,
+            previews={},
+            ocr_tokens=ocr_dicts,
+        )
+        assert mime == "image/png", f"layer={layer}"
+        assert (out_w, out_h) == (w, h), f"layer={layer} wrong dims {(out_w, out_h)}"
+        assert parse_png_dimensions(img_bytes) == (w, h), f"layer={layer} invalid PNG header"
+        decoded = cv2.imdecode(np.frombuffer(img_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        assert decoded is not None and decoded.shape == (h, w, 3)

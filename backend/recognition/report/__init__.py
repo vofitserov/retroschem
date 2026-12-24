@@ -4,6 +4,7 @@ Consolidates preview rendering, UI layers catalog construction, unified recognit
 metadata assembly, and `SchematicModel` / module assembly with zero algorithm logic.
 """
 
+from . import overlay_draw
 from .catalog import (
     PIPELINE_ORDER,
     build_background_items,
@@ -39,6 +40,8 @@ from .schematic import (
 )
 
 __all__ = [
+    # overlay_draw
+    "overlay_draw",
     # previews
     "encode_png_b64",
     "render_layer_previews",
