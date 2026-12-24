@@ -1,6 +1,6 @@
 """Terminal seeding on the wire-tracing lattice (component pins, rim fallbacks, ext_ports, grounds, flags, borders).
 
-Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema`` and ``body_masks``.
+Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema``, ``profiles``, and ``body_masks``.
 """
 
 from __future__ import annotations
@@ -15,12 +15,12 @@ from backend.common.scale import param as _sp, px as _spx
 from backend.recognition.core.types import Element, Pin
 
 from .body_masks import _gnd_anchor_px, _is_tapped_coil
+from .profiles import ComponentWireProfile, get_element_wire_profile
 from .schema import (
     WireCostField,
     _DIR_VECS,
     _DirectBridge,
     _MaskLike,
-    _TRANSISTOR_TYPES,
     _Terminal,
     lat_to_px,
     px_to_lat,
@@ -42,13 +42,23 @@ def _transistor_control_side(el: Element) -> Optional[str]:
     return None
 
 
+def _is_ind_tap_port(port: Pin, prof: ComponentWireProfile) -> bool:
+    """Return True if ``port`` is a middle/center tap on a coil element."""
+    if not prof.is_coil:
+        return False
+    pname = str(port.name or "").strip()
+    return bool(port.is_middle_tap) or pname.lower().startswith("tap") or pname.upper() == "CT"
+
+
 def _port_probe_directions(
     el: Element,
     port: Pin,
     is_transistor: bool,
     tr_ctrl_side: Optional[str],
+    prof: Optional[ComponentWireProfile] = None,
 ) -> List[Tuple[float, float]]:
     """Deduplicated outward probe directions for one keypoint/port."""
+    p = prof if prof is not None else get_element_wire_profile(el)
     px_f = float(port.x) if port.x is not None else float(el.cx)
     py_f = float(port.y) if port.y is not None else float(el.cy)
     pname = port.name
@@ -60,14 +70,9 @@ def _port_probe_directions(
     rad_vec = (dx_o / dlen, dy_o / dlen) if dlen >= 2.0 else _DIR_VECS.get(str(pside or ""), (0.0, -1.0))
 
     cand_dirs: List[Tuple[float, float]] = []
-    is_ind_tap = el.comp_type in ("ind", "ind_tapped") and (
-        bool(port.is_middle_tap)
-        or str(pname or "").strip().lower().startswith("tap")
-        or str(pname or "").strip().upper() == "CT"
-    )
     if exit_dir in _DIR_VECS:
         cand_dirs.append(_DIR_VECS[exit_dir])
-    if is_ind_tap:
+    if _is_ind_tap_port(port, p):
         if pside in _DIR_VECS:
             cand_dirs.append(_DIR_VECS[pside])
         opp_map_tap = {"L": "R", "R": "L", "T": "B", "B": "T"}
@@ -78,7 +83,7 @@ def _port_probe_directions(
             cand_dirs.extend([(0.0, -1.0), (0.0, 1.0)])
         else:
             cand_dirs.extend([(-1.0, 0.0), (1.0, 0.0)])
-    elif is_transistor:
+    elif is_transistor or p.probe_dir_mode == "transistor":
         if pside in _DIR_VECS:
             cand_dirs.append(_DIR_VECS[pside])
         cand_dirs.append(rad_vec)
@@ -89,7 +94,7 @@ def _port_probe_directions(
             else:
                 cand_dirs.append((-1.0 if px_f <= el.cx else 1.0, 0.0))
             cand_dirs.append(_DIR_VECS[opp_map[tr_ctrl_side]])
-    elif el.comp_type in ("ic", "opamp", "opamp2") and pside in _DIR_VECS:
+    elif p.probe_dir_mode == "cardinal_only" and pside in _DIR_VECS:
         cand_dirs.append(_DIR_VECS[pside])
     else:
         if pside in _DIR_VECS:
@@ -181,6 +186,84 @@ def _collect_crossing_exit_cells(
     return first_ink_step
 
 
+def _sweep_probe_step_offsets(
+    cx_s: float,
+    cy_s: float,
+    ox: float,
+    oy: float,
+    step: int,
+    offs_ordered: Sequence[int],
+    core_perp: int,
+    crossed_xing: bool,
+    c_idx: int,
+    cf: WireCostField,
+    comp_owner: np.ndarray,
+    blocked_lat: np.ndarray,
+    no_sw: np.ndarray,
+    min_hv: np.ndarray,
+    probe_h_only: bool,
+    probe_v_only: bool,
+    has_neural_outline: bool,
+    saw_ink_outside_own: bool,
+    saw_ink_on_ray: bool,
+    steps_outside_own: int,
+    direct_hit: Optional[Tuple[int, float, float, int]],
+    ink_cells: List[Tuple[int, int]],
+    soft_cells: List[Tuple[int, int]],
+    seen_ink: Set[Tuple[int, int]],
+    seen_soft: Set[Tuple[int, int]],
+    first_ink_step: Optional[int],
+    first_soft_step: Optional[int],
+) -> Tuple[bool, bool, Optional[Tuple[int, float, float, int]], Optional[int], Optional[int]]:
+    """Sweep centerline-first perpendicular offsets at one outward ray step."""
+    h, w = cf.origin_hw
+    lh, lw = cf.shape
+    stride = cf.stride
+    found_core_this_step = False
+    for off in offs_ordered:
+        if (found_core_this_step and abs(off) > core_perp) or (crossed_xing and abs(off) > 1):
+            break
+        sx_i = int(round(cx_s - oy * off))
+        sy_i = int(round(cy_s + ox * off))
+        if not (0 <= sx_i < w and 0 <= sy_i < h):
+            continue
+        oc = int(comp_owner[sy_i, sx_i])
+        if oc >= 0:
+            if (
+                oc != c_idx
+                and direct_hit is None
+                and abs(off) <= 2
+                and step >= 0
+                and (saw_ink_outside_own or (steps_outside_own <= 2 and saw_ink_on_ray) or (step <= 6 and saw_ink_on_ray))
+            ):
+                direct_hit = (oc, float(sx_i), float(sy_i), max(0, step))
+            continue
+        if abs(off) <= 2 and step >= 0 and _px_has_wire_ink(sx_i, sy_i, cf.ink_px, cf.solid_bin, has_neural_outline):
+            saw_ink_outside_own = True
+            saw_ink_on_ray = True
+        r, c = px_to_lat(sx_i, sy_i, stride, lh, lw)
+        if cf.comp_body_lat[r, c] or blocked_lat[r, c] or no_sw[r, c]:
+            continue
+        if (probe_h_only and cf.cost_h[r, c] >= 100.0) or (probe_v_only and cf.cost_v[r, c] >= 100.0):
+            continue
+        if cf.ink_support[r, c] >= 0.25:
+            saw_ink_outside_own = True
+            if abs(off) <= core_perp:
+                found_core_this_step = True
+            if (r, c) not in seen_ink:
+                seen_ink.add((r, c))
+                ink_cells.append((r, c))
+                if first_ink_step is None:
+                    first_ink_step = max(0, step)
+        elif min_hv[r, c] <= 26.0 and not crossed_xing:
+            if (r, c) not in seen_soft:
+                seen_soft.add((r, c))
+                soft_cells.append((r, c))
+                if first_soft_step is None:
+                    first_soft_step = max(0, step)
+    return saw_ink_outside_own, saw_ink_on_ray, direct_hit, first_ink_step, first_soft_step
+
+
 def _probe_port_exit_cells(
     px_f: float,
     py_f: float,
@@ -195,13 +278,7 @@ def _probe_port_exit_cells(
     stroke_w: float = 2.0,
 ) -> Tuple[List[Tuple[int, int]], Optional[Tuple[int, float, float, int]], int, bool]:
     """Step outward from ``(px_f, py_f)`` along ``(ox, oy)`` to find the first walkable
-    lattice cell(s) outside ``c_idx``'s body mask.
-
-    Sweeps perpendicular offsets centerline-first (``0, -1, 1, -2, 2, ...``) so a wide
-    transistor corridor never steals an unrelated wire outside a crossing zone when
-    real centerline ink is already present.
-
-    Returns ``(seed_cells, direct_hit_or_None, min_hit_step, lock_axis_layer)``.
+    lattice cell(s) outside ``c_idx``'s body mask (centerline-first perpendicular sweep).
     """
     h, w = cf.origin_hw
     lh, lw = cf.shape
@@ -211,8 +288,7 @@ def _probe_port_exit_cells(
 
     offs_ordered: List[int] = [0]
     for d_o in range(1, perp_half + 1):
-        offs_ordered.append(-d_o)
-        offs_ordered.append(d_o)
+        offs_ordered.extend((-d_o, d_o))
     core_perp = max(2, int(round(stroke_w * 1.1)))
 
     ink_cells: List[Tuple[int, int]] = []
@@ -228,15 +304,12 @@ def _probe_port_exit_cells(
     saw_ink_on_ray = False
     steps_outside_own = 0
     crossed_xing = False
-    ink_px_ref = cf.ink_px
-    solid_bin_ref = cf.solid_bin
     has_neural_outline = cf.p_outline is not None
     probe_h_only = has_neural_outline and abs(ox) > 0.90 and abs(oy) < 0.15
     probe_v_only = has_neural_outline and abs(oy) > 0.90 and abs(ox) < 0.15
 
     for step in range(-2, max_step_out + 1):
-        cx_s = px_f + ox * step
-        cy_s = py_f + oy * step
+        cx_s, cy_s = px_f + ox * step, py_f + oy * step
         cxi, cyi = int(round(cx_s)), int(round(cy_s))
         if not (0 <= cxi < w and 0 <= cyi < h):
             if step >= 2:
@@ -244,19 +317,15 @@ def _probe_port_exit_cells(
             continue
 
         oc_c = int(comp_owner[cyi, cxi])
-        if step >= 0 and _px_has_wire_ink(cxi, cyi, ink_px_ref, solid_bin_ref, has_neural_outline):
+        if step >= 0 and _px_has_wire_ink(cxi, cyi, cf.ink_px, cf.solid_bin, has_neural_outline):
             saw_ink_on_ray = True
         if step >= 0 and oc_c >= 0 and oc_c != c_idx:
-            if (
-                saw_ink_outside_own
-                or (steps_outside_own <= 2 and saw_ink_on_ray)
-                or (step <= 6 and saw_ink_on_ray)
-            ):
+            if saw_ink_outside_own or (steps_outside_own <= 2 and saw_ink_on_ray) or (step <= 6 and saw_ink_on_ray):
                 direct_hit = (oc_c, float(cxi), float(cyi), max(0, step))
             break
         if step >= 0 and oc_c == -1:
             steps_outside_own += 1
-            if _px_has_wire_ink(cxi, cyi, ink_px_ref, solid_bin_ref, has_neural_outline):
+            if _px_has_wire_ink(cxi, cyi, cf.ink_px, cf.solid_bin, has_neural_outline):
                 saw_ink_outside_own = True
 
         rc_r, rc_c = px_to_lat(cx_s, cy_s, stride, lh, lw)
@@ -269,64 +338,18 @@ def _probe_port_exit_cells(
             )
             continue
 
-        found_core_this_step = False
-        for off in offs_ordered:
-            if found_core_this_step and abs(off) > core_perp:
-                break
-            if crossed_xing and abs(off) > 1:
-                break
-            sx_i = int(round(cx_s - oy * off))
-            sy_i = int(round(cy_s + ox * off))
-            if not (0 <= sx_i < w and 0 <= sy_i < h):
-                continue
-            oc = int(comp_owner[sy_i, sx_i])
-            if oc >= 0:
-                if (
-                    oc != c_idx
-                    and direct_hit is None
-                    and abs(off) <= 2
-                    and step >= 0
-                    and (
-                        saw_ink_outside_own
-                        or (steps_outside_own <= 2 and saw_ink_on_ray)
-                        or (step <= 6 and saw_ink_on_ray)
-                    )
-                ):
-                    direct_hit = (oc, float(sx_i), float(sy_i), max(0, step))
-                continue
-            if abs(off) <= 2 and step >= 0 and _px_has_wire_ink(
-                sx_i, sy_i, ink_px_ref, solid_bin_ref, has_neural_outline
-            ):
-                saw_ink_outside_own = True
-                saw_ink_on_ray = True
-            r, c = px_to_lat(sx_i, sy_i, stride, lh, lw)
-            if cf.comp_body_lat[r, c] or blocked_lat[r, c] or no_sw[r, c]:
-                continue
-            if (probe_h_only and cf.cost_h[r, c] >= 100.0) or (probe_v_only and cf.cost_v[r, c] >= 100.0):
-                continue
-            if cf.ink_support[r, c] >= 0.25:
-                saw_ink_outside_own = True
-                if abs(off) <= core_perp:
-                    found_core_this_step = True
-                if (r, c) not in seen_ink:
-                    seen_ink.add((r, c))
-                    ink_cells.append((r, c))
-                    if first_ink_step is None:
-                        first_ink_step = max(0, step)
-            elif min_hv[r, c] <= 26.0 and not crossed_xing:
-                if (r, c) not in seen_soft:
-                    seen_soft.add((r, c))
-                    soft_cells.append((r, c))
-                    if first_soft_step is None:
-                        first_soft_step = max(0, step)
-
+        saw_ink_outside_own, saw_ink_on_ray, direct_hit, first_ink_step, first_soft_step = _sweep_probe_step_offsets(
+            cx_s, cy_s, ox, oy, step, offs_ordered, core_perp, crossed_xing, c_idx, cf, comp_owner,
+            blocked_lat, no_sw, min_hv, probe_h_only, probe_v_only, has_neural_outline,
+            saw_ink_outside_own, saw_ink_on_ray, steps_outside_own, direct_hit,
+            ink_cells, soft_cells, seen_ink, seen_soft, first_ink_step, first_soft_step,
+        )
         if first_ink_step is not None and ink_cells and step >= first_ink_step + max(1, stride):
             break
 
     if ink_cells:
         if crossed_xing and xing_cells:
-            comb = list(dict.fromkeys(xing_cells[:4] + ink_cells[:3]))
-            return comb, direct_hit, int(first_ink_step or 0), True
+            return list(dict.fromkeys(xing_cells[:4] + ink_cells[:3])), direct_hit, int(first_ink_step or 0), True
         return ink_cells[:5], direct_hit, int(first_ink_step or 0), False
     if xing_cells:
         return xing_cells[:4], direct_hit, int(first_ink_step or 0), True
@@ -474,10 +497,65 @@ def _seed_ext_port_terminal(
     )
 
 
+def _probe_best_port_direction(
+    c_idx: int,
+    el: Element,
+    port: Pin,
+    prof: ComponentWireProfile,
+    uniq_dirs: Sequence[Tuple[float, float]],
+    base_step_out: int,
+    perp_half: int,
+    cf: WireCostField,
+    comp_owner: np.ndarray,
+    blocked_lat: np.ndarray,
+    stroke_w: float,
+) -> Tuple[List[Tuple[int, int]], Optional[Tuple[int, float, float, int]], int, Tuple[float, float], bool, int]:
+    """Probe candidate outward directions for a single port and select the strongest exit."""
+    _, _, bw, bh = el.bbox
+    px_f, py_f = float(port.x), float(port.y)
+    is_ind_tap = _is_ind_tap_port(port, prof)
+
+    best_cells: List[Tuple[int, int]] = []
+    best_hit: Optional[Tuple[int, float, float, int]] = None
+    best_step = 999
+    best_dir = uniq_dirs[0]
+    best_lock_axis = False
+    best_dir_score = -1
+    best_cont_len = 0
+
+    for ox, oy in uniq_dirs:
+        if prof.is_transistor:
+            max_step = _transistor_max_step_out(el.bbox, px_f, py_f, ox, oy, base_step_out, stroke_w)
+        elif is_ind_tap:
+            max_step = max(base_step_out, int(round(0.75 * min(bw, bh))) + 12)
+        else:
+            max_step = base_step_out
+        cells_d, hit_d, step_d, lock_d = _probe_port_exit_cells(
+            px_f, py_f, ox, oy, max_step, perp_half, c_idx, cf, comp_owner, blocked_lat, stroke_w
+        )
+        has_strong = any(cf.ink_support[r, c] >= 0.25 for r, c in cells_d)
+        if cells_d and has_strong:
+            if not prof.prefer_continuing_lead:
+                return cells_d, hit_d, step_d, (ox, oy), lock_d, 0
+            cont_len = _continuing_wire_len(cells_d, ox, oy, cf, blocked_lat)
+            dir_sc = cont_len * 10 + min(4, len(cells_d))
+            if cont_len >= 2:
+                return cells_d, hit_d, step_d, (ox, oy), lock_d, cont_len
+            if dir_sc > best_dir_score:
+                best_cells, best_hit, best_step, best_dir = cells_d, hit_d, step_d, (ox, oy)
+                best_lock_axis, best_dir_score, best_cont_len = lock_d, dir_sc, cont_len
+        if cells_d and not best_cells:
+            best_cells, best_step, best_dir, best_lock_axis = cells_d, step_d, (ox, oy), lock_d
+        if hit_d is not None and best_hit is None:
+            best_hit = hit_d
+
+    return best_cells, best_hit, best_step, best_dir, best_lock_axis, best_cont_len
+
+
 def _seed_component_keypoint_ports(
     c_idx: int,
     el: Element,
-    is_transistor: bool,
+    prof: ComponentWireProfile,
     tr_ctrl_side: Optional[str],
     base_step_out: int,
     perp_half: int,
@@ -490,78 +568,18 @@ def _seed_component_keypoint_ports(
     direct_bridges: List[_DirectBridge],
 ) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
     """Seed all declared ports/keypoints on a single component."""
-    _, _, bw, bh = el.bbox
     kp_seeded_pts: List[Tuple[float, float]] = []
     tr_weak_kps: List[Tuple[float, float]] = []
 
     for port in el.pins:
         if port.x is None or port.y is None:
             continue
-        px_f = float(port.x)
-        py_f = float(port.y)
-        pname = port.name
-        pside = port.side
+        px_f, py_f = float(port.x), float(port.y)
         is_vis = port.source == "vision"
-        uniq_dirs = _port_probe_directions(el, port, is_transistor, tr_ctrl_side)
-        is_ind_tap = el.comp_type in ("ind", "ind_tapped") and (
-            bool(port.is_middle_tap)
-            or str(pname or "").strip().lower().startswith("tap")
-            or str(pname or "").strip().upper() == "CT"
+        uniq_dirs = _port_probe_directions(el, port, prof.is_transistor, tr_ctrl_side, prof)
+        best_cells, best_hit, best_step, best_dir, best_lock_axis, best_cont_len = _probe_best_port_direction(
+            c_idx, el, port, prof, uniq_dirs, base_step_out, perp_half, cf, comp_owner, blocked_lat, stroke_w
         )
-
-        best_cells: List[Tuple[int, int]] = []
-        best_hit: Optional[Tuple[int, float, float, int]] = None
-        best_step = 999
-        best_dir = uniq_dirs[0]
-        best_lock_axis = False
-        best_dir_score = -1
-        best_cont_len = 0
-
-        for ox, oy in uniq_dirs:
-            if is_transistor:
-                max_step = _transistor_max_step_out(el.bbox, px_f, py_f, ox, oy, base_step_out, stroke_w)
-            elif is_ind_tap:
-                max_step = max(base_step_out, int(round(0.75 * min(bw, bh))) + 12)
-            else:
-                max_step = base_step_out
-            cells_d, hit_d, step_d, lock_d = _probe_port_exit_cells(
-                px_f, py_f, ox, oy, max_step, perp_half, c_idx, cf, comp_owner, blocked_lat, stroke_w
-            )
-            has_strong = any(cf.ink_support[r, c] >= 0.25 for r, c in cells_d)
-            if cells_d and has_strong:
-                if not is_transistor:
-                    best_cells = cells_d
-                    best_hit = hit_d
-                    best_step = step_d
-                    best_dir = (ox, oy)
-                    best_lock_axis = lock_d
-                    break
-                cont_len = _continuing_wire_len(cells_d, ox, oy, cf, blocked_lat)
-                dir_sc = cont_len * 10 + min(4, len(cells_d))
-                if cont_len >= 2:
-                    best_cells = cells_d
-                    best_hit = hit_d
-                    best_step = step_d
-                    best_dir = (ox, oy)
-                    best_lock_axis = lock_d
-                    best_dir_score = dir_sc
-                    best_cont_len = cont_len
-                    break
-                if dir_sc > best_dir_score:
-                    best_cells = cells_d
-                    best_hit = hit_d
-                    best_step = step_d
-                    best_dir = (ox, oy)
-                    best_lock_axis = lock_d
-                    best_dir_score = dir_sc
-                    best_cont_len = cont_len
-            if cells_d and not best_cells:
-                best_cells = cells_d
-                best_step = step_d
-                best_dir = (ox, oy)
-                best_lock_axis = lock_d
-            if hit_d is not None and best_hit is None:
-                best_hit = hit_d
 
         if best_cells:
             seed_layer: Optional[int] = None
@@ -569,43 +587,24 @@ def _seed_component_keypoint_ports(
                 seed_layer = 0 if abs(best_dir[0]) >= abs(best_dir[1]) else 1
             tid = add_term(
                 _Terminal(
-                    tid=-1,
-                    kind="pin",
-                    x=px_f,
-                    y=py_f,
-                    seed_cells=best_cells,
-                    seed_layer=seed_layer,
-                    comp_idx=c_idx,
-                    port_name=pname,
-                    side=pside,
-                    dist=best_step,
-                    from_keypoint=is_vis,
+                    tid=-1, kind="pin", x=px_f, y=py_f, seed_cells=best_cells, seed_layer=seed_layer,
+                    comp_idx=c_idx, port_name=port.name, side=port.side, dist=best_step, from_keypoint=is_vis,
                 )
             )
             kp_seeded_pts.append((px_f, py_f))
-            if is_transistor and best_cont_len < 2 and best_hit is None:
+            if prof.prefer_continuing_lead and best_cont_len < 2 and best_hit is None:
                 tr_weak_kps.append((px_f, py_f))
             if best_hit is not None:
-                oc, ox_h, oy_h, d_st = best_hit
-                direct_bridges.append(_DirectBridge(tid, oc, ox_h, oy_h, d_st))
+                direct_bridges.append(_DirectBridge(tid, best_hit[0], best_hit[1], best_hit[2], best_hit[3]))
         elif best_hit is not None:
             tid = add_term(
                 _Terminal(
-                    tid=-1,
-                    kind="pin",
-                    x=px_f,
-                    y=py_f,
-                    seed_cells=[],
-                    comp_idx=c_idx,
-                    port_name=pname,
-                    side=pside,
-                    dist=best_hit[3],
-                    from_keypoint=is_vis,
+                    tid=-1, kind="pin", x=px_f, y=py_f, seed_cells=[], comp_idx=c_idx,
+                    port_name=port.name, side=port.side, dist=best_hit[3], from_keypoint=is_vis,
                 )
             )
             kp_seeded_pts.append((px_f, py_f))
-            oc, ox_h, oy_h, d_st = best_hit
-            direct_bridges.append(_DirectBridge(tid, oc, ox_h, oy_h, d_st))
+            direct_bridges.append(_DirectBridge(tid, best_hit[0], best_hit[1], best_hit[2], best_hit[3]))
 
     return kp_seeded_pts, tr_weak_kps
 
@@ -679,13 +678,61 @@ def _find_smeared_rim_exit_cell(
     return None
 
 
+def _rim_blob_passes_filter(
+    rim_x: float,
+    rim_y: float,
+    el: Element,
+    prof: ComponentWireProfile,
+    is_2pin: bool,
+    el_is_horiz: bool,
+    tr_ring: Optional[Sequence[float]],
+    tr_has_all3_high_conf: bool,
+    tr_target_kps: Sequence[Tuple[float, float]],
+    kp_seed_px_pts: Sequence[Tuple[float, float]],
+    dup_r: float,
+) -> Tuple[bool, Optional[str]]:
+    """Apply transistor ring, 2-pin axial-alignment, and duplicate-radius filters to a rim blob."""
+    bx, by, bw, bh = el.bbox
+    rim_side: Optional[str] = None
+    if prof.is_transistor and tr_ring is not None and len(tr_ring) >= 4:
+        rcx_t, rcy_t, r_rad_t, r_dr_t = (
+            float(tr_ring[0]), float(tr_ring[1]), float(tr_ring[2]), float(tr_ring[3])
+        )
+        tr_sz_t = float(max(1, min(bw, bh)))
+        d_ring_t = math.hypot(rim_x - rcx_t, rim_y - rcy_t)
+        if not (0.75 * r_rad_t <= d_ring_t <= max(1.18 * (r_rad_t + r_dr_t), 0.52 * tr_sz_t + 14.0)):
+            return False, None
+    if prof.is_transistor and tr_has_all3_high_conf and tr_target_kps:
+        max_kp_d = max(24.0, 0.55 * float(max(bw, bh)))
+        if not any(math.hypot(rim_x - ux, rim_y - uy) <= max_kp_d for ux, uy in tr_target_kps):
+            return False, None
+    if is_2pin and not prof.is_coil:
+        if el_is_horiz:
+            if abs(rim_y - el.cy) > max(4.0, bh * 0.42):
+                return False, None
+            rim_side = "L" if rim_x < el.cx else "R"
+        else:
+            if abs(rim_x - el.cx) > max(4.0, bw * 0.42):
+                return False, None
+            rim_side = "T" if rim_y < el.cy else "B"
+    elif is_2pin and prof.is_coil:
+        if el_is_horiz:
+            if (bx + bw * 0.25) < rim_x < (bx + bw * 0.75) and abs(rim_y - el.cy) > max(4.0, bh * 0.42):
+                return False, None
+        else:
+            if (by + bh * 0.25) < rim_y < (by + bh * 0.75) and abs(rim_x - el.cx) > max(4.0, bw * 0.42):
+                return False, None
+    if any(math.hypot(rim_x - kx, rim_y - ky) <= dup_r for kx, ky in kp_seed_px_pts):
+        return False, None
+    return True, rim_side
+
+
 def _seed_component_rim_fallbacks(
     c_idx: int,
     el: Element,
     el_mask: _MaskLike,
+    prof: ComponentWireProfile,
     is_2pin: bool,
-    is_coil: bool,
-    is_transistor: bool,
     two_pin_is_horiz: Dict[int, bool],
     kp_seeded_pts: Sequence[Tuple[float, float]],
     tr_weak_kps: Sequence[Tuple[float, float]],
@@ -705,11 +752,10 @@ def _seed_component_rim_fallbacks(
     stride = cf.stride
     bx, by, bw, bh = el.bbox
     expected_min = 2 if is_2pin else 3
-    tr_ring = (el.polarity.body_ring if el.polarity is not None else None) if is_transistor else None
+    tr_ring = (el.polarity.body_ring if el.polarity is not None else None) if prof.is_transistor else None
     needs_rim = (
-        el.comp_type in ("opamp", "opamp2", "ic", "crystal", "varres")
-        or is_coil
-        or (is_transistor and (len(kp_seeded_pts) < 3 or bool(tr_weak_kps)))
+        prof.rim_fallback_always
+        or (prof.is_transistor and (len(kp_seeded_pts) < 3 or bool(tr_weak_kps)))
         or _is_tapped_coil(el)
         or len(kp_seeded_pts) < max(expected_min, len(el.pins))
     )
@@ -718,13 +764,10 @@ def _seed_component_rim_fallbacks(
 
     tr_target_kps: List[Tuple[float, float]] = list(tr_weak_kps)
     tr_has_all3_high_conf = False
-    if is_transistor and len(el.pins) >= 3:
+    if prof.is_transistor and len(el.pins) >= 3:
         hc_ports = [
-            p
-            for p in el.pins
-            if p.x is not None
-            and p.y is not None
-            and (1.0 if p.conf is None else float(p.conf)) >= 0.70
+            p for p in el.pins
+            if p.x is not None and p.y is not None and (1.0 if p.conf is None else float(p.conf)) >= 0.70
         ]
         if len(hc_ports) >= 3:
             tr_has_all3_high_conf = True
@@ -733,7 +776,7 @@ def _seed_component_rim_fallbacks(
                 if not any(math.hypot(px_u - kx, py_u - ky) <= 3.0 for kx, ky in kp_seeded_pts):
                     tr_target_kps.append((px_u, py_u))
 
-    pad_roi = 18 if el.comp_type == "ic" else (12 if is_transistor else 8)
+    pad_roi = prof.rim_roi_pad
     rx0, ry0 = max(0, bx - pad_roi), max(0, by - pad_roi)
     rx1, ry1 = min(w, bx + bw + pad_roi), min(h, by + bh + pad_roi)
     sub_m = el_mask[ry0:ry1, rx0:rx1]
@@ -742,18 +785,16 @@ def _seed_component_rim_fallbacks(
         & (~blocked_px[ry0:ry1, rx0:rx1])
         & (comp_owner[ry0:ry1, rx0:rx1] == -1)
     )
-    rim_mask = (cv2.dilate(sub_m, _K5) > 0) & (sub_m == 0)
-    rim_ink = rim_mask & walk_sub
+    rim_ink = ((cv2.dilate(sub_m, _K5) > 0) & (sub_m == 0)) & walk_sub
     if not np.any(rim_ink):
-        rim_mask = (cv2.dilate(sub_m, _K9) > 0) & (sub_m == 0)
-        rim_ink = rim_mask & walk_sub
+        rim_ink = ((cv2.dilate(sub_m, _K9) > 0) & (sub_m == 0)) & walk_sub
     if not np.any(rim_ink):
         return
 
     dup_r = max(7.0, stroke_w * 2.5)
     el_is_horiz = two_pin_is_horiz.get(c_idx, False)
     kp_seed_px_pts: List[Tuple[float, float]] = list(kp_seeded_pts)
-    if is_transistor:
+    if prof.is_transistor:
         for t_prev in terminals:
             if t_prev.comp_idx == c_idx and t_prev.seed_cells:
                 kp_seed_px_pts.append(lat_to_px(t_prev.seed_cells[0][0], t_prev.seed_cells[0][1], stride, h, w))
@@ -763,41 +804,12 @@ def _seed_component_rim_fallbacks(
         ys_b, xs_b = np.nonzero(b_lbls == bi)
         if ys_b.size < 2:
             continue
-        rim_x = float(b_cents[bi][0]) + rx0
-        rim_y = float(b_cents[bi][1]) + ry0
-        rim_side: Optional[str] = None
-        if is_transistor and tr_ring is not None and len(tr_ring) >= 4:
-            rcx_t, rcy_t, r_rad_t, r_dr_t = (
-                float(tr_ring[0]),
-                float(tr_ring[1]),
-                float(tr_ring[2]),
-                float(tr_ring[3]),
-            )
-            tr_sz_t = float(max(1, min(bw, bh)))
-            d_ring_t = math.hypot(rim_x - rcx_t, rim_y - rcy_t)
-            if not (0.75 * r_rad_t <= d_ring_t <= max(1.18 * (r_rad_t + r_dr_t), 0.52 * tr_sz_t + 14.0)):
-                continue
-        if is_transistor and tr_has_all3_high_conf and tr_target_kps:
-            max_kp_d = max(24.0, 0.55 * float(max(bw, bh)))
-            if not any(math.hypot(rim_x - ux, rim_y - uy) <= max_kp_d for ux, uy in tr_target_kps):
-                continue
-        if is_2pin and not is_coil:
-            if el_is_horiz:
-                if abs(rim_y - el.cy) > max(4.0, bh * 0.42):
-                    continue
-                rim_side = "L" if rim_x < el.cx else "R"
-            else:
-                if abs(rim_x - el.cx) > max(4.0, bw * 0.42):
-                    continue
-                rim_side = "T" if rim_y < el.cy else "B"
-        elif is_2pin and is_coil:
-            if el_is_horiz:
-                if (bx + bw * 0.25) < rim_x < (bx + bw * 0.75) and abs(rim_y - el.cy) > max(4.0, bh * 0.42):
-                    continue
-            else:
-                if (by + bh * 0.25) < rim_y < (by + bh * 0.75) and abs(rim_x - el.cx) > max(4.0, bw * 0.42):
-                    continue
-        if any(math.hypot(rim_x - kx, rim_y - ky) <= dup_r for kx, ky in kp_seed_px_pts):
+        rim_x, rim_y = float(b_cents[bi][0]) + rx0, float(b_cents[bi][1]) + ry0
+        ok_blob, rim_side = _rim_blob_passes_filter(
+            rim_x, rim_y, el, prof, is_2pin, el_is_horiz, tr_ring,
+            tr_has_all3_high_conf, tr_target_kps, kp_seed_px_pts, dup_r,
+        )
+        if not ok_blob:
             continue
 
         rim_cells: List[Tuple[int, int]] = []
@@ -816,16 +828,8 @@ def _seed_component_rim_fallbacks(
         if rim_cells:
             add_term(
                 _Terminal(
-                    tid=-1,
-                    kind="pin",
-                    x=rim_x,
-                    y=rim_y,
-                    seed_cells=rim_cells[:6],
-                    comp_idx=c_idx,
-                    port_name=None,
-                    side=rim_side,
-                    dist=1,
-                    from_keypoint=False,
+                    tid=-1, kind="pin", x=rim_x, y=rim_y, seed_cells=rim_cells[:6],
+                    comp_idx=c_idx, port_name=None, side=rim_side, dist=1, from_keypoint=False,
                 )
             )
 
@@ -944,6 +948,39 @@ def _seed_net_flag_terminals(
             )
 
 
+def _border_inward_anchor(
+    bside: str,
+    cx_b: float,
+    cy_b: float,
+    wire_edge_mask: np.ndarray,
+    inward_d: int,
+    perp_tol: int,
+) -> Optional[Tuple[float, float]]:
+    """Return border anchor ``(ax, ay)`` if wire ink continues inward along ``bside``."""
+    h, w = wire_edge_mask.shape[:2]
+    if bside in ("L", "R"):
+        ix_in = min(w - 1, inward_d) if bside == "L" else max(0, w - 1 - inward_d)
+        ok_in = bool(
+            np.any(
+                wire_edge_mask[
+                    max(0, int(cy_b) - perp_tol) : min(h, int(cy_b) + perp_tol + 1),
+                    max(0, ix_in - 2) : min(w, ix_in + 3),
+                ]
+            )
+        )
+        return (0.0 if bside == "L" else float(w - 1), cy_b) if ok_in else None
+    iy_in = min(h - 1, inward_d) if bside == "T" else max(0, h - 1 - inward_d)
+    ok_in = bool(
+        np.any(
+            wire_edge_mask[
+                max(0, iy_in - 2) : min(h, iy_in + 3),
+                max(0, int(cx_b) - perp_tol) : min(w, int(cx_b) + perp_tol + 1),
+            ]
+        )
+    )
+    return (cx_b, 0.0 if bside == "T" else float(h - 1)) if ok_in else None
+
+
 def _seed_border_and_seam_terminals(
     cf: WireCostField,
     comp_owner: np.ndarray,
@@ -962,20 +999,20 @@ def _seed_border_and_seam_terminals(
     lh, lw = cf.shape
     stride = cf.stride
     ml, mt, mr, mb = seam_margins_px or (0, 0, 0, 0)
-    has_seams = any(m > 0 for m in (ml, mt, mr, mb))
-    if not (promote_boundary_ports or has_seams):
+    if not (promote_boundary_ports or any(m > 0 for m in (ml, mt, mr, mb))):
         return
 
     edge_b = max(4, min(10, int(round(stroke_w * 2.5))))
     inward_d = max(8, int(round(stroke_w * 3.5)))
     perp_tol = max(3, int(round(stroke_w * 1.5)))
+    max_span = max(24, int(round(stroke_w * 8.0)))
     wire_edge_mask = (solid_bin > 0) & (~blocked_px) & (~text_box_px) & (comp_owner == -1)
-    sides_cfg = [
+    sides_cfg = (
         ("L", ml > 0, (0, min(w, edge_b), 0, h)),
         ("R", mr > 0, (max(0, w - edge_b), w, 0, h)),
         ("T", mt > 0, (0, w, 0, min(h, edge_b))),
         ("B", mb > 0, (0, w, max(0, h - edge_b), h)),
-    ]
+    )
     for bside, is_seam, (sx0, sx1, sy0, sy1) in sides_cfg:
         if not promote_boundary_ports and not is_seam:
             continue
@@ -986,70 +1023,19 @@ def _seed_border_and_seam_terminals(
         for cid in range(1, n_cc):
             cw = int(stats[cid, cv2.CC_STAT_WIDTH])
             ch = int(stats[cid, cv2.CC_STAT_HEIGHT])
-            if bside in ("L", "R") and ch > max(24, int(round(stroke_w * 8.0))):
+            if (bside in ("L", "R") and ch > max_span) or (bside in ("T", "B") and cw > max_span):
                 continue
-            if bside in ("T", "B") and cw > max(24, int(round(stroke_w * 8.0))):
-                continue
-            cx_b = float(cents[cid][0]) + sx0
-            cy_b = float(cents[cid][1]) + sy0
-            if bside == "L":
-                ix_in = min(w - 1, inward_d)
-                ok_in = bool(
-                    np.any(
-                        wire_edge_mask[
-                            max(0, int(cy_b) - perp_tol) : min(h, int(cy_b) + perp_tol + 1),
-                            max(0, ix_in - 2) : min(w, ix_in + 3),
-                        ]
-                    )
-                )
-                ax_b, ay_b = 0.0, cy_b
-            elif bside == "R":
-                ix_in = max(0, w - 1 - inward_d)
-                ok_in = bool(
-                    np.any(
-                        wire_edge_mask[
-                            max(0, int(cy_b) - perp_tol) : min(h, int(cy_b) + perp_tol + 1),
-                            max(0, ix_in - 2) : min(w, ix_in + 3),
-                        ]
-                    )
-                )
-                ax_b, ay_b = float(w - 1), cy_b
-            elif bside == "T":
-                iy_in = min(h - 1, inward_d)
-                ok_in = bool(
-                    np.any(
-                        wire_edge_mask[
-                            max(0, iy_in - 2) : min(h, iy_in + 3),
-                            max(0, int(cx_b) - perp_tol) : min(w, int(cx_b) + perp_tol + 1),
-                        ]
-                    )
-                )
-                ax_b, ay_b = cx_b, 0.0
-            else:
-                iy_in = max(0, h - 1 - inward_d)
-                ok_in = bool(
-                    np.any(
-                        wire_edge_mask[
-                            max(0, iy_in - 2) : min(h, iy_in + 3),
-                            max(0, int(cx_b) - perp_tol) : min(w, int(cx_b) + perp_tol + 1),
-                        ]
-                    )
-                )
-                ax_b, ay_b = cx_b, float(h - 1)
-            if not ok_in:
+            cx_b, cy_b = float(cents[cid][0]) + sx0, float(cents[cid][1]) + sy0
+            anchor = _border_inward_anchor(bside, cx_b, cy_b, wire_edge_mask, inward_d, perp_tol)
+            if anchor is None:
                 continue
             r, c = px_to_lat(cx_b, cy_b, stride, lh, lw)
             if cf.comp_body_lat[r, c] or blocked_lat[r, c] or no_sw[r, c]:
                 continue
             add_term(
                 _Terminal(
-                    tid=-1,
-                    kind="seam" if is_seam else "border",
-                    x=ax_b,
-                    y=ay_b,
-                    seed_cells=[(r, c)],
-                    seed_layer=0 if bside in ("L", "R") else 1,
-                    border_side=bside,
+                    tid=-1, kind="seam" if is_seam else "border", x=anchor[0], y=anchor[1],
+                    seed_cells=[(r, c)], seed_layer=0 if bside in ("L", "R") else 1, border_side=bside,
                 )
             )
 
@@ -1057,6 +1043,53 @@ def _seed_border_and_seam_terminals(
 # ---------------------------------------------------------------------------
 # Public Entrypoint
 # ---------------------------------------------------------------------------
+
+
+def _seed_single_component_terminals(
+    c_idx: int,
+    el: Element,
+    el_mask: _MaskLike,
+    ext_port_infos: Sequence[Tuple[int, float, float, float]],
+    two_pin_is_horiz: Dict[int, bool],
+    terminals: Sequence[_Terminal],
+    cf: WireCostField,
+    comp_owner: np.ndarray,
+    solid_bin: np.ndarray,
+    ink_px: np.ndarray,
+    blocked_px: np.ndarray,
+    blocked_lat: np.ndarray,
+    no_sw: np.ndarray,
+    stroke_w: float,
+    add_term: Callable[[_Terminal], int],
+    direct_bridges: List[_DirectBridge],
+) -> None:
+    """Seed one component (ext_port, or keypoint ports + rim fallback blobs via ComponentWireProfile)."""
+    prof = get_element_wire_profile(el)
+    if prof.is_ext_port:
+        ep_term = _seed_ext_port_terminal(
+            c_idx, el, ext_port_infos, cf, comp_owner, solid_bin, blocked_lat, no_sw, stroke_w
+        )
+        if ep_term is not None:
+            add_term(ep_term)
+        return
+
+    _, _, bw, bh = el.bbox
+    tr_ctrl_side = _transistor_control_side(el) if prof.is_transistor else None
+    base_step_out = max(
+        int(_spx("trace_step_out_bjt_floor" if prof.use_bjt_step_out else "trace_step_out_floor")),
+        int(round(stroke_w * _sp("trace_step_out_bjt_k" if prof.use_bjt_step_out else "trace_step_out_k"))),
+    )
+    perp_half = prof.compute_perp_half(stroke_w, bw, bh)
+
+    kp_seeded_pts, tr_weak_kps = _seed_component_keypoint_ports(
+        c_idx, el, prof, tr_ctrl_side, base_step_out, perp_half,
+        cf, comp_owner, blocked_lat, no_sw, stroke_w, add_term, direct_bridges,
+    )
+    _seed_component_rim_fallbacks(
+        c_idx, el, el_mask, prof, c_idx in two_pin_is_horiz, two_pin_is_horiz,
+        kp_seeded_pts, tr_weak_kps, terminals, cf, comp_owner,
+        ink_px, blocked_px, blocked_lat, no_sw, stroke_w, add_term,
+    )
 
 
 def _seed_all_terminals(
@@ -1103,91 +1136,24 @@ def _seed_all_terminals(
             max(6.0, float(el_ep.extras.get("radius") or 0.5 * max(el_ep.bbox[2], el_ep.bbox[3]))),
         )
         for ci_ep, el_ep in enumerate(comp_elements)
-        if el_ep.comp_type == "ext_port"
+        if get_element_wire_profile(el_ep).is_ext_port
     ]
 
-    # 1. Component pins & ext_ports
     for c_idx, el in enumerate(comp_elements):
-        if el.comp_type == "ext_port":
-            ep_term = _seed_ext_port_terminal(
-                c_idx, el, ext_port_infos, cf, comp_owner, solid_bin, blocked_lat, no_sw, stroke_w
-            )
-            if ep_term is not None:
-                _add_term(ep_term)
-            continue
-
-        _, _, bw, bh = el.bbox
-        is_transistor = el.comp_type in _TRANSISTOR_TYPES
-        tr_ctrl_side = _transistor_control_side(el) if is_transistor else None
-        base_step_out = max(
-            int(_spx("trace_step_out_bjt_floor" if is_transistor else "trace_step_out_floor")),
-            int(round(stroke_w * _sp("trace_step_out_bjt_k" if is_transistor else "trace_step_out_k"))),
-        )
-        perp_half = (
-            max(5, min(11, int(round(max(stroke_w * 1.8, 0.12 * max(bw, bh))))))
-            if is_transistor
-            else max(3, int(round(stroke_w * 1.1)))
+        _seed_single_component_terminals(
+            c_idx, el, el_masks[c_idx], ext_port_infos, two_pin_is_horiz, terminals,
+            cf, comp_owner, solid_bin, ink_px, blocked_px, blocked_lat, no_sw, stroke_w,
+            _add_term, direct_bridges,
         )
 
-        kp_seeded_pts, tr_weak_kps = _seed_component_keypoint_ports(
-            c_idx,
-            el,
-            is_transistor,
-            tr_ctrl_side,
-            base_step_out,
-            perp_half,
-            cf,
-            comp_owner,
-            blocked_lat,
-            no_sw,
-            stroke_w,
-            _add_term,
-            direct_bridges,
-        )
-        _seed_component_rim_fallbacks(
-            c_idx,
-            el,
-            el_masks[c_idx],
-            c_idx in two_pin_is_horiz,
-            el.comp_type in ("ind", "ind_tapped"),
-            is_transistor,
-            two_pin_is_horiz,
-            kp_seeded_pts,
-            tr_weak_kps,
-            terminals,
-            cf,
-            comp_owner,
-            ink_px,
-            blocked_px,
-            blocked_lat,
-            no_sw,
-            stroke_w,
-            _add_term,
-        )
-
-    # 2. Valid ground symbols
     _seed_ground_terminals(valid_gnds, cf, comp_owner, ink_px, blocked_px, blocked_lat, no_sw, stroke_w, _add_term)
-
-    # 3. Net flags
     _seed_net_flag_terminals(
         net_flags, cf, comp_owner, solid_bin, text_box_px, blocked_px, blocked_lat, no_sw, _add_term
     )
-
-    # 4. Tile-border / seam wire exits
     _seed_border_and_seam_terminals(
-        cf,
-        comp_owner,
-        solid_bin,
-        text_box_px,
-        blocked_px,
-        blocked_lat,
-        no_sw,
-        stroke_w,
-        promote_boundary_ports,
-        seam_margins_px,
-        _add_term,
+        cf, comp_owner, solid_bin, text_box_px, blocked_px, blocked_lat, no_sw,
+        stroke_w, promote_boundary_ports, seam_margins_px, _add_term,
     )
-
     return terminals, direct_bridges
 
 

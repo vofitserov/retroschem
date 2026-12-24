@@ -93,6 +93,73 @@ def _has_collinear_wire_support(
 # ---------------------------------------------------------------------------
 
 
+def _seam_has_blank_raw_gap(
+    raw_dark_px: np.ndarray, r0: int, c0: int, r1: int, c1: int, stride: int, h: int, w: int
+) -> bool:
+    """Return True if at least 2 adjacent columns/rows at the lattice boundary are blank white."""
+    if r0 == r1:
+        xb_s = min(c0, c1) * stride + stride
+        yb0, yb1 = max(0, r0 * stride - 1), min(h, (r0 + 1) * stride + 1)
+        xs_lo, xs_hi = max(0, xb_s - 2), min(w, xb_s + 2)
+        if xs_hi > xs_lo and yb1 > yb0:
+            return int(np.sum(np.max(raw_dark_px[yb0:yb1, xs_lo:xs_hi], axis=0) < 0.14)) >= 2
+        return False
+    yb_s = min(r0, r1) * stride + stride
+    xb0, xb1 = max(0, c0 * stride - 1), min(w, (c0 + 1) * stride + 1)
+    ys_lo, ys_hi = max(0, yb_s - 2), min(h, yb_s + 2)
+    if ys_hi > ys_lo and xb1 > xb0:
+        return int(np.sum(np.max(raw_dark_px[ys_lo:ys_hi, xb0:xb1], axis=1) < 0.14)) >= 2
+    return False
+
+
+def _seam_has_corner_support(
+    cells: Sequence[Tuple[int, int, int]],
+    k_s: int,
+    dx_s: int,
+    dy_s: int,
+    ok_s0: bool,
+    ok_s1: bool,
+    ink_px: Optional[np.ndarray],
+    stride: int,
+    h: int,
+    w: int,
+    seam_span: int,
+    seam_perp: int,
+) -> bool:
+    """Check whether a one-sided seam pinch sits on a genuine 90-degree L-corner."""
+    if ok_s1 and not ok_s0:
+        for off_k in (1, 2):
+            if k_s - off_k < 0:
+                break
+            r_cur, c_cur, _ = cells[k_s - off_k + 1]
+            rp, cp, _ = cells[k_s - off_k]
+            in_dx = 1 if cp > c_cur else (-1 if cp < c_cur else 0)
+            in_dy = 1 if rp > r_cur else (-1 if rp < r_cur else 0)
+            if (in_dx != 0) != (dx_s != 0) and (in_dy != 0) != (dy_s != 0):
+                xc_a, yc_a = lat_to_px(r_cur, c_cur, stride, h, w)
+                if _has_collinear_wire_support(
+                    ink_px, int(round(xc_a)), int(round(yc_a)), in_dx, in_dy,
+                    seam_span, seam_perp, h, w, min_val=0.70,
+                ):
+                    return True
+    elif ok_s0 and not ok_s1:
+        for off_k in (1, 2):
+            if k_s + 1 + off_k >= len(cells):
+                break
+            r_cur, c_cur, _ = cells[k_s + off_k]
+            rn, cn, _ = cells[k_s + 1 + off_k]
+            out_dx = 1 if cn > c_cur else (-1 if cn < c_cur else 0)
+            out_dy = 1 if rn > r_cur else (-1 if rn < r_cur else 0)
+            if (out_dx != 0) != (dx_s != 0) and (out_dy != 0) != (dy_s != 0):
+                xc_b, yc_b = lat_to_px(r_cur, c_cur, stride, h, w)
+                if _has_collinear_wire_support(
+                    ink_px, int(round(xc_b)), int(round(yc_b)), out_dx, out_dy,
+                    seam_span, seam_perp, h, w, min_val=0.70,
+                ):
+                    return True
+    return False
+
+
 def _check_seam_continuity(
     cells: Sequence[Tuple[int, int, int]],
     cf: WireCostField,
@@ -126,22 +193,8 @@ def _check_seam_continuity(
             continue
 
         if sc_val >= 20.0 and raw_dark_px_seam is not None:
-            if r0 == r1:
-                xb_s = min(c0, c1) * stride + stride
-                yb0, yb1 = max(0, r0 * stride - 1), min(h, (r0 + 1) * stride + 1)
-                xs_lo, xs_hi = max(0, xb_s - 2), min(w, xb_s + 2)
-                if xs_hi > xs_lo and yb1 > yb0:
-                    col_max = np.max(raw_dark_px_seam[yb0:yb1, xs_lo:xs_hi], axis=0)
-                    if int(np.sum(col_max < 0.14)) >= 2:
-                        return False
-            else:
-                yb_s = min(r0, r1) * stride + stride
-                xb0, xb1 = max(0, c0 * stride - 1), min(w, (c0 + 1) * stride + 1)
-                ys_lo, ys_hi = max(0, yb_s - 2), min(h, yb_s + 2)
-                if ys_hi > ys_lo and xb1 > xb0:
-                    row_max = np.max(raw_dark_px_seam[ys_lo:ys_hi, xb0:xb1], axis=1)
-                    if int(np.sum(row_max < 0.14)) >= 2:
-                        return False
+            if _seam_has_blank_raw_gap(raw_dark_px_seam, r0, c0, r1, c1, stride, h, w):
+                return False
 
         x_a, y_a = lat_to_px(r0, c0, stride, h, w)
         x_b, y_b = lat_to_px(r1, c1, stride, h, w)
@@ -162,56 +215,9 @@ def _check_seam_continuity(
             ink_px, int(round(x_b)), int(round(y_b)), dx_s, dy_s, seam_span, seam_perp, h, w, min_val=0.70
         )
         if not (ok_s0 and ok_s1):
-            corner_ok = False
-            if ok_s1 and (not ok_s0):
-                for off_k in (1, 2):
-                    if k_s - off_k < 0:
-                        break
-                    r_cur_c, c_cur_c, _ = cells[k_s - off_k + 1]
-                    rp, cp, _ = cells[k_s - off_k]
-                    in_dx = 1 if cp > c_cur_c else (-1 if cp < c_cur_c else 0)
-                    in_dy = 1 if rp > r_cur_c else (-1 if rp < r_cur_c else 0)
-                    if (in_dx != 0) != (dx_s != 0) and (in_dy != 0) != (dy_s != 0):
-                        xc_a, yc_a = lat_to_px(r_cur_c, c_cur_c, stride, h, w)
-                        if _has_collinear_wire_support(
-                            ink_px,
-                            int(round(xc_a)),
-                            int(round(yc_a)),
-                            in_dx,
-                            in_dy,
-                            seam_span,
-                            seam_perp,
-                            h,
-                            w,
-                            min_val=0.70,
-                        ):
-                            corner_ok = True
-                            break
-            elif ok_s0 and (not ok_s1):
-                for off_k in (1, 2):
-                    if k_s + 1 + off_k >= len(cells):
-                        break
-                    r_cur_c, c_cur_c, _ = cells[k_s + off_k]
-                    rn, cn, _ = cells[k_s + 1 + off_k]
-                    out_dx = 1 if cn > c_cur_c else (-1 if cn < c_cur_c else 0)
-                    out_dy = 1 if rn > r_cur_c else (-1 if rn < r_cur_c else 0)
-                    if (out_dx != 0) != (dx_s != 0) and (out_dy != 0) != (dy_s != 0):
-                        xc_b, yc_b = lat_to_px(r_cur_c, c_cur_c, stride, h, w)
-                        if _has_collinear_wire_support(
-                            ink_px,
-                            int(round(xc_b)),
-                            int(round(yc_b)),
-                            out_dx,
-                            out_dy,
-                            seam_span,
-                            seam_perp,
-                            h,
-                            w,
-                            min_val=0.70,
-                        ):
-                            corner_ok = True
-                            break
-            if not corner_ok:
+            if not _seam_has_corner_support(
+                cells, k_s, dx_s, dy_s, ok_s0, ok_s1, ink_px, stride, h, w, seam_span, seam_perp
+            ):
                 return False
     return True
 
@@ -335,6 +341,40 @@ def _sample_path_pixels(
     return samples, samp_ink, samp_val, samp_ocr
 
 
+def _has_both_collinear_anchors(
+    ink_px: Optional[np.ndarray],
+    x_s: int,
+    y_s: int,
+    x_e: int,
+    y_e: int,
+    g0: int,
+    g1: int,
+    n_samp: int,
+    is_horiz: bool,
+    endpoint_is_pin: Tuple[bool, bool],
+    endpoint_sides: Tuple[Optional[str], Optional[str]],
+    end_trim: int,
+    span_px: int,
+    perp_pad: int,
+    h: int,
+    w: int,
+) -> bool:
+    """Return True if both entry and exit of a straight H/V gap have collinear wire or pin support."""
+    if is_horiz:
+        dx = 1 if (x_e - x_s) > 0 else -1
+        dy = 0
+        valid_sides = ("L", "R")
+    else:
+        dx = 0
+        dy = 1 if (y_e - y_s) > 0 else -1
+        valid_sides = ("T", "B")
+    pin0_ok = g0 <= end_trim and endpoint_is_pin[0] and endpoint_sides[0] in valid_sides
+    pin1_ok = g1 >= n_samp - 1 - end_trim and endpoint_is_pin[1] and endpoint_sides[1] in valid_sides
+    ok_entry = pin0_ok or _has_collinear_wire_support(ink_px, x_s, y_s, -dx, -dy, span_px, perp_pad, h, w)
+    ok_exit = pin1_ok or _has_collinear_wire_support(ink_px, x_e, y_e, dx, dy, span_px, perp_pad, h, w)
+    return ok_entry and ok_exit
+
+
 def _verify_ocr_gap_run(
     g0: int,
     g1: int,
@@ -356,72 +396,47 @@ def _verify_ocr_gap_run(
     """Invariant 2: straight, bounded, collinear-anchored OCR text-box bridge with orig_gray proof."""
     h, w = cf.origin_hw
     stride = cf.stride
-    ink_px = cf.ink_px
     raw_dark_px = cf.raw_dark_px
     run_len = g1 - g0 + 1
 
-    if n_ocr_in_run > max_ocr_gap:
-        return False
-    if max_w_sub > max(3, int(round(1.6 * stroke_w))):
+    if n_ocr_in_run > max_ocr_gap or max_w_sub > max(3, int(round(1.6 * stroke_w))):
         return False
 
     bridge_axis = samples[(g0 + g1) // 2][2]
     if bridge_axis not in (0, 1):
         return False
     chk_margin = max(3, stride * 2)
-    if g0 <= chk_margin and sw_start and not endpoint_is_pin[0]:
-        return False
-    if g1 >= n_samp - 1 - chk_margin and sw_end and not endpoint_is_pin[1]:
+    if (g0 <= chk_margin and sw_start and not endpoint_is_pin[0]) or (
+        g1 >= n_samp - 1 - chk_margin and sw_end and not endpoint_is_pin[1]
+    ):
         return False
     if g0 > 0:
         pre_axes = {samples[k][2] for k in range(max(0, g0 - chk_margin), g0)}
-        if bridge_axis not in pre_axes or len(pre_axes) >= 2:
-            if not (g0 <= end_trim and endpoint_is_pin[0]):
-                return False
+        if (bridge_axis not in pre_axes or len(pre_axes) >= 2) and not (g0 <= end_trim and endpoint_is_pin[0]):
+            return False
     if g1 + 1 < n_samp:
         post_axes = {samples[k][2] for k in range(g1 + 1, min(n_samp, g1 + 1 + chk_margin))}
-        if bridge_axis not in post_axes or len(post_axes) >= 2:
-            if not (g1 >= n_samp - 1 - end_trim and endpoint_is_pin[1]):
-                return False
+        if (bridge_axis not in post_axes or len(post_axes) >= 2) and not (
+            g1 >= n_samp - 1 - end_trim and endpoint_is_pin[1]
+        ):
+            return False
 
     x_s, y_s, _ = samples[max(0, g0 - 1)]
     x_e, y_e, _ = samples[min(n_samp - 1, g1 + 1)]
-    dx_tot = x_e - x_s
-    dy_tot = y_e - y_s
-    abs_dx, abs_dy = abs(dx_tot), abs(dy_tot)
+    abs_dx, abs_dy = abs(x_e - x_s), abs(y_e - y_s)
     max_drift = max(2, stride)
-    if abs_dx >= abs_dy:
-        if abs_dy > max_drift or abs_dx < 2:
-            return False
-        if any(abs(samples[k][1] - 0.5 * (y_s + y_e)) > max_drift for k in range(g0, g1 + 1)):
-            return False
-        dir_x = 1 if dx_tot > 0 else -1
-        pin0_ok = g0 <= end_trim and endpoint_is_pin[0] and endpoint_sides[0] in ("L", "R")
-        pin1_ok = g1 >= n_samp - 1 - end_trim and endpoint_is_pin[1] and endpoint_sides[1] in ("L", "R")
-        ok_entry = pin0_ok or _has_collinear_wire_support(
-            ink_px, x_s, y_s, -dir_x, 0, collinear_span, perp_pad, h, w
-        )
-        ok_exit = pin1_ok or _has_collinear_wire_support(
-            ink_px, x_e, y_e, dir_x, 0, collinear_span, perp_pad, h, w
-        )
-        if not (ok_entry and ok_exit):
-            return False
-    else:
-        if abs_dx > max_drift or abs_dy < 2:
-            return False
-        if any(abs(samples[k][0] - 0.5 * (x_s + x_e)) > max_drift for k in range(g0, g1 + 1)):
-            return False
-        dir_y = 1 if dy_tot > 0 else -1
-        pin0_ok = g0 <= end_trim and endpoint_is_pin[0] and endpoint_sides[0] in ("T", "B")
-        pin1_ok = g1 >= n_samp - 1 - end_trim and endpoint_is_pin[1] and endpoint_sides[1] in ("T", "B")
-        ok_entry = pin0_ok or _has_collinear_wire_support(
-            ink_px, x_s, y_s, 0, -dir_y, collinear_span, perp_pad, h, w
-        )
-        ok_exit = pin1_ok or _has_collinear_wire_support(
-            ink_px, x_e, y_e, 0, dir_y, collinear_span, perp_pad, h, w
-        )
-        if not (ok_entry and ok_exit):
-            return False
+    is_horiz = abs_dx >= abs_dy
+    if (abs_dy if is_horiz else abs_dx) > max_drift or (abs_dx if is_horiz else abs_dy) < 2:
+        return False
+    perp_idx = 1 if is_horiz else 0
+    perp_mid = 0.5 * ((y_s + y_e) if is_horiz else (x_s + x_e))
+    if any(abs(samples[k][perp_idx] - perp_mid) > max_drift for k in range(g0, g1 + 1)):
+        return False
+    if not _has_both_collinear_anchors(
+        cf.ink_px, x_s, y_s, x_e, y_e, g0, g1, n_samp, is_horiz,
+        endpoint_is_pin, endpoint_sides, end_trim, collinear_span, perp_pad, h, w,
+    ):
+        return False
 
     if raw_dark_px is not None and run_len >= 5:
         orig_cov, orig_max_w = _orig_gray_line_continuity(
@@ -439,8 +454,6 @@ def _verify_white_fade_run(
     n_samp: int,
     cf: WireCostField,
     stroke_w: float,
-    sw_start: bool,
-    sw_end: bool,
     allow_ocr_bridge: bool,
     max_fade_gap: int,
     endpoint_is_pin: Tuple[bool, bool],
@@ -452,7 +465,6 @@ def _verify_white_fade_run(
     """Invariant 1b: bounded straight white fade gap outside OCR boxes."""
     h, w = cf.origin_hw
     stride = cf.stride
-    ink_px = cf.ink_px
     raw_dark_px = cf.raw_dark_px
     run_len = g1 - g0 + 1
 
@@ -463,55 +475,16 @@ def _verify_white_fade_run(
 
     x_s, y_s, _ = samples[max(0, g0 - 1)]
     x_e, y_e, _ = samples[min(n_samp - 1, g1 + 1)]
-    dx_tot = x_e - x_s
-    dy_tot = y_e - y_s
-    abs_dx, abs_dy = abs(dx_tot), abs(dy_tot)
-    drift_lim = max(2, stride)
-    if min(abs_dx, abs_dy) > drift_lim:
+    abs_dx, abs_dy = abs(x_e - x_s), abs(y_e - y_s)
+    if min(abs_dx, abs_dy) > max(2, stride):
         return False
 
-    tiny_tee_gap = max(3, int(round(1.0 * stroke_w)))
-    gap_axis = samples[(g0 + g1) // 2][2]
-    pre_straight = g0 < 2 or all(samples[k][2] == gap_axis for k in range(max(0, g0 - 3), g0))
-    post_straight = g1 >= n_samp - 2 or all(
-        samples[k][2] == gap_axis for k in range(g1 + 1, min(n_samp, g1 + 4))
-    )
-    if abs_dx >= abs_dy and abs_dx >= 2:
-        dir_x = 1 if dx_tot > 0 else -1
-        pin0_ok = g0 <= end_trim and endpoint_is_pin[0] and endpoint_sides[0] in ("L", "R")
-        pin1_ok = g1 >= n_samp - 1 - end_trim and endpoint_is_pin[1] and endpoint_sides[1] in ("L", "R")
-        ok_a = pin0_ok or _has_collinear_wire_support(
-            ink_px, x_s, y_s, -dir_x, 0, max(4, collinear_span - 1), perp_pad, h, w
-        )
-        ok_b = pin1_ok or _has_collinear_wire_support(
-            ink_px, x_e, y_e, dir_x, 0, max(4, collinear_span - 1), perp_pad, h, w
-        )
-        if not (ok_a and ok_b):
-            tee_ok = (
-                run_len <= tiny_tee_gap
-                and not (sw_start and sw_end)
-                and ((ok_a and pre_straight) or (ok_b and post_straight))
-            )
-            if not tee_ok:
-                return False
-    elif abs_dy > abs_dx and abs_dy >= 2:
-        dir_y = 1 if dy_tot > 0 else -1
-        pin0_ok = g0 <= end_trim and endpoint_is_pin[0] and endpoint_sides[0] in ("T", "B")
-        pin1_ok = g1 >= n_samp - 1 - end_trim and endpoint_is_pin[1] and endpoint_sides[1] in ("T", "B")
-        ok_a = pin0_ok or _has_collinear_wire_support(
-            ink_px, x_s, y_s, 0, -dir_y, max(4, collinear_span - 1), perp_pad, h, w
-        )
-        ok_b = pin1_ok or _has_collinear_wire_support(
-            ink_px, x_e, y_e, 0, dir_y, max(4, collinear_span - 1), perp_pad, h, w
-        )
-        if not (ok_a and ok_b):
-            tee_ok = (
-                run_len <= tiny_tee_gap
-                and not (sw_start and sw_end)
-                and ((ok_a and pre_straight) or (ok_b and post_straight))
-            )
-            if not tee_ok:
-                return False
+    if max(abs_dx, abs_dy) >= 2:
+        if not _has_both_collinear_anchors(
+            cf.ink_px, x_s, y_s, x_e, y_e, g0, g1, n_samp, abs_dx >= abs_dy,
+            endpoint_is_pin, endpoint_sides, end_trim, max(4, collinear_span - 1), perp_pad, h, w,
+        ):
+            return False
 
     if allow_ocr_bridge and raw_dark_px is not None and run_len >= 4:
         has_empty_lat = any(
@@ -523,6 +496,84 @@ def _verify_white_fade_run(
             if orig_max_w >= 5 or (orig_max_w >= 4 and orig_cov < 0.25):
                 return False
             if run_len > max(5, int(round(2.0 * stroke_w))) and orig_cov < 0.35:
+                return False
+    return True
+
+
+def _verify_all_gap_runs(
+    samples: Sequence[Tuple[int, int, int]],
+    samp_ink: Sequence[bool],
+    samp_ocr: Sequence[bool],
+    cf: WireCostField,
+    stroke_w: float,
+    *,
+    sw_start: bool,
+    sw_end: bool,
+    allow_ocr_bridge: bool,
+    max_fade_gap: int,
+    endpoint_is_pin: Tuple[bool, bool],
+    endpoint_sides: Tuple[Optional[str], Optional[str]],
+    end_trim: int,
+) -> bool:
+    """Walk all contiguous non-ink runs along sampled path pixels and enforce Invariants 1b & 2."""
+    n_samp = len(samples)
+    max_ocr_gap = max(46, min(115, int(round(stroke_w * 30.0))))
+    collinear_span = max(5, int(round(stroke_w * 2.5)))
+    perp_pad = max(1, int(round(stroke_w * 0.65)))
+    n_white_gaps = 0
+    i = 0
+
+    while i < n_samp:
+        if samp_ink[i]:
+            i += 1
+            continue
+        g0 = i
+        while i < n_samp and not samp_ink[i]:
+            i += 1
+        g1 = i - 1
+        run_len = g1 - g0 + 1
+        if g0 == 0 and endpoint_is_pin[0] and run_len <= end_trim + 1:
+            continue
+        if g1 == n_samp - 1 and endpoint_is_pin[1] and run_len <= end_trim + 1:
+            continue
+
+        n_ocr_in_run = sum(1 for k in range(g0, g1 + 1) if samp_ocr[k])
+        max_w_sub = 0
+        cur_w = 0
+        for k in range(g0, g1 + 1):
+            if not samp_ocr[k]:
+                cur_w += 1
+                if cur_w > max_w_sub:
+                    max_w_sub = cur_w
+            else:
+                cur_w = 0
+        if max_w_sub > max_fade_gap:
+            return False
+
+        run_axes = {samples[k][2] for k in range(g0, g1 + 1)}
+        if (run_len >= 3 and len(run_axes) >= 2) or (2 in run_axes and run_len >= 2):
+            return False
+
+        if n_ocr_in_run > 0:
+            if not allow_ocr_bridge:
+                if run_len > max_fade_gap:
+                    return False
+                continue
+            if not _verify_ocr_gap_run(
+                g0, g1, n_ocr_in_run, max_w_sub, samples, n_samp, cf, stroke_w,
+                sw_start, sw_end, endpoint_is_pin, endpoint_sides,
+                end_trim, max_ocr_gap, collinear_span, perp_pad,
+            ):
+                return False
+        else:
+            if run_len >= 2:
+                n_white_gaps += 1
+                if n_white_gaps > (1 if n_samp < 240 else 2):
+                    return False
+            if not _verify_white_fade_run(
+                g0, g1, samples, n_samp, cf, stroke_w, allow_ocr_bridge,
+                max_fade_gap, endpoint_is_pin, endpoint_sides, end_trim, collinear_span, perp_pad,
+            ):
                 return False
     return True
 
@@ -545,31 +596,18 @@ def _verify_candidate_path(
     endpoint_is_pin: Tuple[bool, bool] = (False, False),
     endpoint_sides: Tuple[Optional[str], Optional[str]] = (None, None),
 ) -> bool:
-    """Enforce the 4 strict anti-false-short invariants on a reconstructed candidate path.
-
-    1. Max consecutive non-ink gap outside OCR boxes ``<= max_fade_gap``, strictly straight
-       (zero mid-air turns) and collinear-ink anchored (never jumping sideways between
-       parallel wires).
-    2. Any gap inside an OCR box is bounded (``<= max_ocr_gap``), strictly straight (``0`` turns
-       inside erased OCR), AND anchored by collinear wire ink (or a pin terminal) on BOTH
-       entry and exit along that exact bridge axis.
-    3. Mean ``ink_support`` along non-OCR path pixels ``>= min_support``.
-    4. Zero intrusion into any foreign component's interior body mask, blocked pixels,
-       or armpit corner-cutting around a bare 4-way crossing zone.
-    """
+    """Enforce the 4 strict anti-false-short invariants on a reconstructed candidate path."""
     if len(rcl_path) < 2:
         return True
 
     stride = cf.stride
     sw_start = (
-        len(rcl_path) >= 2
-        and rcl_path[0][0] == rcl_path[1][0]
+        rcl_path[0][0] == rcl_path[1][0]
         and rcl_path[0][1] == rcl_path[1][1]
         and rcl_path[0][2] != rcl_path[1][2]
     )
     sw_end = (
-        len(rcl_path) >= 2
-        and rcl_path[-2][0] == rcl_path[-1][0]
+        rcl_path[-2][0] == rcl_path[-1][0]
         and rcl_path[-2][1] == rcl_path[-1][1]
         and rcl_path[-2][2] != rcl_path[-1][2]
     )
@@ -598,105 +636,22 @@ def _verify_candidate_path(
         return True
 
     end_trim = max(2, stride)
-    max_ocr_gap = max(46, min(115, int(round(stroke_w * 30.0))))
-    collinear_span = max(5, int(round(stroke_w * 2.5)))
-    perp_pad = max(1, int(round(stroke_w * 0.65)))
+    if not _verify_all_gap_runs(
+        samples, samp_ink, samp_ocr, cf, stroke_w,
+        sw_start=sw_start, sw_end=sw_end, allow_ocr_bridge=allow_ocr_bridge,
+        max_fade_gap=max_fade_gap, endpoint_is_pin=endpoint_is_pin,
+        endpoint_sides=endpoint_sides, end_trim=end_trim,
+    ):
+        return False
+
     total_white_outside_ocr = 0
     non_ocr_supports: List[float] = []
-
     for s_idx in range(n_samp):
         at_ep = (s_idx < end_trim and endpoint_is_pin[0]) or (s_idx >= n_samp - end_trim and endpoint_is_pin[1])
-        if not samp_ocr[s_idx] or samp_ink[s_idx]:
-            if not at_ep:
-                non_ocr_supports.append(samp_val[s_idx])
+        if (not samp_ocr[s_idx] or samp_ink[s_idx]) and not at_ep:
+            non_ocr_supports.append(samp_val[s_idx])
         if not samp_ink[s_idx] and not samp_ocr[s_idx] and not at_ep:
             total_white_outside_ocr += 1
-
-    n_white_gaps = 0
-    i = 0
-    while i < n_samp:
-        if samp_ink[i]:
-            i += 1
-            continue
-        g0 = i
-        while i < n_samp and not samp_ink[i]:
-            i += 1
-        g1 = i - 1
-        if g0 == 0 and endpoint_is_pin[0] and (g1 - g0 + 1) <= end_trim + 1:
-            continue
-        if g1 == n_samp - 1 and endpoint_is_pin[1] and (g1 - g0 + 1) <= end_trim + 1:
-            continue
-
-        n_ocr_in_run = sum(1 for k in range(g0, g1 + 1) if samp_ocr[k])
-        run_len = g1 - g0 + 1
-        touches_ocr = n_ocr_in_run > 0
-
-        max_w_sub = 0
-        cur_w = 0
-        for k in range(g0, g1 + 1):
-            if not samp_ocr[k]:
-                cur_w += 1
-                if cur_w > max_w_sub:
-                    max_w_sub = cur_w
-            else:
-                cur_w = 0
-        if max_w_sub > max_fade_gap:
-            return False
-
-        run_axes = {samples[k][2] for k in range(g0, g1 + 1)}
-        if run_len >= 3 and len(run_axes) >= 2:
-            return False
-        if 2 in run_axes and run_len >= 2:
-            return False
-
-        if touches_ocr:
-            if not allow_ocr_bridge:
-                if run_len > max_fade_gap:
-                    return False
-                continue
-            if not _verify_ocr_gap_run(
-                g0,
-                g1,
-                n_ocr_in_run,
-                max_w_sub,
-                samples,
-                n_samp,
-                cf,
-                stroke_w,
-                sw_start,
-                sw_end,
-                endpoint_is_pin,
-                endpoint_sides,
-                end_trim,
-                max_ocr_gap,
-                collinear_span,
-                perp_pad,
-            ):
-                return False
-        else:
-            if run_len >= 2:
-                n_white_gaps += 1
-                max_allowed_gaps = 1 if n_samp < 240 else 2
-                if n_white_gaps > max_allowed_gaps:
-                    return False
-            if not _verify_white_fade_run(
-                g0,
-                g1,
-                samples,
-                n_samp,
-                cf,
-                stroke_w,
-                sw_start,
-                sw_end,
-                allow_ocr_bridge,
-                max_fade_gap,
-                endpoint_is_pin,
-                endpoint_sides,
-                end_trim,
-                collinear_span,
-                perp_pad,
-            ):
-                return False
 
     if non_ocr_supports:
         mean_sup = float(sum(non_ocr_supports)) / float(len(non_ocr_supports))

@@ -28,6 +28,7 @@ from typing import Any, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from backend.recognition.wires.profiles import get_component_wire_profile
 from backend.vision_model.wire_field_infer import (
     COMP_BODY_EXCLUDED_TYPES,
     DEFAULT_WIRE_FIELD_WEIGHTS,
@@ -146,22 +147,14 @@ def _build_comp_body_mask_fallback(
 
     if elements:
         for el in elements:
-            ct = str(getattr(el, "comp_type", "") or "").lower()
-            if ct in COMP_BODY_EXCLUDED_TYPES:
-                continue
+            prof = get_component_wire_profile(getattr(el, "comp_type", ""))
             bbox = getattr(el, "bbox", None)
             if not bbox or len(bbox) != 4:
                 continue
             bx, by, bw, bh = (int(round(float(v))) for v in bbox)
-            if bw <= 2 or bh <= 2:
-                continue
-            ix = min(5, max(1, int(round(bw * 0.12))))
-            iy = min(5, max(1, int(round(bh * 0.12))))
-            x0 = max(0, bx + ix)
-            y0 = max(0, by + iy)
-            x1 = min(w - 1, bx + bw - ix)
-            y1 = min(h - 1, by + bh - iy)
-            if x1 > x0 and y1 > y0:
+            rect = prof.compute_fallback_body_rect(bx, by, bw, bh, w, h)
+            if rect is not None:
+                x0, y0, x1, y1 = rect
                 cv2.rectangle(mask, (x0, y0), (x1, y1), 255, -1)
     return mask
 
@@ -400,7 +393,9 @@ def _build_body_and_pin_masks(
     lh = (h + lat_stride - 1) // lat_stride
     lw = (w + lat_stride - 1) // lat_stride
 
-    comp_elements = [el for el in (elements or ()) if str(getattr(el, "comp_type", "") or "").lower() != "gnd"]
+    comp_elements = [
+        el for el in (elements or ()) if not get_component_wire_profile(getattr(el, "comp_type", "")).is_ground
+    ]
     if comp_body_mask is not None and comp_body_mask.shape[:2] == (h, w):
         cb_u8 = np.where(comp_body_mask > 0, 255, 0).astype(np.uint8)
     else:
@@ -582,76 +577,21 @@ def _fuse_hybrid_directional_costs(
         cost_v[no_wire_txt] = np.maximum(cost_v[no_wire_txt], np.float32(22.0))
 
 
-def _build_hybrid_cost_draft(
-    bgr: np.ndarray,
-    gray: Optional[np.ndarray],
-    no_text_bin: np.ndarray,
+def _merge_hybrid_ink_and_crossings(
+    cf_base: Any,
     body: _BodyMaskBundle,
     probs: _NeuralProbBundle,
-    *,
+    free_lat: np.ndarray,
+    nn_strong_cross: np.ndarray,
+    lat_stride: int,
     stroke_w: float,
-    ocr_tokens: Optional[Sequence[Any]],
-    yolo_junctions: Optional[Sequence[Any]],
-    yolo_crossings: Optional[Sequence[Any]],
-    core_bar_mask: Optional[np.ndarray],
-    dotted_mask: Optional[np.ndarray],
-    nll_scale: float,
-    diag_prob_thr: float,
-) -> Tuple[_CostFieldDraft, _NeuralProbBundle]:
-    """Hybrid neural + sub-pixel analytical cost-field draft when `no_text_bin` is supplied."""
-    from backend.recognition.wires.analytical_cost import build_analytical_wire_cost_field
-    from backend.recognition.wires.schema import _INF_COST
-
-    cf_base = build_analytical_wire_cost_field(
-        no_text_bin,
-        stroke_w=stroke_w,
-        comp_elements=body.comp_elements,
-        comp_body_mask=body.cb_u8,
-        gray=gray,
-        bgr=bgr,
-        ocr_tokens=ocr_tokens,
-        yolo_junctions=yolo_junctions,
-        yolo_crossings=yolo_crossings,
-        core_bar_mask=core_bar_mask,
-        dotted_mask=(None if probs.neural_outlines_active else dotted_mask),
-    )
-    lat_stride = cf_base.stride
-    lh, lw = cf_base.shape
-    if probs.probs_lat.shape[1:] != (lh, lw):
-        probs = _slice_prob_channels(probs.probs_f32, lh, lw, probs.neural_outlines_active)
-
-    cost_h = cf_base.cost_h.copy()
-    cost_v = cf_base.cost_v.copy()
-    cost_d = cf_base.cost_d.copy()
-    p_junc = cf_base.p_junc.copy()
-    p_cross = cf_base.p_cross.copy()
-    ink_support = cf_base.ink_support.copy()
-    blocked_lat = cf_base.blocked_lat if cf_base.blocked_lat is not None else np.zeros((lh, lw), dtype=np.bool_)
-    text_mask_lat = cf_base.text_mask_lat
-    cb_lat = cf_base.comp_body_lat
-    seam_h = cf_base.seam_h_cost.copy() if cf_base.seam_h_cost is not None else None
-    seam_v = cf_base.seam_v_cost.copy() if cf_base.seam_v_cost is not None else None
-    free_lat = (~cb_lat) & (~blocked_lat)
-
-    nn_strong_cross, is_cross_lat = _fuse_hybrid_crossings_and_junctions(probs, p_junc, p_cross, free_lat)
-    _fuse_hybrid_directional_costs(
-        probs,
-        cost_h=cost_h,
-        cost_v=cost_v,
-        cost_d=cost_d,
-        seam_h=seam_h,
-        seam_v=seam_v,
-        ink_support=ink_support,
-        base_ink_support=cf_base.ink_support,
-        p_cross=p_cross,
-        free_lat=free_lat,
-        text_mask_lat=text_mask_lat,
-        is_cross_lat=is_cross_lat,
-        nll_scale=nll_scale,
-        diag_prob_thr=diag_prob_thr,
-        inf_cost=_INF_COST,
-    )
-
+) -> Tuple[
+    np.ndarray,
+    List[Tuple[int, int, int, int]],
+    List[Tuple[float, float, str]],
+    List[Tuple[float, float, int, str]],
+]:
+    """Blend confident neural wire probabilities into `ink_px` and append neural crossing priors."""
     ink_px = cf_base.ink_px.copy() if cf_base.ink_px is not None else np.zeros((body.h, body.w), dtype=np.float32)
     nn_hi_lat = np.where(
         free_lat & (probs.p_wire_max >= 0.50), np.clip(probs.p_wire_max / 0.65, 0.0, 1.0), 0.0
@@ -679,29 +619,71 @@ def _build_hybrid_cost_draft(
             if not any(math.hypot(cx - ox, cy - oy) <= max(10.0, stroke_w * 3.5) for ox, oy, _ in crossing_priors):
                 crossing_zones.append((int(round(cx)), int(round(cy)), int(rx), int(ry)))
                 crossing_priors.append((float(cx), float(cy), "neural_crossing"))
+    return ink_px, crossing_zones, crossing_priors, junction_priors
+
+
+def _build_hybrid_cost_draft(
+    bgr: np.ndarray,
+    gray: Optional[np.ndarray],
+    no_text_bin: np.ndarray,
+    body: _BodyMaskBundle,
+    probs: _NeuralProbBundle,
+    *,
+    stroke_w: float,
+    ocr_tokens: Optional[Sequence[Any]],
+    yolo_junctions: Optional[Sequence[Any]],
+    yolo_crossings: Optional[Sequence[Any]],
+    core_bar_mask: Optional[np.ndarray],
+    dotted_mask: Optional[np.ndarray],
+    nll_scale: float,
+    diag_prob_thr: float,
+) -> Tuple[_CostFieldDraft, _NeuralProbBundle]:
+    """Hybrid neural + sub-pixel analytical cost-field draft when `no_text_bin` is supplied."""
+    from backend.recognition.wires.analytical_cost import build_analytical_wire_cost_field
+    from backend.recognition.wires.schema import _INF_COST
+
+    cf_base = build_analytical_wire_cost_field(
+        no_text_bin, stroke_w=stroke_w, comp_elements=body.comp_elements, comp_body_mask=body.cb_u8,
+        gray=gray, bgr=bgr, ocr_tokens=ocr_tokens, yolo_junctions=yolo_junctions,
+        yolo_crossings=yolo_crossings, core_bar_mask=core_bar_mask,
+        dotted_mask=(None if probs.neural_outlines_active else dotted_mask),
+    )
+    lat_stride = cf_base.stride
+    lh, lw = cf_base.shape
+    if probs.probs_lat.shape[1:] != (lh, lw):
+        probs = _slice_prob_channels(probs.probs_f32, lh, lw, probs.neural_outlines_active)
+
+    cost_h = cf_base.cost_h.copy()
+    cost_v = cf_base.cost_v.copy()
+    cost_d = cf_base.cost_d.copy()
+    p_junc = cf_base.p_junc.copy()
+    p_cross = cf_base.p_cross.copy()
+    ink_support = cf_base.ink_support.copy()
+    blocked_lat = cf_base.blocked_lat if cf_base.blocked_lat is not None else np.zeros((lh, lw), dtype=np.bool_)
+    text_mask_lat = cf_base.text_mask_lat
+    cb_lat = cf_base.comp_body_lat
+    seam_h = cf_base.seam_h_cost.copy() if cf_base.seam_h_cost is not None else None
+    seam_v = cf_base.seam_v_cost.copy() if cf_base.seam_v_cost is not None else None
+    free_lat = (~cb_lat) & (~blocked_lat)
+
+    nn_strong_cross, is_cross_lat = _fuse_hybrid_crossings_and_junctions(probs, p_junc, p_cross, free_lat)
+    _fuse_hybrid_directional_costs(
+        probs, cost_h=cost_h, cost_v=cost_v, cost_d=cost_d, seam_h=seam_h, seam_v=seam_v,
+        ink_support=ink_support, base_ink_support=cf_base.ink_support, p_cross=p_cross, free_lat=free_lat,
+        text_mask_lat=text_mask_lat, is_cross_lat=is_cross_lat, nll_scale=nll_scale,
+        diag_prob_thr=diag_prob_thr, inf_cost=_INF_COST,
+    )
+    ink_px, crossing_zones, crossing_priors, junction_priors = _merge_hybrid_ink_and_crossings(
+        cf_base, body, probs, free_lat, nn_strong_cross, lat_stride, stroke_w
+    )
 
     draft = _CostFieldDraft(
-        cost_h=cost_h,
-        cost_v=cost_v,
-        cost_d=cost_d,
-        p_junc=p_junc,
-        p_cross=p_cross,
-        ink_support=ink_support,
-        text_mask_lat=text_mask_lat,
-        comp_body_lat=cb_lat,
-        free_lat=free_lat,
-        blocked_lat=blocked_lat,
-        lat_stride=lat_stride,
-        seam_h=seam_h,
-        seam_v=seam_v,
-        diag_zone_lat=cf_base.diag_zone_lat,
-        crossing_zones=crossing_zones,
-        junction_priors=junction_priors,
-        crossing_priors=crossing_priors,
-        solid_bin=cf_base.solid_bin,
-        ink_px=ink_px,
-        raw_dark_px=cf_base.raw_dark_px,
-        text_box_px=cf_base.text_box_px,
+        cost_h=cost_h, cost_v=cost_v, cost_d=cost_d, p_junc=p_junc, p_cross=p_cross,
+        ink_support=ink_support, text_mask_lat=text_mask_lat, comp_body_lat=cb_lat,
+        free_lat=free_lat, blocked_lat=blocked_lat, lat_stride=lat_stride, seam_h=seam_h, seam_v=seam_v,
+        diag_zone_lat=cf_base.diag_zone_lat, crossing_zones=crossing_zones,
+        junction_priors=junction_priors, crossing_priors=crossing_priors, solid_bin=cf_base.solid_bin,
+        ink_px=ink_px, raw_dark_px=cf_base.raw_dark_px, text_box_px=cf_base.text_box_px,
         blocked_px=cf_base.blocked_px,
     )
     return draft, probs

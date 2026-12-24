@@ -39,9 +39,12 @@ from .net_naming import (
     _promote_boundary_ports,
     _prune_unanchored_segments,
 )
+from .profiles import get_component_wire_profile
 from .schema import (
     GraphTraceResult,
+    TraceSegment,
     WireCostField,
+    _IntUnionFind,
     _MaskLike,
     _Terminal,
     px_to_lat,
@@ -250,15 +253,9 @@ def _resolve_wire_cost_field(
             if is_wire_field_available():
                 if not is_neural_outlines_enabled():
                     resolved_dotted_mask, resolved_dotted_counts = _resolve_heuristic_dotted_mask(
-                        solid_bin,
-                        vg,
-                        comp_elements,
-                        comp_body_mask,
-                        stroke_w,
-                        dotted_mask=dotted_mask,
-                        dotted_tracks=dotted_tracks,
-                        dotted_counts=dotted_counts,
-                        detect_dotted_fn=detect_dotted_fn,
+                        solid_bin, vg, comp_elements, comp_body_mask, stroke_w,
+                        dotted_mask=dotted_mask, dotted_tracks=dotted_tracks,
+                        dotted_counts=dotted_counts, detect_dotted_fn=detect_dotted_fn,
                     )
                     heuristic_dotted_resolved = True
                 bgr_in = (
@@ -267,18 +264,10 @@ def _resolve_wire_cost_field(
                     else cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)  # type: ignore[arg-type]
                 )
                 cf = build_neural_wire_cost_field(
-                    bgr=bgr_in,
-                    gray=gray,
-                    no_text_bin=no_text_bin,
-                    elements=comp_elements,
-                    el_masks=el_masks,
-                    stroke_w=stroke_w,
-                    comp_body_mask=comp_body_mask,
-                    ocr_tokens=ocr_tokens,
-                    yolo_junctions=yolo_junctions,
-                    yolo_crossings=yolo_crossings,
-                    core_bar_mask=core_bar_mask,
-                    dotted_mask=resolved_dotted_mask,
+                    bgr=bgr_in, gray=gray, no_text_bin=no_text_bin, elements=comp_elements, el_masks=el_masks,
+                    stroke_w=stroke_w, comp_body_mask=comp_body_mask, ocr_tokens=ocr_tokens,
+                    yolo_junctions=yolo_junctions, yolo_crossings=yolo_crossings,
+                    core_bar_mask=core_bar_mask, dotted_mask=resolved_dotted_mask,
                 )
         except Exception:
             if wf_mode in ("on", "1", "true", "force"):
@@ -288,31 +277,16 @@ def _resolve_wire_cost_field(
     if cf is None:
         if not heuristic_dotted_resolved:
             resolved_dotted_mask, resolved_dotted_counts = _resolve_heuristic_dotted_mask(
-                solid_bin,
-                vg,
-                comp_elements,
-                comp_body_mask,
-                stroke_w,
-                dotted_mask=dotted_mask,
-                dotted_tracks=dotted_tracks,
-                dotted_counts=dotted_counts,
-                detect_dotted_fn=detect_dotted_fn,
+                solid_bin, vg, comp_elements, comp_body_mask, stroke_w,
+                dotted_mask=dotted_mask, dotted_tracks=dotted_tracks,
+                dotted_counts=dotted_counts, detect_dotted_fn=detect_dotted_fn,
             )
         cf = build_analytical_wire_cost_field(
-            no_text_bin,
-            stroke_w=stroke_w,
-            comp_elements=comp_elements,
-            comp_body_mask=comp_body_mask,
-            gray=gray,
-            bgr=bgr,
-            ocr_tokens=ocr_tokens,
-            yolo_junctions=yolo_junctions,
-            yolo_crossings=yolo_crossings,
-            core_bar_mask=core_bar_mask,
-            dotted_mask=resolved_dotted_mask,
-            solid_bin=solid_bin,
+            no_text_bin, stroke_w=stroke_w, comp_elements=comp_elements, comp_body_mask=comp_body_mask,
+            gray=gray, bgr=bgr, ocr_tokens=ocr_tokens, yolo_junctions=yolo_junctions,
+            yolo_crossings=yolo_crossings, core_bar_mask=core_bar_mask,
+            dotted_mask=resolved_dotted_mask, solid_bin=solid_bin,
         )
-
     return cf, resolved_dotted_counts
 
 
@@ -352,151 +326,81 @@ def _clear_spurious_gnd_crossings(
 
 
 # ---------------------------------------------------------------------------
-# Public Entrypoint
+# Post-Trace Segment Assembly, Anchor Roots & Boundary Promotion Helpers
 # ---------------------------------------------------------------------------
 
 
-def trace_pin_connectivity(
-    no_text_bin: np.ndarray,
-    vg: VectorGraph,
-    elements: List[Element],
-    *,
-    yolo_junctions: Optional[Sequence[Any]] = None,
-    yolo_crossings: Optional[Sequence[Any]] = None,
-    net_flags: Optional[List[Dict[str, Any]]] = None,
-    ocr_tokens: Optional[List[AnnotatedTextToken]] = None,
-    gray: Optional[np.ndarray] = None,
-    bgr: Optional[np.ndarray] = None,
-    external_ports: Optional[Sequence[Any]] = None,
-    promote_boundary_ports: bool = True,
-    prune_unanchored_segments: bool = True,
-    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
-    core_bar_mask: Optional[np.ndarray] = None,
-    dotted_mask: Optional[np.ndarray] = None,
-    dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
-    dotted_counts: Optional[Dict[str, int]] = None,
-    cost_field: Optional[WireCostField] = None,
-    detect_dotted_fn: Optional[Callable[..., Any]] = None,
+def _build_component_free_trace_result(
+    solid_bin: np.ndarray,
+    cf: WireCostField,
+    two_pin_is_horiz: Dict[int, bool],
+    stroke_w: float,
+    resolved_dotted_counts: Dict[str, int],
+    prune_unanchored_segments: bool,
 ) -> GraphTraceResult:
-    """Soft-Cost 2-Layer (H/V + Diag) Pin-Seeded Graph Tracer.
-
-    Exact schema & signature parity with ``graph_tracer.trace_pin_connectivity``, plus
-    optional ``cost_field`` hook for Stage 3's neural ``wire_field.onnx`` drop-in.
-    """
-    h, w = no_text_bin.shape[:2]
-    stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
-
-    # 1. Solid ink, valid grounds, component body masks
-    solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
-
-    comp_elements = [el for el in elements if el.comp_type != "gnd"]
-    raw_gnds = [el for el in elements if el.comp_type == "gnd"]
-    valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, solid_bin, comp_elements)]
-
-    comp_body_mask, el_masks, two_pin_is_horiz = _build_component_body_masks(
-        h, w, comp_elements, valid_gnds, vg, solid_bin, stroke_w
-    )
-    comp_owner = _build_comp_owner_image(h, w, el_masks)
-
-    # 2. Build (or use injected) WireCostField & clear spurious GND crossings
-    cf, resolved_dotted_counts = _resolve_wire_cost_field(
-        cost_field,
-        no_text_bin,
-        vg,
-        comp_elements,
-        el_masks,
-        comp_body_mask,
-        solid_bin,
-        stroke_w,
-        gray=gray,
-        bgr=bgr,
-        ocr_tokens=ocr_tokens,
-        yolo_junctions=yolo_junctions,
-        yolo_crossings=yolo_crossings,
-        core_bar_mask=core_bar_mask,
-        dotted_mask=dotted_mask,
-        dotted_tracks=dotted_tracks,
-        dotted_counts=dotted_counts,
-        detect_dotted_fn=detect_dotted_fn,
-    )
-    _clear_spurious_gnd_crossings(cf, valid_gnds, stroke_w)
-
-    flags_list = list(net_flags or [])
-
-    # Component-free diagnostic / test shortcut
-    if not comp_elements and not valid_gnds and not flags_list:
-        if not prune_unanchored_segments:
-            blk_px = cf.blocked_px if cf.blocked_px is not None else np.zeros((h, w), dtype=np.bool_)
-            cf_segs = _extract_component_free_segments(solid_bin, blk_px, stroke_w)
-            t_juncs, t_cross = _emit_junctions_and_crossings(cf_segs, cf, stroke_w)
-            return GraphTraceResult(
-                traced_segments=cf_segs,
-                traced_junctions=t_juncs,
-                traced_crossings=t_cross,
-                valid_gnd_elements=[],
-                comp_elements=[],
-                crossing_zones=list(cf.crossing_zones),
-                two_pin_is_horiz=two_pin_is_horiz,
-                repair_stats={"component_free": 1},
-                dotted_counts=resolved_dotted_counts,
-            )
+    """Fast-path result when an image has zero components, grounds, and net flags."""
+    h, w = solid_bin.shape[:2]
+    if not prune_unanchored_segments:
+        blk_px = cf.blocked_px if cf.blocked_px is not None else np.zeros((h, w), dtype=np.bool_)
+        cf_segs = _extract_component_free_segments(solid_bin, blk_px, stroke_w)
+        t_juncs, t_cross = _emit_junctions_and_crossings(cf_segs, cf, stroke_w)
         return GraphTraceResult(
+            traced_segments=cf_segs,
+            traced_junctions=t_juncs,
+            traced_crossings=t_cross,
+            valid_gnd_elements=[],
+            comp_elements=[],
             crossing_zones=list(cf.crossing_zones),
             two_pin_is_horiz=two_pin_is_horiz,
+            repair_stats={"component_free": 1},
             dotted_counts=resolved_dotted_counts,
         )
-
-    # 3. Seed terminals & build sparse 2-layer CSR graph
-    terminals, direct_bridges = _seed_all_terminals(
-        comp_elements=comp_elements,
-        el_masks=el_masks,
+    return GraphTraceResult(
+        crossing_zones=list(cf.crossing_zones),
         two_pin_is_horiz=two_pin_is_horiz,
-        valid_gnds=valid_gnds,
-        net_flags=flags_list,
-        cf=cf,
-        comp_owner=comp_owner,
-        stroke_w=stroke_w,
-        promote_boundary_ports=promote_boundary_ports,
-        seam_margins_px=seam_margins_px,
-    )
-    lg = _build_two_layer_csr_graphs(cf, terminals)
-
-    # 4. Two-Pass Voronoi Dijkstra + Path-Verified Kruskal + Degree-0 Pin Rescue
-    uf, accepted_paths, repair_stats = _run_voronoi_kruskal_and_rescue(
-        terminals=terminals,
-        direct_bridges=direct_bridges,
-        lg=lg,
-        cf=cf,
-        comp_owner=comp_owner,
-        stroke_w=stroke_w,
-        two_pin_comp_ids=set(two_pin_is_horiz.keys()),
-        comp_elements=comp_elements,
+        dotted_counts=resolved_dotted_counts,
     )
 
-    # 5. Unify all valid ground symbols into one GND node AFTER tracing physical bus paths
-    gnd_node_id = len(terminals) + 100000
-    uf.add(gnd_node_id)
-    for t in terminals:
-        if t.kind == "gnd":
-            uf.union(gnd_node_id, t.tid)
 
-    # 6. Simplify accepted paths into coalesced orthogonal TraceSegments
+def _coalesce_accepted_paths(
+    accepted_paths: Sequence[Tuple[int, int, List[Tuple[int, int, int]]]],
+    uf: _IntUnionFind,
+    cf: WireCostField,
+    comp_body_mask: np.ndarray,
+    stroke_w: float,
+) -> Tuple[List[TraceSegment], Dict[int, int]]:
+    """Simplify accepted lattice paths into coalesced orthogonal ``TraceSegment``s."""
     net_raw_segs: Dict[int, List[Tuple[str, float, float, float, float]]] = defaultdict(list)
     for ta_id, _, rcl_p in accepted_paths:
         r_net = uf.find(ta_id)
         segs_p = _path_to_orthogonal_segments(rcl_p, cf, comp_body_mask, stroke_w)
         if segs_p:
             net_raw_segs[r_net].extend(segs_p)
+    return _coalesce_net_segments(net_raw_segs, comp_body_mask, stroke_w)
 
-    trace_segs, seg_to_root = _coalesce_net_segments(net_raw_segs, comp_body_mask, stroke_w)
 
-    # 7. Attach net flags & unify global rails
-    flag_to_root = _attach_net_flags_and_unify_rails(
-        terminals, flags_list, trace_segs, seg_to_root, uf, gnd_node_id
-    )
-
-    # 8. Component-anchored net roots & boundary port promotion
-    has_non_port_comps = any(el.comp_type != "ext_port" for el in comp_elements)
+def _resolve_active_roots_and_promote_ports(
+    *,
+    comp_elements: Sequence[Element],
+    el_masks: Sequence[_MaskLike],
+    valid_gnds: Sequence[Element],
+    terminals: Sequence[_Terminal],
+    flags_list: Sequence[Dict[str, Any]],
+    trace_segs: List[TraceSegment],
+    seg_to_root: Dict[int, int],
+    flag_to_root: Dict[int, int],
+    uf: _IntUnionFind,
+    gnd_node_id: int,
+    solid_bin: np.ndarray,
+    comp_body_mask: np.ndarray,
+    blocked_px: Optional[np.ndarray],
+    stroke_w: float,
+    promote_boundary_ports: bool,
+    seam_margins_px: Optional[Tuple[int, int, int, int]],
+) -> Tuple[Set[int], Set[int], List[Dict[str, Any]]]:
+    """Identify component-anchored net roots and promote border-exiting wires to boundary ports."""
+    h, w = solid_bin.shape[:2]
+    has_non_port_comps = any(not get_component_wire_profile(el.comp_type).is_ext_port for el in comp_elements)
 
     def _is_anchor_comp(c_idx: int) -> bool:
         if not has_non_port_comps:
@@ -504,7 +408,7 @@ def trace_pin_connectivity(
         if c_idx < 0 or c_idx >= len(comp_elements):
             return False
         el = comp_elements[c_idx]
-        if el.comp_type != "ext_port":
+        if not get_component_wire_profile(el.comp_type).is_ext_port:
             return True
         return str(el.extras.get("port_kind") or "") in ("terminal_post", "square_pad")
 
@@ -558,47 +462,152 @@ def trace_pin_connectivity(
             solid_bin=solid_bin,
             comp_body_mask=comp_body_mask,
             el_masks=el_masks,
-            blocked_px=cf.blocked_px,
+            blocked_px=blocked_px,
             stroke_w=stroke_w,
             seam_margins_px=seam_margins_px,
         )
-    all_flags_list = list(flags_list) + promoted_boundary_flags
+    return active_term_ids, comp_roots, promoted_boundary_flags
 
-    # 9. Deterministic net naming
+
+def _finalize_trace_result(
+    *,
+    h: int,
+    w: int,
+    comp_elements: List[Element],
+    valid_gnds: List[Element],
+    terminals: Sequence[_Terminal],
+    active_term_ids: Set[int],
+    comp_roots: Set[int],
+    trace_segs: List[TraceSegment],
+    seg_to_root: Dict[int, int],
+    flag_to_root: Dict[int, int],
+    flags_list: Sequence[Dict[str, Any]],
+    promoted_boundary_flags: List[Dict[str, Any]],
+    uf: _IntUnionFind,
+    gnd_node_id: int,
+    cf: WireCostField,
+    stroke_w: float,
+    two_pin_is_horiz: Dict[int, bool],
+    repair_stats: Dict[str, int],
+    resolved_dotted_counts: Dict[str, int],
+    prune_unanchored_segments: bool,
+    seam_margins_px: Optional[Tuple[int, int, int, int]],
+) -> GraphTraceResult:
+    """Assign deterministic net names, prune unanchored segments, and assemble ``GraphTraceResult``."""
+    all_flags_list = list(flags_list) + promoted_boundary_flags
     root_to_name = _assign_deterministic_net_names(
         all_flags_list, flag_to_root, trace_segs, seg_to_root, terminals, active_term_ids, uf, gnd_node_id
     )
-
-    # 10. Prune unanchored border-to-border segments
     if prune_unanchored_segments and comp_elements and trace_segs:
         trace_segs = _prune_unanchored_segments(trace_segs, comp_roots, root_to_name, uf, h, w, seam_margins_px)
 
-    # 11. Emit junctions, crossings, PinTouches & element_pin_nets
     traced_junctions, traced_crossings = _emit_junctions_and_crossings(trace_segs, cf, stroke_w)
     comp_touches, net_to_comp_indices, element_pin_nets = _build_pin_touches_and_nets(
         comp_elements, terminals, active_term_ids, root_to_name, uf, cf, stroke_w
     )
     flag_to_net: Dict[int, str] = {
-        nf_idx: root_to_name[uf.find(r)]
-        for nf_idx, r in flag_to_root.items()
-        if uf.find(r) in root_to_name
+        nf_idx: root_to_name[uf.find(r)] for nf_idx, r in flag_to_root.items() if uf.find(r) in root_to_name
     }
-
     return GraphTraceResult(
-        element_pin_nets=element_pin_nets,
-        comp_touches=comp_touches,
-        traced_segments=trace_segs,
-        traced_junctions=traced_junctions,
-        traced_crossings=traced_crossings,
-        valid_gnd_elements=valid_gnds,
-        comp_elements=comp_elements,
-        flag_to_net=flag_to_net,
-        crossing_zones=list(cf.crossing_zones),
-        net_to_comp_indices=net_to_comp_indices,
-        two_pin_is_horiz=two_pin_is_horiz,
-        repair_stats=repair_stats,
-        dotted_counts=resolved_dotted_counts,
+        element_pin_nets=element_pin_nets, comp_touches=comp_touches, traced_segments=trace_segs,
+        traced_junctions=traced_junctions, traced_crossings=traced_crossings, valid_gnd_elements=valid_gnds,
+        comp_elements=comp_elements, flag_to_net=flag_to_net, crossing_zones=list(cf.crossing_zones),
+        net_to_comp_indices=net_to_comp_indices, two_pin_is_horiz=two_pin_is_horiz,
+        repair_stats=repair_stats, dotted_counts=resolved_dotted_counts,
         promoted_boundary_flags=promoted_boundary_flags,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public Entrypoint
+# ---------------------------------------------------------------------------
+
+
+def trace_pin_connectivity(
+    no_text_bin: np.ndarray,
+    vg: VectorGraph,
+    elements: List[Element],
+    *,
+    yolo_junctions: Optional[Sequence[Any]] = None,
+    yolo_crossings: Optional[Sequence[Any]] = None,
+    net_flags: Optional[List[Dict[str, Any]]] = None,
+    ocr_tokens: Optional[List[AnnotatedTextToken]] = None,
+    gray: Optional[np.ndarray] = None,
+    bgr: Optional[np.ndarray] = None,
+    external_ports: Optional[Sequence[Any]] = None,
+    promote_boundary_ports: bool = True,
+    prune_unanchored_segments: bool = True,
+    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
+    core_bar_mask: Optional[np.ndarray] = None,
+    dotted_mask: Optional[np.ndarray] = None,
+    dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    dotted_counts: Optional[Dict[str, int]] = None,
+    cost_field: Optional[WireCostField] = None,
+    detect_dotted_fn: Optional[Callable[..., Any]] = None,
+) -> GraphTraceResult:
+    """Soft-Cost 2-Layer (H/V + Diag) Pin-Seeded Graph Tracer."""
+    h, w = no_text_bin.shape[:2]
+    stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
+
+    solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
+    comp_elements = [el for el in elements if not get_component_wire_profile(el.comp_type).is_ground]
+    raw_gnds = [el for el in elements if get_component_wire_profile(el.comp_type).is_ground]
+    valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, solid_bin, comp_elements)]
+    comp_body_mask, el_masks, two_pin_is_horiz = _build_component_body_masks(
+        h, w, comp_elements, valid_gnds, vg, solid_bin, stroke_w
+    )
+    comp_owner = _build_comp_owner_image(h, w, el_masks)
+
+    cf, resolved_dotted_counts = _resolve_wire_cost_field(
+        cost_field, no_text_bin, vg, comp_elements, el_masks, comp_body_mask, solid_bin, stroke_w,
+        gray=gray, bgr=bgr, ocr_tokens=ocr_tokens, yolo_junctions=yolo_junctions,
+        yolo_crossings=yolo_crossings, core_bar_mask=core_bar_mask, dotted_mask=dotted_mask,
+        dotted_tracks=dotted_tracks, dotted_counts=dotted_counts, detect_dotted_fn=detect_dotted_fn,
+    )
+    _clear_spurious_gnd_crossings(cf, valid_gnds, stroke_w)
+
+    flags_list = list(net_flags or [])
+    if not comp_elements and not valid_gnds and not flags_list:
+        return _build_component_free_trace_result(
+            solid_bin, cf, two_pin_is_horiz, stroke_w, resolved_dotted_counts, prune_unanchored_segments
+        )
+
+    terminals, direct_bridges = _seed_all_terminals(
+        comp_elements=comp_elements, el_masks=el_masks, two_pin_is_horiz=two_pin_is_horiz,
+        valid_gnds=valid_gnds, net_flags=flags_list, cf=cf, comp_owner=comp_owner,
+        stroke_w=stroke_w, promote_boundary_ports=promote_boundary_ports, seam_margins_px=seam_margins_px,
+    )
+    lg = _build_two_layer_csr_graphs(cf, terminals)
+    uf, accepted_paths, repair_stats = _run_voronoi_kruskal_and_rescue(
+        terminals=terminals, direct_bridges=direct_bridges, lg=lg, cf=cf, comp_owner=comp_owner,
+        stroke_w=stroke_w, two_pin_comp_ids=set(two_pin_is_horiz.keys()), comp_elements=comp_elements,
+    )
+
+    gnd_node_id = len(terminals) + 100000
+    uf.add(gnd_node_id)
+    for t in terminals:
+        if t.kind == "gnd":
+            uf.union(gnd_node_id, t.tid)
+
+    trace_segs, seg_to_root = _coalesce_accepted_paths(accepted_paths, uf, cf, comp_body_mask, stroke_w)
+    flag_to_root = _attach_net_flags_and_unify_rails(
+        terminals, flags_list, trace_segs, seg_to_root, uf, gnd_node_id
+    )
+    active_term_ids, comp_roots, promoted_boundary_flags = _resolve_active_roots_and_promote_ports(
+        comp_elements=comp_elements, el_masks=el_masks, valid_gnds=valid_gnds, terminals=terminals,
+        flags_list=flags_list, trace_segs=trace_segs, seg_to_root=seg_to_root, flag_to_root=flag_to_root,
+        uf=uf, gnd_node_id=gnd_node_id, solid_bin=solid_bin, comp_body_mask=comp_body_mask,
+        blocked_px=cf.blocked_px, stroke_w=stroke_w, promote_boundary_ports=promote_boundary_ports,
+        seam_margins_px=seam_margins_px,
+    )
+    return _finalize_trace_result(
+        h=h, w=w, comp_elements=comp_elements, valid_gnds=valid_gnds, terminals=terminals,
+        active_term_ids=active_term_ids, comp_roots=comp_roots, trace_segs=trace_segs,
+        seg_to_root=seg_to_root, flag_to_root=flag_to_root, flags_list=flags_list,
+        promoted_boundary_flags=promoted_boundary_flags, uf=uf, gnd_node_id=gnd_node_id,
+        cf=cf, stroke_w=stroke_w, two_pin_is_horiz=two_pin_is_horiz, repair_stats=repair_stats,
+        resolved_dotted_counts=resolved_dotted_counts, prune_unanchored_segments=prune_unanchored_segments,
+        seam_margins_px=seam_margins_px,
     )
 
 

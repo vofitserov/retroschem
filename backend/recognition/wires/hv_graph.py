@@ -90,6 +90,119 @@ def _is_on_border_track(
 # ---------------------------------------------------------------------------
 
 
+def _scan_roi_column_runs(
+    roi: np.ndarray,
+) -> Tuple[List[List[Tuple[int, int]]], List[int], List[Tuple[float, int]], int, int]:
+    """Extract per-column vertical ink spans from a single connected-component ROI."""
+    bh, bw = roi.shape[:2]
+    col_runs: List[List[Tuple[int, int]]] = []
+    single_hs: List[int] = []
+    single_mids: List[Tuple[float, int]] = []
+    multi_cols = 0
+    empty_cols = 0
+
+    for dx in range(bw):
+        col = roi[:, dx]
+        if not np.any(col):
+            col_runs.append([])
+            empty_cols += 1
+            continue
+        padded = np.empty(bh + 2, dtype=np.bool_)
+        padded[0] = False
+        padded[-1] = False
+        padded[1:-1] = col
+        diffs = np.diff(padded.astype(np.int8))
+        starts = np.nonzero(diffs == 1)[0]
+        ends = np.nonzero(diffs == -1)[0] - 1
+        runs = [(int(s), int(e)) for s, e in zip(starts, ends)]
+        col_runs.append(runs)
+        if len(runs) == 1:
+            rh = runs[0][1] - runs[0][0] + 1
+            single_hs.append(rh)
+            single_mids.append((0.5 * (runs[0][0] + runs[0][1]), rh))
+        elif len(runs) > 1:
+            multi_cols += 1
+    return col_runs, single_hs, single_mids, multi_cols, empty_cols
+
+
+def _should_drop_axis_run(
+    med_h: float,
+    yc: float,
+    span: int,
+    work_h: int,
+    stroke_w: float,
+    *,
+    hairline_len_cap: float,
+) -> bool:
+    """Reject margin-hugging edge artifacts and short 1px residual hairlines."""
+    if stroke_w >= 1.8 and med_h <= 1.5 and (yc <= 1.0 or yc >= float(work_h - 2)):
+        return True
+    if stroke_w >= 2.2 and (
+        yc <= min(3.0, 0.85 * stroke_w) or yc >= float(work_h - 1) - min(3.0, 0.85 * stroke_w)
+    ):
+        return True
+    return stroke_w >= 2.6 and med_h <= 1.05 and span <= hairline_len_cap
+
+
+def _chain_multi_track_runs(
+    col_runs: Sequence[Sequence[Tuple[int, int]]], max_bus_t: int
+) -> List[List[Any]]:
+    """Split a multi-track connected component into parallel runs via midpoint chaining."""
+    active: List[List[Any]] = []
+    finished: List[List[Any]] = []
+
+    for dx, runs in enumerate(col_runs):
+        used_chain: Set[int] = set()
+        next_active: List[List[Any]] = []
+        for r0, r1 in runs:
+            rh = r1 - r0 + 1
+            rmid = 0.5 * (r0 + r1)
+            if rh > max_bus_t + 6:
+                for ci, ch in enumerate(active):
+                    if ch[4] <= r1 and ch[5] >= r0 and ci not in used_chain:
+                        ch[1] = dx
+                        used_chain.add(ci)
+                continue
+            best_ci = -1
+            best_d = 1e9
+            for ci, ch in enumerate(active):
+                if ci in used_chain:
+                    continue
+                if ch[4] <= r1 + 1 and ch[5] >= r0 - 1:
+                    d = abs(rmid - 0.5 * (ch[4] + ch[5]))
+                    if d < best_d and d <= max(4.0, 0.75 * max(rh, ch[5] - ch[4] + 1)):
+                        best_d = d
+                        best_ci = ci
+            if best_ci >= 0:
+                ch = active[best_ci]
+                ch[1] = dx
+                ch[2].append(rmid)
+                ch[3].append(rh)
+                ch[4] = r0
+                ch[5] = r1
+                used_chain.add(best_ci)
+            else:
+                next_active.append([dx, dx, [rmid], [rh], r0, r1])
+
+        for ci, ch in enumerate(active):
+            (next_active if ci in used_chain else finished).append(ch)
+        active = next_active
+
+    finished.extend(active)
+    return finished
+
+
+def _append_trace_segment(
+    segs: List[TraceSegment], next_id: int, orient: str, a: float, b: float, yc: float, med_h: float
+) -> int:
+    hw = max(0.5, 0.5 * med_h)
+    if orient == "H":
+        segs.append(TraceSegment(next_id, "H", a, yc, b, yc, hw))
+    else:
+        segs.append(TraceSegment(next_id, "V", yc, a, yc, b, hw))
+    return next_id + 1
+
+
 def _extract_runs_from_axis_mask(
     axis_mask: np.ndarray,
     orient: str,
@@ -106,6 +219,7 @@ def _extract_runs_from_axis_mask(
     work = axis_mask if orient == "H" else axis_mask.T
     work_h = work.shape[0]
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(work, connectivity=8)
+    hairline_fast_cap = _spx("trace_hairline_max_len")
 
     for i in range(1, n_lbl):
         x = int(stats[i, cv2.CC_STAT_LEFT])
@@ -116,107 +230,21 @@ def _extract_runs_from_axis_mask(
             continue
 
         roi = labels[y : y + bh, x : x + bw] == i
+        col_runs, single_hs, single_mids, multi_cols, empty_cols = _scan_roi_column_runs(roi)
 
-        col_runs: List[List[Tuple[int, int]]] = []
-        single_hs: List[int] = []
-        single_mids: List[Tuple[float, int]] = []
-        multi_cols = 0
-        empty_cols = 0
-
-        for dx in range(bw):
-            col = roi[:, dx]
-            if not np.any(col):
-                col_runs.append([])
-                empty_cols += 1
-                continue
-            padded = np.empty(bh + 2, dtype=np.bool_)
-            padded[0] = False
-            padded[-1] = False
-            padded[1:-1] = col
-            diffs = np.diff(padded.astype(np.int8))
-            starts = np.nonzero(diffs == 1)[0]
-            ends = np.nonzero(diffs == -1)[0] - 1
-            runs = [(int(s), int(e)) for s, e in zip(starts, ends)]
-            col_runs.append(runs)
-            if len(runs) == 1:
-                rh = runs[0][1] - runs[0][0] + 1
-                single_hs.append(rh)
-                single_mids.append((0.5 * (runs[0][0] + runs[0][1]), rh))
-            elif len(runs) > 1:
-                multi_cols += 1
-
-        # Fast path: clean single-track wire (including thick buses with multiple dots!)
+        # Fast path: clean single-track wire (including thick buses with multiple dots)
         if single_hs and empty_cols == 0 and (multi_cols <= max(4, int(0.14 * bw))):
             med_h = float(np.median(single_hs))
             if med_h <= max_bus_t:
                 good_mids = [m for m, rh in single_mids if rh <= max(med_h * 1.65, med_h + 3.0)]
                 yc = float(y) + (float(np.median(good_mids)) if good_mids else 0.5 * (bh - 1))
-                if stroke_w >= 1.8 and med_h <= 1.5 and (yc <= 1.0 or yc >= float(work_h - 2)):
-                    continue
-                if stroke_w >= 2.2 and (
-                    yc <= min(3.0, 0.85 * stroke_w) or yc >= float(work_h - 1) - min(3.0, 0.85 * stroke_w)
-                ):
-                    continue
-                if stroke_w >= 2.6 and med_h <= 1.05 and bw <= _spx("trace_hairline_max_len"):
-                    continue
                 a, b = float(x), float(x + bw - 1)
-                if not _is_on_border_track(orient, yc, a, b, border_tracks):
-                    hw = max(0.5, 0.5 * med_h)
-                    if orient == "H":
-                        segs.append(TraceSegment(next_id, "H", a, yc, b, yc, hw))
-                    else:
-                        segs.append(TraceSegment(next_id, "V", yc, a, yc, b, hw))
-                    next_id += 1
-                continue
+                if not _should_drop_axis_run(med_h, yc, bw, work_h, stroke_w, hairline_len_cap=hairline_fast_cap):
+                    if not _is_on_border_track(orient, yc, a, b, border_tracks):
+                        next_id = _append_trace_segment(segs, next_id, orient, a, b, yc, med_h)
+            continue
 
-        # Multi-track CC: split parallel tracks via column-run midpoint chaining
-        active: List[List[Any]] = []
-        finished: List[List[Any]] = []
-
-        for dx, runs in enumerate(col_runs):
-            used_chain: Set[int] = set()
-            next_active: List[List[Any]] = []
-
-            for r0, r1 in runs:
-                rh = r1 - r0 + 1
-                rmid = 0.5 * (r0 + r1)
-                if rh > max_bus_t + 6:
-                    for ci, ch in enumerate(active):
-                        if ch[4] <= r1 and ch[5] >= r0 and ci not in used_chain:
-                            ch[1] = dx
-                            used_chain.add(ci)
-                    continue
-                best_ci = -1
-                best_d = 1e9
-                for ci, ch in enumerate(active):
-                    if ci in used_chain:
-                        continue
-                    if ch[4] <= r1 + 1 and ch[5] >= r0 - 1:
-                        prev_mid = 0.5 * (ch[4] + ch[5])
-                        d = abs(rmid - prev_mid)
-                        if d < best_d and d <= max(4.0, 0.75 * max(rh, ch[5] - ch[4] + 1)):
-                            best_d = d
-                            best_ci = ci
-                if best_ci >= 0:
-                    ch = active[best_ci]
-                    ch[1] = dx
-                    ch[2].append(rmid)
-                    ch[3].append(rh)
-                    ch[4] = r0
-                    ch[5] = r1
-                    used_chain.add(best_ci)
-                else:
-                    next_active.append([dx, dx, [rmid], [rh], r0, r1])
-
-            for ci, ch in enumerate(active):
-                if ci in used_chain:
-                    next_active.append(ch)
-                else:
-                    finished.append(ch)
-            active = next_active
-
-        finished.extend(active)
-        for ch in finished:
+        for ch in _chain_multi_track_runs(col_runs, max_bus_t):
             span = ch[1] - ch[0] + 1
             if span < min_run or not ch[3]:
                 continue
@@ -224,23 +252,12 @@ def _extract_runs_from_axis_mask(
             if med_h > max_bus_t:
                 continue
             yc = float(y) + float(np.median(ch[2]))
-            if stroke_w >= 1.8 and med_h <= 1.5 and (yc <= 1.0 or yc >= float(work_h - 2)):
-                continue
-            if stroke_w >= 2.2 and (
-                yc <= min(3.0, 0.85 * stroke_w) or yc >= float(work_h - 1) - min(3.0, 0.85 * stroke_w)
-            ):
-                continue
-            if stroke_w >= 2.6 and med_h <= 1.05 and span <= 80:
-                continue
             a, b = float(x + ch[0]), float(x + ch[1])
+            if _should_drop_axis_run(med_h, yc, span, work_h, stroke_w, hairline_len_cap=80):
+                continue
             if _is_on_border_track(orient, yc, a, b, border_tracks):
                 continue
-            hw = max(0.5, 0.5 * med_h)
-            if orient == "H":
-                segs.append(TraceSegment(next_id, "H", a, yc, b, yc, hw))
-            else:
-                segs.append(TraceSegment(next_id, "V", yc, a, yc, b, hw))
-            next_id += 1
+            next_id = _append_trace_segment(segs, next_id, orient, a, b, yc, med_h)
 
     return segs, next_id
 
@@ -322,6 +339,44 @@ def _best_nearby_conf(
     return best
 
 
+def _measure_armpit_fills(
+    solid_bin: np.ndarray,
+    px: int,
+    py: int,
+    h_top: float,
+    h_bot: float,
+    v_left: float,
+    v_right: float,
+) -> List[float]:
+    """Measure foreground fill ratios in the four diagonal 2x2 armpits outside a bare cross."""
+    h, w = solid_bin.shape
+    clr = 2
+    ox_l = max(2, int(math.ceil(v_left)) + clr)
+    ox_r = max(2, int(math.ceil(v_right)) + clr)
+    oy_t = max(2, int(math.ceil(h_top)) + clr)
+    oy_b = max(2, int(math.ceil(h_bot)) + clr)
+    bs = 2
+    quads = (
+        solid_bin[
+            max(0, py - oy_t - bs + 1) : max(0, py - oy_t + 1),
+            max(0, px - ox_l - bs + 1) : max(0, px - ox_l + 1),
+        ],
+        solid_bin[
+            max(0, py - oy_t - bs + 1) : max(0, py - oy_t + 1),
+            min(w, px + ox_r) : min(w, px + ox_r + bs),
+        ],
+        solid_bin[
+            min(h, py + oy_b) : min(h, py + oy_b + bs),
+            max(0, px - ox_l - bs + 1) : max(0, px - ox_l + 1),
+        ],
+        solid_bin[
+            min(h, py + oy_b) : min(h, py + oy_b + bs),
+            min(w, px + ox_r) : min(w, px + ox_r + bs),
+        ],
+    )
+    return [float(np.mean(q > 0)) if q.size > 0 else 0.0 for q in quads]
+
+
 def _classify_4way_intersection(
     solid_bin: np.ndarray,
     px: int,
@@ -336,45 +391,13 @@ def _classify_4way_intersection(
     yolo_crossings: Sequence[Tuple[float, float, float]],
 ) -> Tuple[bool, str]:
     """Decide whether a verified 4-arm '+' intersection is a TRUE JUNCTION or an
-    INSULATED CROSSING by fusing:
-      1. Analytical Euclidean distance-transform inscribed-circle excess over a bare cross
-         (``R_bare = sqrt(h_eff^2 + v_eff^2)``), centered on the local DT peak ``(px, py)``.
-      2. Re-centered 4-armpit diagonal ink fill check strictly outside the bare cross rectangle.
-      3. YOLOv11n-pose junction & crossing confidences.
-    Returns ``(is_junction, source_tag)``.
+    INSULATED CROSSING by fusing DT excess, 4-armpit diagonal fill, and YOLO priors.
     """
-    h, w = solid_bin.shape
     h_eff = 0.5 * (h_top + h_bot) + 0.5
     v_eff = 0.5 * (v_left + v_right) + 0.5
-    r_bare = math.hypot(h_eff, v_eff)
-    dt_excess = r_peak - r_bare
+    dt_excess = r_peak - math.hypot(h_eff, v_eff)
 
-    clr = 2
-    ox_l = max(2, int(math.ceil(v_left)) + clr)
-    ox_r = max(2, int(math.ceil(v_right)) + clr)
-    oy_t = max(2, int(math.ceil(h_top)) + clr)
-    oy_b = max(2, int(math.ceil(h_bot)) + clr)
-    bs = 2
-
-    quads = [
-        solid_bin[
-            max(0, py - oy_t - bs + 1) : max(0, py - oy_t + 1),
-            max(0, px - ox_l - bs + 1) : max(0, px - ox_l + 1),
-        ],
-        solid_bin[
-            max(0, py - oy_t - bs + 1) : max(0, py - oy_t + 1),
-            min(w, px + ox_r) : min(w, px + ox_r + bs),
-        ],
-        solid_bin[
-            min(h, py + oy_b) : min(h, py + oy_b + bs),
-            max(0, px - ox_l - bs + 1) : max(0, px - ox_l + 1),
-        ],
-        solid_bin[
-            min(h, py + oy_b) : min(h, py + oy_b + bs),
-            min(w, px + ox_r) : min(w, px + ox_r + bs),
-        ],
-    ]
-    armpit_fills = [float(np.mean(q > 0)) if q.size > 0 else 0.0 for q in quads]
+    armpit_fills = _measure_armpit_fills(solid_bin, px, py, h_top, h_bot, v_left, v_right)
     armpit_hits = sum(1 for f in armpit_fills if f >= 0.48)
     strong_armpits = sum(1 for f in armpit_fills if f >= 0.72)
     max_armpit = max(armpit_fills) if armpit_fills else 0.0
@@ -516,8 +539,6 @@ def _append_axis_intersection_candidates(
     max_bus_t: int,
     int_tol: float,
     stroke_w: float,
-    dedup_r2: float,
-    dedup_existing: bool,
     cand_pts: List[Tuple[int, int, float, float, float, float, float, float]],
 ) -> None:
     """Append candidate ``(ix, iy, h_hw, v_hw, hx0, hx1, vy0, vy1)`` HxV intersections."""
@@ -535,22 +556,21 @@ def _append_axis_intersection_candidates(
     h_runs, next_id = _extract_runs_from_axis_mask(h_open, "H", k_len, max_bus_t, [], 0, stroke_w=stroke_w)
     v_runs, _ = _extract_runs_from_axis_mask(v_open, "V", k_len, max_bus_t, [], next_id, stroke_w=stroke_w)
 
-    if not dedup_existing:
-        for edge_y0, edge_y1 in ((0, min(h, 14)), (max(0, h - 14), h)):
-            if edge_y1 > edge_y0 and np.any(h_open[edge_y0:edge_y1, :]):
-                n_ec, _, st_e, ce_e = cv2.connectedComponentsWithStats(h_open[edge_y0:edge_y1, :], connectivity=8)
-                for cid in range(1, n_ec):
-                    ew = int(st_e[cid, cv2.CC_STAT_WIDTH])
-                    eh = int(st_e[cid, cv2.CC_STAT_HEIGHT])
-                    if ew >= k_len and eh <= max_bus_t:
-                        ex0 = float(st_e[cid, cv2.CC_STAT_LEFT])
-                        eyc = float(edge_y0) + float(ce_e[cid][1])
-                        if not any(
-                            abs(hs.y1 - eyc) <= 4.0 and min(hs.x2, ex0 + ew) > max(hs.x1, ex0) for hs in h_runs
-                        ):
-                            h_runs.append(
-                                TraceSegment(-1, "H", ex0, eyc, ex0 + ew - 1.0, eyc, max(0.5, 0.5 * eh))
-                            )
+    for edge_y0, edge_y1 in ((0, min(h, 14)), (max(0, h - 14), h)):
+        if edge_y1 > edge_y0 and np.any(h_open[edge_y0:edge_y1, :]):
+            n_ec, _, st_e, ce_e = cv2.connectedComponentsWithStats(h_open[edge_y0:edge_y1, :], connectivity=8)
+            for cid in range(1, n_ec):
+                ew = int(st_e[cid, cv2.CC_STAT_WIDTH])
+                eh = int(st_e[cid, cv2.CC_STAT_HEIGHT])
+                if ew >= k_len and eh <= max_bus_t:
+                    ex0 = float(st_e[cid, cv2.CC_STAT_LEFT])
+                    eyc = float(edge_y0) + float(ce_e[cid][1])
+                    if not any(
+                        abs(hs.y1 - eyc) <= 4.0 and min(hs.x2, ex0 + ew) > max(hs.x1, ex0) for hs in h_runs
+                    ):
+                        h_runs.append(
+                            TraceSegment(-1, "H", ex0, eyc, ex0 + ew - 1.0, eyc, max(0.5, 0.5 * eh))
+                        )
 
     v_runs.sort(key=lambda seg: seg.x1)
     v_xs = [seg.x1 for seg in v_runs]
@@ -567,10 +587,6 @@ def _append_axis_intersection_candidates(
             ix, iy = int(round(vx)), int(round(hy))
             if not (0 <= ix < w and 0 <= iy < h) or comp_body_mask[iy, ix] > 0:
                 continue
-            if dedup_existing and any(
-                (ix - cx) * (ix - cx) + (iy - cy) * (iy - cy) <= dedup_r2 for cx, cy, *_ in cand_pts
-            ):
-                continue
             chk_r = max(2, int(math.ceil(max(hs.hw, vs.hw))) + 1)
             if not np.any(
                 solid_bin[
@@ -582,58 +598,30 @@ def _append_axis_intersection_candidates(
             cand_pts.append((ix, iy, hs.hw, vs.hw, hx0, hx1, vy0, vy1))
 
 
-def _detect_hv_crossings_and_junctions(
+def _collect_crossing_candidates(
     solid_bin: np.ndarray,
-    dt: np.ndarray,
-    dot_bin: Optional[np.ndarray],
-    dt_dot: Optional[np.ndarray],
     comp_body_mask: np.ndarray,
     blocked_px: np.ndarray,
     stroke_w: float,
-    stride: int,
     y_juncs: Sequence[Tuple[float, float, float]],
     y_cross: Sequence[Tuple[float, float, float]],
-) -> Tuple[
-    np.ndarray,
-    np.ndarray,
-    List[Tuple[int, int, int, int]],
-    List[Tuple[float, float, int, str]],
-    List[Tuple[float, float, str]],
-]:
-    """Non-destructive 4-arm crossing & junction prior builder at lattice resolution.
-
-    Combines YOLO ``yolo_junctions``/``yolo_crossings`` with fast local DT + 4-armpit
-    pixel analysis on candidate HxV intersections without eroding any wires from the
-    tracing graph.
-    """
+) -> List[Tuple[int, int, float, float, float, float, float, float]]:
+    """Collect deduplicated HxV and YOLO intersection candidates sorted by min arm length."""
     h, w = solid_bin.shape[:2]
-    lh = (h + stride - 1) // stride
-    lw = (w + stride - 1) // stride
-    p_junc = np.zeros((lh, lw), dtype=np.float32)
-    p_cross = np.zeros((lh, lw), dtype=np.float32)
-    crossing_zones: List[Tuple[int, int, int, int]] = []
-    junction_priors: List[Tuple[float, float, int, str]] = []
-    crossing_priors: List[Tuple[float, float, str]] = []
-
     wire_clean = np.where((solid_bin > 0) & (comp_body_mask == 0) & (~blocked_px), 255, 0).astype(np.uint8)
     k_arm = max(
         int(_spx("trace_min_run_floor")),
         min(int(_spx("trace_min_run_cap")), int(round(stroke_w * _sp("trace_min_run_k")))),
     )
-    k_cand = max(12, min(20, int(round(stroke_w * 4.5))))
     max_bus_t = max(int(_spx("trace_max_bus_floor")), int(round(stroke_w * _sp("trace_max_bus_k"))))
     int_tol = max(_spx("trace_int_tol_floor"), stroke_w * _sp("trace_int_tol_k"))
-    cand_pts: List[Tuple[int, int, float, float, float, float, float, float]] = []
     fallback_hw = max(0.8, 0.5 * stroke_w)
     dedup_r2 = float(max(7, int(round(stroke_w * 3.0)))) ** 2
 
+    cand_pts: List[Tuple[int, int, float, float, float, float, float, float]] = []
     _append_axis_intersection_candidates(
-        wire_clean, solid_bin, comp_body_mask, k_arm, max_bus_t, int_tol, stroke_w, dedup_r2, False, cand_pts
+        wire_clean, solid_bin, comp_body_mask, k_arm, max_bus_t, int_tol, stroke_w, cand_pts
     )
-    if k_cand < k_arm:
-        _append_axis_intersection_candidates(
-            wire_clean, solid_bin, comp_body_mask, k_cand, max_bus_t, int_tol, stroke_w, dedup_r2, True, cand_pts
-        )
 
     for pts_src in (y_cross, y_juncs):
         for fx, fy, conf in pts_src:
@@ -646,90 +634,135 @@ def _detect_hv_crossings_and_junctions(
                 continue
             cand_pts.append((ix, iy, fallback_hw, fallback_hw, float(ix), float(ix), float(iy), float(iy)))
 
+    cand_pts.sort(key=lambda t: min(t[5] - t[4], t[7] - t[6]), reverse=True)
+    return cand_pts
+
+
+def _probe_intersection_arms(
+    solid_bin: np.ndarray,
+    px: int,
+    py: int,
+    ix: int,
+    iy: int,
+    r_peak: float,
+    hs_hw: float,
+    vs_hw: float,
+    hx0: float,
+    hx1: float,
+    vy0: float,
+    vy1: float,
+    stroke_w: float,
+    arm_span: int,
+) -> Tuple[
+    float, float, float, float,
+    int, int, int, int, int, int,
+    bool, bool, bool, bool, int, bool,
+]:
+    """Measure arm half-widths and check continuity along all four orthogonal arms."""
+    h, w = solid_bin.shape[:2]
+    cap_h = max(hs_hw + 1.5, 5.5)
+    cap_v = max(vs_hw + 1.5, 5.5)
+    d_sample = max(9, int(math.ceil(r_peak)) + 5, int(round(max(hs_hw, vs_hw) * 2.2)) + 5)
+    h_top, h_bot = _measure_continuous_arm_halfwidths(solid_bin, px, py, True, d_sample, hs_hw)
+    v_left, v_right = _measure_continuous_arm_halfwidths(solid_bin, px, py, False, d_sample, vs_hw)
+    h_top, h_bot = min(h_top, cap_h), min(h_bot, cap_h)
+    v_left, v_right = min(v_left, cap_v), min(v_right, cap_v)
+    h_hw = max(0.5, 0.5 * (h_top + h_bot))
+    v_hw = max(0.5, 0.5 * (v_left + v_right))
+
+    dot_clear = int(math.ceil(r_peak)) + 2
+    arm_s_h = max(4, int(math.ceil(max(v_left, v_right))) + 2, dot_clear)
+    arm_s_v = max(4, int(math.ceil(max(h_top, h_bot))) + 2, dot_clear)
+    arm_e_h, arm_e_v = arm_s_h + arm_span, arm_s_v + arm_span
+    pad_h = max(1, int(math.ceil(max(h_top, h_bot))) + 1)
+    pad_v = max(1, int(math.ceil(max(v_left, v_right))) + 1)
+
+    fat_dot = r_peak >= max(3.5, stroke_w * 1.6)
+    arm_l = (
+        (hx0 <= (px - arm_s_h - 1 if fat_dot else ix - arm_s_h - 1))
+        or _has_continuous_arm(solid_bin, px, py, -arm_e_h, -arm_s_h + 1, -pad_h, pad_h + 1, True, -1, h_hw)
+    )
+    arm_r = (
+        (hx1 >= (px + arm_s_h + 1 if fat_dot else ix + arm_s_h + 1))
+        or _has_continuous_arm(solid_bin, px, py, arm_s_h, arm_e_h + 1, -pad_h, pad_h + 1, True, 1, h_hw)
+    )
+    arm_u = (
+        (vy0 <= (py - arm_s_v - 1 if fat_dot else iy - arm_s_v - 1))
+        or _has_continuous_arm(solid_bin, px, py, -pad_v, pad_v + 1, -arm_e_v, -arm_s_v + 1, False, -1, v_hw)
+    )
+    arm_d = (
+        (vy1 >= (py + arm_s_v + 1 if fat_dot else iy + arm_s_v + 1))
+        or _has_continuous_arm(solid_bin, px, py, -pad_v, pad_v + 1, arm_s_v, arm_e_v + 1, False, 1, v_hw)
+    )
+    n_arms = int(arm_l) + int(arm_r) + int(arm_u) + int(arm_d)
+    boundary_clipped_tee = (n_arms == 3) and (
+        ((not arm_u) and py <= max(arm_s_v, 10))
+        or ((not arm_d) and py >= h - 1 - max(arm_s_v, 10))
+        or ((not arm_l) and px <= max(arm_s_h, 10))
+        or ((not arm_r) and px >= w - 1 - max(arm_s_h, 10))
+    )
+    return (
+        h_top, h_bot, v_left, v_right,
+        arm_s_h, arm_s_v, arm_e_h, arm_e_v, pad_h, pad_v,
+        arm_l, arm_r, arm_u, arm_d, n_arms, boundary_clipped_tee,
+    )
+
+
+def _detect_hv_crossings_and_junctions(
+    solid_bin: np.ndarray,
+    dt: np.ndarray,
+    comp_body_mask: np.ndarray,
+    blocked_px: np.ndarray,
+    stroke_w: float,
+    stride: int,
+    y_juncs: Sequence[Tuple[float, float, float]],
+    y_cross: Sequence[Tuple[float, float, float]],
+    dot_bin: Optional[np.ndarray] = None,
+    dt_dot: Optional[np.ndarray] = None,
+) -> Tuple[
+    np.ndarray,
+    np.ndarray,
+    List[Tuple[int, int, int, int]],
+    List[Tuple[float, float, int, str]],
+    List[Tuple[float, float, str]],
+]:
+    """Non-destructive 4-arm crossing & junction prior builder at lattice resolution."""
+    _ = (dot_bin, dt_dot)
+    h, w = solid_bin.shape[:2]
+    lh = (h + stride - 1) // stride
+    lw = (w + stride - 1) // stride
+    p_junc = np.zeros((lh, lw), dtype=np.float32)
+    p_cross = np.zeros((lh, lw), dtype=np.float32)
+    crossing_zones: List[Tuple[int, int, int, int]] = []
+    junction_priors: List[Tuple[float, float, int, str]] = []
+    crossing_priors: List[Tuple[float, float, str]] = []
+
+    cand_pts = _collect_crossing_candidates(solid_bin, comp_body_mask, blocked_px, stroke_w, y_juncs, y_cross)
     search_r = max(4, int(round(stroke_w * 1.6)))
     arm_span = max(7, int(round(stroke_w * 2.5)))
     thin_wire = stroke_w <= 2.2
-    cand_pts.sort(key=lambda t: min(t[5] - t[4], t[7] - t[6]), reverse=True)
-
     visited_peaks: List[Tuple[int, int]] = []
+
     for ix, iy, hs_hw, vs_hw, hx0, hx1, vy0, vy1 in cand_pts:
         px, py, r_peak = _find_local_dt_peak(dt, ix, iy, search_r=search_r)
-        if r_peak < 0.5:
-            continue
-        if comp_body_mask[py, px] > 0 or blocked_px[py, px]:
+        if r_peak < 0.5 or comp_body_mask[py, px] > 0 or blocked_px[py, px]:
             continue
         if any((px - vx) * (px - vx) + (py - vy) * (py - vy) <= 16 for vx, vy in visited_peaks):
             continue
 
-        cap_h = max(hs_hw + 1.5, 5.5)
-        cap_v = max(vs_hw + 1.5, 5.5)
-        d_sample = max(9, int(math.ceil(r_peak)) + 5, int(round(max(hs_hw, vs_hw) * 2.2)) + 5)
-        h_top, h_bot = _measure_continuous_arm_halfwidths(solid_bin, px, py, True, d_sample, hs_hw)
-        v_left, v_right = _measure_continuous_arm_halfwidths(solid_bin, px, py, False, d_sample, vs_hw)
-        h_top, h_bot = min(h_top, cap_h), min(h_bot, cap_h)
-        v_left, v_right = min(v_left, cap_v), min(v_right, cap_v)
-        h_hw = max(0.5, 0.5 * (h_top + h_bot))
-        v_hw = max(0.5, 0.5 * (v_left + v_right))
-
-        dot_clear = int(math.ceil(r_peak)) + 2
-        arm_s_h = max(4, int(math.ceil(max(v_left, v_right))) + 2, dot_clear)
-        arm_s_v = max(4, int(math.ceil(max(h_top, h_bot))) + 2, dot_clear)
-        arm_e_h, arm_e_v = arm_s_h + arm_span, arm_s_v + arm_span
-        pad_h = max(1, int(math.ceil(max(h_top, h_bot))) + 1)
-        pad_v = max(1, int(math.ceil(max(v_left, v_right))) + 1)
-
-        fat_dot = r_peak >= max(3.5, stroke_w * 1.6)
-        arm_l = (
-            (hx0 <= (px - arm_s_h - 1 if fat_dot else ix - arm_s_h - 1))
-            or _has_continuous_arm(solid_bin, px, py, -arm_e_h, -arm_s_h + 1, -pad_h, pad_h + 1, True, -1, h_hw)
-        )
-        arm_r = (
-            (hx1 >= (px + arm_s_h + 1 if fat_dot else ix + arm_s_h + 1))
-            or _has_continuous_arm(solid_bin, px, py, arm_s_h, arm_e_h + 1, -pad_h, pad_h + 1, True, 1, h_hw)
-        )
-        arm_u = (
-            (vy0 <= (py - arm_s_v - 1 if fat_dot else iy - arm_s_v - 1))
-            or _has_continuous_arm(solid_bin, px, py, -pad_v, pad_v + 1, -arm_e_v, -arm_s_v + 1, False, -1, v_hw)
-        )
-        arm_d = (
-            (vy1 >= (py + arm_s_v + 1 if fat_dot else iy + arm_s_v + 1))
-            or _has_continuous_arm(solid_bin, px, py, -pad_v, pad_v + 1, arm_s_v, arm_e_v + 1, False, 1, v_hw)
-        )
-        n_arms = int(arm_l) + int(arm_r) + int(arm_u) + int(arm_d)
-
-        boundary_clipped_tee = (n_arms == 3) and (
-            ((not arm_u) and py <= max(arm_s_v, 10))
-            or ((not arm_d) and py >= h - 1 - max(arm_s_v, 10))
-            or ((not arm_l) and px <= max(arm_s_h, 10))
-            or ((not arm_r) and px >= w - 1 - max(arm_s_h, 10))
+        (
+            h_top, h_bot, v_left, v_right,
+            arm_s_h, arm_s_v, arm_e_h, arm_e_v, pad_h, pad_v,
+            arm_l, arm_r, arm_u, arm_d, n_arms, boundary_clipped_tee,
+        ) = _probe_intersection_arms(
+            solid_bin, px, py, ix, iy, r_peak, hs_hw, vs_hw, hx0, hx1, vy0, vy1, stroke_w, arm_span
         )
 
         if n_arms >= 4 or boundary_clipped_tee:
             visited_peaks.append((px, py))
-            if dot_bin is not None and dt_dot is not None:
-                d_px, d_py, d_rp = _find_local_dt_peak(dt_dot, ix, iy, search_r=search_r)
-                if d_rp >= 1.0:
-                    d_samp = max(9, int(math.ceil(d_rp)) + 5, int(round(max(hs_hw, vs_hw) * 2.2)) + 5)
-                    d_ht, d_hb = _measure_continuous_arm_halfwidths(
-                        dot_bin, d_px, d_py, True, d_samp, min(hs_hw, 3.0)
-                    )
-                    d_vl, d_vr = _measure_continuous_arm_halfwidths(
-                        dot_bin, d_px, d_py, False, d_samp, min(vs_hw, 3.0)
-                    )
-                    d_ht, d_hb = min(d_ht, cap_h), min(d_hb, cap_h)
-                    d_vl, d_vr = min(d_vl, cap_v), min(d_vr, cap_v)
-                    is_junc, src_tag = _classify_4way_intersection(
-                        dot_bin, d_px, d_py, d_rp, d_ht, d_hb, d_vl, d_vr, stroke_w, y_juncs, y_cross
-                    )
-                else:
-                    is_junc, src_tag = _classify_4way_intersection(
-                        solid_bin, px, py, r_peak, h_top, h_bot, v_left, v_right, stroke_w, y_juncs, y_cross
-                    )
-            else:
-                is_junc, src_tag = _classify_4way_intersection(
-                    solid_bin, px, py, r_peak, h_top, h_bot, v_left, v_right, stroke_w, y_juncs, y_cross
-                )
-
+            is_junc, src_tag = _classify_4way_intersection(
+                solid_bin, px, py, r_peak, h_top, h_bot, v_left, v_right, stroke_w, y_juncs, y_cross
+            )
             if is_junc:
                 jr = max(int(math.ceil(r_peak)) + 1, stride + 1)
                 r0, c0 = px_to_lat(px - jr, py - jr, stride, lh, lw)
@@ -737,19 +770,14 @@ def _detect_hv_crossings_and_junctions(
                 p_junc[r0 : r1 + 1, c0 : c1 + 1] = 1.0
                 junction_priors.append((float(px), float(py), n_arms, src_tag))
             else:
-                arms_aligned = True
-                if src_tag != "yolo_crossing":
-                    cpad_h = pad_h + 2
-                    cpad_v = pad_v + 2
-                    if arm_l and arm_r and not _arms_share_track(
-                        solid_bin, px, py, arm_s_h, arm_e_h, cpad_h, True, dilate_1px=thin_wire
-                    ):
-                        arms_aligned = False
-                    if arms_aligned and arm_u and arm_d and not _arms_share_track(
-                        solid_bin, px, py, arm_s_v, arm_e_v, cpad_v, False, dilate_1px=thin_wire
-                    ):
-                        arms_aligned = False
-                if not arms_aligned:
+                if src_tag != "yolo_crossing" and (
+                    (arm_l and arm_r and not _arms_share_track(
+                        solid_bin, px, py, arm_s_h, arm_e_h, pad_h + 2, True, dilate_1px=thin_wire
+                    ))
+                    or (arm_u and arm_d and not _arms_share_track(
+                        solid_bin, px, py, arm_s_v, arm_e_v, pad_v + 2, False, dilate_1px=thin_wire
+                    ))
+                ):
                     continue
                 rx_z = max(int(math.ceil(max(v_left, v_right))) + stride + 1, stride + 2, 4)
                 ry_z = max(int(math.ceil(max(h_top, h_bot))) + stride + 1, stride + 2, 4)
@@ -763,24 +791,6 @@ def _detect_hv_crossings_and_junctions(
             rt, ct = px_to_lat(px, py, stride, lh, lw)
             p_junc[rt, ct] = max(float(p_junc[rt, ct]), 0.7)
             junction_priors.append((float(px), float(py), 3, "tee"))
-
-    for fx, fy, conf in y_cross:
-        if conf < 0.55:
-            continue
-        ix, iy = int(round(fx)), int(round(fy))
-        if not (0 <= ix < w and 0 <= iy < h) or comp_body_mask[iy, ix] > 0:
-            continue
-        if any(math.hypot(fx - jx, fy - jy) <= max(8.0, stroke_w * 3.5) for jx, jy, _, _ in junction_priors):
-            continue
-        if any(math.hypot(fx - cx, fy - cy) <= max(8.0, stroke_w * 3.5) for cx, cy, _ in crossing_priors):
-            continue
-        rx_z = max(int(round(stroke_w * 1.5)) + stride + 1, stride + 2, 4)
-        ry_z = rx_z
-        r0, c0 = px_to_lat(ix - rx_z, iy - ry_z, stride, lh, lw)
-        r1, c1 = px_to_lat(ix + rx_z, iy + ry_z, stride, lh, lw)
-        p_cross[r0 : r1 + 1, c0 : c1 + 1] = 1.0
-        crossing_zones.append((ix, iy, rx_z, ry_z))
-        crossing_priors.append((float(ix), float(iy), "yolo_crossing"))
 
     p_cross[p_junc >= 0.95] = 0.0
     p_junc[(p_cross > 0.5) & (p_junc < 0.95)] = 0.0
