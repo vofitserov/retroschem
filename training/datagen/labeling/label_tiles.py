@@ -64,6 +64,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
 from backend.vision_model.schema import CLASS_PIN_NAMES, CLASS_TO_ID, NUM_KEYPOINTS  # noqa: E402
+from training.pipeline.utils import iou_xyxy as iou, sha256_file as _sha  # noqa: E402
 
 OUT = REPO / "training/sources/tile_labels"
 TILES_MANIFEST = REPO / "training/sources/tiles/manifest.json"
@@ -314,14 +315,6 @@ def to_g_box(b: Sequence[float]) -> List[int]:
 
 def to_g_pt(x: float, y: float) -> List[int]:
     return [round(y * 1000), round(x * 1000)]
-
-
-def iou(a: Sequence[float], b: Sequence[float]) -> float:
-    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    inter = ix * iy
-    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / ua if ua > 0 else 0.0
 
 
 def center(b: Sequence[float]) -> Tuple[float, float]:
@@ -687,22 +680,16 @@ def _comp_pass_bad(r: CompLabels, tile: Dict[str, Any], n_texts: int) -> Optiona
     return None
 
 
-def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False) -> Dict[str, Any]:
-    import cv2
-
-    tid = tile["tile_id"]
-    final_p = OUT / "labels" / f"{tid}.json"
-    if final_p.exists() and not force and not rebuild:
-        return {"tile_id": tid, "cached": True}
-    raw = OUT / "raw" / tid
-    raw.mkdir(parents=True, exist_ok=True)
-    png = _tile_png(tile)
-    img = cv2.imread(str(REPO / tile["repo_image_path"]))
-    h, w = img.shape[:2]
-    aspect = w / h
-    model = tile.get("model_name", "vintage")
-    t0 = time.time()
-
+def _run_dual_label_passes(
+    tile: Dict[str, Any],
+    png: bytes,
+    w: int,
+    h: int,
+    model: str,
+    raw: Path,
+    force: bool,
+) -> Dict[str, Any]:
+    """Run dual component & text Gemini passes with collapse/truncation retry guards."""
     cp = COMP_PROMPT.format(w=w, h=h, model=model, pin_table=PIN_TABLE)
     tp = TEXT_PROMPT.format(w=w, h=h, model=model)
     jobs = {
@@ -711,20 +698,23 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
     }
     res: Dict[str, Any] = {}
     with ThreadPoolExecutor(max_workers=4) as ex:
-        futs = {ex.submit(cached, raw / f"{k}.json", sch, (lambda p=p, sch=sch, th=th: _ask(p, png, sch, thinking=th)), force): k
-                for k, (p, sch, th) in jobs.items()}
+        futs = {
+            ex.submit(cached, raw / f"{k}.json", sch, (lambda p=p, sch=sch, th=th: _ask(p, png, sch, thinking=th)), force): k
+            for k, (p, sch, th) in jobs.items()
+        }
         for f in as_completed(futs):
             res[futs[f]] = f.result()
+
     n_texts = max(len(res["text_a"].texts), len(res["text_b"].texts))
-    # Validate each component pass individually (catches simultaneous A+B collapse and empty-pins collapse).
     for k in ("comp_a", "comp_b"):
         for attempt, retry_th in enumerate(("medium", "medium", "low"), start=1):
-            reason = _comp_pass_bad(res[k], tile, n_texts)
-            if reason is None:
+            if _comp_pass_bad(res[k], tile, n_texts) is None:
                 break
             _stat("collapse_pass_retry")
-            res[k] = cached(raw / f"{k}_fix{attempt}.json", CompLabels, lambda retry_th=retry_th: _ask(cp, png, CompLabels, thinking=retry_th), force)
-    # A relatively truncated pass (e.g. 2 parts vs 39) is re-asked at medium thinking instead of being adjudicated.
+            res[k] = cached(
+                raw / f"{k}_fix{attempt}.json", CompLabels,
+                lambda retry_th=retry_th: _ask(cp, png, CompLabels, thinking=retry_th), force,
+            )
     for pair, cnt in ((("comp_a", "comp_b"), lambda r: len(r.components)), (("text_a", "text_b"), lambda r: len(r.texts))):
         for attempt in range(2):
             na_, nb_ = cnt(res[pair[0]]), cnt(res[pair[1]])
@@ -733,15 +723,115 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
             small = pair[0] if na_ < nb_ else pair[1]
             p, sch, _ = jobs[small]
             _stat("degenerate_pass_retry")
-            res[small] = cached(raw / f"{small}_r{attempt + 1}.json", sch, lambda p=p, sch=sch: _ask(p, png, sch, thinking="medium"), force)
-    A: CompLabels = res["comp_a"]
-    B: CompLabels = res["comp_b"]
+            res[small] = cached(
+                raw / f"{small}_r{attempt + 1}.json", sch,
+                lambda p=p, sch=sch: _ask(p, png, sch, thinking="medium"), force,
+            )
+    return res
 
-    ca = [x for x in (comp_from_g(c, "A") for c in A.components) if x]
-    cb = [x for x in (comp_from_g(c, "B") for c in B.components) if x]
+
+def _adjudicate_disputed_components(
+    finals: List[Dict[str, Any]],
+    disputed: List[Dict[str, Any]],
+    w: int,
+    h: int,
+    model: str,
+    png: bytes,
+    raw: Path,
+    force: bool,
+) -> List[Dict[str, Any]]:
+    """Run chunked component adjudication for disputed A/B items and deduplicate finals."""
+    for k, d in enumerate(disputed):
+        d["did"] = f"D{k + 1}"
+    agreed_g = [comp_to_g(c, f"F{k + 1}") for k, c in enumerate(finals)]
+    disp_g = []
+    for d in disputed:
+        e: Dict[str, Any] = {"item_id": d["did"], "why": d["why"]}
+        if d["a"]:
+            e["A"] = comp_to_g(d["a"], "A")
+        if d["b"]:
+            e["B"] = comp_to_g(d["b"], "B")
+        disp_g.append(e)
+
+    decisions: List[AdjItem] = []
+    for c0 in range(0, len(disp_g), 20):
+        chunk = disp_g[c0 : c0 + 20]
+        ids = {e["item_id"] for e in chunk}
+        prompt = ADJ_PROMPT.format(
+            w=w, h=h, model=model, pin_table=PIN_TABLE,
+            agreed=json.dumps(agreed_g, separators=(",", ":")),
+            disputed=json.dumps(chunk, separators=(",", ":")),
+        )
+        got: List[AdjItem] = []
+        for attempt, adj_th in enumerate(("high", "medium")):
+            adj: AdjLabels = cached(
+                raw / f"adj_comp_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json",
+                AdjLabels,
+                lambda prompt=prompt, adj_th=adj_th: _ask(prompt, png, AdjLabels, thinking=adj_th),
+                force,
+            )
+            got = adj.decisions
+            kept = [x.component for x in got if x.keep and x.component]
+            bad_pins = len(kept) >= 2 and sum(not c.pins for c in kept) > 0.3 * len(kept)
+            if len(ids & {x.item_id for x in got}) >= 0.8 * len(ids) and not bad_pins:
+                break
+            _stat("adj_incomplete_retry")
+        decisions += got
+
+    dec = {x.item_id: x for x in decisions}
+    for d in disputed:
+        x = dec.get(d["did"])
+        if x is None:
+            src = d["a"] or d["b"]
+            m = avg_comp(d["a"], d["b"]) if (d["a"] and d["b"]) else dict(src)
+            m["agreed_by"] = "both_unresolved" if (d["a"] and d["b"]) else ("A" if d["a"] else "B") + "_unadjudicated"
+            m["confidence"] = "low"
+            m["_src_ids"] = {k2: d[k2.lower()]["src_id"] for k2 in ("A", "B") if d[k2.lower()]}
+            finals.append(m)
+            continue
+        if not x.keep or x.component is None:
+            continue
+        m = comp_from_g(x.component, "adj")
+        if m is None:
+            continue
+        m["agreed_by"] = "adjudicated" if (d["a"] and d["b"]) else ("A" if d["a"] else "B")
+        m["adjudication"] = {"why": d["why"]}
+        m["_src_ids"] = {k2: d[k2.lower()]["src_id"] for k2 in ("A", "B") if d[k2.lower()]}
+        if m["agreed_by"] in ("A", "B") and m["confidence"] == "high":
+            m["confidence"] = "medium"
+        finals.append(m)
+    for x in decisions:
+        if x.item_id.upper().startswith("NEW") and x.keep and x.component:
+            m = comp_from_g(x.component, "adj")
+            if m:
+                m["agreed_by"] = "adjudicator_added"
+                m["confidence"] = "low" if m["confidence"] == "low" else "medium"
+                m["_src_ids"] = {}
+                finals.append(m)
+
+    dedup: List[Dict[str, Any]] = []
+    for c in finals:
+        if any(iou(c["bbox_norm"], o["bbox_norm"]) > 0.6 and fam(c["type"]) == fam(o["type"]) for o in dedup):
+            continue
+        dedup.append(c)
+    return dedup
+
+
+def _merge_and_adjudicate_components(
+    ca: List[Dict[str, Any]],
+    cb: List[Dict[str, Any]],
+    aspect: float,
+    w: int,
+    h: int,
+    model: str,
+    png: bytes,
+    raw: Path,
+    force: bool,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
+    """Match pass A/B components, merge unanimous items, and adjudicate disputes."""
     pairs, ua, ub = match_items(ca, cb, aspect)
     finals: List[Dict[str, Any]] = []
-    disputed: List[Dict[str, Any]] = []  # {did, a, b, why}
+    disputed: List[Dict[str, Any]] = []
     for i, j in pairs:
         why = disagreement(ca[i], cb[j])
         if why:
@@ -757,91 +847,18 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
     for j in ub:
         disputed.append({"a": None, "b": cb[j], "why": ["only B"]})
 
-    adj_used = False
     if disputed:
-        adj_used = True
-        for k, d in enumerate(disputed):
-            d["did"] = f"D{k + 1}"
-        agreed_g = [comp_to_g(c, f"F{k + 1}") for k, c in enumerate(finals)]
-        disp_g = []
-        for d in disputed:
-            e: Dict[str, Any] = {"item_id": d["did"], "why": d["why"]}
-            if d["a"]:
-                e["A"] = comp_to_g(d["a"], "A")
-            if d["b"]:
-                e["B"] = comp_to_g(d["b"], "B")
-            disp_g.append(e)
-        # chunks of <= 20 disputed items; a reply that skips items is re-asked once
-        decisions: List[AdjItem] = []
-        CH = 20
-        for c0 in range(0, len(disp_g), CH):
-            chunk = disp_g[c0:c0 + CH]
-            ids = {e["item_id"] for e in chunk}
-            prompt = ADJ_PROMPT.format(w=w, h=h, model=model, pin_table=PIN_TABLE,
-                                       agreed=json.dumps(agreed_g, separators=(",", ":")),
-                                       disputed=json.dumps(chunk, separators=(",", ":")))
-            got: List[AdjItem] = []
-            for attempt, adj_th in enumerate(("high", "medium")):
-                adj: AdjLabels = cached(raw / f"adj_comp_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json", AdjLabels,
-                                        lambda prompt=prompt, adj_th=adj_th: _ask(prompt, png, AdjLabels, thinking=adj_th), force)
-                got = adj.decisions
-                kept = [x.component for x in got if x.keep and x.component]
-                bad_pins = len(kept) >= 2 and sum(not c.pins for c in kept) > 0.3 * len(kept)
-                if len(ids & {x.item_id for x in got}) >= 0.8 * len(ids) and not bad_pins:
-                    break
-                _stat("adj_incomplete_retry")
-            decisions += got
-        dec = {x.item_id: x for x in decisions}
-        for d in disputed:
-            x = dec.get(d["did"])
-            if x is None:
-                # no decision: keep (low confidence) - both passes saw it, or a single pass with a high-confidence read
-                src = d["a"] or d["b"]
-                m = avg_comp(d["a"], d["b"]) if (d["a"] and d["b"]) else dict(src)
-                m["agreed_by"] = "both_unresolved" if (d["a"] and d["b"]) else ("A" if d["a"] else "B") + "_unadjudicated"
-                m["confidence"] = "low"
-                m["_src_ids"] = {k2: d[k2.lower()]["src_id"] for k2 in ("A", "B") if d[k2.lower()]}
-                finals.append(m)
-                continue
-            if not x.keep or x.component is None:
-                continue
-            m = comp_from_g(x.component, "adj")
-            if m is None:
-                continue
-            m["agreed_by"] = "adjudicated" if (d["a"] and d["b"]) else ("A" if d["a"] else "B")
-            m["adjudication"] = {"why": d["why"]}
-            m["_src_ids"] = {k2: d[k2.lower()]["src_id"] for k2 in ("A", "B") if d[k2.lower()]}
-            if m["agreed_by"] in ("A", "B") and m["confidence"] == "high":
-                m["confidence"] = "medium"
-            finals.append(m)
-        for x in decisions:
-            if x.item_id.upper().startswith("NEW") and x.keep and x.component:
-                m = comp_from_g(x.component, "adj")
-                if m:
-                    m["agreed_by"] = "adjudicator_added"
-                    m["confidence"] = "low" if m["confidence"] == "low" else "medium"
-                    m["_src_ids"] = {}
-                    finals.append(m)
-        # remove adjudicator-created duplicates of agreed parts
-        dedup: List[Dict[str, Any]] = []
-        for c in finals:
-            if any(iou(c["bbox_norm"], o["bbox_norm"]) > 0.6 and fam(c["type"]) == fam(o["type"]) for o in dedup):
-                continue
-            dedup.append(c)
-        finals = dedup
+        finals = _adjudicate_disputed_components(finals, disputed, w, h, model, png, raw, force)
+        return finals, disputed, True
+    return finals, disputed, False
 
-    # zoomed verification
-    for k, c in enumerate(finals):
-        c.setdefault("verify", None)
-    zoom_list = [(k, c) for k, c in enumerate(finals) if needs_zoom(c) and (not c.get("pins") or not (c["is_partial_on_border"] and c["type"] not in TX_TYPES))]
-    if zoom_list:
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            list(ex.map(lambda kc: zoom_verify(tile, img, kc[1], _zoom_key(kc[1]), raw, force), zoom_list))
-    finals = [c for c in finals if not c.get("_drop")]
-    for c in finals:
-        c["pins"] = dedupe_pins(c["pins"])
 
-    # stable final ids (reading order)
+def _assign_final_component_ids(
+    finals: List[Dict[str, Any]],
+    ca: List[Dict[str, Any]],
+    cb: List[Dict[str, Any]],
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, str], Dict[str, str]]:
+    """Sort components in reading order, assign stable `E1..En` IDs, and map pass A/B IDs."""
     finals.sort(key=lambda c: (round(center(c["bbox_norm"])[1] * 20), center(c["bbox_norm"])[0]))
     by_id: Dict[str, Dict[str, Any]] = {}
     map_a: Dict[str, str] = {}
@@ -854,16 +871,33 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
             map_a[s["A"]] = c["id"]
         if "B" in s:
             map_b[s["B"]] = c["id"]
-    # map pass items that were adjudicated away/new by geometry (best IoU same family)
-    for src, comps_src, mp in (("A", ca, map_a), ("B", cb, map_b)):
+    for comps_src, mp in ((ca, map_a), (cb, map_b)):
         for x in comps_src:
             if x["src_id"] in mp:
                 continue
             best = max(finals, key=lambda c: iou(c["bbox_norm"], x["bbox_norm"]), default=None)
             if best is not None and iou(best["bbox_norm"], x["bbox_norm"]) > 0.4:
                 mp[x["src_id"]] = best["id"]
+    return by_id, map_a, map_b
 
-    # nets
+
+def _resolve_tile_nets(
+    A: CompLabels,
+    B: CompLabels,
+    ca: List[Dict[str, Any]],
+    cb: List[Dict[str, Any]],
+    map_a: Dict[str, str],
+    map_b: Dict[str, str],
+    by_id: Dict[str, Dict[str, Any]],
+    finals: List[Dict[str, Any]],
+    w: int,
+    h: int,
+    model: str,
+    png: bytes,
+    raw: Path,
+    force: bool,
+) -> Tuple[List[Dict[str, Any]], str, float]:
+    """Map pass A/B nets onto final components and adjudicate partition disagreements."""
     na = map_nets(A.nets, {x["src_id"]: x for x in ca}, map_a, by_id)
     nb = map_nets(B.nets, {x["src_id"]: x for x in cb}, map_b, by_id)
     pa, pb = pin_partition(na), pin_partition(nb)
@@ -874,24 +908,114 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
         nets, net_src = na, "both"
     else:
         comps_g = [comp_to_g(c, c["id"]) for c in finals]
-        prompt = NET_ADJ_PROMPT.format(w=w, h=h, model=model, comps=json.dumps(comps_g, separators=(",", ":")),
-                                       a=json.dumps(na, separators=(",", ":")), b=json.dumps(nb, separators=(",", ":")))
+        prompt = NET_ADJ_PROMPT.format(
+            w=w, h=h, model=model,
+            comps=json.dumps(comps_g, separators=(",", ":")),
+            a=json.dumps(na, separators=(",", ":")),
+            b=json.dumps(nb, separators=(",", ":")),
+        )
         valid = {f"{c['id']}.{p['name']}" for c in finals for p in c["pins"]}
         nets = []
         for attempt, net_th in enumerate(("high", "medium")):
-            no: NetsOut = cached(raw / f"adj_nets_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json", NetsOut,
-                                 lambda net_th=net_th: _ask(prompt, png, NetsOut, thinking=net_th), force)
+            no: NetsOut = cached(
+                raw / f"adj_nets_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json",
+                NetsOut,
+                lambda net_th=net_th: _ask(prompt, png, NetsOut, thinking=net_th),
+                force,
+            )
             nets = merge_overlapping([sorted({m for m in n.members if m in valid}) for n in no.nets])
             if nets or len(finals) < 4:
                 break
             _stat("adj_nets_empty_retry")
         net_src = "adjudicated"
-    nets_out = [{"net_id": f"N{k + 1}", "members": n} for k, n in enumerate(nets)]
+    return [{"net_id": f"N{k + 1}", "members": n} for k, n in enumerate(nets)], net_src, jacc
 
-    # texts
-    ta = [_text_from_g(t, "A") for t in res["text_a"].texts]
-    tb = [_text_from_g(t, "B") for t in res["text_b"].texts]
-    ta, tb = [t for t in ta if t], [t for t in tb if t]
+
+def _adjudicate_disputed_texts(
+    tdisp: List[Dict[str, Any]],
+    w: int,
+    h: int,
+    model: str,
+    png: bytes,
+    raw: Path,
+    force: bool,
+) -> List[Dict[str, Any]]:
+    """Run chunked Gemini adjudication for disputed A/B text detections."""
+    items = []
+    for k, d in enumerate(tdisp):
+        d["tid"] = f"T{k + 1}"
+        e: Dict[str, Any] = {"item_id": d["tid"]}
+        for s in ("a", "b"):
+            if d[s]:
+                e[s.upper()] = {
+                    "text": d[s]["text"],
+                    "box_2d": to_g_box(d[s]["bbox_norm"]),
+                    "orientation": d[s]["orientation"],
+                    "category": d[s]["category"],
+                }
+        items.append(e)
+
+    decisions_t: List[AdjText] = []
+    for c0 in range(0, len(items), 40):
+        chunk = items[c0 : c0 + 40]
+        ids = {e["item_id"] for e in chunk}
+        prompt = TEXT_ADJ_PROMPT.format(w=w, h=h, model=model, items=json.dumps(chunk, ensure_ascii=False, separators=(",", ":")))
+        got_t: List[AdjText] = []
+        for attempt in range(2):
+            tadj: AdjTexts = cached(
+                raw / f"adj_text_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json",
+                AdjTexts,
+                lambda prompt=prompt: _ask(prompt, png, AdjTexts, thinking="medium"),
+                force,
+            )
+            got_t = tadj.decisions
+            if len(ids & {x.item_id for x in got_t}) >= 0.8 * len(ids):
+                break
+            _stat("adj_text_incomplete_retry")
+        decisions_t += got_t
+
+    dec = {x.item_id: x for x in decisions_t}
+    resolved: List[Dict[str, Any]] = []
+    for d in tdisp:
+        x = dec.get(d["tid"])
+        if x is None:
+            src = d["a"] or d["b"]
+            t = dict(src)
+            t["agreed_by"] = ("A" if d["a"] else "B") + "_unadjudicated"
+            t["confidence"] = "low"
+            if d["a"] and d["b"]:
+                t["readings"] = [d["a"]["text"], d["b"]["text"]]
+            resolved.append(t)
+            continue
+        if not x.keep or x.text is None:
+            continue
+        t = _text_from_g(x.text, "adj")
+        if not t:
+            continue
+        both = d["a"] is not None and d["b"] is not None
+        t["agreed_by"] = "adjudicated" if both else ("A" if d["a"] else "B")
+        agree_one = any(d[s] and norm_txt(d[s]["text"]) == norm_txt(t["text"]) for s in ("a", "b"))
+        t["confidence"] = "medium" if agree_one else "low"
+        if both:
+            t["readings"] = [d["a"]["text"], d["b"]["text"]]
+        resolved.append(t)
+    return resolved
+
+
+def _merge_and_link_texts(
+    res: Dict[str, Any],
+    finals: List[Dict[str, Any]],
+    aspect: float,
+    w: int,
+    h: int,
+    model: str,
+    png: bytes,
+    raw: Path,
+    force: bool,
+) -> Tuple[List[Dict[str, Any]], int, int, int]:
+    """Merge A/B text passes, adjudicate disputes, deduplicate, order, and link to components."""
+    ta = [t for t in (_text_from_g(t, "A") for t in res["text_a"].texts) if t]
+    tb = [t for t in (_text_from_g(t, "B") for t in res["text_b"].texts) if t]
     tpairs, tua, tub = match_items(ta, tb, aspect, same_family_only=False)
     texts: List[Dict[str, Any]] = []
     tdisp: List[Dict[str, Any]] = []
@@ -911,54 +1035,10 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
         tdisp.append({"a": ta[i], "b": None})
     for j in tub:
         tdisp.append({"a": None, "b": tb[j]})
+
     if tdisp:
-        items = []
-        for k, d in enumerate(tdisp):
-            d["tid"] = f"T{k + 1}"
-            e: Dict[str, Any] = {"item_id": d["tid"]}
-            for s in ("a", "b"):
-                if d[s]:
-                    e[s.upper()] = {"text": d[s]["text"], "box_2d": to_g_box(d[s]["bbox_norm"]), "orientation": d[s]["orientation"], "category": d[s]["category"]}
-            items.append(e)
-        decisions_t: List[AdjText] = []
-        CHT = 40
-        for c0 in range(0, len(items), CHT):
-            chunk = items[c0:c0 + CHT]
-            ids = {e["item_id"] for e in chunk}
-            prompt = TEXT_ADJ_PROMPT.format(w=w, h=h, model=model, items=json.dumps(chunk, ensure_ascii=False, separators=(",", ":")))
-            got_t: List[AdjText] = []
-            for attempt in range(2):
-                tadj: AdjTexts = cached(raw / f"adj_text_{_h(prompt)}{'_r' + str(attempt) if attempt else ''}.json", AdjTexts,
-                                        lambda prompt=prompt: _ask(prompt, png, AdjTexts, thinking="medium"), force)
-                got_t = tadj.decisions
-                if len(ids & {x.item_id for x in got_t}) >= 0.8 * len(ids):
-                    break
-                _stat("adj_text_incomplete_retry")
-            decisions_t += got_t
-        dec = {x.item_id: x for x in decisions_t}
-        for d in tdisp:
-            x = dec.get(d["tid"])
-            if x is None:
-                src = d["a"] or d["b"]
-                t = dict(src)
-                t["agreed_by"] = ("A" if d["a"] else "B") + "_unadjudicated"
-                t["confidence"] = "low"
-                if d["a"] and d["b"]:
-                    t["readings"] = [d["a"]["text"], d["b"]["text"]]
-                texts.append(t)
-                continue
-            if not x.keep or x.text is None:
-                continue
-            t = _text_from_g(x.text, "adj")
-            if not t:
-                continue
-            both = d["a"] is not None and d["b"] is not None
-            t["agreed_by"] = "adjudicated" if both else ("A" if d["a"] else "B")
-            agree_one = any(d[s] and norm_txt(d[s]["text"]) == norm_txt(t["text"]) for s in ("a", "b"))
-            t["confidence"] = "medium" if agree_one else "low"
-            if both:
-                t["readings"] = [d["a"]["text"], d["b"]["text"]]
-            texts.append(t)
+        texts.extend(_adjudicate_disputed_texts(tdisp, w, h, model, png, raw, force))
+
     dedup_t: List[Dict[str, Any]] = []
     for t in texts:
         if any(iou(t["bbox_norm"], o["bbox_norm"]) > 0.6 and norm_txt(t["text"]) == norm_txt(o["text"]) for o in dedup_t):
@@ -969,8 +1049,50 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
         t["id"] = f"T{k + 1}"
         t.pop("src", None)
     link_texts(texts, finals, aspect)
+    return texts, len(ta), len(tb), len(tdisp)
 
-    # junctions / crossings: keep A∪B with dedup; confidence by agreement
+
+def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False) -> Dict[str, Any]:
+    import cv2
+
+    tid = tile["tile_id"]
+    final_p = OUT / "labels" / f"{tid}.json"
+    if final_p.exists() and not force and not rebuild:
+        return {"tile_id": tid, "cached": True}
+    raw = OUT / "raw" / tid
+    raw.mkdir(parents=True, exist_ok=True)
+    png = _tile_png(tile)
+    img = cv2.imread(str(REPO / tile["repo_image_path"]))
+    h, w = img.shape[:2]
+    aspect = w / h
+    model = tile.get("model_name", "vintage")
+    t0 = time.time()
+
+    res = _run_dual_label_passes(tile, png, w, h, model, raw, force)
+    A: CompLabels = res["comp_a"]
+    B: CompLabels = res["comp_b"]
+    ca = [x for x in (comp_from_g(c, "A") for c in A.components) if x]
+    cb = [x for x in (comp_from_g(c, "B") for c in B.components) if x]
+    finals, disputed, adj_used = _merge_and_adjudicate_components(ca, cb, aspect, w, h, model, png, raw, force)
+
+    for c in finals:
+        c.setdefault("verify", None)
+    zoom_list = [
+        (k, c) for k, c in enumerate(finals)
+        if needs_zoom(c) and (not c.get("pins") or not (c["is_partial_on_border"] and c["type"] not in TX_TYPES))
+    ]
+    if zoom_list:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            list(ex.map(lambda kc: zoom_verify(tile, img, kc[1], _zoom_key(kc[1]), raw, force), zoom_list))
+    finals = [c for c in finals if not c.get("_drop")]
+    for c in finals:
+        c["pins"] = dedupe_pins(c["pins"])
+
+    by_id, map_a, map_b = _assign_final_component_ids(finals, ca, cb)
+    nets_out, net_src, jacc = _resolve_tile_nets(
+        A, B, ca, cb, map_a, map_b, by_id, finals, w, h, model, png, raw, force
+    )
+    texts, n_ta, n_tb, n_tdisp = _merge_and_link_texts(res, finals, aspect, w, h, model, png, raw, force)
     junctions = merge_points(A.junction_dots_yx, B.junction_dots_yx, aspect)
     crossings = merge_points(A.crossings_yx, B.crossings_yx, aspect)
 
@@ -995,8 +1117,8 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
             "n_zoom": len(zoom_list),
             "zoom_corrected": sum(1 for c in finals if (c.get("verify") or {}).get("result", "").startswith("corrected")),
             "zoom_rejected": sum(1 for c in zoom_list if c[1].get("_drop")),
-            "n_text_a": len(ta), "n_text_b": len(tb), "n_text_agreed": sum(1 for t in texts if t["agreed_by"] == "both"),
-            "n_text_disputed": len(tdisp), "net_source": net_src, "net_pair_jaccard_ab": round(jacc, 3),
+            "n_text_a": n_ta, "n_text_b": n_tb, "n_text_agreed": sum(1 for t in texts if t["agreed_by"] == "both"),
+            "n_text_disputed": n_tdisp, "net_source": net_src, "net_pair_jaccard_ab": round(jacc, 3),
             "seconds": round(time.time() - t0, 1),
         },
     }
@@ -1004,8 +1126,10 @@ def label_tile(tile: Dict[str, Any], force: bool = False, rebuild: bool = False)
     tmp = final_p.with_suffix(".tmp")
     tmp.write_text(json.dumps(label, indent=1, ensure_ascii=False))
     tmp.replace(final_p)
-    return {"tile_id": tid, "cached": False, "n_comp": len(finals), "n_text": len(texts), "n_nets": len(nets_out),
-            "disputed": len(disputed), "zoom": len(zoom_list), "net_src": net_src, "sec": label["audit"]["seconds"]}
+    return {
+        "tile_id": tid, "cached": False, "n_comp": len(finals), "n_text": len(texts), "n_nets": len(nets_out),
+        "disputed": len(disputed), "zoom": len(zoom_list), "net_src": net_src, "sec": label["audit"]["seconds"],
+    }
 
 
 def _zoom_key(c: Dict[str, Any]) -> str:
@@ -1094,9 +1218,6 @@ def held_out_ids(tiles: List[Dict[str, Any]]) -> Dict[str, str]:
 # ---------------------------------------------------------------------------
 # Exporters
 # ---------------------------------------------------------------------------
-
-def _sha(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
 def to_oracle(label: Dict[str, Any]) -> Dict[str, Any]:

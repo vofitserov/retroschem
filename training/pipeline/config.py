@@ -6,11 +6,21 @@ evaluation exclusions.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.common.dataset_registry import (
+    BRAND_ORDER,
+    BRAND_ORIGINS,
+    CANONICAL_BRAND_NAMES,
+    DATASET_META,
+    DATASET_ORDER,
+    REAL_DATASETS,
+    SYNTHETIC_DATASETS,
+    TEXT_CLASS_ID_TO_NAME,
+)
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 TRAINING_ROOT: Path = REPO_ROOT / "training"
@@ -26,35 +36,22 @@ DEFAULT_GEMINI_MODEL: str = os.environ.get("RETROSCHEM_GEMINI_MODEL", "gemini-4-
 # Brand & Vintage Schematic Model Registry
 # ---------------------------------------------------------------------------
 
-BRAND_REGISTRY: Dict[str, Dict[str, Any]] = {
-    "pioneer": {
-        "name": "Pioneer",
-        "origin": "real",
-        "description": "Pioneer SX-series vintage stereo receiver schematics (SX-550, SX-626, SX-727, SX-750, SX-780, SX-3700).",
-    },
-    "yamaha": {
-        "name": "Yamaha",
-        "origin": "real",
-        "description": "Yamaha CR-series Natural Sound stereo receiver schematics (CR-600, CR-620, CR-800, CR-1020).",
-    },
-    "toshiba": {
-        "name": "Toshiba",
-        "origin": "real",
-        "description": "Toshiba SA-series vintage stereo receiver schematics (SA-304, SA-400, SA-500, SA-725).",
-    },
-    "gemini_ic": {
-        "name": "Gemini Synthetic",
-        "origin": "synthetic",
-        "description": "Gemini AI-generated synthetic DIP/SIP multi-pin IC schematic tiles.",
-    },
-    "synthetic": {
-        "name": "Procedural Synthetic",
-        "origin": "synthetic",
-        "description": "Programmatically synthesized schematic scenes, specialist crystals/bridges/ports, and 5-class text tiles.",
-    },
+_BRAND_DESCRIPTIONS: Dict[str, str] = {
+    "pioneer": "Pioneer SX-series vintage stereo receiver schematics (SX-550, SX-626, SX-727, SX-750, SX-780, SX-3700).",
+    "yamaha": "Yamaha CR-series Natural Sound stereo receiver schematics (CR-600, CR-620, CR-800, CR-1020).",
+    "toshiba": "Toshiba SA-series vintage stereo receiver schematics (SA-304, SA-400, SA-500, SA-725).",
+    "gemini_ic": "Gemini AI-generated synthetic DIP/SIP multi-pin IC schematic tiles.",
+    "synthetic": "Programmatically synthesized schematic scenes, specialist crystals/bridges/ports, and 5-class text tiles.",
 }
 
-BRAND_ORDER: Tuple[str, ...] = ("pioneer", "yamaha", "toshiba", "gemini_ic", "synthetic")
+BRAND_REGISTRY: Dict[str, Dict[str, Any]] = {
+    brand_id: {
+        "name": CANONICAL_BRAND_NAMES[brand_id],
+        "origin": BRAND_ORIGINS[brand_id],
+        "description": _BRAND_DESCRIPTIONS.get(brand_id, CANONICAL_BRAND_NAMES[brand_id]),
+    }
+    for brand_id in BRAND_ORDER
+}
 
 SCHEMATIC_MODEL_NAMES: Dict[str, Tuple[str, str]] = {
     # schematic_id -> (canonical_brand, human_model_name)
@@ -179,119 +176,8 @@ def infer_brand_and_model(
 # Unified Dataset Registry (Real Schematics vs. Synthetic Datasets)
 # ---------------------------------------------------------------------------
 
-DATASET_REGISTRY: Dict[str, Dict[str, Any]] = {
-    # --- REAL-SCHEMATIC DATASETS (origin="real") ---
-    "tiles_1000_gt": {
-        "name": "1,000-Tile Audited GT",
-        "origin": "real",
-        "task": "pose",
-        "rel_dir": "sources/tile_labels",
-        "editable": True,
-        "description": (
-            "1,000 overlapping IC-safe tiles across all 14 vintage Pioneer, Yamaha, and Toshiba "
-            "schematics with 2-pass Gemini audits, zoom verification, 26-class YOLO-pose labels, "
-            "OCR text tokens, and net connectivity (900 train / 80 val / 20 held-out eval)."
-        ),
-    },
-    "multi_brand_tiles": {
-        "name": "Multi-Brand Real Tiles",
-        "origin": "real",
-        "task": "pose",
-        "rel_dir": "multi_brand_tiles",
-        "editable": True,
-        "description": (
-            "Real vintage receiver schematic tiles across Pioneer SX-550, Yamaha CR-620, "
-            "and Toshiba SA-725 with two-pass Gemini audits & distilled YOLO-pose labels."
-        ),
-    },
-    "gemini_ocr_dataset": {
-        "name": "Gemini OCR Ground Truth",
-        "origin": "real",
-        "task": "ocr",
-        "rel_dir": "sources/ocr_labels",
-        "editable": False,
-        "description": (
-            "Exhaustive two-pass Gemini OCR token boxes, horizontal/vertical orientations, "
-            "subscripts, and transcriptions across Pioneer, Yamaha & Toshiba tiles (plus 2 Gemini IC tiles)."
-        ),
-    },
-    "external_port_examples": {
-        "name": "External Port Examples",
-        "origin": "real",
-        "task": "external_ports",
-        "rel_dir": "benchmarks/external_ports",
-        "editable": True,
-        "description": (
-            "Curated real-schematic board-edge & dash-dot module terminal post ground truth "
-            "across Pioneer, Toshiba, and Yamaha (50 ports)."
-        ),
-    },
-    "self_improve_staging": {
-        "name": "Self-Improve Harvested Real",
-        "origin": "real",
-        "task": "pose",
-        "rel_dir": "staging",
-        "editable": True,
-        "description": (
-            "Teacher-verified real tiles and mined sheet-margin/connector hard negatives "
-            "staged by the autonomous self-improvement loop."
-        ),
-    },
-    # --- SYNTHETICALLY GENERATED DATASETS (origin="synthetic", kept separate!) ---
-    "gemini_ic_tiles": {
-        "name": "Gemini Synthetic IC Tiles",
-        "origin": "synthetic",
-        "task": "pose",
-        "rel_dir": "sources/synth_ic_tiles",
-        "editable": True,
-        "description": (
-            "12 Gemini AI-generated DIP/SIP multi-pin IC schematic tiles with structured JSON "
-            "annotations and distilled YOLO-pose labels."
-        ),
-    },
-    "synth_pose_circuits": {
-        "name": "Synthetic 26-Class Circuits",
-        "origin": "synthetic",
-        "task": "pose",
-        "rel_dir": "dataset_v7",
-        "editable": False,
-        "description": (
-            "Programmatically synthesized 26-class schematic scenes and specialist tiles "
-            "(crystals, 45° bridge diodes, external ports, variable passives, hard negatives)."
-        ),
-    },
-    "synth_text_tiles": {
-        "name": "Synthetic 5-Class Text Tiles",
-        "origin": "synthetic",
-        "task": "text_det",
-        "rel_dir": "dataset_text",
-        "editable": False,
-        "description": (
-            "2,000 synthetically rendered vintage schematic text tiles with 5-class YOLO-Text "
-            "boxes (text_H, text_V, text_sub_H, text_sub_V, text_prose)."
-        ),
-    },
-}
-
-DATASET_ORDER: Tuple[str, ...] = (
-    # Real datasets first
-    "tiles_1000_gt",
-    "multi_brand_tiles",
-    "gemini_ocr_dataset",
-    "external_port_examples",
-    "self_improve_staging",
-    # Synthetic datasets cleanly separated
-    "gemini_ic_tiles",
-    "synth_pose_circuits",
-    "synth_text_tiles",
-)
-
-REAL_DATASETS: Tuple[str, ...] = tuple(
-    ds for ds in DATASET_ORDER if DATASET_REGISTRY[ds]["origin"] == "real"
-)
-SYNTHETIC_DATASETS: Tuple[str, ...] = tuple(
-    ds for ds in DATASET_ORDER if DATASET_REGISTRY[ds]["origin"] == "synthetic"
-)
+# Canonical dataset registry sourced directly from `backend.common.dataset_registry`
+DATASET_REGISTRY: Dict[str, Dict[str, Any]] = DATASET_META
 
 
 # ---------------------------------------------------------------------------

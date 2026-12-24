@@ -7,7 +7,6 @@ ingestion, post-build dataset auditing, and `data.yaml` emission for `build_symb
 from __future__ import annotations
 
 from collections import Counter
-import hashlib
 import json
 import math
 import os
@@ -33,6 +32,7 @@ from backend.vision_model.schema import (
 )
 from training.pipeline.config import load_all_exclusions, resolve_data_path as _resolve_data_path
 from training.pipeline.golden_eval import load_golden_exclusions
+from training.pipeline.utils import sha256_file as _sha256_file
 from training.datagen.build_symbol_pose_labels import (
     _box_overlap_min_frac,
     _format_yolo_line,
@@ -59,13 +59,6 @@ from training.datagen.build_symbol_pose_specialists_ports_hn import (
 # ---------------------------------------------------------------------------
 # Hashing & Strict Zero-Leakage Guards
 # ---------------------------------------------------------------------------
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _is_rect_blocked(sc: str, xyxy: Sequence[float], blocked_rects: Dict[str, List[Tuple[int, int, int, int]]]) -> bool:

@@ -14,7 +14,6 @@ Reused by `training/datagen/build_text_boxes.py` (the canonical leak-free text-b
 from __future__ import annotations
 
 from collections import Counter
-import hashlib
 import math
 import os
 from pathlib import Path
@@ -30,6 +29,8 @@ from PIL import Image, ImageDraw, ImageFont
 REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from training.pipeline.utils import sha256_file as _sha256_file
 
 from backend.ocr.schematic_ocr_engine import (
     NUM_TEXT_CLASSES,
@@ -925,13 +926,6 @@ def _generate_one_synth_tile(args: Tuple[int, int, str]) -> Tuple[str, np.ndarra
 # ---------------------------------------------------------------------------
 # Strict Zero-Leakage Auditor (Golden Eval + 10 Frozen Gemini Val Tiles)
 # ---------------------------------------------------------------------------
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def load_zero_leakage_exclusions(gemini_dir: Path) -> Dict[str, Any]:

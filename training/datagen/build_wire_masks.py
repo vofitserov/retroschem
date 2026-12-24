@@ -34,14 +34,14 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import datetime as _dt
-import hashlib
+import inspect
 import json
 import math
 import os
 from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -50,17 +50,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from training.pipeline.config import load_all_exclusions
-
-WIRE_FIELD_CHANNELS: Tuple[str, ...] = (
-    "wire_H",
-    "wire_V",
-    "wire_diag",
-    "junction",
-    "crossing",
-    "non_wire_outline",
+from backend.vision_model.wire_field_infer import (
+    COMP_BODY_EXCLUDED_TYPES,
+    NUM_WIRE_FIELD_CHANNELS,
+    WIRE_FIELD_CHANNELS,
 )
-NUM_WIRE_FIELD_CHANNELS: int = len(WIRE_FIELD_CHANNELS)
+from training.pipeline.config import load_all_exclusions
+from training.pipeline.utils import sha256_file as _sha256_file
 
 SHIFT_TILE_FILES: Tuple[str, ...] = (
     "pioneer_tr_h01_ha1137_left.png",
@@ -112,10 +108,6 @@ _GT_TYPE_MAP: Dict[str, str] = {
     "switch": "switch",
     "other": "other",
 }
-
-COMP_BODY_EXCLUDED_TYPES: frozenset[str] = frozenset(
-    {"gnd", "junction", "crossing", "ext_port", "ic_pin", "cap_plus"}
-)
 
 
 # ---------------------------------------------------------------------------
@@ -201,14 +193,6 @@ def resolve_repo_path(rel: str | Path, *, data_root: Optional[Path] = None) -> P
         if cand.exists():
             return cand
     return roots[0] / p
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _infer_schematic_id_from_str(s: str) -> str:
@@ -379,6 +363,102 @@ def _infer_pin_side(px: float, py: float, bx: float, by: float, bw: float, bh: f
     return "T" if dy < 0 else "B"
 
 
+def _parse_gt_components(gt_data: Dict[str, Any], h: int, w: int) -> Tuple[List[Any], Dict[str, Dict[str, Any]]]:
+    """Parse GT component dicts into Stage 1 `Element` objects and pin metadata."""
+    from backend.recognition.core.types import Element, Pin
+
+    elements: List[Element] = []
+    comp_meta: Dict[str, Dict[str, Any]] = {}
+    for c in gt_data.get("components") or ():
+        cid = str(c.get("id") or "").strip()
+        raw_t = str(c.get("type") or "other").strip().lower()
+        ctype = _GT_TYPE_MAP.get(raw_t, raw_t)
+        bn = c.get("bbox_norm")
+        if not cid or not isinstance(bn, list) or len(bn) != 4:
+            continue
+        x1, y1 = float(min(bn[0], bn[2])) * w, float(min(bn[1], bn[3])) * h
+        x2, y2 = float(max(bn[0], bn[2])) * w, float(max(bn[1], bn[3])) * h
+        bx, by = max(0, int(round(x1))), max(0, int(round(y1)))
+        bw, bh = max(2, int(round(x2 - x1))), max(2, int(round(y2 - y1)))
+        cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+
+        pins: List[Pin] = []
+        gt_pins_xy: Dict[str, Tuple[float, float]] = {}
+        for p in c.get("pins") or ():
+            if p.get("x_norm") is None or p.get("y_norm") is None:
+                continue
+            pname = str(p.get("name") or "").strip() or f"p{len(pins)}"
+            px, py = float(p["x_norm"]) * w, float(p["y_norm"]) * h
+            side = "C" if ctype == "ext_port" else _infer_pin_side(px, py, x1, y1, max(1.0, x2 - x1), max(1.0, y2 - y1))
+            pins.append(Pin(name=pname, x=px, y=py, side=side, source="vision"))
+            gt_pins_xy[pname] = (px, py)
+
+        elements.append(
+            Element(
+                id=cid,
+                comp_type=ctype,
+                bbox=(bx, by, bw, bh),
+                cx=cx,
+                cy=cy,
+                rotation="R90" if bw >= bh else "R0",
+                confidence=0.95,
+                pins=pins,
+                extras={"source": "gt_distill"},
+            )
+        )
+        comp_meta[cid] = {"comp_type": ctype, "pins": gt_pins_xy, "cx": cx, "cy": cy}
+    return elements, comp_meta
+
+
+def _parse_gt_text_tokens(gt_data: Dict[str, Any], h: int, w: int) -> List[Any]:
+    """Parse GT text annotations into `AnnotatedTextToken` instances."""
+    from backend.recognition.core.vector_graph import AnnotatedTextToken
+
+    cat_to_role = {
+        "refdes": "refdes",
+        "value": "value",
+        "part_number": "part_number",
+        "net-label": "net",
+        "net_label": "net",
+        "voltage": "net",
+    }
+    ocr_tokens: List[AnnotatedTextToken] = []
+    for t in gt_data.get("texts") or ():
+        bn = t.get("bbox_norm")
+        txt = str(t.get("text") or "").strip()
+        if not txt or not isinstance(bn, list) or len(bn) != 4:
+            continue
+        tx1 = max(0, int(round(float(min(bn[0], bn[2])) * w)))
+        ty1 = max(0, int(round(float(min(bn[1], bn[3])) * h)))
+        tx2 = min(w, int(round(float(max(bn[0], bn[2])) * w)))
+        ty2 = min(h, int(round(float(max(bn[1], bn[3])) * h)))
+        if tx2 <= tx1 + 2 or ty2 <= ty1 + 2:
+            continue
+        role = cat_to_role.get(str(t.get("category") or "other").strip().lower(), "other")
+        ocr_tokens.append(
+            AnnotatedTextToken(
+                text=txt,
+                raw_text=txt,
+                cx=0.5 * (tx1 + tx2),
+                cy=0.5 * (ty1 + ty2),
+                bbox=(tx1, ty1, tx2 - tx1, ty2 - ty1),
+                score=0.95,
+                role=role,
+            )
+        )
+    return ocr_tokens
+
+
+def _parse_gt_point_list(items: Sequence[Dict[str, Any]], w: int, h: int) -> List[Tuple[float, float, float]]:
+    out: List[Tuple[float, float, float]] = []
+    for item in items:
+        if item.get("x_norm") is None or item.get("y_norm") is None:
+            continue
+        conf = 0.95 if str(item.get("agreed_by") or "").lower() == "both" else 0.55
+        out.append((float(item["x_norm"]) * w, float(item["y_norm"]) * h, conf))
+    return out
+
+
 def _gt_json_to_elements_and_tokens(
     gt_data: Dict[str, Any],
     h: int,
@@ -391,119 +471,10 @@ def _gt_json_to_elements_and_tokens(
     Dict[str, Dict[str, Any]],
 ]:
     """Convert a `tiles_1000_gt/labels/*.json` payload into Stage 1 inputs."""
-    from backend.recognition.core.types import Element, Pin
-    from backend.recognition.core.vector_graph import AnnotatedTextToken
-
-    elements: List[Element] = []
-    comp_meta: Dict[str, Dict[str, Any]] = {}
-
-    for c in gt_data.get("components") or ():
-        cid = str(c.get("id") or "").strip()
-        raw_t = str(c.get("type") or "other").strip().lower()
-        ctype = _GT_TYPE_MAP.get(raw_t, raw_t)
-        bn = c.get("bbox_norm")
-        if not cid or not isinstance(bn, list) or len(bn) != 4:
-            continue
-        x1 = float(min(bn[0], bn[2])) * w
-        y1 = float(min(bn[1], bn[3])) * h
-        x2 = float(max(bn[0], bn[2])) * w
-        y2 = float(max(bn[1], bn[3])) * h
-        bx = max(0, int(round(x1)))
-        by = max(0, int(round(y1)))
-        bw = max(2, int(round(x2 - x1)))
-        bh = max(2, int(round(y2 - y1)))
-        cx = 0.5 * (x1 + x2)
-        cy = 0.5 * (y1 + y2)
-        rot = "R90" if bw >= bh else "R0"
-
-        pins: List[Pin] = []
-        gt_pins_xy: Dict[str, Tuple[float, float]] = {}
-        for p in c.get("pins") or ():
-            if p.get("x_norm") is None or p.get("y_norm") is None:
-                continue
-            pname = str(p.get("name") or "").strip() or f"p{len(pins)}"
-            px = float(p["x_norm"]) * w
-            py = float(p["y_norm"]) * h
-            side = "C" if ctype == "ext_port" else _infer_pin_side(px, py, x1, y1, max(1.0, x2 - x1), max(1.0, y2 - y1))
-            pins.append(
-                Pin(
-                    name=pname,
-                    x=px,
-                    y=py,
-                    side=side,
-                    source="vision",
-                )
-            )
-            gt_pins_xy[pname] = (px, py)
-
-        el = Element(
-            id=cid,
-            comp_type=ctype,
-            bbox=(bx, by, bw, bh),
-            cx=cx,
-            cy=cy,
-            rotation=rot,
-            confidence=0.95,
-            pins=pins,
-            extras={"source": "gt_distill"},
-        )
-        elements.append(el)
-        comp_meta[cid] = {
-            "comp_type": ctype,
-            "pins": gt_pins_xy,
-            "cx": cx,
-            "cy": cy,
-        }
-
-    # Texts -> AnnotatedTextToken
-    ocr_tokens: List[AnnotatedTextToken] = []
-    cat_to_role = {
-        "refdes": "refdes",
-        "value": "value",
-        "part_number": "part_number",
-        "net-label": "net",
-        "net_label": "net",
-        "voltage": "net",
-    }
-    for t in gt_data.get("texts") or ():
-        bn = t.get("bbox_norm")
-        txt = str(t.get("text") or "").strip()
-        if not txt or not isinstance(bn, list) or len(bn) != 4:
-            continue
-        tx1 = max(0, int(round(float(min(bn[0], bn[2])) * w)))
-        ty1 = max(0, int(round(float(min(bn[1], bn[3])) * h)))
-        tx2 = min(w, int(round(float(max(bn[0], bn[2])) * w)))
-        ty2 = min(h, int(round(float(max(bn[1], bn[3])) * h)))
-        if tx2 <= tx1 + 2 or ty2 <= ty1 + 2:
-            continue
-        cat = str(t.get("category") or "other").strip().lower()
-        role = cat_to_role.get(cat, "other")
-        ocr_tokens.append(
-            AnnotatedTextToken(
-                text=txt,
-                raw_text=txt,
-                cx=0.5 * (tx1 + tx2),
-                cy=0.5 * (ty1 + ty2),
-                bbox=(tx1, ty1, tx2 - tx1, ty2 - ty1),
-                score=0.95,
-                role=role,
-            )
-        )
-
-    gt_juncs: List[Tuple[float, float, float]] = []
-    for j in gt_data.get("junctions") or ():
-        if j.get("x_norm") is None or j.get("y_norm") is None:
-            continue
-        conf = 0.95 if str(j.get("agreed_by") or "").lower() == "both" else 0.55
-        gt_juncs.append((float(j["x_norm"]) * w, float(j["y_norm"]) * h, conf))
-
-    gt_cross: List[Tuple[float, float, float]] = []
-    for cr in gt_data.get("crossings") or ():
-        if cr.get("x_norm") is None or cr.get("y_norm") is None:
-            continue
-        conf = 0.95 if str(cr.get("agreed_by") or "").lower() == "both" else 0.55
-        gt_cross.append((float(cr["x_norm"]) * w, float(cr["y_norm"]) * h, conf))
-
+    elements, comp_meta = _parse_gt_components(gt_data, h, w)
+    ocr_tokens = _parse_gt_text_tokens(gt_data, h, w)
+    gt_juncs = _parse_gt_point_list(gt_data.get("junctions") or (), w, h)
+    gt_cross = _parse_gt_point_list(gt_data.get("crossings") or (), w, h)
     return elements, ocr_tokens, gt_juncs, gt_cross, comp_meta
 
 
@@ -544,28 +515,273 @@ def _erase_gt_text_safely(
     return no_text, text_box_mask
 
 
-def _distill_one_real_tile_core(
+def _call_build_component_body_masks(
+    h: int,
+    w: int,
+    comp_elements: List[Any],
+    valid_gnds: List[Any],
+    vg: Any,
+    solid_bin: np.ndarray,
+    stroke_w: float,
+) -> Tuple[np.ndarray, Any, Any]:
+    """Invoke `_build_component_body_masks` compatibly before and after `vg` removal."""
+    from backend.recognition.wires.body_masks import _build_component_body_masks
+
+    if "vg" in inspect.signature(_build_component_body_masks).parameters:
+        return _build_component_body_masks(h, w, comp_elements, valid_gnds, vg, solid_bin, stroke_w)
+    return _build_component_body_masks(h, w, comp_elements, valid_gnds, solid_bin, stroke_w)
+
+
+def _build_gt_ground_mask(gt_grounds: Sequence[Any], h: int, w: int, stroke_w: float) -> np.ndarray:
+    """Build boolean mask covering GT ground symbols so they remain confident non-outline negatives."""
+    gt_gnd_mask = np.zeros((h, w), dtype=np.uint8)
+    gnd_pad = max(2, int(round(stroke_w * 0.65)))
+    for g in gt_grounds:
+        gx, gy, gw, gh = g.bbox
+        y0 = max(0, gy + max(1, int(round(gh * 0.15))))
+        y1 = min(h, gy + gh + gnd_pad)
+        x0 = max(0, gx - gnd_pad)
+        x1 = min(w, gx + gw + gnd_pad)
+        if x1 > x0 and y1 > y0:
+            gt_gnd_mask[y0:y1, x0:x1] = 255
+    return gt_gnd_mask > 0
+
+
+def _collect_gt_and_traced_nets(
+    gt_data: Dict[str, Any],
+    trace_res: Any,
+    comp_meta: Dict[str, Dict[str, Any]],
+    stroke_w: float,
+) -> Tuple[List[Set[str]], Dict[str, Set[str]], Set[str]]:
+    """Build canonical pin-level GT net sets and Stage-1 traced net member sets."""
+    gnd_comp_ids = {cid for cid, m in comp_meta.items() if m["comp_type"] == "gnd"}
+
+    def _canon(mem: str) -> str:
+        return "__GND__" if mem.split(".", 1)[0] in gnd_comp_ids else mem
+
+    gt_net_members: List[Set[str]] = []
+    for n in gt_data.get("nets") or ():
+        mems = {_canon(str(m)) for m in (n.get("members") or ()) if str(m).strip()}
+        if len(mems) >= 2:
+            gt_net_members.append(mems)
+
+    traced_net_members: Dict[str, Set[str]] = defaultdict(set)
+    for comp_id, pin_map in trace_res.element_pin_nets.items():
+        for pname, net_nm in pin_map.items():
+            traced_net_members[net_nm].add(_canon(f"{comp_id}.{pname}"))
+    for c_idx, touches in trace_res.comp_touches.items():
+        if c_idx < 0 or c_idx >= len(trace_res.comp_elements):
+            continue
+        el = trace_res.comp_elements[c_idx]
+        if el.id in gnd_comp_ids:
+            continue
+        pins_xy = (comp_meta.get(el.id) or {}).get("pins") or {}
+        for pt in touches:
+            if pt.port_name:
+                traced_net_members[pt.net_name].add(_canon(f"{el.id}.{pt.port_name}"))
+            elif pins_xy:
+                best_pn = min(pins_xy.keys(), key=lambda pn: math.hypot(pt.x - pins_xy[pn][0], pt.y - pins_xy[pn][1]))
+                if math.hypot(pt.x - pins_xy[best_pn][0], pt.y - pins_xy[best_pn][1]) <= max(20.0, stroke_w * 7.0):
+                    traced_net_members[pt.net_name].add(_canon(f"{el.id}.{best_pn}"))
+    if any(s.net_name == "0" for s in trace_res.traced_segments) or "0" in traced_net_members:
+        traced_net_members["0"].add("__GND__")
+
+    all_traced_net_names = {s.net_name for s in trace_res.traced_segments if s.net_name}
+    return gt_net_members, traced_net_members, all_traced_net_names
+
+
+def _verify_traced_nets_against_gt(
+    all_traced_net_names: Set[str],
+    traced_net_members: Dict[str, Set[str]],
+    gt_net_members: List[Set[str]],
+) -> Tuple[Set[str], Set[str]]:
+    """Partition traced nets into `(verified_nets, unverified_nets)` rejecting any cross-net short."""
+    verified_nets: Set[str] = set()
+    unverified_nets: Set[str] = set()
+    for net_nm in all_traced_net_names:
+        t_mems = traced_net_members.get(net_nm, set())
+        if len(t_mems) < 2:
+            unverified_nets.add(net_nm)
+            continue
+
+        matching_gt_idxs: List[Tuple[int, int]] = []
+        distinct_gt_hits: Set[int] = set()
+        for g_idx, g_mems in enumerate(gt_net_members):
+            inter = len(t_mems & g_mems)
+            if inter >= 2:
+                matching_gt_idxs.append((g_idx, inter))
+            if inter >= 1 and len((t_mems & g_mems) - {"__GND__"}) >= 1:
+                distinct_gt_hits.add(g_idx)
+
+        non_gnd_gt_hits = [gi for gi in distinct_gt_hits if "__GND__" not in gt_net_members[gi]]
+        if matching_gt_idxs and len(non_gnd_gt_hits) <= 1:
+            best_g = max(matching_gt_idxs, key=lambda kv: kv[1])[0]
+            allowed_mems = set(gt_net_members[best_g])
+            if "__GND__" in allowed_mems:
+                for gm in gt_net_members:
+                    if "__GND__" in gm:
+                        allowed_mems |= gm
+            shorted_other = any(
+                m not in allowed_mems and any(m in gm for gm in gt_net_members)
+                for m in t_mems
+            )
+            if not shorted_other:
+                verified_nets.add(net_nm)
+                continue
+        unverified_nets.add(net_nm)
+    return verified_nets, unverified_nets
+
+
+def _rasterize_verified_wire_segments(
+    trace_res: Any,
+    verified_nets: Set[str],
+    masks_6ch: np.ndarray,
+    ignore_mask: np.ndarray,
+    cb_bool: np.ndarray,
+    stroke_w: float,
+    wire_t: int,
+    unver_t: int,
+) -> np.ndarray:
+    """Rasterize verified wire segments into ch 0..2 and unverified segments into `ignore_mask`."""
+    for seg in trace_res.traced_segments:
+        if math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 1.5:
+            continue
+        p1 = (int(round(seg.x1)), int(round(seg.y1)))
+        p2 = (int(round(seg.x2)), int(round(seg.y2)))
+        if seg.net_name in verified_nets:
+            dx, dy = abs(seg.x2 - seg.x1), abs(seg.y2 - seg.y1)
+            if seg.orient == "H" or (dx > 0.0 and dy / dx < 0.176327):
+                ch = 0
+            elif seg.orient == "V" or (dy > 0.0 and dx / dy < 0.176327):
+                ch = 1
+            else:
+                ch = 2
+            seg_t = max(wire_t, int(round(max(1.0, float(getattr(seg, "hw", 0.5 * stroke_w))) * 2.0)))
+            seg_t = min(seg_t, max(4, int(round(stroke_w * 2.2))))
+            cv2.line(masks_6ch[ch], p1, p2, 255, seg_t, cv2.LINE_8)
+        else:
+            cv2.line(ignore_mask, p1, p2, 255, unver_t, cv2.LINE_8)
+
+    for c in range(3):
+        masks_6ch[c][cb_bool] = 0
+    return np.bitwise_or(np.bitwise_or(masks_6ch[0], masks_6ch[1]), masks_6ch[2])
+
+
+def _stamp_junc_cross_channels(
+    trace_res: Any,
+    verified_nets: Set[str],
+    gt_juncs: Sequence[Tuple[float, float, float]],
+    gt_cross: Sequence[Tuple[float, float, float]],
+    masks_6ch: np.ndarray,
+    ignore_mask: np.ndarray,
+    cb_bool: np.ndarray,
+    verified_wire_union: np.ndarray,
+    disc_r: int,
+) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
+    """Collect and stamp strictly disjoint verified junction (ch 3) & crossing (ch 4) discs."""
+    h, w = cb_bool.shape
+    k_near = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * disc_r + 1, 2 * disc_r + 1))
+    near_verified_wire = cv2.dilate(verified_wire_union, k_near) > 0
+
+    ver_juncs: List[Tuple[float, float]] = []
+    ver_cross: List[Tuple[float, float]] = []
+    for tj in trace_res.traced_junctions:
+        if tj.net_name in verified_nets:
+            ver_juncs.append((float(tj.x), float(tj.y)))
+        else:
+            cv2.circle(ignore_mask, (int(round(tj.x)), int(round(tj.y))), disc_r + 2, 255, -1, cv2.LINE_8)
+
+    for tc in trace_res.traced_crossings:
+        if tc.h_net in verified_nets and tc.v_net in verified_nets and tc.h_net != tc.v_net:
+            ver_cross.append((float(tc.x), float(tc.y)))
+        elif (tc.h_net in verified_nets or tc.v_net in verified_nets) and any(
+            math.hypot(tc.x - gx, tc.y - gy) <= disc_r * 1.8 and gc >= 0.85 for gx, gy, gc in gt_cross
+        ):
+            ver_cross.append((float(tc.x), float(tc.y)))
+        else:
+            cv2.circle(ignore_mask, (int(round(tc.x)), int(round(tc.y))), disc_r + 2, 255, -1, cv2.LINE_8)
+
+    for gt_pts, dst_list in ((gt_juncs, ver_juncs), (gt_cross, ver_cross)):
+        for gx, gy, gconf in gt_pts:
+            ix, iy = max(0, min(w - 1, int(round(gx)))), max(0, min(h - 1, int(round(gy))))
+            if cb_bool[iy, ix]:
+                continue
+            if gconf >= 0.85 and near_verified_wire[iy, ix]:
+                if not any(math.hypot(gx - vx, gy - vy) <= disc_r for vx, vy in dst_list):
+                    dst_list.append((gx, gy))
+            elif not any(math.hypot(gx - vx, gy - vy) <= disc_r for vx, vy in dst_list):
+                cv2.circle(ignore_mask, (ix, iy), disc_r + 2, 255, -1, cv2.LINE_8)
+
+    for src_pts, opp_pts, ch in ((ver_juncs, ver_cross, 3), (ver_cross, ver_juncs, 4)):
+        for px, py in src_pts:
+            d_opp = min((math.hypot(px - ox, py - oy) for ox, oy in opp_pts), default=1e9)
+            r_eff = disc_r if d_opp > (2.0 * disc_r + 1.5) else max(2, min(disc_r, int(math.floor(0.5 * d_opp)) - 1))
+            cv2.circle(masks_6ch[ch], (int(round(px)), int(round(py))), r_eff, 255, -1, cv2.LINE_8)
+
+    jc_ov = (masks_6ch[3] > 0) & (masks_6ch[4] > 0)
+    if np.any(jc_ov):
+        masks_6ch[3][jc_ov] = 0
+        masks_6ch[4][jc_ov] = 0
+        ignore_mask[jc_ov] = 255
+    return ver_juncs, ver_cross
+
+
+def _finalize_outline_and_ignore_masks(
+    orig_bin: np.ndarray,
+    no_text_bin: np.ndarray,
+    text_box_mask: np.ndarray,
+    refined_dotted_mask: np.ndarray,
+    masks_6ch: np.ndarray,
+    ignore_mask: np.ndarray,
+    verified_wire_union: np.ndarray,
+    cb_bool: np.ndarray,
+    gt_gnd_bool: np.ndarray,
+    wire_t: int,
+) -> int:
+    """Populate Channel 5 (`non_wire_outline`) and finalize anti-noise `ignore_mask`."""
+    outline_pos = (
+        (refined_dotted_mask > 0)
+        & (verified_wire_union == 0)
+        & (~cb_bool)
+        & (~gt_gnd_bool)
+    )
+    masks_6ch[5][outline_pos] = 255
+    for c in range(3):
+        masks_6ch[c][outline_pos] = 0
+
+    k_ver_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * wire_t + 3, 2 * wire_t + 3))
+    ver_any_dil = cv2.dilate(
+        np.bitwise_or(verified_wire_union, np.bitwise_or(masks_6ch[3], masks_6ch[4])),
+        k_ver_dil,
+    ) > 0
+    text_b = text_box_mask > 0
+    unexplained_ink = (
+        (no_text_bin > 0) & (~cb_bool) & (~gt_gnd_bool) & (~outline_pos) & (~text_b) & (~ver_any_dil)
+    )
+    if np.any(unexplained_ink):
+        k_ign = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * wire_t + 3, 2 * wire_t + 3))
+        ign_unexp = (cv2.dilate(unexplained_ink.astype(np.uint8) * 255, k_ign) > 0) & (~cb_bool) & (~gt_gnd_bool) & (~outline_pos)
+        ignore_mask[ign_unexp] = 255
+
+    verified_pos = (verified_wire_union > 0) | (masks_6ch[3] > 0) | (masks_6ch[4] > 0)
+    ignore_mask[verified_pos] = 0
+    ignore_mask[outline_pos] = 0
+    ignore_mask[cb_bool] = 0
+    ignore_mask[gt_gnd_bool & (~verified_pos)] = 0
+    ocr_glyphs = (orig_bin > 0) & text_b & (no_text_bin == 0) & (~verified_pos) & (~outline_pos)
+    ignore_mask[ocr_glyphs] = 0
+    return int(np.count_nonzero(outline_pos))
+
+
+def _prepare_tile_stage1_inputs(
     bgr: np.ndarray,
     gt_data: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Run GT-constrained Stage 1 teacher distillation on one real schematic tile.
-
-    Uses Phase 1's `refine_dotted_outlines_post_components` (with GT components, grounds,
-    and OCR tokens strictly excluded) for clean Channel-5 (`non_wire_outline`) supervision.
-
-    Returns dict with:
-      - `masks_6ch`: `(6, H, W)` uint8 `{0, 255}`
-      - `comp_body_mask`: `(H, W)` uint8 `{0, 255}`
-      - `ignore_mask`: `(H, W)` uint8 `{0, 255}`
-      - `stats`: verification stats (`n_gt_nets`, `n_traced_nets`, `n_verified_nets`,
-        `n_unverified_nets`, `n_outline_pixels`, `n_outline_tracks`, `ignore_fraction`,
-        `stroke_w`).
-    """
-    from backend.recognition.stages.s4_outlines import refine_dotted_outlines_post_components
+    """Binarize tile, run post-component outline refinement, and build body/GND/no-text masks."""
     from backend.recognition.core.vector_graph import VectorGraph
+    from backend.recognition.stages.s4_outlines import refine_dotted_outlines_post_components
+    from backend.recognition.wires.body_masks import _is_valid_gnd_element
     from backend.recognition.wires.repair import estimate_wire_stroke_width
-    from backend.recognition.wires.body_masks import _build_component_body_masks, _is_valid_gnd_element
-    from backend.recognition.wires.tracer import trace_pin_connectivity
     from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
     h, w = bgr.shape[:2]
@@ -575,12 +791,10 @@ def _distill_one_real_tile_core(
 
     elements, ocr_tokens, gt_juncs, gt_cross, comp_meta = _gt_json_to_elements_and_tokens(gt_data, h, w)
     vg = VectorGraph(width=w, height=h, avg_stroke_width=stroke_w)
-
     gt_elements = [el for el in elements if el.comp_type != "gnd"]
     gt_grounds = [el for el in elements if el.comp_type == "gnd"]
 
-    # Phase 1 post-component/GND/OCR outline refinement (never contaminates Q13, GNDs, or text!)
-    refined_dd, refined_clean_bin, _healed_cnt = refine_dotted_outlines_post_components(
+    refined_dd, refined_clean_bin, _ = refine_dotted_outlines_post_components(
         orig_bin,
         elements=gt_elements,
         grounds=gt_grounds,
@@ -594,279 +808,86 @@ def _distill_one_real_tile_core(
         if refined_dd.mask is not None and refined_dd.mask.shape[:2] == (h, w)
         else np.zeros((h, w), dtype=np.uint8)
     )
-    refined_dotted_tracks = list(refined_dd.tracks or ())
-
-    # Exact Stage 1 component body mask (excluding gnd/ext_port/junction/crossing/ic_pin/cap_plus)
     comp_elements = [el for el in elements if el.comp_type not in COMP_BODY_EXCLUDED_TYPES]
     valid_gnds = [g for g in gt_grounds if _is_valid_gnd_element(g, refined_clean_bin, gt_elements)]
-
-    comp_body_mask, _el_masks, _ = _build_component_body_masks(
+    comp_body_mask, _, _ = _call_build_component_body_masks(
         h, w, comp_elements, valid_gnds, vg, refined_clean_bin, stroke_w
     )
     comp_body_mask = np.where(comp_body_mask > 0, 255, 0).astype(np.uint8)
-
-    # Full GT ground bar mask (ensures ALL GT grounds are confident negatives for non_wire_outline)
-    gt_gnd_mask = np.zeros((h, w), dtype=np.uint8)
-    gnd_pad = max(2, int(round(stroke_w * 0.65)))
-    for g in gt_grounds:
-        gx, gy, gw, gh = g.bbox
-        y0 = max(0, gy + max(1, int(round(gh * 0.15))))
-        y1 = min(h, gy + gh + gnd_pad)
-        x0 = max(0, gx - gnd_pad)
-        x1 = min(w, gx + gw + gnd_pad)
-        if x1 > x0 and y1 > y0:
-            gt_gnd_mask[y0:y1, x0:x1] = 255
-    gt_gnd_bool = gt_gnd_mask > 0
-
+    gt_gnd_bool = _build_gt_ground_mask(gt_grounds, h, w, stroke_w)
     no_text_bin, text_box_mask = _erase_gt_text_safely(refined_clean_bin, ocr_tokens, comp_body_mask, stroke_w)
+    return {
+        "gray": gray,
+        "orig_bin": orig_bin,
+        "stroke_w": stroke_w,
+        "elements": elements,
+        "ocr_tokens": ocr_tokens,
+        "gt_juncs": gt_juncs,
+        "gt_cross": gt_cross,
+        "comp_meta": comp_meta,
+        "vg": vg,
+        "refined_dotted_mask": refined_dotted_mask,
+        "refined_dotted_tracks": list(refined_dd.tracks or ()),
+        "comp_body_mask": comp_body_mask,
+        "gt_gnd_bool": gt_gnd_bool,
+        "no_text_bin": no_text_bin,
+        "text_box_mask": text_box_mask,
+    }
+
+
+def _distill_one_real_tile_core(
+    bgr: np.ndarray,
+    gt_data: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Run GT-constrained Stage 1 teacher distillation on one real schematic tile."""
+    from backend.recognition.wires.tracer import trace_pin_connectivity
+
+    h, w = bgr.shape[:2]
+    prep = _prepare_tile_stage1_inputs(bgr, gt_data)
+    stroke_w = prep["stroke_w"]
+    comp_body_mask = prep["comp_body_mask"]
 
     trace_res = trace_pin_connectivity(
-        no_text_bin,
-        vg,
-        elements,
-        yolo_junctions=gt_juncs,
-        yolo_crossings=gt_cross,
-        ocr_tokens=ocr_tokens,
-        gray=gray,
+        prep["no_text_bin"],
+        prep["vg"],
+        prep["elements"],
+        yolo_junctions=prep["gt_juncs"],
+        yolo_crossings=prep["gt_cross"],
+        ocr_tokens=prep["ocr_tokens"],
+        gray=prep["gray"],
         bgr=bgr,
-        dotted_mask=refined_dotted_mask,
-        dotted_tracks=refined_dotted_tracks,
+        dotted_mask=prep["refined_dotted_mask"],
+        dotted_tracks=prep["refined_dotted_tracks"],
         promote_boundary_ports=True,
         prune_unanchored_segments=False,
     )
 
-    # --- Parse GT net equivalence classes (pin-level, unifying all GND components) ---
-    gnd_comp_ids = {cid for cid, m in comp_meta.items() if m["comp_type"] == "gnd"}
+    gt_net_members, traced_net_members, all_traced_net_names = _collect_gt_and_traced_nets(
+        gt_data, trace_res, prep["comp_meta"], stroke_w
+    )
+    verified_nets, unverified_nets = _verify_traced_nets_against_gt(
+        all_traced_net_names, traced_net_members, gt_net_members
+    )
 
-    def _canon_member(mem: str) -> str:
-        cid = mem.split(".", 1)[0]
-        if cid in gnd_comp_ids:
-            return "__GND__"
-        return mem
-
-    gt_net_members: List[Set[str]] = []
-    gt_net_comps: List[Set[str]] = []
-    for n in gt_data.get("nets") or ():
-        mems = {_canon_member(str(m)) for m in (n.get("members") or ()) if str(m).strip()}
-        if len(mems) >= 2:
-            gt_net_members.append(mems)
-            gt_net_comps.append({m.split(".", 1)[0] for m in mems})
-
-    # --- Collect traced net member sets from Stage 1 ---
-    traced_net_members: Dict[str, Set[str]] = defaultdict(set)
-    for comp_id, pin_map in trace_res.element_pin_nets.items():
-        for pname, net_nm in pin_map.items():
-            traced_net_members[net_nm].add(_canon_member(f"{comp_id}.{pname}"))
-    # Also fold rim touches by snapping to nearest GT pin of that component
-    for c_idx, touches in trace_res.comp_touches.items():
-        if c_idx < 0 or c_idx >= len(trace_res.comp_elements):
-            continue
-        el = trace_res.comp_elements[c_idx]
-        if el.id in gnd_comp_ids:
-            continue
-        pins_xy = (comp_meta.get(el.id) or {}).get("pins") or {}
-        for pt in touches:
-            if pt.port_name:
-                traced_net_members[pt.net_name].add(_canon_member(f"{el.id}.{pt.port_name}"))
-            elif pins_xy:
-                best_pn = min(pins_xy.keys(), key=lambda pn: math.hypot(pt.x - pins_xy[pn][0], pt.y - pins_xy[pn][1]))
-                if math.hypot(pt.x - pins_xy[best_pn][0], pt.y - pins_xy[best_pn][1]) <= max(20.0, stroke_w * 7.0):
-                    traced_net_members[pt.net_name].add(_canon_member(f"{el.id}.{best_pn}"))
-    if any(s.net_name == "0" for s in trace_res.traced_segments) or "0" in traced_net_members:
-        traced_net_members["0"].add("__GND__")
-
-    # --- Verify each traced net against GT nets (zero cross-net shorts!) ---
-    verified_nets: Set[str] = set()
-    unverified_nets: Set[str] = set()
-    all_traced_net_names = {s.net_name for s in trace_res.traced_segments if s.net_name}
-
-    for net_nm in all_traced_net_names:
-        t_mems = traced_net_members.get(net_nm, set())
-        if len(t_mems) < 2:
-            unverified_nets.add(net_nm)
-            continue
-
-        # Score overlap against each GT net (exact pin-level first)
-        matching_gt_idxs: List[Tuple[int, int]] = []
-        distinct_gt_hits: Set[int] = set()
-        for g_idx, g_mems in enumerate(gt_net_members):
-            inter = len(t_mems & g_mems)
-            if inter >= 2:
-                matching_gt_idxs.append((g_idx, inter))
-            if inter >= 1:
-                # Only count non-GND pins as cross-net short evidence across different GT nets
-                non_gnd_inter = len((t_mems & g_mems) - {"__GND__"})
-                if non_gnd_inter >= 1:
-                    distinct_gt_hits.add(g_idx)
-
-        # Check if all hit GT nets are just multiple GT entries for ground
-        non_gnd_gt_hits = [gi for gi in distinct_gt_hits if "__GND__" not in gt_net_members[gi]]
-        if matching_gt_idxs and len(non_gnd_gt_hits) <= 1:
-            # Verify no extra foreign GT-known pin from an unrelated GT net is shorted in
-            best_g = max(matching_gt_idxs, key=lambda kv: kv[1])[0]
-            allowed_mems = set(gt_net_members[best_g])
-            if "__GND__" in allowed_mems:
-                for gi, gm in enumerate(gt_net_members):
-                    if "__GND__" in gm:
-                        allowed_mems |= gm
-            # Any pin in `t_mems` belonging to a DIFFERENT GT net disqualifies this traced net!
-            shorted_other = any(
-                m not in allowed_mems and any(m in gm for gm in gt_net_members)
-                for m in t_mems
-            )
-            if not shorted_other:
-                verified_nets.add(net_nm)
-                continue
-        unverified_nets.add(net_nm)
-
-    # --- Rasterize verified wires, junctions, crossings, non_wire_outline & anti-noise ignore_mask ---
     masks_6ch = np.zeros((NUM_WIRE_FIELD_CHANNELS, h, w), dtype=np.uint8)
     ignore_mask = np.zeros((h, w), dtype=np.uint8)
-
     wire_t = max(2, int(round(stroke_w)))
     unver_t = max(5, int(round(stroke_w * 2.4)))
     disc_r = max(4, int(round(2.5 * stroke_w)))
-
-    verified_segs: List[Any] = []
-    for seg in trace_res.traced_segments:
-        p1 = (int(round(seg.x1)), int(round(seg.y1)))
-        p2 = (int(round(seg.x2)), int(round(seg.y2)))
-        if math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 1.5:
-            continue
-        if seg.net_name in verified_nets:
-            verified_segs.append(seg)
-            dx = abs(seg.x2 - seg.x1)
-            dy = abs(seg.y2 - seg.y1)
-            if seg.orient == "H" or (dx > 0.0 and dy / dx < 0.176327):
-                ch = 0
-            elif seg.orient == "V" or (dy > 0.0 and dx / dy < 0.176327):
-                ch = 1
-            else:
-                ch = 2
-            seg_t = max(wire_t, int(round(max(1.0, float(getattr(seg, "hw", 0.5 * stroke_w))) * 2.0)))
-            seg_t = min(seg_t, max(4, int(round(stroke_w * 2.2))))
-            cv2.line(masks_6ch[ch], p1, p2, 255, seg_t, cv2.LINE_8)
-        else:
-            cv2.line(ignore_mask, p1, p2, 255, unver_t, cv2.LINE_8)
-
-    # Clip wire channels outside component bodies
     cb_bool = comp_body_mask > 0
-    for c in range(3):
-        masks_6ch[c][cb_bool] = 0
 
-    verified_wire_union = np.bitwise_or(np.bitwise_or(masks_6ch[0], masks_6ch[1]), masks_6ch[2])
-    k_near = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * disc_r + 1, 2 * disc_r + 1))
-    near_verified_wire = cv2.dilate(verified_wire_union, k_near) > 0
-
-    # Junctions (ch 3) & Crossings (ch 4): verified traced + high-conf GT on verified wires
-    ver_juncs: List[Tuple[float, float]] = []
-    ver_cross: List[Tuple[float, float]] = []
-
-    for tj in trace_res.traced_junctions:
-        if tj.net_name in verified_nets:
-            ver_juncs.append((float(tj.x), float(tj.y)))
-        else:
-            cv2.circle(ignore_mask, (int(round(tj.x)), int(round(tj.y))), disc_r + 2, 255, -1, cv2.LINE_8)
-
-    for tc in trace_res.traced_crossings:
-        if tc.h_net in verified_nets and tc.v_net in verified_nets and tc.h_net != tc.v_net:
-            ver_cross.append((float(tc.x), float(tc.y)))
-        elif tc.h_net in verified_nets or tc.v_net in verified_nets:
-            # One verified wire crosses an unverified wire -> keep crossing if confirmed in GT, else ignore
-            if any(math.hypot(tc.x - gx, tc.y - gy) <= disc_r * 1.8 and gc >= 0.85 for gx, gy, gc in gt_cross):
-                ver_cross.append((float(tc.x), float(tc.y)))
-            else:
-                cv2.circle(ignore_mask, (int(round(tc.x)), int(round(tc.y))), disc_r + 2, 255, -1, cv2.LINE_8)
-        else:
-            cv2.circle(ignore_mask, (int(round(tc.x)), int(round(tc.y))), disc_r + 2, 255, -1, cv2.LINE_8)
-
-    for gx, gy, gconf in gt_juncs:
-        ix, iy = max(0, min(w - 1, int(round(gx)))), max(0, min(h - 1, int(round(gy))))
-        if cb_bool[iy, ix]:
-            continue
-        if gconf >= 0.85 and near_verified_wire[iy, ix]:
-            if not any(math.hypot(gx - vx, gy - vy) <= disc_r for vx, vy in ver_juncs):
-                ver_juncs.append((gx, gy))
-        elif not any(math.hypot(gx - vx, gy - vy) <= disc_r for vx, vy in ver_juncs):
-            cv2.circle(ignore_mask, (ix, iy), disc_r + 2, 255, -1, cv2.LINE_8)
-
-    for gx, gy, gconf in gt_cross:
-        ix, iy = max(0, min(w - 1, int(round(gx)))), max(0, min(h - 1, int(round(gy))))
-        if cb_bool[iy, ix]:
-            continue
-        if gconf >= 0.85 and near_verified_wire[iy, ix]:
-            if not any(math.hypot(gx - vx, gy - vy) <= disc_r for vx, vy in ver_cross):
-                ver_cross.append((gx, gy))
-        elif not any(math.hypot(gx - vx, gy - vy) <= disc_r for vx, vy in ver_cross):
-            cv2.circle(ignore_mask, (ix, iy), disc_r + 2, 255, -1, cv2.LINE_8)
-
-    # Stamp strictly disjoint junction & crossing discs (matching synth_dataset.py contract)
-    for jx, jy in ver_juncs:
-        d_opp = min((math.hypot(jx - cx, jy - cy) for cx, cy in ver_cross), default=1e9)
-        r_eff = disc_r if d_opp > (2.0 * disc_r + 1.5) else max(2, min(disc_r, int(math.floor(0.5 * d_opp)) - 1))
-        cv2.circle(masks_6ch[3], (int(round(jx)), int(round(jy))), r_eff, 255, -1, cv2.LINE_8)
-    for cx, cy in ver_cross:
-        d_opp = min((math.hypot(cx - jx, cy - jy) for jx, jy in ver_juncs), default=1e9)
-        r_eff = disc_r if d_opp > (2.0 * disc_r + 1.5) else max(2, min(disc_r, int(math.floor(0.5 * d_opp)) - 1))
-        cv2.circle(masks_6ch[4], (int(round(cx)), int(round(cy))), r_eff, 255, -1, cv2.LINE_8)
-
-    # Guarantee strict disjointness between ch3 and ch4
-    jc_ov = (masks_6ch[3] > 0) & (masks_6ch[4] > 0)
-    if np.any(jc_ov):
-        masks_6ch[3][jc_ov] = 0
-        masks_6ch[4][jc_ov] = 0
-        ignore_mask[jc_ov] = 255
-
-    # Channel 5 (`non_wire_outline`): post-component refined outlines strictly disjoint from
-    # verified wires, GT component bodies, and GT ground symbols.
-    outline_pos = (
-        (refined_dotted_mask > 0)
-        & (verified_wire_union == 0)
-        & (~cb_bool)
-        & (~gt_gnd_bool)
+    verified_wire_union = _rasterize_verified_wire_segments(
+        trace_res, verified_nets, masks_6ch, ignore_mask, cb_bool, stroke_w, wire_t, unver_t
     )
-    masks_6ch[5][outline_pos] = 255
-    for c in range(3):
-        masks_6ch[c][outline_pos] = 0
-
-    # Anti-noise ignore_mask on unverified residual non-wire ink in `no_text_bin`
-    # (e.g., dashed borders that even Phase 1 missed, or unverified wire traces).
-    # Keeping missed heuristic dashes in `ignore_mask` prevents false-negative supervision
-    # for `non_wire_outline`, while verified wires, GT component bodies & GNDs, paper
-    # background, OCR text glyphs, and `outline_pos` remain 100% supervised (`ignore = 0`).
-    k_ver_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * wire_t + 3, 2 * wire_t + 3))
-    ver_any_dil = cv2.dilate(
-        np.bitwise_or(verified_wire_union, np.bitwise_or(masks_6ch[3], masks_6ch[4])),
-        k_ver_dil,
-    ) > 0
-    text_b = text_box_mask > 0
-    unexplained_ink = (
-        (no_text_bin > 0)
-        & (~cb_bool)
-        & (~gt_gnd_bool)
-        & (~outline_pos)
-        & (~text_b)
-        & (~ver_any_dil)
+    ver_juncs, ver_cross = _stamp_junc_cross_channels(
+        trace_res, verified_nets, prep["gt_juncs"], prep["gt_cross"],
+        masks_6ch, ignore_mask, cb_bool, verified_wire_union, disc_r,
     )
-    if np.any(unexplained_ink):
-        k_ign = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * wire_t + 3, 2 * wire_t + 3))
-        ign_unexp = cv2.dilate(unexplained_ink.astype(np.uint8) * 255, k_ign) > 0
-        # Keep clean component interiors, GNDs, and outline positives supervised
-        ign_unexp &= (~cb_bool) & (~gt_gnd_bool) & (~outline_pos)
-        ignore_mask[ign_unexp] = 255
+    n_outline_px = _finalize_outline_and_ignore_masks(
+        prep["orig_bin"], prep["no_text_bin"], prep["text_box_mask"], prep["refined_dotted_mask"],
+        masks_6ch, ignore_mask, verified_wire_union, cb_bool, prep["gt_gnd_bool"], wire_t,
+    )
 
-    # Confident positives (`verified_pos` and `outline_pos`) are strictly supervised (`ignore = 0`)
-    verified_pos = (verified_wire_union > 0) | (masks_6ch[3] > 0) | (masks_6ch[4] > 0)
-    ignore_mask[verified_pos] = 0
-    ignore_mask[outline_pos] = 0
-    # Confident negatives: GT component bodies, GT GNDs, and erased non-wire OCR text glyphs
-    ignore_mask[cb_bool] = 0
-    ignore_mask[gt_gnd_bool & (~verified_pos)] = 0
-    ocr_glyphs = (orig_bin > 0) & text_b & (no_text_bin == 0) & (~verified_pos) & (~outline_pos)
-    ignore_mask[ocr_glyphs] = 0
-
-    ignore_frac = float(np.mean(ignore_mask > 127))
-    n_outline_px = int(np.count_nonzero(outline_pos))
     return {
         "masks_6ch": masks_6ch,
         "comp_body_mask": comp_body_mask,
@@ -880,8 +901,8 @@ def _distill_one_real_tile_core(
             "n_verified_juncs": len(ver_juncs),
             "n_verified_cross": len(ver_cross),
             "n_outline_pixels": n_outline_px,
-            "n_outline_tracks": len(refined_dotted_tracks),
-            "ignore_fraction": round(ignore_frac, 4),
+            "n_outline_tracks": len(prep["refined_dotted_tracks"]),
+            "ignore_fraction": round(float(np.mean(ignore_mask > 127)), 4),
         },
     }
 
@@ -1043,167 +1064,130 @@ def render_distill_qa_mosaic(
 # Dataset Builder Orchestrator
 # ---------------------------------------------------------------------------
 
-def build_wire_field_dataset(
-    out_dir: str | Path,
-    *,
-    n_synth: int = 3500,
-    synth_val: int = 200,
-    max_real_train: Optional[int] = None,
-    max_real_val: Optional[int] = None,
-    workers: int = 4,
-    seed: int = 20260301,
-    data_root: Optional[Path] = None,
-    verbose: bool = True,
-) -> Dict[str, Any]:
-    """Build complete zero-leakage synthetic + real GT-distilled wire-field dataset."""
-    t_start = time.perf_counter()
-    out_p = Path(out_dir)
-    for sp in ("synth_train", "synth_val", "real_train", "real_val"):
-        (out_p / sp).mkdir(parents=True, exist_ok=True)
+def _run_parallel_tasks(fn: Callable[[Any], Dict[str, Any]], tasks: Sequence[Any], n_workers: int) -> List[Dict[str, Any]]:
+    if not tasks:
+        return []
+    if n_workers == 1 or len(tasks) <= 2:
+        return [fn(t) for t in tasks]
+    results: List[Dict[str, Any]] = []
+    with ProcessPoolExecutor(max_workers=n_workers) as ex:
+        futs = [ex.submit(fn, t) for t in tasks]
+        for fut in as_completed(futs):
+            results.append(fut.result())
+    results.sort(key=lambda r: r["sample_id"])
+    return results
 
-    # 1. Load & log ALL zero-leakage exclusions
-    exclusions = load_wire_field_exclusions(data_root=data_root)
-    if verbose:
-        c = exclusions["counts"]
-        print(
-            f"[wire-field-dataset] Loaded zero-leakage exclusions: "
-            f"tile_ids={c['total_excluded_tile_ids']}, sha256s={c['total_excluded_sha256s']}, "
-            f"rects={c['total_excluded_rects']} "
-            f"(golden={c['golden_eval_tiles']}, eval20={c['eval20_tiles']}, val80={c['val80_tiles']}, "
-            f"coil={c['coil_bench_tiles']}, port={c['port_bench_examples']}, "
-            f"transistor={c['transistor_bench_tiles']}, shift={c['shift_tiles']})"
-        )
 
-    n_workers = max(1, int(workers))
-
-    def _run_tasks(fn, tasks):
-        if not tasks:
-            return []
-        if n_workers == 1 or len(tasks) <= 2:
-            return [fn(t) for t in tasks]
-        results = []
-        with ProcessPoolExecutor(max_workers=n_workers) as ex:
-            futs = [ex.submit(fn, t) for t in tasks]
-            for fut in as_completed(futs):
-                results.append(fut.result())
-        results.sort(key=lambda r: r["sample_id"])
-        return results
-
-    # 2. Generate synthetic splits (40% scene, 20% coil, 40% hard-wire specialist)
-    synth_train_tasks = [
-        (i, "synth_train", seed + i, str(out_p / "synth_train"))
-        for i in range(max(0, int(n_synth)))
-    ]
-    synth_val_tasks = [
-        (i, "synth_val", seed + 1_000_000 + i, str(out_p / "synth_val"))
-        for i in range(max(0, int(synth_val)))
-    ]
-    if verbose:
-        print(f"[wire-field-dataset] Generating {len(synth_train_tasks)} synth_train + {len(synth_val_tasks)} synth_val tiles (workers={n_workers})...")
-    synth_train_recs = _run_tasks(_generate_one_synth_task, synth_train_tasks)
-    synth_val_recs = _run_tasks(_generate_one_synth_task, synth_val_tasks)
-
-    # 3. Select & distill real tiles from tiles_1000_gt with strict zero-leakage filtering
+def _collect_real_distill_tasks(
+    out_p: Path,
+    exclusions: Dict[str, Any],
+    data_root: Optional[Path],
+    max_real_train: Optional[int],
+    max_real_val: Optional[int],
+) -> Tuple[
+    List[Tuple[Dict[str, Any], str, str, str, str]],
+    List[Tuple[Dict[str, Any], str, str, str, str]],
+    List[Dict[str, str]],
+    List[Dict[str, str]],
+]:
+    """Select leak-free `tiles_1000_gt` train and val tasks for real distillation."""
     gt_man_p = resolve_repo_path("training/sources/tile_labels/manifest.json", data_root=data_root)
     real_train_tasks: List[Tuple[Dict[str, Any], str, str, str, str]] = []
     real_val_tasks: List[Tuple[Dict[str, Any], str, str, str, str]] = []
     excluded_train_log: List[Dict[str, str]] = []
     excluded_val_log: List[Dict[str, str]] = []
+    if not gt_man_p.is_file():
+        return real_train_tasks, real_val_tasks, excluded_train_log, excluded_val_log
 
-    if gt_man_p.is_file():
-        gt_man = json.loads(gt_man_p.read_text(encoding="utf-8"))
-        tiles_all = sorted(gt_man.get("tiles") or (), key=lambda t: str(t.get("tile_id") or ""))
+    gt_man = json.loads(gt_man_p.read_text(encoding="utf-8"))
+    for t in sorted(gt_man.get("tiles") or (), key=lambda item: str(item.get("tile_id") or "")):
+        if not t.get("has_connection_gt") or not t.get("label_path"):
+            continue
+        sp = str(t.get("split") or "").strip().lower()
+        img_p = resolve_repo_path(t["image_path"], data_root=data_root)
+        lbl_p = resolve_repo_path(t["label_path"], data_root=data_root)
+        if not img_p.is_file() or not lbl_p.is_file():
+            continue
 
-        for t in tiles_all:
-            if not t.get("has_connection_gt") or not t.get("label_path"):
+        if sp == "train":
+            reason = is_tile_excluded_for_train(t, exclusions)
+            if reason is not None:
+                excluded_train_log.append({"tile_id": str(t["tile_id"]), "reason": reason})
                 continue
-            sp = str(t.get("split") or "").strip().lower()
-            img_p = resolve_repo_path(t["image_path"], data_root=data_root)
-            lbl_p = resolve_repo_path(t["label_path"], data_root=data_root)
-            if not img_p.is_file() or not lbl_p.is_file():
+            if max_real_train is None or len(real_train_tasks) < int(max_real_train):
+                real_train_tasks.append((t, "real_train", str(img_p), str(lbl_p), str(out_p / "real_train")))
+        elif sp == "val":
+            tid = str(t.get("tile_id") or "")
+            sha = str(t.get("image_sha256") or "")
+            if tid in exclusions["val_blocked_tile_ids"] or sha in exclusions["val_blocked_sha256s"]:
+                excluded_val_log.append({"tile_id": tid, "reason": "blocked_in_val"})
                 continue
+            if max_real_val is None or len(real_val_tasks) < int(max_real_val):
+                real_val_tasks.append((t, "real_val", str(img_p), str(lbl_p), str(out_p / "real_val")))
+    return real_train_tasks, real_val_tasks, excluded_train_log, excluded_val_log
 
-            if sp == "train":
-                reason = is_tile_excluded_for_train(t, exclusions)
-                if reason is not None:
-                    excluded_train_log.append({"tile_id": str(t["tile_id"]), "reason": reason})
-                    continue
-                if max_real_train is None or len(real_train_tasks) < int(max_real_train):
-                    real_train_tasks.append((t, "real_train", str(img_p), str(lbl_p), str(out_p / "real_train")))
-            elif sp == "val":
-                tid = str(t.get("tile_id") or "")
-                sha = str(t.get("image_sha256") or "")
-                if tid in exclusions["val_blocked_tile_ids"] or sha in exclusions["val_blocked_sha256s"]:
-                    excluded_val_log.append({"tile_id": tid, "reason": "blocked_in_val"})
-                    continue
-                if max_real_val is None or len(real_val_tasks) < int(max_real_val):
-                    real_val_tasks.append((t, "real_val", str(img_p), str(lbl_p), str(out_p / "real_val")))
 
-    if verbose:
-        print(
-            f"[wire-field-dataset] Real tiles selected: real_train={len(real_train_tasks)} "
-            f"(filtered_out={len(excluded_train_log)}), real_val={len(real_val_tasks)} "
-            f"(filtered_out={len(excluded_val_log)}). Running GT-constrained distillation..."
-        )
+def _compute_distill_summary(recs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    if not recs:
+        return {"count": 0}
+    ver_nets = sum(int((r.get("distill_stats") or {}).get("n_verified_nets", 0)) for r in recs)
+    tr_nets = sum(int((r.get("distill_stats") or {}).get("n_traced_nets", 0)) for r in recs)
+    gt_nets = sum(int((r.get("distill_stats") or {}).get("n_gt_nets", 0)) for r in recs)
+    out_px = sum(int((r.get("distill_stats") or {}).get("n_outline_pixels", 0)) for r in recs)
+    out_tiles = sum(1 for r in recs if int((r.get("distill_stats") or {}).get("n_outline_pixels", 0)) > 0)
+    mean_ign = float(np.mean([float(r.get("ignore_fraction", 0.0)) for r in recs]))
+    return {
+        "count": len(recs),
+        "total_gt_nets": gt_nets,
+        "total_traced_nets": tr_nets,
+        "total_verified_nets": ver_nets,
+        "verified_vs_traced_ratio": round(ver_nets / float(max(1, tr_nets)), 4),
+        "outline_positive_tiles": out_tiles,
+        "total_outline_pixels": out_px,
+        "mean_ignore_fraction": round(mean_ign, 4),
+    }
 
-    real_train_recs = _run_tasks(_distill_one_real_task, real_train_tasks)
-    real_val_recs = _run_tasks(_distill_one_real_task, real_val_tasks)
 
-    # 4. Final strict zero-leakage assertion over ALL emitted train samples (raises on ANY overlap!)
-    assert_zero_leakage(real_train_recs, exclusions)
+def _compute_channel_stats(recs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    tot_px = [0] * NUM_WIRE_FIELD_CHANNELS
+    pos_tiles = [0] * NUM_WIRE_FIELD_CHANNELS
+    total_area = 0
+    for r in recs:
+        total_area += int(r.get("width", 0)) * int(r.get("height", 0))
+        pp = r.get("pos_pixels") or []
+        for c in range(min(NUM_WIRE_FIELD_CHANNELS, len(pp))):
+            v = int(pp[c])
+            tot_px[c] += v
+            if v > 0:
+                pos_tiles[c] += 1
+    return {
+        "num_tiles": len(recs),
+        "total_pixels": total_area,
+        "per_channel": {
+            WIRE_FIELD_CHANNELS[c]: {
+                "pos_pixels": tot_px[c],
+                "pos_tiles": pos_tiles[c],
+                "pos_tile_fraction": round(pos_tiles[c] / float(max(1, len(recs))), 4),
+                "pos_pixel_percent": round(100.0 * tot_px[c] / float(max(1, total_area)), 4),
+            }
+            for c in range(NUM_WIRE_FIELD_CHANNELS)
+        },
+    }
 
-    # 5. Render 4-tile real distillation QA mosaic
-    mosaic_p = render_distill_qa_mosaic(out_p, real_train_recs + real_val_recs, max_rows=4)
 
-    # 6. Compute summary stats & write manifest.json
-    def _distill_summary(recs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-        if not recs:
-            return {"count": 0}
-        ver_nets = sum(int((r.get("distill_stats") or {}).get("n_verified_nets", 0)) for r in recs)
-        tr_nets = sum(int((r.get("distill_stats") or {}).get("n_traced_nets", 0)) for r in recs)
-        gt_nets = sum(int((r.get("distill_stats") or {}).get("n_gt_nets", 0)) for r in recs)
-        out_px = sum(int((r.get("distill_stats") or {}).get("n_outline_pixels", 0)) for r in recs)
-        out_tiles = sum(1 for r in recs if int((r.get("distill_stats") or {}).get("n_outline_pixels", 0)) > 0)
-        mean_ign = float(np.mean([float(r.get("ignore_fraction", 0.0)) for r in recs]))
-        return {
-            "count": len(recs),
-            "total_gt_nets": gt_nets,
-            "total_traced_nets": tr_nets,
-            "total_verified_nets": ver_nets,
-            "verified_vs_traced_ratio": round(ver_nets / float(max(1, tr_nets)), 4),
-            "outline_positive_tiles": out_tiles,
-            "total_outline_pixels": out_px,
-            "mean_ignore_fraction": round(mean_ign, 4),
-        }
-
-    def _channel_stats(recs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-        tot_px = [0] * NUM_WIRE_FIELD_CHANNELS
-        pos_tiles = [0] * NUM_WIRE_FIELD_CHANNELS
-        total_area = 0
-        for r in recs:
-            total_area += int(r.get("width", 0)) * int(r.get("height", 0))
-            pp = r.get("pos_pixels") or []
-            for c in range(min(NUM_WIRE_FIELD_CHANNELS, len(pp))):
-                v = int(pp[c])
-                tot_px[c] += v
-                if v > 0:
-                    pos_tiles[c] += 1
-        return {
-            "num_tiles": len(recs),
-            "total_pixels": total_area,
-            "per_channel": {
-                WIRE_FIELD_CHANNELS[c]: {
-                    "pos_pixels": tot_px[c],
-                    "pos_tiles": pos_tiles[c],
-                    "pos_tile_fraction": round(pos_tiles[c] / float(max(1, len(recs))), 4),
-                    "pos_pixel_percent": round(100.0 * tot_px[c] / float(max(1, total_area)), 4),
-                }
-                for c in range(NUM_WIRE_FIELD_CHANNELS)
-            },
-        }
-
-    elapsed_s = round(time.perf_counter() - t_start, 2)
-    manifest: Dict[str, Any] = {
+def _build_wire_field_manifest(
+    *,
+    exclusions: Dict[str, Any],
+    excluded_train_count: int,
+    excluded_val_count: int,
+    mosaic_p: Optional[Path],
+    elapsed_s: float,
+    synth_train_recs: List[Dict[str, Any]],
+    synth_val_recs: List[Dict[str, Any]],
+    real_train_recs: List[Dict[str, Any]],
+    real_val_recs: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    return {
         "schema_version": 2,
         "created_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "channels": list(WIRE_FIELD_CHANNELS),
@@ -1222,8 +1206,8 @@ def build_wire_field_dataset(
         },
         "zero_leakage_verified": True,
         "exclusions_summary": exclusions["counts"],
-        "excluded_train_candidates_count": len(excluded_train_log),
-        "excluded_val_candidates_count": len(excluded_val_log),
+        "excluded_train_candidates_count": excluded_train_count,
+        "excluded_val_candidates_count": excluded_val_count,
         "qa_mosaic": mosaic_p.name if mosaic_p is not None else None,
         "elapsed_sec": elapsed_s,
         "counts": {
@@ -1233,14 +1217,14 @@ def build_wire_field_dataset(
             "real_val": len(real_val_recs),
         },
         "channel_stats": {
-            "synth_train": _channel_stats(synth_train_recs),
-            "synth_val": _channel_stats(synth_val_recs),
-            "real_train": _channel_stats(real_train_recs),
-            "real_val": _channel_stats(real_val_recs),
+            "synth_train": _compute_channel_stats(synth_train_recs),
+            "synth_val": _compute_channel_stats(synth_val_recs),
+            "real_train": _compute_channel_stats(real_train_recs),
+            "real_val": _compute_channel_stats(real_val_recs),
         },
         "distillation_summary": {
-            "real_train": _distill_summary(real_train_recs),
-            "real_val": _distill_summary(real_val_recs),
+            "real_train": _compute_distill_summary(real_train_recs),
+            "real_val": _compute_distill_summary(real_val_recs),
         },
         "splits": {
             "synth_train": synth_train_recs,
@@ -1250,6 +1234,75 @@ def build_wire_field_dataset(
         },
     }
 
+
+def build_wire_field_dataset(
+    out_dir: str | Path,
+    *,
+    n_synth: int = 3500,
+    synth_val: int = 200,
+    max_real_train: Optional[int] = None,
+    max_real_val: Optional[int] = None,
+    workers: int = 4,
+    seed: int = 20260301,
+    data_root: Optional[Path] = None,
+    verbose: bool = True,
+) -> Dict[str, Any]:
+    """Build complete zero-leakage synthetic + real GT-distilled wire-field dataset."""
+    t_start = time.perf_counter()
+    out_p = Path(out_dir)
+    for sp in ("synth_train", "synth_val", "real_train", "real_val"):
+        (out_p / sp).mkdir(parents=True, exist_ok=True)
+
+    exclusions = load_wire_field_exclusions(data_root=data_root)
+    if verbose:
+        c = exclusions["counts"]
+        print(
+            f"[wire-field-dataset] Loaded zero-leakage exclusions: "
+            f"tile_ids={c['total_excluded_tile_ids']}, sha256s={c['total_excluded_sha256s']}, "
+            f"rects={c['total_excluded_rects']} "
+            f"(golden={c['golden_eval_tiles']}, eval20={c['eval20_tiles']}, val80={c['val80_tiles']}, "
+            f"coil={c['coil_bench_tiles']}, port={c['port_bench_examples']}, "
+            f"transistor={c['transistor_bench_tiles']}, shift={c['shift_tiles']})"
+        )
+
+    n_workers = max(1, int(workers))
+    synth_train_tasks = [(i, "synth_train", seed + i, str(out_p / "synth_train")) for i in range(max(0, int(n_synth)))]
+    synth_val_tasks = [(i, "synth_val", seed + 1_000_000 + i, str(out_p / "synth_val")) for i in range(max(0, int(synth_val)))]
+    if verbose:
+        print(
+            f"[wire-field-dataset] Generating {len(synth_train_tasks)} synth_train + "
+            f"{len(synth_val_tasks)} synth_val tiles (workers={n_workers})..."
+        )
+    synth_train_recs = _run_parallel_tasks(_generate_one_synth_task, synth_train_tasks, n_workers)
+    synth_val_recs = _run_parallel_tasks(_generate_one_synth_task, synth_val_tasks, n_workers)
+
+    real_train_tasks, real_val_tasks, excluded_train_log, excluded_val_log = _collect_real_distill_tasks(
+        out_p, exclusions, data_root, max_real_train, max_real_val
+    )
+    if verbose:
+        print(
+            f"[wire-field-dataset] Real tiles selected: real_train={len(real_train_tasks)} "
+            f"(filtered_out={len(excluded_train_log)}), real_val={len(real_val_tasks)} "
+            f"(filtered_out={len(excluded_val_log)}). Running GT-constrained distillation..."
+        )
+    real_train_recs = _run_parallel_tasks(_distill_one_real_task, real_train_tasks, n_workers)
+    real_val_recs = _run_parallel_tasks(_distill_one_real_task, real_val_tasks, n_workers)
+
+    assert_zero_leakage(real_train_recs, exclusions)
+    mosaic_p = render_distill_qa_mosaic(out_p, real_train_recs + real_val_recs, max_rows=4)
+
+    elapsed_s = round(time.perf_counter() - t_start, 2)
+    manifest = _build_wire_field_manifest(
+        exclusions=exclusions,
+        excluded_train_count=len(excluded_train_log),
+        excluded_val_count=len(excluded_val_log),
+        mosaic_p=mosaic_p,
+        elapsed_s=elapsed_s,
+        synth_train_recs=synth_train_recs,
+        synth_val_recs=synth_val_recs,
+        real_train_recs=real_train_recs,
+        real_val_recs=real_val_recs,
+    )
     man_path = out_p / "manifest.json"
     man_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if verbose:

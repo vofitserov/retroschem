@@ -12,7 +12,6 @@ for backward compatibility.
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import math
 import random
@@ -29,6 +28,8 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from training.pipeline.utils import sha256_file as _sha256_file
 
 def _load_backend_vocab_chars() -> str:
     """Import canonical `DEFAULT_VOCAB_CHARS` from `backend.ocr.electronics_ocr` (with `.venv-train` fallback)."""
@@ -145,14 +146,6 @@ def normalize_electronics_label(text: str) -> str:
             if u in VOCAB_SET:
                 out.append(u)
     return re.sub(r"\s+", " ", "".join(out)).strip()
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 # ---------------------------------------------------------------------------

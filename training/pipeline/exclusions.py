@@ -15,12 +15,13 @@ every caller's exact return schema:
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from .utils import sha256_file as _sha256_file
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 TRAINING_ROOT: Path = REPO_ROOT / "training"
@@ -37,14 +38,6 @@ SHIFT_TILE_FILES: Tuple[str, ...] = (
 
 RectXYWH = Tuple[int, int, int, int]
 RectXYXY = Tuple[int, int, int, int]
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _data_roots(data_root: Optional[Path] = None) -> List[Path]:

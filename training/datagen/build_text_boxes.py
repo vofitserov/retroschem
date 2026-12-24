@@ -67,10 +67,10 @@ from training.datagen.synth.text_det_synth import (
     _generate_one_synth_tile,
     _render_text_patch,
     _rotate_crop_and_labels,
-    _sha256_file,
     _write_yolo_sample,
     map_gemini_box_to_class_id,
 )
+from training.pipeline.utils import iou_xyxy as _iou_xyxy, sha256_file as _sha256_file
 
 # Schematics empirically verified to use Pioneer vintage lowered-subscript RefDes typography
 _SUBSCRIPT_SCHEMATICS = frozenset({
@@ -85,16 +85,6 @@ _RE_ELECTRONICS_SHORT = re.compile(
     r"^(?:[×xX]\s*\d+|\d+/\d+|[A-Z]{1,2}\s*CH|\([A-Z0-9,]+\)[x×]?\d*|[A-Z0-9-]{1,4}|[+-]?[A-Z]\d?|\d+(?:\.\d+)?\s*(?:MM|MHZ|KHZ|HZ|μH|MH|μF|PF|NF|MA|MV|V|K|M|W|Ω))$",
     re.IGNORECASE,
 )
-
-
-def _iou_xyxy(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> float:
-    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    inter = ix * iy
-    if inter <= 0.0:
-        return 0.0
-    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / max(1.0, ua)
 
 
 def _pixel_looks_like_lowered_subscript(gray: np.ndarray, xyxy: Tuple[float, float, float, float], is_vert: bool) -> bool:
@@ -499,52 +489,31 @@ def _generate_one_synth_tile_v3(args: Tuple[int, int, str]) -> Tuple[str, np.nda
     return stem, img, labels
 
 
-def build_dataset(args: argparse.Namespace) -> Dict[str, Any]:
-    t0 = time.perf_counter()
-    out_dir = Path(args.out_dir)
-    rng = random.Random(args.seed)
+def _make_synth_specs(n: int, seed_base: int) -> List[Tuple[int, int, str]]:
+    modes_weights = [
+        ("empty_circuit_hn", 0.30),
+        ("prose_banner_table", 0.24),
+        ("dense_sub", 0.16),
+        ("pioneer", 0.10),
+        ("yamaha", 0.10),
+        ("toshiba", 0.10),
+    ]
+    modes = [m for m, _ in modes_weights]
+    weights = [w for _, w in modes_weights]
+    lrng = random.Random(seed_base)
+    return [(i, seed_base + i * 31 + 7, lrng.choices(modes, weights=weights, k=1)[0]) for i in range(n)]
 
-    if out_dir.exists() and not args.keep_existing:
-        shutil.rmtree(out_dir)
-    img_train = out_dir / "images" / "train"
-    img_val = out_dir / "images" / "val"
-    lbl_train = out_dir / "labels" / "train"
-    lbl_val = out_dir / "labels" / "val"
-    for d in (img_train, img_val, lbl_train, lbl_val):
-        d.mkdir(parents=True, exist_ok=True)
 
-    train_cls_counts: Counter = Counter()
-    val_cls_counts: Counter = Counter()
-
-    exclusions = load_5way_exclusions()
-    excl_ids: Set[str] = exclusions["excl_ids"]
-    excl_shas: Set[str] = exclusions["excl_shas"]
-    excl_xyxy_by_sid: Dict[str, List[Tuple[int, int, int, int]]] = exclusions["excl_xyxy_by_sid"]
-
-    print(
-        f"[BuildTextDetV3] Loaded 5-way exclusions: {len(excl_ids)} tile IDs, "
-        f"{len(excl_shas)} SHA-256s, {sum(len(v) for v in excl_xyxy_by_sid.values())} parent-sheet rects.",
-        flush=True,
-    )
-
-    # ------------------------------------------------------------------
-    # 1. Synthetic vintage tiles (prose banners/tables, hard negatives, subscripts)
-    # ------------------------------------------------------------------
-    def _make_synth_specs(n: int, seed_base: int) -> List[Tuple[int, int, str]]:
-        # Heavy emphasis on circuit-only component hard negatives + prose banners/tables + subscripts!
-        modes_weights = [
-            ("empty_circuit_hn", 0.30),
-            ("prose_banner_table", 0.24),
-            ("dense_sub", 0.16),
-            ("pioneer", 0.10),
-            ("yamaha", 0.10),
-            ("toshiba", 0.10),
-        ]
-        modes = [m for m, _ in modes_weights]
-        weights = [w for _, w in modes_weights]
-        lrng = random.Random(seed_base)
-        return [(i, seed_base + i * 31 + 7, lrng.choices(modes, weights=weights, k=1)[0]) for i in range(n)]
-
+def _generate_synth_text_splits(
+    args: argparse.Namespace,
+    img_train: Path,
+    lbl_train: Path,
+    img_val: Path,
+    lbl_val: Path,
+    train_cls_counts: Counter,
+    val_cls_counts: Counter,
+) -> Dict[str, int]:
+    """Generate all synthetic train/val text detection tiles in parallel."""
     n_big_xtal = max(250, args.synth_train // 5)
     n_pink_ic = max(400, int(round(args.synth_train * 0.32)))
     n_pink_ic_val = 25
@@ -573,25 +542,164 @@ def build_dataset(args: argparse.Namespace) -> Dict[str, Any]:
             fboxes = [(c, float(x0), float(y0), float(x1), float(y1)) for c, x0, y0, x1, y1 in raw_boxes]
             synth_va_boxes += _write_yolo_sample(img_val, lbl_val, f"val_{stem}", img_bgr, fboxes, val_cls_counts)
 
+    synth_tr_imgs = args.synth_train + n_big_xtal + n_pink_ic
+    synth_va_imgs = args.synth_val + n_pink_ic_val
     print(
-        f"[BuildTextDetV3] Synthetic done: train={args.synth_train + n_big_xtal + n_pink_ic} ({synth_tr_boxes} boxes), "
-        f"val={args.synth_val + n_pink_ic_val} ({synth_va_boxes} boxes)",
+        f"[BuildTextDetV3] Synthetic done: train={synth_tr_imgs} ({synth_tr_boxes} boxes), "
+        f"val={synth_va_imgs} ({synth_va_boxes} boxes)",
         flush=True,
     )
+    return {
+        "synth_train_images": synth_tr_imgs,
+        "synth_train_boxes": synth_tr_boxes,
+        "synth_val_images": synth_va_imgs,
+        "synth_val_boxes": synth_va_boxes,
+    }
 
-    # ------------------------------------------------------------------
-    # 2. Audited 1,000-Tile Real Dataset (`tiles_1000_gt` train=900 -> train, val=80 -> val)
-    # ------------------------------------------------------------------
-    # Preload current YoloTextDetector ONLY for accurate subscript tagging on the 4 Pioneer subscript schematics
+
+def _collect_t1000_gt_boxes(
+    img_bgr: np.ndarray,
+    gray: np.ndarray,
+    raw_texts: Sequence[Dict[str, Any]],
+    sid: str,
+    sub_tagger: Optional[YoloTextDetector],
+) -> Tuple[List[Tuple[int, float, float, float, float]], List[Tuple[int, float, float, float, float]]]:
+    """Map `tiles_1000_gt` text annotations to 5-class YOLO boxes (plus hard anchor subset)."""
+    ih, iw = img_bgr.shape[:2]
+    yolo_sub_boxes: List[Tuple[float, float, float, float]] = []
+    if sub_tagger is not None and sid in _SUBSCRIPT_SCHEMATICS:
+        for d in sub_tagger.detect(img_bgr, conf_thresh=0.25, include_prose=False):
+            if d.is_subscript:
+                yolo_sub_boxes.append(tuple(float(v) for v in d.xyxy))
+
+    gt_boxes: List[Tuple[int, float, float, float, float]] = []
+    net_or_short_boxes: List[Tuple[int, float, float, float, float]] = []
+    for x in raw_texts:
+        bn = x.get("bbox_norm")
+        if not bn or len(bn) != 4:
+            continue
+        bx0, by0, bx1, by1 = float(bn[0]) * iw, float(bn[1]) * ih, float(bn[2]) * iw, float(bn[3]) * ih
+        x0, y0, x1, y1 = min(bx0, bx1), min(by0, by1), max(bx0, bx1), max(by0, by1)
+        if (x1 - x0) < 4.0 or (y1 - y0) < 4.0:
+            continue
+        cid = map_t1000_text_to_class_id(x, (x0, y0, x1, y1), sid, gray, yolo_sub_boxes)
+        box_t = (cid, x0, y0, x1, y1)
+        gt_boxes.append(box_t)
+        if x.get("category") in ("net-label", "part_number", "voltage") or cid in (TEXT_SUB_H_CLASS_ID, TEXT_SUB_V_CLASS_ID):
+            net_or_short_boxes.append(box_t)
+    return gt_boxes, net_or_short_boxes
+
+
+def _window_overlaps_any(
+    is_train: bool,
+    nxy: Optional[Sequence[int]],
+    sid_excls: Sequence[Tuple[int, int, int, int]],
+    wx0: int,
+    wy0: int,
+    win_w: int,
+    win_h: int,
+) -> bool:
+    if not is_train or not nxy or not sid_excls:
+        return False
+    abs_w = (int(nxy[0]) + wx0, int(nxy[1]) + wy0, int(nxy[0]) + wx0 + win_w, int(nxy[1]) + wy0 + win_h)
+    return any(_xyxy_overlap(abs_w, er, margin=24) for er in sid_excls)
+
+
+def _emit_t1000_tile_crops(
+    ti: int,
+    tid: str,
+    sid: str,
+    brand: str,
+    is_train: bool,
+    nxy: Optional[Sequence[int]],
+    sid_excls: Sequence[Tuple[int, int, int, int]],
+    img_bgr: np.ndarray,
+    paper_val: int,
+    gt_boxes: List[Tuple[int, float, float, float, float]],
+    net_or_short_boxes: List[Tuple[int, float, float, float, float]],
+    has_crystal: bool,
+    target_img_dir: Path,
+    target_lbl_dir: Path,
+    target_cnt: Counter,
+    t1000_stats: Counter,
+    rng: random.Random,
+) -> Tuple[int, int]:
+    """Emit grid, coarse overview, and multi-scale anchor crops for one `tiles_1000_gt` tile."""
+    ih, iw = img_bgr.shape[:2]
+    crops = boxes = 0
+
+    for ri, y0 in enumerate(_generate_grid_offsets(ih, TILE_SIZE, overlap=192)):
+        for ci, x0 in enumerate(_generate_grid_offsets(iw, TILE_SIZE, overlap=192)):
+            if _window_overlaps_any(is_train, nxy, sid_excls, x0, y0, TILE_SIZE, TILE_SIZE):
+                t1000_stats["skipped_window_overlap"] += 1
+                continue
+            c_img, c_boxes = _extract_scaled_window_640(img_bgr, gt_boxes, x0, y0, TILE_SIZE, TILE_SIZE, paper_val=paper_val)
+            if not c_boxes:
+                continue
+            stem = f"t1000_{tid}_g{ri}_{ci}"
+            boxes += _write_yolo_sample(target_img_dir, target_lbl_dir, stem, c_img, c_boxes, target_cnt)
+            crops += 1
+            if is_train and (sid in _SUBSCRIPT_SCHEMATICS or (ri + ci + ti) % 4 == 0):
+                deg = 90 if (ri + ci) % 2 == 0 else 270
+                r_img, r_boxes = _rotate_crop_and_labels(c_img, c_boxes, deg)
+                boxes += _write_yolo_sample(target_img_dir, target_lbl_dir, f"{stem}_r{deg}", r_img, r_boxes, target_cnt)
+                crops += 1
+
+    if max(iw, ih) >= 1000 and not _window_overlaps_any(is_train, nxy, sid_excls, 0, 0, iw, ih):
+        if (not is_train) or (brand == "toshiba") or (ti % 3 == 0):
+            ov_img, ov_boxes = _extract_scaled_window_640(img_bgr, gt_boxes, 0, 0, iw, ih, paper_val=paper_val)
+            if ov_boxes:
+                boxes += _write_yolo_sample(target_img_dir, target_lbl_dir, f"t1000_{tid}_ov", ov_img, ov_boxes, target_cnt)
+                crops += 1
+
+    if is_train:
+        n_ms = 3 if has_crystal else (2 if (brand == "toshiba" or sid in ("pioneer_sx750", "pioneer_sx727", "yamaha_cr800", "yamaha_cr600")) else 1)
+        for k in range(n_ms):
+            if brand == "toshiba":
+                win_sz = rng.randint(480, min(max(iw, ih), 1200))
+            elif brand == "yamaha":
+                win_sz = rng.randint(420, min(max(iw, ih), 780))
+            else:
+                win_sz = rng.randint(460, min(max(iw, ih), 860))
+            win_w, win_h = min(iw, win_sz), min(ih, win_sz)
+            anc = rng.choice(net_or_short_boxes if (net_or_short_boxes and rng.random() < 0.70) else gt_boxes)
+            acx, acy = 0.5 * (anc[1] + anc[3]), 0.5 * (anc[2] + anc[4])
+            wx0 = max(0, min(max(0, iw - win_w), int(round(acx - rng.uniform(0.20, 0.80) * win_w))))
+            wy0 = max(0, min(max(0, ih - win_h), int(round(acy - rng.uniform(0.20, 0.80) * win_h))))
+            if _window_overlaps_any(is_train, nxy, sid_excls, wx0, wy0, win_w, win_h):
+                t1000_stats["skipped_window_overlap"] += 1
+                continue
+            c_img, c_boxes = _extract_scaled_window_640(img_bgr, gt_boxes, wx0, wy0, win_w, win_h, paper_val=paper_val)
+            if not c_boxes:
+                continue
+            if rng.random() < 0.30:
+                c_img, c_boxes = _rotate_crop_and_labels(c_img, c_boxes, rng.choice([90, 270]))
+            if rng.random() < 0.25:
+                c_img = _apply_vintage_scan_noise(c_img, rng)
+            boxes += _write_yolo_sample(target_img_dir, target_lbl_dir, f"t1000_{tid}_ms{k}", c_img, c_boxes, target_cnt)
+            crops += 1
+    return crops, boxes
+
+
+def _ingest_tiles_1000_text(
+    img_train: Path,
+    lbl_train: Path,
+    img_val: Path,
+    lbl_val: Path,
+    excl_ids: Set[str],
+    excl_xyxy_by_sid: Dict[str, List[Tuple[int, int, int, int]]],
+    train_cls_counts: Counter,
+    val_cls_counts: Counter,
+    rng: random.Random,
+    t0: float,
+) -> Dict[str, Any]:
+    """Ingest audited `tiles_1000_gt` train/val tiles into YOLO-Text crops."""
     sub_tagger = YoloTextDetector() if YoloTextDetector().is_available() else None
     t1000_man_p = resolve_data_path("training/sources/tile_labels/manifest.json")
     assert t1000_man_p is not None, "training/sources/tile_labels/manifest.json not found!"
     t1000_tiles = json.loads(t1000_man_p.read_text(encoding="utf-8"))["tiles"]
 
-    t1000_tr_crops = 0
-    t1000_tr_boxes = 0
-    t1000_va_crops = 0
-    t1000_va_boxes = 0
+    tr_crops = tr_boxes = va_crops = va_boxes = 0
     t1000_stats: Counter = Counter()
 
     for ti, t in enumerate(t1000_tiles):
@@ -600,24 +708,17 @@ def build_dataset(args: argparse.Namespace) -> Dict[str, Any]:
             t1000_stats["skipped_eval_split"] += 1
             continue
         is_train = (sp == "train")
-        tid = str(t["tile_id"])
-        sid = str(t["schematic_id"])
-        brand = str(t["brand"]).lower()
-        nxy = t.get("native_xyxy")
-
+        tid, sid, brand = str(t["tile_id"]), str(t["schematic_id"]), str(t["brand"]).lower()
         if is_train and tid in excl_ids:
             t1000_stats["skipped_train_excl_id"] += 1
             continue
 
-        img_p = resolve_data_path(t["image_path"])
-        lbl_p = resolve_data_path(t["label_path"])
+        img_p, lbl_p = resolve_data_path(t["image_path"]), resolve_data_path(t["label_path"])
         if img_p is None or lbl_p is None:
             continue
-
         img_bgr = cv2.imread(str(img_p), cv2.IMREAD_COLOR)
         if img_bgr is None or img_bgr.size == 0:
             continue
-        ih, iw = img_bgr.shape[:2]
         gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
         paper_val = int(np.clip(round(float(np.percentile(gray[::4, ::4], 90))), 225, 255))
 
@@ -625,249 +726,213 @@ def build_dataset(args: argparse.Namespace) -> Dict[str, Any]:
         raw_texts = raw_lbl.get("texts", [])
         if not raw_texts:
             continue
-
-        # Run existing YoloTextDetector ONLY on Pioneer subscript schematics to tag text_sub_H/V accurately
-        yolo_sub_boxes: List[Tuple[float, float, float, float]] = []
-        if sub_tagger is not None and sid in _SUBSCRIPT_SCHEMATICS:
-            for d in sub_tagger.detect(img_bgr, conf_thresh=0.25, include_prose=False, snap_boxes=False):
-                if d.is_subscript:
-                    yolo_sub_boxes.append(tuple(float(v) for v in d.xyxy))
-
-        gt_boxes: List[Tuple[int, float, float, float, float]] = []
-        net_or_short_boxes: List[Tuple[int, float, float, float, float]] = []
-        for x in raw_texts:
-            bn = x.get("bbox_norm")
-            if not bn or len(bn) != 4:
-                continue
-            bx0, by0, bx1, by1 = float(bn[0]) * iw, float(bn[1]) * ih, float(bn[2]) * iw, float(bn[3]) * ih
-            x0, y0, x1, y1 = min(bx0, bx1), min(by0, by1), max(bx0, bx1), max(by0, by1)
-            if (x1 - x0) < 4.0 or (y1 - y0) < 4.0:
-                continue
-            cid = map_t1000_text_to_class_id(x, (x0, y0, x1, y1), sid, gray, yolo_sub_boxes)
-            box_t = (cid, x0, y0, x1, y1)
-            gt_boxes.append(box_t)
-            if x.get("category") in ("net-label", "part_number", "voltage") or cid in (TEXT_SUB_H_CLASS_ID, TEXT_SUB_V_CLASS_ID):
-                net_or_short_boxes.append(box_t)
-
+        gt_boxes, net_or_short_boxes = _collect_t1000_gt_boxes(img_bgr, gray, raw_texts, sid, sub_tagger)
         if not gt_boxes:
             continue
 
-        target_img_dir = img_train if is_train else img_val
-        target_lbl_dir = lbl_train if is_train else lbl_val
-        target_cnt = train_cls_counts if is_train else val_cls_counts
-        sid_excls = excl_xyxy_by_sid.get(sid, []) if is_train else []
-
-        def _window_overlaps_excl(wx0: int, wy0: int, win_w: int, win_h: int) -> bool:
-            if not is_train or not nxy or not sid_excls:
-                return False
-            abs_w = (int(nxy[0]) + wx0, int(nxy[1]) + wy0, int(nxy[0]) + wx0 + win_w, int(nxy[1]) + wy0 + win_h)
-            return any(_xyxy_overlap(abs_w, er, margin=24) for er in sid_excls)
-
-        # A. Systematic native-scale 640x640 grid covering 100% of tile!
-        xs = _generate_grid_offsets(iw, TILE_SIZE, overlap=192)
-        ys = _generate_grid_offsets(ih, TILE_SIZE, overlap=192)
-        for ri, y0 in enumerate(ys):
-            for ci, x0 in enumerate(xs):
-                if _window_overlaps_excl(x0, y0, TILE_SIZE, TILE_SIZE):
-                    t1000_stats["skipped_window_overlap"] += 1
-                    continue
-                c_img, c_boxes = _extract_scaled_window_640(img_bgr, gt_boxes, x0, y0, TILE_SIZE, TILE_SIZE, paper_val=paper_val)
-                if not c_boxes:
-                    continue
-                stem = f"t1000_{tid}_g{ri}_{ci}"
-                nb = _write_yolo_sample(target_img_dir, target_lbl_dir, stem, c_img, c_boxes, target_cnt)
-                if is_train:
-                    t1000_tr_crops += 1
-                    t1000_tr_boxes += nb
-                else:
-                    t1000_va_crops += 1
-                    t1000_va_boxes += nb
-
-                # Add 90°/270° clean geometric rotation on selected train slices to balance H <-> V & sub_H <-> sub_V!
-                if is_train and (sid in _SUBSCRIPT_SCHEMATICS or (ri + ci + ti) % 4 == 0):
-                    deg = 90 if (ri + ci) % 2 == 0 else 270
-                    r_img, r_boxes = _rotate_crop_and_labels(c_img, c_boxes, deg)
-                    nb_r = _write_yolo_sample(target_img_dir, target_lbl_dir, f"{stem}_r{deg}", r_img, r_boxes, target_cnt)
-                    t1000_tr_crops += 1
-                    t1000_tr_boxes += nb_r
-
-        # B. Coarse full-tile overview for large/high-DPI tiles (matches YoloTextDetector coarse pass!)
-        if max(iw, ih) >= 1000 and not _window_overlaps_excl(0, 0, iw, ih):
-            if (not is_train) or (brand == "toshiba") or (ti % 3 == 0):
-                ov_img, ov_boxes = _extract_scaled_window_640(img_bgr, gt_boxes, 0, 0, iw, ih, paper_val=paper_val)
-                if ov_boxes:
-                    nb_ov = _write_yolo_sample(target_img_dir, target_lbl_dir, f"t1000_{tid}_ov", ov_img, ov_boxes, target_cnt)
-                    if is_train:
-                        t1000_tr_crops += 1
-                        t1000_tr_boxes += nb_ov
-                    else:
-                        t1000_va_crops += 1
-                        t1000_va_boxes += nb_ov
-
-        # C. Multi-scale random crops anchored on hard boxes (net-label port/pin digits, subscripts, crystals, Toshiba/Yamaha scales)
-        has_crystal = any(c.get("type") == "crystal" for c in raw_lbl.get("components", []))
+        nc, nb = _emit_t1000_tile_crops(
+            ti, tid, sid, brand, is_train, t.get("native_xyxy"),
+            excl_xyxy_by_sid.get(sid, []) if is_train else [],
+            img_bgr, paper_val, gt_boxes, net_or_short_boxes,
+            any(c.get("type") == "crystal" for c in raw_lbl.get("components", [])),
+            img_train if is_train else img_val,
+            lbl_train if is_train else lbl_val,
+            train_cls_counts if is_train else val_cls_counts,
+            t1000_stats, rng,
+        )
         if is_train:
-            n_ms = 3 if has_crystal else (2 if (brand == "toshiba" or sid in ("pioneer_sx750", "pioneer_sx727", "yamaha_cr800", "yamaha_cr600")) else 1)
-            for k in range(n_ms):
-                if brand == "toshiba":
-                    # Include both tight zoomed windows (480..720 -> huge 55..85px text!) AND wider windows (720..1200)
-                    win_sz = rng.randint(480, min(max(iw, ih), 1200))
-                elif brand == "yamaha":
-                    win_sz = rng.randint(420, min(max(iw, ih), 780))
-                else:
-                    win_sz = rng.randint(460, min(max(iw, ih), 860))
-                win_w = min(iw, win_sz)
-                win_h = min(ih, win_sz)
-                anchor_pool = net_or_short_boxes if (net_or_short_boxes and rng.random() < 0.70) else gt_boxes
-                anc = rng.choice(anchor_pool)
-                acx, acy = 0.5 * (anc[1] + anc[3]), 0.5 * (anc[2] + anc[4])
-                wx0 = max(0, min(max(0, iw - win_w), int(round(acx - rng.uniform(0.20, 0.80) * win_w))))
-                wy0 = max(0, min(max(0, ih - win_h), int(round(acy - rng.uniform(0.20, 0.80) * win_h))))
-                if _window_overlaps_excl(wx0, wy0, win_w, win_h):
-                    t1000_stats["skipped_window_overlap"] += 1
-                    continue
-                c_img, c_boxes = _extract_scaled_window_640(img_bgr, gt_boxes, wx0, wy0, win_w, win_h, paper_val=paper_val)
-                if not c_boxes:
-                    continue
-                if rng.random() < 0.30:
-                    c_img, c_boxes = _rotate_crop_and_labels(c_img, c_boxes, rng.choice([90, 270]))
-                if rng.random() < 0.25:
-                    c_img = _apply_vintage_scan_noise(c_img, rng)
-                nb_ms = _write_yolo_sample(target_img_dir, target_lbl_dir, f"t1000_{tid}_ms{k}", c_img, c_boxes, target_cnt)
-                t1000_tr_crops += 1
-                t1000_tr_boxes += nb_ms
+            tr_crops += nc
+            tr_boxes += nb
+        else:
+            va_crops += nc
+            va_boxes += nb
 
         t1000_stats[f"tiles_{sp}"] += 1
         if (ti + 1) % 150 == 0 or (ti + 1) == len(t1000_tiles):
-            print(f"  [t1000 {ti+1}/{len(t1000_tiles)}] tr_crops={t1000_tr_crops} va_crops={t1000_va_crops} ({time.perf_counter()-t0:.1f}s)", flush=True)
+            print(f"  [t1000 {ti+1}/{len(t1000_tiles)}] tr_crops={tr_crops} va_crops={va_crops} ({time.perf_counter()-t0:.1f}s)", flush=True)
 
-    # ------------------------------------------------------------------
-    # 3. Leak-Free Real `gemini_ocr_dataset` Train Tiles (explicit prose & Pioneer SX-550 subscripts!)
-    # ------------------------------------------------------------------
+    return {
+        "t1000_train_crops": tr_crops,
+        "t1000_train_boxes": tr_boxes,
+        "t1000_val_crops": va_crops,
+        "t1000_val_boxes": va_boxes,
+        "t1000_stats": dict(t1000_stats),
+    }
+
+
+def _load_multi_brand_rects() -> Dict[str, Tuple[str, Tuple[int, int, int, int]]]:
+    mb_rects: Dict[str, Tuple[str, Tuple[int, int, int, int]]] = {}
+    mb_p = resolve_data_path("training/multi_brand_tiles/manifest.json")
+    if not mb_p:
+        return mb_rects
+    for mt in json.loads(mb_p.read_text(encoding="utf-8")).get("tiles", []):
+        mtid = str(mt.get("tile_id") or "")
+        if mtid and all(k in mt for k in ("x", "y", "w", "h")):
+            mb_rects[mtid] = (
+                _brand_to_base_sid(str(mt.get("brand") or "")),
+                (int(mt["x"]), int(mt["y"]), int(mt["x"]) + int(mt["w"]), int(mt["y"]) + int(mt["h"])),
+            )
+    return mb_rects
+
+
+def _emit_gemini_tile_crops(
+    tid: str,
+    sid: str,
+    img_bgr: np.ndarray,
+    pboxes: List[Tuple[int, float, float, float, float]],
+    img_train: Path,
+    lbl_train: Path,
+    train_cls_counts: Counter,
+    rng: random.Random,
+) -> Tuple[int, int]:
+    """Emit native grid, subscript/prose rotations, and Toshiba/Pioneer zoom crops for one Gemini tile."""
+    ih, iw = img_bgr.shape[:2]
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    paper_val = int(np.clip(round(float(np.percentile(gray[::4, ::4], 90))), 225, 255))
+    crops = boxes = 0
+
+    for ri, y0 in enumerate(_generate_grid_offsets(ih, TILE_SIZE, overlap=192)):
+        for ci, x0 in enumerate(_generate_grid_offsets(iw, TILE_SIZE, overlap=192)):
+            c_img, c_boxes = _extract_scaled_window_640(img_bgr, pboxes, x0, y0, TILE_SIZE, TILE_SIZE, paper_val=paper_val)
+            if not c_boxes:
+                continue
+            stem = f"gem_{tid}_g{ri}_{ci}"
+            boxes += _write_yolo_sample(img_train, lbl_train, stem, c_img, c_boxes, train_cls_counts)
+            crops += 1
+            if any(c in (TEXT_SUB_H_CLASS_ID, TEXT_SUB_V_CLASS_ID, TEXT_PROSE_CLASS_ID) for c, *_ in c_boxes):
+                for deg in (90, 270):
+                    r_img, r_boxes = _rotate_crop_and_labels(c_img, c_boxes, deg)
+                    boxes += _write_yolo_sample(img_train, lbl_train, f"{stem}_r{deg}", r_img, r_boxes, train_cls_counts)
+                    crops += 1
+
+    if sid in ("toshiba_sa725", "pioneer_sx550"):
+        for zk in range(3):
+            win_sz = rng.randint(440, min(max(iw, ih), 760))
+            win_w, win_h = min(iw, win_sz), min(ih, win_sz)
+            anc = rng.choice(pboxes)
+            acx, acy = 0.5 * (anc[1] + anc[3]), 0.5 * (anc[2] + anc[4])
+            wx0 = max(0, min(max(0, iw - win_w), int(round(acx - rng.uniform(0.25, 0.75) * win_w))))
+            wy0 = max(0, min(max(0, ih - win_h), int(round(acy - rng.uniform(0.25, 0.75) * win_h))))
+            z_img, z_boxes = _extract_scaled_window_640(img_bgr, pboxes, wx0, wy0, win_w, win_h, paper_val=paper_val)
+            if z_boxes:
+                boxes += _write_yolo_sample(img_train, lbl_train, f"gem_{tid}_zm{zk}", z_img, z_boxes, train_cls_counts)
+                crops += 1
+    return crops, boxes
+
+
+def _ingest_gemini_ocr_text(
+    img_train: Path,
+    lbl_train: Path,
+    excl_ids: Set[str],
+    excl_shas: Set[str],
+    excl_xyxy_by_sid: Dict[str, List[Tuple[int, int, int, int]]],
+    train_cls_counts: Counter,
+    rng: random.Random,
+) -> Dict[str, int]:
+    """Ingest leak-free real `gemini_ocr_dataset` train tiles."""
     gem_dir = resolve_data_path("training/sources/ocr_labels")
-    gem_tr_crops = 0
-    gem_tr_boxes = 0
-    gem_skipped = 0
-    if gem_dir and (gem_dir / "manifest.json").exists():
-        mb_rects: Dict[str, Tuple[str, Tuple[int, int, int, int]]] = {}
-        mb_p = resolve_data_path("training/multi_brand_tiles/manifest.json")
-        if mb_p:
-            for mt in json.loads(mb_p.read_text(encoding="utf-8")).get("tiles", []):
-                mtid = str(mt.get("tile_id") or "")
-                if mtid and all(k in mt for k in ("x", "y", "w", "h")):
-                    mb_rects[mtid] = (_brand_to_base_sid(str(mt.get("brand") or "")), (int(mt["x"]), int(mt["y"]), int(mt["x"]) + int(mt["w"]), int(mt["y"]) + int(mt["h"])))
+    gem_tr_crops = gem_tr_boxes = gem_skipped = 0
+    if not (gem_dir and (gem_dir / "manifest.json").exists()):
+        return {"gemini_train_crops": 0, "gemini_train_boxes": 0, "gemini_skipped": 0}
 
-        gm = json.loads((gem_dir / "manifest.json").read_text(encoding="utf-8"))
-        for entry in gm.get("tiles", []):
-            tid = str(entry.get("tile_id") or "")
-            if str(entry.get("split") or "train").lower() == "val" or tid in excl_ids:
+    mb_rects = _load_multi_brand_rects()
+    gm = json.loads((gem_dir / "manifest.json").read_text(encoding="utf-8"))
+    for entry in gm.get("tiles", []):
+        tid = str(entry.get("tile_id") or "")
+        if str(entry.get("split") or "train").lower() == "val" or tid in excl_ids:
+            gem_skipped += 1
+            continue
+        ann_p = resolve_data_path(str(entry.get("annotation_path") or f"training/sources/ocr_labels/tiles/{tid}.json"))
+        if ann_p is None:
+            continue
+        raw = json.loads(ann_p.read_text(encoding="utf-8"))
+        if str(raw.get("split") or "train").lower() == "val":
+            gem_skipped += 1
+            continue
+        img_p = resolve_data_path(str(raw.get("image_path") or entry.get("image_path") or ""))
+        if img_p is None or _sha256_file(img_p) in excl_shas:
+            gem_skipped += 1
+            continue
+
+        sid = _brand_to_base_sid(str(raw.get("brand") or entry.get("brand") or "unknown"))
+        p_xyxy: Optional[Tuple[int, int, int, int]] = None
+        if tid in mb_rects:
+            sid, p_xyxy = mb_rects[tid]
+        elif isinstance(raw.get("parent_bbox"), (list, tuple)) and len(raw["parent_bbox"]) == 4:
+            pb = raw["parent_bbox"]
+            p_xyxy = (int(pb[0]), int(pb[1]), int(pb[0]) + int(pb[2]), int(pb[1]) + int(pb[3]))
+        if p_xyxy is not None and sid in excl_xyxy_by_sid:
+            if any(_xyxy_overlap(p_xyxy, er, margin=24) for er in excl_xyxy_by_sid[sid]):
                 gem_skipped += 1
                 continue
-            ann_p = resolve_data_path(str(entry.get("annotation_path") or f"training/sources/ocr_labels/tiles/{tid}.json"))
-            if ann_p is None:
-                continue
-            raw = json.loads(ann_p.read_text(encoding="utf-8"))
-            if str(raw.get("split") or "train").lower() == "val":
-                gem_skipped += 1
-                continue
-            img_p = resolve_data_path(str(raw.get("image_path") or entry.get("image_path") or ""))
-            if img_p is None or _sha256_file(img_p) in excl_shas:
-                gem_skipped += 1
-                continue
 
-            sid = _brand_to_base_sid(str(raw.get("brand") or entry.get("brand") or "unknown"))
-            p_xyxy: Optional[Tuple[int, int, int, int]] = None
-            if tid in mb_rects:
-                sid, p_xyxy = mb_rects[tid]
-            elif isinstance(raw.get("parent_bbox"), (list, tuple)) and len(raw["parent_bbox"]) == 4:
-                pb = raw["parent_bbox"]
-                p_xyxy = (int(pb[0]), int(pb[1]), int(pb[0]) + int(pb[2]), int(pb[1]) + int(pb[3]))
-
-            if p_xyxy is not None and sid in excl_xyxy_by_sid:
-                if any(_xyxy_overlap(p_xyxy, er, margin=24) for er in excl_xyxy_by_sid[sid]):
-                    gem_skipped += 1
-                    continue
-
-            img_bgr = cv2.imread(str(img_p), cv2.IMREAD_COLOR)
-            if img_bgr is None:
-                continue
-            ih, iw = img_bgr.shape[:2]
-            gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-            paper_val = int(np.clip(round(float(np.percentile(gray[::4, ::4], 90))), 225, 255))
-
-            pboxes: List[Tuple[int, float, float, float, float]] = []
-            for b in raw.get("boxes", []):
-                bb = b.get("bbox")
-                if not isinstance(bb, (list, tuple)) or len(bb) != 4:
-                    continue
-                bx, by, bw, bh = [float(v) for v in bb]
-                if bw < 4 or bh < 4:
-                    continue
-                pboxes.append((map_gemini_box_to_class_id(b), bx, by, bx + bw, by + bh))
-            if not pboxes:
-                continue
-
-            xs = _generate_grid_offsets(iw, TILE_SIZE, overlap=192)
-            ys = _generate_grid_offsets(ih, TILE_SIZE, overlap=192)
-            for ri, y0 in enumerate(ys):
-                for ci, x0 in enumerate(xs):
-                    c_img, c_boxes = _extract_scaled_window_640(img_bgr, pboxes, x0, y0, TILE_SIZE, TILE_SIZE, paper_val=paper_val)
-                    if not c_boxes:
-                        continue
-                    stem = f"gem_{tid}_g{ri}_{ci}"
-                    gem_tr_boxes += _write_yolo_sample(img_train, lbl_train, stem, c_img, c_boxes, train_cls_counts)
-                    gem_tr_crops += 1
-                    if any(c in (TEXT_SUB_H_CLASS_ID, TEXT_SUB_V_CLASS_ID, TEXT_PROSE_CLASS_ID) for c, *_ in c_boxes):
-                        for deg in (90, 270):
-                            r_img, r_boxes = _rotate_crop_and_labels(c_img, c_boxes, deg)
-                            gem_tr_boxes += _write_yolo_sample(img_train, lbl_train, f"{stem}_r{deg}", r_img, r_boxes, train_cls_counts)
-                            gem_tr_crops += 1
-            # Also include zoomed multi-scale crops for leak-free Toshiba/Pioneer gemini tiles (e.g. pink halftone IC labels)
-            if sid in ("toshiba_sa725", "pioneer_sx550"):
-                for zk in range(3):
-                    win_sz = rng.randint(440, min(max(iw, ih), 760))
-                    win_w, win_h = min(iw, win_sz), min(ih, win_sz)
-                    anc = rng.choice(pboxes)
-                    acx, acy = 0.5 * (anc[1] + anc[3]), 0.5 * (anc[2] + anc[4])
-                    wx0 = max(0, min(max(0, iw - win_w), int(round(acx - rng.uniform(0.25, 0.75) * win_w))))
-                    wy0 = max(0, min(max(0, ih - win_h), int(round(acy - rng.uniform(0.25, 0.75) * win_h))))
-                    z_img, z_boxes = _extract_scaled_window_640(img_bgr, pboxes, wx0, wy0, win_w, win_h, paper_val=paper_val)
-                    if z_boxes:
-                        gem_tr_boxes += _write_yolo_sample(img_train, lbl_train, f"gem_{tid}_zm{zk}", z_img, z_boxes, train_cls_counts)
-                        gem_tr_crops += 1
+        img_bgr = cv2.imread(str(img_p), cv2.IMREAD_COLOR)
+        if img_bgr is None:
+            continue
+        pboxes = [
+            (map_gemini_box_to_class_id(b), float(b["bbox"][0]), float(b["bbox"][1]),
+             float(b["bbox"][0]) + float(b["bbox"][2]), float(b["bbox"][1]) + float(b["bbox"][3]))
+            for b in raw.get("boxes", [])
+            if isinstance(b.get("bbox"), (list, tuple)) and len(b["bbox"]) == 4
+            and float(b["bbox"][2]) >= 4 and float(b["bbox"][3]) >= 4
+        ]
+        if not pboxes:
+            continue
+        nc, nb = _emit_gemini_tile_crops(tid, sid, img_bgr, pboxes, img_train, lbl_train, train_cls_counts, rng)
+        gem_tr_crops += nc
+        gem_tr_boxes += nb
 
     print(f"[BuildTextDetV3] Leak-free gemini_ocr_dataset: crops={gem_tr_crops} ({gem_tr_boxes} boxes, skipped_leak_or_val={gem_skipped})", flush=True)
+    return {"gemini_train_crops": gem_tr_crops, "gemini_train_boxes": gem_tr_boxes, "gemini_skipped": gem_skipped}
 
-    # ------------------------------------------------------------------
-    # 4. Write Ultralytics `data.yaml` + Audit Summary
-    # ------------------------------------------------------------------
+
+def build_dataset(args: argparse.Namespace) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    out_dir = Path(args.out_dir)
+    rng = random.Random(args.seed)
+
+    if out_dir.exists() and not args.keep_existing:
+        shutil.rmtree(out_dir)
+    img_train, img_val = out_dir / "images" / "train", out_dir / "images" / "val"
+    lbl_train, lbl_val = out_dir / "labels" / "train", out_dir / "labels" / "val"
+    for d in (img_train, img_val, lbl_train, lbl_val):
+        d.mkdir(parents=True, exist_ok=True)
+
+    train_cls_counts: Counter = Counter()
+    val_cls_counts: Counter = Counter()
+    exclusions = load_5way_exclusions()
+    excl_ids: Set[str] = exclusions["excl_ids"]
+    excl_shas: Set[str] = exclusions["excl_shas"]
+    excl_xyxy_by_sid: Dict[str, List[Tuple[int, int, int, int]]] = exclusions["excl_xyxy_by_sid"]
+    print(
+        f"[BuildTextDetV3] Loaded 5-way exclusions: {len(excl_ids)} tile IDs, "
+        f"{len(excl_shas)} SHA-256s, {sum(len(v) for v in excl_xyxy_by_sid.values())} parent-sheet rects.",
+        flush=True,
+    )
+
+    synth_res = _generate_synth_text_splits(args, img_train, lbl_train, img_val, lbl_val, train_cls_counts, val_cls_counts)
+    t1000_res = _ingest_tiles_1000_text(
+        img_train, lbl_train, img_val, lbl_val, excl_ids, excl_xyxy_by_sid, train_cls_counts, val_cls_counts, rng, t0
+    )
+    gem_res = _ingest_gemini_ocr_text(img_train, lbl_train, excl_ids, excl_shas, excl_xyxy_by_sid, train_cls_counts, rng)
+
     yaml_lines = [
         f"path: {out_dir.resolve()}",
         "train: images/train",
         "val: images/val",
         f"nc: {NUM_TEXT_CLASSES}",
         "names:",
+        *[f"  {cid}: {cname}" for cid, cname in enumerate(TEXT_CLASS_NAMES)],
     ]
-    for cid, cname in enumerate(TEXT_CLASS_NAMES):
-        yaml_lines.append(f"  {cid}: {cname}")
     (out_dir / "data.yaml").write_text("\n".join(yaml_lines) + "\n", encoding="utf-8")
 
     summary = {
         "elapsed_s": round(time.perf_counter() - t0, 2),
-        "train_images_total": args.synth_train + n_big_xtal + n_pink_ic + t1000_tr_crops + gem_tr_crops,
-        "val_images_total": args.synth_val + n_pink_ic_val + t1000_va_crops,
-        "synth_train_images": args.synth_train + n_big_xtal + n_pink_ic,
-        "synth_train_boxes": synth_tr_boxes,
-        "synth_val_images": args.synth_val + n_pink_ic_val,
-        "synth_val_boxes": synth_va_boxes,
-        "t1000_train_crops": t1000_tr_crops,
-        "t1000_train_boxes": t1000_tr_boxes,
-        "t1000_val_crops": t1000_va_crops,
-        "t1000_val_boxes": t1000_va_boxes,
-        "t1000_stats": dict(t1000_stats),
-        "gemini_train_crops": gem_tr_crops,
-        "gemini_train_boxes": gem_tr_boxes,
-        "gemini_skipped": gem_skipped,
+        "train_images_total": synth_res["synth_train_images"] + t1000_res["t1000_train_crops"] + gem_res["gemini_train_crops"],
+        "val_images_total": synth_res["synth_val_images"] + t1000_res["t1000_val_crops"],
+        **synth_res,
+        **t1000_res,
+        **gem_res,
         "train_class_counts": {TEXT_CLASS_NAMES[k]: int(train_cls_counts.get(k, 0)) for k in range(NUM_TEXT_CLASSES)},
         "val_class_counts": {TEXT_CLASS_NAMES[k]: int(val_cls_counts.get(k, 0)) for k in range(NUM_TEXT_CLASSES)},
     }

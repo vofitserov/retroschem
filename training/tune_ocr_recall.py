@@ -46,6 +46,7 @@ from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.ocr.electronics_ocr import clear_electronics_ocr_cache, set_electronics_ocr_weights_override
 from backend.ocr.classify import classify_text_token
 from backend.ocr.extract import extract_ocr_tokens
+from training.pipeline.utils import levenshtein as _levenshtein
 from backend.ocr.ocr_recall_config import (
     LEGACY_BASELINE_CONFIG,
     OCRRecallConfig,
@@ -270,25 +271,6 @@ def _canon_text(s: str) -> str:
     t = re.sub(r"\s+", "", t)
     t = re.sub(r"^[,:;'\"]+|[,:;'\"]+$", "", t)
     return t
-
-
-def _levenshtein(a: str, b: str) -> int:
-    if a == b:
-        return 0
-    if not a:
-        return len(b)
-    if not b:
-        return len(a)
-    if len(a) < len(b):
-        a, b = b, a
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        curr = [i]
-        for j, cb in enumerate(b, 1):
-            cost = 0 if ca == cb else 1
-            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
-        prev = curr
-    return prev[-1]
 
 
 def _spatial_overlap(

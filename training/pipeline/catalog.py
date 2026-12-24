@@ -21,7 +21,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from backend.fullres_previews import parse_jpeg_dimensions, parse_png_dimensions
+from backend.common.dataset_registry import (
+    TEXT_CLASS_ID_TO_NAME,
+    clean_str as _clean_str,
+    dedupe_preserve,
+)
+from backend.common.image_headers import (
+    parse_jpeg_dimensions,
+    parse_png_dimensions,
+    read_image_dimensions_header as _read_dims_header,
+)
 from backend.vision_model.schema import CLASS_NAMES, ID_TO_CLASS
 
 from .config import (
@@ -34,60 +43,12 @@ from .config import (
     infer_brand_and_model,
 )
 
-TEXT_CLASS_ID_TO_NAME: Dict[int, str] = {
-    0: "text_H",
-    1: "text_V",
-    2: "text_sub_H",
-    3: "text_sub_V",
-    4: "text_prose",
-}
-
 _SAFE_TILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _SYNTH_POSE_PREFIXES: Tuple[str, ...] = ("syn7_", "spec_", "synth_")
 
 
-def _clean_str(val: Any) -> Optional[str]:
-    if val is None:
-        return None
-    s = str(val).strip()
-    if not s or s.lower() == "null":
-        return None
-    return s
-
-
 def _dedupe(items: Sequence[Optional[str]], limit: int = 80) -> List[str]:
-    seen: Set[str] = set()
-    out: List[str] = []
-    for raw in items:
-        s = _clean_str(raw)
-        if s and s not in seen:
-            seen.add(s)
-            out.append(s)
-            if len(out) >= limit:
-                break
-    return out
-
-
-def _read_dims_header(path: Path) -> Tuple[int, int]:
-    try:
-        with open(path, "rb") as fh:
-            head = fh.read(65536)
-    except OSError:
-        return (0, 0)
-    dims = parse_png_dimensions(head)
-    if dims is not None:
-        return dims
-    dims = parse_jpeg_dimensions(head)
-    if dims is not None:
-        return dims
-    if head[:2] == b"\xff\xd8":
-        try:
-            dims = parse_jpeg_dimensions(path.read_bytes())
-            if dims is not None:
-                return dims
-        except OSError:
-            pass
-    return (0, 0)
+    return dedupe_preserve(items, limit=limit)
 
 
 def _safe_rel(path: Optional[Path], training_root: Path) -> Optional[str]:

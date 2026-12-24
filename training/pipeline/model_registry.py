@@ -19,13 +19,14 @@ Design invariants:
 from __future__ import annotations
 
 import datetime as _dt
-import hashlib
 import json
 import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
+
+from .utils import sha256_file as _sha256_file
 
 ModelKind = Literal["yolo_pose", "electronics_ocr", "yolo_text", "wire_field"]
 
@@ -79,14 +80,6 @@ def _utc_stamp() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d_%H%M%S")
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.parent / f".{path.name}.tmp.{os.getpid()}"
@@ -132,9 +125,10 @@ def _clear_runtime_cache(model_kind: str) -> None:
         if eng_mod is not None and hasattr(eng_mod, "_OCR_ENGINE"):
             eng_mod._OCR_ENGINE = None
     elif model_kind == "wire_field":
-        mod = sys.modules.get("backend.vision_model.wire_field")
-        if mod is not None and hasattr(mod, "reset_wire_field_cache"):
-            mod.reset_wire_field_cache()
+        for mod_name in ("backend.vision_model.wire_field_infer", "backend.vision_model.wire_field"):
+            mod = sys.modules.get(mod_name)
+            if mod is not None and hasattr(mod, "reset_wire_field_cache"):
+                mod.reset_wire_field_cache()
 
 
 def _validate_model_kind(model_kind: str) -> str:
@@ -338,6 +332,138 @@ def get_registry_status(
     }
 
 
+def _check_non_regression_gates(
+    candidate_metrics: Dict[str, Any],
+    base: Dict[str, Any],
+    g: Dict[str, Any],
+    record: Callable[[str, bool, Dict[str, Any]], None],
+) -> None:
+    """Enforce Connection F1 floor plus Connection/Component/RefDes non-regression ceilings."""
+    if "connection_f1" in candidate_metrics and candidate_metrics["connection_f1"] is not None:
+        cand_cf1 = float(candidate_metrics["connection_f1"])
+        min_cf1 = float(g["min_connection_f1"])
+        record(
+            "min_connection_f1",
+            cand_cf1 >= min_cf1 - 1e-9,
+            {"candidate": cand_cf1, "threshold": min_cf1},
+        )
+        if "connection_f1" in base and base["connection_f1"] is not None:
+            base_cf1 = float(base["connection_f1"])
+            drop = base_cf1 - cand_cf1
+            max_drop = float(g["max_connection_f1_drop"])
+            record(
+                "max_connection_f1_drop",
+                drop <= max_drop + 1e-9,
+                {"candidate": cand_cf1, "baseline": base_cf1, "drop": round(drop, 4), "max_drop": max_drop},
+            )
+
+    if "component_f1" in candidate_metrics and "component_f1" in base:
+        cand_ef1 = float(candidate_metrics["component_f1"])
+        base_ef1 = float(base["component_f1"])
+        drop = base_ef1 - cand_ef1
+        max_drop = float(g["max_component_f1_drop"])
+        record(
+            "max_component_f1_drop",
+            drop <= max_drop + 1e-9,
+            {"candidate": cand_ef1, "baseline": base_ef1, "drop": round(drop, 4), "max_drop": max_drop},
+        )
+
+    if "refdes_exact_match" in candidate_metrics and "refdes_exact_match" in base:
+        cand_rd = float(candidate_metrics["refdes_exact_match"])
+        base_rd = float(base["refdes_exact_match"])
+        drop = base_rd - cand_rd
+        max_drop = float(g["max_refdes_drop"])
+        record(
+            "max_refdes_drop",
+            drop <= max_drop + 1e-9,
+            {"candidate": cand_rd, "baseline": base_rd, "drop": round(drop, 4), "max_drop": max_drop},
+        )
+
+
+def _check_safety_and_latency_gates(
+    candidate_metrics: Dict[str, Any],
+    base: Dict[str, Any],
+    g: Dict[str, Any],
+    record: Callable[[str, bool, Dict[str, Any]], None],
+) -> None:
+    """Enforce cap-plus false junction, hard-negative FP, latency ratio, and auto-number invariants."""
+    cand_plus_rate = float(candidate_metrics.get("false_junction_on_plus_rate", 0.0))
+    max_plus_rate = float(g["max_false_junction_on_plus_rate"])
+    record(
+        "max_false_junction_on_plus_rate",
+        cand_plus_rate <= max_plus_rate + 1e-9,
+        {"candidate": cand_plus_rate, "threshold": max_plus_rate},
+    )
+
+    cand_hn = int(candidate_metrics.get("hard_negative_fps", 0))
+    base_hn = int(base.get("hard_negative_fps", cand_hn if not base else 0))
+    hn_inc = cand_hn - base_hn
+    max_hn_inc = int(g["max_hard_neg_fp_increase"])
+    record(
+        "max_hard_neg_fp_increase",
+        hn_inc <= max_hn_inc,
+        {"candidate": cand_hn, "baseline": base_hn, "increase": hn_inc, "max_increase": max_hn_inc},
+    )
+
+    cand_lat = float(candidate_metrics.get("mean_latency_ms", 0.0))
+    base_lat = float(base.get("mean_latency_ms", 0.0))
+    if cand_lat > 0 and base_lat > 0:
+        ratio = cand_lat / base_lat
+        max_ratio = float(g["max_latency_ratio"])
+        record(
+            "max_latency_ratio",
+            ratio <= max_ratio + 1e-9,
+            {"candidate_ms": cand_lat, "baseline_ms": base_lat, "ratio": round(ratio, 3), "max_ratio": max_ratio},
+        )
+
+    cand_auto = int(candidate_metrics.get("auto_number_violations", 0))
+    max_auto = int(g.get("max_auto_number_violations", 0))
+    record(
+        "zero_auto_number_violations",
+        cand_auto <= max_auto,
+        {"candidate": cand_auto, "max_allowed": max_auto},
+    )
+
+
+def _check_improvement_gate(
+    model_kind: str,
+    candidate_metrics: Dict[str, Any],
+    base: Dict[str, Any],
+    failed_so_far: List[str],
+    record: Callable[[str, bool, Dict[str, Any]], None],
+) -> None:
+    """Enforce composite non-inferiority OR strict target-metric improvement with zero regressions."""
+    if "composite_score" not in candidate_metrics or "composite_score" not in base:
+        return
+    cand_comp = float(candidate_metrics["composite_score"])
+    base_comp = float(base["composite_score"])
+    target_key = MODEL_SPECS[model_kind]["target_metric"]
+    cand_target = float(candidate_metrics.get(target_key, 0.0))
+    base_target = float(base.get(target_key, 0.0))
+
+    composite_ok = cand_comp >= base_comp - 1e-9
+    target_strictly_improved = (cand_target > base_target + 1e-4) and (len(failed_so_far) == 0)
+    if not target_strictly_improved and model_kind in ("electronics_ocr", "yolo_text") and len(failed_so_far) == 0:
+        cand_val = float(candidate_metrics.get("value_accuracy", 0.0))
+        base_val = float(base.get("value_accuracy", 0.0))
+        if cand_val > base_val + 1e-4 and cand_target >= base_target - 1e-9:
+            target_strictly_improved = True
+
+    record(
+        "composite_or_target_improvement",
+        composite_ok or target_strictly_improved,
+        {
+            "candidate_composite": cand_comp,
+            "baseline_composite": base_comp,
+            "target_metric": target_key,
+            "candidate_target": cand_target,
+            "baseline_target": base_target,
+            "composite_ok": composite_ok,
+            "target_strictly_improved": target_strictly_improved,
+        },
+    )
+
+
 def check_promotion_gates(
     model_kind: str,
     candidate_metrics: Dict[str, Any],
@@ -348,14 +474,6 @@ def check_promotion_gates(
     """
     Evaluate all strict safety, non-regression, and improvement gates comparing
     `candidate_metrics` against `baseline_metrics`.
-
-    Returns:
-        {
-          "passed": bool,
-          "failed_gates": List[str],
-          "checks": Dict[str, Dict[str, Any]],
-          "gates_used": Dict[str, Any],
-        }
     """
     _validate_model_kind(model_kind)
     g = dict(DEFAULT_PROMOTION_GATES)
@@ -371,120 +489,9 @@ def check_promotion_gates(
         if not ok:
             failed.append(name)
 
-    # 1. Minimum Connection F1 floor (only enforce if connection_f1 is reported)
-    if "connection_f1" in candidate_metrics and candidate_metrics["connection_f1"] is not None:
-        cand_cf1 = float(candidate_metrics["connection_f1"])
-        min_cf1 = float(g["min_connection_f1"])
-        _record(
-            "min_connection_f1",
-            cand_cf1 >= min_cf1 - 1e-9,
-            {"candidate": cand_cf1, "threshold": min_cf1},
-        )
-        if "connection_f1" in base and base["connection_f1"] is not None:
-            base_cf1 = float(base["connection_f1"])
-            drop = base_cf1 - cand_cf1
-            max_drop = float(g["max_connection_f1_drop"])
-            _record(
-                "max_connection_f1_drop",
-                drop <= max_drop + 1e-9,
-                {"candidate": cand_cf1, "baseline": base_cf1, "drop": round(drop, 4), "max_drop": max_drop},
-            )
-
-    # 2. Component F1 non-regression
-    if "component_f1" in candidate_metrics and "component_f1" in base:
-        cand_ef1 = float(candidate_metrics["component_f1"])
-        base_ef1 = float(base["component_f1"])
-        drop = base_ef1 - cand_ef1
-        max_drop = float(g["max_component_f1_drop"])
-        _record(
-            "max_component_f1_drop",
-            drop <= max_drop + 1e-9,
-            {"candidate": cand_ef1, "baseline": base_ef1, "drop": round(drop, 4), "max_drop": max_drop},
-        )
-
-    # 3. RefDes exact-match non-regression
-    if "refdes_exact_match" in candidate_metrics and "refdes_exact_match" in base:
-        cand_rd = float(candidate_metrics["refdes_exact_match"])
-        base_rd = float(base["refdes_exact_match"])
-        drop = base_rd - cand_rd
-        max_drop = float(g["max_refdes_drop"])
-        _record(
-            "max_refdes_drop",
-            drop <= max_drop + 1e-9,
-            {"candidate": cand_rd, "baseline": base_rd, "drop": round(drop, 4), "max_drop": max_drop},
-        )
-
-    # 4. Capacitor '+' false junction rate ceiling
-    cand_plus_rate = float(candidate_metrics.get("false_junction_on_plus_rate", 0.0))
-    max_plus_rate = float(g["max_false_junction_on_plus_rate"])
-    _record(
-        "max_false_junction_on_plus_rate",
-        cand_plus_rate <= max_plus_rate + 1e-9,
-        {"candidate": cand_plus_rate, "threshold": max_plus_rate},
-    )
-
-    # 5. Hard-negative FP increase ceiling
-    cand_hn = int(candidate_metrics.get("hard_negative_fps", 0))
-    base_hn = int(base.get("hard_negative_fps", cand_hn if not base else 0))
-    hn_inc = cand_hn - base_hn
-    max_hn_inc = int(g["max_hard_neg_fp_increase"])
-    _record(
-        "max_hard_neg_fp_increase",
-        hn_inc <= max_hn_inc,
-        {"candidate": cand_hn, "baseline": base_hn, "increase": hn_inc, "max_increase": max_hn_inc},
-    )
-
-    # 6. Latency ratio ceiling
-    cand_lat = float(candidate_metrics.get("mean_latency_ms", 0.0))
-    base_lat = float(base.get("mean_latency_ms", 0.0))
-    if cand_lat > 0 and base_lat > 0:
-        ratio = cand_lat / base_lat
-        max_ratio = float(g["max_latency_ratio"])
-        _record(
-            "max_latency_ratio",
-            ratio <= max_ratio + 1e-9,
-            {"candidate_ms": cand_lat, "baseline_ms": base_lat, "ratio": round(ratio, 3), "max_ratio": max_ratio},
-        )
-
-    # 7. Zero auto-number invariant
-    cand_auto = int(candidate_metrics.get("auto_number_violations", 0))
-    max_auto = int(g.get("max_auto_number_violations", 0))
-    _record(
-        "zero_auto_number_violations",
-        cand_auto <= max_auto,
-        {"candidate": cand_auto, "max_allowed": max_auto},
-    )
-
-    # 8. Composite score non-inferiority OR strict target-metric improvement with zero regressions
-    if "composite_score" in candidate_metrics and "composite_score" in base:
-        cand_comp = float(candidate_metrics["composite_score"])
-        base_comp = float(base["composite_score"])
-        target_key = MODEL_SPECS[model_kind]["target_metric"]
-        cand_target = float(candidate_metrics.get(target_key, 0.0))
-        base_target = float(base.get(target_key, 0.0))
-
-        composite_ok = cand_comp >= base_comp - 1e-9
-        target_strictly_improved = (cand_target > base_target + 1e-4) and (len(failed) == 0)
-        # For OCR & text-detector models, value_accuracy improvement with non-regressed refdes also qualifies
-        if not target_strictly_improved and model_kind in ("electronics_ocr", "yolo_text") and len(failed) == 0:
-            cand_val = float(candidate_metrics.get("value_accuracy", 0.0))
-            base_val = float(base.get("value_accuracy", 0.0))
-            if cand_val > base_val + 1e-4 and cand_target >= base_target - 1e-9:
-                target_strictly_improved = True
-
-        _record(
-            "composite_or_target_improvement",
-            composite_ok or target_strictly_improved,
-            {
-                "candidate_composite": cand_comp,
-                "baseline_composite": base_comp,
-                "target_metric": target_key,
-                "candidate_target": cand_target,
-                "baseline_target": base_target,
-                "composite_ok": composite_ok,
-                "target_strictly_improved": target_strictly_improved,
-            },
-        )
+    _check_non_regression_gates(candidate_metrics, base, g, _record)
+    _check_safety_and_latency_gates(candidate_metrics, base, g, _record)
+    _check_improvement_gate(model_kind, candidate_metrics, base, failed, _record)
 
     return {
         "passed": len(failed) == 0,
@@ -516,6 +523,225 @@ def _next_version_id(model_kind: str, existing_versions: Dict[str, Any], request
     return ver
 
 
+def _evaluate_model_weights(
+    model_kind: str,
+    weights_path: Optional[Path],
+    *,
+    manifest_path: Optional[Path],
+    max_tiles: Optional[int],
+) -> Dict[str, Any]:
+    """Run Frozen Golden Eval mounting `weights_path` for the requested `model_kind`."""
+    from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
+
+    resolved = weights_path if (weights_path is not None and weights_path.is_file()) else None
+    if model_kind == "yolo_pose":
+        return evaluate_pipeline_on_golden_set(
+            yolo_weights=resolved,
+            manifest_path=manifest_path,
+            max_tiles=max_tiles,
+        )
+    if model_kind == "yolo_text":
+        return evaluate_pipeline_on_golden_set(
+            yolo_text_weights=resolved,
+            manifest_path=manifest_path,
+            max_tiles=max_tiles,
+        )
+    if model_kind == "wire_field":
+        prev_wf = os.environ.get("RETROSCHEM_WIRE_FIELD_WEIGHTS")
+        try:
+            os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = str(resolved) if resolved is not None else ""
+            _clear_runtime_cache("wire_field")
+            return evaluate_pipeline_on_golden_set(
+                manifest_path=manifest_path,
+                max_tiles=max_tiles,
+            )
+        finally:
+            if prev_wf is None:
+                os.environ.pop("RETROSCHEM_WIRE_FIELD_WEIGHTS", None)
+            else:
+                os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = prev_wf
+            _clear_runtime_cache("wire_field")
+    return evaluate_pipeline_on_golden_set(
+        ocr_weights=resolved,
+        manifest_path=manifest_path,
+        max_tiles=max_tiles,
+    )
+
+
+def _resolve_promotion_metrics(
+    model_kind: str,
+    cand_p: Path,
+    *,
+    eval_metrics: Optional[Dict[str, Any]],
+    baseline_metrics: Optional[Dict[str, Any]],
+    paths: Dict[str, Path],
+    reg: Dict[str, Any],
+    spec: Dict[str, Any],
+    active_ver_entry: Dict[str, Any],
+    manifest_path: Optional[Path],
+    max_tiles: Optional[int],
+    dry_run: bool,
+) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    """Lazily compute missing baseline and/or candidate Golden Eval metrics."""
+    if baseline_metrics is None:
+        stored_base = active_ver_entry.get("eval_metrics")
+        if eval_metrics is not None and isinstance(stored_base, dict):
+            baseline_metrics = stored_base
+        else:
+            active_file = paths["weights_dir"] / spec["active_filename"]
+            baseline_metrics = _evaluate_model_weights(
+                model_kind,
+                active_file,
+                manifest_path=manifest_path,
+                max_tiles=max_tiles,
+            )
+            if not dry_run:
+                active_ver_entry["eval_metrics"] = _compact_metrics(baseline_metrics)
+                reg["updated_at"] = _utc_now_iso()
+                _atomic_write_json(paths["registry_path"], reg)
+
+    if eval_metrics is None:
+        eval_metrics = _evaluate_model_weights(
+            model_kind,
+            cand_p,
+            manifest_path=manifest_path,
+            max_tiles=max_tiles,
+        )
+    return eval_metrics, baseline_metrics
+
+
+def _record_rejected_promotion(
+    *,
+    model_kind: str,
+    cand_p: Path,
+    cand_sha: str,
+    new_ver: str,
+    active_ver: str,
+    gate_result: Dict[str, Any],
+    eval_metrics: Dict[str, Any],
+    baseline_metrics: Optional[Dict[str, Any]],
+    metadata: Optional[Dict[str, Any]],
+    now: str,
+    reg: Dict[str, Any],
+    registry_path: Path,
+) -> Dict[str, Any]:
+    """Append a rejected evaluation audit entry without modifying active weights."""
+    compact_cand = _compact_metrics(eval_metrics)
+    compact_base = _compact_metrics(baseline_metrics)
+    reg.setdefault("history", []).append(
+        {
+            "timestamp": now,
+            "action": "evaluate",
+            "status": "rejected",
+            "model_kind": model_kind,
+            "candidate_version": new_ver,
+            "active_version": active_ver,
+            "candidate_path": str(cand_p),
+            "candidate_sha256": cand_sha,
+            "failed_gates": gate_result["failed_gates"],
+            "gate_checks": gate_result["checks"],
+            "candidate_metrics": compact_cand,
+            "baseline_metrics": compact_base,
+            "metadata": dict(metadata or {}),
+        }
+    )
+    reg["updated_at"] = now
+    _atomic_write_json(registry_path, reg)
+    return {
+        "promoted": False,
+        "dry_run": False,
+        "model_kind": model_kind,
+        "candidate_version": new_ver,
+        "active_version": active_ver,
+        "failed_gates": gate_result["failed_gates"],
+        "gate_checks": gate_result["checks"],
+        "candidate_metrics": compact_cand,
+        "baseline_metrics": compact_base,
+    }
+
+
+def _swap_active_weight_files(
+    cand_p: Path,
+    new_ver: str,
+    model_kind: str,
+    spec: Dict[str, Any],
+    paths: Dict[str, Path],
+) -> tuple[str, Path, Path, Optional[str]]:
+    """Snapshot candidate + optional sidecar, atomically swap active files, and clear runtime cache."""
+    snap_name = f"{model_kind}_{new_ver}.onnx"
+    snap_path = paths["versions_dir"] / snap_name
+    _atomic_copy_file(cand_p, snap_path)
+    active_path = paths["weights_dir"] / spec["active_filename"]
+    _atomic_copy_file(snap_path, active_path)
+
+    sidecar_snap_rel = None
+    if spec["has_sidecar_json"]:
+        cand_sidecar = _sidecar_json_for(cand_p)
+        if cand_sidecar.is_file():
+            sidecar_snap = paths["versions_dir"] / f"{model_kind}_{new_ver}.json"
+            _atomic_copy_file(cand_sidecar, sidecar_snap)
+            _atomic_copy_file(sidecar_snap, _sidecar_json_for(active_path))
+            sidecar_snap_rel = f"versions/{sidecar_snap.name}"
+    _clear_runtime_cache(model_kind)
+    return snap_name, snap_path, active_path, sidecar_snap_rel
+
+
+def _apply_promoted_weights(
+    *,
+    model_kind: str,
+    cand_p: Path,
+    cand_sha: str,
+    cand_size: int,
+    new_ver: str,
+    active_ver: str,
+    spec: Dict[str, Any],
+    paths: Dict[str, Path],
+    model_entry: Dict[str, Any],
+    gate_result: Dict[str, Any],
+    eval_metrics: Dict[str, Any],
+    baseline_metrics: Optional[Dict[str, Any]],
+    metadata: Optional[Dict[str, Any]],
+    now: str,
+    reg: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Snapshot candidate, atomically swap active weights + sidecar, clear caches, and persist registry."""
+    snap_name, snap_path, active_path, sidecar_snap_rel = _swap_active_weight_files(
+        cand_p, new_ver, model_kind, spec, paths
+    )
+    compact_cand = _compact_metrics(eval_metrics)
+    compact_base = _compact_metrics(baseline_metrics)
+    if active_ver and active_ver in model_entry["versions"]:
+        model_entry["versions"][active_ver]["status"] = "archived"
+        if baseline_metrics is not None and not model_entry["versions"][active_ver].get("eval_metrics"):
+            model_entry["versions"][active_ver]["eval_metrics"] = compact_base
+
+    model_entry["versions"][new_ver] = {
+        "version": new_ver, "status": "active", "created_at": now,
+        "snapshot_relpath": f"versions/{snap_name}", "sidecar_relpath": sidecar_snap_rel,
+        "sha256": cand_sha, "size_bytes": cand_size,
+        "eval_metrics": compact_cand, "metadata": dict(metadata or {}),
+    }
+    model_entry["active_version"] = new_ver
+    model_entry.setdefault("active_trail", []).append(new_ver)
+    reg.setdefault("history", []).append({
+        "timestamp": now, "action": "promote", "status": "promoted",
+        "model_kind": model_kind, "version": new_ver, "previous_version": active_ver,
+        "candidate_path": str(cand_p), "snapshot_relpath": f"versions/{snap_name}",
+        "sha256": cand_sha, "failed_gates": [], "gate_checks": gate_result["checks"],
+        "candidate_metrics": compact_cand, "baseline_metrics": compact_base,
+        "metadata": dict(metadata or {}),
+    })
+    reg["updated_at"] = now
+    _atomic_write_json(paths["registry_path"], reg)
+    return {
+        "promoted": True, "dry_run": False, "model_kind": model_kind,
+        "version": new_ver, "previous_version": active_ver,
+        "active_path": str(active_path), "snapshot_path": str(snap_path),
+        "sha256": cand_sha, "failed_gates": [], "gate_checks": gate_result["checks"],
+        "candidate_metrics": compact_cand, "baseline_metrics": compact_base,
+    }
+
+
 def evaluate_and_promote(
     model_kind: ModelKind,
     candidate_path: Path,
@@ -531,13 +757,7 @@ def evaluate_and_promote(
 ) -> Dict[str, Any]:
     """
     Evaluate a candidate ONNX model against the active baseline using the Frozen Golden
-    Eval Set and strict promotion gates.
-
-    - If ALL gates pass (and `dry_run=False`): snapshots candidate into `weights/versions/`,
-      atomically replaces active weights via `os.replace`, clears ONNX runtime caches,
-      updates `registry.json`, and returns `{"promoted": True, ...}`.
-    - If ANY gate fails: active weights remain 100% untouched, failing gates are logged
-      in `registry.json` (`status: "rejected"`), and returns `{"promoted": False, "failed_gates": [...]}`.
+    Eval Set and strict promotion gates, atomically promoting only when all gates pass.
     """
     _validate_model_kind(model_kind)
     cand_p = Path(candidate_path).resolve()
@@ -551,99 +771,16 @@ def evaluate_and_promote(
     active_ver = model_entry["active_version"]
     active_ver_entry = model_entry["versions"].get(active_ver, {})
 
-    # Lazily evaluate baseline and/or candidate on the Frozen Golden Set when not pre-supplied
     if eval_metrics is None or baseline_metrics is None:
-        from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
-
-        if baseline_metrics is None:
-            stored_base = active_ver_entry.get("eval_metrics")
-            if eval_metrics is not None and isinstance(stored_base, dict):
-                baseline_metrics = stored_base
-            else:
-                active_file = paths["weights_dir"] / spec["active_filename"]
-                if model_kind == "yolo_pose":
-                    baseline_metrics = evaluate_pipeline_on_golden_set(
-                        yolo_weights=active_file if active_file.is_file() else None,
-                        manifest_path=manifest_path,
-                        max_tiles=max_tiles,
-                    )
-                elif model_kind == "yolo_text":
-                    baseline_metrics = evaluate_pipeline_on_golden_set(
-                        yolo_text_weights=active_file if active_file.is_file() else None,
-                        manifest_path=manifest_path,
-                        max_tiles=max_tiles,
-                    )
-                elif model_kind == "wire_field":
-                    prev_wf = os.environ.get("RETROSCHEM_WIRE_FIELD_WEIGHTS")
-                    try:
-                        if active_file.is_file():
-                            os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = str(active_file)
-                        else:
-                            os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = ""
-                        _clear_runtime_cache("wire_field")
-                        baseline_metrics = evaluate_pipeline_on_golden_set(
-                            manifest_path=manifest_path,
-                            max_tiles=max_tiles,
-                        )
-                    finally:
-                        if prev_wf is None:
-                            os.environ.pop("RETROSCHEM_WIRE_FIELD_WEIGHTS", None)
-                        else:
-                            os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = prev_wf
-                        _clear_runtime_cache("wire_field")
-                else:
-                    baseline_metrics = evaluate_pipeline_on_golden_set(
-                        ocr_weights=active_file if active_file.is_file() else None,
-                        manifest_path=manifest_path,
-                        max_tiles=max_tiles,
-                    )
-                if not dry_run:
-                    active_ver_entry["eval_metrics"] = _compact_metrics(baseline_metrics)
-                    reg["updated_at"] = _utc_now_iso()
-                    _atomic_write_json(paths["registry_path"], reg)
-
-        if eval_metrics is None:
-            if model_kind == "yolo_pose":
-                eval_metrics = evaluate_pipeline_on_golden_set(
-                    yolo_weights=cand_p,
-                    manifest_path=manifest_path,
-                    max_tiles=max_tiles,
-                )
-            elif model_kind == "yolo_text":
-                eval_metrics = evaluate_pipeline_on_golden_set(
-                    yolo_text_weights=cand_p,
-                    manifest_path=manifest_path,
-                    max_tiles=max_tiles,
-                )
-            elif model_kind == "wire_field":
-                prev_wf = os.environ.get("RETROSCHEM_WIRE_FIELD_WEIGHTS")
-                try:
-                    os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = str(cand_p)
-                    _clear_runtime_cache("wire_field")
-                    eval_metrics = evaluate_pipeline_on_golden_set(
-                        manifest_path=manifest_path,
-                        max_tiles=max_tiles,
-                    )
-                finally:
-                    if prev_wf is None:
-                        os.environ.pop("RETROSCHEM_WIRE_FIELD_WEIGHTS", None)
-                    else:
-                        os.environ["RETROSCHEM_WIRE_FIELD_WEIGHTS"] = prev_wf
-                    _clear_runtime_cache("wire_field")
-            else:
-                eval_metrics = evaluate_pipeline_on_golden_set(
-                    ocr_weights=cand_p,
-                    manifest_path=manifest_path,
-                    max_tiles=max_tiles,
-                )
+        eval_metrics, baseline_metrics = _resolve_promotion_metrics(
+            model_kind, cand_p, eval_metrics=eval_metrics, baseline_metrics=baseline_metrics,
+            paths=paths, reg=reg, spec=spec, active_ver_entry=active_ver_entry,
+            manifest_path=manifest_path, max_tiles=max_tiles, dry_run=dry_run,
+        )
 
     gate_result = check_promotion_gates(
-        model_kind,
-        eval_metrics,
-        baseline_metrics,
-        gates=gates or reg.get("promotion_gates"),
+        model_kind, eval_metrics, baseline_metrics, gates=gates or reg.get("promotion_gates"),
     )
-
     now = _utc_now_iso()
     cand_sha = _sha256_file(cand_p)
     cand_size = cand_p.stat().st_size
@@ -652,123 +789,25 @@ def evaluate_and_promote(
 
     if dry_run:
         return {
-            "promoted": False,
-            "would_promote": gate_result["passed"],
-            "dry_run": True,
-            "model_kind": model_kind,
-            "candidate_version": new_ver,
-            "active_version": active_ver,
-            "failed_gates": gate_result["failed_gates"],
-            "gate_checks": gate_result["checks"],
+            "promoted": False, "would_promote": gate_result["passed"], "dry_run": True,
+            "model_kind": model_kind, "candidate_version": new_ver, "active_version": active_ver,
+            "failed_gates": gate_result["failed_gates"], "gate_checks": gate_result["checks"],
             "candidate_metrics": _compact_metrics(eval_metrics),
             "baseline_metrics": _compact_metrics(baseline_metrics),
         }
-
     if not gate_result["passed"]:
-        event = {
-            "timestamp": now,
-            "action": "evaluate",
-            "status": "rejected",
-            "model_kind": model_kind,
-            "candidate_version": new_ver,
-            "active_version": active_ver,
-            "candidate_path": str(cand_p),
-            "candidate_sha256": cand_sha,
-            "failed_gates": gate_result["failed_gates"],
-            "gate_checks": gate_result["checks"],
-            "candidate_metrics": _compact_metrics(eval_metrics),
-            "baseline_metrics": _compact_metrics(baseline_metrics),
-            "metadata": dict(metadata or {}),
-        }
-        reg.setdefault("history", []).append(event)
-        reg["updated_at"] = now
-        _atomic_write_json(paths["registry_path"], reg)
-        return {
-            "promoted": False,
-            "dry_run": False,
-            "model_kind": model_kind,
-            "candidate_version": new_ver,
-            "active_version": active_ver,
-            "failed_gates": gate_result["failed_gates"],
-            "gate_checks": gate_result["checks"],
-            "candidate_metrics": _compact_metrics(eval_metrics),
-            "baseline_metrics": _compact_metrics(baseline_metrics),
-        }
-
-    # ALL gates passed -> snapshot version + atomically swap active weights + clear caches!
-    snap_name = f"{model_kind}_{new_ver}.onnx"
-    snap_path = paths["versions_dir"] / snap_name
-    _atomic_copy_file(cand_p, snap_path)
-
-    active_path = paths["weights_dir"] / spec["active_filename"]
-    _atomic_copy_file(snap_path, active_path)
-
-    sidecar_snap_rel = None
-    if spec["has_sidecar_json"]:
-        cand_sidecar = _sidecar_json_for(cand_p)
-        if cand_sidecar.is_file():
-            sidecar_snap = paths["versions_dir"] / f"{model_kind}_{new_ver}.json"
-            _atomic_copy_file(cand_sidecar, sidecar_snap)
-            _atomic_copy_file(sidecar_snap, _sidecar_json_for(active_path))
-            sidecar_snap_rel = f"versions/{sidecar_snap.name}"
-
-    _clear_runtime_cache(model_kind)
-
-    # Mark previous active version as archived and record the new active version
-    if active_ver and active_ver in model_entry["versions"]:
-        model_entry["versions"][active_ver]["status"] = "archived"
-        if baseline_metrics is not None and not model_entry["versions"][active_ver].get("eval_metrics"):
-            model_entry["versions"][active_ver]["eval_metrics"] = _compact_metrics(baseline_metrics)
-
-    model_entry["versions"][new_ver] = {
-        "version": new_ver,
-        "status": "active",
-        "created_at": now,
-        "snapshot_relpath": f"versions/{snap_name}",
-        "sidecar_relpath": sidecar_snap_rel,
-        "sha256": cand_sha,
-        "size_bytes": cand_size,
-        "eval_metrics": _compact_metrics(eval_metrics),
-        "metadata": dict(metadata or {}),
-    }
-    model_entry["active_version"] = new_ver
-    model_entry.setdefault("active_trail", []).append(new_ver)
-
-    reg.setdefault("history", []).append(
-        {
-            "timestamp": now,
-            "action": "promote",
-            "status": "promoted",
-            "model_kind": model_kind,
-            "version": new_ver,
-            "previous_version": active_ver,
-            "candidate_path": str(cand_p),
-            "snapshot_relpath": f"versions/{snap_name}",
-            "sha256": cand_sha,
-            "failed_gates": [],
-            "gate_checks": gate_result["checks"],
-            "candidate_metrics": _compact_metrics(eval_metrics),
-            "baseline_metrics": _compact_metrics(baseline_metrics),
-            "metadata": dict(metadata or {}),
-        }
+        return _record_rejected_promotion(
+            model_kind=model_kind, cand_p=cand_p, cand_sha=cand_sha, new_ver=new_ver,
+            active_ver=active_ver, gate_result=gate_result, eval_metrics=eval_metrics,
+            baseline_metrics=baseline_metrics, metadata=metadata, now=now, reg=reg,
+            registry_path=paths["registry_path"],
+        )
+    return _apply_promoted_weights(
+        model_kind=model_kind, cand_p=cand_p, cand_sha=cand_sha, cand_size=cand_size,
+        new_ver=new_ver, active_ver=active_ver, spec=spec, paths=paths, model_entry=model_entry,
+        gate_result=gate_result, eval_metrics=eval_metrics, baseline_metrics=baseline_metrics,
+        metadata=metadata, now=now, reg=reg,
     )
-    reg["updated_at"] = now
-    _atomic_write_json(paths["registry_path"], reg)
-
-    return {
-        "promoted": True,
-        "dry_run": False,
-        "model_kind": model_kind,
-        "version": new_ver,
-        "previous_version": active_ver,
-        "active_path": str(active_path),
-        "snapshot_path": str(snap_path),
-        "sha256": cand_sha,
-        "failed_gates": [],
-        "gate_checks": gate_result["checks"],
-        "candidate_metrics": _compact_metrics(eval_metrics),
-        "baseline_metrics": _compact_metrics(baseline_metrics),
-    }
 
 
 def rollback_model(

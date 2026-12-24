@@ -46,6 +46,7 @@ try:
     from backend.ocr.electronics_ocr import DEFAULT_VOCAB_CHARS as VOCAB_CHARS
 except ImportError:  # `.venv-train` omits runtime-only `pydantic` imported transitively by `backend.ocr`
     from training.datagen.synth.ocr_synth import VOCAB_CHARS
+from training.pipeline.utils import levenshtein as _levenshtein
 
 VOCAB_LIST: List[str] = ["<blank>"] + list(VOCAB_CHARS)
 CHAR_TO_IDX: Dict[str, int] = {ch: idx for idx, ch in enumerate(VOCAB_LIST)}
@@ -215,46 +216,27 @@ def apply_wise_ft_and_recalibrate_bn(
             model.eval()
 
 
-def load_warm_start_onnx(
+def _onnx_to_pt_lstm_gates(arr_4h: np.ndarray) -> np.ndarray:
+    h = arr_4h.shape[0] // 4
+    i, o, f, c = arr_4h[0:h], arr_4h[h : 2 * h], arr_4h[2 * h : 3 * h], arr_4h[3 * h : 4 * h]
+    return np.ascontiguousarray(np.concatenate([i, f, c, o], axis=0))
+
+
+def _load_onnx_tensors_into_crnn(
     model: ElectronicsCRNN,
-    onnx_path: Path,
-    *,
-    calib_dataset: Optional["PackedOCRDataset"] = None,
-    calib_device: Optional[torch.device] = None,
-    calib_batches: int = 32,
-) -> int:
-    """
-    Losslessly warm-start an `ElectronicsCRNN` directly from a same-architecture exported ONNX
-    file (e.g. promoted `electronics_ocr.onnx` v2 -> v3 continual self-improvement!), including
-    ONNX->PyTorch BiLSTM gate permutation (`[i,o,f,c] -> [i,f,g,o]`) and zero-shock BatchNorm
-    calibration so BOTH `eval()` and `train()` forward passes match the ONNX weights on step 0.
-    """
-    import onnx
-    from onnx import numpy_helper
-
-    om = onnx.load(str(onnx_path))
-    inits = {init.name: np.array(numpy_helper.to_array(init), copy=True) for init in om.graph.initializer}
-
+    om: Any,
+    inits: Dict[str, np.ndarray],
+    conv_bn_pairs: List[Tuple[nn.Conv2d, nn.BatchNorm2d]],
+) -> Tuple[List[torch.Tensor], int]:
+    """Copy Conv, BiLSTM (gate-permuted), and FC weights from ONNX initializers into `model`."""
     conv_nodes = [n for n in om.graph.node if n.op_type == "Conv"]
     lstm_nodes = [n for n in om.graph.node if n.op_type == "LSTM"]
     matmul_nodes = [n for n in om.graph.node if n.op_type == "MatMul"]
-
-    mods = list(model.cnn)
-    conv_bn_pairs: List[Tuple[nn.Conv2d, nn.BatchNorm2d]] = [
-        (mods[i], mods[i + 1])
-        for i in range(len(mods) - 1)
-        if isinstance(mods[i], nn.Conv2d) and isinstance(mods[i + 1], nn.BatchNorm2d)
-    ]
     if len(conv_nodes) != len(conv_bn_pairs) or len(lstm_nodes) != model.rnn.num_layers:
         raise ValueError(
             f"ONNX topology mismatch: convs={len(conv_nodes)} vs {len(conv_bn_pairs)}, "
             f"lstms={len(lstm_nodes)} vs {model.rnn.num_layers}"
         )
-
-    def _onnx_to_pt_gates(arr_4h: np.ndarray) -> np.ndarray:
-        h = arr_4h.shape[0] // 4
-        i, o, f, c = arr_4h[0:h], arr_4h[h : 2 * h], arr_4h[2 * h : 3 * h], arr_4h[3 * h : 4 * h]
-        return np.ascontiguousarray(np.concatenate([i, f, c, o], axis=0))
 
     fused_biases: List[torch.Tensor] = []
     loaded = 0
@@ -273,15 +255,13 @@ def load_warm_start_onnx(
             loaded += 2
 
         for layer_idx, node in enumerate(lstm_nodes):
-            W = inits[node.input[1]]
-            R = inits[node.input[2]]
-            B = inits[node.input[3]]
+            W, R, B = inits[node.input[1]], inits[node.input[2]], inits[node.input[3]]
             half = B.shape[1] // 2
             for d, suffix in [(0, f"_l{layer_idx}"), (1, f"_l{layer_idx}_reverse")]:
-                getattr(model.rnn, f"weight_ih{suffix}").copy_(torch.from_numpy(_onnx_to_pt_gates(W[d])))
-                getattr(model.rnn, f"weight_hh{suffix}").copy_(torch.from_numpy(_onnx_to_pt_gates(R[d])))
-                getattr(model.rnn, f"bias_ih{suffix}").copy_(torch.from_numpy(_onnx_to_pt_gates(B[d, :half])))
-                getattr(model.rnn, f"bias_hh{suffix}").copy_(torch.from_numpy(_onnx_to_pt_gates(B[d, half:])))
+                getattr(model.rnn, f"weight_ih{suffix}").copy_(torch.from_numpy(_onnx_to_pt_lstm_gates(W[d])))
+                getattr(model.rnn, f"weight_hh{suffix}").copy_(torch.from_numpy(_onnx_to_pt_lstm_gates(R[d])))
+                getattr(model.rnn, f"bias_ih{suffix}").copy_(torch.from_numpy(_onnx_to_pt_lstm_gates(B[d, :half])))
+                getattr(model.rnn, f"bias_hh{suffix}").copy_(torch.from_numpy(_onnx_to_pt_lstm_gates(B[d, half:])))
                 loaded += 4
 
         w_fc = torch.from_numpy(np.ascontiguousarray(inits[matmul_nodes[-1].input[1]].T))
@@ -292,64 +272,82 @@ def load_warm_start_onnx(
             model.fc.bias.copy_(b_fc)
             loaded += 2
         elif model.fc.weight.shape[1] == w_fc.shape[1] and model.fc.weight.shape[0] > w_fc.shape[0]:
-            # Cleanly warm-start existing vocab rows when extending vocabulary size!
             n_prev = w_fc.shape[0]
             model.fc.weight[:n_prev].copy_(w_fc)
             model.fc.bias[:n_prev].copy_(b_fc)
             loaded += 2
+    return fused_biases, loaded
 
-    # Zero-shock BatchNorm algebraic re-parameterization:
-    # Measure true pre-BN Conv output (mu, var) over calibration batches, then set:
-    #   running_mean=mu, running_var=var, weight=sqrt(var+eps), bias=b_fused+mu
-    # so y = weight*(z - mu)/sqrt(var+eps) + bias == z + b_fused in BOTH train() and eval()!
-    if calib_dataset is not None and len(calib_dataset) > 0:
-        dev = calib_device or next(model.parameters()).device
-        model.eval()
-        # Capture input to each BN layer (= raw Conv output z)
-        sums: List[Optional[torch.Tensor]] = [None] * len(conv_bn_pairs)
-        sq_sums: List[Optional[torch.Tensor]] = [None] * len(conv_bn_pairs)
-        counts: List[int] = [0] * len(conv_bn_pairs)
-        hooks = []
 
-        def _make_hook(idx: int):
-            def _hook(_mod, inp):
-                z = inp[0].detach().float()  # (B, C, H, W)
-                s = z.sum(dim=(0, 2, 3))
-                sq = (z * z).sum(dim=(0, 2, 3))
-                n_el = int(z.shape[0] * z.shape[2] * z.shape[3])
-                if sums[idx] is None:
-                    sums[idx] = s
-                    sq_sums[idx] = sq
-                else:
-                    sums[idx] = sums[idx] + s
-                    sq_sums[idx] = sq_sums[idx] + sq
-                counts[idx] += n_el
-            return _hook
+def _reparameterize_bn_zero_shock(
+    model: ElectronicsCRNN,
+    conv_bn_pairs: List[Tuple[nn.Conv2d, nn.BatchNorm2d]],
+    fused_biases: List[torch.Tensor],
+    calib_dataset: "PackedOCRDataset",
+    calib_device: Optional[torch.device],
+    calib_batches: int,
+) -> None:
+    """Measure pre-BN Conv stats on calibration batches and re-parameterize BN algebraically."""
+    dev = calib_device or next(model.parameters()).device
+    model.eval()
+    sums: List[Optional[torch.Tensor]] = [None] * len(conv_bn_pairs)
+    sq_sums: List[Optional[torch.Tensor]] = [None] * len(conv_bn_pairs)
+    counts: List[int] = [0] * len(conv_bn_pairs)
 
-        for idx, (_, bn) in enumerate(conv_bn_pairs):
-            hooks.append(bn.register_forward_pre_hook(_make_hook(idx)))
+    def _make_hook(idx: int):
+        def _hook(_mod, inp):
+            z = inp[0].detach().float()
+            s, sq = z.sum(dim=(0, 2, 3)), (z * z).sum(dim=(0, 2, 3))
+            sums[idx] = s if sums[idx] is None else (sums[idx] + s)
+            sq_sums[idx] = sq if sq_sums[idx] is None else (sq_sums[idx] + sq)
+            counts[idx] += int(z.shape[0] * z.shape[2] * z.shape[3])
+        return _hook
 
-        try:
-            batches = make_width_bucketed_batches(calib_dataset, 96, shuffle=True, seed=1337)[:calib_batches]
-            with torch.no_grad():
-                for b_idx in batches:
-                    imgs, _, _, _, _, _ = collate_ocr_batch(calib_dataset, b_idx)
-                    _ = model.cnn(imgs.to(dev))
-        finally:
-            for h in hooks:
-                h.remove()
-
+    hooks = [bn.register_forward_pre_hook(_make_hook(idx)) for idx, (_, bn) in enumerate(conv_bn_pairs)]
+    try:
+        batches = make_width_bucketed_batches(calib_dataset, 96, shuffle=True, seed=1337)[:calib_batches]
         with torch.no_grad():
-            for idx, ((_, bn), b_fused) in enumerate(zip(conv_bn_pairs, fused_biases)):
-                if counts[idx] > 0 and sums[idx] is not None and sq_sums[idx] is not None:
-                    mu = (sums[idx] / float(counts[idx])).to(bn.running_mean.device)
-                    var = (sq_sums[idx] / float(counts[idx]) - mu * mu).clamp(min=1e-5).to(bn.running_var.device)
-                    std = torch.sqrt(var + bn.eps)
-                    bn.running_mean.copy_(mu)
-                    bn.running_var.copy_(var)
-                    bn.weight.copy_(std)
-                    bn.bias.copy_(b_fused.to(bn.bias.device) + mu)
+            for b_idx in batches:
+                imgs, _, _, _, _, _ = collate_ocr_batch(calib_dataset, b_idx)
+                _ = model.cnn(imgs.to(dev))
+    finally:
+        for h in hooks:
+            h.remove()
 
+    with torch.no_grad():
+        for idx, ((_, bn), b_fused) in enumerate(zip(conv_bn_pairs, fused_biases)):
+            if counts[idx] > 0 and sums[idx] is not None and sq_sums[idx] is not None:
+                mu = (sums[idx] / float(counts[idx])).to(bn.running_mean.device)
+                var = (sq_sums[idx] / float(counts[idx]) - mu * mu).clamp(min=1e-5).to(bn.running_var.device)
+                bn.running_mean.copy_(mu)
+                bn.running_var.copy_(var)
+                bn.weight.copy_(torch.sqrt(var + bn.eps))
+                bn.bias.copy_(b_fused.to(bn.bias.device) + mu)
+
+
+def load_warm_start_onnx(
+    model: ElectronicsCRNN,
+    onnx_path: Path,
+    *,
+    calib_dataset: Optional["PackedOCRDataset"] = None,
+    calib_device: Optional[torch.device] = None,
+    calib_batches: int = 32,
+) -> int:
+    """Losslessly warm-start an `ElectronicsCRNN` from a same-architecture exported ONNX file."""
+    import onnx
+    from onnx import numpy_helper
+
+    om = onnx.load(str(onnx_path))
+    inits = {init.name: np.array(numpy_helper.to_array(init), copy=True) for init in om.graph.initializer}
+    mods = list(model.cnn)
+    conv_bn_pairs: List[Tuple[nn.Conv2d, nn.BatchNorm2d]] = [
+        (mods[i], mods[i + 1])
+        for i in range(len(mods) - 1)
+        if isinstance(mods[i], nn.Conv2d) and isinstance(mods[i + 1], nn.BatchNorm2d)
+    ]
+    fused_biases, loaded = _load_onnx_tensors_into_crnn(model, om, inits, conv_bn_pairs)
+    if calib_dataset is not None and len(calib_dataset) > 0:
+        _reparameterize_bn_zero_shock(model, conv_bn_pairs, fused_biases, calib_dataset, calib_device, calib_batches)
     return loaded
 
 
@@ -531,23 +529,6 @@ def greedy_ctc_decode_batch(logits_btv: np.ndarray) -> List[str]:
     return results
 
 
-def _levenshtein(a: str, b: str) -> int:
-    if a == b:
-        return 0
-    if not a:
-        return len(b)
-    if not b:
-        return len(a)
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        curr = [i]
-        for j, cb in enumerate(b, 1):
-            cost = 0 if ca == cb else 1
-            curr.append(min(curr[-1] + 1, prev[j] + 1, prev[j - 1] + cost))
-        prev = curr
-    return prev[-1]
-
-
 @torch.no_grad()
 def evaluate_dataset(
     model: nn.Module,
@@ -623,30 +604,14 @@ def _resolve_val_crop_path(img_ref: str, base_dir: Path) -> Optional[Path]:
     return None
 
 
-def evaluate_onnx_on_gemini_val(
-    onnx_path: Path,
-    val_jsonl: Path,
-    *,
-    strip_borders: bool = False,
-    batch_size: int = 32,
-) -> Dict[str, Any]:
-    """
-    Evaluate an exported ONNX model via the exact production runtime
-    (`backend.ocr.electronics_ocr.recognize_general_ocr_crops`) on
-    held-out `training/sources/ocr_labels/crops_val.jsonl`, reporting exact-match,
-    char accuracy (1 - CER), CER, and CPU ms/crop across ALL schematic categories.
-    """
+def _load_gemini_val_crops(val_jsonl: Path) -> Tuple[List[Dict[str, Any]], List[np.ndarray], int]:
+    """Load grayscale crop arrays and normalized metadata from `crops_val.jsonl`."""
     import cv2
-    from backend.ocr.electronics_ocr import clear_electronics_ocr_cache, recognize_general_ocr_crops
-
-    if not onnx_path.is_file() or not val_jsonl.is_file():
-        return {"error": f"Missing onnx ({onnx_path.is_file()}) or val_jsonl ({val_jsonl.is_file()})"}
 
     base_dir = val_jsonl.parent
     records: List[Dict[str, Any]] = []
     crops: List[np.ndarray] = []
     skipped = 0
-
     for line in val_jsonl.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
@@ -657,11 +622,8 @@ def evaluate_onnx_on_gemini_val(
             skipped += 1
             continue
         gt = _norm_eval_label(str(rec.get("text") or rec.get("label") or ""))
-        if not gt:
-            skipped += 1
-            continue
         img_ref = str(rec.get("image_path") or rec.get("crop_path") or rec.get("png_path") or "")
-        img_p = _resolve_val_crop_path(img_ref, base_dir)
+        img_p = _resolve_val_crop_path(img_ref, base_dir) if gt else None
         if img_p is None:
             skipped += 1
             continue
@@ -679,27 +641,21 @@ def evaluate_onnx_on_gemini_val(
             "tile_id": str(rec.get("tile_id") or ""),
         })
         crops.append(gray)
+    return records, crops, skipped
 
-    if not crops:
-        return {"count": 0, "skipped": skipped}
 
-    clear_electronics_ocr_cache()
-    # Warmup ONNX Runtime session once (excluded from latency measurement)
-    _ = recognize_general_ocr_crops(crops[: min(8, len(crops))], strip_borders=strip_borders, weights_path=onnx_path, batch_size=batch_size)
-
-    t0 = time.perf_counter()
-    preds = recognize_general_ocr_crops(crops, strip_borders=strip_borders, weights_path=onnx_path, batch_size=batch_size)
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    ms_per_crop = elapsed_ms / max(1, len(crops))
-
-    # Bucket accumulators: [exact, mu_u_exact, edit_sum, char_sum, count]
+def _aggregate_gemini_val_slices(
+    records: Sequence[Dict[str, Any]],
+    preds: Sequence[Tuple[str, float]],
+) -> Tuple[Dict[str, Any], Dict[str, List[Tuple[str, str, str]]]]:
+    """Compute per-slice exact-match, μ/U-relaxed exact, CER, and char accuracy metrics."""
     buckets: Dict[str, List[int]] = defaultdict(lambda: [0, 0, 0, 0, 0])
     sample_errors: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
 
     def _add(bname: str, exact_ok: bool, mu_ok: bool, ed: int, ch_len: int) -> None:
         st = buckets[bname]
-        st[0] += 1 if exact_ok else 0
-        st[1] += 1 if mu_ok else 0
+        st[0] += int(exact_ok)
+        st[1] += int(mu_ok)
         st[2] += ed
         st[3] += ch_len
         st[4] += 1
@@ -711,17 +667,8 @@ def evaluate_onnx_on_gemini_val(
         mu_ok = (pred.replace("μ", "U") == gt.replace("μ", "U"))
         ed = _levenshtein(pred, gt)
         ch_len = max(1, len(gt))
-
-        orient = rec["orientation"]
-        cat = rec["category"]
-        has_sub = rec["has_subscript"]
-        brand = rec["brand"]
-        is_short_num = (
-            cat in ("pin_number", "number")
-            or (len(gt) <= 2 and gt.isdigit())
-            or bool(re.fullmatch(r"\d{1,3}", gt))
-        )
-        is_single_char = len(gt) == 1
+        orient, cat, has_sub, brand = rec["orientation"], rec["category"], rec["has_subscript"], rec["brand"]
+        is_short_num = cat in ("pin_number", "number") or (len(gt) <= 2 and gt.isdigit()) or bool(re.fullmatch(r"\d{1,3}", gt))
 
         _add("overall", exact_ok, mu_ok, ed, ch_len)
         _add("horizontal" if orient == "H" else "vertical", exact_ok, mu_ok, ed, ch_len)
@@ -729,26 +676,51 @@ def evaluate_onnx_on_gemini_val(
             _add("subscripts", exact_ok, mu_ok, ed, ch_len)
         if is_short_num:
             _add("single_short_numbers", exact_ok, mu_ok, ed, ch_len)
-        if is_single_char:
+        if len(gt) == 1:
             _add("single_char", exact_ok, mu_ok, ed, ch_len)
         _add(f"cat_{cat}", exact_ok, mu_ok, ed, ch_len)
         _add(f"brand_{brand}", exact_ok, mu_ok, ed, ch_len)
-
         if not exact_ok and len(sample_errors[cat]) < 8:
             sample_errors[cat].append((gt, pred, f"{orient}{'_sub' if has_sub else ''} conf={conf:.2f} {rec['tile_id']}"))
 
-    def _fmt(st: List[int]) -> Dict[str, Any]:
+    slices = {}
+    for k, st in sorted(buckets.items()):
         cnt = max(1, st[4])
         cer = st[2] / max(1, st[3])
-        return {
+        slices[k] = {
             "count": st[4],
             "exact_match": round(st[0] / cnt, 4),
             "mu_u_exact": round(st[1] / cnt, 4),
             "cer": round(cer, 4),
             "char_accuracy": round(max(0.0, 1.0 - cer), 4),
         }
+    return slices, dict(sample_errors)
 
-    slices = {k: _fmt(v) for k, v in sorted(buckets.items())}
+
+def evaluate_onnx_on_gemini_val(
+    onnx_path: Path,
+    val_jsonl: Path,
+    *,
+    strip_borders: bool = False,
+    batch_size: int = 32,
+) -> Dict[str, Any]:
+    """Evaluate exported ONNX via production runtime on held-out `crops_val.jsonl`."""
+    from backend.ocr.electronics_ocr import clear_electronics_ocr_cache, recognize_general_ocr_crops
+
+    if not onnx_path.is_file() or not val_jsonl.is_file():
+        return {"error": f"Missing onnx ({onnx_path.is_file()}) or val_jsonl ({val_jsonl.is_file()})"}
+
+    records, crops, skipped = _load_gemini_val_crops(val_jsonl)
+    if not crops:
+        return {"count": 0, "skipped": skipped}
+
+    clear_electronics_ocr_cache()
+    _ = recognize_general_ocr_crops(crops[: min(8, len(crops))], strip_borders=strip_borders, weights_path=onnx_path, batch_size=batch_size)
+
+    t0 = time.perf_counter()
+    preds = recognize_general_ocr_crops(crops, strip_borders=strip_borders, weights_path=onnx_path, batch_size=batch_size)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    slices, sample_errors = _aggregate_gemini_val_slices(records, preds)
     return {
         "onnx_path": str(onnx_path),
         "onnx_size_mb": round(onnx_path.stat().st_size / (1024.0 * 1024.0), 3),
@@ -756,9 +728,9 @@ def evaluate_onnx_on_gemini_val(
         "count": len(crops),
         "skipped": skipped,
         "total_ms": round(elapsed_ms, 2),
-        "ms_per_crop": round(ms_per_crop, 3),
+        "ms_per_crop": round(elapsed_ms / max(1, len(crops)), 3),
         "slices": slices,
-        "sample_errors": dict(sample_errors),
+        "sample_errors": sample_errors,
     }
 
 
@@ -953,7 +925,7 @@ def export_and_verify_onnx(
 # 5. Training Loop
 # ---------------------------------------------------------------------------
 
-def main() -> None:
+def _build_ocr_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train compact Vintage Electronics OCR CRNN on MPS and export ONNX.")
     parser.add_argument("--dataset-dir", type=Path, default=REPO_ROOT / "training" / "scratch" / "ocr_crops")
     parser.add_argument(
@@ -989,48 +961,24 @@ def main() -> None:
     parser.add_argument("--eval-only", action="store_true", help="Skip training; compare --compare-v1-onnx vs --out-onnx on --gemini-val-jsonl.")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--device", type=str, default="auto", choices=["auto", "mps", "cpu", "cuda"])
-    args = parser.parse_args()
+    return parser
 
-    if args.eval_only:
-        for sb in (False, True):
-            v1_r = evaluate_onnx_on_gemini_val(args.compare_v1_onnx, args.gemini_val_jsonl, strip_borders=sb)
-            v2_r = evaluate_onnx_on_gemini_val(args.out_onnx, args.gemini_val_jsonl, strip_borders=sb)
-            print_v1_vs_v2_table(v1_r, v2_r, label=f"(strip_borders={sb})", base_tag="active", cand_tag=args.arch)
-        if args.eval_golden_crops:
-            evaluate_golden_crops_comparison(args.compare_v1_onnx, args.out_onnx, base_tag="active", cand_tag=args.arch)
-        return
 
-    random.seed(args.seed)
-    np.random.seed(args.seed)
-    torch.manual_seed(args.seed)
+def _select_ocr_device(device_arg: str) -> torch.device:
+    if device_arg != "auto":
+        return torch.device(device_arg)
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
 
-    if args.device == "auto":
-        if torch.backends.mps.is_available():
-            device = torch.device("mps")
-        elif torch.cuda.is_available():
-            device = torch.device("cuda")
-        else:
-            device = torch.device("cpu")
-    else:
-        device = torch.device(args.device)
 
-    train_npz = args.dataset_dir / "train_packed.npz"
-    val_npz = args.dataset_dir / "val_packed.npz"
-    real_val_npz = args.dataset_dir / "real_val_packed.npz"
-    if not train_npz.exists():
-        raise FileNotFoundError(f"Dataset not found at {train_npz}. Run `python training/cli.py build-dataset --model ocr` first.")
-
-    t_load = time.time()
-    train_ds = PackedOCRDataset(train_npz, augment=True, seed=args.seed)
-    val_ds = PackedOCRDataset(val_npz, augment=False, seed=args.seed + 1)
-    real_val_ds = PackedOCRDataset(real_val_npz, augment=False, seed=args.seed + 2) if real_val_npz.exists() else None
-    print(
-        f"[train_ocr] Loaded datasets in {time.time() - t_load:.2f}s | "
-        f"train={len(train_ds)}, synth_val={len(val_ds)}, "
-        f"real_val={len(real_val_ds) if real_val_ds else 0} | device={device}",
-        flush=True,
-    )
-
+def _init_ocr_model_and_warmstart(
+    args: argparse.Namespace,
+    train_npz: Path,
+    device: torch.device,
+) -> Tuple[ElectronicsCRNN, Tuple[int, ...], int, int, Optional[Dict[str, torch.Tensor]]]:
     cnn_chs, default_lh = _ARCH_PRESETS[args.arch]
     lstm_h = int(args.lstm_hidden) if args.lstm_hidden is not None else default_lh
     model = ElectronicsCRNN(
@@ -1057,248 +1005,235 @@ def main() -> None:
         f"params={n_params:,} (~{n_params * 4 / 1e6:.2f} MB fp32), vocab={len(VOCAB_LIST)}",
         flush=True,
     )
+    return model, cnn_chs, lstm_h, n_params, warm_base_state
 
-    if args.soup_from_pt is not None and args.soup_from_pt.is_file():
-        if warm_base_state is None:
-            raise ValueError("--soup-from-pt requires --warm-start-onnx or --warm-start-pt as the base anchor.")
-        ft_ckpt = torch.load(str(args.soup_from_pt), map_location="cpu", weights_only=False)
-        ft_sd = ft_ckpt.get("state_dict", ft_ckpt) if isinstance(ft_ckpt, dict) else ft_ckpt
-        calib_ds_clean = PackedOCRDataset(train_npz, augment=False, seed=args.seed)
-        apply_wise_ft_and_recalibrate_bn(
-            model,
-            warm_base_state,
-            ft_sd,
-            args.wise_ft_alpha,
-            calib_dataset=calib_ds_clean,
-            calib_device=device,
-            calib_batches=60,
-        )
-        sv = evaluate_dataset(model, val_ds, device, batch_size=128)
-        rv = evaluate_dataset(model, real_val_ds, device, batch_size=128) if (real_val_ds is not None and len(real_val_ds) > 0) else None
-        best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-        best_metrics = {
-            "best_epoch": f"wise_ft_{args.wise_ft_alpha:.2f}",
-            "best_weights_tag": f"wise_ft_a{args.wise_ft_alpha:.2f}",
-            "combined_score": round(0.45 * rv["exact_match"] + 0.15 * rv["char_accuracy"] + 0.40 * sv["exact_match"], 4) if (rv and rv["count"] >= 20) else sv["exact_match"],
-            "synth_val": sv,
-            "real_val": rv,
-        }
-        history = []
-        total_train_s = 0.0
-        print(
-            f"[train_ocr] Built WiSE-FT soup (alpha={args.wise_ft_alpha:.2f}) | "
-            f"synth_exact={sv['exact_match']*100:.2f}% (cer={sv['cer']:.4f}) | "
-            f"real_exact={(rv['exact_match']*100 if rv else 0.0):.2f}%",
-            flush=True,
-        )
-    else:
-        ema = ModelEMA(model, decay=args.ema_decay) if args.ema_decay > 0.0 else None
 
-        criterion = nn.CTCLoss(blank=0, reduction="none", zero_infinity=True)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-
-        steps_per_epoch = max(1, int(math.ceil(len(train_ds) / float(args.batch_size))))
-        total_steps = args.epochs * steps_per_epoch
-        warmup_steps = min(steps_per_epoch, max(20, total_steps // 14))
-
-        def _lr_lambda(step: int) -> float:
-            if step < warmup_steps:
-                return float(step + 1) / float(max(1, warmup_steps))
-            prog = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
-            return 0.02 + 0.98 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
-
-        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
-
-        best_score = -1.0
-        best_state: Optional[Dict[str, torch.Tensor]] = None
-        best_metrics: Dict[str, Any] = {}
-        history: List[Dict[str, Any]] = []
-        t_train0 = time.time()
-
-        for epoch in range(1, args.epochs + 1):
-            ep_t0 = time.time()
-            model.train()
-            batches = make_width_bucketed_batches(train_ds, args.batch_size, shuffle=True, seed=args.seed + epoch * 31)
-            loss_sum = 0.0
-            n_batches = 0
-
-            for b_idx in batches:
-                imgs, targets, in_lens, tgt_lens, _, _ = collate_ocr_batch(train_ds, b_idx)
-                imgs = imgs.to(device)
-
-                optimizer.zero_grad(set_to_none=True)
-                logits = model(imgs)  # (B, T, V)
-                log_probs = logits.log_softmax(dim=2).permute(1, 0, 2)  # (T, B, V)
-                # Compute per-sample CTCLoss on CPU when running on MPS (35% faster & zero Metal sync stalls; backward runs on MPS!)
-                if device.type == "mps":
-                    raw_losses = criterion(log_probs.cpu(), targets, in_lens, tgt_lens)
-                    in_l_f = in_lens.float().clamp(min=1.0)
-                    tgt_l_f = tgt_lens.float()
-                else:
-                    in_l_dev = in_lens.to(device)
-                    tgt_l_dev = tgt_lens.to(device)
-                    raw_losses = criterion(log_probs, targets.to(device), in_l_dev, tgt_l_dev)
-                    in_l_f = in_l_dev.float().clamp(min=1.0)
-                    tgt_l_f = tgt_l_dev.float()
-                is_pos = tgt_l_f > 0
-                per_sample = torch.where(
-                    is_pos,
-                    raw_losses / tgt_l_f.clamp(min=1.0),
-                    0.25 * (raw_losses / 3.5),
-                )
-                finite_mask = torch.isfinite(per_sample)
-                if not finite_mask.any():
-                    continue
-                loss = per_sample[finite_mask].mean()
-                if not torch.isfinite(loss):
-                    continue
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 4.5)
-                optimizer.step()
-                scheduler.step()
-                if ema is not None:
-                    ema.update(model)
-
-                loss_sum += float(loss.detach().cpu())
-                n_batches += 1
-
-            avg_loss = loss_sum / max(1, n_batches)
-
-            eval_candidates: List[Tuple[str, nn.Module]] = [("raw", model)]
-            if ema is not None and epoch >= 3:
-                eval_candidates.append(("ema", ema.ema))
-
-            ep_best_tag = "raw"
-            ep_best_score = -1.0
-            ep_best_sv: Dict[str, Any] = {}
-            ep_best_rv: Optional[Dict[str, Any]] = None
-            ep_best_mod: nn.Module = model
-
-            for tag, cand_mod in eval_candidates:
-                sv = evaluate_dataset(cand_mod, val_ds, device, batch_size=128)
-                rv = (
-                    evaluate_dataset(cand_mod, real_val_ds, device, batch_size=128)
-                    if (real_val_ds is not None and len(real_val_ds) > 0)
-                    else None
-                )
-                if rv is not None and rv["count"] >= 20:
-                    rw = float(np.clip(args.real_val_weight, 0.1, 0.85))
-                    sw = max(0.05, 1.0 - rw - 0.15)
-                    sc = rw * rv["exact_match"] + 0.15 * rv["char_accuracy"] + sw * sv["exact_match"]
-                else:
-                    sc = sv["exact_match"]
-                if sc > ep_best_score:
-                    ep_best_score = sc
-                    ep_best_tag = tag
-                    ep_best_sv = sv
-                    ep_best_rv = rv
-                    ep_best_mod = cand_mod
-
-            lr_now = scheduler.get_last_lr()[0]
-            ep_s = time.time() - ep_t0
-            rv_str = (
-                f"real_exact={ep_best_rv['exact_match']*100:.2f}% (ref={ep_best_rv['refdes_exact_match']*100:.1f}%, cer={ep_best_rv['cer']:.4f})"
-                if ep_best_rv
-                else "real=n/a"
-            )
-            print(
-                f"[ep {epoch:02d}/{args.epochs:02d} ({ep_best_tag})] loss={avg_loss:.4f} | "
-                f"synth_exact={ep_best_sv['exact_match']*100:.2f}% (cer={ep_best_sv['cer']:.4f}) | "
-                f"{rv_str} | lr={lr_now:.5f} | {ep_s:.1f}s",
-                flush=True,
-            )
-
-            ep_rec = {
-                "epoch": epoch,
-                "weights_used": ep_best_tag,
-                "train_loss": round(avg_loss, 4),
-                "synth_val_exact": ep_best_sv["exact_match"],
-                "synth_val_cer": ep_best_sv["cer"],
-                "real_val_exact": ep_best_rv["exact_match"] if ep_best_rv else None,
-                "real_val_cer": ep_best_rv["cer"] if ep_best_rv else None,
-                "real_refdes_exact": ep_best_rv["refdes_exact_match"] if ep_best_rv else None,
-                "combined_score": round(ep_best_score, 4),
-                "epoch_s": round(ep_s, 2),
-            }
-            history.append(ep_rec)
-
-            # When warm-starting, wait until epoch >= 2 (after warmup & EMA stabilization) to commit best_state
-            is_warm = (args.warm_start_pt is not None and args.warm_start_pt.is_file()) or (
-                args.warm_start_onnx is not None and args.warm_start_onnx.is_file()
-            )
-            min_commit_ep = 2 if (is_warm and args.epochs >= 4) else 1
-            if epoch >= min_commit_ep and ep_best_score > best_score:
-                best_score = ep_best_score
-                best_state = {k: v.detach().cpu().clone() for k, v in ep_best_mod.state_dict().items()}
-                best_metrics = {
-                    "best_epoch": epoch,
-                    "best_weights_tag": ep_best_tag,
-                    "combined_score": round(ep_best_score, 4),
-                    "synth_val": ep_best_sv,
-                    "real_val": ep_best_rv,
-                }
-
-        total_train_s = round(time.time() - t_train0, 2)
-        print(
-            f"[train_ocr] Finished {args.epochs} epochs in {total_train_s}s. "
-            f"Best epoch={best_metrics['best_epoch']} ({best_metrics.get('best_weights_tag')}, score={best_score:.4f})",
-            flush=True,
-        )
-
-        if best_state is not None:
-            model.load_state_dict(best_state)
-
-        if warm_base_state is not None and 0.0 < args.wise_ft_alpha < 1.0:
-            calib_ds_clean = PackedOCRDataset(train_npz, augment=False, seed=args.seed)
-            apply_wise_ft_and_recalibrate_bn(
-                model,
-                warm_base_state,
-                best_state or model.state_dict(),
-                args.wise_ft_alpha,
-                calib_dataset=calib_ds_clean,
-                calib_device=device,
-                calib_batches=60,
-            )
-            sv_soup = evaluate_dataset(model, val_ds, device, batch_size=128)
-            rv_soup = evaluate_dataset(model, real_val_ds, device, batch_size=128) if (real_val_ds is not None and len(real_val_ds) > 0) else None
-            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-            best_metrics["best_weights_tag"] = f"{best_metrics.get('best_weights_tag')}+wise_ft_a{args.wise_ft_alpha:.2f}"
-            best_metrics["synth_val"] = sv_soup
-            best_metrics["real_val"] = rv_soup
-            print(
-                f"[train_ocr] Applied WiSE-FT soup (alpha={args.wise_ft_alpha:.2f}) | "
-                f"synth_exact={sv_soup['exact_match']*100:.2f}% | "
-                f"real_exact={(rv_soup['exact_match']*100 if rv_soup else 0.0):.2f}%",
-                flush=True,
-            )
-
-    if args.save_pt is not None:
-        args.save_pt.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(
-            {
-                "arch": args.arch,
-                "cnn_channels": cnn_chs,
-                "lstm_hidden": lstm_h,
-                "vocab": VOCAB_LIST,
-                "state_dict": best_state or model.state_dict(),
-                "best_metrics": best_metrics,
-            },
-            str(args.save_pt),
-        )
-        print(f"[train_ocr] Saved PyTorch checkpoint -> {args.save_pt}", flush=True)
-
-    # Free MPS cache cleanly before ONNX export
-    if device.type == "mps":
-        torch.mps.empty_cache()
-
-    onnx_info = export_and_verify_onnx(model, args.out_onnx, opset=17)
+def _build_wise_ft_soup_only(
+    args: argparse.Namespace,
+    model: ElectronicsCRNN,
+    warm_base_state: Optional[Dict[str, torch.Tensor]],
+    train_npz: Path,
+    val_ds: PackedOCRDataset,
+    real_val_ds: Optional[PackedOCRDataset],
+    device: torch.device,
+) -> Tuple[Dict[str, torch.Tensor], Dict[str, Any]]:
+    if warm_base_state is None:
+        raise ValueError("--soup-from-pt requires --warm-start-onnx or --warm-start-pt as the base anchor.")
+    ft_ckpt = torch.load(str(args.soup_from_pt), map_location="cpu", weights_only=False)
+    ft_sd = ft_ckpt.get("state_dict", ft_ckpt) if isinstance(ft_ckpt, dict) else ft_ckpt
+    calib_ds_clean = PackedOCRDataset(train_npz, augment=False, seed=args.seed)
+    apply_wise_ft_and_recalibrate_bn(
+        model, warm_base_state, ft_sd, args.wise_ft_alpha,
+        calib_dataset=calib_ds_clean, calib_device=device, calib_batches=60,
+    )
+    sv = evaluate_dataset(model, val_ds, device, batch_size=128)
+    rv = evaluate_dataset(model, real_val_ds, device, batch_size=128) if (real_val_ds is not None and len(real_val_ds) > 0) else None
+    best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    best_metrics = {
+        "best_epoch": f"wise_ft_{args.wise_ft_alpha:.2f}",
+        "best_weights_tag": f"wise_ft_a{args.wise_ft_alpha:.2f}",
+        "combined_score": round(0.45 * rv["exact_match"] + 0.15 * rv["char_accuracy"] + 0.40 * sv["exact_match"], 4) if (rv and rv["count"] >= 20) else sv["exact_match"],
+        "synth_val": sv,
+        "real_val": rv,
+    }
     print(
-        f"[train_ocr] Exported ONNX -> {args.out_onnx} ({onnx_info['onnx_size_mb']} MB, "
-        f"{onnx_info['cpu_ms_per_crop_bench']} ms/crop CPU, max_parity_diff={onnx_info['max_parity_diff']})",
+        f"[train_ocr] Built WiSE-FT soup (alpha={args.wise_ft_alpha:.2f}) | "
+        f"synth_exact={sv['exact_match']*100:.2f}% (cer={sv['cer']:.4f}) | "
+        f"real_exact={(rv['exact_match']*100 if rv else 0.0):.2f}%",
         flush=True,
     )
+    return best_state, best_metrics
 
-    # Optional held-out Gemini val benchmark (active vs candidate) if crops_val.jsonl exists
+
+def _train_one_ocr_epoch(
+    model: ElectronicsCRNN,
+    train_ds: PackedOCRDataset,
+    criterion: nn.CTCLoss,
+    optimizer: torch.optim.Optimizer,
+    scheduler: Any,
+    ema: Optional[ModelEMA],
+    device: torch.device,
+    batch_size: int,
+    seed: int,
+) -> float:
+    model.train()
+    batches = make_width_bucketed_batches(train_ds, batch_size, shuffle=True, seed=seed)
+    loss_sum = 0.0
+    n_batches = 0
+    for b_idx in batches:
+        imgs, targets, in_lens, tgt_lens, _, _ = collate_ocr_batch(train_ds, b_idx)
+        imgs = imgs.to(device)
+        optimizer.zero_grad(set_to_none=True)
+        log_probs = model(imgs).log_softmax(dim=2).permute(1, 0, 2)
+        if device.type == "mps":
+            raw_losses = criterion(log_probs.cpu(), targets, in_lens, tgt_lens)
+            tgt_l_f = tgt_lens.float()
+        else:
+            in_l_dev, tgt_l_dev = in_lens.to(device), tgt_lens.to(device)
+            raw_losses = criterion(log_probs, targets.to(device), in_l_dev, tgt_l_dev)
+            tgt_l_f = tgt_l_dev.float()
+        per_sample = torch.where(tgt_l_f > 0, raw_losses / tgt_l_f.clamp(min=1.0), 0.25 * (raw_losses / 3.5))
+        finite_mask = torch.isfinite(per_sample)
+        if not finite_mask.any():
+            continue
+        loss = per_sample[finite_mask].mean()
+        if not torch.isfinite(loss):
+            continue
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 4.5)
+        optimizer.step()
+        scheduler.step()
+        if ema is not None:
+            ema.update(model)
+        loss_sum += float(loss.detach().cpu())
+        n_batches += 1
+    return loss_sum / max(1, n_batches)
+
+
+def _evaluate_epoch_candidates(
+    model: ElectronicsCRNN,
+    ema: Optional[ModelEMA],
+    epoch: int,
+    val_ds: PackedOCRDataset,
+    real_val_ds: Optional[PackedOCRDataset],
+    device: torch.device,
+    real_val_weight: float,
+) -> Tuple[str, float, Dict[str, Any], Optional[Dict[str, Any]], nn.Module]:
+    candidates: List[Tuple[str, nn.Module]] = [("raw", model)]
+    if ema is not None and epoch >= 3:
+        candidates.append(("ema", ema.ema))
+
+    best_tag, best_score, best_sv, best_rv, best_mod = "raw", -1.0, {}, None, model
+    for tag, cand_mod in candidates:
+        sv = evaluate_dataset(cand_mod, val_ds, device, batch_size=128)
+        rv = evaluate_dataset(cand_mod, real_val_ds, device, batch_size=128) if (real_val_ds is not None and len(real_val_ds) > 0) else None
+        if rv is not None and rv["count"] >= 20:
+            rw = float(np.clip(real_val_weight, 0.1, 0.85))
+            sw = max(0.05, 1.0 - rw - 0.15)
+            sc = rw * rv["exact_match"] + 0.15 * rv["char_accuracy"] + sw * sv["exact_match"]
+        else:
+            sc = sv["exact_match"]
+        if sc > best_score:
+            best_tag, best_score, best_sv, best_rv, best_mod = tag, sc, sv, rv, cand_mod
+    return best_tag, best_score, best_sv, best_rv, best_mod
+
+
+def _apply_post_train_wise_ft(
+    args: argparse.Namespace,
+    model: ElectronicsCRNN,
+    warm_base_state: Dict[str, torch.Tensor],
+    best_state: Optional[Dict[str, torch.Tensor]],
+    best_metrics: Dict[str, Any],
+    train_npz: Path,
+    val_ds: PackedOCRDataset,
+    real_val_ds: Optional[PackedOCRDataset],
+    device: torch.device,
+) -> Dict[str, torch.Tensor]:
+    calib_ds_clean = PackedOCRDataset(train_npz, augment=False, seed=args.seed)
+    apply_wise_ft_and_recalibrate_bn(
+        model, warm_base_state, best_state or model.state_dict(), args.wise_ft_alpha,
+        calib_dataset=calib_ds_clean, calib_device=device, calib_batches=60,
+    )
+    sv_soup = evaluate_dataset(model, val_ds, device, batch_size=128)
+    rv_soup = evaluate_dataset(model, real_val_ds, device, batch_size=128) if (real_val_ds is not None and len(real_val_ds) > 0) else None
+    souped_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    best_metrics["best_weights_tag"] = f"{best_metrics.get('best_weights_tag')}+wise_ft_a{args.wise_ft_alpha:.2f}"
+    best_metrics["synth_val"] = sv_soup
+    best_metrics["real_val"] = rv_soup
+    print(
+        f"[train_ocr] Applied WiSE-FT soup (alpha={args.wise_ft_alpha:.2f}) | "
+        f"synth_exact={sv_soup['exact_match']*100:.2f}% | real_exact={(rv_soup['exact_match']*100 if rv_soup else 0.0):.2f}%",
+        flush=True,
+    )
+    return souped_state
+
+
+def _run_ocr_training_loop(
+    args: argparse.Namespace,
+    model: ElectronicsCRNN,
+    warm_base_state: Optional[Dict[str, torch.Tensor]],
+    train_npz: Path,
+    train_ds: PackedOCRDataset,
+    val_ds: PackedOCRDataset,
+    real_val_ds: Optional[PackedOCRDataset],
+    device: torch.device,
+) -> Tuple[Optional[Dict[str, torch.Tensor]], Dict[str, Any], List[Dict[str, Any]], float]:
+    ema = ModelEMA(model, decay=args.ema_decay) if args.ema_decay > 0.0 else None
+    criterion = nn.CTCLoss(blank=0, reduction="none", zero_infinity=True)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+
+    steps_per_epoch = max(1, int(math.ceil(len(train_ds) / float(args.batch_size))))
+    total_steps = args.epochs * steps_per_epoch
+    warmup_steps = min(steps_per_epoch, max(20, total_steps // 14))
+
+    def _lr_lambda(step: int) -> float:
+        if step < warmup_steps:
+            return float(step + 1) / float(max(1, warmup_steps))
+        prog = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+        return 0.02 + 0.98 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
+    best_score = -1.0
+    best_state: Optional[Dict[str, torch.Tensor]] = None
+    best_metrics: Dict[str, Any] = {}
+    history: List[Dict[str, Any]] = []
+    t_train0 = time.time()
+    is_warm = (args.warm_start_pt is not None and args.warm_start_pt.is_file()) or (
+        args.warm_start_onnx is not None and args.warm_start_onnx.is_file()
+    )
+    min_commit_ep = 2 if (is_warm and args.epochs >= 4) else 1
+
+    for epoch in range(1, args.epochs + 1):
+        ep_t0 = time.time()
+        avg_loss = _train_one_ocr_epoch(
+            model, train_ds, criterion, optimizer, scheduler, ema, device, args.batch_size, args.seed + epoch * 31
+        )
+        ep_tag, ep_score, ep_sv, ep_rv, ep_mod = _evaluate_epoch_candidates(
+            model, ema, epoch, val_ds, real_val_ds, device, args.real_val_weight
+        )
+        ep_s = time.time() - ep_t0
+        rv_str = (
+            f"real_exact={ep_rv['exact_match']*100:.2f}% (ref={ep_rv['refdes_exact_match']*100:.1f}%, cer={ep_rv['cer']:.4f})"
+            if ep_rv else "real=n/a"
+        )
+        print(
+            f"[ep {epoch:02d}/{args.epochs:02d} ({ep_tag})] loss={avg_loss:.4f} | "
+            f"synth_exact={ep_sv['exact_match']*100:.2f}% (cer={ep_sv['cer']:.4f}) | "
+            f"{rv_str} | lr={scheduler.get_last_lr()[0]:.5f} | {ep_s:.1f}s",
+            flush=True,
+        )
+        history.append({
+            "epoch": epoch, "weights_used": ep_tag, "train_loss": round(avg_loss, 4),
+            "synth_val_exact": ep_sv["exact_match"], "synth_val_cer": ep_sv["cer"],
+            "real_val_exact": ep_rv["exact_match"] if ep_rv else None,
+            "real_val_cer": ep_rv["cer"] if ep_rv else None,
+            "real_refdes_exact": ep_rv["refdes_exact_match"] if ep_rv else None,
+            "combined_score": round(ep_score, 4), "epoch_s": round(ep_s, 2),
+        })
+        if epoch >= min_commit_ep and ep_score > best_score:
+            best_score = ep_score
+            best_state = {k: v.detach().cpu().clone() for k, v in ep_mod.state_dict().items()}
+            best_metrics = {
+                "best_epoch": epoch, "best_weights_tag": ep_tag,
+                "combined_score": round(ep_score, 4), "synth_val": ep_sv, "real_val": ep_rv,
+            }
+
+    total_train_s = round(time.time() - t_train0, 2)
+    print(
+        f"[train_ocr] Finished {args.epochs} epochs in {total_train_s}s. "
+        f"Best epoch={best_metrics['best_epoch']} ({best_metrics.get('best_weights_tag')}, score={best_score:.4f})",
+        flush=True,
+    )
+    if best_state is not None:
+        model.load_state_dict(best_state)
+    if warm_base_state is not None and 0.0 < args.wise_ft_alpha < 1.0:
+        best_state = _apply_post_train_wise_ft(
+            args, model, warm_base_state, best_state, best_metrics, train_npz, val_ds, real_val_ds, device
+        )
+    return best_state, best_metrics, history, total_train_s
+
+
+def _run_post_export_benchmarks(args: argparse.Namespace) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     gemini_val_eval: Optional[Dict[str, Any]] = None
     if args.gemini_val_jsonl.is_file():
         v2_raw = evaluate_onnx_on_gemini_val(args.out_onnx, args.gemini_val_jsonl, strip_borders=False)
@@ -1320,12 +1255,28 @@ def main() -> None:
             base_tag="active",
             cand_tag=args.arch,
         )
+    return gemini_val_eval, golden_crops_eval
 
-    # Save sidecar JSON metadata alongside candidate ONNX
+
+def _write_ocr_sidecar_metadata(
+    args: argparse.Namespace,
+    cnn_chs: Tuple[int, ...],
+    lstm_h: int,
+    n_params: int,
+    onnx_info: Dict[str, Any],
+    total_train_s: float,
+    device: torch.device,
+    best_metrics: Dict[str, Any],
+    gemini_val_eval: Optional[Dict[str, Any]],
+    golden_crops_eval: Optional[Dict[str, Any]],
+    train_ds: PackedOCRDataset,
+    val_ds: PackedOCRDataset,
+    real_val_ds: Optional[PackedOCRDataset],
+    history: List[Dict[str, Any]],
+) -> Path:
     sidecar_path = args.out_onnx.with_suffix(".json")
     dataset_stats_path = args.dataset_dir / "dataset_stats.json"
     dataset_stats = json.loads(dataset_stats_path.read_text(encoding="utf-8")) if dataset_stats_path.exists() else {}
-
     sidecar = {
         "model_kind": "electronics_ocr",
         "model_version": args.arch,
@@ -1380,6 +1331,85 @@ def main() -> None:
     }
     sidecar_path.write_text(json.dumps(sidecar, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[train_ocr] Wrote sidecar metadata -> {sidecar_path}", flush=True)
+    return sidecar_path
+
+
+def main() -> None:
+    args = _build_ocr_arg_parser().parse_args()
+
+    if args.eval_only:
+        for sb in (False, True):
+            v1_r = evaluate_onnx_on_gemini_val(args.compare_v1_onnx, args.gemini_val_jsonl, strip_borders=sb)
+            v2_r = evaluate_onnx_on_gemini_val(args.out_onnx, args.gemini_val_jsonl, strip_borders=sb)
+            print_v1_vs_v2_table(v1_r, v2_r, label=f"(strip_borders={sb})", base_tag="active", cand_tag=args.arch)
+        if args.eval_golden_crops:
+            evaluate_golden_crops_comparison(args.compare_v1_onnx, args.out_onnx, base_tag="active", cand_tag=args.arch)
+        return
+
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    device = _select_ocr_device(args.device)
+
+    train_npz = args.dataset_dir / "train_packed.npz"
+    val_npz = args.dataset_dir / "val_packed.npz"
+    real_val_npz = args.dataset_dir / "real_val_packed.npz"
+    if not train_npz.exists():
+        raise FileNotFoundError(f"Dataset not found at {train_npz}. Run `python training/cli.py build-dataset --model ocr` first.")
+
+    t_load = time.time()
+    train_ds = PackedOCRDataset(train_npz, augment=True, seed=args.seed)
+    val_ds = PackedOCRDataset(val_npz, augment=False, seed=args.seed + 1)
+    real_val_ds = PackedOCRDataset(real_val_npz, augment=False, seed=args.seed + 2) if real_val_npz.exists() else None
+    print(
+        f"[train_ocr] Loaded datasets in {time.time() - t_load:.2f}s | "
+        f"train={len(train_ds)}, synth_val={len(val_ds)}, "
+        f"real_val={len(real_val_ds) if real_val_ds else 0} | device={device}",
+        flush=True,
+    )
+
+    model, cnn_chs, lstm_h, n_params, warm_base_state = _init_ocr_model_and_warmstart(args, train_npz, device)
+
+    if args.soup_from_pt is not None and args.soup_from_pt.is_file():
+        best_state, best_metrics = _build_wise_ft_soup_only(
+            args, model, warm_base_state, train_npz, val_ds, real_val_ds, device
+        )
+        history: List[Dict[str, Any]] = []
+        total_train_s = 0.0
+    else:
+        best_state, best_metrics, history, total_train_s = _run_ocr_training_loop(
+            args, model, warm_base_state, train_npz, train_ds, val_ds, real_val_ds, device
+        )
+
+    if args.save_pt is not None:
+        args.save_pt.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(
+            {
+                "arch": args.arch,
+                "cnn_channels": cnn_chs,
+                "lstm_hidden": lstm_h,
+                "vocab": VOCAB_LIST,
+                "state_dict": best_state or model.state_dict(),
+                "best_metrics": best_metrics,
+            },
+            str(args.save_pt),
+        )
+        print(f"[train_ocr] Saved PyTorch checkpoint -> {args.save_pt}", flush=True)
+
+    if device.type == "mps":
+        torch.mps.empty_cache()
+
+    onnx_info = export_and_verify_onnx(model, args.out_onnx, opset=17)
+    print(
+        f"[train_ocr] Exported ONNX -> {args.out_onnx} ({onnx_info['onnx_size_mb']} MB, "
+        f"{onnx_info['cpu_ms_per_crop_bench']} ms/crop CPU, max_parity_diff={onnx_info['max_parity_diff']})",
+        flush=True,
+    )
+    gemini_val_eval, golden_crops_eval = _run_post_export_benchmarks(args)
+    _write_ocr_sidecar_metadata(
+        args, cnn_chs, lstm_h, n_params, onnx_info, total_train_s, device,
+        best_metrics, gemini_val_eval, golden_crops_eval, train_ds, val_ds, real_val_ds, history,
+    )
 
 
 if __name__ == "__main__":

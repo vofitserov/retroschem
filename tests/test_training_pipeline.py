@@ -240,3 +240,40 @@ def test_unified_cli_status_prompts_and_dry_runs(tmp_path: Path):
     assert rb_data["rolled_back"] is True
     assert rb_data["active_version"] == "v5_baseline"
     assert (iso_weights / "yolov11n_pose_circuit.onnx").read_bytes() == orig
+
+
+def test_wave8_common_registry_and_utils_wiring(tmp_path: Path):
+    from backend.common import dataset_registry, geometry, image_headers
+    from training.pipeline import catalog, config, golden_eval, golden_routing_audit, model_registry, utils
+
+    assert config.DATASET_REGISTRY is dataset_registry.DATASET_META
+    assert config.DATASET_ORDER is dataset_registry.DATASET_ORDER
+    assert config.REAL_DATASETS is dataset_registry.REAL_DATASETS
+    assert config.SYNTHETIC_DATASETS is dataset_registry.SYNTHETIC_DATASETS
+    assert config.BRAND_ORDER is dataset_registry.BRAND_ORDER
+    assert catalog.TEXT_CLASS_ID_TO_NAME is dataset_registry.TEXT_CLASS_ID_TO_NAME
+    assert catalog._clean_str is dataset_registry.clean_str
+    assert catalog._read_dims_header is image_headers.read_image_dimensions_header
+    assert catalog.parse_png_dimensions is image_headers.parse_png_dimensions
+    assert catalog.parse_jpeg_dimensions is image_headers.parse_jpeg_dimensions
+
+    assert utils.iou_xyxy is geometry.iou_xyxy
+    assert utils.levenshtein("R101", "R102") == 1
+    assert utils.levenshtein("10K", "10K") == 0
+    sample_f = tmp_path / "hash_me.bin"
+    sample_f.write_bytes(b"retroschem")
+    assert len(utils.sha256_file(sample_f)) == 64
+
+    assert golden_eval.audit_schematic_routing_quality is golden_routing_audit.audit_schematic_routing_quality
+    assert golden_eval._parse_si_value("4K7", "res") == pytest.approx(4700.0)
+    assert golden_eval._parse_si_value("4.7M", "res") == pytest.approx(4.7e6)
+    assert golden_eval._parse_si_value("100K A2", "res") == pytest.approx(100e3)
+    assert golden_eval._parse_si_value("47/25", "cap") == pytest.approx(47e-6)
+    assert golden_eval._parse_si_value("0.018", "cap") == pytest.approx(18e-9)
+    assert golden_eval._parse_si_value("10mH", "mag") == pytest.approx(10e-3)
+
+    # Verify wire_field cache clear hits `backend.vision_model.wire_field_infer` cleanly
+    import backend.vision_model.wire_field_infer as wfi
+
+    model_registry._clear_runtime_cache("wire_field")
+    assert wfi._DEFAULT_PREDICTOR is None

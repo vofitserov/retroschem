@@ -19,11 +19,16 @@ import argparse
 import hashlib
 import json
 import math
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 REPO = Path(__file__).resolve().parents[3]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from training.pipeline.utils import iou_xyxy as iou
 GT = REPO / "training/sources/tile_labels"
 FAMILY = {"res": "res", "varres": "res", "cap": "cap", "varcap": "cap", "polcap": "cap", "ind": "ind",
           "transformer": "ind", "diode": "diode", "zener": "diode", "npn": "tx", "pnp": "tx", "njf": "tx",
@@ -121,12 +126,6 @@ def overlay(tid: str, out: Path, nets: bool = True, scale: float = 1.0) -> Path:
 
 
 # ------------------------------------------------------------------------------- agreement
-def iou(a: Sequence[float], b: Sequence[float]) -> float:
-    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    inter = ix * iy
-    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / u if u > 0 else 0.0
 
 
 def g2box(b: Sequence[int]) -> List[float]:

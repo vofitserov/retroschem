@@ -14,7 +14,6 @@ os.environ["OPENCV_IO_MAX_IMAGE_PIXELS"] = str(2**32)
 from collections import Counter
 from dataclasses import dataclass
 import gc
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -40,6 +39,7 @@ from backend.recognition.ic.nn_pins import (
     enrich_ic_elements_with_pins,
 )
 from backend.vision_model.detector import VisionDetector, get_detector
+from training.pipeline.utils import sha256_file as _sha256_file
 from training.datagen.extract_tiles_geometry import (
     IC_EXCL_PAD_PX,
     TARGET_OVERLAP,
@@ -145,19 +145,6 @@ PER_SCAN_VAL_QUOTA: Dict[str, int] = {
     "yamaha_cr800": 8,
     "yamaha_cr1020": 9,
 }
-
-
-# ---------------------------------------------------------------------------
-# Hashing
-# ---------------------------------------------------------------------------
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 # ---------------------------------------------------------------------------

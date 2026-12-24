@@ -30,7 +30,6 @@ import argparse
 from collections import defaultdict
 import copy
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -45,6 +44,8 @@ os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from training.pipeline.utils import sha256_file as _sha256_file
 
 import cv2
 import numpy as np
@@ -74,14 +75,6 @@ _DEFAULT_BASE_CANDIDATES: Tuple[Path, ...] = (
     REPO_ROOT / "training" / "runs" / "symbol_pose" / "yolov11n_circuit_v5e" / "weights" / "best.pt",
     REPO_ROOT / "training" / "yolo11n-pose.pt",
 )
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def resolve_default_base_weights() -> Path:
@@ -360,7 +353,7 @@ def evaluate_on_gemini_split(
         if wp.is_file():
             wim = cv2.imread(str(wp))
             if wim is not None:
-                engine.detect_boxes(wim[:640, :640], snap_boxes=snap_boxes)
+                engine.detect_boxes(wim[:640, :640])
 
     cat_gt: Dict[str, int] = defaultdict(int)
     cat_det_hit: Dict[str, int] = defaultdict(int)
@@ -386,7 +379,7 @@ def evaluate_on_gemini_split(
         gt_boxes = raw.get("boxes", [])
 
         t0 = time.perf_counter()
-        dets = engine.detect_boxes(bgr, conf_thresh=conf_thresh, iou_thresh=iou_thresh, include_prose=True, snap_boxes=snap_boxes)
+        dets = engine.detect_boxes(bgr, conf_thresh=conf_thresh, iou_thresh=iou_thresh, include_prose=True)
         t1 = time.perf_counter()
         if run_e2e_rec:
             rec_items = engine.recognize_boxes(bgr, dets, strip_borders=True)
