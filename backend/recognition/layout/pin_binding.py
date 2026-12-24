@@ -343,6 +343,52 @@ def _assign_2pin_along_world_axis(
     return out
 
 
+def _match_named_or_port_touch(
+    el: Element,
+    touches: Sequence[PinTouch],
+    name_map: Dict[str, str],
+    match_name: Callable[[str, str], bool],
+    *,
+    port_extra: Optional[Callable[[Pin], bool]] = None,
+    min_dist: float = 24.0,
+    max_dist_ratio: float = 0.48,
+) -> Optional[PinTouch]:
+    """Match a side/auxiliary pin touch first by explicit port name, else nearest touch to its `el.pins` port."""
+    named_hits = [
+        t
+        for t in touches
+        if match_name(
+            name_map.get(str(t.port_name or ""), str(t.port_name or "")).upper(),
+            str(t.port_name or ""),
+        )
+    ]
+    if named_hits:
+        return min(named_hits, key=lambda t: (t.dist, 0 if t.from_keypoint else 1))
+
+    cand_ports = [
+        p
+        for p in (el.pins or ())
+        if p.x is not None
+        and p.y is not None
+        and (
+            match_name(
+                name_map.get(str(p.name or ""), str(p.name or "")).upper(),
+                str(p.name or ""),
+            )
+            or (port_extra is not None and port_extra(p))
+        )
+    ]
+    if not cand_ports or not touches:
+        return None
+    px, py = float(cand_ports[0].x), float(cand_ports[0].y)
+    cand_t = [
+        t for t in touches if not (t.from_keypoint and str(t.port_name or "") in ("p0", "p1", "1", "2"))
+    ] or list(touches)
+    best_t = min(cand_t, key=lambda t: math.hypot(t.x - px, t.y - py))
+    max_d = max(min_dist, max_dist_ratio * float(max(el.bbox[2], el.bbox[3])))
+    return best_t if math.hypot(best_t.x - px, best_t.y - py) <= max_d else None
+
+
 def _assign_axial_plus_side_pins(
     el: Element,
     wpins: List[Dict[str, Any]],
@@ -365,34 +411,18 @@ def _assign_axial_plus_side_pins(
         if sp_name not in wpin_by_name:
             continue
         sp_up = sp_name.upper()
-        named_hits = [
-            t
-            for t in touches
-            if name_map.get(str(t.port_name or ""), str(t.port_name or "")).upper() == sp_up
-            or (sp_up == "TAP" and str(t.port_name or "").lower().startswith("tap"))
-        ]
-        if named_hits:
-            best_s = min(named_hits, key=lambda t: (t.dist, 0 if t.from_keypoint else 1))
-            pin_assign[sp_name] = best_s.net_name
-            continue
-        sp_ports = [
-            p
-            for p in (el.pins or ())
-            if p.x is not None
-            and p.y is not None
-            and (
-                name_map.get(str(p.name or ""), str(p.name or "")).upper() == sp_up
-                or (sp_up == "TAP" and bool(p.is_middle_tap))
-            )
-        ]
-        if sp_ports:
-            wx_p, wy_p = float(sp_ports[0].x), float(sp_ports[0].y)
-            cand_s = [
-                t for t in touches if not (t.from_keypoint and str(t.port_name or "") in ("p0", "p1", "1", "2"))
-            ] or touches
-            best_s = min(cand_s, key=lambda t: math.hypot(t.x - wx_p, t.y - wy_p))
-            if math.hypot(best_s.x - wx_p, best_s.y - wy_p) <= max(24.0, 0.48 * float(max(el.bbox[2], el.bbox[3]))):
-                pin_assign[sp_name] = best_s.net_name
+        hit = _match_named_or_port_touch(
+            el,
+            touches,
+            name_map,
+            lambda mapped_up, raw_pn, _sp=sp_up: mapped_up == _sp
+            or (_sp == "TAP" and raw_pn.lower().startswith("tap")),
+            port_extra=(lambda p: bool(p.is_middle_tap)) if sp_up == "TAP" else None,
+            min_dist=24.0,
+            max_dist_ratio=0.48,
+        )
+        if hit is not None:
+            pin_assign[sp_name] = hit.net_name
 
     p0, p1 = wpin_by_name.get("1"), wpin_by_name.get("2")
     if p0 is not None and p1 is not None:
@@ -403,11 +433,9 @@ def _assign_axial_plus_side_pins(
         def _is_side_touch(t: PinTouch) -> bool:
             raw_pn = str(t.port_name or "").strip()
             mapped_up = name_map.get(raw_pn, raw_pn).upper()
-            if mapped_up in side_set:
-                return True
-            if is_ind_like and (raw_pn.lower().startswith("tap") or raw_pn.upper() == "CT"):
-                return True
-            return False
+            return mapped_up in side_set or (
+                is_ind_like and (raw_pn.lower().startswith("tap") or raw_pn.upper() == "CT")
+            )
 
         axial_touches = [t for t in touches if not _is_side_touch(t)]
         if is_ind_like and tap_used_nets and len(distinct_touch_nets - tap_used_nets) >= 2:
@@ -419,13 +447,11 @@ def _assign_axial_plus_side_pins(
             ]
             if non_tap_ax:
                 axial_touches = non_tap_ax
-        if not axial_touches:
-            axial_touches = list(touches)
-        pin_assign.update(_assign_2pin_along_world_axis(el, p0, p1, axial_touches, name_map, is_polarized=False))
+        pin_assign.update(
+            _assign_2pin_along_world_axis(el, p0, p1, axial_touches or list(touches), name_map, is_polarized=False)
+        )
 
-    # For 2-terminal rheostat/preset variable resistors (`varres` like VR101/VR701 where YOLO has
-    # only 2 end keypoints and no 3rd perpendicular wiper wire exists), connect wiper 'W' cleanly:
-    # first check for a 3rd perpendicular touch net, else tie 'W' to end pin '2' (rheostat tie).
+    # 2-terminal rheostat/preset variable resistors: look for a 3rd perpendicular touch, else tie W to end pin 2/1
     if el.comp_type == "varres" and "W" in wpin_by_name and "W" not in pin_assign:
         used_end_nets = {pin_assign.get("1"), pin_assign.get("2")} - {None}
         third_hits = [
@@ -434,17 +460,13 @@ def _assign_axial_plus_side_pins(
             and math.hypot(t.x - el.cx, t.y - el.cy) <= max(28.0, 0.55 * float(max(el.bbox[2], el.bbox[3])))
         ]
         if third_hits:
-            best_w = min(third_hits, key=lambda t: math.hypot(t.x - el.cx, t.y - el.cy))
-            pin_assign["W"] = best_w.net_name
-        else:
-            has_explicit_w_kp = any(
-                name_map.get(str(p.name or ""), str(p.name or "")).upper() == "W"
-                for p in (el.pins or ())
-            )
-            if (not has_explicit_w_kp) and pin_assign.get("2"):
-                pin_assign["W"] = pin_assign["2"]
-            elif (not has_explicit_w_kp) and pin_assign.get("1"):
-                pin_assign["W"] = pin_assign["1"]
+            pin_assign["W"] = min(third_hits, key=lambda t: math.hypot(t.x - el.cx, t.y - el.cy)).net_name
+        elif not any(
+            name_map.get(str(p.name or ""), str(p.name or "")).upper() == "W" for p in (el.pins or ())
+        ):
+            tie_net = pin_assign.get("2") or pin_assign.get("1")
+            if tie_net:
+                pin_assign["W"] = tie_net
 
     return pin_assign
 
@@ -471,80 +493,48 @@ def _assign_3pin_crystal_pins(
         return {}
 
     g_name = str(pg["name"])
-    # 1. Assign GND pin first (explicit keypoint -> port proximity -> directional projection)
-    gnd_named = [
-        t
-        for t in touches
-        if name_map.get(str(t.port_name or ""), str(t.port_name or "")).upper() in ("GND", "3")
-    ]
-    used_gnd_touch: Optional[PinTouch] = None
-    if gnd_named:
-        used_gnd_touch = min(gnd_named, key=lambda t: (t.dist, 0 if t.from_keypoint else 1))
-        pin_assign[g_name] = used_gnd_touch.net_name
-    else:
-        g_ports = [
-            p
-            for p in (el.pins or ())
-            if p.x is not None
-            and p.y is not None
-            and name_map.get(str(p.name or ""), str(p.name or "")).upper() in ("GND", "3")
-        ]
-        if g_ports:
-            gx, gy = float(g_ports[0].x), float(g_ports[0].y)
-            cand_g = [
-                t for t in touches if not (t.from_keypoint and str(t.port_name or "") in ("p0", "p1", "1", "2"))
-            ] or touches
-            best_g = min(cand_g, key=lambda t: math.hypot(t.x - gx, t.y - gy))
-            if math.hypot(best_g.x - gx, best_g.y - gy) <= max(26.0, 0.55 * float(max(el.bbox[2], el.bbox[3]))):
-                used_gnd_touch = best_g
-                pin_assign[g_name] = best_g.net_name
-        if g_name not in pin_assign and touches:
-            # Project touches along the world vector mid(1, 2) -> GND
-            mx = 0.5 * (float(p1["x"]) + float(p2["x"]))
-            my = 0.5 * (float(p1["y"]) + float(p2["y"]))
-            gdx, gdy = float(pg["x"]) - mx, float(pg["y"]) - my
-            glen = math.hypot(gdx, gdy) or 1.0
-            gux, guy = gdx / glen, gdy / glen
-            pos_g = [
-                t for t in touches if ((t.x - el.cx) * gux + (t.y - el.cy) * guy) > 0.0
-            ]
-            if pos_g:
-                used_gnd_touch = max(
-                    pos_g,
-                    key=lambda t: ((t.x - el.cx) * gux + (t.y - el.cy) * guy) - 0.35 * abs(-(t.x - el.cx) * guy + (t.y - el.cy) * gux),
-                )
-                pin_assign[g_name] = used_gnd_touch.net_name
+    # Unit vector from mid(1, 2) -> GND (reused for both GND fallback projection and GND-half exclusion)
+    mx = 0.5 * (float(p1["x"]) + float(p2["x"]))
+    my = 0.5 * (float(p1["y"]) + float(p2["y"]))
+    gdx, gdy = float(pg["x"]) - mx, float(pg["y"]) - my
+    glen = math.hypot(gdx, gdy) or 1.0
+    gux, guy = gdx / glen, gdy / glen
 
-    # 2. Assign split-side pins `"1"` and `"2"` along signed vector `(p2 - p1)`.
-    #    Strictly exclude ALL touches sitting on the GND half of the 3-pin crystal
-    #    (not just `used_gnd_touch` itself — a 3-pin filter often has BOTH a keypoint touch
-    #    and a perimeter rim touch on the bottom GND lead; leaving the rim touch in
-    #    `split_touches` caused Z101.1 & CF101.1 to snap to GND net '0'!).
-    mx_s = 0.5 * (float(p1["x"]) + float(p2["x"]))
-    my_s = 0.5 * (float(p1["y"]) + float(p2["y"]))
-    gdx_s, gdy_s = float(pg["x"]) - mx_s, float(pg["y"]) - my_s
-    glen_s = math.hypot(gdx_s, gdy_s) or 1.0
-    gux_s, guy_s = gdx_s / glen_s, gdy_s / glen_s
-    gnd_ref_x = used_gnd_touch.x if used_gnd_touch is not None else None
-    gnd_ref_y = used_gnd_touch.y if used_gnd_touch is not None else None
+    # 1. Assign GND pin first (explicit keypoint -> port proximity -> directional projection)
+    used_gnd_touch = _match_named_or_port_touch(
+        el,
+        touches,
+        name_map,
+        lambda mapped_up, _raw: mapped_up in ("GND", "3"),
+        min_dist=26.0,
+        max_dist_ratio=0.55,
+    )
+    if used_gnd_touch is None and touches:
+        pos_g = [t for t in touches if ((t.x - el.cx) * gux + (t.y - el.cy) * guy) > 0.0]
+        if pos_g:
+            used_gnd_touch = max(
+                pos_g,
+                key=lambda t: ((t.x - el.cx) * gux + (t.y - el.cy) * guy)
+                - 0.35 * abs(-(t.x - el.cx) * guy + (t.y - el.cy) * gux),
+            )
+    if used_gnd_touch is not None:
+        pin_assign[g_name] = used_gnd_touch.net_name
+
+    # 2. Assign split-side pins `"1"` and `"2"` along signed vector `(p2 - p1)`, strictly
+    #    excluding ALL touches sitting on the GND half of the 3-pin crystal.
     gnd_span = float(max(el.bbox[2], el.bbox[3]))
 
     def _is_gnd_side_touch(t: PinTouch) -> bool:
         if used_gnd_touch is not None and t is used_gnd_touch:
             return True
-        if name_map.get(str(t.port_name or ""), str(t.port_name or "")).upper() in ("GND", "3"):
+        mapped = name_map.get(str(t.port_name or ""), str(t.port_name or ""))
+        if mapped.upper() in ("GND", "3"):
             return True
-        if t.from_keypoint and name_map.get(str(t.port_name or ""), str(t.port_name or "")) in ("1", "2"):
+        if t.from_keypoint and mapped in ("1", "2"):
             return False
-        # Exclude rim touches closely adjacent to the matched GND lead
-        if gnd_ref_x is not None and gnd_ref_y is not None:
-            if math.hypot(t.x - gnd_ref_x, t.y - gnd_ref_y) <= max(28.0, 0.32 * gnd_span):
-                return True
-        # Exclude touches lying strongly on the GND half past the crystal center along (mid -> GND)
-        proj_g = (t.x - el.cx) * gux_s + (t.y - el.cy) * guy_s
-        if proj_g > max(12.0, 0.16 * gnd_span):
+        if used_gnd_touch is not None and math.hypot(t.x - used_gnd_touch.x, t.y - used_gnd_touch.y) <= max(28.0, 0.32 * gnd_span):
             return True
-        return False
+        return ((t.x - el.cx) * gux + (t.y - el.cy) * guy) > max(12.0, 0.16 * gnd_span)
 
     split_touches = [t for t in touches if not _is_gnd_side_touch(t)]
     if split_touches:

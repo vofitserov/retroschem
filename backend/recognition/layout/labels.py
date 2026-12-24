@@ -146,6 +146,44 @@ def _snap_flag_label_point(
     return best_pt
 
 
+def _collect_ext_port_pin_locs(
+    components: Sequence[ComponentModel],
+    comp_pin_tnet: Dict[str, Dict[str, str]],
+) -> List[Tuple[int, int, str]]:
+    """Collect `(x, y, traced_net)` tuples for all placed `ext_port` components."""
+    return [
+        (int(c.x), int(c.y), comp_pin_tnet.get(c.id, {}).get("1", ""))
+        for c in components
+        if c.type == "ext_port"
+    ]
+
+
+def _match_flag_to_ext_port(
+    lx: int,
+    ly: int,
+    target_tnet: Optional[str],
+    ext_port_pin_locs: Sequence[Tuple[int, int, str]],
+    *,
+    max_dist: float = 64.0,
+) -> Tuple[int, int, Optional[str], bool]:
+    """Snap an external-port flag onto the nearest compatible `ext_port` pin within `max_dist`."""
+    if not ext_port_pin_locs:
+        return lx, ly, target_tnet, False
+    near_eps = [
+        (math.hypot(ex - lx, ey - ly), ex, ey, enet)
+        for ex, ey, enet in ext_port_pin_locs
+        if (target_tnet is None or not enet or enet == target_tnet)
+        and math.hypot(ex - lx, ey - ly) <= max_dist
+    ]
+    if not near_eps:
+        return lx, ly, target_tnet, False
+    near_eps.sort(key=lambda it: it[0])
+    _, ex, ey, enet = near_eps[0]
+    if target_tnet is None and enet:
+        target_tnet = enet
+    return ex, ey, target_tnet, True
+
+
 def _emit_net_flag_labels(
     trace: GraphTraceResult,
     components: Sequence[ComponentModel],
@@ -163,11 +201,7 @@ def _emit_net_flag_labels(
     External-port labels anchor onto matching wired `ext_port` pins.
     """
     pin_coord_to_tnet = pins.pin_coord_to_tnet
-    ext_port_pin_locs: List[Tuple[int, int, str]] = [
-        (int(c.x), int(c.y), comp_pin_tnet.get(c.id, {}).get("1", ""))
-        for c in components
-        if c.type == "ext_port"
-    ]
+    ext_port_pin_locs = _collect_ext_port_pin_locs(components, comp_pin_tnet)
     used_non_global_flag_names: Set[str] = set()
     for nf_idx, nf in enumerate(all_net_flags):
         lx, ly = px_to_sch(float(nf["cx"]), float(nf["cy"]))
@@ -176,18 +210,8 @@ def _emit_net_flag_labels(
         is_ext = bool(nf.get("is_external_port"))
         target_tnet = trace.flag_to_net.get(nf_idx)
 
-        if is_ext and ext_port_pin_locs:
-            near_eps = [
-                (math.hypot(ex - lx, ey - ly), ex, ey, enet)
-                for ex, ey, enet in ext_port_pin_locs
-                if (target_tnet is None or not enet or enet == target_tnet)
-                and math.hypot(ex - lx, ey - ly) <= 64.0
-            ]
-            if near_eps:
-                near_eps.sort(key=lambda it: it[0])
-                lx, ly = near_eps[0][1], near_eps[0][2]
-                if target_tnet is None and near_eps[0][3]:
-                    target_tnet = near_eps[0][3]
+        if is_ext:
+            lx, ly, target_tnet, _ = _match_flag_to_ext_port(lx, ly, target_tnet, ext_port_pin_locs)
 
         if components and (target_tnet is None or target_tnet not in valid_proj_nets):
             if (lx, ly) not in pin_coord_to_tnet or pin_coord_to_tnet[(lx, ly)].startswith("__NC_"):
@@ -327,28 +351,12 @@ def _label_floating_custom_pins(
     emitter: _LabelEmitter,
 ) -> None:
     """Guarantee no connected custom IC / tapped-coil pin is left floating (labels pin + nearest wire end)."""
-    final_h_by_y: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    final_v_by_x: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
-    final_wires_by_net: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
-    for x1, y1, x2, y2, wn in accepted_wires:
-        if y1 == y2:
-            final_h_by_y[y1].append((min(x1, x2), max(x1, x2)))
-        elif x1 == x2:
-            final_v_by_x[x1].append((min(y1, y2), max(y1, y2)))
-        final_wires_by_net[wn].append((x1, y1))
-        final_wires_by_net[wn].append((x2, y2))
-
-    def _pt_on_final_wire(pt_c: Tuple[int, int]) -> bool:
-        px_c, py_c = pt_c
-        return any(lo - 2 <= px_c <= hi + 2 for lo, hi in final_h_by_y.get(py_c, ())) or any(
-            lo - 2 <= py_c <= hi + 2 for lo, hi in final_v_by_x.get(px_c, ())
-        )
-
+    wire_idx = _GridWireIndex.from_wires(accepted_wires, track_accepted=True)
     labels = emitter.labels
     lbl_pts_now: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in labels}
     used_lbl_names_now: Set[str] = {l.name for l in labels} | set(tnet_to_emit_name.values())
     for pt, tnet in sorted(pins.custom_connected_pin_coords.items()):
-        if _pt_on_final_wire(pt) or (pt in lbl_pts_now) or (pins.pin_coord_counts.get(pt, 0) > 1):
+        if wire_idx.point_on_wire(pt) or (pt in lbl_pts_now) or (pins.pin_coord_counts.get(pt, 0) > 1):
             continue
         emit_name = tnet_to_emit_name.get(tnet)
         if not emit_name:
@@ -364,9 +372,12 @@ def _label_floating_custom_pins(
             used_lbl_names_now.add(emit_name)
         if emitter.add(emit_name, pt[0], pt[1]) is not None:
             lbl_pts_now.add(pt)
-        net_wire_pts = final_wires_by_net.get(tnet)
-        if net_wire_pts:
-            near_wpt = min(net_wire_pts, key=lambda q: math.hypot(q[0] - pt[0], q[1] - pt[1]))
+        net_segs = wire_idx.wires_by_net.get(tnet)
+        if net_segs:
+            near_wpt = min(
+                (ep for x1, y1, x2, y2 in net_segs for ep in ((x1, y1), (x2, y2))),
+                key=lambda q: math.hypot(q[0] - pt[0], q[1] - pt[1]),
+            )
             if pins.pin_coord_to_tnet.get(near_wpt, tnet) == tnet:
                 if emitter.add(emit_name, near_wpt[0], near_wpt[1]) is not None:
                     lbl_pts_now.add(near_wpt)
@@ -375,11 +386,13 @@ def _label_floating_custom_pins(
 __all__ = [
     "_LabelEmitter",
     "_choose_emit_net_names",
+    "_collect_ext_port_pin_locs",
     "_drop_net_merging_labels",
     "_emit_ground_labels",
     "_emit_net_flag_labels",
     "_fast_indexed_point_to_net",
     "_label_floating_custom_pins",
     "_label_split_net_clusters",
+    "_match_flag_to_ext_port",
     "_snap_flag_label_point",
 ]

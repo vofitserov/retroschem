@@ -41,6 +41,8 @@ from backend.recognition.layout import (
     route_schematic_nets_astar,
 )
 from backend.recognition.layout import astar as layout_astar
+from backend.recognition.layout import cleanup as layout_cleanup
+from backend.recognition.layout import grid_index as layout_grid_index
 from backend.recognition.layout import labels as layout_labels
 from backend.recognition.layout import pin_binding as layout_pin_binding
 from backend.recognition.layout import placement as layout_placement
@@ -128,6 +130,8 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
     assert [p.name for p in py_files] == [
         "__init__.py",
         "astar.py",
+        "cleanup.py",
+        "grid_index.py",
         "labels.py",
         "pin_binding.py",
         "placement.py",
@@ -148,12 +152,24 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
         "pin_binding": set(),
         "planar": set(),
         "placement": {"pin_binding"},
-        "astar": {"planar"},
+        "grid_index": {"planar"},
+        "astar": {"planar", "grid_index"},
+        "cleanup": {"planar", "placement"},
         "labels": {"planar", "placement"},
-        "router": {"placement", "planar", "astar", "labels"},
+        "router": {"placement", "planar", "grid_index", "astar", "cleanup", "labels"},
         "__init__": {"placement", "router"},
     }
-    topo_order = ["pin_binding", "planar", "placement", "astar", "labels", "router", "__init__"]
+    topo_order = [
+        "pin_binding",
+        "planar",
+        "placement",
+        "grid_index",
+        "astar",
+        "cleanup",
+        "labels",
+        "router",
+        "__init__",
+    ]
     topo_rank = {name: idx for idx, name in enumerate(topo_order)}
     for stem, allowed in allowed_dag.items():
         deps = _parse_layout_internal_deps(LAYOUT_DIR / f"{stem}.py")
@@ -165,7 +181,7 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
     for plc_name in ("placement.py", "pin_binding.py"):
         plc_imports = _parse_imports(LAYOUT_DIR / plc_name)
         for imp in plc_imports:
-            for bad_route in ("router", "planar", "astar", "labels", "backend.netlist"):
+            for bad_route in ("router", "planar", "grid_index", "astar", "cleanup", "labels", "backend.netlist"):
                 assert bad_route not in imp, f"{plc_name} must not import {bad_route}: {imp!r}"
             for wire_model in ("WireModel", "JunctionModel", "NetLabelModel"):
                 assert wire_model not in imp, f"{plc_name} must not import {wire_model}: {imp!r}"
@@ -227,11 +243,14 @@ def test_canonical_module_ownership_placement_vs_router():
         "backend.recognition.layout.planar": (
             layout_router.enforce_strictly_connected_wires,
             layout_router._GridWireIndex,
-            layout_router._ElbowStraightener,
             layout_router._emit_clean_same_net_junctions,
             layout_router._merge_1d_intervals,
             layout_router._planarize_net_segments,
             layout_router._reconstruct_maximal_wires,
+        ),
+        "backend.recognition.layout.cleanup": (
+            layout_router._ElbowStraightener,
+            layout_router._index_pin_outward_axes,
         ),
         "backend.recognition.layout.labels": (
             layout_router._LabelEmitter,
@@ -242,9 +261,13 @@ def test_canonical_module_ownership_placement_vs_router():
             layout_router._label_split_net_clusters,
             layout_router._label_floating_custom_pins,
         ),
-        "backend.recognition.layout.astar": (
+        "backend.recognition.layout.grid_index": (
             layout_router.CorridorDistanceField,
             layout_router._CorridorField,
+            layout_router._ObstacleMap,
+            layout_router._RouterOccupancy,
+        ),
+        "backend.recognition.layout.astar": (
             layout_router.route_schematic_nets_astar,
             layout_router._astar_connect_to_terminal,
             layout_router._route_single_net_steiner,
@@ -253,6 +276,8 @@ def test_canonical_module_ownership_placement_vs_router():
             layout_router.route_placed_components,
             layout_router.project_trace_to_schematic_grid,
             layout_router._verify_zero_cross_net_shorts,
+            layout_router._nudge_anchor_off_obstacles,
+            layout_router._split_global_rail_into_spatial_clusters,
         ),
     }
     for expected_mod, objs in canonical_owners.items():
@@ -261,10 +286,11 @@ def test_canonical_module_ownership_placement_vs_router():
 
     assert layout_placement._bind_transistor_pins is layout_pin_binding._bind_transistor_pins
     assert layout_router.enforce_strictly_connected_wires is layout_planar.enforce_strictly_connected_wires
+    assert layout_router._ElbowStraightener is layout_cleanup._ElbowStraightener
     assert layout_router._LabelEmitter is layout_labels._LabelEmitter
     assert layout_router.route_schematic_nets_astar is layout_astar.route_schematic_nets_astar
-    assert layout_router.CorridorDistanceField is layout_astar.CorridorDistanceField
-    assert layout_astar._CorridorField is layout_astar.CorridorDistanceField
+    assert layout_router.CorridorDistanceField is layout_astar.CorridorDistanceField is layout_grid_index.CorridorDistanceField
+    assert layout_astar._CorridorField is layout_grid_index.CorridorDistanceField
 
 
 def _build_separation_fixture() -> Tuple[GraphTraceResult, List[Element], List[ComponentModel]]:
