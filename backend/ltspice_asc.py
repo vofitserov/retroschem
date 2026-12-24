@@ -15,8 +15,9 @@ Handles:
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass, field
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .common.part_registry import lookup_part_spice_model
 from .models import (
@@ -582,33 +583,58 @@ def _local_tapped_plan_collides(
     return False
 
 
-def export_ltspice_asc(
+@dataclass
+class _AscExportState:
+    """Mutable accumulator shared across LTspice `.asc` per-device-family emitters."""
+
+    lines: List[str]
+    comp_id_to_sym: Dict[str, str]
+    tapped_plans: Dict[str, Dict[str, Any]]
+    emitted_flags: Set[Tuple[int, int, str]]
+    used_models: List[str] = field(default_factory=list)
+    k_directives: List[str] = field(default_factory=list)
+    used_k_upper: Set[str] = field(default_factory=set)
+    magnetic_groups: Dict[str, List[Tuple[ComponentModel, List[str]]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    extra_comments: List[Tuple[int, int, str]] = field(default_factory=list)
+    ic_subckts: Dict[str, List[str]] = field(default_factory=dict)
+    needs_opamp_lib: bool = False
+    max_y: int = 64
+
+    def unique_k_name(self, base_tag: str) -> str:
+        safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(base_tag).strip()).strip("_") or "MG"
+        cand = f"K_{safe}"
+        idx_k = 2
+        while cand.upper() in self.used_k_upper:
+            cand = f"K_{safe}_{idx_k}"
+            idx_k += 1
+        self.used_k_upper.add(cand.upper())
+        return cand
+
+
+_AscEmitter = Callable[
+    [_AscExportState, ComponentModel, SymbolDef, str, int, int, str, str, str],
+    None,
+]
+
+
+def _collect_base_flags_and_bounds(
     schematic: SchematicModel,
-    sim_directive: Optional[str] = None,
-    include_models: bool = True,
-) -> str:
-    """Export a SchematicModel to an authentic, LTspice-ready .asc file string."""
-    width = max(880, snap_to_grid(schematic.sheet_width))
-    height = max(680, snap_to_grid(schematic.sheet_height))
-    comp_id_to_sym, sym_specs = _resolve_custom_symbol_specs(schematic)
-
-    # Pre-assign deterministic unique SPICE instance names so tapped-coil plans, wires,
-    # flags, symbols, and unified magnetic-group K directives stay 100% consistent.
-    used_upper: Set[str] = set()
-    comp_inst_names: Dict[str, str] = {}
-    for comp in schematic.components:
-        sym = SYMBOL_LIBRARY.get(comp.type)
-        if not sym:
-            continue
-        comp_inst_names[comp.id] = _spice_inst_name(comp, used_upper, sym)
-
-    base_wires = _split_wires_at_junctions(schematic.wires, schematic.junctions)
-
-    # Collect existing flags (deduplicated) and world coordinate extents for collision checks
+    base_wires: List[Tuple[int, int, int, int]],
+) -> Tuple[
+    Set[Tuple[int, int, str]],
+    List[str],
+    Set[Tuple[int, int]],
+    Dict[str, List[Dict[str, Any]]],
+    int,
+]:
+    """Collect deduplicated base FLAG lines, world pin coordinates, and sheet max Y."""
     emitted_flags: Set[Tuple[int, int, str]] = set()
     base_flag_lines: List[str] = []
     label_pts: Set[Tuple[int, int]] = set()
     sheet_max_y = 64
+
     for lbl in schematic.labels:
         lx = snap_to_grid(lbl.x)
         ly = snap_to_grid(lbl.y)
@@ -628,8 +654,110 @@ def export_ltspice_asc(
     for x1, y1, x2, y2 in base_wires:
         sheet_max_y = max(sheet_max_y, y1 + 64, y2 + 64)
 
-    # Pre-plan all tapped inductors (generalized to 1, 2, 3+ taps on either side, with
-    # automatic collision-free auxiliary-strip fallback when tightly packed inside IF cans).
+    return emitted_flags, base_flag_lines, label_pts, comp_world_pins_map, sheet_max_y
+
+
+def _resolve_tapped_ind_segments(
+    comp: ComponentModel,
+    val: str,
+) -> Tuple[List[Dict[str, Any]], List[float], List[float], float]:
+    """Resolve canonical tap pin list, tap fractions, split inductances, and coupling k."""
+    l_tot = parse_spice_value(val)
+    l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
+
+    ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
+    if not ordered_taps:
+        ordered_taps = [{"name": "TAP", "dx": 48, "dy": 48, "order": 3, "side": "R", "connected": True}]
+    m_taps = len(ordered_taps)
+    raw_fracs = get_tapped_ind_tap_fractions(comp)
+    if len(raw_fracs) >= m_taps:
+        tap_fracs = list(raw_fracs[:m_taps])
+    elif m_taps == 1:
+        tap_fracs = [raw_fracs[0] if raw_fracs else get_tapped_ind_tap_fraction(comp)]
+    else:
+        tap_fracs = [max(0.1, min(0.9, float(i + 1) / float(m_taps + 1))) for i in range(m_taps)]
+
+    k_self = 0.99
+    raw_ck = (comp.annotations or {}).get("coupling_k")
+    if raw_ck is not None:
+        try:
+            kv = float(raw_ck)
+            if 0.0 < kv < 1.0:
+                k_self = kv
+        except (TypeError, ValueError):
+            pass
+    seg_ls, k_val = split_multi_tapped_inductance(l_tot, tap_fracs, k=k_self)
+    if len(seg_ls) != m_taps + 1:
+        tap_fracs = [max(0.1, min(0.9, float(i + 1) / float(m_taps + 1))) for i in range(m_taps)]
+        seg_ls, k_val = split_multi_tapped_inductance(l_tot, tap_fracs, k=k_self)
+    return ordered_taps, tap_fracs, seg_ls, k_val
+
+
+def _plan_tapped_inductor_aux_strip(
+    comp: ComponentModel,
+    l_base: str,
+    ordered_taps: List[Dict[str, Any]],
+    seg_ls: List[float],
+    own_wps: List[Dict[str, Any]],
+    topo: ExtractedTopology,
+    emitted_flags: Set[Tuple[int, int, str]],
+    extra_flag_lines: List[str],
+    aux_x: int,
+    aux_y: int,
+    plan_max_y: int,
+) -> Tuple[List[Tuple[int, int, str, str, float]], List[str], int]:
+    """Place a colliding tapped inductor cleanly on the auxiliary strip using topology FLAGs."""
+    pin_map = topo.component_pin_nets.get(comp.id, {})
+    wp_by_name = {
+        str(p["name"]): (snap_to_grid(p["x"]), snap_to_grid(p["y"]))
+        for p in own_wps
+    }
+    ordered_term_names = ["1", *[str(tp.get("name", f"TAP{i}")) for i, tp in enumerate(ordered_taps, 1)], "2"]
+    term_nets: List[str] = []
+    for t_idx, tname in enumerate(ordered_term_names):
+        lookup_name = tname
+        if lookup_name not in pin_map and lookup_name == "TAP" and "CT" in pin_map:
+            lookup_name = "CT"
+        net_raw = pin_map.get(lookup_name, f"N_{l_base}_P{t_idx + 1}")
+        net_clean = "0" if net_raw == "0" else (re.sub(r"\s+", "_", str(net_raw).strip()) or f"N_{l_base}_P{t_idx + 1}")
+        term_nets.append(net_clean)
+        orig_pt = wp_by_name.get(lookup_name)
+        if orig_pt is not None and (orig_pt[0], orig_pt[1], net_clean.upper()) not in emitted_flags:
+            emitted_flags.add((orig_pt[0], orig_pt[1], net_clean.upper()))
+            extra_flag_lines.append(f"FLAG {orig_pt[0]} {orig_pt[1]} {net_clean}")
+
+    sub_symbols: List[Tuple[int, int, str, str, float]] = []
+    seg_names: List[str] = []
+    for idx_s, seg_l in enumerate(seg_ls, start=1):
+        sy = aux_y + 80 * (idx_s - 1)
+        sname = f"{l_base}_{idx_s}"
+        sub_symbols.append((aux_x, sy, "R0", sname, seg_l))
+        seg_names.append(sname)
+        p1x, p1y = aux_x + 16, sy + 16
+        net_top = term_nets[idx_s - 1]
+        if (p1x, p1y, net_top.upper()) not in emitted_flags:
+            emitted_flags.add((p1x, p1y, net_top.upper()))
+            extra_flag_lines.append(f"FLAG {p1x} {p1y} {net_top}")
+        plan_max_y = max(plan_max_y, sy + 128)
+    p_last_x = aux_x + 16
+    p_last_y = aux_y + 80 * (len(seg_ls) - 1) + 96
+    net_bot = term_nets[-1]
+    if (p_last_x, p_last_y, net_bot.upper()) not in emitted_flags:
+        emitted_flags.add((p_last_x, p_last_y, net_bot.upper()))
+        extra_flag_lines.append(f"FLAG {p_last_x} {p_last_y} {net_bot}")
+    return sub_symbols, seg_names, plan_max_y
+
+
+def _plan_all_tapped_inductors(
+    schematic: SchematicModel,
+    comp_inst_names: Dict[str, str],
+    base_wires: List[Tuple[int, int, int, int]],
+    label_pts: Set[Tuple[int, int]],
+    comp_world_pins_map: Dict[str, List[Dict[str, Any]]],
+    emitted_flags: Set[Tuple[int, int, str]],
+    sheet_max_y: int,
+) -> Tuple[Dict[str, Dict[str, Any]], List[Tuple[int, int, int, int]], List[str]]:
+    """Pre-plan local or collision-free auxiliary-strip splits for every tapped inductor."""
     tapped_plans: Dict[str, Dict[str, Any]] = {}
     tapped_wires: List[Tuple[int, int, int, int]] = []
     extra_flag_lines: List[str] = []
@@ -649,35 +777,8 @@ def export_ltspice_asc(
         cy = snap_to_grid(comp.y)
         rot = (comp.rotation or "R0").upper()
         val = (comp.value or sym.default_value).strip()
-        l_tot = parse_spice_value(val)
-        l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
 
-        ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
-        if not ordered_taps:
-            ordered_taps = [{"name": "TAP", "dx": 48, "dy": 48, "order": 3, "side": "R", "connected": True}]
-        m_taps = len(ordered_taps)
-        raw_fracs = get_tapped_ind_tap_fractions(comp)
-        if len(raw_fracs) >= m_taps:
-            tap_fracs = list(raw_fracs[:m_taps])
-        elif m_taps == 1:
-            tap_fracs = [raw_fracs[0] if raw_fracs else get_tapped_ind_tap_fraction(comp)]
-        else:
-            tap_fracs = [max(0.1, min(0.9, float(i + 1) / float(m_taps + 1))) for i in range(m_taps)]
-
-        k_self = 0.99
-        raw_ck = (comp.annotations or {}).get("coupling_k")
-        if raw_ck is not None:
-            try:
-                kv = float(raw_ck)
-                if 0.0 < kv < 1.0:
-                    k_self = kv
-            except (TypeError, ValueError):
-                pass
-        seg_ls, k_val = split_multi_tapped_inductance(l_tot, tap_fracs, k=k_self)
-        if len(seg_ls) != m_taps + 1:
-            tap_fracs = [max(0.1, min(0.9, float(i + 1) / float(m_taps + 1))) for i in range(m_taps)]
-            seg_ls, k_val = split_multi_tapped_inductance(l_tot, tap_fracs, k=k_self)
-
+        ordered_taps, tap_fracs, seg_ls, k_val = _resolve_tapped_ind_segments(comp, val)
         own_wps = comp_world_pins_map.get(comp.id, [])
         own_orig_pins = {(snap_to_grid(p["x"]), snap_to_grid(p["y"])) for p in own_wps}
         other_pts: Set[Tuple[int, int]] = set(claimed_local_pts)
@@ -701,11 +802,10 @@ def export_ltspice_asc(
             own_orig_pins, cand_inds, cand_wires, other_pts, other_wires
         )
 
-        sub_symbols: List[Tuple[int, int, str, str, float]] = []
-        seg_names: List[str] = []
         plan_max_y = cy + 128
-
         if not collides:
+            sub_symbols: List[Tuple[int, int, str, str, float]] = []
+            seg_names: List[str] = []
             tapped_wires.extend(cand_wires)
             claimed_local_wires.extend(cand_wires)
             for idx_s, ((pa, pb), seg_l) in enumerate(zip(cand_inds, seg_ls), start=1):
@@ -721,49 +821,24 @@ def export_ltspice_asc(
                 claimed_local_pts.add((x2, y2))
                 plan_max_y = max(plan_max_y, y1 + 48, y2 + 48)
         else:
-            # Collision-free auxiliary strip below schematic using exact topology net FLAGs
             if cached_topo is None:
                 cached_topo = extract_topology(schematic)
-            pin_map = cached_topo.component_pin_nets.get(comp.id, {})
-            wp_by_name = {
-                str(p["name"]): (snap_to_grid(p["x"]), snap_to_grid(p["y"]))
-                for p in own_wps
-            }
-            ordered_term_names = ["1", *[str(tp.get("name", f"TAP{i}")) for i, tp in enumerate(ordered_taps, 1)], "2"]
-            term_nets: List[str] = []
-            for t_idx, tname in enumerate(ordered_term_names):
-                lookup_name = tname
-                if lookup_name not in pin_map and lookup_name == "TAP" and "CT" in pin_map:
-                    lookup_name = "CT"
-                net_raw = pin_map.get(lookup_name, f"N_{l_base}_P{t_idx + 1}")
-                net_clean = "0" if net_raw == "0" else (re.sub(r"\s+", "_", str(net_raw).strip()) or f"N_{l_base}_P{t_idx + 1}")
-                term_nets.append(net_clean)
-                orig_pt = wp_by_name.get(lookup_name)
-                if orig_pt is not None and (orig_pt[0], orig_pt[1], net_clean.upper()) not in emitted_flags:
-                    emitted_flags.add((orig_pt[0], orig_pt[1], net_clean.upper()))
-                    extra_flag_lines.append(f"FLAG {orig_pt[0]} {orig_pt[1]} {net_clean}")
-
-            # Stack M + 1 vertical R0 inductors cleanly at (aux_x, aux_y + 80 * i)
-            for idx_s, seg_l in enumerate(seg_ls, start=1):
-                sy = aux_y + 80 * (idx_s - 1)
-                sname = f"{l_base}_{idx_s}"
-                sub_symbols.append((aux_x, sy, "R0", sname, seg_l))
-                seg_names.append(sname)
-                p1x, p1y = aux_x + 16, sy + 16
-                net_top = term_nets[idx_s - 1]
-                if (p1x, p1y, net_top.upper()) not in emitted_flags:
-                    emitted_flags.add((p1x, p1y, net_top.upper()))
-                    extra_flag_lines.append(f"FLAG {p1x} {p1y} {net_top}")
-                plan_max_y = max(plan_max_y, sy + 128)
-            p_last_x = aux_x + 16
-            p_last_y = aux_y + 80 * (len(seg_ls) - 1) + 96
-            net_bot = term_nets[-1]
-            if (p_last_x, p_last_y, net_bot.upper()) not in emitted_flags:
-                emitted_flags.add((p_last_x, p_last_y, net_bot.upper()))
-                extra_flag_lines.append(f"FLAG {p_last_x} {p_last_y} {net_bot}")
+            sub_symbols, seg_names, plan_max_y = _plan_tapped_inductor_aux_strip(
+                comp,
+                l_base,
+                ordered_taps,
+                seg_ls,
+                own_wps,
+                cached_topo,
+                emitted_flags,
+                extra_flag_lines,
+                aux_x,
+                aux_y,
+                plan_max_y,
+            )
             aux_x += 128
 
-        if m_taps == 1:
+        if len(ordered_taps) == 1:
             comment_txt = f";TappedInd {inst} {val} (tap={int(round(tap_fracs[0] * 100))}%)"
         else:
             taps_pct = ",".join(f"{int(round(f * 100))}%" for f in tap_fracs)
@@ -778,14 +853,11 @@ def export_ltspice_asc(
             "max_y": plan_max_y,
         }
 
-    lines: List[str] = [
-        "Version 4",
-        f"SHEET 1 {width} {height}",
-    ]
+    return tapped_plans, tapped_wires, extra_flag_lines
 
-    # 1. Wires (split cleanly at explicit junctions) + varres wiper tap wires + tapped inductor wires
-    for x1, y1, x2, y2 in base_wires:
-        lines.append(f"WIRE {x1} {y1} {x2} {y2}")
+
+def _emit_varres_wiper_wires(schematic: SchematicModel, lines: List[str]) -> None:
+    """Emit short wiper-to-body bridge wires for `varres` components."""
     for comp in schematic.components:
         if comp.type == "varres":
             cx = snap_to_grid(comp.x)
@@ -797,32 +869,505 @@ def export_ltspice_asc(
             mx, my = snap_to_grid(cx + mdx), snap_to_grid(cy + mdy)
             if (wx, wy) != (mx, my):
                 lines.append(f"WIRE {wx} {wy} {mx} {my}")
+
+
+# ---------------------------------------------------------------------------
+# Per-Device-Family LTspice `.asc` Emitters + Dispatch Map
+# ---------------------------------------------------------------------------
+
+def _emit_asc_tapped_inductor(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit planned coupled sub-inductors for a tapped coil."""
+    _ = (sym, inst, rot, val, model_name)
+    plan = state.tapped_plans[comp.id]
+    for ox, oy, srot, sname, seg_l in plan["sub_symbols"]:
+        state.lines.append(f"SYMBOL ind {ox} {oy} {srot}")
+        state.lines.append(f"SYMATTR InstName {sname}")
+        state.lines.append(f"SYMATTR Value {format_si_value(seg_l)}")
+    mag_gid = get_magnetic_group_id(comp)
+    if mag_gid:
+        state.magnetic_groups[mag_gid].append((comp, list(plan["seg_names"])))
+    else:
+        k_name = state.unique_k_name(plan["l_base"])
+        state.k_directives.append(f"{k_name} {' '.join(plan['seg_names'])} {plan['k_val']:.4g}")
+    state.extra_comments.append((cx, max(16, cy - 16), plan["comment"]))
+    state.max_y = max(state.max_y, int(plan["max_y"]))
+
+
+def _emit_asc_inductor(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit a standard 2-pin inductor and register any magnetic group coupling."""
+    _ = model_name
+    mag_gid = get_magnetic_group_id(comp)
+    emitted_l = (inst if inst.upper().startswith("L") else f"L_{inst}") if mag_gid else inst
+    state.lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+    state.lines.append(f"SYMATTR InstName {emitted_l}")
+    state.lines.append(f"SYMATTR Value {val}")
+    if mag_gid:
+        state.magnetic_groups[mag_gid].append((comp, [emitted_l]))
+
+
+def _emit_asc_transformer(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit two coupled LTspice inductors aligned to exact P1/P2 and S1/S2 pins."""
+    _ = (sym, rot, model_name)
+    lp, ls, k = parse_transformer_value(val)
+    lp_name = f"L_{inst}_P"
+    ls_name = f"L_{inst}_S"
+    state.lines.append(f"SYMBOL ind {cx - 16} {cy} R0")
+    state.lines.append(f"SYMATTR InstName {lp_name}")
+    state.lines.append(f"SYMATTR Value {format_si_value(lp)}")
+    state.lines.append(f"SYMBOL ind {cx + 80} {cy} M0")
+    state.lines.append(f"SYMATTR InstName {ls_name}")
+    state.lines.append(f"SYMATTR Value {format_si_value(ls)}")
+    k_tx = state.unique_k_name(inst)
+    state.k_directives.append(f"{k_tx} {lp_name} {ls_name} {k:.4g}")
+    ann = comp.annotations or {}
+    wc = ann.get("winding_count")
+    core_t = ann.get("core_type")
+    if wc or core_t:
+        bits = []
+        if wc:
+            bits.append(f"{wc}-winding")
+        if core_t:
+            bits.append(f"{core_t} core")
+        state.extra_comments.append((cx, max(16, cy - 16), f";Transformer {inst} ({', '.join(bits)})"))
+
+
+def _emit_asc_antenna(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit RF FLAG at the antenna mast pin + annotation."""
+    _ = (comp, sym, model_name)
+    pins = get_world_pins("antenna", cx, cy, rot)
+    rf_x = snap_to_grid(pins[0]["x"]) if pins else cx
+    rf_y = snap_to_grid(pins[0]["y"]) if pins else cy
+    state.lines.append(f"FLAG {rf_x} {rf_y} {inst}")
+    state.extra_comments.append((cx, max(16, cy), f";ANT {inst} {val}"))
+
+
+def _emit_asc_ext_port(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit authentic LTspice external port FLAG + BiDir IOPIN at pin 1."""
+    _ = (sym, val, model_name)
+    pins = get_world_pins("ext_port", cx, cy, rot)
+    px = snap_to_grid(pins[0]["x"]) if pins else cx
+    py = snap_to_grid(pins[0]["y"]) if pins else cy
+    raw_pname = (
+        (comp.annotations or {}).get("port_label")
+        or comp.refdes
+        or comp.value
+        or inst
+    )
+    pname = re.sub(r"\s+", "_", str(raw_pname).strip()) or inst
+    if (px, py, pname.upper()) not in state.emitted_flags:
+        state.lines.append(f"FLAG {px} {py} {pname}")
+        state.emitted_flags.add((px, py, pname.upper()))
+    state.lines.append(f"IOPIN {px} {py} BiDir")
+
+
+def _emit_asc_varres(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit a variable resistor symbol + wiper percentage comment."""
+    _ = (sym, model_name)
+    try:
+        wiper = float((comp.params or {}).get("wiper", 0.5))
+    except (TypeError, ValueError):
+        wiper = 0.5
+    wiper = max(0.0, min(1.0, wiper))
+    state.lines.append(f"SYMBOL res {cx} {cy} {rot}")
+    state.lines.append(f"SYMATTR InstName {inst}")
+    state.lines.append(f"SYMATTR Value {val}")
+    state.extra_comments.append(
+        (cx, max(16, cy - 16), f";VarRes {inst} {val} (wiper={int(round(wiper * 100))}%)")
+    )
+
+
+def _emit_asc_crystal(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit a 2-pin `xtal` or custom 3-pin ceramic crystal filter symbol."""
+    _ = (sym, model_name)
+    if is_3pin_crystal(comp) and comp.id in state.comp_id_to_sym:
+        custom_sym = state.comp_id_to_sym[comp.id]
+        state.lines.append(f"SYMBOL {custom_sym} {cx} {cy} {rot}")
+        state.lines.append(f"SYMATTR InstName {inst}")
+        state.lines.append(f"SYMATTR Value {val}")
+        state.extra_comments.append((cx, max(16, cy - 16), f";Crystal3 {inst} {val}"))
+        sub_lbl = _sanitize_ltspice_symbol_name(val or custom_sym)
+        if sub_lbl not in state.ic_subckts:
+            state.ic_subckts[sub_lbl] = ["P1", "P2", "GND"]
+    else:
+        state.lines.append(f"SYMBOL xtal {cx} {cy} {rot}")
+        state.lines.append(f"SYMATTR InstName {inst}")
+        state.lines.append(f"SYMATTR Value {val}")
+        state.extra_comments.append((cx, max(16, cy - 16), f";Crystal {inst} {val}"))
+
+
+def _emit_asc_varcap(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit a variable / trimmer capacitor symbol + comment."""
+    _ = (comp, sym, model_name)
+    state.lines.append(f"SYMBOL cap {cx} {cy} {rot}")
+    state.lines.append(f"SYMATTR InstName {inst}")
+    state.lines.append(f"SYMATTR Value {val}")
+    state.extra_comments.append((cx, max(16, cy - 16), f";VarCap {inst} {val}"))
+
+
+def _emit_asc_ic_or_custom_opamp(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit a multi-pin IC or custom-pin triangular op-amp BLOCK symbol + subckt stub."""
+    _ = model_name
+    ic_label = (comp.part_number or comp.model or val or sym.default_model or "IC").strip()
+    custom_sym = state.comp_id_to_sym.get(comp.id)
+    sym_ref = custom_sym if custom_sym else sym.ltspice_symbol
+    state.lines.append(f"SYMBOL {sym_ref} {cx} {cy} {rot}")
+    state.lines.append(f"SYMATTR InstName {inst}")
+    state.lines.append(f"SYMATTR Value {ic_label}")
+    ann = comp.annotations or {}
+    ic_pins = ann.get("ic_pins") or []
+    ann_bits = [f"{k}={ann[k]}" for k in ("pin_count", "orig_refdes", "shared_legend") if ann.get(k) is not None]
+    if comp.custom_pins:
+        ordered_cp = sorted(
+            comp.custom_pins,
+            key=lambda p: (int(p.get("order", 9999)), str(p.get("name", ""))),
+        )
+        pin_nums = ",".join(str(p.get("name", "")) for p in ordered_cp)
+        ann_bits.append(f"pins=[{pin_nums}]")
+        subckt_pins = [f"P{p.get('name', idx + 1)}" for idx, p in enumerate(ordered_cp)]
+    elif ic_pins:
+        pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
+        ann_bits.append(f"pins=[{pin_nums}]")
+        subckt_pins = [f"P{p.get('pin', idx + 1)}" for idx, p in enumerate(ic_pins)]
+    else:
+        subckt_pins = ["IN1", "IN2", "OUT1", "OUT2"]
+    ann_str = f" [{', '.join(ann_bits)}]" if ann_bits else ""
+    tag_prefix = ";IC" if comp.type == "ic" else ";OpAmp"
+    state.extra_comments.append((cx, max(16, cy - 16), f"{tag_prefix} {inst} {ic_label}{ann_str}"))
+    if ic_label not in state.ic_subckts:
+        state.ic_subckts[ic_label] = subckt_pins
+    if comp.custom_bbox and len(comp.custom_bbox) == 4:
+        state.max_y = max(state.max_y, cy + max(abs(int(comp.custom_bbox[1])), abs(int(comp.custom_bbox[3]))) + 48)
+
+
+def _emit_asc_opamp_family(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit a custom-pin triangular op-amp BLOCK or standard LTspice `opamp`/`opamp2`."""
+    if comp.id in state.comp_id_to_sym:
+        _emit_asc_ic_or_custom_opamp(state, comp, sym, inst, cx, cy, rot, val, model_name)
+        return
+    state.lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+    state.lines.append(f"SYMATTR InstName {inst}")
+    state.lines.append("SYMATTR Value opamp" if comp.type == "opamp" else f"SYMATTR Value {model_name}")
+    ann = comp.annotations or {}
+    ic_pins = ann.get("ic_pins") or []
+    if len(ic_pins) >= 4:
+        pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
+        state.extra_comments.append((cx, max(16, cy - 16), f";OpAmp {inst} {model_name} pins=[{pin_nums}]"))
+    state.needs_opamp_lib = True
+
+
+def _emit_asc_semiconductor(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit BJT, JFET, MOSFET, diode, or zener plus optional inline-pin bridge wires."""
+    _ = val
+    state.lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+    state.lines.append(f"SYMATTR InstName {inst}")
+    state.lines.append(f"SYMATTR Value {model_name}")
+    if model_name not in state.used_models:
+        state.used_models.append(model_name)
+    if comp.custom_pins and comp.type in ("npn", "pnp", "njf", "pjf"):
+        stock_by_name = {
+            p.name: (cx + transform_point(p.dx, p.dy, rot)[0], cy + transform_point(p.dx, p.dy, rot)[1])
+            for p in sym.pins
+        }
+        for cp in comp.custom_pins:
+            pname = str(cp.get("name", ""))
+            spt = stock_by_name.get(pname)
+            if spt is None:
+                continue
+            cdx, cdy = transform_point(int(cp.get("dx", 0)), int(cp.get("dy", 0)), rot)
+            cpt = (cx + cdx, cy + cdy)
+            if spt != cpt:
+                if spt[0] == cpt[0] or spt[1] == cpt[1]:
+                    state.lines.append(f"WIRE {spt[0]} {spt[1]} {cpt[0]} {cpt[1]}")
+                else:
+                    state.lines.append(f"WIRE {spt[0]} {spt[1]} {spt[0]} {cpt[1]}")
+                    state.lines.append(f"WIRE {spt[0]} {cpt[1]} {cpt[0]} {cpt[1]}")
+
+
+def _emit_asc_passive_or_source(
+    state: _AscExportState,
+    comp: ComponentModel,
+    sym: SymbolDef,
+    inst: str,
+    cx: int,
+    cy: int,
+    rot: str,
+    val: str,
+    model_name: str,
+) -> None:
+    """Emit standard passives (`res`, `cap`, `polcap`) and sources (`voltage`, `current`)."""
+    _ = (comp, model_name)
+    state.lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
+    state.lines.append(f"SYMATTR InstName {inst}")
+    state.lines.append(f"SYMATTR Value {val}")
+
+
+_ASC_DEVICE_EMITTERS: Dict[str, _AscEmitter] = {
+    "ind": _emit_asc_inductor,
+    "transformer": _emit_asc_transformer,
+    "antenna": _emit_asc_antenna,
+    "ext_port": _emit_asc_ext_port,
+    "varres": _emit_asc_varres,
+    "crystal": _emit_asc_crystal,
+    "varcap": _emit_asc_varcap,
+    "ic": _emit_asc_ic_or_custom_opamp,
+    "opamp": _emit_asc_opamp_family,
+    "opamp2": _emit_asc_opamp_family,
+    "npn": _emit_asc_semiconductor,
+    "pnp": _emit_asc_semiconductor,
+    "njf": _emit_asc_semiconductor,
+    "pjf": _emit_asc_semiconductor,
+    "nmos": _emit_asc_semiconductor,
+    "pmos": _emit_asc_semiconductor,
+    "diode": _emit_asc_semiconductor,
+    "zener": _emit_asc_semiconductor,
+    "res": _emit_asc_passive_or_source,
+    "cap": _emit_asc_passive_or_source,
+    "polcap": _emit_asc_passive_or_source,
+    "voltage": _emit_asc_passive_or_source,
+    "current": _emit_asc_passive_or_source,
+}
+
+
+def _emit_asc_magnetic_groups(state: _AscExportState) -> None:
+    """Emit one unified K directive per coupled magnetic group."""
+    for gid, entries in state.magnetic_groups.items():
+        all_inductors = [lname for _, names in entries for lname in names]
+        if len(all_inductors) < 2:
+            continue
+        grp_comps = [c for c, _ in entries]
+        k_grp = get_magnetic_group_coupling_k(grp_comps)
+        core_t = get_magnetic_group_core_type(grp_comps)
+        k_name = state.unique_k_name(gid)
+        state.k_directives.append(f"{k_name} {' '.join(all_inductors)} {k_grp:.4g}")
+        first_c = grp_comps[0]
+        state.extra_comments.append(
+            (
+                snap_to_grid(first_c.x),
+                max(16, snap_to_grid(first_c.y) - 32),
+                f";MagneticGroup {gid} ({core_t} core, {len(grp_comps)} windings)",
+            )
+        )
+
+
+def _emit_asc_notes_and_directives(
+    state: _AscExportState,
+    schematic: SchematicModel,
+    height: int,
+    sim_directive: Optional[str],
+    include_models: bool,
+) -> None:
+    """Emit title, inline comments, schematic notes, K cards, IC subckts, and `.model` cards."""
+    directive_x = 32
+    directive_y = max(state.max_y + 32, height - 160)
+
+    safe_title = schematic.title.replace("\n", " ").strip()
+    state.lines.append(f"TEXT {directive_x} 16 Left 2 ;{safe_title} (RetroSchem GIF->LTspice)")
+
+    for cx_c, cy_c, c_txt in state.extra_comments:
+        state.lines.append(f"TEXT {snap_to_grid(cx_c)} {snap_to_grid(cy_c)} Left 2 {c_txt}")
+
+    for note in schematic.notes:
+        prefix = "!" if note.is_spice else ";"
+        txt = note.text.replace("\n", "\\n")
+        state.lines.append(f"TEXT {snap_to_grid(note.x)} {snap_to_grid(note.y)} Left 2 {prefix}{txt}")
+
+    for kd in state.k_directives:
+        state.lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{kd}")
+        directive_y += 24
+
+    for ic_name, pin_names in state.ic_subckts.items():
+        safe_ic = re.sub(r"\s+", "_", ic_name)
+        pin_hdr = " ".join(pin_names)
+        r_lines = "\\n".join(f"R{idx + 1} {pn} 0 100k" for idx, pn in enumerate(pin_names))
+        state.lines.append(
+            f"TEXT {directive_x} {directive_y} Left 2 "
+            f"!.subckt {safe_ic} {pin_hdr}\\n{r_lines}\\n.ends {safe_ic}"
+        )
+        directive_y += 24
+
+    if sim_directive:
+        state.lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{sim_directive.strip()}")
+        directive_y += 24
+    else:
+        state.lines.append(f"TEXT {directive_x} {directive_y} Left 2 !.op")
+        directive_y += 24
+
+    if state.needs_opamp_lib:
+        state.lines.append(f"TEXT {directive_x} {directive_y} Left 2 !.lib opamp.sub")
+        directive_y += 24
+
+    if include_models:
+        for m in state.used_models:
+            card = lookup_part_spice_model(m, generic_fallback=True)
+            if card and card.startswith(".model"):
+                state.lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{card}")
+                directive_y += 24
+
+
+def export_ltspice_asc(
+    schematic: SchematicModel,
+    sim_directive: Optional[str] = None,
+    include_models: bool = True,
+) -> str:
+    """Export a SchematicModel to an authentic, LTspice-ready .asc file string."""
+    width = max(880, snap_to_grid(schematic.sheet_width))
+    height = max(680, snap_to_grid(schematic.sheet_height))
+    comp_id_to_sym, _ = _resolve_custom_symbol_specs(schematic)
+
+    used_upper: Set[str] = set()
+    comp_inst_names: Dict[str, str] = {}
+    for comp in schematic.components:
+        sym = SYMBOL_LIBRARY.get(comp.type)
+        if not sym:
+            continue
+        comp_inst_names[comp.id] = _spice_inst_name(comp, used_upper, sym)
+
+    base_wires = _split_wires_at_junctions(schematic.wires, schematic.junctions)
+    (
+        emitted_flags,
+        base_flag_lines,
+        label_pts,
+        comp_world_pins_map,
+        sheet_max_y,
+    ) = _collect_base_flags_and_bounds(schematic, base_wires)
+    tapped_plans, tapped_wires, extra_flag_lines = _plan_all_tapped_inductors(
+        schematic,
+        comp_inst_names,
+        base_wires,
+        label_pts,
+        comp_world_pins_map,
+        emitted_flags,
+        sheet_max_y,
+    )
+
+    lines: List[str] = [
+        "Version 4",
+        f"SHEET 1 {width} {height}",
+    ]
+    for x1, y1, x2, y2 in base_wires:
+        lines.append(f"WIRE {x1} {y1} {x2} {y2}")
+    _emit_varres_wiper_wires(schematic, lines)
     for x1, y1, x2, y2 in tapped_wires:
         lines.append(f"WIRE {x1} {y1} {x2} {y2}")
-
-    # 2. Flags (Ground "0" and named net labels)
     lines.extend(base_flag_lines)
     lines.extend(extra_flag_lines)
 
-    # 3. Symbols
-    used_models: List[str] = []
-    k_directives: List[str] = []
-    used_k_upper: Set[str] = set()
-    magnetic_groups: Dict[str, List[Tuple[ComponentModel, List[str]]]] = defaultdict(list)
-    extra_comments: List[Tuple[int, int, str]] = []
-    ic_subckts: Dict[str, List[str]] = {}
-    needs_opamp_lib = False
-    max_y = 64
-
-    def _unique_k_name(base_tag: str) -> str:
-        safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(base_tag).strip()).strip("_") or "MG"
-        cand = f"K_{safe}"
-        idx_k = 2
-        while cand.upper() in used_k_upper:
-            cand = f"K_{safe}_{idx_k}"
-            idx_k += 1
-        used_k_upper.add(cand.upper())
-        return cand
+    state = _AscExportState(
+        lines=lines,
+        comp_id_to_sym=comp_id_to_sym,
+        tapped_plans=tapped_plans,
+        emitted_flags=emitted_flags,
+    )
 
     for comp in schematic.components:
         sym = SYMBOL_LIBRARY.get(comp.type)
@@ -834,272 +1379,17 @@ def export_ltspice_asc(
         rot = (comp.rotation or "R0").upper()
         val = (comp.value or sym.default_value).strip()
         model_name = (comp.model or comp.part_number or val or sym.default_model or "").strip()
-        max_y = max(max_y, cy + 128)
+        state.max_y = max(state.max_y, cy + 128)
 
-        if is_tapped_inductor(comp) and comp.id in tapped_plans:
-            plan = tapped_plans[comp.id]
-            for ox, oy, srot, sname, seg_l in plan["sub_symbols"]:
-                lines.append(f"SYMBOL ind {ox} {oy} {srot}")
-                lines.append(f"SYMATTR InstName {sname}")
-                lines.append(f"SYMATTR Value {format_si_value(seg_l)}")
-            mag_gid = get_magnetic_group_id(comp)
-            if mag_gid:
-                magnetic_groups[mag_gid].append((comp, list(plan["seg_names"])))
-            else:
-                k_name = _unique_k_name(plan["l_base"])
-                k_directives.append(f"{k_name} {' '.join(plan['seg_names'])} {plan['k_val']:.4g}")
-            extra_comments.append((cx, max(16, cy - 16), plan["comment"]))
-            max_y = max(max_y, int(plan["max_y"]))
-            continue
-
-        if comp.type == "ind":
-            mag_gid = get_magnetic_group_id(comp)
-            emitted_l = (inst if inst.upper().startswith("L") else f"L_{inst}") if mag_gid else inst
-            lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
-            lines.append(f"SYMATTR InstName {emitted_l}")
-            lines.append(f"SYMATTR Value {val}")
-            if mag_gid:
-                magnetic_groups[mag_gid].append((comp, [emitted_l]))
-            continue
-
-        if comp.type == "transformer":
-            # Emit two coupled LTspice inductors aligned to exact P1/P2 and S1/S2 pins
-            lp, ls, k = parse_transformer_value(val)
-            lp_name = f"L_{inst}_P"
-            ls_name = f"L_{inst}_S"
-            lines.append(f"SYMBOL ind {cx - 16} {cy} R0")
-            lines.append(f"SYMATTR InstName {lp_name}")
-            lines.append(f"SYMATTR Value {format_si_value(lp)}")
-            lines.append(f"SYMBOL ind {cx + 80} {cy} M0")
-            lines.append(f"SYMATTR InstName {ls_name}")
-            lines.append(f"SYMATTR Value {format_si_value(ls)}")
-            k_tx = _unique_k_name(inst)
-            k_directives.append(f"{k_tx} {lp_name} {ls_name} {k:.4g}")
-            ann = comp.annotations or {}
-            wc = ann.get("winding_count")
-            core_t = ann.get("core_type")
-            if wc or core_t:
-                bits = []
-                if wc:
-                    bits.append(f"{wc}-winding")
-                if core_t:
-                    bits.append(f"{core_t} core")
-                extra_comments.append((cx, max(16, cy - 16), f";Transformer {inst} ({', '.join(bits)})"))
-            continue
-
-        if comp.type == "antenna":
-            # Emit RF FLAG at the antenna mast pin + TEXT annotation
-            pins = get_world_pins("antenna", cx, cy, rot)
-            rf_x = snap_to_grid(pins[0]["x"]) if pins else cx
-            rf_y = snap_to_grid(pins[0]["y"]) if pins else cy
-            lines.append(f"FLAG {rf_x} {rf_y} {inst}")
-            extra_comments.append((cx, max(16, cy), f";ANT {inst} {val}"))
-            continue
-
-        if comp.type == "ext_port":
-            # Emit authentic LTspice external port FLAG + BiDir IOPIN right at pin 1
-            pins = get_world_pins("ext_port", cx, cy, rot)
-            px = snap_to_grid(pins[0]["x"]) if pins else cx
-            py = snap_to_grid(pins[0]["y"]) if pins else cy
-            raw_pname = (
-                (comp.annotations or {}).get("port_label")
-                or comp.refdes
-                or comp.value
-                or inst
-            )
-            pname = re.sub(r"\s+", "_", str(raw_pname).strip()) or inst
-            if (px, py, pname.upper()) not in emitted_flags:
-                lines.append(f"FLAG {px} {py} {pname}")
-                emitted_flags.add((px, py, pname.upper()))
-            lines.append(f"IOPIN {px} {py} BiDir")
-            continue
-
-        if comp.type == "varres":
-            try:
-                wiper = float((comp.params or {}).get("wiper", 0.5))
-            except (TypeError, ValueError):
-                wiper = 0.5
-            wiper = max(0.0, min(1.0, wiper))
-            lines.append(f"SYMBOL res {cx} {cy} {rot}")
-            lines.append(f"SYMATTR InstName {inst}")
-            lines.append(f"SYMATTR Value {val}")
-            extra_comments.append(
-                (cx, max(16, cy - 16), f";VarRes {inst} {val} (wiper={int(round(wiper * 100))}%)")
-            )
-            continue
-
-        if comp.type == "crystal":
-            if is_3pin_crystal(comp) and comp.id in comp_id_to_sym:
-                custom_sym = comp_id_to_sym[comp.id]
-                lines.append(f"SYMBOL {custom_sym} {cx} {cy} {rot}")
-                lines.append(f"SYMATTR InstName {inst}")
-                lines.append(f"SYMATTR Value {val}")
-                extra_comments.append((cx, max(16, cy - 16), f";Crystal3 {inst} {val}"))
-                sub_lbl = _sanitize_ltspice_symbol_name(val or custom_sym)
-                if sub_lbl not in ic_subckts:
-                    ic_subckts[sub_lbl] = ["P1", "P2", "GND"]
-            else:
-                lines.append(f"SYMBOL xtal {cx} {cy} {rot}")
-                lines.append(f"SYMATTR InstName {inst}")
-                lines.append(f"SYMATTR Value {val}")
-                extra_comments.append((cx, max(16, cy - 16), f";Crystal {inst} {val}"))
-            continue
-
-        if comp.type == "varcap":
-            lines.append(f"SYMBOL cap {cx} {cy} {rot}")
-            lines.append(f"SYMATTR InstName {inst}")
-            lines.append(f"SYMATTR Value {val}")
-            extra_comments.append((cx, max(16, cy - 16), f";VarCap {inst} {val}"))
-            continue
-
-        if comp.type == "ic" or (comp.id in comp_id_to_sym and comp.type in ("opamp", "opamp2")):
-            ic_label = (comp.part_number or comp.model or val or sym.default_model or "IC").strip()
-            custom_sym = comp_id_to_sym.get(comp.id)
-            sym_ref = custom_sym if custom_sym else sym.ltspice_symbol
-            lines.append(f"SYMBOL {sym_ref} {cx} {cy} {rot}")
-            lines.append(f"SYMATTR InstName {inst}")
-            lines.append(f"SYMATTR Value {ic_label}")
-            ann = comp.annotations or {}
-            ic_pins = ann.get("ic_pins") or []
-            ann_bits = [f"{k}={ann[k]}" for k in ("pin_count", "orig_refdes", "shared_legend") if ann.get(k) is not None]
-            if comp.custom_pins:
-                ordered_cp = sorted(
-                    comp.custom_pins,
-                    key=lambda p: (int(p.get("order", 9999)), str(p.get("name", ""))),
-                )
-                pin_nums = ",".join(str(p.get("name", "")) for p in ordered_cp)
-                ann_bits.append(f"pins=[{pin_nums}]")
-                subckt_pins = [f"P{p.get('name', idx + 1)}" for idx, p in enumerate(ordered_cp)]
-            elif ic_pins:
-                pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
-                ann_bits.append(f"pins=[{pin_nums}]")
-                subckt_pins = [f"P{p.get('pin', idx + 1)}" for idx, p in enumerate(ic_pins)]
-            else:
-                subckt_pins = ["IN1", "IN2", "OUT1", "OUT2"]
-            ann_str = f" [{', '.join(ann_bits)}]" if ann_bits else ""
-            tag_prefix = ";IC" if comp.type == "ic" else ";OpAmp"
-            extra_comments.append((cx, max(16, cy - 16), f"{tag_prefix} {inst} {ic_label}{ann_str}"))
-            if ic_label not in ic_subckts:
-                ic_subckts[ic_label] = subckt_pins
-            if comp.custom_bbox and len(comp.custom_bbox) == 4:
-                max_y = max(max_y, cy + max(abs(int(comp.custom_bbox[1])), abs(int(comp.custom_bbox[3]))) + 48)
-            continue
-
-        lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
-        lines.append(f"SYMATTR InstName {inst}")
-
-        if comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener"):
-            lines.append(f"SYMATTR Value {model_name}")
-            if model_name not in used_models:
-                used_models.append(model_name)
-            # If an inline-collector/emitter BJT/JFET uses `custom_pins`, emit short orthogonal
-            # bridge wires from the native LTspice symbol pin to the custom pin coordinate so
-            # every schematic wire connects seamlessly in LTspice without a custom .asy block!
-            if comp.custom_pins and comp.type in ("npn", "pnp", "njf", "pjf"):
-                stock_by_name = {
-                    p.name: (cx + transform_point(p.dx, p.dy, rot)[0], cy + transform_point(p.dx, p.dy, rot)[1])
-                    for p in sym.pins
-                }
-                for cp in comp.custom_pins:
-                    pname = str(cp.get("name", ""))
-                    spt = stock_by_name.get(pname)
-                    if spt is None:
-                        continue
-                    cdx, cdy = transform_point(int(cp.get("dx", 0)), int(cp.get("dy", 0)), rot)
-                    cpt = (cx + cdx, cy + cdy)
-                    if spt != cpt:
-                        if spt[0] == cpt[0] or spt[1] == cpt[1]:
-                            lines.append(f"WIRE {spt[0]} {spt[1]} {cpt[0]} {cpt[1]}")
-                        else:
-                            lines.append(f"WIRE {spt[0]} {spt[1]} {spt[0]} {cpt[1]}")
-                            lines.append(f"WIRE {spt[0]} {cpt[1]} {cpt[0]} {cpt[1]}")
-        elif comp.type == "opamp":
-            lines.append("SYMATTR Value opamp")
-            ann = comp.annotations or {}
-            ic_pins = ann.get("ic_pins") or []
-            if len(ic_pins) >= 4:
-                pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
-                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {inst} {model_name} pins=[{pin_nums}]"))
-            needs_opamp_lib = True
-        elif comp.type == "opamp2":
-            lines.append(f"SYMATTR Value {model_name}")
-            ann = comp.annotations or {}
-            ic_pins = ann.get("ic_pins") or []
-            if len(ic_pins) >= 4:
-                pin_nums = ",".join(str(p.get("pin", "")) for p in ic_pins)
-                extra_comments.append((cx, max(16, cy - 16), f";OpAmp {inst} {model_name} pins=[{pin_nums}]"))
-            needs_opamp_lib = True
+        if is_tapped_inductor(comp) and comp.id in state.tapped_plans:
+            emitter = _emit_asc_tapped_inductor
         else:
-            lines.append(f"SYMATTR Value {val}")
+            emitter = _ASC_DEVICE_EMITTERS.get(comp.type, _emit_asc_passive_or_source)
+        emitter(state, comp, sym, inst, cx, cy, rot, val, model_name)
 
-    # Emit one unified K directive per coupled magnetic group (spanning all windings & tap segments)
-    for gid, entries in magnetic_groups.items():
-        all_inductors = [lname for _, names in entries for lname in names]
-        if len(all_inductors) < 2:
-            continue
-        grp_comps = [c for c, _ in entries]
-        k_grp = get_magnetic_group_coupling_k(grp_comps)
-        core_t = get_magnetic_group_core_type(grp_comps)
-        k_name = _unique_k_name(gid)
-        k_directives.append(f"{k_name} {' '.join(all_inductors)} {k_grp:.4g}")
-        first_c = grp_comps[0]
-        extra_comments.append(
-            (
-                snap_to_grid(first_c.x),
-                max(16, snap_to_grid(first_c.y) - 32),
-                f";MagneticGroup {gid} ({core_t} core, {len(grp_comps)} windings)",
-            )
-        )
-
-    # 4. Notes & SPICE Directives
-    directive_x = 32
-    directive_y = max(max_y + 32, height - 160)
-
-    # Title comment
-    safe_title = schematic.title.replace("\n", " ").strip()
-    lines.append(f"TEXT {directive_x} 16 Left 2 ;{safe_title} (RetroSchem GIF->LTspice)")
-
-    for cx_c, cy_c, c_txt in extra_comments:
-        lines.append(f"TEXT {snap_to_grid(cx_c)} {snap_to_grid(cy_c)} Left 2 {c_txt}")
-
-    for note in schematic.notes:
-        prefix = "!" if note.is_spice else ";"
-        txt = note.text.replace("\n", "\\n")
-        lines.append(f"TEXT {snap_to_grid(note.x)} {snap_to_grid(note.y)} Left 2 {prefix}{txt}")
-
-    for kd in k_directives:
-        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{kd}")
-        directive_y += 24
-
-    for ic_name, pin_names in ic_subckts.items():
-        safe_ic = re.sub(r"\s+", "_", ic_name)
-        pin_hdr = " ".join(pin_names)
-        r_lines = "\\n".join(f"R{idx + 1} {pn} 0 100k" for idx, pn in enumerate(pin_names))
-        lines.append(
-            f"TEXT {directive_x} {directive_y} Left 2 "
-            f"!.subckt {safe_ic} {pin_hdr}\\n{r_lines}\\n.ends {safe_ic}"
-        )
-        directive_y += 24
-
-    if sim_directive:
-        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{sim_directive.strip()}")
-        directive_y += 24
-    else:
-        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !.op")
-        directive_y += 24
-
-    if needs_opamp_lib:
-        lines.append(f"TEXT {directive_x} {directive_y} Left 2 !.lib opamp.sub")
-        directive_y += 24
-
-    if include_models:
-        for m in used_models:
-            card = lookup_part_spice_model(m, generic_fallback=True)
-            if card and card.startswith(".model"):
-                lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{card}")
-                directive_y += 24
-
-    return "\n".join(lines) + "\n"
+    _emit_asc_magnetic_groups(state)
+    _emit_asc_notes_and_directives(state, schematic, height, sim_directive, include_models)
+    return "\n".join(state.lines) + "\n"
 
 
 # Reverse lookup from LTspice symbol string -> internal comp_type
