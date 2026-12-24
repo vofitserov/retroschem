@@ -9,7 +9,7 @@
  *   - Metadata, Gemini audit diff badges, searchable table, collapsible raw YOLO .txt copy
  */
 
-import { createLayeredConversionViewer } from "./layered_viewer.js?v=20261223b";
+import { createLayeredConversionViewer } from "./layered_viewer.js?v=20261223c";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);

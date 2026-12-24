@@ -1486,8 +1486,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
-  padding: 10px 16px;
+  gap: 6px 12px;
+  padding: 7px 14px;
   background: linear-gradient(180deg, #161f2d, #111822);
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
@@ -1600,13 +1600,46 @@ body {
 }
 
 .inspector-layered-workspace .lv-root {
+  --lv-stage-h: clamp(410px, calc(min(94vh, 1060px) - 210px), 760px);
   border: none;
   border-radius: 0;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--border-hi) transparent;
+}
+
+@media (max-width: 1100px) {
+  .inspector-layered-workspace .viewer-toolbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .inspector-layered-workspace .viewer-layer-tabs {
+    gap: 1px;
+    padding: 2px;
+  }
+  .inspector-layered-workspace .viewer-layer-tabs .seg-tab {
+    padding: 4px 6px;
+    font-size: 11px;
+    gap: 3px;
+  }
+  .inspector-layered-workspace .viewer-layer-tabs .step-num {
+    min-width: 13px;
+    height: 13px;
+    font-size: 9px;
+  }
+  .inspector-layered-workspace .zoom-btn {
+    min-width: 22px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+  .inspector-layered-workspace .zoom-readout {
+    min-width: 40px;
+    padding: 0 4px;
+    font-size: 11px;
+  }
 }
 
 .inspector-layered-workspace .lv-root.is-custom-layer {
@@ -1615,8 +1648,23 @@ body {
 
 .inspector-layered-workspace .lv-summary-bar,
 .inspector-layered-workspace .viewer-toolbar,
-.inspector-layered-workspace .lv-step-banner {
+.inspector-layered-workspace .lv-step-banner,
+.inspector-layered-workspace .viewer-stage,
+.inspector-layered-workspace .layer-contents-panel,
+.inspector-layered-workspace .parts-drawer {
   flex-shrink: 0;
+}
+
+.inspector-layered-workspace .viewer-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 16;
+}
+
+.inspector-layered-workspace .lv-step-banner {
+  position: sticky;
+  top: var(--lv-toolbar-h, 44px);
+  z-index: 15;
 }
 
 .inspector-layered-workspace #inspectorSplit {
@@ -1625,12 +1673,15 @@ body {
 }
 
 .inspector-layered-workspace .viewer-stage {
-  height: clamp(430px, 56vh, 620px);
+  flex: 0 0 var(--lv-stage-h);
+  height: var(--lv-stage-h);
+  min-height: var(--lv-stage-h);
 }
 
 .inspector-layered-workspace .viewer-stage.is-gallery {
+  flex: 0 0 auto;
   height: auto;
-  min-height: 430px;
+  min-height: var(--lv-stage-h);
   max-height: none;
   overflow-y: visible;
 }
@@ -3102,6 +3153,9 @@ body {
     width: 99vw;
     height: 97vh;
     border-radius: 10px;
+  }
+  .inspector-layered-workspace .lv-root {
+    --lv-stage-h: clamp(360px, calc(97vh - 190px), 640px);
   }
   .inspector-split {
     grid-template-columns: 1fr;

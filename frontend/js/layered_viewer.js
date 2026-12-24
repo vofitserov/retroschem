@@ -306,7 +306,23 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
         confidence: pm.confidence ?? c.confidence ?? 0.9,
       });
     }
-    return {
+    // Close step Info popover on outside click or Escape (without dismissing parent dialog)
+  const onRootPointerDown = (e) => {
+    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
+    if (openDetails && !openDetails.contains(e.target)) {
+      openDetails.open = false;
+    }
+  };
+  const onRootKeyDown = (e) => {
+    if (e.key === "Escape" && closeStepInfoPopover()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  rootEl.addEventListener("pointerdown", onRootPointerDown);
+  rootEl.addEventListener("keydown", onRootKeyDown);
+
+  return {
       id: c.id,
       element_id: c.id,
       type: t,
@@ -335,7 +351,23 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
     const cat = tok.category || tok.kind || "note";
     if (!tx.counts_by_category) textByCat[cat] = (textByCat[cat] || 0) + 1;
     if (!tx.counts_by_direction) textByDir[dir] = (textByDir[dir] || 0) + 1;
-    return {
+    // Close step Info popover on outside click or Escape (without dismissing parent dialog)
+  const onRootPointerDown = (e) => {
+    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
+    if (openDetails && !openDetails.contains(e.target)) {
+      openDetails.open = false;
+    }
+  };
+  const onRootKeyDown = (e) => {
+    if (e.key === "Escape" && closeStepInfoPopover()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  rootEl.addEventListener("pointerdown", onRootPointerDown);
+  rootEl.addEventListener("keydown", onRootKeyDown);
+
+  return {
       text: tok.text || "",
       raw_text: tok.raw_text || tok.text || "",
       role: tok.kind || tok.role || "text",
@@ -357,7 +389,23 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
     connected_pin_count: n.pins?.length || 0,
     connected_pins: (n.pins || []).map((pStr) => {
       const parts = String(pStr).split(".");
-      return {
+      // Close step Info popover on outside click or Escape (without dismissing parent dialog)
+  const onRootPointerDown = (e) => {
+    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
+    if (openDetails && !openDetails.contains(e.target)) {
+      openDetails.open = false;
+    }
+  };
+  const onRootKeyDown = (e) => {
+    if (e.key === "Escape" && closeStepInfoPopover()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  rootEl.addEventListener("pointerdown", onRootPointerDown);
+  rootEl.addEventListener("keydown", onRootKeyDown);
+
+  return {
         comp_id: "",
         refdes: parts[0] || "",
         comp_type: "",
@@ -995,7 +1043,7 @@ function buildLayerTableHtml(
       ["Diagram RefDes", "Type", "Value / Polarity", "Pins", "Conf", "BBox"],
       rows,
       items.length,
-      q ? "No Layer 3 components match your search." : "No components detected in Layer 3."
+      q ? "No Step 3 components match your search." : "No components detected in Step 3."
     );
   }
 
@@ -1331,6 +1379,7 @@ export function createLayeredConversionViewer(options = {}) {
     summaryMeta: q("summaryMeta"),
     btnRerun: q("btnRerun"),
     viewModeTabs: q("viewModeTabs"),
+    toolbarRight: rootEl.querySelector(".viewer-toolbar-right"),
     canvasControls: q("canvasControls"),
     ghostSlider: q("ghostSlider"),
     chkPaperTheme: q("chkPaperTheme"),
@@ -1588,12 +1637,54 @@ export function createLayeredConversionViewer(options = {}) {
     }
   }
 
+  function parkCanvasControls() {
+    if (!els.canvasControls) return;
+    els.canvasControls.hidden = true;
+    if (els.toolbarRight && els.canvasControls.parentElement !== els.toolbarRight) {
+      els.toolbarRight.prepend(els.canvasControls);
+    }
+  }
+
+  function closeStepInfoPopover() {
+    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
+    if (openDetails) {
+      openDetails.open = false;
+      return true;
+    }
+    return false;
+  }
+
   function renderStepBanner(viewMode) {
     const banner = els.stepBanner;
+    parkCanvasControls();
     if (!banner) return;
-    if (!state.currentJob || viewMode === "all_layers" || viewMode === "schematic") {
+    const isCustom = Boolean(customLayer && viewMode === customLayer.viewId);
+    if (isCustom || viewMode === "all_layers") {
       banner.hidden = true;
       banner.innerHTML = "";
+      return;
+    }
+
+    if (viewMode === "schematic") {
+      banner.innerHTML = `
+        <div class="lv-step-banner-main">
+          <span class="lv-step-badge is-final">OUTPUT</span>
+          <strong class="lv-step-title">Rendered Schematic</strong>
+          <span class="lv-step-brief">Interactive vector canvas</span>
+        </div>
+        <div class="lv-step-banner-actions">
+          <button type="button" class="lv-step-btn" data-step-goto="detections" title="Step 6: Labeled Schematic" aria-label="Go to Step 6: Labeled Schematic">&larr; 6</button>
+        </div>
+      `;
+      const actions = banner.querySelector(".lv-step-banner-actions");
+      if (actions && els.canvasControls) {
+        actions.prepend(els.canvasControls);
+        els.canvasControls.hidden = false;
+      }
+      banner.hidden = false;
+      banner.querySelectorAll("[data-step-goto]").forEach((btn) => {
+        btn.addEventListener("click", () => setViewMode(btn.dataset.stepGoto));
+      });
       return;
     }
 
@@ -1602,30 +1693,35 @@ export function createLayeredConversionViewer(options = {}) {
       const def = PIPELINE_STEPS[stepIdx];
       const prev = stepIdx > 0 ? PIPELINE_STEPS[stepIdx - 1] : null;
       const next = stepIdx < PIPELINE_STEPS.length - 1 ? PIPELINE_STEPS[stepIdx + 1] : null;
-      const auxBtnHtml = def.auxView
+      const infoHtml = `
+        <details class="lv-step-info">
+          <summary class="lv-step-btn" title="Show input, engine, and diagnostic hint">Info</summary>
+          <div class="lv-step-info-popover">
+            <div><strong>Engine:</strong> ${escapeHtml(def.engine)}</div>
+            <div><strong>Input:</strong> ${escapeHtml(def.input)}</div>
+            <div><strong>Diagnose:</strong> ${escapeHtml(def.diagnose)}</div>
+          </div>
+        </details>
+      `;
+      const showAux = Boolean(def.auxView && (next || def.auxView.viewId !== "schematic"));
+      const auxBtnHtml = showAux
         ? `<button type="button" class="lv-step-btn is-aux" data-step-goto="${escapeHtml(def.auxView.viewId)}">${escapeHtml(def.auxView.label)}</button>`
         : "";
       const prevBtnHtml = prev
-        ? `<button type="button" class="lv-step-btn" data-step-goto="${escapeHtml(prev.viewId)}">&larr; ${prev.step}. ${escapeHtml(prev.short)}</button>`
-        : `<button type="button" class="lv-step-btn" data-step-goto="all_layers">&larr; All Steps</button>`;
+        ? `<button type="button" class="lv-step-btn" data-step-goto="${escapeHtml(prev.viewId)}" title="Step ${prev.step}: ${escapeHtml(prev.short)}" aria-label="Previous: Step ${prev.step}, ${escapeHtml(prev.short)}">&larr; ${prev.step}</button>`
+        : `<button type="button" class="lv-step-btn" data-step-goto="all_layers" title="All Steps overview" aria-label="All Steps overview">&larr; All</button>`;
       const nextBtnHtml = next
-        ? `<button type="button" class="lv-step-btn is-primary" data-step-goto="${escapeHtml(next.viewId)}">${next.step}. ${escapeHtml(next.short)} &rarr;</button>`
-        : `<button type="button" class="lv-step-btn is-primary" data-step-goto="schematic">Schematic &rarr;</button>`;
+        ? `<button type="button" class="lv-step-btn is-primary" data-step-goto="${escapeHtml(next.viewId)}" title="Step ${next.step}: ${escapeHtml(next.short)}" aria-label="Next: Step ${next.step}, ${escapeHtml(next.short)}">${next.step} &rarr;</button>`
+        : `<button type="button" class="lv-step-btn is-primary" data-step-goto="schematic" title="Open rendered schematic" aria-label="Open rendered schematic">Schematic &rarr;</button>`;
 
       banner.innerHTML = `
         <div class="lv-step-banner-main">
-          <div class="lv-step-banner-head">
-            <span class="lv-step-badge">STEP ${def.step} / ${PIPELINE_STEPS.length}</span>
-            <strong class="lv-step-title">${escapeHtml(def.title)}</strong>
-            <span class="lv-step-engine">${escapeHtml(def.engine)}</span>
-          </div>
-          <div class="lv-step-banner-meta">
-            <span><strong>Input:</strong> ${escapeHtml(def.input)}</span>
-            <span class="lv-step-sep" aria-hidden="true">&middot;</span>
-            <span><strong>Diagnose:</strong> ${escapeHtml(def.diagnose)}</span>
-          </div>
+          <span class="lv-step-badge">STEP ${def.step}/${PIPELINE_STEPS.length}</span>
+          <strong class="lv-step-title">${escapeHtml(def.title)}</strong>
+          <span class="lv-step-brief" title="${escapeHtml(def.engine)}">${escapeHtml(def.engine)}</span>
         </div>
         <div class="lv-step-banner-actions">
+          ${infoHtml}
           ${auxBtnHtml}
           ${prevBtnHtml}
           ${nextBtnHtml}
@@ -1642,18 +1738,19 @@ export function createLayeredConversionViewer(options = {}) {
     if (aux) {
       banner.innerHTML = `
         <div class="lv-step-banner-main">
-          <div class="lv-step-banner-head">
-            <span class="lv-step-badge is-aux">${escapeHtml(aux.badge)}</span>
-            <strong class="lv-step-title">${escapeHtml(aux.title)}</strong>
-            <span class="lv-step-engine">${escapeHtml(aux.engine)}</span>
-          </div>
-          <div class="lv-step-banner-meta">
-            <span><strong>Input:</strong> ${escapeHtml(aux.input)}</span>
-            <span class="lv-step-sep" aria-hidden="true">&middot;</span>
-            <span><strong>Diagnose:</strong> ${escapeHtml(aux.diagnose)}</span>
-          </div>
+          <span class="lv-step-badge is-aux">${escapeHtml(aux.badge)}</span>
+          <strong class="lv-step-title">${escapeHtml(aux.title)}</strong>
+          <span class="lv-step-brief" title="${escapeHtml(aux.engine)}">${escapeHtml(aux.engine)}</span>
         </div>
         <div class="lv-step-banner-actions">
+          <details class="lv-step-info">
+            <summary class="lv-step-btn" title="Show input, engine, and diagnostic hint">Info</summary>
+            <div class="lv-step-info-popover">
+              <div><strong>Engine:</strong> ${escapeHtml(aux.engine)}</div>
+              <div><strong>Input:</strong> ${escapeHtml(aux.input)}</div>
+              <div><strong>Diagnose:</strong> ${escapeHtml(aux.diagnose)}</div>
+            </div>
+          </details>
           <button type="button" class="lv-step-btn" data-step-goto="${escapeHtml(aux.prevView.viewId)}">${escapeHtml(aux.prevView.label)}</button>
           <button type="button" class="lv-step-btn is-primary" data-step-goto="${escapeHtml(aux.nextView.viewId)}">${escapeHtml(aux.nextView.label)}</button>
         </div>
@@ -1687,7 +1784,23 @@ export function createLayeredConversionViewer(options = {}) {
         const skew = Number(job?.meta?.skew_corrected_deg || 0);
         if (Math.abs(skew) >= 0.05) chips.push({ text: `deskew ${skew.toFixed(1)}°`, tone: "" });
         chips.push({ text: "No erasure", tone: "hi-green" });
-        return {
+        // Close step Info popover on outside click or Escape (without dismissing parent dialog)
+  const onRootPointerDown = (e) => {
+    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
+    if (openDetails && !openDetails.contains(e.target)) {
+      openDetails.open = false;
+    }
+  };
+  const onRootKeyDown = (e) => {
+    if (e.key === "Escape" && closeStepInfoPopover()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  rootEl.addEventListener("pointerdown", onRootPointerDown);
+  rootEl.addEventListener("keydown", onRootKeyDown);
+
+  return {
           viewId: def.viewId,
           previewKey: "original",
           badge: `STEP ${def.step}`,
@@ -1699,7 +1812,23 @@ export function createLayeredConversionViewer(options = {}) {
       }
       const layer = byId.get(def.catalogId);
       const countVal = layer?.item_count ?? 0;
-      return {
+      // Close step Info popover on outside click or Escape (without dismissing parent dialog)
+  const onRootPointerDown = (e) => {
+    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
+    if (openDetails && !openDetails.contains(e.target)) {
+      openDetails.open = false;
+    }
+  };
+  const onRootKeyDown = (e) => {
+    if (e.key === "Escape" && closeStepInfoPopover()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  rootEl.addEventListener("pointerdown", onRootPointerDown);
+  rootEl.addEventListener("keydown", onRootKeyDown);
+
+  return {
         viewId: def.viewId,
         previewKey: layer?.preview_key || def.viewId,
         badge: `STEP ${def.step}`,
@@ -1785,8 +1914,9 @@ export function createLayeredConversionViewer(options = {}) {
         e.preventDefault();
         e.stopPropagation();
         setViewMode(btn.dataset.focusLayer);
-        if (options.scrollToStageOnFocus && els.viewerStage) {
-          els.viewerStage.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (options.scrollToStageOnFocus) {
+          rootEl.scrollTo?.({ top: 0, behavior: "smooth" });
+          els.viewerStage?.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
       });
     });
@@ -1804,8 +1934,17 @@ export function createLayeredConversionViewer(options = {}) {
   function renderLayerContentsExplorer() {
     const catalog = state.layerCatalog || [];
     const activeKey = state.activeInspectorLayer || "all_layers";
+    const isSchematicView = state.activeView === "schematic";
+    const isSingleStep = Boolean(catalog.length) && activeKey !== "all_layers" && !isSchematicView;
 
+    if (els.layerContentsPanel) {
+      els.layerContentsPanel.classList.toggle("is-single-step", isSingleStep);
+    }
+
+    // Only show quick-jump tabs on the vector Schematic view (where switching the table
+    // doesn't leave the schematic); everywhere else the top tab bar already picks the step.
     if (els.layerQuickJump) {
+      els.layerQuickJump.hidden = !isSchematicView || !catalog.length;
       els.layerQuickJump.querySelectorAll(".lq-btn").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.jump === activeKey);
       });
@@ -1817,12 +1956,14 @@ export function createLayeredConversionViewer(options = {}) {
     if (!metricsEl || !subFiltersEl || !bodyEl) return;
 
     if (!catalog.length) {
-      if (els.layerContentsStagePill) els.layerContentsStagePill.textContent = "LAYERS";
+      if (els.layerContentsStagePill) {
+        els.layerContentsStagePill.hidden = true;
+      }
       if (els.layerContentsTitle)
-        els.layerContentsTitle.textContent = "Detection Layers & Contents";
+        els.layerContentsTitle.textContent = "Step Contents";
       if (els.layerContentsSubtitle) {
         els.layerContentsSubtitle.textContent =
-          "Convert a schematic to inspect all 5 detection layers.";
+          "Run detection to inspect extracted items for each pipeline step.";
       }
       metricsEl.innerHTML = "";
       subFiltersEl.hidden = true;
@@ -1831,7 +1972,10 @@ export function createLayeredConversionViewer(options = {}) {
     }
 
     if (activeKey === "all_layers") {
-      if (els.layerContentsStagePill) els.layerContentsStagePill.textContent = "STEPS 2–6";
+      if (els.layerContentsStagePill) {
+        els.layerContentsStagePill.hidden = false;
+        els.layerContentsStagePill.textContent = "STEPS 2–6";
+      }
       if (els.layerContentsTitle) {
         els.layerContentsTitle.textContent = "Pipeline Step Contents (Execution Order)";
       }
@@ -1929,15 +2073,25 @@ export function createLayeredConversionViewer(options = {}) {
 
     const layer = catalog.find((l) => l.id === activeKey) || catalog[0];
     const stepNum = layer.execution_step || getExecutionStepNum(layer.id);
-    if (els.layerContentsStagePill) {
-      els.layerContentsStagePill.textContent = `STEP ${stepNum}`;
-    }
-    if (els.layerContentsTitle) {
-      els.layerContentsTitle.textContent = layer.title;
-    }
-    if (els.layerContentsSubtitle) {
-      const desc = layer.description || `${layer.item_count ?? 0} items captured in this step.`;
-      els.layerContentsSubtitle.textContent = `${layer.item_count ?? 0} items · ${desc}`;
+    const countVal = Number(layer.item_count ?? 0);
+    const countText = `${countVal} ${countVal === 1 ? "item" : "items"}`;
+    if (isSingleStep) {
+      // Avoid duplicating the step badge, title, and description already shown in .lv-step-banner above
+      if (els.layerContentsStagePill) els.layerContentsStagePill.hidden = true;
+      if (els.layerContentsTitle) els.layerContentsTitle.textContent = "Contents";
+      if (els.layerContentsSubtitle) els.layerContentsSubtitle.textContent = countText;
+    } else {
+      if (els.layerContentsStagePill) {
+        els.layerContentsStagePill.hidden = false;
+        els.layerContentsStagePill.textContent = `STEP ${stepNum}`;
+      }
+      if (els.layerContentsTitle) {
+        els.layerContentsTitle.textContent = layer.title;
+      }
+      if (els.layerContentsSubtitle) {
+        const desc = layer.description || `${countText} captured in this step.`;
+        els.layerContentsSubtitle.textContent = `${countText} · ${desc}`;
+      }
     }
 
     const pills = getLayerMetricPills(layer);
@@ -2075,6 +2229,7 @@ export function createLayeredConversionViewer(options = {}) {
     }
 
     if (isCustom) {
+      parkCanvasControls();
       if (els.stepBanner) {
         els.stepBanner.hidden = true;
         els.stepBanner.innerHTML = "";
@@ -2082,7 +2237,6 @@ export function createLayeredConversionViewer(options = {}) {
       if (els.viewerStage) els.viewerStage.hidden = true;
       if (els.layerContentsPanel) els.layerContentsPanel.hidden = true;
       if (els.partsDrawer) els.partsDrawer.hidden = true;
-      if (els.canvasControls) els.canvasControls.hidden = true;
       if (els.zoomToolbar) els.zoomToolbar.hidden = true;
       if (!silent) {
         options.onViewChange?.(nextMode);
@@ -2104,7 +2258,6 @@ export function createLayeredConversionViewer(options = {}) {
     if (els.schematicCanvasWrap) els.schematicCanvasWrap.hidden = !isCanvas;
     if (els.allLayersWrap) els.allLayersWrap.hidden = !isGallery;
     if (els.imageLayerWrap) els.imageLayerWrap.hidden = !isRaster;
-    if (els.canvasControls) els.canvasControls.hidden = !isCanvas;
     if (els.zoomToolbar) els.zoomToolbar.hidden = isGallery;
 
     // Sync Layer Contents Explorer to the selected view
@@ -2341,6 +2494,7 @@ export function createLayeredConversionViewer(options = {}) {
     if (els.layerSearchInput) els.layerSearchInput.value = "";
     if (els.layerPreviewImg) els.layerPreviewImg.removeAttribute("src");
     if (els.allLayersGrid) els.allLayersGrid.innerHTML = "";
+    parkCanvasControls();
     if (els.stepBanner) {
       els.stepBanner.hidden = true;
       els.stepBanner.innerHTML = "";
@@ -2472,6 +2626,22 @@ export function createLayeredConversionViewer(options = {}) {
     canvasResizeObserver.observe(els.schematicCanvasWrap);
   }
 
+  // Close step Info popover on outside click or Escape (without dismissing parent dialog)
+  const onRootPointerDown = (e) => {
+    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
+    if (openDetails && !openDetails.contains(e.target)) {
+      openDetails.open = false;
+    }
+  };
+  const onRootKeyDown = (e) => {
+    if (e.key === "Escape" && closeStepInfoPopover()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  rootEl.addEventListener("pointerdown", onRootPointerDown);
+  rootEl.addEventListener("keydown", onRootKeyDown);
+
   return {
     rootEl,
     renderer,
@@ -2501,6 +2671,8 @@ export function createLayeredConversionViewer(options = {}) {
       catalogCount: state.layerCatalog.length,
     }),
     destroy: () => {
+      rootEl.removeEventListener("pointerdown", onRootPointerDown);
+      rootEl.removeEventListener("keydown", onRootKeyDown);
       canvasResizeObserver?.disconnect();
       layerZoomViewer?.destroy?.();
     },
