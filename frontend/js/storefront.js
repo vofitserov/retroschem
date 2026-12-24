@@ -4,6 +4,7 @@
  * interactively via shared Layered Conversion Viewer -> $1.00 payment checkout -> Server-gated downloads.
  */
 
+import { api } from "./api.js?v=20261224a";
 import { SchematicEditor } from "./canvas.js";
 import {
   createLayeredConversionViewer,
@@ -73,21 +74,6 @@ const viewer = createLayeredConversionViewer({
 const renderer = viewer.renderer;
 const layerZoomViewer = viewer.layerZoomViewer;
 
-async function apiJson(url, options = {}) {
-  const res = await fetch(url, options);
-  const text = await res.text();
-  let data = null;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { detail: text };
-  }
-  if (!res.ok) {
-    throw new Error(data?.detail || `Request failed (${res.status})`);
-  }
-  return data;
-}
-
 // --- FILE SELECTION ---
 function handleSelectedFile(file) {
   if (!file) return;
@@ -134,16 +120,10 @@ async function uploadAndConvert(crop = null) {
       : "Uploading, archiving for training, and converting schematic…"
   );
   try {
-    const fd = new FormData();
-    fd.append("file", state.selectedFile);
-    fd.append("store_for_training", $("chkStoreTraining").checked ? "true" : "false");
-    if (crop) {
-      fd.append("crop_x", String(crop.x));
-      fd.append("crop_y", String(crop.y));
-      fd.append("crop_w", String(crop.w));
-      fd.append("crop_h", String(crop.h));
-    }
-    const job = await apiJson("/api/jobs/upload", { method: "POST", body: fd });
+    const job = await api.storefront.uploadJob(state.selectedFile, {
+      storeForTraining: $("chkStoreTraining").checked,
+      crop,
+    });
     renderJob(job);
     await refreshStoreStats();
     showToast(
@@ -163,11 +143,9 @@ async function runDemoTile(tileId) {
       : `Running live YOLOv11n-pose + graph tracer on ${tileId}…`;
   setConverting(true, demoMsg);
   try {
-    const storeFlag = $("chkStoreTraining").checked ? "true" : "false";
-    const job = await apiJson(
-      `/api/jobs/demo/${encodeURIComponent(tileId)}?store_for_training=${storeFlag}`,
-      { method: "POST" }
-    );
+    const job = await api.storefront.runDemoTile(tileId, {
+      storeForTraining: $("chkStoreTraining").checked,
+    });
     state.selectedFile = null;
     state.selectedFileDataUrl = getJobOriginalUrl(job);
     renderJob(job);
@@ -184,12 +162,10 @@ async function runDemoTile(tileId) {
 
 async function loadExistingJob(jobId, sessionId = null) {
   try {
-    const params = new URLSearchParams();
-    if (sessionId) params.set("session_id", sessionId);
-    const savedTok = state.tokensByJob[jobId];
-    if (savedTok) params.set("token", savedTok);
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    const job = await apiJson(`/api/jobs/${encodeURIComponent(jobId)}${qs}`);
+    const job = await api.storefront.getJob(jobId, {
+      sessionId,
+      token: state.tokensByJob[jobId] || null,
+    });
     if (job.paid && job.download_token) {
       saveToken(job.job_id, job.download_token);
     }
@@ -360,11 +336,7 @@ async function startCheckoutFlow() {
   $("checkoutError").hidden = true;
 
   try {
-    const session = await apiJson(`/api/jobs/${encodeURIComponent(job.job_id)}/checkout`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
+    const session = await api.storefront.createCheckout(job.job_id);
 
     if (session.already_paid && session.download_token) {
       saveToken(job.job_id, session.download_token);
@@ -398,17 +370,10 @@ async function confirmLocalPayment(event) {
   $("btnConfirmPay").textContent = "Processing $1.00…";
 
   try {
-    const updatedJob = await apiJson(
-      `/api/jobs/${encodeURIComponent(job.job_id)}/checkout/confirm`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          order_id: state.pendingOrderId,
-          buyer_email: email,
-        }),
-      }
-    );
+    const updatedJob = await api.storefront.confirmCheckout(job.job_id, {
+      orderId: state.pendingOrderId,
+      buyerEmail: email,
+    });
     if (updatedJob.download_token) {
       saveToken(updatedJob.job_id, updatedJob.download_token);
     }
@@ -428,7 +393,7 @@ async function confirmLocalPayment(event) {
 // --- TRAINING ARCHIVE STATS ---
 async function refreshStoreStats() {
   try {
-    const stats = await apiJson("/api/store/stats?limit=25");
+    const stats = await api.storefront.stats({ limit: 25 });
     state.paymentMode = stats.payment_mode || "demo";
     $("statTrainingCount").textContent = String(stats.training_samples ?? 0);
     $("totUploads").textContent = String(stats.total_uploads ?? 0);
@@ -662,7 +627,7 @@ function wireEvents() {
 async function init() {
   wireEvents();
   try {
-    const lib = await apiJson("/api/library");
+    const lib = await api.library();
     state.symbolLib = lib.symbols || {};
     viewer.setLibrary(state.symbolLib);
   } catch (err) {

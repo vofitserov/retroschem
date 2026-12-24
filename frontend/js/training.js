@@ -9,6 +9,7 @@
  *   - Metadata, Gemini audit diff badges, searchable table, collapsible raw YOLO .txt copy
  */
 
+import { api } from "./api.js?v=20261224a";
 import { createLayeredConversionViewer } from "./layered_viewer.js?v=20261223f";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -518,9 +519,7 @@ function renderActiveFilterChips() {
 async function loadSummary(originOverride = null) {
   const origin = originOverride || state.filters.origin || "real";
   try {
-    const resp = await fetch(`/api/training-data/summary?origin=${encodeURIComponent(origin)}`);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
+    const data = await api.training.summary({ origin });
     state.summary = data;
     renderSummary(data);
     syncFilterControls();
@@ -553,8 +552,7 @@ async function refreshCatalogFromServer() {
   btn.disabled = true;
   btn.textContent = "Refreshing…";
   try {
-    const resp = await fetch("/api/training-data/catalog/refresh", { method: "POST" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    await api.training.refreshCatalog();
     state.detailCache.clear();
     await Promise.all([loadSummary(state.filters.origin), loadItems()]);
     showToast("Training catalog rebuilt from disk", 2600);
@@ -858,11 +856,9 @@ async function loadItems() {
   params.set("page_size", String(state.filters.page_size));
 
   try {
-    const resp = await fetch(`/api/training-data/items?${params.toString()}`, {
+    const data = await api.training.listItems(Object.fromEntries(params.entries()), {
       signal: controller.signal,
     });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
 
     state.total = data.total || 0;
     state.pages = Math.max(1, data.pages || 1);
@@ -1458,8 +1454,8 @@ function ensureLayeredViewer() {
 async function ensureSymbolLibrary() {
   if (state.symbolLib) return state.symbolLib;
   if (!state.symbolLibPromise) {
-    state.symbolLibPromise = fetch("/api/library")
-      .then((resp) => (resp.ok ? resp.json() : {}))
+    state.symbolLibPromise = api
+      .library()
       .then((data) => {
         state.symbolLib = data?.symbols || {};
         if (layeredViewer) layeredViewer.setLibrary(state.symbolLib);
@@ -1562,24 +1558,10 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
   );
 
   try {
-    const qs = refresh ? "?refresh=true" : "";
-    const [resp] = await Promise.all([
-      fetch(`/api/training-data/items/${encodeURIComponent(itemId)}/layers${qs}`, {
-        signal: controller.signal,
-      }),
+    const [data] = await Promise.all([
+      api.training.getItemLayers(itemId, { refresh, signal: controller.signal }),
       ensureSymbolLibrary(),
     ]);
-    if (!resp.ok) {
-      let detailMsg = `HTTP ${resp.status}`;
-      try {
-        const errBody = await resp.json();
-        if (errBody?.detail) detailMsg = String(errBody.detail);
-      } catch {
-        // Ignore non-JSON error body
-      }
-      throw new Error(detailMsg);
-    }
-    const data = await resp.json();
     if (controller.signal.aborted || state.activeItemId !== itemId) return;
 
     // Cache cleanly with bounded client-side LRU cap
@@ -1680,11 +1662,7 @@ async function openInspectorById(itemId, summaryItem = null, opts = {}) {
   try {
     let detail = state.detailCache.get(itemId);
     if (!detail) {
-      const resp = await fetch(`/api/training-data/items/${encodeURIComponent(itemId)}`, {
-        signal: controller.signal,
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      detail = await resp.json();
+      detail = await api.training.getItem(itemId, { signal: controller.signal });
       if (state.detailCache.size >= 60) {
         const firstKey = state.detailCache.keys().next().value;
         state.detailCache.delete(firstKey);
@@ -4585,23 +4563,7 @@ async function saveEdits() {
   syncEditorToolbarUI();
 
   try {
-    const resp = await fetch(`/api/training-data/items/${encodeURIComponent(detail.item_id)}/labels`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!resp.ok) {
-      let errDetail = `HTTP ${resp.status}`;
-      try {
-        const errBody = await resp.json();
-        if (errBody?.detail) errDetail = String(errBody.detail);
-      } catch {
-        // Ignore non-JSON error body
-      }
-      throw new Error(errDetail);
-    }
-
-    const updated = await resp.json();
+    const updated = await api.training.saveLabels(detail.item_id, payload);
     state.currentDetail = updated;
     ed.draft = cloneDetailToDraft(updated);
     ed.dirty = false;
@@ -4644,21 +4606,7 @@ async function revertOriginal() {
   const btn = $("btnRevertOriginal");
   btn.disabled = true;
   try {
-    const resp = await fetch(`/api/training-data/items/${encodeURIComponent(detail.item_id)}/revert`, {
-      method: "POST",
-    });
-    if (!resp.ok) {
-      let errDetail = `HTTP ${resp.status}`;
-      try {
-        const errBody = await resp.json();
-        if (errBody?.detail) errDetail = String(errBody.detail);
-      } catch {
-        // ignore
-      }
-      throw new Error(errDetail);
-    }
-
-    const restored = await resp.json();
+    const restored = await api.training.revertLabels(detail.item_id);
     state.currentDetail = restored;
     state.selectedIdx = null;
     state.hoveredIdx = null;

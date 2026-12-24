@@ -2505,33 +2505,31 @@ class TrainingDataCatalog:
             orig_mime = _detect_mime(resolved, raw_bytes)
 
             # Strictly lazy imports — NEVER loaded at module import or FastAPI cold startup
-            from .erc_validator import run_erc
+            from .api.service import convert_image
             from .models import CVOptions
-            from .netlist import extract_topology
-            from .recognition.pipeline import recognize
 
             opts = CVOptions(
                 use_vision_model=True,
                 enable_ocr=True,
                 auto_deskew=True,
             )
-            rec_res = recognize(
+            bundle = convert_image(
                 raw_bytes,
                 filename=resolved.name,
                 options=opts,
+                include_exports=False,
             )
 
-            sch = rec_res.schematic
+            sch = bundle.schematic
             sch_dict = sch.model_dump() if hasattr(sch, "model_dump") else dict(sch)
-            topo = extract_topology(sch)
-            erc = run_erc(sch, topo)
+            erc = bundle.erc
             erc_dict = erc.model_dump() if hasattr(erc, "model_dump") else dict(erc)
 
-            meta = dict(rec_res.meta or {})
-            previews = dict(rec_res.previews or {})
-            ocr_tokens = list(rec_res.ocr_tokens or [])
-            vector_summary = dict(rec_res.vector_summary or {})
-            vector_svg = str(rec_res.vector_svg or "")
+            meta = bundle.meta
+            previews = bundle.previews
+            ocr_tokens = bundle.ocr_tokens
+            vector_summary = bundle.vector_summary
+            vector_svg = bundle.vector_svg
 
             layer_images = self._build_fullres_layer_images(
                 raw_bytes=raw_bytes,

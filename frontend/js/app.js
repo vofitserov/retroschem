@@ -4,6 +4,7 @@
  * ERC Validator, MNA Analog Simulator (DC/AC/Transient), and LTspice .asc Exporter.
  */
 
+import { api } from "./api.js?v=20261224a";
 import { SchematicEditor } from "./canvas.js";
 import { BodePlotter, PROBE_PALETTE, TransientScope } from "./plots.js";
 import { getWorldPins } from "./symbols.js";
@@ -1740,10 +1741,7 @@ function fmtHz(hz) {
 // --- API CALLS ---
 
 async function initApp() {
-  const [libRes, samRes] = await Promise.all([
-    fetch("/api/library").then((r) => r.json()),
-    fetch("/api/samples").then((r) => r.json()),
-  ]);
+  const [libRes, samRes] = await Promise.all([api.library(), api.workbench.samples()]);
   state.symbolLib = libRes.symbols;
   state.modelsLib = libRes.models;
   state.samples = samRes.samples || [];
@@ -1784,27 +1782,27 @@ async function loadSample(sampleId, mode = "cv", autoSim = false) {
   state.fullImageDataUrl = null;
   state.activeLayer = mode === "reference" ? "original" : "detections";
   const opts = getCVOptions();
-  const qs = new URLSearchParams({
-    mode,
-    threshold_offset: String(opts.threshold_offset),
-    denoise_strength: String(opts.denoise_strength),
-    min_wire_length: String(opts.min_wire_length),
-    gap_bridge: String(opts.gap_bridge),
-    auto_deskew: String(opts.auto_deskew),
-    enable_ocr: String(opts.enable_ocr),
-  });
 
   showToast(mode === "cv" ? "Running local OpenCV + RapidOCR on vintage GIF..." : "Loading verified vintage schematic & GIF...");
-  const resp = await fetch(`/api/samples/${encodeURIComponent(sampleId)}/load?${qs}`, { method: "POST" });
-  if (!resp.ok) {
+  let data;
+  try {
+    data = await api.workbench.loadSample(sampleId, {
+      mode,
+      threshold_offset: opts.threshold_offset,
+      denoise_strength: opts.denoise_strength,
+      min_wire_length: opts.min_wire_length,
+      gap_bridge: opts.gap_bridge,
+      auto_deskew: opts.auto_deskew,
+      enable_ocr: opts.enable_ocr,
+    });
+  } catch {
     showToast("Failed to load sample circuit.");
     return;
   }
-  const data = await resp.json();
   applyLoadedPayload(data, sampleId);
   $("btnReExtract").disabled = false;
   $("btnDownloadSampleGif").hidden = false;
-  $("btnDownloadSampleGif").href = `/api/samples/${encodeURIComponent(sampleId)}/gif`;
+  $("btnDownloadSampleGif").href = api.workbench.sampleGifUrl(sampleId);
   $("btnDownloadSampleGif").download = `${sampleId}.gif`;
 
   if (data.tran_stop_ms) $("simTranStop").value = data.tran_stop_ms;
@@ -1843,24 +1841,15 @@ async function uploadAndExtractFile(file, cropRect = null) {
   }
 
   const opts = getCVOptions();
-  const fd = new FormData();
-  fd.append("file", file);
-  Object.entries(opts).forEach(([k, v]) => fd.append(k, String(v)));
-  if (cropRect) {
-    fd.append("crop_x", String(cropRect.x));
-    fd.append("crop_y", String(cropRect.y));
-    fd.append("crop_w", String(cropRect.w));
-    fd.append("crop_h", String(cropRect.h));
-  }
 
   showToast(cropRect ? `Extracting cropped subcircuit from ${file.name}...` : `Running local OpenCV + OCR on ${file.name}...`);
-  const resp = await fetch("/api/extract", { method: "POST", body: fd });
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({}));
-    showToast(err.detail || "Extraction failed.");
+  let data;
+  try {
+    data = await api.workbench.extract(file, { options: opts, crop: cropRect });
+  } catch (err) {
+    showToast(err?.message || "Extraction failed.");
     return;
   }
-  const data = await resp.json();
   applyLoadedPayload(data, null);
   showToast(
     `Extracted ${data.meta.components_detected} components, ${data.meta.wire_segments_detected} wires (${data.meta.ocr_tokens_detected} OCR tokens).`
@@ -1919,13 +1908,12 @@ function scheduleValidate() {
 }
 
 async function validateNow(showNotice = false) {
-  const resp = await fetch("/api/validate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(editor.schematic),
-  });
-  if (!resp.ok) return;
-  const data = await resp.json();
+  let data;
+  try {
+    data = await api.workbench.validate(editor.schematic);
+  } catch {
+    return;
+  }
   state.ascText = data.asc;
   state.cirText = data.cir;
   renderErc(data.erc);
@@ -1941,13 +1929,12 @@ async function validateNow(showNotice = false) {
 }
 
 async function runAutoFix() {
-  const resp = await fetch("/api/autofix", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(editor.schematic),
-  });
-  if (!resp.ok) return;
-  const data = await resp.json();
+  let data;
+  try {
+    data = await api.workbench.autofix(editor.schematic);
+  } catch {
+    return;
+  }
   if (data.changes?.length) {
     editor.setSchematic(data.schematic, { pushHistory: true, fit: false });
     state.ascText = data.asc;
@@ -1972,16 +1959,13 @@ async function runSimulation(analysis = "all") {
     tran_steps: parseInt($("simTranSteps").value, 10) || 360,
     probe_nets: state.activeProbes,
   };
-  const resp = await fetch("/api/simulate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!resp.ok) {
+  let data;
+  try {
+    data = await api.workbench.simulate(payload);
+  } catch {
     showToast("Simulation request failed.");
     return;
   }
-  const data = await resp.json();
   state.sim = data;
   if (data.erc) renderErc(data.erc);
 
@@ -2365,16 +2349,13 @@ $("btnConfirmImportAsc").addEventListener("click", async () => {
     showToast("Paste or choose an LTspice .asc file first.");
     return;
   }
-  const resp = await fetch("/api/import/asc", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ asc_text: ascText, title: "Imported LTspice Schematic" }),
-  });
-  if (!resp.ok) {
+  let data;
+  try {
+    data = await api.workbench.importAsc({ ascText, title: "Imported LTspice Schematic" });
+  } catch {
     showToast("Could not parse LTspice .asc file.");
     return;
   }
-  const data = await resp.json();
   importDlg.close();
   editor.setGhostImage(null);
   applyLoadedPayload(
