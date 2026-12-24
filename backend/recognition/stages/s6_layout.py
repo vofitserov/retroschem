@@ -18,6 +18,12 @@ import numpy as np
 from backend.common.geometry import auto_grid_scale
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, WireModel
 from backend.recognition.core import StageContext
+from backend.recognition.layout import (
+    GridPlacementResult,
+    place_components_on_grid,
+    project_trace_to_schematic_grid,
+    route_placed_components,
+)
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s3_components import ComponentsLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
@@ -29,13 +35,19 @@ from backend.recognition.stages.s5_wires import (
     strip_red_annotation_ink,
     trace_wires,
 )
-from backend.vector_decomp import graph_tracer as _graph_tracer
 from backend.vector_decomp.external_ports import ExternalPort
 from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
 from backend.vector_decomp.ic_pin_extractor import bind_traced_nets_to_ic_pins
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vector_decomp.wire_schema import GraphTraceResult
-from backend.vintage_library import SYMBOL_LIBRARY, get_world_pins, snap_to_grid, transform_point
+from backend.vintage_library import (
+    SYMBOL_LIBRARY,
+    build_crystal_3pin_custom_pins,
+    build_tapped_ind_custom_pins,
+    get_world_pins,
+    snap_to_grid,
+    transform_point,
+)
 
 
 @dataclass
@@ -204,8 +216,6 @@ def build_line_layer_components(
         )
         if ctype == "crystal":
             if is_3pin_xtal:
-                from backend.vintage_library import build_crystal_3pin_custom_pins
-
                 cpins_x, cbbox_x = build_crystal_3pin_custom_pins()
                 comp.custom_pins = cpins_x
                 comp.custom_bbox = cbbox_x
@@ -219,8 +229,6 @@ def build_line_layer_components(
                 comp.annotations["crystal_terminals"] = 2
         if ctype == "ind" and (ann.get("is_tapped_coil") or ann.get("coil_taps")):
             coil_taps = ann.get("coil_taps") or []
-            from backend.vintage_library import build_tapped_ind_custom_pins
-
             cpins, cbbox = build_tapped_ind_custom_pins(coil_taps)
             comp.custom_pins = cpins
             comp.custom_bbox = cbbox
@@ -277,8 +285,9 @@ def route_schematic_grid(
     ext_port_start_idx: Optional[int] = None,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[ComponentModel], List[DetectedElement], List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """Project `trace` onto the 16-unit schematic CAD grid, prune orphan `ext_port`s, and bind IC pin nets."""
-    wires, junctions, labels = _graph_tracer.project_trace_to_schematic_grid(
+    """Place components onto the 16-unit schematic CAD grid, run corridor-guided orthogonal
+    Steiner A* routing, prune orphan `ext_port`s, and bind IC pin nets."""
+    wires, junctions, labels = project_trace_to_schematic_grid(
         trace=trace,
         comp_elements=comp_elements,
         components=components,
@@ -465,12 +474,16 @@ def extract_line_layer(
 
 
 __all__ = [
+    "GridPlacementResult",
     "LineLayer",
     "_merge_element_annotations",
     "_place_component_for_center",
     "build_line_layer_components",
     "extract_line_layer",
     "merge_element_annotations",
+    "place_components_on_grid",
+    "project_trace_to_schematic_grid",
+    "route_placed_components",
     "route_schematic_grid",
     "sync_ic_pin_nets",
 ]
