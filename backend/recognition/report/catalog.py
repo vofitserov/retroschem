@@ -1,0 +1,868 @@
+"""Pure read-only UI layers catalog and `meta['layers']` construction.
+
+Extracted from `layers.py` (`build_layers_catalog`, `LayeredDecomposition.to_meta_dict`,
+`_net_sort_key`) and `tiled_layered.py` (`_build_layers_meta`).
+Zero algorithm logic; zero imports from `cv_pipeline`, `layers`, `tiled_layered`, `stages`, or `ocr`.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+import numpy as np
+
+from backend.models import ComponentModel, JunctionModel, TextNoteModel, WireModel
+from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.wire_schema import (
+    GraphTraceResult,
+    TraceSegment,
+    TracedCrossing,
+    TracedJunction,
+)
+
+PIPELINE_ORDER: Tuple[str, ...] = (
+    "original",
+    "layer_text",
+    "layer_components",
+    "layer_background",
+    "layer_lines",
+    "detections",
+)
+
+_DEFAULT_GRID_OFFSET = 48.0
+
+
+def net_sort_key(net_name: str) -> Tuple[int, int, str]:
+    """Canonical UI sort key for net names: ground first, named nets second, `N<k>` numeric order last."""
+    up = (net_name or "").strip().upper()
+    if up in ("0", "GND", "EARTH"):
+        return (0, 0, up)
+    m = re.fullmatch(r"N(\d+)", up)
+    if m:
+        return (2, int(m.group(1)), up)
+    return (1, 0, up)
+
+
+def classify_token_category(tok: Any) -> str:
+    """Pure read-only semantic Text Layer category classification for an `AnnotatedTextToken`."""
+    role = getattr(tok, "role", "") or ""
+    hint = getattr(tok, "comp_hint", None)
+    txt_u = str(getattr(tok, "text", "") or "").strip().upper()
+    if role == "part_number":
+        if hint in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+            return "transistor_code"
+        if hint in ("ic", "opamp", "opamp2"):
+            return "ic_code"
+        return "part_number"
+    if role == "value":
+        if hint == "voltage" or re.fullmatch(r"[+-]?\d+(?:\.\d+)?V", txt_u):
+            return "voltage_point"
+        return "nominal_value"
+    if role in ("refdes", "multi_refdes"):
+        return "refdes"
+    if role == "net":
+        if re.fullmatch(r"(?:VCC|VDD|VEE|VSS|B\+|\+B|\+VE|-VE|\+V|-V|[+-]\d+(?:\.\d+)?V)", txt_u):
+            return "voltage_point"
+        if txt_u in ("IN", "OUT", "VIN", "VOUT", "INPUT", "OUTPUT", "RF IN", "AF OUT"):
+            return "external_connection"
+        return "net_label"
+    if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d+)?V", txt_u):
+        return "voltage_point"
+    if re.fullmatch(r"\d{1,2}", txt_u):
+        return "external_connection"
+    return "label"
+
+
+@dataclass(frozen=True)
+class _NormalizedTokenView:
+    """Read-only wrapper providing normalized direction/angle/category without mutating source tokens."""
+
+    text: str
+    raw_text: str
+    role: str
+    category: str
+    direction: str
+    angle_deg: float
+    score: float
+    bbox: Tuple[int, int, int, int]
+    assigned_element_id: Optional[str]
+    comp_hint: Optional[str]
+
+
+def _normalize_token_readonly(
+    tok: Any,
+    classify_fn: Callable[[Any], str] = classify_token_category,
+) -> _NormalizedTokenView:
+    bbox = tuple(int(v) for v in tok.bbox)
+    direction = tok.direction
+    if direction not in ("H", "V", "V_DOWN"):
+        direction = "V" if bbox[3] > bbox[2] * 1.45 else "H"
+    angle_deg = 90.0 if direction == "V" else (270.0 if direction == "V_DOWN" else 0.0)
+    category = tok.category or classify_fn(tok)
+    return _NormalizedTokenView(
+        text=str(tok.text),
+        raw_text=str(tok.raw_text),
+        role=str(tok.role),
+        category=str(category),
+        direction=str(direction),
+        angle_deg=float(angle_deg),
+        score=float(tok.score),
+        bbox=(bbox[0], bbox[1], bbox[2], bbox[3]),
+        assigned_element_id=tok.assigned_element_id,
+        comp_hint=tok.comp_hint,
+    )
+
+
+def _junction_dict(item: Any, default_kind: str) -> Dict[str, Any]:
+    if isinstance(item, dict):
+        return {
+            "x": round(float(item.get("x", 0.0)), 2),
+            "y": round(float(item.get("y", 0.0)), 2),
+            "kind": default_kind,
+            "confidence": round(float(item.get("confidence", 0.85)), 3),
+            "source": str(item.get("source") or "fused"),
+        }
+    return {
+        "x": round(float(item.x), 2),
+        "y": round(float(item.y), 2),
+        "kind": default_kind,
+        "confidence": round(float(getattr(item, "confidence", 0.85)), 3),
+        "source": str(getattr(item, "source", "fused") or "fused"),
+    }
+
+
+def _port_item_dict(ep: Any) -> Dict[str, Any]:
+    if isinstance(ep, dict):
+        return {
+            "name": str(ep.get("name") if "name" in ep else ep.get("label_name", "")),
+            "pin_number": ep.get("pin_number"),
+            "edge_side": str(ep.get("edge_side") or "BOARD"),
+            "kind": str(ep.get("kind") or "ext_port"),
+            "x": round(float(ep.get("x", 0.0)), 2),
+            "y": round(float(ep.get("y", 0.0)), 2),
+            "confidence": round(float(ep.get("confidence", 0.8)), 3),
+        }
+    return {
+        "name": str(ep.label_name),
+        "pin_number": ep.pin_number,
+        "edge_side": str(ep.edge_side),
+        "kind": str(ep.kind),
+        "x": round(float(ep.x), 2),
+        "y": round(float(ep.y), 2),
+        "confidence": round(float(ep.confidence), 3),
+    }
+
+
+def build_background_items(
+    *,
+    border_segments: Sequence[Any] = (),
+    dotted_tracks: Sequence[Tuple[str, float, float, float]] = (),
+    non_circuit_blocks: Sequence[Tuple[int, int, int, int]] = (),
+    neural_outlines_used: bool = False,
+    default_track_subtype: str = "dotted",
+    max_tracks: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Build itemized Stage 1 (`layer_background`) entries shared by single-tile and multi-tile pipelines."""
+    bg_items: List[Dict[str, Any]] = []
+    for idx_blk, (bx0, by0, bx1, by1) in enumerate(non_circuit_blocks, start=1):
+        bw_b, bh_b = max(1, int(bx1 - bx0)), max(1, int(by1 - by0))
+        bg_items.append(
+            {
+                "kind": "excluded_block",
+                "subtype": "non_circuit_block",
+                "orient": "block",
+                "bbox": [int(bx0), int(by0), bw_b, bh_b],
+                "length": round(float(max(bw_b, bh_b)), 1),
+                "label": f"Excluded non-circuit block #{idx_blk} ({bw_b}x{bh_b}px)",
+            }
+        )
+
+    default_bg_kind = "neural_outline" if neural_outlines_used else "border"
+    if border_segments:
+        for idx_b, bs in enumerate(border_segments, start=1):
+            x0 = int(round(min(bs.x1, bs.x2)))
+            y0 = int(round(min(bs.y1, bs.y2)))
+            bw_s = max(1, int(round(abs(bs.x2 - bs.x1))))
+            bh_s = max(1, int(round(abs(bs.y2 - bs.y1))))
+            kind_b = str(getattr(bs, "kind", "") or default_bg_kind)
+            if neural_outlines_used and kind_b in ("border", "dotted", "dashed", "dash_dot"):
+                kind_b = "neural_outline"
+            slen = round(float(math.hypot(bs.x2 - bs.x1, bs.y2 - bs.y1)), 1)
+            lbl_kind = "neural outline" if kind_b == "neural_outline" else f"{kind_b} outline"
+            bg_items.append(
+                {
+                    "kind": "border_segment",
+                    "subtype": kind_b,
+                    "orient": str(bs.orient or ("H" if bw_s >= bh_s else "V")),
+                    "bbox": [x0, y0, bw_s, bh_s],
+                    "length": slen,
+                    "label": f"{bs.orient or 'H'} {lbl_kind} #{idx_b} ({int(round(slen))}px)",
+                }
+            )
+    else:
+        tracks_iter = dotted_tracks[:max_tracks] if max_tracks is not None else dotted_tracks
+        for idx_t, (orient, coord, s0, s1) in enumerate(tracks_iter, start=1):
+            span = round(abs(float(s1) - float(s0)), 1)
+            if orient == "H":
+                bbox_t = [int(round(min(s0, s1))), int(round(coord)) - 2, max(1, int(round(span))), 4]
+            else:
+                bbox_t = [int(round(coord)) - 2, int(round(min(s0, s1))), 4, max(1, int(round(span)))]
+            sub_t = "neural_outline" if neural_outlines_used else default_track_subtype
+            lbl_t = "neural outline" if neural_outlines_used else "outline track"
+            bg_items.append(
+                {
+                    "kind": "dotted_track",
+                    "subtype": sub_t,
+                    "orient": str(orient),
+                    "bbox": bbox_t,
+                    "length": span,
+                    "label": f"{orient} {lbl_t} #{idx_t} ({int(round(span))}px)",
+                }
+            )
+    return bg_items
+
+
+def build_layers_catalog(
+    *,
+    bg_summary: Dict[str, Any],
+    bg_items: List[Dict[str, Any]],
+    text_summary: Dict[str, Any],
+    ocr_tokens: Sequence[Any],
+    comp_summary: Dict[str, Any],
+    components: Sequence[ComponentModel],
+    comp_elements: Sequence[DetectedElement],
+    plus_marks: Sequence[Dict[str, Any]],
+    dot_junctions: Sequence[Any],
+    t_junctions: Sequence[Any],
+    plain_crossings: Sequence[Any],
+    external_ports: Sequence[Any],
+    lines_summary: Dict[str, Any],
+    trace_result: GraphTraceResult,
+    labeling_summary: Dict[str, Any],
+    notes: Sequence[TextNoteModel],
+) -> List[Dict[str, Any]]:
+    """Build the canonical 5-stage `meta['layers']['catalog']` array shared identically
+    between single-tile and multi-tile pipelines (storefront & training viewer contract).
+    """
+    # ---- Stage 1: Neural Non-Wire Outlines (kept at stage=1 for API compatibility; executes at Step 4 post-YOLO) ----
+    is_neural_bg = bool(
+        bg_summary.get("neural_outlines_used")
+        or (bg_summary.get("counts_by_kind") or {}).get("neural_outline", 0) > 0
+    )
+    s1_summary = {
+        "dotted_pixels_masked": int(bg_summary.get("dotted_pixels_masked", 0)),
+        "dotted_tracks": int(bg_summary.get("dotted_tracks", 0)),
+        "border_segments": int(bg_summary.get("border_segments", 0)),
+        "excluded_blocks": int(bg_summary.get("excluded_blocks", 0)),
+        "counts_by_kind": dict(bg_summary.get("counts_by_kind") or {}),
+        "healed_intersections": int(bg_summary.get("healed_intersections", 0)),
+        "stroke_width": round(float(bg_summary.get("stroke_width", 2.0)), 2),
+        "neural_outlines_used": is_neural_bg,
+        "deferred_post_yolo": True,
+    }
+    stage1 = {
+        "id": "layer_background",
+        "stage": 1,
+        "execution_step": 4,
+        "title": "Neural Non-Wire Outlines" if is_neural_bg else "Non-Wire Outlines",
+        "short_label": "Outlines (NN)" if is_neural_bg else "Outlines",
+        "description": (
+            "Post-YOLO 6-channel wire_field.onnx (ch 5) non-wire outline segmentation on original BGR. "
+            "Outlines are soft-blocked along their axis during wire tracing and used for terminal-post / shield-box grouping — never erased before OCR or YOLO."
+        ),
+        "input_source": "Original BGR + Step 3 component body masks",
+        "engine": "wire_field.onnx (6-ch CNN, ch 5 non_wire_outline)",
+        "diagnose_hint": "Check if a real wire was wrongly marked orange (false block) or a dashed border / shield box was missed.",
+        "preview_key": "layer_background",
+        "item_count": len(bg_items),
+        "summary": s1_summary,
+        "items": list(bg_items),
+    }
+
+    # ---- Stage 2: Text & OCR Labels ----
+    text_items: List[Dict[str, Any]] = []
+    used_toks = 0
+    for t in ocr_tokens:
+        is_used = bool(t.assigned_element_id)
+        if is_used:
+            used_toks += 1
+        text_items.append(
+            {
+                "text": str(t.text),
+                "raw_text": str(t.raw_text),
+                "role": str(t.role),
+                "category": str(t.category or ""),
+                "direction": str(t.direction or "H"),
+                "angle_deg": float(t.angle_deg or 0.0),
+                "score": round(float(t.score), 3),
+                "bbox": [int(v) for v in t.bbox],
+                "used": is_used,
+                "assigned_element_id": t.assigned_element_id,
+                "comp_hint": t.comp_hint,
+            }
+        )
+    s2_summary = {
+        "total": len(text_items),
+        "used": used_toks,
+        "unassigned": max(0, len(text_items) - used_toks),
+        "text_pixels_masked": int(text_summary.get("text_pixels_masked", 0)),
+        "healed_intersections": int(text_summary.get("healed_intersections", 0)),
+        "by_category": dict(text_summary.get("counts_by_category") or {}),
+        "by_direction": dict(text_summary.get("counts_by_direction") or {}),
+    }
+    stage2 = {
+        "id": "layer_text",
+        "stage": 2,
+        "execution_step": 2,
+        "title": "Text & OCR",
+        "short_label": "OCR",
+        "description": "Multi-orientation OCR (H/V) on the untouched original scan (dotted lines intact), plus wire-safe glyph masking for YOLO's input.",
+        "input_source": "Original grayscale scan (dotted lines & text intact)",
+        "engine": "Multi-orientation OCR + wire-safe text masker",
+        "diagnose_hint": "Missing or misread RefDes, values, or vertical labels originate here. Magenta marks glyphs masked for Step 3 YOLO input.",
+        "preview_key": "layer_text",
+        "item_count": len(text_items),
+        "summary": s2_summary,
+        "items": text_items,
+    }
+
+    # ---- Stage 3: Components, Polarity & Topology ----
+    comp_by_type = Counter(c.type for c in components)
+    el_id_to_comp: Dict[str, ComponentModel] = {}
+    comp_items: List[Dict[str, Any]] = []
+    labeled_comp_items: List[Dict[str, Any]] = []
+
+    for idx_c, comp in enumerate(components):
+        el = comp_elements[idx_c] if idx_c < len(comp_elements) else None
+        el_id = el.id if el is not None else comp.id
+        el_id_to_comp[el_id] = comp
+        ann = comp.annotations or {}
+        pm = ann.get("plus_mark")
+        plus_side = ann.get("positive_terminal_side") or (pm.get("side") if isinstance(pm, dict) else None)
+        has_plus = isinstance(pm, dict)
+        var_sym = bool(ann.get("variable_symbol")) or comp.type in ("varres", "varcap")
+        ref_str = (comp.refdes or "").strip()
+        ref_src = str(ann.get("refdes_source") or ("ocr" if ref_str else "none"))
+        bbox_list = list(comp.source_bbox) if comp.source_bbox else (list(el.bbox) if el is not None else [0, 0, 0, 0])
+        ports_list = ann.get("ports") or (el.ports if el is not None else [])
+        ic_pins_list = ann.get("ic_pins") or []
+        port_cnt = len(ic_pins_list) if ic_pins_list else len(ports_list)
+
+        comp_items.append(
+            {
+                "id": comp.id,
+                "element_id": el_id,
+                "type": comp.type,
+                "refdes": ref_str,
+                "refdes_source": ref_src,
+                "value": comp.value,
+                "part_number": comp.part_number,
+                "rotation": comp.rotation,
+                "confidence": round(float(comp.confidence), 3),
+                "bbox": [int(v) for v in bbox_list],
+                "port_count": int(port_cnt),
+                "plus_side": plus_side,
+                "has_plus_mark": has_plus,
+                "variable_symbol": var_sym,
+            }
+        )
+        labeled_comp_items.append(
+            {
+                "id": comp.id,
+                "refdes": ref_str,
+                "refdes_source": ref_src,
+                "type": comp.type,
+                "value": comp.value,
+                "part_number": comp.part_number,
+                "model": comp.model,
+                "rotation": comp.rotation,
+                "confidence": round(float(comp.confidence), 3),
+                "bbox": [int(v) for v in bbox_list],
+                "plus_side": plus_side,
+                "variable_symbol": var_sym,
+            }
+        )
+
+    pm_items: List[Dict[str, Any]] = []
+    for pm in plus_marks:
+        if not isinstance(pm, dict):
+            continue
+        el_id = str(pm.get("element_id") or "")
+        matched_c = el_id_to_comp.get(el_id)
+        bb_pm = pm.get("bbox")
+        pm_items.append(
+            {
+                "element_id": el_id,
+                "comp_id": matched_c.id if matched_c is not None else str(pm.get("comp_id") or ""),
+                "refdes": (matched_c.refdes or "").strip() if matched_c is not None else str(pm.get("refdes") or "").strip(),
+                "x": round(float(pm.get("x", 0.0)), 2),
+                "y": round(float(pm.get("y", 0.0)), 2),
+                "bbox": [int(round(float(v))) for v in bb_pm] if isinstance(bb_pm, (list, tuple)) and len(bb_pm) == 4 else [],
+                "side": str(pm.get("side") or ""),
+                "confidence": round(float(pm.get("confidence", 0.9)), 3),
+            }
+        )
+
+    junc_items: List[Dict[str, Any]] = [
+        _junction_dict(j, "dot") for j in dot_junctions
+    ] + [
+        _junction_dict(j, "tee") for j in t_junctions
+    ]
+    cross_items: List[Dict[str, Any]] = [_junction_dict(c, "crossing") for c in plain_crossings]
+    port_items: List[Dict[str, Any]] = [_port_item_dict(ep) for ep in external_ports]
+
+    s3_summary = {
+        "components": len(components),
+        "grounds": int(comp_summary.get("ground_count", 0)),
+        "by_type": dict(comp_by_type),
+        "varres": int(comp_by_type.get("varres", 0)),
+        "varcap": int(comp_by_type.get("varcap", 0)),
+        "crystal": int(comp_by_type.get("crystal", 0)),
+        "polcaps": int(comp_by_type.get("polcap", 0)),
+        "cap_plus_marks": len(pm_items),
+        "plus_junctions_suppressed": int(comp_summary.get("plus_junctions_suppressed", 0)),
+        "dot_junctions": len(dot_junctions),
+        "t_junctions": len(t_junctions),
+        "plain_crossings": len(cross_items),
+        "external_ports": len(port_items),
+    }
+    stage3 = {
+        "id": "layer_components",
+        "stage": 3,
+        "execution_step": 3,
+        "title": "Components, Pins & Topology",
+        "short_label": "Components",
+        "description": "YOLOv11n-pose symbol detection on text-masked grayscale (dotted lines intact), IC pin digits read on original scan, plus junctions, crossings, and external ports.",
+        "input_source": "Text-masked grayscale (dotted lines intact); IC pins & ports read original scan",
+        "engine": "YOLOv11n-pose + fusion + IC pin reader + external ports",
+        "diagnose_hint": "Missing symbols, wrong type/rotation, or misplaced pins/junctions originate here.",
+        "preview_key": "layer_components",
+        "item_count": len(comp_items) + len(pm_items) + len(junc_items) + len(cross_items) + len(port_items),
+        "summary": s3_summary,
+        "items": {
+            "components": comp_items,
+            "plus_marks": pm_items,
+            "junctions": junc_items,
+            "crossings": cross_items,
+            "external_ports": port_items,
+        },
+    }
+
+    # ---- Stage 4: Connected Wire Lines & Nets ----
+    seg_counts_by_net: Counter[str] = Counter()
+    for ts in getattr(trace_result, "traced_segments", ()) or ():
+        nname = (ts.net_name or "").strip()
+        if nname:
+            seg_counts_by_net[nname] += 1
+
+    pins_by_net: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    seen_net_pins: Dict[str, Set[Tuple[str, str]]] = defaultdict(set)
+
+    def _add_net_pin(net_name: str, comp: ComponentModel, pin_name: str) -> None:
+        nn = (net_name or "").strip()
+        if not nn:
+            return
+        pname = str(pin_name or "pin")
+        key = (comp.id, pname)
+        if key in seen_net_pins[nn]:
+            return
+        seen_net_pins[nn].add(key)
+        pins_by_net[nn].append(
+            {
+                "comp_id": comp.id,
+                "refdes": (comp.refdes or "").strip(),
+                "comp_type": comp.type,
+                "pin": pname,
+            }
+        )
+
+    el_pin_nets = getattr(trace_result, "element_pin_nets", None) or {}
+    comp_touches = getattr(trace_result, "comp_touches", None) or {}
+    for idx_c, comp in enumerate(components):
+        el = comp_elements[idx_c] if idx_c < len(comp_elements) else None
+        # 1. Bound IC/opamp pins
+        for ip in (comp.annotations or {}).get("ic_pins") or []:
+            if isinstance(ip, dict) and ip.get("net"):
+                _add_net_pin(str(ip["net"]), comp, str(ip.get("pin") or "pin"))
+        # 2. Named element pin-to-net bindings
+        if el is not None and el.id in el_pin_nets:
+            for pname, nname in (el_pin_nets.get(el.id) or {}).items():
+                _add_net_pin(str(nname), comp, str(pname))
+        # 3. Direct traced pin touches
+        for touch in comp_touches.get(idx_c, ()) or ():
+            if touch.net_name:
+                _add_net_pin(str(touch.net_name), comp, str(touch.port_name or touch.side or "pin"))
+
+    all_net_names: Set[str] = set(seg_counts_by_net.keys()) | set(pins_by_net.keys())
+    for nname in (getattr(trace_result, "net_to_comp_indices", None) or {}).keys():
+        if nname:
+            all_net_names.add(str(nname))
+
+    net_items: List[Dict[str, Any]] = []
+    for nname in sorted(all_net_names, key=net_sort_key):
+        cpins = pins_by_net.get(nname, [])
+        net_items.append(
+            {
+                "net_name": nname,
+                "is_ground": nname.upper() in ("0", "GND", "EARTH"),
+                "segment_count": int(seg_counts_by_net.get(nname, 0)),
+                "connected_pin_count": len(cpins),
+                "connected_pins": cpins,
+            }
+        )
+
+    s4_summary = {
+        "segments": int(lines_summary.get("traced_segments", len(getattr(trace_result, "traced_segments", ()) or ()))),
+        "wires": int(lines_summary.get("wire_count", 0)),
+        "nets": len(net_items),
+        "junctions": int(lines_summary.get("traced_junctions", 0)),
+        "crossings": int(lines_summary.get("traced_crossings", 0)),
+        "dangling_endpoints": int(lines_summary.get("dangling_tips_remaining", 0)),
+        "floating_segments_dropped": int(lines_summary.get("floating_segments_dropped", 0)),
+    }
+    stage4 = {
+        "id": "layer_lines",
+        "stage": 4,
+        "execution_step": 5,
+        "title": "Wire Tracing & Nets",
+        "short_label": "Wire Tracing",
+        "description": "Crossing-aware soft-cost tracer fusing cached 6-channel wire_field probabilities (with directional outline soft-blocking) and text-masked binary ink into connected nets.",
+        "input_source": "Cached 6-ch wire_field probs + text-masked binary + external ports",
+        "engine": "Soft-cost 2-layer Dijkstra + Kruskal + Steiner A* router",
+        "diagnose_hint": "Unwired pins, shorts across dashed dividers/crossings, or wrong net merges originate here.",
+        "preview_key": "layer_lines",
+        "item_count": len(net_items),
+        "summary": s4_summary,
+        "items": net_items,
+    }
+
+    # ---- Stage 5: Final Annotated Schematic ----
+    labeled_ref_cnt = sum(1 for c in components if (c.refdes or "").strip())
+    unlabeled_ref_cnt = len(components) - labeled_ref_cnt
+    note_items: List[Dict[str, Any]] = [
+        {"id": n.id, "text": n.text, "x": int(n.x), "y": int(n.y)}
+        for n in notes
+    ]
+    s5_summary = {
+        "total_components": len(components),
+        "labeled_refdes": labeled_ref_cnt,
+        "unlabeled_refdes": unlabeled_ref_cnt,
+        "values_assigned": int(labeling_summary.get("values_assigned", 0)),
+        "part_numbers_assigned": int(
+            labeling_summary.get("part_numbers_assigned", sum(1 for c in components if c.part_number))
+        ),
+        "types_refined": int(labeling_summary.get("types_refined", 0)),
+        "notes_emitted": len(note_items),
+    }
+    stage5 = {
+        "id": "detections",
+        "stage": 5,
+        "execution_step": 6,
+        "title": "Labeled Schematic",
+        "short_label": "Labeling",
+        "description": "Proximity-labeled components with diagram RefDes (no auto-numbers), nominal values, part numbers, and notes.",
+        "input_source": "Step 3 components + Step 2 OCR tokens + Step 5 routed nets",
+        "engine": "Proximity RefDes / value / part-# association",
+        "diagnose_hint": "Wrong RefDes or value attached to a component (when Step 2 OCR read it right) originates here.",
+        "preview_key": "detections",
+        "item_count": len(labeled_comp_items) + len(note_items),
+        "summary": s5_summary,
+        "items": {
+            "labeled_components": labeled_comp_items,
+            "notes": note_items,
+        },
+    }
+
+    return [stage1, stage2, stage3, stage4, stage5]
+
+
+def build_layers_meta(
+    *,
+    architecture: str,
+    bg_summary: Dict[str, Any],
+    bg_items: List[Dict[str, Any]],
+    text_summary: Dict[str, Any],
+    ocr_tokens: Sequence[Any],
+    comp_summary: Dict[str, Any],
+    components: Sequence[ComponentModel],
+    comp_elements: Sequence[DetectedElement],
+    plus_marks: Sequence[Dict[str, Any]],
+    dot_junctions: Sequence[Any],
+    t_junctions: Sequence[Any],
+    plain_crossings: Sequence[Any],
+    external_ports: Sequence[Any],
+    lines_summary: Dict[str, Any],
+    trace_result: GraphTraceResult,
+    labeling_summary: Dict[str, Any],
+    notes: Sequence[TextNoteModel],
+) -> Dict[str, Any]:
+    """Unified builder for `meta['layers']` shared between single-tile and multi-tile pipelines."""
+    catalog = build_layers_catalog(
+        bg_summary=bg_summary,
+        bg_items=bg_items,
+        text_summary=text_summary,
+        ocr_tokens=ocr_tokens,
+        comp_summary=comp_summary,
+        components=components,
+        comp_elements=comp_elements,
+        plus_marks=plus_marks,
+        dot_junctions=dot_junctions,
+        t_junctions=t_junctions,
+        plain_crossings=plain_crossings,
+        external_ports=external_ports,
+        lines_summary=lines_summary,
+        trace_result=trace_result,
+        labeling_summary=labeling_summary,
+        notes=notes,
+    )
+    return {
+        "architecture": architecture,
+        "pipeline_order": list(PIPELINE_ORDER),
+        "background": bg_summary,
+        "text": text_summary,
+        "components": comp_summary,
+        "lines": lines_summary,
+        "labeling": labeling_summary,
+        "catalog": catalog,
+    }
+
+
+def build_layered_decomposition_meta(decomp: Any) -> Dict[str, Any]:
+    """Build `meta['layers']` from a single-tile `LayeredDecomposition` object (read-only, duck-typed)."""
+    bg = decomp.background
+    txt = decomp.text
+    comp = decomp.components
+    lines = decomp.lines
+
+    bg_sum = bg.to_summary_dict()
+    txt_sum = txt.to_summary_dict()
+    comp_sum = comp.to_summary_dict()
+    line_sum = (
+        lines.to_summary_dict()
+        if lines is not None
+        else {
+            "wire_count": 0,
+            "traced_segments": 0,
+            "traced_junctions": 0,
+            "traced_crossings": 0,
+            "schematic_junctions": 0,
+            "net_count": 0,
+            "dangling_tips_remaining": 0,
+            "floating_segments_dropped": 0,
+        }
+    )
+    lbl_sum = dict(decomp.labeling_stats)
+
+    bg_items = build_background_items(
+        border_segments=bg.border_segments,
+        dotted_tracks=bg.dotted_tracks,
+        neural_outlines_used=bool(bg.neural_outlines_used),
+        default_track_subtype="dotted",
+    )
+
+    return build_layers_meta(
+        architecture="5_stage_layered_v1",
+        bg_summary=bg_sum,
+        bg_items=bg_items,
+        text_summary=txt_sum,
+        ocr_tokens=txt.tokens,
+        comp_summary=comp_sum,
+        components=decomp.labeled_components,
+        comp_elements=(lines.comp_elements if lines is not None else comp.elements),
+        plus_marks=comp.plus_marks,
+        dot_junctions=[j.to_dict() for j in comp.dot_junctions],
+        t_junctions=[j.to_dict() for j in comp.t_junctions],
+        plain_crossings=[c.to_dict() for c in comp.plain_crossings],
+        external_ports=comp.external_ports,
+        lines_summary=line_sum,
+        trace_result=(lines.trace_result if lines is not None else GraphTraceResult()),
+        labeling_summary=lbl_sum,
+        notes=decomp.notes,
+    )
+
+
+def build_tiled_layers_meta(
+    outs: Sequence[Dict[str, Any]],
+    components: Sequence[ComponentModel],
+    wire_models: Sequence[WireModel],
+    junction_models: Sequence[JunctionModel],
+    sheet_tokens: Sequence[Any],
+    notes: Sequence[TextNoteModel],
+    non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
+    topo_final: Any,
+    global_trace: GraphTraceResult,
+    RS: float,
+    R_eff: float,
+    dotted_pixels_total: int,
+    *,
+    global_dotted_tracks_native: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    global_border_segments_count: int = 0,
+    global_dotted_counts_override: Optional[Dict[str, int]] = None,
+    offset: float = _DEFAULT_GRID_OFFSET,
+    classify_category_fn: Callable[[Any], str] = classify_token_category,
+) -> Dict[str, Any]:
+    """Build exact 5-stage `meta['layers']` catalog for tiled full-sheet pipelines (pure read-only)."""
+    cat_counts: Counter[str] = Counter()
+    dir_counts: Counter[str] = Counter()
+    norm_tokens: List[_NormalizedTokenView] = []
+    for tk in sheet_tokens:
+        ntk = _normalize_token_readonly(tk, classify_fn=classify_category_fn)
+        norm_tokens.append(ntk)
+        cat_counts[ntk.category] += 1
+        dir_counts[ntk.direction] += 1
+
+    dotted_counts: Counter[str] = Counter()
+    dotted_tracks: List[Tuple[str, float, float, float]] = []
+    plus_marks: List[Dict[str, Any]] = []
+    for o in outs:
+        if global_dotted_counts_override is None:
+            for k, v in (o.get("dotted_counts") or {}).items():
+                dotted_counts[k] += int(v)
+        if global_dotted_tracks_native is None:
+            dotted_tracks.extend(o.get("dotted_tracks") or ())
+        plus_marks.extend(o.get("plus_marks") or ())
+    if global_dotted_counts_override is not None:
+        dotted_counts.update(global_dotted_counts_override)
+    if global_dotted_tracks_native is not None:
+        dotted_tracks = list(global_dotted_tracks_native)
+
+    is_neural_tracks = bool("neural_outline" in dotted_counts) or any(
+        bool(o.get("neural_outlines_used")) for o in outs
+    )
+    bg_items = build_background_items(
+        dotted_tracks=dotted_tracks,
+        non_circuit_blocks=non_circuit_blocks,
+        neural_outlines_used=is_neural_tracks,
+        default_track_subtype="outline",
+        max_tracks=400,
+    )
+
+    inv_rs = 1.0 / max(1e-6, RS)
+    inv_r = 1.0 / max(1e-6, R_eff)
+    traced_segs = [
+        TraceSegment(
+            id=i,
+            orient=("H" if w.y1 == w.y2 else "V"),
+            x1=(w.x1 - offset) * inv_rs,
+            y1=(w.y1 - offset) * inv_rs,
+            x2=(w.x2 - offset) * inv_rs,
+            y2=(w.y2 - offset) * inv_rs,
+            hw=1.2,
+            net_name=topo_final.point_to_net.get((w.x1, w.y1), ""),
+        )
+        for i, w in enumerate(wire_models)
+    ]
+    traced_juncs = [
+        TracedJunction(x=(j.x - offset) * inv_rs, y=(j.y - offset) * inv_rs, degree=3, source="fused")
+        for j in junction_models
+    ]
+    traced_cross = [
+        TracedCrossing(x=float(c.x) * inv_r, y=float(c.y) * inv_r, source=str(c.source))
+        for c in (global_trace.traced_crossings or ())
+    ]
+    trace_proxy = GraphTraceResult(
+        traced_segments=traced_segs,
+        traced_junctions=traced_juncs,
+        traced_crossings=traced_cross,
+    )
+
+    dot_juncs = [{"x": j.x, "y": j.y, "kind": "dot", "confidence": 0.9, "source": "fused"} for j in traced_juncs]
+    ext_ports = [
+        {
+            "name": c.refdes or c.value or (c.annotations or {}).get("port_label") or "",
+            "pin_number": (c.annotations or {}).get("pin_number"),
+            "edge_side": str((c.annotations or {}).get("edge_side") or "BOARD"),
+            "kind": str((c.annotations or {}).get("kind") or "ext_port"),
+            "x": float(c.source_bbox[0] + c.source_bbox[2] // 2) if c.source_bbox else float(c.x),
+            "y": float(c.source_bbox[1] + c.source_bbox[3] // 2) if c.source_bbox else float(c.y),
+            "confidence": float(c.confidence or 0.8),
+        }
+        for c in components
+        if c.type == "ext_port"
+    ]
+
+    comp_by_type = dict(Counter(c.type for c in components))
+    sws = [float(o.get("stroke_width") or 2.0) for o in outs if o.get("stroke_width")]
+    avg_sw = round(float(np.median(sws)), 2) if sws else 2.2
+    refdes_assigned = sum(1 for c in components if (c.refdes or "").strip())
+    values_assigned = sum(1 for c in components if (c.value or "").strip())
+    traced_crossings_n = len(global_trace.traced_crossings or ())
+
+    bg_summary = {
+        "dotted_pixels_masked": int(dotted_pixels_total),
+        "dotted_tracks": len(dotted_tracks),
+        "border_segments": int(global_border_segments_count),
+        "excluded_blocks": len(non_circuit_blocks),
+        "counts_by_kind": dict(dotted_counts),
+        "healed_intersections": sum(int(o.get("bg_healed", 0)) for o in outs),
+        "stroke_width": avg_sw,
+        "neural_outlines_used": is_neural_tracks,
+    }
+    txt_summary = {
+        "token_count": len(norm_tokens),
+        "text_pixels_masked": sum(int(o.get("text_pixels_masked", 0)) for o in outs),
+        "healed_intersections": sum(int(o.get("text_healed", 0)) for o in outs),
+        "counts_by_category": dict(cat_counts),
+        "counts_by_direction": dict(dir_counts),
+    }
+    comp_summary = {
+        "component_count": len(components),
+        "ground_count": len(global_trace.valid_gnd_elements or ()),
+        "components_by_type": comp_by_type,
+        "varres": int(comp_by_type.get("varres", 0)),
+        "varcap": int(comp_by_type.get("varcap", 0)),
+        "cap_plus_marks": len(plus_marks),
+        "plus_junctions_suppressed": sum(int(o.get("plus_junctions_suppressed", 0)) for o in outs),
+        "dot_junctions": len(dot_juncs),
+        "t_junctions": 0,
+        "plain_crossings": traced_crossings_n,
+        "external_ports": len(ext_ports),
+        "vision_active": True,
+    }
+    lines_summary = {
+        "wire_count": len(wire_models),
+        "traced_segments": len(global_trace.traced_segments or ()),
+        "traced_junctions": len(global_trace.traced_junctions or ()),
+        "traced_crossings": traced_crossings_n,
+        "schematic_junctions": len(junction_models),
+        "net_count": len(topo_final.nets),
+        "dangling_tips_remaining": 0,
+        "floating_segments_dropped": 0,
+    }
+    lbl_summary = {
+        "refdes_assigned": refdes_assigned,
+        "labeled_refdes": refdes_assigned,
+        "unlabeled_refdes": max(0, len(components) - refdes_assigned),
+        "values_assigned": values_assigned,
+        "tokens_used": sum(1 for t in norm_tokens if t.assigned_element_id is not None),
+        "tokens_total": len(norm_tokens),
+        "part_numbers_assigned": sum(1 for c in components if c.part_number),
+        "notes_emitted": len(notes),
+    }
+
+    return build_layers_meta(
+        architecture="5_stage_layered_global",
+        bg_summary=bg_summary,
+        bg_items=bg_items,
+        text_summary=txt_summary,
+        ocr_tokens=norm_tokens,
+        comp_summary=comp_summary,
+        components=components,
+        comp_elements=[],
+        plus_marks=plus_marks,
+        dot_junctions=dot_juncs,
+        t_junctions=[],
+        plain_crossings=[
+            {"x": c.x, "y": c.y, "kind": "crossing", "confidence": 0.9, "source": c.source}
+            for c in traced_cross
+        ],
+        external_ports=ext_ports,
+        lines_summary=lines_summary,
+        trace_result=trace_proxy,
+        labeling_summary=lbl_summary,
+        notes=notes,
+    )
