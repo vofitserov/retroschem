@@ -1,84 +1,50 @@
 """
-Lazy-loaded Unified Training Data Browser catalog & image server.
-
-Serves ALL RetroSchem training datasets under `training/` via the unified
-`training/catalog.json` index (with transparent live-scan fallback for isolated
-test fixtures), strictly separating:
-  - `origin == "real"`      — scanned vintage schematics (Pioneer, Yamaha, Toshiba; 14 models)
-  - `origin == "synthetic"` — Gemini AI-generated IC tiles + procedural 26-class pose & 5-class text tiles
+Lazy-loaded Unified Training Data Browser catalog: dataset/brand/split discovery,
+on-demand per-tile hydration, summary aggregation, filtering, pagination, and
+item detail assembly.
 
 Design invariants:
-- Pure Python stdlib at module import time (plus header-only parsers from
-  `backend.fullres_previews`). NEVER scans disk, reads manifests/images, or
-  imports `training.*` / `cv2` / `numpy` / `backend.vision_model` at import
-  or FastAPI startup.
-- Lazily loads `training/catalog.json` on the first `/api/training-data/*`
-  request under a thread-safe double-checked lock (~50ms cold for 5,300+ tiles),
-  hydrating full per-tile boxes/keypoints/OCR tokens on demand.
-- Strict path traversal protection: rejects `..`, `/`, `\\`, and verifies every
-  resolved path satisfies `resolved.is_relative_to(training_root)`.
-- Bounded LRU memory cache (256 entries) for fast JPEG thumbnails (`thumb=64..1200`),
-  and exact pass-through original bytes when `thumb=0`.
+- Pure Python stdlib at module import time (plus lightweight `.errors`, `.editor`,
+  and `.images`). NEVER scans disk, reads manifests/images, or imports
+  `training.*` / `cv2` / `numpy` / `backend.vision_model` at import or startup.
+- Lazily loads `training/catalog.json` on the first request under a thread-safe
+  double-checked lock (~50ms cold for 5,300+ tiles), hydrating full per-tile
+  boxes/keypoints/OCR tokens on demand.
 """
 
 from __future__ import annotations
 
-import base64
 import json
-import math
-import os
 import re
-import tempfile
 import threading
-import time
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import quote
 
-from .fullres_previews import VALID_LAYERS, parse_jpeg_dimensions, parse_png_dimensions
-
-SUPPORTED_FULLRES_LAYERS: Tuple[str, ...] = VALID_LAYERS
-
-
-class InvalidItemIdError(ValueError):
-    """Raised when an item_id is malformed or contains path traversal characters."""
-
-
-class InvalidVariantError(ValueError):
-    """Raised when an image variant query parameter is unsupported."""
-
-
-class InvalidLayerError(ValueError):
-    """Raised when a full-resolution conversion layer name is unsupported."""
-
-
-class TrainingItemNotFoundError(KeyError):
-    """Raised when a dataset or tile item_id does not exist in the catalog."""
-
-
-class OverlayNotFoundError(FileNotFoundError):
-    """Raised when an optional overlay image (pass1/pass2) is unavailable for a tile."""
-
-
-class InvalidLabelDataError(ValueError):
-    """Raised when a label save payload fails schema, class, or coordinate validation."""
-
-
-class BackupNotFoundError(FileNotFoundError):
-    """Raised when revert is requested for a tile that has no .bak backup file."""
-
-
-_DEFAULT_TRAINING_ROOT = Path(__file__).resolve().parent.parent / "training"
-_DEFAULT_WEIGHTS_DIR = Path(__file__).resolve().parent / "vision_model" / "weights"
-_MODEL_SIG_FILES: Tuple[str, ...] = (
-    "registry.json",
-    "yolov11n_pose_circuit.onnx",
-    "yolov11n_text_circuit.onnx",
-    "electronics_ocr.onnx",
-    "electronics_ocr.json",
+from .editor import (
+    _backup_path_for,
+    _clamp01,
+    _clean_str,
+    persist_item_labels,
+    restore_item_backups,
+    validate_save_payload,
 )
+from .errors import (
+    InvalidItemIdError,
+    InvalidLabelDataError,
+    TrainingItemNotFoundError,
+)
+from .images import (
+    _DEFAULT_WEIGHTS_DIR,
+    TileImageCache,
+    _read_image_dimensions_header,
+    normalize_image_variant,
+    resolve_variant_image_path,
+)
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+_DEFAULT_TRAINING_ROOT = _BACKEND_DIR.parent / "training"
 
 _DATASET_META: Dict[str, Dict[str, Any]] = {
     # --- Real-schematic datasets (origin="real") ---
@@ -217,149 +183,15 @@ _TEXT_CLASS_ID_TO_NAME: Dict[int, str] = {
     4: "text_prose",
 }
 
-_VALID_VARIANTS: Tuple[str, ...] = ("raw", "pass1", "pass2")
-
 _SAFE_DATASET_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _SAFE_TILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_SAFE_PORT_KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-
-_EXTENDED_GEMINI_CLASSES: Tuple[str, ...] = (
-    "varres",
-    "varcap",
-    "potentiometer",
-    "trimmer",
-    "switch",
-    "relay",
-    "fuse",
-    "crystal",
-    "filter",
-    "ceramic_filter",
-    "led",
-    "lamp",
-    "connector",
-    "jack",
-    "speaker",
-    "meter",
-    "tube",
-    "triac",
-    "scr",
-    "varactor",
-    "thermistor",
-    "photoresistor",
-    "optocoupler",
-    "testpoint",
-    "battery",
-    "unknown",
-)
-
-_VALID_EDGE_SIDES: Set[str] = {
-    "",
-    "PORT",
-    "L",
-    "R",
-    "T",
-    "B",
-    "LEFT",
-    "RIGHT",
-    "TOP",
-    "BOTTOM",
-    "BOARD",
-}
-
-_EXT_TO_MIME: Dict[str, str] = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-}
 
 
 def _get_vision_schema() -> Tuple[Tuple[str, ...], Dict[int, str], Dict[str, Tuple[str, ...]]]:
     """Lazily import canonical YOLO-pose schema on first catalog access."""
-    from .vision_model.schema import CLASS_NAMES, CLASS_PIN_NAMES, ID_TO_CLASS
+    from ..vision_model.schema import CLASS_NAMES, CLASS_PIN_NAMES, ID_TO_CLASS
 
     return CLASS_NAMES, ID_TO_CLASS, CLASS_PIN_NAMES
-
-
-def _get_cv2():
-    import cv2
-
-    return cv2
-
-
-def _get_np():
-    import numpy as np
-
-    return np
-
-
-def _compute_model_signature(weights_dir: Optional[Path] = None) -> str:
-    """Stat-only signature of active ONNX weights & registry.json for cache auto-invalidation."""
-    wdir = weights_dir if weights_dir is not None else _DEFAULT_WEIGHTS_DIR
-    parts: List[str] = []
-    for fname in _MODEL_SIG_FILES:
-        fpath = wdir / fname
-        try:
-            st = os.stat(fpath)
-            parts.append(f"{fname}:{st.st_mtime_ns}:{st.st_size}")
-        except OSError:
-            parts.append(f"{fname}:missing")
-    for env_key in ("YOLO_TEXT_WEIGHTS", "ELECTRONICS_OCR_WEIGHTS"):
-        env_val = os.environ.get(env_key, "").strip()
-        if env_val:
-            try:
-                st = os.stat(env_val)
-                parts.append(f"{env_key}={env_val}:{st.st_mtime_ns}:{st.st_size}")
-            except OSError:
-                parts.append(f"{env_key}={env_val}:missing")
-    return "|".join(parts)
-
-
-def _read_image_dimensions_header(path: Path) -> Tuple[int, int]:
-    """Read (width, height) from PNG IHDR or JPEG SOF header without decoding pixels."""
-    try:
-        with open(path, "rb") as fh:
-            head = fh.read(65536)
-    except OSError:
-        return (0, 0)
-
-    dims = parse_png_dimensions(head)
-    if dims is not None:
-        return dims
-
-    dims = parse_jpeg_dimensions(head)
-    if dims is not None:
-        return dims
-
-    # Rare fallback: JPEG with large EXIF/APP segment exceeding 64 KB
-    if head[:2] == b"\xff\xd8":
-        try:
-            dims = parse_jpeg_dimensions(path.read_bytes())
-            if dims is not None:
-                return dims
-        except OSError:
-            pass
-    return (0, 0)
-
-
-def _detect_mime(path: Path, raw_bytes: bytes) -> str:
-    if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
-        return "image/png"
-    if raw_bytes[:2] == b"\xff\xd8":
-        return "image/jpeg"
-    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
-        return "image/webp"
-    return _EXT_TO_MIME.get(path.suffix.lower(), "application/octet-stream")
-
-
-def _clean_str(val: Any) -> Optional[str]:
-    if val is None:
-        return None
-    s = str(val).strip()
-    if not s or s.lower() == "null":
-        return None
-    return s
 
 
 def _dedupe_preserve(items: Sequence[Optional[str]]) -> List[str]:
@@ -373,23 +205,9 @@ def _dedupe_preserve(items: Sequence[Optional[str]]) -> List[str]:
     return out
 
 
-def _clamp01(val: float) -> float:
-    if val < 0.0:
-        return 0.0
-    if val > 1.0:
-        return 1.0
-    return val
-
-
-def _is_finite_number(val: Any) -> bool:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        return False
-    return math.isfinite(float(val))
-
-
-def _backup_path_for(path: Path) -> Path:
-    return path.with_name(f"{path.name}.bak")
-
+# ---------------------------------------------------------------------------
+# Per-tile annotation parsers (YOLO-pose, Gemini JSON, OCR, YOLO-text, ports)
+# ---------------------------------------------------------------------------
 
 def _parse_yolo_pose_txt(
     raw_txt: str,
@@ -786,6 +604,10 @@ def _parse_external_ports(
     return out
 
 
+# ---------------------------------------------------------------------------
+# Tile record & TrainingDataCatalog
+# ---------------------------------------------------------------------------
+
 @dataclass
 class _TileRecord:
     item_id: str
@@ -942,13 +764,18 @@ class TrainingDataCatalog:
         self._id_to_class: Dict[int, str] = {}
         self._class_pin_names: Dict[str, Tuple[str, ...]] = {}
 
-        self._thumb_lock = threading.Lock()
-        self._thumb_cache: "OrderedDict[Tuple[str, str, int], Tuple[bytes, int, int]]" = OrderedDict()
-
-        self._layer_cache_lock = threading.Lock()
-        self._layer_cache: "OrderedDict[Tuple[str, int, str], Dict[str, Any]]" = OrderedDict()
-        self._layer_item_locks_guard = threading.Lock()
-        self._layer_item_locks: Dict[str, threading.Lock] = {}
+        self._image_cache = TileImageCache(
+            max_thumb_cache=self._max_thumb_cache,
+            max_layer_cache=self._max_layer_cache,
+            weights_dir=self._weights_dir,
+        )
+        # Preserve direct cache/lock attributes referenced by existing callers & tests
+        self._thumb_lock = self._image_cache.thumb_lock
+        self._thumb_cache = self._image_cache.thumb_cache
+        self._layer_cache_lock = self._image_cache.layer_cache_lock
+        self._layer_cache = self._image_cache.layer_cache
+        self._layer_item_locks_guard = self._image_cache.layer_item_locks_guard
+        self._layer_item_locks = self._image_cache.layer_item_locks
 
     @property
     def is_loaded(self) -> bool:
@@ -964,12 +791,7 @@ class TrainingDataCatalog:
             self._catalog_generated_at = None
             self._catalog_source = "unloaded"
             self._training_root = None
-        with self._thumb_lock:
-            self._thumb_cache.clear()
-        with self._layer_cache_lock:
-            self._layer_cache.clear()
-        with self._layer_item_locks_guard:
-            self._layer_item_locks.clear()
+        self._image_cache.clear()
 
     # ------------------------------------------------------------------
     # Path safety helpers
@@ -985,26 +807,6 @@ class TrainingDataCatalog:
         if ".." in norm.split("/"):
             return None
         return self._training_root / norm
-
-    def _safe_resolve(self, dataset_dir: Path, raw_path: Optional[str]) -> Optional[Path]:
-        """Resolve a manifest-relative path strictly inside `self._training_root`."""
-        if not raw_path or self._training_root is None:
-            return None
-        norm = str(raw_path).strip().replace("\\", "/")
-        if not norm or "\x00" in norm or norm.startswith("/"):
-            return None
-        parts = Path(norm).parts
-        if ".." in parts:
-            return None
-
-        if norm.startswith("training/"):
-            candidate = (self._training_root / norm[len("training/"):]).resolve()
-        else:
-            candidate = (dataset_dir / norm).resolve()
-
-        if not candidate.is_relative_to(self._training_root):
-            return None
-        return candidate
 
     def _validate_item_id(self, item_id: str) -> Tuple[str, str]:
         """Strictly validate `<dataset>:<tile_id>` and reject any traversal or invalid syntax."""
@@ -1244,10 +1046,20 @@ class TrainingDataCatalog:
             self._loaded = True
             return self._get_or_build_summary_unlocked("all")
 
-    def _ensure_hydrated_unlocked(self, rec: _TileRecord, *, force: bool = False) -> None:
-        """Load full per-tile YOLO/Gemini/OCR/Port details from disk on demand."""
-        if rec.details_loaded and not force:
-            return
+    def _read_tile_disk_annotations_unlocked(
+        self,
+        rec: _TileRecord,
+    ) -> Tuple[
+        str,
+        List[Dict[str, Any]],
+        List[Dict[str, Any]],
+        List[Dict[str, Any]],
+        List[Dict[str, Any]],
+        str,
+        Optional[Dict[str, int]],
+        str,
+    ]:
+        """Read and parse YOLO/Gemini/OCR/Port annotation files for `rec` strictly within training_root."""
         assert self._training_root is not None
 
         if rec.width <= 0 or rec.height <= 0:
@@ -1322,6 +1134,31 @@ class TrainingDataCatalog:
             if eff_ports_raw
             else []
         )
+        return (
+            raw_yolo_txt,
+            yolo_labels,
+            gemini_objects,
+            external_ports,
+            ocr_tokens,
+            audit_summary,
+            audit_stats,
+            notes,
+        )
+
+    def _ensure_hydrated_unlocked(self, rec: _TileRecord, *, force: bool = False) -> None:
+        """Load full per-tile YOLO/Gemini/OCR/Port details from disk on demand."""
+        if rec.details_loaded and not force:
+            return
+        (
+            raw_yolo_txt,
+            yolo_labels,
+            gemini_objects,
+            external_ports,
+            ocr_tokens,
+            audit_summary,
+            audit_stats,
+            notes,
+        ) = self._read_tile_disk_annotations_unlocked(rec)
 
         # Recompute counts & searchable metadata cleanly from hydrated disk state
         raw_counts: Dict[str, int] = {}
@@ -1572,7 +1409,7 @@ class TrainingDataCatalog:
         return cached
 
     # ------------------------------------------------------------------
-    # Public API
+    # Public catalog query API
     # ------------------------------------------------------------------
 
     def get_summary(self, *, origin: Optional[str] = None) -> Dict[str, Any]:
@@ -1673,526 +1510,6 @@ class TrainingDataCatalog:
     # Label editing, one-time backup, atomic persistence & revert
     # ------------------------------------------------------------------
 
-    def _verify_within_root(self, path: Path) -> Path:
-        assert self._training_root is not None
-        if ".." in path.parts:
-            raise InvalidItemIdError(f"Path traversal rejected: {path}")
-        parent_resolved = path.parent.resolve()
-        if not parent_resolved.is_relative_to(self._training_root):
-            raise InvalidItemIdError("Target directory escapes training root")
-        if path.exists() or path.is_symlink():
-            if not path.resolve().is_relative_to(self._training_root):
-                raise InvalidItemIdError("Target path escapes training root")
-        resolved = path.resolve()
-        if not resolved.is_relative_to(self._training_root):
-            raise InvalidItemIdError("Resolved path escapes training root")
-        return resolved
-
-    def _atomic_write_bytes(self, target: Path, data: bytes) -> None:
-        self._verify_within_root(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Re-verify after mkdir in case parent was created or traversed
-        self._verify_within_root(target)
-        tmp_path: Optional[Path] = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=str(target.parent),
-                prefix=f".{target.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as fh:
-                tmp_path = Path(fh.name)
-                fh.write(data)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(str(tmp_path), str(target))
-            tmp_path = None
-        finally:
-            if tmp_path is not None and tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
-
-    def _ensure_backup_once(self, target: Path, fallback_original: bytes = b"") -> None:
-        """Create a one-time `.bak` sibling backup before the first edit to `target`."""
-        self._verify_within_root(target)
-        bak_path = _backup_path_for(target)
-        self._verify_within_root(bak_path)
-        if bak_path.exists():
-            return
-        original_bytes = target.read_bytes() if target.is_file() else fallback_original
-        self._atomic_write_bytes(bak_path, original_bytes)
-
-    def _serialize_yolo_boxes(
-        self,
-        raw_boxes: Any,
-        width: int,
-        height: int,
-    ) -> str:
-        if not isinstance(raw_boxes, list):
-            raise InvalidLabelDataError("'yolo_boxes' must be a list")
-
-        class_to_id = {name: idx for idx, name in enumerate(self._class_names)}
-        wf = float(width) if width > 0 else 0.0
-        hf = float(height) if height > 0 else 0.0
-        lines: List[str] = []
-
-        for idx, box in enumerate(raw_boxes):
-            if not isinstance(box, dict):
-                raise InvalidLabelDataError(f"yolo_boxes[{idx}] must be an object")
-
-            # 1. Validate class name / class_id against canonical 0..19 schema
-            raw_cls = box.get("cls")
-            raw_cid = box.get("class_id")
-            if raw_cls is not None:
-                if not isinstance(raw_cls, str) or not raw_cls.strip():
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: invalid class name {raw_cls!r}")
-                cname = raw_cls.strip().lower()
-                if cname not in class_to_id:
-                    raise InvalidLabelDataError(
-                        f"yolo_boxes[{idx}]: unknown YOLO class {raw_cls!r}; expected one of {self._class_names}"
-                    )
-                cid = class_to_id[cname]
-                if raw_cid is not None:
-                    if isinstance(raw_cid, bool) or not isinstance(raw_cid, int):
-                        raise InvalidLabelDataError(f"yolo_boxes[{idx}]: invalid class_id {raw_cid!r}")
-                    if raw_cid != cid:
-                        raise InvalidLabelDataError(
-                            f"yolo_boxes[{idx}]: class_id {raw_cid} mismatches cls {cname!r} ({cid})"
-                        )
-            elif raw_cid is not None:
-                if isinstance(raw_cid, bool) or not isinstance(raw_cid, int) or raw_cid not in self._id_to_class:
-                    raise InvalidLabelDataError(
-                        f"yolo_boxes[{idx}]: class_id {raw_cid!r} out of range 0..{len(self._class_names) - 1}"
-                    )
-                cid = raw_cid
-                cname = self._id_to_class[cid]
-            else:
-                raise InvalidLabelDataError(f"yolo_boxes[{idx}]: missing 'cls' or 'class_id'")
-
-            # 2. Validate and clamp normalized bbox (cx, cy, w, h) to [0, 1]
-            cx = cy = bw = bh = None
-            if all(k in box and box[k] is not None for k in ("cx", "cy", "w", "h")):
-                vals = [box["cx"], box["cy"], box["w"], box["h"]]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite bbox coordinates")
-                cx_in, cy_in, bw_in, bh_in = (float(v) for v in vals)
-                if not (0.0 <= cx_in <= 1.0 and 0.0 <= cy_in <= 1.0 and 0.0 < bw_in <= 1.0 and 0.0 < bh_in <= 1.0):
-                    raise InvalidLabelDataError(
-                        f"yolo_boxes[{idx}]: normalized bbox (cx,cy,w,h)=({cx_in},{cy_in},{bw_in},{bh_in}) out of range"
-                    )
-                if "x" in box and box["x"] is not None:
-                    if not _is_finite_number(box["x"]) or not (0.0 <= float(box["x"]) <= 1.0):
-                        raise InvalidLabelDataError(f"yolo_boxes[{idx}]: x coordinate out of [0, 1]")
-                if "y" in box and box["y"] is not None:
-                    if not _is_finite_number(box["y"]) or not (0.0 <= float(box["y"]) <= 1.0):
-                        raise InvalidLabelDataError(f"yolo_boxes[{idx}]: y coordinate out of [0, 1]")
-                x0 = _clamp01(cx_in - 0.5 * bw_in)
-                x1 = _clamp01(cx_in + 0.5 * bw_in)
-                y0 = _clamp01(cy_in - 0.5 * bh_in)
-                y1 = _clamp01(cy_in + 0.5 * bh_in)
-                bw = x1 - x0
-                bh = y1 - y0
-                cx = 0.5 * (x0 + x1)
-                cy = 0.5 * (y0 + y1)
-            elif all(k in box and box[k] is not None for k in ("x", "y", "w", "h")):
-                vals = [box["x"], box["y"], box["w"], box["h"]]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite x/y/w/h coordinates")
-                nx_in, ny_in, nw_in, nh_in = (float(v) for v in vals)
-                if not (0.0 <= nx_in <= 1.0 and 0.0 <= ny_in <= 1.0 and 0.0 < nw_in <= 1.0 and 0.0 < nh_in <= 1.0):
-                    raise InvalidLabelDataError(
-                        f"yolo_boxes[{idx}]: normalized bbox (x,y,w,h)=({nx_in},{ny_in},{nw_in},{nh_in}) out of range"
-                    )
-                x0 = _clamp01(nx_in)
-                y0 = _clamp01(ny_in)
-                x1 = _clamp01(nx_in + nw_in)
-                y1 = _clamp01(ny_in + nh_in)
-                bw = x1 - x0
-                bh = y1 - y0
-                cx = 0.5 * (x0 + x1)
-                cy = 0.5 * (y0 + y1)
-            elif isinstance(box.get("norm_bbox"), list) and len(box["norm_bbox"]) == 4:
-                vals = box["norm_bbox"]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite norm_bbox")
-                nx_in, ny_in, nw_in, nh_in = (float(v) for v in vals)
-                if not (0.0 <= nx_in <= 1.0 and 0.0 <= ny_in <= 1.0 and 0.0 < nw_in <= 1.0 and 0.0 < nh_in <= 1.0):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: norm_bbox out of [0, 1]")
-                x0 = _clamp01(nx_in)
-                y0 = _clamp01(ny_in)
-                x1 = _clamp01(nx_in + nw_in)
-                y1 = _clamp01(ny_in + nh_in)
-                bw = x1 - x0
-                bh = y1 - y0
-                cx = 0.5 * (x0 + x1)
-                cy = 0.5 * (y0 + y1)
-            elif isinstance(box.get("bbox"), list) and len(box["bbox"]) == 4:
-                vals = box["bbox"]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite bbox")
-                cx_in, cy_in, bw_in, bh_in = (float(v) for v in vals)
-                if not (0.0 <= cx_in <= 1.0 and 0.0 <= cy_in <= 1.0 and 0.0 < bw_in <= 1.0 and 0.0 < bh_in <= 1.0):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: bbox out of [0, 1]")
-                x0 = _clamp01(cx_in - 0.5 * bw_in)
-                x1 = _clamp01(cx_in + 0.5 * bw_in)
-                y0 = _clamp01(cy_in - 0.5 * bh_in)
-                y1 = _clamp01(cy_in + 0.5 * bh_in)
-                bw = x1 - x0
-                bh = y1 - y0
-                cx = 0.5 * (x0 + x1)
-                cy = 0.5 * (y0 + y1)
-            elif isinstance(box.get("px_bbox"), list) and len(box["px_bbox"]) == 4 and wf > 0 and hf > 0:
-                vals = box["px_bbox"]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite px_bbox")
-                px0, py0, pbw, pbh = (float(v) for v in vals)
-                if not (0.0 <= px0 <= wf and 0.0 <= py0 <= hf and 0.0 < pbw <= wf and 0.0 < pbh <= hf):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: px_bbox out of image bounds")
-                x0 = _clamp01(px0 / wf)
-                y0 = _clamp01(py0 / hf)
-                x1 = _clamp01((px0 + pbw) / wf)
-                y1 = _clamp01((py0 + pbh) / hf)
-                bw = x1 - x0
-                bh = y1 - y0
-                cx = 0.5 * (x0 + x1)
-                cy = 0.5 * (y0 + y1)
-            else:
-                raise InvalidLabelDataError(
-                    f"yolo_boxes[{idx}]: missing valid bbox ((cx,cy,w,h), (x,y,w,h), norm_bbox, bbox, or px_bbox)"
-                )
-
-            if bw <= 0.0 or bh <= 0.0:
-                raise InvalidLabelDataError(f"yolo_boxes[{idx}]: clamped bounding box has zero area")
-
-            cx = _clamp01(cx)
-            cy = _clamp01(cy)
-            bw = _clamp01(bw)
-            bh = _clamp01(bh)
-
-            # 3. Validate up to 4 keypoints (x, y, vis in {0, 1, 2})
-            slots: List[Tuple[float, float, int]] = [(0.0, 0.0, 0)] * 4
-            raw_kps = box.get("keypoints")
-            if raw_kps is not None:
-                if not isinstance(raw_kps, list):
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: keypoints must be a list")
-                if len(raw_kps) > 4:
-                    raise InvalidLabelDataError(f"yolo_boxes[{idx}]: at most 4 keypoints allowed, got {len(raw_kps)}")
-
-                pin_names = self._class_pin_names.get(cname, ())
-                used_slots: Set[int] = set()
-                for seq_i, kp in enumerate(raw_kps):
-                    if isinstance(kp, (list, tuple)) and len(kp) == 3:
-                        kx_raw, ky_raw, kvis_raw = kp
-                        slot = seq_i
-                    elif isinstance(kp, dict):
-                        kx_raw = kp.get("x", 0.0)
-                        ky_raw = kp.get("y", 0.0)
-                        kvis_raw = kp.get("vis", 2)
-                        raw_slot = kp.get("slot")
-                        if raw_slot is not None:
-                            if isinstance(raw_slot, bool) or not isinstance(raw_slot, int):
-                                raise InvalidLabelDataError(f"yolo_boxes[{idx}]: invalid keypoint slot {raw_slot!r}")
-                            slot = raw_slot
-                        else:
-                            kname = _clean_str(kp.get("name"))
-                            if kname and kname in pin_names:
-                                slot = pin_names.index(kname)
-                            else:
-                                slot = seq_i
-                                while slot in used_slots and slot < 4:
-                                    slot += 1
-                    else:
-                        raise InvalidLabelDataError(f"yolo_boxes[{idx}]: invalid keypoint entry at {seq_i}")
-
-                    if slot < 0 or slot >= 4 or slot in used_slots:
-                        raise InvalidLabelDataError(f"yolo_boxes[{idx}]: invalid or duplicate keypoint slot {slot}")
-
-                    if isinstance(kvis_raw, bool) or not isinstance(kvis_raw, int) or kvis_raw not in (0, 1, 2):
-                        raise InvalidLabelDataError(
-                            f"yolo_boxes[{idx}]: keypoint visibility must be 0, 1, or 2; got {kvis_raw!r}"
-                        )
-                    kvis = int(kvis_raw)
-                    if kvis == 0:
-                        if kx_raw is not None and not _is_finite_number(kx_raw):
-                            raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite keypoint x")
-                        if ky_raw is not None and not _is_finite_number(ky_raw):
-                            raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite keypoint y")
-                        slots[slot] = (0.0, 0.0, 0)
-                    else:
-                        if not _is_finite_number(kx_raw) or not _is_finite_number(ky_raw):
-                            raise InvalidLabelDataError(f"yolo_boxes[{idx}]: non-finite keypoint coords")
-                        kx = float(kx_raw)
-                        ky = float(ky_raw)
-                        if not (0.0 <= kx <= 1.0 and 0.0 <= ky <= 1.0):
-                            raise InvalidLabelDataError(
-                                f"yolo_boxes[{idx}]: keypoint ({kx}, {ky}) out of [0, 1] range"
-                            )
-                        slots[slot] = (_clamp01(kx), _clamp01(ky), kvis)
-                    used_slots.add(slot)
-
-            kpt_str = " ".join(f"{kx:.6f} {ky:.6f} {kv}" for kx, ky, kv in slots)
-            lines.append(f"{cid} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f} {kpt_str}")
-
-        return ("\n".join(lines) + "\n") if lines else ""
-
-    def _serialize_gemini_objects(
-        self,
-        raw_objects: Any,
-        existing_data: Dict[str, Any],
-        dataset: str,
-        width: int,
-        height: int,
-    ) -> List[Dict[str, Any]]:
-        if not isinstance(raw_objects, list):
-            raise InvalidLabelDataError("'gemini_objects' must be a list")
-
-        valid_classes = set(self._class_names) | set(_EXTENDED_GEMINI_CLASSES)
-        wf = float(width) if width > 0 else 0.0
-        hf = float(height) if height > 0 else 0.0
-
-        # Preserve existing schema convention (0..1 x0/y0/x1/y1 vs 0..1000 xmin/ymin/xmax/ymax)
-        existing_objs = existing_data.get("objects")
-        use_unit_xyxy: Optional[bool] = None
-        if isinstance(existing_objs, list):
-            for ex in existing_objs:
-                if isinstance(ex, dict):
-                    if all(k in ex for k in ("x0", "y0", "x1", "y1")):
-                        use_unit_xyxy = True
-                        break
-                    if all(k in ex for k in ("xmin", "ymin", "xmax", "ymax")):
-                        use_unit_xyxy = False
-                        break
-        if use_unit_xyxy is None:
-            use_unit_xyxy = dataset == "gemini_ic_tiles"
-
-        out_objs: List[Dict[str, Any]] = []
-        for idx, obj in enumerate(raw_objects):
-            if not isinstance(obj, dict):
-                raise InvalidLabelDataError(f"gemini_objects[{idx}] must be an object")
-
-            raw_cls = obj.get("cls")
-            raw_type = obj.get("type")
-            cls_str = _clean_str(raw_cls)
-            type_str = _clean_str(raw_type)
-            if cls_str and type_str and cls_str.lower() != type_str.lower():
-                raise InvalidLabelDataError(
-                    f"gemini_objects[{idx}]: conflicting 'cls' ({cls_str!r}) and 'type' ({type_str!r})"
-                )
-            cname = (cls_str or type_str or "").lower()
-            if not cname or cname not in valid_classes:
-                raise InvalidLabelDataError(f"gemini_objects[{idx}]: invalid class/type {cname!r}")
-
-            # Parse bbox from norm_bbox, bbox, x0/y0/x1/y1, xmin/ymin/xmax/ymax, or px_bbox
-            nx0 = ny0 = nx1 = ny1 = None
-            bbox_val = obj.get("bbox")
-            if isinstance(obj.get("norm_bbox"), list) and len(obj["norm_bbox"]) == 4:
-                vals = obj["norm_bbox"]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite norm_bbox")
-                bx, by, bw, bh = (float(v) for v in vals)
-                if not (0.0 <= bx <= 1.0 and 0.0 <= by <= 1.0 and 0.0 < bw <= 1.0 and 0.0 < bh <= 1.0):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: norm_bbox out of [0, 1]")
-                nx0, ny0 = _clamp01(bx), _clamp01(by)
-                nx1, ny1 = _clamp01(bx + bw), _clamp01(by + bh)
-            elif isinstance(bbox_val, list) and len(bbox_val) == 4:
-                if not all(_is_finite_number(v) for v in bbox_val):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite bbox")
-                bx, by, bw, bh = (float(v) for v in bbox_val)
-                if not (0.0 <= bx <= 1.0 and 0.0 <= by <= 1.0 and 0.0 < bw <= 1.0 and 0.0 < bh <= 1.0):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: bbox out of [0, 1]")
-                nx0, ny0 = _clamp01(bx), _clamp01(by)
-                nx1, ny1 = _clamp01(bx + bw), _clamp01(by + bh)
-            elif isinstance(bbox_val, dict):
-                if all(k in bbox_val for k in ("x", "y", "w", "h")):
-                    vals = [bbox_val["x"], bbox_val["y"], bbox_val["w"], bbox_val["h"]]
-                    if not all(_is_finite_number(v) for v in vals):
-                        raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite bbox")
-                    bx, by, bw, bh = (float(v) for v in vals)
-                    if not (0.0 <= bx <= 1.0 and 0.0 <= by <= 1.0 and 0.0 < bw <= 1.0 and 0.0 < bh <= 1.0):
-                        raise InvalidLabelDataError(f"gemini_objects[{idx}]: bbox out of [0, 1]")
-                    nx0, ny0 = _clamp01(bx), _clamp01(by)
-                    nx1, ny1 = _clamp01(bx + bw), _clamp01(by + bh)
-                elif all(k in bbox_val for k in ("x0", "y0", "x1", "y1")):
-                    vals = [bbox_val["x0"], bbox_val["y0"], bbox_val["x1"], bbox_val["y1"]]
-                    if not all(_is_finite_number(v) for v in vals):
-                        raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite bbox")
-                    nx0, ny0, nx1, ny1 = (float(v) for v in vals)
-                    if not (0.0 <= nx0 <= 1.0 and 0.0 <= ny0 <= 1.0 and 0.0 <= nx1 <= 1.0 and 0.0 <= ny1 <= 1.0):
-                        raise InvalidLabelDataError(f"gemini_objects[{idx}]: bbox x0/y0/x1/y1 out of [0, 1]")
-                elif all(k in bbox_val for k in ("xmin", "ymin", "xmax", "ymax")):
-                    vals = [bbox_val["xmin"], bbox_val["ymin"], bbox_val["xmax"], bbox_val["ymax"]]
-                    if not all(_is_finite_number(v) for v in vals):
-                        raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite bbox")
-                    x0m, y0m, x1m, y1m = (float(v) for v in vals)
-                    if not (0.0 <= x0m <= 1000.0 and 0.0 <= y0m <= 1000.0 and 0.0 <= x1m <= 1000.0 and 0.0 <= y1m <= 1000.0):
-                        raise InvalidLabelDataError(f"gemini_objects[{idx}]: bbox xmin/ymin/xmax/ymax out of [0, 1000]")
-                    nx0, ny0, nx1, ny1 = x0m / 1000.0, y0m / 1000.0, x1m / 1000.0, y1m / 1000.0
-                else:
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: invalid bbox dict")
-            elif all(k in obj and obj[k] is not None for k in ("x0", "y0", "x1", "y1")):
-                vals = [obj["x0"], obj["y0"], obj["x1"], obj["y1"]]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite x0/y0/x1/y1")
-                nx0, ny0, nx1, ny1 = (float(v) for v in vals)
-                if not (0.0 <= nx0 <= 1.0 and 0.0 <= ny0 <= 1.0 and 0.0 <= nx1 <= 1.0 and 0.0 <= ny1 <= 1.0):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: x0/y0/x1/y1 out of [0, 1]")
-            elif all(k in obj and obj[k] is not None for k in ("xmin", "ymin", "xmax", "ymax")):
-                vals = [obj["xmin"], obj["ymin"], obj["xmax"], obj["ymax"]]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite xmin/ymin/xmax/ymax")
-                x0m, y0m, x1m, y1m = (float(v) for v in vals)
-                if not (0.0 <= x0m <= 1000.0 and 0.0 <= y0m <= 1000.0 and 0.0 <= x1m <= 1000.0 and 0.0 <= y1m <= 1000.0):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: xmin/ymin/xmax/ymax out of [0, 1000]")
-                nx0, ny0, nx1, ny1 = x0m / 1000.0, y0m / 1000.0, x1m / 1000.0, y1m / 1000.0
-            elif isinstance(obj.get("px_bbox"), list) and len(obj["px_bbox"]) == 4 and wf > 0 and hf > 0:
-                vals = obj["px_bbox"]
-                if not all(_is_finite_number(v) for v in vals):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: non-finite px_bbox")
-                px0, py0, pbw, pbh = (float(v) for v in vals)
-                if not (0.0 <= px0 <= wf and 0.0 <= py0 <= hf and 0.0 < pbw <= wf and 0.0 < pbh <= hf):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: px_bbox out of image bounds")
-                nx0, ny0 = _clamp01(px0 / wf), _clamp01(py0 / hf)
-                nx1, ny1 = _clamp01((px0 + pbw) / wf), _clamp01((py0 + pbh) / hf)
-            else:
-                raise InvalidLabelDataError(f"gemini_objects[{idx}]: missing valid bbox")
-
-            if nx1 <= nx0 or ny1 <= ny0:
-                raise InvalidLabelDataError(f"gemini_objects[{idx}]: bounding box must have positive width and height")
-
-            refdes = _clean_str(obj.get("refdes"))
-            value = _clean_str(obj.get("value"))
-            part_number = _clean_str(obj.get("part_number"))
-            notes = _clean_str(obj.get("notes"))
-
-            raw_pins = obj.get("pins") if "pins" in obj else obj.get("ports")
-            pins_out: List[Any] = []
-            if raw_pins is not None:
-                if not isinstance(raw_pins, list):
-                    raise InvalidLabelDataError(f"gemini_objects[{idx}]: pins/ports must be a list")
-                pins_out = list(raw_pins)
-
-            if use_unit_xyxy:
-                entry: Dict[str, Any] = {
-                    "cls": cname,
-                    "x0": round(_clamp01(nx0), 6),
-                    "y0": round(_clamp01(ny0), 6),
-                    "x1": round(_clamp01(nx1), 6),
-                    "y1": round(_clamp01(ny1), 6),
-                    "refdes": refdes,
-                    "part_number": part_number,
-                    "pins": pins_out,
-                }
-            else:
-                xmin_i = max(0, min(1000, int(round(nx0 * 1000.0))))
-                ymin_i = max(0, min(1000, int(round(ny0 * 1000.0))))
-                xmax_i = max(0, min(1000, int(round(nx1 * 1000.0))))
-                ymax_i = max(0, min(1000, int(round(ny1 * 1000.0))))
-                if xmax_i <= xmin_i:
-                    if xmin_i < 1000:
-                        xmax_i = xmin_i + 1
-                    else:
-                        xmin_i = 999
-                        xmax_i = 1000
-                if ymax_i <= ymin_i:
-                    if ymin_i < 1000:
-                        ymax_i = ymin_i + 1
-                    else:
-                        ymin_i = 999
-                        ymax_i = 1000
-                entry = {
-                    "cls": cname,
-                    "ymin": ymin_i,
-                    "xmin": xmin_i,
-                    "ymax": ymax_i,
-                    "xmax": xmax_i,
-                    "refdes": refdes,
-                    "part_number": part_number,
-                }
-                if pins_out:
-                    entry["pins"] = pins_out
-
-            if value is not None:
-                entry["value"] = value
-            if notes is not None:
-                entry["notes"] = notes
-
-            out_objs.append(entry)
-
-        return out_objs
-
-    def _serialize_external_ports(
-        self,
-        raw_ports: Any,
-        width: int,
-        height: int,
-    ) -> List[Dict[str, Any]]:
-        if not isinstance(raw_ports, list):
-            raise InvalidLabelDataError("'external_ports' must be a list")
-
-        wf = float(width) if width > 0 else 0.0
-        hf = float(height) if height > 0 else 0.0
-        out_ports: List[Dict[str, Any]] = []
-
-        for idx, pt in enumerate(raw_ports):
-            if not isinstance(pt, dict):
-                raise InvalidLabelDataError(f"external_ports[{idx}] must be an object")
-
-            if "x" in pt and "y" in pt and pt["x"] is not None and pt["y"] is not None:
-                if not _is_finite_number(pt["x"]) or not _is_finite_number(pt["y"]):
-                    raise InvalidLabelDataError(f"external_ports[{idx}]: non-finite (x, y)")
-                px = float(pt["x"])
-                py = float(pt["y"])
-                if px < 0.0 or py < 0.0 or (wf > 0 and px > wf) or (hf > 0 and py > hf):
-                    raise InvalidLabelDataError(
-                        f"external_ports[{idx}]: coordinates ({px}, {py}) out of image bounds ({wf}, {hf})"
-                    )
-            elif "norm_x" in pt and "norm_y" in pt and pt["norm_x"] is not None and pt["norm_y"] is not None:
-                if not _is_finite_number(pt["norm_x"]) or not _is_finite_number(pt["norm_y"]):
-                    raise InvalidLabelDataError(f"external_ports[{idx}]: non-finite (norm_x, norm_y)")
-                nx = float(pt["norm_x"])
-                ny = float(pt["norm_y"])
-                if not (0.0 <= nx <= 1.0 and 0.0 <= ny <= 1.0):
-                    raise InvalidLabelDataError(f"external_ports[{idx}]: norm coordinates out of [0, 1]")
-                px = nx * (wf if wf > 0 else 1.0)
-                py = ny * (hf if hf > 0 else 1.0)
-            else:
-                raise InvalidLabelDataError(f"external_ports[{idx}]: missing (x, y) or (norm_x, norm_y)")
-
-            raw_label = pt.get("label_name") if pt.get("label_name") is not None else pt.get("label")
-            label_str = str(raw_label or "").strip()
-            pin_number = _clean_str(pt.get("pin_number"))
-            edge_side = str(pt.get("edge_side") or "").strip().upper()
-            if edge_side not in _VALID_EDGE_SIDES:
-                raise InvalidLabelDataError(
-                    f"external_ports[{idx}]: invalid edge_side {edge_side!r}; expected one of {sorted(_VALID_EDGE_SIDES)}"
-                )
-            kind = str(pt.get("kind") or "terminal_post").strip().lower()
-            if not _SAFE_PORT_KIND_RE.match(kind):
-                raise InvalidLabelDataError(f"external_ports[{idx}]: invalid port kind {kind!r}")
-
-            entry: Dict[str, Any] = {
-                "x": round(px, 2),
-                "y": round(py, 2),
-                "pin_number": pin_number,
-                "label": label_str,
-                "edge_side": edge_side,
-                "kind": kind,
-            }
-            if pt.get("radius") is not None:
-                if not _is_finite_number(pt["radius"]):
-                    raise InvalidLabelDataError(f"external_ports[{idx}]: non-finite radius")
-                rad = float(pt["radius"])
-                max_rad = max(wf, hf, 1000.0)
-                if rad <= 0.0 or rad > max_rad:
-                    raise InvalidLabelDataError(f"external_ports[{idx}]: radius {rad} out of valid range")
-                entry["radius"] = round(rad, 2)
-            out_ports.append(entry)
-
-        return out_ports
-
     def _reindex_record_unlocked(self, rec: _TileRecord) -> _TileRecord:
         """Re-read ONLY `rec`'s label/annotation files from disk and invalidate summary caches."""
         self._ensure_hydrated_unlocked(rec, force=True)
@@ -2206,18 +1523,7 @@ class TrainingDataCatalog:
         Re-indexes ONLY the modified tile and refreshes summary totals under lock.
         """
         self._validate_item_id(item_id)
-        if not isinstance(payload, dict):
-            raise InvalidLabelDataError("Request body must be a JSON object")
-
-        has_yolo = ("yolo_boxes" in payload and payload["yolo_boxes"] is not None) or (
-            "yolo_labels" in payload and payload["yolo_labels"] is not None
-        )
-        has_gemini = "gemini_objects" in payload and payload["gemini_objects"] is not None
-        has_ports = "external_ports" in payload and payload["external_ports"] is not None
-        if not (has_yolo or has_gemini or has_ports):
-            raise InvalidLabelDataError(
-                "Payload must provide at least one of 'yolo_boxes', 'gemini_objects', or 'external_ports'"
-            )
+        has_yolo, has_gemini, has_ports = validate_save_payload(payload)
 
         self._ensure_loaded()
         assert self._training_root is not None
@@ -2232,112 +1538,18 @@ class TrainingDataCatalog:
                 )
             self._ensure_hydrated_unlocked(rec)
 
-            # Phase 1: Validate & serialize ALL requested layers before any disk mutation
-            writes: List[Tuple[Path, bytes, bytes]] = []
+            persist_item_labels(
+                rec,
+                payload,
+                has_yolo=has_yolo,
+                has_gemini=has_gemini,
+                has_ports=has_ports,
+                training_root=self._training_root,
+                class_names=self._class_names,
+                id_to_class=self._id_to_class,
+                class_pin_names=self._class_pin_names,
+            )
 
-            if has_yolo:
-                if rec.label_path is None:
-                    raise InvalidLabelDataError(
-                        f"Tile {item_id} belongs to dataset {rec.dataset!r} which does not use YOLO-pose .txt labels"
-                    )
-                self._verify_within_root(rec.label_path)
-                raw_yolo = payload["yolo_boxes"] if "yolo_boxes" in payload and payload["yolo_boxes"] is not None else payload["yolo_labels"]
-                yolo_txt = self._serialize_yolo_boxes(raw_yolo, rec.width, rec.height)
-                writes.append((rec.label_path, yolo_txt.encode("utf-8"), b""))
-
-            ann_data_cache: Optional[Dict[str, Any]] = None
-            ann_dirty = False
-
-            if has_gemini:
-                if rec.annotation_path is None:
-                    raise InvalidLabelDataError(f"Tile {item_id} does not have a Gemini annotation JSON file")
-                self._verify_within_root(rec.annotation_path)
-                if rec.annotation_path.is_file():
-                    try:
-                        loaded = json.loads(rec.annotation_path.read_text(encoding="utf-8"))
-                        ann_data_cache = loaded if isinstance(loaded, dict) else {}
-                    except (OSError, ValueError) as exc:
-                        raise InvalidLabelDataError(f"Existing Gemini JSON is unreadable: {exc}") from exc
-                else:
-                    ann_data_cache = {}
-                serialized_gemini = self._serialize_gemini_objects(
-                    payload["gemini_objects"],
-                    ann_data_cache,
-                    rec.dataset,
-                    rec.width,
-                    rec.height,
-                )
-                ann_data_cache["objects"] = serialized_gemini
-                ann_dirty = True
-
-            if has_ports:
-                serialized_ports = self._serialize_external_ports(
-                    payload["external_ports"],
-                    rec.width,
-                    rec.height,
-                )
-                if rec.ground_truth_path is not None:
-                    self._verify_within_root(rec.ground_truth_path)
-                    fallback_gt_bytes = b""
-                    if rec.ground_truth_path.is_file():
-                        try:
-                            loaded_gt = json.loads(rec.ground_truth_path.read_text(encoding="utf-8"))
-                            gt_data = loaded_gt if isinstance(loaded_gt, dict) else {}
-                        except (OSError, ValueError) as exc:
-                            raise InvalidLabelDataError(f"Existing external ports JSON is unreadable: {exc}") from exc
-                    else:
-                        gt_data = {
-                            "id": rec.tile_id,
-                            "brand": rec.brand,
-                            "source_schematic": rec.source_schematic,
-                            "width": rec.width,
-                            "height": rec.height,
-                            "notes": rec.notes,
-                            "ports": [
-                                {
-                                    "x": p["x"],
-                                    "y": p["y"],
-                                    "pin_number": p.get("pin_number"),
-                                    "label": p.get("label_name", ""),
-                                    "edge_side": p.get("edge_side", ""),
-                                    "kind": p.get("kind", "terminal_post"),
-                                    **({"radius": p["radius"]} if "radius" in p else {}),
-                                }
-                                for p in rec.external_ports
-                            ],
-                        }
-                        fallback_gt_bytes = (json.dumps(gt_data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-                    gt_data["ports"] = serialized_ports
-                    if isinstance(payload.get("notes"), str):
-                        gt_data["notes"] = payload["notes"].strip()
-                    gt_bytes = (json.dumps(gt_data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-                    writes.append((rec.ground_truth_path, gt_bytes, fallback_gt_bytes))
-                elif rec.annotation_path is not None:
-                    self._verify_within_root(rec.annotation_path)
-                    if ann_data_cache is None:
-                        if rec.annotation_path.is_file():
-                            try:
-                                loaded = json.loads(rec.annotation_path.read_text(encoding="utf-8"))
-                                ann_data_cache = loaded if isinstance(loaded, dict) else {}
-                            except (OSError, ValueError) as exc:
-                                raise InvalidLabelDataError(f"Existing Gemini JSON is unreadable: {exc}") from exc
-                        else:
-                            ann_data_cache = {}
-                    ann_data_cache["external_ports"] = serialized_ports
-                    ann_dirty = True
-                else:
-                    raise InvalidLabelDataError(f"Tile {item_id} does not support external_ports persistence")
-
-            if ann_dirty and rec.annotation_path is not None and ann_data_cache is not None:
-                ann_bytes = (json.dumps(ann_data_cache, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-                writes.append((rec.annotation_path, ann_bytes, b"{}\n"))
-
-            # Phase 2: One-time backups & atomic writes
-            for target_path, raw_bytes, fallback_orig in writes:
-                self._ensure_backup_once(target_path, fallback_original=fallback_orig)
-                self._atomic_write_bytes(target_path, raw_bytes)
-
-            # Phase 3: Re-index ONLY the modified item and refresh summary totals
             updated = self._reindex_record_unlocked(rec)
             return updated.build_detail_dict()
 
@@ -2352,26 +1564,13 @@ class TrainingDataCatalog:
             if rec is None:
                 raise TrainingItemNotFoundError(f"Training tile not found: {item_id}")
 
-            restore_pairs: List[Tuple[Path, Path]] = []
-            for target in (rec.label_path, rec.annotation_path, rec.ground_truth_path):
-                if target is None:
-                    continue
-                bak = _backup_path_for(target)
-                if bak.is_file():
-                    self._verify_within_root(target)
-                    self._verify_within_root(bak)
-                    restore_pairs.append((target, bak))
-
-            if not restore_pairs:
-                raise BackupNotFoundError(f"No .bak backup found for training tile: {item_id}")
-
-            for target, bak in restore_pairs:
-                bak_bytes = bak.read_bytes()
-                self._atomic_write_bytes(target, bak_bytes)
-                bak.unlink()
-
+            restore_item_backups(rec, training_root=self._training_root)
             updated = self._reindex_record_unlocked(rec)
             return updated.build_detail_dict()
+
+    # ------------------------------------------------------------------
+    # Image loading, overlays, thumbnails & live 5-stage layer views
+    # ------------------------------------------------------------------
 
     def _resolve_item_and_path(
         self,
@@ -2381,11 +1580,7 @@ class TrainingDataCatalog:
     ) -> Tuple[_TileRecord, Path]:
         """Validate `item_id` & `variant` and return `(record, resolved_path)` inside `training_root`."""
         self._validate_item_id(item_id)
-        var = (variant or "raw").strip().lower()
-        if var not in _VALID_VARIANTS:
-            raise InvalidVariantError(
-                f"Invalid image variant {variant!r}; expected one of {_VALID_VARIANTS}"
-            )
+        var = normalize_image_variant(variant)
 
         self._ensure_loaded()
         assert self._training_root is not None
@@ -2393,215 +1588,8 @@ class TrainingDataCatalog:
         if rec is None:
             raise TrainingItemNotFoundError(f"Training tile not found: {item_id}")
 
-        if var == "raw":
-            img_path = rec.raw_image_path
-        elif var == "pass1":
-            if rec.pass1_overlay_path is None:
-                raise OverlayNotFoundError(f"No pass1 overlay available for {item_id}")
-            img_path = rec.pass1_overlay_path
-        else:
-            if rec.pass2_overlay_path is None:
-                raise OverlayNotFoundError(f"No pass2 overlay available for {item_id}")
-            img_path = rec.pass2_overlay_path
-
-        resolved = img_path.resolve()
-        if not resolved.is_relative_to(self._training_root) or not resolved.is_file():
-            raise TrainingItemNotFoundError(f"Image file missing or outside training root for {item_id}")
+        _, resolved = resolve_variant_image_path(rec, self._training_root, variant=var)
         return rec, resolved
-
-    def _get_item_layer_lock(self, item_id: str) -> threading.Lock:
-        with self._layer_item_locks_guard:
-            lock = self._layer_item_locks.get(item_id)
-            if lock is None:
-                lock = threading.Lock()
-                self._layer_item_locks[item_id] = lock
-            return lock
-
-    @staticmethod
-    def _build_fullres_layer_images(
-        *,
-        raw_bytes: bytes,
-        filename: str,
-        content_type: str,
-        schematic: Dict[str, Any],
-        meta: Dict[str, Any],
-        vector_svg: str,
-        previews: Dict[str, str],
-        ocr_tokens: Sequence[Dict[str, Any]],
-    ) -> Dict[str, Tuple[bytes, str, int, int]]:
-        """Lazily build all 9 native-resolution PNG layer images using `render_fullres_layer`."""
-        from .fullres_previews import render_fullres_layer
-
-        layer_images: Dict[str, Tuple[bytes, str, int, int]] = {}
-        for layer_name in SUPPORTED_FULLRES_LAYERS:
-            img_bytes, media_type, w, h = render_fullres_layer(
-                layer_name,
-                raw_bytes=raw_bytes,
-                filename=filename,
-                content_type=content_type,
-                schematic=schematic,
-                meta=meta,
-                vector_svg=vector_svg,
-                previews=previews,
-                ocr_tokens=ocr_tokens,
-            )
-            if media_type != "image/png":
-                from .fullres_previews import _encode_bgr_png, decode_native_bgr
-
-                bgr_orig = decode_native_bgr(
-                    raw_bytes,
-                    page_rotation_deg=int(meta.get("page_rotation_deg") or 0) % 360,
-                )
-                oh, ow = bgr_orig.shape[:2]
-                img_bytes = _encode_bgr_png(bgr_orig, compress_level=1)
-                media_type = "image/png"
-                w, h = int(ow), int(oh)
-            layer_images[layer_name] = (img_bytes, media_type, int(w), int(h))
-        return layer_images
-
-    def _get_or_compute_layer_entry(
-        self,
-        item_id: str,
-        *,
-        refresh: bool = False,
-    ) -> Tuple[_TileRecord, Dict[str, Any], bool, float]:
-        """Thread-safe bounded LRU lookup/compute with per-item lock to deduplicate concurrent CV runs."""
-        t0 = time.perf_counter()
-        rec, resolved = self._resolve_item_and_path(item_id, variant="raw")
-        try:
-            image_mtime_ns = int(resolved.stat().st_mtime_ns)
-        except OSError as exc:
-            raise TrainingItemNotFoundError(f"Image file missing for {item_id}") from exc
-
-        model_sig = _compute_model_signature(self._weights_dir)
-        cache_key = (item_id, image_mtime_ns, model_sig)
-
-        if not refresh:
-            with self._layer_cache_lock:
-                cached_entry = self._layer_cache.get(cache_key)
-                if cached_entry is not None:
-                    self._layer_cache.move_to_end(cache_key)
-                    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                    return rec, cached_entry, True, elapsed_ms
-
-        item_lock = self._get_item_layer_lock(item_id)
-        with item_lock:
-            try:
-                image_mtime_ns = int(resolved.stat().st_mtime_ns)
-            except OSError as exc:
-                raise TrainingItemNotFoundError(f"Image file missing for {item_id}") from exc
-            model_sig = _compute_model_signature(self._weights_dir)
-            cache_key = (item_id, image_mtime_ns, model_sig)
-
-            if not refresh:
-                with self._layer_cache_lock:
-                    cached_entry = self._layer_cache.get(cache_key)
-                    if cached_entry is not None:
-                        self._layer_cache.move_to_end(cache_key)
-                        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                        return rec, cached_entry, True, elapsed_ms
-
-            raw_bytes = resolved.read_bytes()
-            orig_mime = _detect_mime(resolved, raw_bytes)
-
-            # Strictly lazy imports — NEVER loaded at module import or FastAPI cold startup
-            from .api.service import convert_image
-            from .models import CVOptions
-
-            opts = CVOptions(
-                use_vision_model=True,
-                enable_ocr=True,
-                auto_deskew=True,
-            )
-            bundle = convert_image(
-                raw_bytes,
-                filename=resolved.name,
-                options=opts,
-                include_exports=False,
-            )
-
-            sch = bundle.schematic
-            sch_dict = sch.model_dump() if hasattr(sch, "model_dump") else dict(sch)
-            erc = bundle.erc
-            erc_dict = erc.model_dump() if hasattr(erc, "model_dump") else dict(erc)
-
-            meta = bundle.meta
-            previews = bundle.previews
-            ocr_tokens = bundle.ocr_tokens
-            vector_summary = bundle.vector_summary
-            vector_svg = bundle.vector_svg
-
-            layer_images = self._build_fullres_layer_images(
-                raw_bytes=raw_bytes,
-                filename=resolved.name,
-                content_type=orig_mime,
-                schematic=sch_dict,
-                meta=meta,
-                vector_svg=vector_svg,
-                previews=previews,
-                ocr_tokens=ocr_tokens,
-            )
-
-            if (
-                meta.get("cropped")
-                or meta.get("large_sheet_tiled")
-                or int(meta.get("page_rotation_deg") or 0) % 360 != 0
-            ):
-                underlay_image = previews.get("original") or (
-                    "data:image/png;base64,"
-                    + base64.b64encode(layer_images["original"][0]).decode("ascii")
-                )
-            else:
-                underlay_image = (
-                    f"data:{orig_mime};base64,"
-                    + base64.b64encode(raw_bytes).decode("ascii")
-                )
-
-            enc_id = quote(rec.item_id, safe="")
-            preview_urls = {
-                layer_name: f"/api/training-data/items/{enc_id}/layers/image/{layer_name}"
-                for layer_name in SUPPORTED_FULLRES_LAYERS
-            }
-
-            compute_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            base_payload: Dict[str, Any] = {
-                "item_id": rec.item_id,
-                "job_id": f"training:{rec.item_id}",
-                "filename": resolved.name,
-                "title": sch_dict.get("title") or rec.tile_id,
-                "dataset": rec.dataset,
-                "dataset_name": rec.dataset_name,
-                "brand": rec.brand,
-                "brand_name": rec.brand_name,
-                "split": rec.split,
-                "kind": rec.kind,
-                "schematic": sch_dict,
-                "erc": erc_dict,
-                "meta": meta,
-                "ocr_tokens": ocr_tokens,
-                "vector_summary": vector_summary,
-                "preview_urls": preview_urls,
-                "previews": previews,
-                "underlay_image": underlay_image,
-                "gif_b64": underlay_image,
-                "compute_ms": compute_ms,
-            }
-
-            entry: Dict[str, Any] = {
-                "payload": base_payload,
-                "layer_images": layer_images,
-            }
-
-            with self._layer_cache_lock:
-                stale_keys = [k for k in self._layer_cache if k[0] == item_id and k != cache_key]
-                for sk in stale_keys:
-                    self._layer_cache.pop(sk, None)
-                self._layer_cache[cache_key] = entry
-                self._layer_cache.move_to_end(cache_key)
-                while len(self._layer_cache) > self._max_layer_cache:
-                    self._layer_cache.popitem(last=False)
-
-            return rec, entry, False, compute_ms
 
     def get_item_layers(
         self,
@@ -2613,8 +1601,9 @@ class TrainingDataCatalog:
         Lazily run (or retrieve from bounded LRU cache) the 5-Stage Layered Conversion
         pipeline on a training tile, returning the exact Storefront Conversion Viewer payload shape.
         """
-        rec, entry, was_cached, elapsed_ms = self._get_or_compute_layer_entry(
+        rec, entry, was_cached, elapsed_ms = self._image_cache.get_or_compute_layer_entry(
             item_id,
+            lambda iid: self._resolve_item_and_path(iid, variant="raw"),
             refresh=refresh,
         )
         current_rec = self._items_by_id.get(rec.item_id, rec)
@@ -2639,17 +1628,11 @@ class TrainingDataCatalog:
         conversion layers of `item_id`, lazily populating the bounded LRU layer cache if cold.
         """
         self._validate_item_id(item_id)
-        layer_clean = (layer_name or "").strip().lower()
-        if layer_clean not in SUPPORTED_FULLRES_LAYERS:
-            raise InvalidLayerError(
-                f"Unsupported visualization layer {layer_name!r}; expected one of {SUPPORTED_FULLRES_LAYERS}"
-            )
-
-        _, entry, _, _ = self._get_or_compute_layer_entry(item_id, refresh=False)
-        layer_images = entry.get("layer_images") or {}
-        if layer_clean not in layer_images:
-            raise InvalidLayerError(f"Visualization layer unavailable: {layer_clean!r}")
-        return layer_images[layer_clean]
+        return self._image_cache.get_item_layer_image(
+            item_id,
+            layer_name,
+            lambda iid: self._resolve_item_and_path(iid, variant="raw"),
+        )
 
     def get_item_image(
         self,
@@ -2666,54 +1649,29 @@ class TrainingDataCatalog:
         """
         var = (variant or "raw").strip().lower()
         rec, resolved = self._resolve_item_and_path(item_id, variant=var)
+        return self._image_cache.get_item_image(
+            item_id,
+            rec,
+            resolved,
+            variant=var,
+            thumb=thumb,
+        )
 
-        thumb_i = int(thumb or 0)
-        if thumb_i <= 0:
-            raw_bytes = resolved.read_bytes()
-            media_type = _detect_mime(resolved, raw_bytes)
-            dims = parse_png_dimensions(raw_bytes) or parse_jpeg_dimensions(raw_bytes)
-            if dims is not None:
-                w, h = dims
-            else:
-                w, h = rec.width, rec.height
-            return raw_bytes, media_type, int(w), int(h)
 
-        max_dim = max(64, min(1200, thumb_i))
-        cache_key = (item_id, var, max_dim)
-        with self._thumb_lock:
-            cached = self._thumb_cache.get(cache_key)
-            if cached is not None:
-                self._thumb_cache.move_to_end(cache_key)
-                jpeg_bytes, cw, ch = cached
-                return jpeg_bytes, "image/jpeg", cw, ch
-
-        raw_bytes = resolved.read_bytes()
-        cv2 = _get_cv2()
-        np = _get_np()
-        arr = cv2.imdecode(np.frombuffer(raw_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if arr is None:
-            raise RuntimeError(f"Failed to decode image for thumbnail: {item_id}")
-
-        oh, ow = arr.shape[:2]
-        longest = max(ow, oh)
-        if longest > max_dim and longest > 0:
-            scale = float(max_dim) / float(longest)
-            tw = max(1, int(round(ow * scale)))
-            th = max(1, int(round(oh * scale)))
-            resized = cv2.resize(arr, (tw, th), interpolation=cv2.INTER_AREA)
-        else:
-            tw, th = int(ow), int(oh)
-            resized = arr
-
-        ok, buf = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        if not ok:
-            raise RuntimeError(f"Failed to encode JPEG thumbnail: {item_id}")
-        jpeg_bytes = buf.tobytes()
-
-        with self._thumb_lock:
-            self._thumb_cache[cache_key] = (jpeg_bytes, tw, th)
-            self._thumb_cache.move_to_end(cache_key)
-            while len(self._thumb_cache) > self._max_thumb_cache:
-                self._thumb_cache.popitem(last=False)
-
-        return jpeg_bytes, "image/jpeg", tw, th
+__all__ = [
+    "TrainingDataCatalog",
+    "_BRAND_ORDER",
+    "_BRAND_ORIGINS",
+    "_CANONICAL_BRAND_NAMES",
+    "_DATASET_META",
+    "_DATASET_ORDER",
+    "_DEFAULT_TRAINING_ROOT",
+    "_KIND_ORDER",
+    "_SPLIT_ORDER",
+    "_TileRecord",
+    "_parse_external_ports",
+    "_parse_gemini_annotation",
+    "_parse_ocr_tokens_from_annotation",
+    "_parse_yolo_pose_txt",
+    "_parse_yolo_text_txt",
+]
