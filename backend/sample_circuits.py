@@ -12,9 +12,10 @@ Each sample provides:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import io
 import math
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from .models import (
     ComponentModel,
@@ -372,25 +373,26 @@ SAMPLE_CIRCUITS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def render_vintage_schematic_gif(schematic: SchematicModel, add_scan_grain: bool = True) -> bytes:
-    """
-    Render a SchematicModel into an authentic 1970s technical-manual palette-indexed .gif
-    diagram (warm paper tint, US zig-zag resistors, circled BJTs/JFETs, curved electrolytics,
-    filled junction dots, crisp vintage monospace RefDes & values).
-    """
-    import cv2
-    import numpy as np
-    from PIL import Image
+@dataclass
+class _GifCanvas:
+    """Drawing context holding lazily imported `cv2`/`np` handles and pixel buffer."""
 
-    w = max(760, schematic.sheet_width)
-    h = max(480, schematic.sheet_height)
+    img: Any
+    ink: Tuple[int, int, int]
+    w: int
+    h: int
+    cv2: Any
+    np: Any
 
-    # Warm vintage datasheet paper background (cream #F5F1E6)
-    img = np.full((h, w, 3), (230, 241, 245), dtype=np.uint8)  # BGR
-    ink = (22, 24, 28)
+    def pt(self, comp: ComponentModel, dx: float, dy: float) -> Tuple[int, int]:
+        tx, ty = transform_point(int(round(dx)), int(round(dy)), comp.rotation)
+        return comp.x + tx, comp.y + ty
 
-    # Subtle vintage schematic border frame
-    cv2.rectangle(img, (10, 10), (w - 11, h - 11), (130, 138, 145), 1)
+
+def _draw_gif_frame_and_net_geometry(canvas: _GifCanvas, schematic: SchematicModel) -> None:
+    """Draw schematic border frame, title, wires, junction dots, GND symbols, and net labels."""
+    cv2, img, ink = canvas.cv2, canvas.img, canvas.ink
+    cv2.rectangle(img, (10, 10), (canvas.w - 11, canvas.h - 11), (130, 138, 145), 1)
     cv2.putText(
         img,
         schematic.title.upper(),
@@ -402,18 +404,14 @@ def render_vintage_schematic_gif(schematic: SchematicModel, add_scan_grain: bool
         cv2.LINE_AA,
     )
 
-    # 1. Draw wires
     for wire in schematic.wires:
         cv2.line(img, (wire.x1, wire.y1), (wire.x2, wire.y2), ink, 2, cv2.LINE_AA)
 
-    # 2. Draw filled junction dots
     for j in schematic.junctions:
         cv2.circle(img, (j.x, j.y), 5, ink, -1, cv2.LINE_AA)
 
-    # 3. Draw ground symbols & net labels
     for lbl in schematic.labels:
         if lbl.name == "0":
-            # Classic 3-bar vintage earth ground below point (lbl.x, lbl.y)
             gx, gy = lbl.x, lbl.y
             cv2.line(img, (gx, gy), (gx, gy + 14), ink, 2)
             cv2.line(img, (gx - 15, gy + 14), (gx + 15, gy + 14), ink, 2)
@@ -431,131 +429,187 @@ def render_vintage_schematic_gif(schematic: SchematicModel, add_scan_grain: bool
                 cv2.LINE_AA,
             )
 
-    # Helper to draw component shapes in local R0 coordinates transformed by LTspice rotation
-    def pt(comp: ComponentModel, dx: float, dy: float) -> Tuple[int, int]:
-        tx, ty = transform_point(int(round(dx)), int(round(dy)), comp.rotation)
-        return comp.x + tx, comp.y + ty
 
-    # 4. Draw vintage solid-state symbols
+def _draw_gif_res(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Classic US 6-peak zig-zag resistor from (16,16) to (16,96)."""
+    cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
+    pts = [
+        (16, 16), (16, 28),
+        (26, 33), (6, 41), (26, 49), (6, 57), (26, 65), (6, 73), (26, 81),
+        (16, 85), (16, 96),
+    ]
+    for a, b in zip(pts[:-1], pts[1:]):
+        cv2.line(img, pt(comp, a[0], a[1]), pt(comp, b[0], b[1]), ink, 2, cv2.LINE_AA)
+
+
+def _draw_gif_cap(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Parallel-plate or curved-plate electrolytic capacitor."""
+    cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
+    cv2.line(img, pt(comp, 16, 0), pt(comp, 16, 27), ink, 2)
+    cv2.line(img, pt(comp, 16, 37), pt(comp, 16, 64), ink, 2)
+    cv2.line(img, pt(comp, 2, 27), pt(comp, 30, 27), ink, 2)
+    if comp.type == "polcap":
+        arc_pts = [pt(comp, 2 + k * 4, 41 - int(round(4 * math.sin(math.pi * k / 7.0)))) for k in range(8)]
+        for a, b in zip(arc_pts[:-1], arc_pts[1:]):
+            cv2.line(img, a, b, ink, 2, cv2.LINE_AA)
+        cv2.line(img, pt(comp, 24, 15), pt(comp, 30, 15), ink, 1)
+        cv2.line(img, pt(comp, 27, 12), pt(comp, 27, 18), ink, 1)
+    else:
+        cv2.line(img, pt(comp, 2, 37), pt(comp, 30, 37), ink, 2)
+
+
+def _draw_gif_ind(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """4-loop vintage inductor coil."""
+    cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
+    cv2.line(img, pt(comp, 16, 16), pt(comp, 16, 24), ink, 2)
+    for k in range(4):
+        y0 = 24 + k * 16
+        arc = [
+            pt(comp, 16 + int(round(10 * math.sin(math.pi * t / 8.0))), y0 + int(round(16 * t / 8.0)))
+            for t in range(9)
+        ]
+        for a, b in zip(arc[:-1], arc[1:]):
+            cv2.line(img, a, b, ink, 2, cv2.LINE_AA)
+    cv2.line(img, pt(comp, 16, 88), pt(comp, 16, 96), ink, 2)
+
+
+def _draw_gif_diode(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Diode (points DOWN in R0) or Zener diode (points UP in R0)."""
+    cv2, np, img, ink, pt = canvas.cv2, canvas.np, canvas.img, canvas.ink, canvas.pt
+    cv2.line(img, pt(comp, 16, 0), pt(comp, 16, 20), ink, 2)
+    cv2.line(img, pt(comp, 16, 44), pt(comp, 16, 64), ink, 2)
+    if comp.type == "diode":
+        tri = np.array([pt(comp, 5, 20), pt(comp, 27, 20), pt(comp, 16, 44)], dtype=np.int32)
+        cv2.polylines(img, [tri], True, ink, 2, cv2.LINE_AA)
+        cv2.line(img, pt(comp, 5, 44), pt(comp, 27, 44), ink, 2)
+    else:
+        tri = np.array([pt(comp, 5, 44), pt(comp, 27, 44), pt(comp, 16, 20)], dtype=np.int32)
+        cv2.polylines(img, [tri], True, ink, 2, cv2.LINE_AA)
+        cv2.line(img, pt(comp, 5, 20), pt(comp, 27, 20), ink, 2)
+        cv2.line(img, pt(comp, 5, 20), pt(comp, 2, 14), ink, 2)
+        cv2.line(img, pt(comp, 27, 20), pt(comp, 30, 26), ink, 2)
+
+
+def _draw_gif_bjt(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Classic circled vintage NPN / PNP bipolar junction transistor."""
+    cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
+    cv2.circle(img, pt(comp, 48, 48), 28, ink, 2, cv2.LINE_AA)
+    cv2.line(img, pt(comp, 0, 48), pt(comp, 36, 48), ink, 2)
+    cv2.line(img, pt(comp, 36, 28), pt(comp, 36, 68), ink, 3)
+    cv2.line(img, pt(comp, 36, 38), pt(comp, 64, 18), ink, 2, cv2.LINE_AA)
+    cv2.line(img, pt(comp, 64, 18), pt(comp, 64, 0), ink, 2)
+    cv2.line(img, pt(comp, 36, 58), pt(comp, 64, 78), ink, 2, cv2.LINE_AA)
+    cv2.line(img, pt(comp, 64, 78), pt(comp, 64, 96), ink, 2)
+    if comp.type == "npn":
+        cv2.arrowedLine(img, pt(comp, 44, 64), pt(comp, 60, 75), ink, 2, tipLength=0.45)
+    else:
+        cv2.arrowedLine(img, pt(comp, 58, 22), pt(comp, 42, 34), ink, 2, tipLength=0.45)
+
+
+def _draw_gif_fet(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Circled vintage JFET or MOSFET symbol."""
+    cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
+    cv2.circle(img, pt(comp, 38, 48), 26, ink, 2, cv2.LINE_AA)
+    cv2.line(img, pt(comp, 32, 24), pt(comp, 32, 72), ink, 3)
+    cv2.line(img, pt(comp, 32, 32), pt(comp, 48, 32), ink, 2)
+    cv2.line(img, pt(comp, 48, 32), pt(comp, 48, 0), ink, 2)
+    cv2.line(img, pt(comp, 32, 64), pt(comp, 48, 64), ink, 2)
+    cv2.line(img, pt(comp, 48, 64), pt(comp, 48, 96), ink, 2)
+    gy = 64 if comp.type in ("njf", "pjf") else 80
+    cv2.line(img, pt(comp, 0, gy), pt(comp, 30, gy), ink, 2)
+    if comp.type == "njf":
+        cv2.arrowedLine(img, pt(comp, 14, 64), pt(comp, 30, 64), ink, 2, tipLength=0.45)
+
+
+def _draw_gif_opamp(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Triangular operational amplifier symbol with '-' and '+' inputs."""
+    cv2, np, img, ink, pt = canvas.cv2, canvas.np, canvas.img, canvas.ink, canvas.pt
+    tri = np.array([pt(comp, -32, 30), pt(comp, -32, 98), pt(comp, 32, 64)], dtype=np.int32)
+    cv2.polylines(img, [tri], True, ink, 2, cv2.LINE_AA)
+    cv2.putText(img, "-", pt(comp, -27, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.45, ink, 1)
+    cv2.putText(img, "+", pt(comp, -27, 84), cv2.FONT_HERSHEY_SIMPLEX, 0.45, ink, 1)
+
+
+def _draw_gif_source(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Circled independent voltage or current source symbol."""
+    cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
+    cv2.circle(img, pt(comp, 0, 56), 24, ink, 2, cv2.LINE_AA)
+    cv2.line(img, pt(comp, 0, 16), pt(comp, 0, 32), ink, 2)
+    cv2.line(img, pt(comp, 0, 80), pt(comp, 0, 96), ink, 2)
+    cv2.putText(img, "+", pt(comp, -5, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.48, ink, 1)
+    cv2.putText(img, "-", pt(comp, -4, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.48, ink, 1)
+
+
+_GIF_SYMBOL_DRAWERS: Dict[str, Callable[[_GifCanvas, ComponentModel], None]] = {
+    "res": _draw_gif_res,
+    "cap": _draw_gif_cap,
+    "polcap": _draw_gif_cap,
+    "ind": _draw_gif_ind,
+    "diode": _draw_gif_diode,
+    "zener": _draw_gif_diode,
+    "npn": _draw_gif_bjt,
+    "pnp": _draw_gif_bjt,
+    "njf": _draw_gif_fet,
+    "pjf": _draw_gif_fet,
+    "nmos": _draw_gif_fet,
+    "pmos": _draw_gif_fet,
+    "opamp": _draw_gif_opamp,
+    "opamp2": _draw_gif_opamp,
+    "voltage": _draw_gif_source,
+    "current": _draw_gif_source,
+}
+
+
+def _draw_gif_component_label(canvas: _GifCanvas, comp: ComponentModel) -> None:
+    """Draw crisp component RefDes + Value labels neatly beside the symbol."""
+    cv2, img, ink = canvas.cv2, canvas.img, canvas.ink
+    wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
+    pxs = [p["x"] for p in wpins]
+    pys = [p["y"] for p in wpins]
+    cx = int(sum(pxs) / max(1, len(pxs)))
+    cy = int(sum(pys) / max(1, len(pys)))
+    val_short = comp.model or comp.value
+    if "SINE" in val_short.upper():
+        val_short = "AC"
+    elif comp.type == "voltage":
+        val_short = f"{val_short}V"
+
+    if comp.rotation in ("R90", "R270"):
+        tx, ty = cx - 18, min(pys) - 22
+        cv2.putText(img, comp.refdes, (tx, max(24, ty)), cv2.FONT_HERSHEY_SIMPLEX, 0.46, ink, 1, cv2.LINE_AA)
+        cv2.putText(img, val_short, (tx, max(38, ty + 14)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (45, 50, 58), 1, cv2.LINE_AA)
+    else:
+        tx, ty = max(pxs) + 18, cy - 6
+        if tx > canvas.w - 85:
+            tx = min(pxs) - 64
+        cv2.putText(img, comp.refdes, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.46, ink, 1, cv2.LINE_AA)
+        cv2.putText(img, val_short, (tx, ty + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (45, 50, 58), 1, cv2.LINE_AA)
+
+
+def render_vintage_schematic_gif(schematic: SchematicModel, add_scan_grain: bool = True) -> bytes:
+    """
+    Render a SchematicModel into an authentic 1970s technical-manual palette-indexed .gif
+    diagram (warm paper tint, US zig-zag resistors, circled BJTs/JFETs, curved electrolytics,
+    filled junction dots, crisp vintage monospace RefDes & values).
+    """
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    w = max(760, schematic.sheet_width)
+    h = max(480, schematic.sheet_height)
+
+    # Warm vintage datasheet paper background (cream #F5F1E6)
+    img = np.full((h, w, 3), (230, 241, 245), dtype=np.uint8)  # BGR
+    canvas = _GifCanvas(img=img, ink=(22, 24, 28), w=w, h=h, cv2=cv2, np=np)
+
+    _draw_gif_frame_and_net_geometry(canvas, schematic)
+
     for comp in schematic.components:
-        ct = comp.type
-        if ct == "res":
-            # Classic US 6-peak zig-zag resistor from (16,16) to (16,96)
-            pts = [
-                (16, 16), (16, 28),
-                (26, 33), (6, 41), (26, 49), (6, 57), (26, 65), (6, 73), (26, 81),
-                (16, 85), (16, 96),
-            ]
-            for a, b in zip(pts[:-1], pts[1:]):
-                cv2.line(img, pt(comp, a[0], a[1]), pt(comp, b[0], b[1]), ink, 2, cv2.LINE_AA)
-
-        elif ct in ("cap", "polcap"):
-            # Parallel plates at y=27 and y=37 (leads (16,0)->(16,27) and (16,37)->(16,64))
-            cv2.line(img, pt(comp, 16, 0), pt(comp, 16, 27), ink, 2)
-            cv2.line(img, pt(comp, 16, 37), pt(comp, 16, 64), ink, 2)
-            cv2.line(img, pt(comp, 2, 27), pt(comp, 30, 27), ink, 2)
-            if ct == "polcap":
-                # Curved bottom plate + '+' marker
-                arc_pts = [pt(comp, 2 + k * 4, 41 - int(round(4 * math.sin(math.pi * k / 7.0)))) for k in range(8)]
-                for a, b in zip(arc_pts[:-1], arc_pts[1:]):
-                    cv2.line(img, a, b, ink, 2, cv2.LINE_AA)
-                cv2.line(img, pt(comp, 24, 15), pt(comp, 30, 15), ink, 1)
-                cv2.line(img, pt(comp, 27, 12), pt(comp, 27, 18), ink, 1)
-            else:
-                cv2.line(img, pt(comp, 2, 37), pt(comp, 30, 37), ink, 2)
-
-        elif ct == "ind":
-            cv2.line(img, pt(comp, 16, 16), pt(comp, 16, 24), ink, 2)
-            for k in range(4):
-                y0 = 24 + k * 16
-                arc = [
-                    pt(comp, 16 + int(round(10 * math.sin(math.pi * t / 8.0))), y0 + int(round(16 * t / 8.0)))
-                    for t in range(9)
-                ]
-                for a, b in zip(arc[:-1], arc[1:]):
-                    cv2.line(img, a, b, ink, 2, cv2.LINE_AA)
-            cv2.line(img, pt(comp, 16, 88), pt(comp, 16, 96), ink, 2)
-
-        elif ct in ("diode", "zener"):
-            # Diode R0: A=(16,0), K=(16,64), points DOWN
-            # Zener R0: K=(16,0), A=(16,64), points UP
-            cv2.line(img, pt(comp, 16, 0), pt(comp, 16, 20), ink, 2)
-            cv2.line(img, pt(comp, 16, 44), pt(comp, 16, 64), ink, 2)
-            if ct == "diode":
-                tri = np.array([pt(comp, 5, 20), pt(comp, 27, 20), pt(comp, 16, 44)], dtype=np.int32)
-                cv2.polylines(img, [tri], True, ink, 2, cv2.LINE_AA)
-                cv2.line(img, pt(comp, 5, 44), pt(comp, 27, 44), ink, 2)
-            else:
-                tri = np.array([pt(comp, 5, 44), pt(comp, 27, 44), pt(comp, 16, 20)], dtype=np.int32)
-                cv2.polylines(img, [tri], True, ink, 2, cv2.LINE_AA)
-                cv2.line(img, pt(comp, 5, 20), pt(comp, 27, 20), ink, 2)
-                cv2.line(img, pt(comp, 5, 20), pt(comp, 2, 14), ink, 2)
-                cv2.line(img, pt(comp, 27, 20), pt(comp, 30, 26), ink, 2)
-
-        elif ct in ("npn", "pnp"):
-            # Classic circled vintage BJT: circle centered at (48, 48), r=28
-            cv2.circle(img, pt(comp, 48, 48), 28, ink, 2, cv2.LINE_AA)
-            cv2.line(img, pt(comp, 0, 48), pt(comp, 36, 48), ink, 2)  # Base lead
-            cv2.line(img, pt(comp, 36, 28), pt(comp, 36, 68), ink, 3)  # Base bar
-            # Top & bottom legs
-            cv2.line(img, pt(comp, 36, 38), pt(comp, 64, 18), ink, 2, cv2.LINE_AA)
-            cv2.line(img, pt(comp, 64, 18), pt(comp, 64, 0), ink, 2)
-            cv2.line(img, pt(comp, 36, 58), pt(comp, 64, 78), ink, 2, cv2.LINE_AA)
-            cv2.line(img, pt(comp, 64, 78), pt(comp, 64, 96), ink, 2)
-            # Emitter arrow
-            if ct == "npn":
-                cv2.arrowedLine(img, pt(comp, 44, 64), pt(comp, 60, 75), ink, 2, tipLength=0.45)
-            else:
-                cv2.arrowedLine(img, pt(comp, 58, 22), pt(comp, 42, 34), ink, 2, tipLength=0.45)
-
-        elif ct in ("njf", "pjf", "nmos", "pmos"):
-            cv2.circle(img, pt(comp, 38, 48), 26, ink, 2, cv2.LINE_AA)
-            cv2.line(img, pt(comp, 32, 24), pt(comp, 32, 72), ink, 3)  # Channel bar
-            cv2.line(img, pt(comp, 32, 32), pt(comp, 48, 32), ink, 2)
-            cv2.line(img, pt(comp, 48, 32), pt(comp, 48, 0), ink, 2)
-            cv2.line(img, pt(comp, 32, 64), pt(comp, 48, 64), ink, 2)
-            cv2.line(img, pt(comp, 48, 64), pt(comp, 48, 96), ink, 2)
-            gy = 64 if ct in ("njf", "pjf") else 80
-            cv2.line(img, pt(comp, 0, gy), pt(comp, 30, gy), ink, 2)
-            if ct == "njf":
-                cv2.arrowedLine(img, pt(comp, 14, 64), pt(comp, 30, 64), ink, 2, tipLength=0.45)
-
-        elif ct in ("opamp", "opamp2"):
-            tri = np.array([pt(comp, -32, 30), pt(comp, -32, 98), pt(comp, 32, 64)], dtype=np.int32)
-            cv2.polylines(img, [tri], True, ink, 2, cv2.LINE_AA)
-            cv2.putText(img, "-", pt(comp, -27, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.45, ink, 1)
-            cv2.putText(img, "+", pt(comp, -27, 84), cv2.FONT_HERSHEY_SIMPLEX, 0.45, ink, 1)
-
-        elif ct in ("voltage", "current"):
-            cv2.circle(img, pt(comp, 0, 56), 24, ink, 2, cv2.LINE_AA)
-            cv2.line(img, pt(comp, 0, 16), pt(comp, 0, 32), ink, 2)
-            cv2.line(img, pt(comp, 0, 80), pt(comp, 0, 96), ink, 2)
-            cv2.putText(img, "+", pt(comp, -5, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.48, ink, 1)
-            cv2.putText(img, "-", pt(comp, -4, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.48, ink, 1)
-
-        # Draw crisp component RefDes + Value labels neatly beside symbol
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
-        pxs = [p["x"] for p in wpins]
-        pys = [p["y"] for p in wpins]
-        cx = int(sum(pxs) / max(1, len(pxs)))
-        cy = int(sum(pys) / max(1, len(pys)))
-        val_short = comp.model or comp.value
-        if "SINE" in val_short.upper():
-            val_short = "AC"
-        elif comp.type == "voltage":
-            val_short = f"{val_short}V"
-
-        is_horiz = comp.rotation in ("R90", "R270")
-        if is_horiz:
-            tx, ty = cx - 18, min(pys) - 22
-            cv2.putText(img, comp.refdes, (tx, max(24, ty)), cv2.FONT_HERSHEY_SIMPLEX, 0.46, ink, 1, cv2.LINE_AA)
-            cv2.putText(img, val_short, (tx, max(38, ty + 14)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (45, 50, 58), 1, cv2.LINE_AA)
-        else:
-            tx, ty = max(pxs) + 18, cy - 6
-            if tx > w - 85:
-                tx = min(pxs) - 64
-            cv2.putText(img, comp.refdes, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.46, ink, 1, cv2.LINE_AA)
-            cv2.putText(img, val_short, (tx, ty + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (45, 50, 58), 1, cv2.LINE_AA)
+        drawer = _GIF_SYMBOL_DRAWERS.get(comp.type)
+        if drawer is not None:
+            drawer(canvas, comp)
+        _draw_gif_component_label(canvas, comp)
 
     # Optional subtle vintage paper grain (keeps lines crisp while feeling authentic)
     if add_scan_grain:
