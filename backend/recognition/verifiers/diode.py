@@ -27,7 +27,6 @@ import numpy as np
 
 from backend.common.color import extract_clean_black_ink as _extract_clean_black_ink
 from backend.recognition.core.types import Element, Pin, PolarityInfo
-from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 BBox = Tuple[int, int, int, int]
 
@@ -895,31 +894,20 @@ def reconcile_diodes_and_polcaps_pixel(
     *,
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,
-    ocr_tokens: Optional[Sequence[AnnotatedTextToken]] = None,
-) -> Dict[str, int]:
+    ocr_tokens: Any = None,
+) -> None:
     """
     Annotate pixel-level diode/polcap verdicts (`pixel_diode_verdict`,
     `pixel_diode_score`, and `pixel_verified_diode`) onto `polcap`, `diode`,
     and `zener` elements so downstream OCR reconciliation preserves confirmed
     diodes/polcaps without overriding NN class/polarity predictions.
 
-    Wave-3 ablation proved that pixel-driven class flips (`polcap -> diode`,
-    `diode -> zener`, `diode -> polcap`), rotation/pin overwrites, and the
-    unused `ocr_tokens`/`part_number` branches had 0 positive impact across all
-    4 benchmarks while causing a false `polcap -> diode` flip and polarity
-    degradation on `eval20` (+0.0021 `c_f1`, +0.0089 `rare_f1`, +0.0286
-    `polar_role_acc` upon removal).
+    Note: `ocr_tokens=None` is retained solely for backward-compatibility with
+    `backend/vision_model/fusion.py` callers.
     """
     _ = ocr_tokens
-    stats = {
-        "polcap_to_diode": 0,
-        "polcap_to_zener": 0,
-        "diode_to_zener": 0,
-        "diode_to_polcap": 0,
-        "polarity_fixed": 0,
-    }
     if not elements:
-        return stats
+        return
 
     for el in elements:
         if el.comp_type not in ("polcap", "diode", "zener"):
@@ -937,5 +925,3 @@ def reconcile_diodes_and_polcaps_pixel(
             and analysis.cathode_dir is not None
         ):
             pol.pixel_verified_diode = True
-
-    return stats

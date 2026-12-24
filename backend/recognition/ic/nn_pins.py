@@ -1,10 +1,10 @@
 """NN-primary (class-24 ``ic_pin``) IC & op-amp pin extraction orchestrator.
 
 Rank-3 module in ``backend.recognition.ic`` (depends on ``.frame_snap``,
-``.pin_binding``, ``.pin_ocr``, and ``.legacy_pins``). Drives pin localization,
+``.pin_binding``, ``.pin_ocr``, and ``.hybrid_pins``). Drives pin localization,
 circular-badge & exit-wire verification, frame snapping, pin-number OCR, and
 ``enrich_ic_elements_with_pins`` directly from 26-class YOLOv11n-Pose ``ic_pin``
-detections, invoking ablation-proven helpers in ``legacy_pins`` only where NN
+detections, invoking ablation-proven helpers in ``hybrid_pins`` only where NN
 coverage is incomplete, and re-exporting port synthesis & traced-net binding
 from ``.pin_binding``.
 """
@@ -23,30 +23,28 @@ from backend.recognition.core.types import Element, Pin
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 from .frame_snap import (
+    _IcGeomCache,
     _SnapCache,
     _TriInfo,
     _canonical_opamp_triangle_for_bbox,
     _estimate_side_pitches,
     _expand_frame_to_leads,
-    _fit_opamp_triangle_geom,
+    _fit_opamp_triangle_geom_cached,
     _median_pin_pitch,
     _point_to_bbox_edge_dist,
     _point_to_triangle_edge_dist,
+    _round_tri_vertices,
     _sample_circular_ring_coverage,
     _snap_ic_frame_cached,
     _strip_chromatic_red_pink,
     has_valid_ic_frame,
+    resolve_opamp_apex_dir,
 )
-from .legacy_pins import (
-    _annotate_opamp_triangle,
+from .hybrid_pins import (
     _complete_nn_opamp_leads,
     _complete_nn_rect_ic_leads,
-    _complete_nn_triangle_ic_leads,
     _discover_opamp_exterior_digit_cands,
-    _extract_legacy_opamp_leads,
-    _extrapolate_tri_edge_sequence,
     _maybe_reclassify_boxed_opamp_as_ic,
-    _promote_triangular_multi_pin_ic,
 )
 from .pin_binding import (
     _apply_enriched_ic_pins_and_ports,
@@ -221,7 +219,7 @@ def _resolve_association_geometry(
     is_tri_el = ctype in ("opamp", "opamp2") or (element.ic is not None and element.ic.ic_shape == "triangle")
     if is_tri_el:
         if clean_bin is not None:
-            fitted = _fit_opamp_triangle_geom(clean_bin, work_frame)
+            fitted = _fit_opamp_triangle_geom_cached(clean_bin, work_frame, snap_cache)
             if fitted is not None and len(fitted) >= 5 and float(fitted[4]) >= 0.40:
                 tri_verts = (fitted[0], fitted[1], fitted[2])
         if tri_verts is None:
@@ -462,6 +460,27 @@ def _detect_nn_pin_circular_badge(
     return True, outer_r, raw_c
 
 
+def _best_exit_line(
+    ink_u8: np.ndarray,
+    is_horiz: bool,
+    par_lo: int,
+    par_hi: int,
+    perp_center: int,
+    perp_half: int,
+    min_ratio: float = 0.45,
+) -> Optional[int]:
+    """Return the peak perpendicular coordinate of an exiting wire strip, or None if below `min_ratio`."""
+    work = ink_u8 if is_horiz else ink_u8.T
+    h_w, w_w = work.shape[:2]
+    xa, xb = max(0, par_lo), min(w_w, par_hi)
+    ya, yb = max(0, perp_center - perp_half), min(h_w, perp_center + perp_half + 1)
+    if xb - xa < 5 or yb <= ya:
+        return None
+    ratios = work[ya:yb, xa:xb].mean(axis=1)
+    bi = int(np.argmax(ratios))
+    return (ya + bi) if float(ratios[bi]) >= min_ratio else None
+
+
 def _verify_nn_pin_exit_wire(
     ink_u8: np.ndarray,
     px: float,
@@ -476,6 +495,7 @@ def _verify_nn_pin_exit_wire(
     Returns `(connected, port_x, port_y)` clamped within image bounds.
     """
     ih, iw = ink_u8.shape[:2]
+    is_horiz = side in ("L", "R")
     dx_out = -1.0 if side == "L" else (1.0 if side == "R" else 0.0)
     dy_out = -1.0 if side == "T" else (1.0 if side == "B" else 0.0)
 
@@ -485,24 +505,11 @@ def _verify_nn_pin_exit_wire(
             iy_e = max(0, min(ih - 1, int(round(ey))))
             win = ink_u8[max(0, iy_e - 3) : min(ih, iy_e + 4), max(0, ix_e - 3) : min(iw, ix_e + 4)]
             if win.size > 0 and int(win.sum()) >= 2:
-                if side in ("L", "R"):
-                    xa = max(0, ix_e - 14) if side == "L" else min(iw, ix_e)
-                    xb = max(0, ix_e + 1) if side == "L" else min(iw, ix_e + 15)
-                    ya, yb = max(0, iy_e - 5), min(ih, iy_e + 6)
-                    if xb - xa >= 5 and yb > ya:
-                        row_r = ink_u8[ya:yb, xa:xb].mean(axis=1)
-                        bi = int(np.argmax(row_r))
-                        if float(row_r[bi]) >= 0.45:
-                            return True, float(ix_e), float(ya + bi)
-                else:
-                    ya = max(0, iy_e - 14) if side == "T" else min(ih, iy_e)
-                    yb = max(0, iy_e + 1) if side == "T" else min(ih, iy_e + 15)
-                    xa, xb = max(0, ix_e - 5), min(iw, ix_e + 6)
-                    if yb - ya >= 5 and xb > xa:
-                        col_r = ink_u8[ya:yb, xa:xb].mean(axis=0)
-                        bi = int(np.argmax(col_r))
-                        if float(col_r[bi]) >= 0.45:
-                            return True, float(xa + bi), float(iy_e)
+                par_e, perp_e = (ix_e, iy_e) if is_horiz else (iy_e, ix_e)
+                par_lo, par_hi = (par_e - 14, par_e + 1) if side in ("L", "T") else (par_e, par_e + 15)
+                hit = _best_exit_line(ink_u8, is_horiz, par_lo, par_hi, perp_e, 5)
+                if hit is not None:
+                    return (True, float(ix_e), float(hit)) if is_horiz else (True, float(hit), float(iy_e))
         _, conn, wpx, wpy = _probe_circled_badge_exit_wire(ink_u8, px, py, badge_radius, [side])
         if conn:
             return True, wpx, wpy
@@ -513,33 +520,17 @@ def _verify_nn_pin_exit_wire(
 
     base_x = float(ex) if ex is not None else (px + dx_out * 6.0)
     base_y = float(ey) if ey is not None else (py + dy_out * 6.0)
-    start_x = int(round(px + dx_out * 3.0))
-    start_y = int(round(py + dy_out * 3.0))
-    end_x = int(round(px + dx_out * 18.0))
-    end_y = int(round(py + dy_out * 18.0))
-
-    if side in ("L", "R"):
-        xa, xb = max(0, min(start_x, end_x)), min(iw, max(start_x, end_x) + 1)
-        cy_ref = int(round(base_y))
-        ya, yb = max(0, cy_ref - 6), min(ih, cy_ref + 7)
-        if xb - xa >= 5 and yb > ya:
-            strip = ink_u8[ya:yb, xa:xb]
-            row_r = strip.mean(axis=1)
-            bi = int(np.argmax(row_r))
-            if float(row_r[bi]) >= 0.45:
-                port_x = max(0.0, min(float(iw - 1), base_x if abs(base_x - px) >= 4.0 else (px + dx_out * 8.0)))
-                return True, port_x, float(ya + bi)
-    else:
-        ya, yb = max(0, min(start_y, end_y)), min(ih, max(start_y, end_y) + 1)
-        cx_ref = int(round(base_x))
-        xa, xb = max(0, cx_ref - 6), min(iw, cx_ref + 7)
-        if yb - ya >= 5 and xb > xa:
-            strip = ink_u8[ya:yb, xa:xb]
-            col_r = strip.mean(axis=0)
-            bi = int(np.argmax(col_r))
-            if float(col_r[bi]) >= 0.45:
-                port_y = max(0.0, min(float(ih - 1), base_y if abs(base_y - py) >= 4.0 else (py + dy_out * 8.0)))
-                return True, float(xa + bi), port_y
+    p_par, b_par, b_perp, d_par, limit = (
+        (px, base_x, base_y, dx_out, float(iw - 1))
+        if is_horiz
+        else (py, base_y, base_x, dy_out, float(ih - 1))
+    )
+    s_par = int(round(p_par + d_par * 3.0))
+    e_par = int(round(p_par + d_par * 18.0))
+    hit = _best_exit_line(ink_u8, is_horiz, min(s_par, e_par), max(s_par, e_par) + 1, int(round(b_perp)), 6)
+    if hit is not None:
+        port_par = max(0.0, min(limit, b_par if abs(b_par - p_par) >= 4.0 else (p_par + d_par * 8.0)))
+        return (True, port_par, float(hit)) if is_horiz else (True, float(hit), port_par)
 
     return (
         False,
@@ -565,6 +556,7 @@ class _NNPinCtx:
     fy0: int
     fw: int
     fh: int
+    geom_cache: Optional[_SnapCache] = None
 
     @property
     def fx1(self) -> int:
@@ -627,6 +619,7 @@ def _make_nn_pin_ctx(
         fy0=fy0,
         fw=fw,
         fh=fh,
+        geom_cache=snap_cache,
     )
 
 
@@ -799,63 +792,33 @@ def _finalize_nn_plain_leads(
     return kept_nn
 
 
+def _annotate_opamp_triangle(element: Element, tri_info: _TriInfo) -> None:
+    """Record fitted triangle shape, apex direction, and vertices on `element`."""
+    va_t, vb_t, vapex_t, apex_dir_t = tri_info
+    ic = element.ensure_ic()
+    ic.ic_shape = "triangle"
+    ic.apex_dir = apex_dir_t
+    ic.tri_vertices = _round_tri_vertices(va_t, vb_t, vapex_t)
+    element.vector_evidence["ic_shape"] = "triangle"
+    element.vector_evidence["apex_dir"] = apex_dir_t
+
+
 def _nn_fallback_apex_dir(
     element: Element,
     parsed: Sequence[Dict[str, Any]],
     final_frame: Tuple[int, int, int, int],
 ) -> str:
     """Infer apex direction from YOLO op-amp pose keypoints, annotation, pin sides, or rotation."""
-    ffw, ffh = final_frame[2], final_frame[3]
-    ap_d: Optional[str] = None
-    el_pins = element.pins or []
-    p_out = next(
-        (
-            p
-            for p in el_pins
-            if str(p.name or "").lower() == "out"
-            and (1.0 if p.conf is None else float(p.conf)) >= 0.65
-            and p.x is not None
-            and p.y is not None
-        ),
-        None,
+    s_cnt = {"L": 0, "R": 0, "T": 0, "B": 0}
+    for ld in parsed:
+        s_cnt[ld["side"]] += 1
+    return resolve_opamp_apex_dir(
+        explicit=(element.ic.apex_dir if element.ic is not None else None),
+        keypoints=element.pins or (),
+        frame_size=(final_frame[2], final_frame[3]),
+        side_counts=s_cnt,
+        rotation=element.rotation or "R0",
     )
-    p_ins = [
-        p
-        for p in el_pins
-        if str(p.name or "").lower() in ("in_pos", "in_neg")
-        and (1.0 if p.conf is None else float(p.conf)) >= 0.65
-        and p.x is not None
-        and p.y is not None
-    ]
-    if p_out is not None and p_ins:
-        in_mx = float(np.mean([float(p.x) for p in p_ins]))
-        in_my = float(np.mean([float(p.y) for p in p_ins]))
-        dx_k = float(p_out.x) - in_mx
-        dy_k = float(p_out.y) - in_my
-        if max(abs(dx_k), abs(dy_k)) >= 0.15 * float(min(ffw, ffh)):
-            if abs(dx_k) >= abs(dy_k):
-                ap_d = "R" if dx_k > 0.0 else "L"
-            else:
-                ap_d = "D" if dy_k > 0.0 else "U"
-    if ap_d is None:
-        ann_ap = str((element.ic.apex_dir if element.ic is not None else None) or "").upper()
-        if ann_ap in ("R", "L", "U", "D"):
-            ap_d = ann_ap
-    if ap_d is None:
-        s_cnt = {"L": 0, "R": 0, "T": 0, "B": 0}
-        for ld in parsed:
-            s_cnt[ld["side"]] += 1
-        if s_cnt["R"] == 1 and s_cnt["L"] >= 1:
-            ap_d = "R"
-        elif s_cnt["L"] == 1 and s_cnt["R"] >= 1:
-            ap_d = "L"
-        elif s_cnt["B"] == 1 and s_cnt["T"] >= 1:
-            ap_d = "D"
-        elif s_cnt["T"] == 1 and s_cnt["B"] >= 1:
-            ap_d = "U"
-        else:
-            ap_d = {"M0": "L", "R180": "L", "R90": "D", "R270": "U"}.get((element.rotation or "R0").upper(), "R")
-    return ap_d
 
 
 def _nn_triangle_info(
@@ -864,7 +827,7 @@ def _nn_triangle_info(
     final_frame: Tuple[int, int, int, int],
 ) -> _TriInfo:
     """Fitted triangle geometry for the final frame, else a canonical triangle for the inferred apex."""
-    fitted = _fit_opamp_triangle_geom(ctx.clean_bin, final_frame)
+    fitted = _fit_opamp_triangle_geom_cached(ctx.clean_bin, final_frame, ctx.geom_cache)
     if fitted is not None and len(fitted) >= 4 and (len(fitted) < 5 or float(fitted[4]) >= 0.40):
         return (fitted[0], fitted[1], fitted[2], fitted[3])
     ap_d = _nn_fallback_apex_dir(ctx.element, parsed, final_frame)
@@ -878,28 +841,12 @@ def _apex_has_outward_wire(
     tri_span_max: float,
 ) -> bool:
     """True when a genuine wire exits outward directly beyond the triangle apex."""
-    ink_u8, ih, iw = ctx.ink_u8, ctx.ih, ctx.iw
-    ax_g, ay_g = vapex_g
+    is_horiz = ap_g in ("R", "L")
+    par_c, perp_c = (vapex_g[0], vapex_g[1]) if is_horiz else (vapex_g[1], vapex_g[0])
     probe_ap = max(10, min(20, int(round(tri_span_max * 0.16))))
-    if ap_g in ("R", "L"):
-        aya = max(0, int(round(ay_g)) - 12)
-        ayb = min(ih, int(round(ay_g)) + 13)
-        axa = min(iw, int(round(ax_g)) + 2) if ap_g == "R" else max(0, int(round(ax_g)) - probe_ap)
-        axb = min(iw, int(round(ax_g)) + probe_ap) if ap_g == "R" else max(0, int(round(ax_g)) - 2)
-        if ayb > aya + 2 and axb - axa >= 5:
-            st_a = ink_u8[aya:ayb, axa:axb]
-            if float(st_a.mean(axis=1).max()) >= 0.65:
-                return True
-    else:
-        axa = max(0, int(round(ax_g)) - 12)
-        axb = min(iw, int(round(ax_g)) + 13)
-        aya = min(ih, int(round(ay_g)) + 2) if ap_g == "D" else max(0, int(round(ay_g)) - probe_ap)
-        ayb = min(ih, int(round(ay_g)) + probe_ap) if ap_g == "D" else max(0, int(round(ay_g)) - 2)
-        if axb > axa + 2 and ayb - aya >= 5:
-            st_a = ink_u8[aya:ayb, axa:axb]
-            if float(st_a.mean(axis=0).max()) >= 0.65:
-                return True
-    return False
+    par_i = int(round(par_c))
+    par_lo, par_hi = (par_i + 2, par_i + probe_ap) if ap_g in ("R", "D") else (par_i - probe_ap, par_i - 2)
+    return _best_exit_line(ctx.ink_u8, is_horiz, par_lo, par_hi, int(round(perp_c)), 12, min_ratio=0.65) is not None
 
 
 def _reject_off_triangle_nn_pins(
@@ -1026,7 +973,7 @@ def _extract_primary_nn_pins(
         ic.has_circled_badges = True
     is_tri_now = ctype in ("opamp", "opamp2") or ic.ic_shape == "triangle"
     if is_tri_now and tri_info is not None:
-        _annotate_opamp_triangle(element, clean_bin, tri_info, leads)
+        _annotate_opamp_triangle(element, tri_info)
     return frame, leads, tri_info, used_circled_badges
 
 
@@ -1039,17 +986,16 @@ def _complete_nn_pins(
     tri_info: Optional[_TriInfo],
     used_circled_badges: bool,
     tokens: Sequence[AnnotatedTextToken],
+    *,
+    geom_cache: Optional[_SnapCache] = None,
 ) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]]]:
     """Keep NN pins authoritative; dispatch only ablation-proven hybrid completions per IC kind."""
     ctype = element.comp_type
     is_triangle_shape = element.ic is not None and element.ic.ic_shape == "triangle"
-    is_tri_ic_nn = ctype == "ic" and is_triangle_shape
-    if is_tri_ic_nn and not used_circled_badges and tri_info is not None:
-        leads = _complete_nn_triangle_ic_leads(clean_bin, frame, leads, tri_info)
-    elif ctype == "ic" and not used_circled_badges:
+    if ctype == "ic" and not used_circled_badges and not is_triangle_shape:
         _complete_nn_rect_ic_leads(gray, clean_bin, frame, leads, tokens)
     elif ctype in ("opamp", "opamp2") and not used_circled_badges:
-        leads = _complete_nn_opamp_leads(clean_bin, frame, leads, tri_info)
+        leads = _complete_nn_opamp_leads(clean_bin, frame, leads, tri_info, geom_cache=geom_cache)
     return frame, leads
 
 
@@ -1141,8 +1087,6 @@ def _number_ic_leads(
 
     if ctype == "ic" and not is_tri_ic and not used_circled_badges:
         _fit_dip_pin_sequence(leads, frame)
-    elif is_tri_ic and not used_circled_badges:
-        _extrapolate_tri_edge_sequence(leads)
 
     is_wide_dip_box = (ctype == "ic" and not is_tri_ic and fbw > 2.2 * max(1, fbh) and not used_circled_badges)
     leads = _dedup_pin_numbers(leads, is_wide_dip_box)
@@ -1181,6 +1125,7 @@ def extract_ic_pins_and_numbers(
     tokens = list(ocr_tokens or [])
     clean_bin = _clean_bin if _clean_bin is not None else _strip_chromatic_red_pink(binary, bgr)
 
+    geom_cache: _SnapCache = _snap_cache if _snap_cache is not None else _IcGeomCache()
     tri_info: Optional[_TriInfo] = None
     used_circled_badges = False
     nn_res = None
@@ -1193,20 +1138,18 @@ def extract_ic_pins_and_numbers(
             vision_ic_pins,
             snap_bbox,
             pins_preassociated=_pins_preassociated,
-            snap_cache=_snap_cache,
+            snap_cache=geom_cache,
         )
     used_nn_pins = nn_res is not None
 
     if nn_res is not None:
         frame, leads, tri_info, used_circled_badges = nn_res
         frame, leads = _complete_nn_pins(
-            gray, clean_bin, element, frame, leads, tri_info, used_circled_badges, tokens
+            gray, clean_bin, element, frame, leads, tri_info, used_circled_badges, tokens, geom_cache=geom_cache
         )
     elif ctype == "ic":
-        frame = _snap_ic_frame_cached(clean_bin, bbox, _snap_cache)[0] if snap_bbox else bbox
+        frame = _snap_ic_frame_cached(clean_bin, bbox, geom_cache)[0] if snap_bbox else bbox
         return frame, []
-    elif ctype in ("opamp", "opamp2"):
-        frame, leads, tri_info = _extract_legacy_opamp_leads(clean_bin, element, bbox)
     else:
         return bbox, []
 
@@ -1239,20 +1182,13 @@ def _count_enclosed_components(
 
 
 def _resolve_ic_without_valid_frame(
-    gray: np.ndarray,
-    clean_bin: np.ndarray,
     el: Element,
-    bw: Any,
-    bh: Any,
     sbw: int,
     sbh: int,
     has_nn_ic_pins: Any,
     has_interior_ic_tok: bool,
 ) -> str:
     """Decide what to do with an `ic` whose snapped frame is not a valid drawn box."""
-    _ = gray
-    if _promote_triangular_multi_pin_ic(clean_bin, el, bw, bh, has_nn_ic_pins):
-        return "keep"
     has_nn = has_nn_ic_pins() if callable(has_nn_ic_pins) else bool(has_nn_ic_pins)
     if has_nn:
         return "keep"
@@ -1316,9 +1252,7 @@ def _screen_ic_element(
     if enclosed_after >= 2 and not el.part_number and not _has_nn_ic_pins():
         return True
     if not valid_frame:
-        action = _resolve_ic_without_valid_frame(
-            gray, clean_bin, el, bw, bh, sbw, sbh, _has_nn_ic_pins, has_interior_ic_tok
-        )
+        action = _resolve_ic_without_valid_frame(el, sbw, sbh, _has_nn_ic_pins, has_interior_ic_tok)
         if action == "keep":
             return False
         if action == "drop":
@@ -1382,7 +1316,7 @@ def enrich_ic_elements_with_pins(
     Returns total number of IC/opamp elements enriched with pin numbers.
     """
     clean_bin = _strip_chromatic_red_pink(binary, bgr)
-    snap_cache: _SnapCache = {}
+    snap_cache: _IcGeomCache = _IcGeomCache()
     assoc_cache: Dict[Tuple[int, str, Tuple[int, int, int, int], int], List[Any]] = {}
     if isinstance(elements, list):
         _prefilter_and_snap_ic_elements(
@@ -1448,8 +1382,10 @@ def enrich_ic_elements_with_pins(
 
 __all__ = [
     "_NNPinCtx",
+    "_annotate_opamp_triangle",
     "_apex_has_outward_wire",
     "_associate_vision_ic_pins",
+    "_best_exit_line",
     "_build_ic_pin_ports",
     "_complete_nn_pins",
     "_count_enclosed_components",

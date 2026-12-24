@@ -44,6 +44,7 @@ from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSe
 from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins
 from backend.recognition.core import Element
 from backend.vintage_library import get_world_pins, snap_to_grid
+from backend.vision_model.schema import IC_PIN_CLASS_ID, VisionDetection, VisionKeypoint
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REAL_DIR = REPO_ROOT / "schematics"
@@ -360,31 +361,52 @@ def _draw_synthetic_opamp_canvas(apex_dir: str = "R", flipped_pol: bool = False)
     return img
 
 
-def test_triangular_opamp_polarity_flip_and_ic_misclassification_rescue():
-    """Verify flipped +/- polarity detection AND rescuing a YOLO 'ic' box on a triangle to 'opamp'."""
-    gray = _draw_synthetic_opamp_canvas(apex_dir="R", flipped_pol=True)
+@pytest.mark.parametrize("apex_dir", ["R", "L", "D", "U"])
+def test_triangular_opamp_nn_extraction_all_four_orientations(apex_dir: str):
+    """Verify NN-primary triangular op-amp extraction + hybrid completion across all 4 apex directions."""
+    gray = _draw_synthetic_opamp_canvas(apex_dir=apex_dir, flipped_pol=False)
     binary = (gray < 180).astype(np.uint8) * 255
 
-    # Simulate YOLO misclassifying the triangular op-amp as a rectangular 'ic'
-    misclassified = [
-        Element(
-            id="vis_1",
-            comp_type="ic",
-            bbox=(108, 68, 144, 144),
-            cx=180.0,
-            cy=140.0,
-            confidence=0.88,
+    # Supply partial NN pins (2 base inputs + apex output) and let hybrid completion recover the 2 supply pins
+    nn_coords = {
+        "R": [(110, 105, 92, 105), (110, 175, 92, 175), (250, 140, 268, 140)],
+        "L": [(250, 105, 268, 105), (250, 175, 268, 175), (110, 140, 92, 140)],
+        "D": [(145, 70, 145, 52), (215, 70, 215, 52), (180, 210, 180, 228)],
+        "U": [(145, 210, 145, 228), (215, 210, 215, 228), (180, 70, 180, 52)],
+    }[apex_dir]
+    nn_pins = [
+        VisionDetection(
+            class_id=IC_PIN_CLASS_ID,
+            comp_type="ic_pin",
+            bbox=(px - 12, py - 12, 24, 24),
+            cx=float(px),
+            cy=float(py),
+            confidence=0.92,
+            rotation="R0",
+            keypoints=[
+                VisionKeypoint("pin", float(px), float(py), 0.95),
+                VisionKeypoint("exit", float(ex), float(ey), 0.93),
+            ],
         )
+        for px, py, ex, ey in nn_coords
     ]
-    enriched = enrich_ic_elements_with_pins(gray, binary, misclassified)
+
+    op_el = Element(
+        id="vis_1",
+        comp_type="opamp",
+        bbox=(108, 68, 144, 144),
+        cx=180.0,
+        cy=140.0,
+        confidence=0.88,
+    )
+    enriched = enrich_ic_elements_with_pins(gray, binary, [op_el], vision_ic_pins=nn_pins)
     assert enriched == 1
-    assert len(misclassified) == 1
-    assert misclassified[0].comp_type == "opamp"
-    assert misclassified[0].ic is not None
-    assert misclassified[0].ic.ic_shape == "triangle"
-    assert misclassified[0].ic.apex_dir == "R"
-    assert misclassified[0].ic.invert_polarity_flipped is True
-    assert len(misclassified[0].ic.ic_pins or []) == 5
+    assert op_el.ic is not None
+    assert op_el.ic.ic_pin_source == "nn"
+    assert op_el.ic.ic_shape == "triangle"
+    assert op_el.ic.apex_dir == apex_dir
+    assert len(op_el.ic.tri_vertices or []) == 3
+    assert len(op_el.ic.ic_pins or []) == 5
 
 
 def test_triangular_opamp_asy_export_and_frontend_canvas_triangle_rendering():

@@ -3,13 +3,11 @@ Grid-Space Magnetic Alignment, Outward Tap Clearance, Core Obstacles & Spine Tap
 
 Companion module to ``backend.recognition.coils.grouping`` owning all schematic-grid
 layout and tap-attachment stages for coupled & multi-tapped inductors:
-  1. Winding orientation helper (``_ind_axis_and_bulge``) and pixel-space outward tap
-     clearance (``_ensure_outward_tap_clearance_px``).
-  2. Shared-axis snapping & canonical lateral spacing (``align_magnetic_groups_on_grid``)
+  1. Shared-axis snapping & canonical lateral spacing (``align_magnetic_groups_on_grid``)
      with traced-wire outward tap verification and rigid whole-group collision checking.
-  3. Core-corridor wire obstacles (``get_magnetic_core_obstacles``) preventing wires from
+  2. Core-corridor wire obstacles (``get_magnetic_core_obstacles``) preventing wires from
      crossing magnetic cores.
-  4. Rare 5+-pin perpendicular spine-wire fallback (``attach_extra_ind_spine_taps``).
+  3. Rare 5+-pin perpendicular spine-wire fallback (``attach_extra_ind_spine_taps``).
 """
 
 from __future__ import annotations
@@ -32,90 +30,7 @@ from backend.vintage_library import (
     transform_side,
 )
 
-
-# ---------------------------------------------------------------------------
-# Winding Orientation & Pixel-Space Outward Tap Clearance
-# ---------------------------------------------------------------------------
-
-
-def _ind_axis_and_bulge(el: Element) -> Tuple[str, int]:
-    """
-    Return `(axis, bulge_sign)` for an `ind` element:
-      - `"V"` (`R0`/`R180`): `bulge_sign = +1` (`R0`, +x right), `-1` (`R180`, -x left)
-      - `"H"` (`R90`/`R270`): `bulge_sign = +1` (`R90`, +y down), `-1` (`R270`, -y up)
-    """
-    rot = str(el.rotation or "R0").upper()
-    if rot in ("R90", "M90"):
-        return "H", 1
-    if rot in ("R270", "M270"):
-        return "H", -1
-    if rot in ("R180", "M180"):
-        return "V", -1
-    if rot in ("R0", "M0"):
-        return "V", 1
-    ann_ax = str((el.coil.winding_axis if el.coil is not None else None) or "").upper()
-    if ann_ax == "H":
-        return "H", 1
-    if ann_ax == "V":
-        return "V", 1
-    return ("H", 1) if el.bbox[2] > el.bbox[3] * 1.15 else ("V", 1)
-
-
-def _ensure_outward_tap_clearance_px(
-    elements: Sequence[Element],
-    members: Sequence[int],
-    info: Dict[int, Dict[str, Any]],
-    axis: str,
-) -> None:
-    """
-    If a grouped winding carries a middle tap whose NN keypoint was ambiguous (right on
-    the spine, `|lat_px| <= 3.5`) AND defaulted onto the side facing INTO the core gap
-    between adjacent coupled columns, flip its local exit side outward away from the core.
-    """
-    lat_mids = [info[i]["lat_mid"] for i in members]
-    if max(lat_mids) - min(lat_mids) < 8.0:
-        return
-
-    for idx in members:
-        el = elements[idx]
-        taps = el.coil.coil_taps if el.coil is not None else None
-        if not taps:
-            continue
-        rot = str(el.rotation or "R0").upper()
-        if rot not in ("R0", "R90", "R180", "R270"):
-            continue
-        my_lat = info[idx]["lat_mid"]
-        lat_thresh = max(12.0, 0.50 * info[idx]["lat_w"])
-        has_pos_nbr = any((info[o]["lat_mid"] - my_lat) > lat_thresh for o in members if o != idx)
-        has_neg_nbr = any((my_lat - info[o]["lat_mid"]) > lat_thresh for o in members if o != idx)
-        if has_pos_nbr == has_neg_nbr:
-            # Middle column (both sides have neighbors) or single column -> leave tap side intact
-            continue
-        if axis == "V":
-            out_world = "L" if has_pos_nbr else "R"
-        else:
-            out_world = "T" if has_pos_nbr else "B"
-
-        changed = False
-        for tap in taps:
-            if abs(float(tap.get("lat_px", 99.0))) > 3.5:
-                continue
-            cur_local = str(tap.get("side", "R")).upper()
-            cur_world = transform_side(cur_local, rot)
-            if cur_world != out_world:
-                new_local = "L" if cur_local == "R" else "R"
-                if transform_side(new_local, rot) == out_world:
-                    tap["side"] = new_local
-                    tap["world_side"] = out_world
-                    changed = True
-                    tname = str(tap.get("name", ""))
-                    for p in el.pins:
-                        if p.is_middle_tap and str(p.name or "") == tname:
-                            p.side = out_world
-                            p.lead_exit_dir = out_world
-                            p.local_side = new_local
-        if changed and el.vector_evidence is not None:
-            el.vector_evidence["coil_taps"] = [dict(t) for t in taps]
+from .grouping import _ind_axis_and_bulge
 
 
 # ---------------------------------------------------------------------------
@@ -287,60 +202,47 @@ def _check_outward_tap_against_trace(
         el.ensure_coil().coil_taps = [dict(t) for t in taps]
 
 
-def _collect_grid_magnetic_groups(
-    comp_elements: Sequence[Element],
+def _resolve_magnetic_group_axis(
     components: Sequence[ComponentModel],
-) -> Dict[str, List[int]]:
-    """Group inductor indices by their annotated `magnetic_group_id`."""
-    groups: Dict[str, List[int]] = defaultdict(list)
-    for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
-        if comp.type not in ("ind", "ind_tapped"):
-            continue
-        el_gid = el.coil.magnetic_group_id if el.coil is not None else None
-        gid = str((comp.annotations or {}).get("magnetic_group_id") or el_gid or "").strip()
-        if gid:
-            groups[gid].append(c_idx)
-    return groups
-
-
-def _resolve_grid_group_axis(
-    comp_elements: Sequence[Element],
-    components: Sequence[ComponentModel],
+    comp_elements: Optional[Sequence[Element]],
     member_idxs: Sequence[int],
 ) -> str:
     """Resolve the shared primary axis (`'V'` or `'H'`) for a magnetic group."""
     for idx in member_idxs:
-        el_i = comp_elements[idx]
-        el_ax = el_i.coil.magnetic_axis if el_i.coil is not None else None
+        el_i = comp_elements[idx] if comp_elements is not None else None
+        el_ax = el_i.coil.magnetic_axis if (el_i is not None and el_i.coil is not None) else None
         ax = str((components[idx].annotations or {}).get("magnetic_axis") or el_ax or "").upper()
         if ax in ("V", "H"):
             return ax
-    axis, _ = _ind_axis_and_bulge(comp_elements[member_idxs[0]])
-    return axis
+    if comp_elements is not None:
+        return _ind_axis_and_bulge(comp_elements[member_idxs[0]])[0]
+    h_cnt = sum(
+        1
+        for idx in member_idxs
+        if str(components[idx].rotation or "R0").upper() in ("R90", "R270", "M90", "M270")
+    )
+    return "H" if h_cnt * 2 > len(member_idxs) else "V"
 
 
-def _partition_group_into_columns(
-    comp_elements: Sequence[Element],
+def _build_img_magnetic_columns(
     components: Sequence[ComponentModel],
+    comp_elements: Sequence[Element],
     member_idxs: Sequence[int],
     axis: str,
 ) -> Tuple[List[Dict[str, Any]], List[List[Dict[str, Any]]]]:
-    """Partition magnetic group members into laterally sorted, axially ordered coaxial columns."""
+    """Build image-space member items and laterally clustered coaxial columns."""
     mean_lat_w = float(
         np.mean([
             comp_elements[i].bbox[2] if axis == "V" else comp_elements[i].bbox[3]
             for i in member_idxs
         ])
     )
-    member_items: List[Dict[str, Any]] = []
+    items: List[Dict[str, Any]] = []
     for idx in member_idxs:
-        el = comp_elements[idx]
-        comp = components[idx]
+        el, comp = comp_elements[idx], components[idx]
         _, bulge = _ind_axis_and_bulge(el)
         p1, p2 = _ind_end_pins_world(comp)
-        cur_spine = p1[0] if axis == "V" else p1[1]
-        cur_ax0 = min(p1[1], p2[1]) if axis == "V" else min(p1[0], p2[0])
-        member_items.append({
+        items.append({
             "idx": idx,
             "el": el,
             "comp": comp,
@@ -348,22 +250,85 @@ def _partition_group_into_columns(
             "img_lat": float(el.cx if axis == "V" else el.cy),
             "img_ax0": float(el.bbox[1] if axis == "V" else el.bbox[0]),
             "img_ax1": float((el.bbox[1] + el.bbox[3]) if axis == "V" else (el.bbox[0] + el.bbox[2])),
-            "cur_spine": cur_spine,
-            "cur_ax0": cur_ax0,
+            "cur_spine": p1[0] if axis == "V" else p1[1],
+            "cur_ax0": min(p1[1], p2[1]) if axis == "V" else min(p1[0], p2[0]),
         })
-
-    member_items.sort(key=lambda it: it["img_lat"])
+    items.sort(key=lambda it: it["img_lat"])
     col_tol = max(16.0, 0.60 * mean_lat_w)
     columns: List[List[Dict[str, Any]]] = []
-    for it in member_items:
+    for it in items:
         if columns and abs(it["img_lat"] - float(np.mean([m["img_lat"] for m in columns[-1]]))) <= col_tol:
             columns[-1].append(it)
         else:
             columns.append([it])
-
     for col in columns:
         col.sort(key=lambda it: it["img_ax0"])
-    return member_items, columns
+    return items, columns
+
+
+def _build_world_magnetic_columns(
+    components: Sequence[ComponentModel],
+    member_idxs: Sequence[int],
+    axis: str,
+) -> Tuple[List[Dict[str, Any]], List[List[Dict[str, Any]]]]:
+    """Build world-space winding bounds and laterally clustered columns for core obstacles."""
+    items: List[Dict[str, Any]] = []
+    for idx in member_idxs:
+        c = components[idx]
+        corners = [
+            transform_point(16, 24, c.rotation),
+            transform_point(26, 24, c.rotation),
+            transform_point(16, 88, c.rotation),
+            transform_point(26, 88, c.rotation),
+        ]
+        xs = [float(c.x) + pt[0] for pt in corners]
+        ys = [float(c.y) + pt[1] for pt in corners]
+        wx0, wx1, wy0, wy1 = min(xs), max(xs), min(ys), max(ys)
+        if axis == "V":
+            items.append({"perp0": wx0, "perp1": wx1, "perp_mid": 0.5 * (wx0 + wx1), "ax0": wy0, "ax1": wy1})
+        else:
+            items.append({"perp0": wy0, "perp1": wy1, "perp_mid": 0.5 * (wy0 + wy1), "ax0": wx0, "ax1": wx1})
+    items.sort(key=lambda it: it["perp_mid"])
+    columns: List[List[Dict[str, Any]]] = []
+    for it in items:
+        if columns:
+            c_mid = 0.5 * (min(m["perp0"] for m in columns[-1]) + max(m["perp1"] for m in columns[-1]))
+            if abs(it["perp_mid"] - c_mid) <= 12.0:
+                columns[-1].append(it)
+                continue
+        columns.append([it])
+    return items, columns
+
+
+def _group_magnetic_columns(
+    components: Sequence[ComponentModel],
+    comp_elements: Optional[Sequence[Element]] = None,
+) -> List[Tuple[str, str, List[Dict[str, Any]], List[List[Dict[str, Any]]]]]:
+    """
+    Group coupled inductors by `magnetic_group_id`, resolve each group's shared axis
+    (`'V'` or `'H'`), and partition members into laterally sorted coaxial columns.
+    """
+    groups: Dict[str, List[int]] = defaultdict(list)
+    for c_idx, comp in enumerate(components):
+        if comp.type not in ("ind", "ind_tapped"):
+            continue
+        el = comp_elements[c_idx] if comp_elements is not None else None
+        el_gid = el.coil.magnetic_group_id if (el is not None and el.coil is not None) else None
+        gid = str((comp.annotations or {}).get("magnetic_group_id") or el_gid or "").strip()
+        if gid:
+            groups[gid].append(c_idx)
+
+    grouped_out: List[Tuple[str, str, List[Dict[str, Any]], List[List[Dict[str, Any]]]]] = []
+    for gid, member_idxs in groups.items():
+        if len(member_idxs) < 2:
+            continue
+        axis = _resolve_magnetic_group_axis(components, comp_elements, member_idxs)
+        if comp_elements is not None:
+            member_items, columns = _build_img_magnetic_columns(components, comp_elements, member_idxs, axis)
+        else:
+            member_items, columns = _build_world_magnetic_columns(components, member_idxs, axis)
+        grouped_out.append((gid, axis, member_items, columns))
+    return grouped_out
 
 
 def _apply_column_outward_tap_clearance(
@@ -513,15 +478,9 @@ def align_magnetic_groups_on_grid(
 
     Returns the set of component indices aligned & locked as magnetic group members.
     """
-    groups = _collect_grid_magnetic_groups(comp_elements, components)
     locked_indices: Set[int] = set()
 
-    for member_idxs in groups.values():
-        if len(member_idxs) < 2:
-            continue
-        axis = _resolve_grid_group_axis(comp_elements, components, member_idxs)
-        member_items, columns = _partition_group_into_columns(comp_elements, components, member_idxs, axis)
-
+    for _, axis, member_items, columns in _group_magnetic_columns(components, comp_elements):
         _apply_column_outward_tap_clearance(al, columns, axis, comp_pin_tnet)
         _compute_column_target_ax0(columns)
         col_target_spines = _compute_column_target_spines(columns, axis)
@@ -565,66 +524,28 @@ def get_magnetic_core_obstacles(
     Skips any gap rectangle that strictly contains a component pin (e.g. a rare
     inward-facing tap pin) so no genuine pin is ever blocked.
     """
-    groups: Dict[str, List[ComponentModel]] = defaultdict(list)
-    all_pin_pts: Set[Tuple[int, int]] = set()
-    for comp in components:
-        for wp in get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins):
-            all_pin_pts.add((int(wp["x"]), int(wp["y"])))
-        if comp.type not in ("ind", "ind_tapped"):
-            continue
-        gid = str((comp.annotations or {}).get("magnetic_group_id") or "").strip()
-        if gid:
-            groups[gid].append(comp)
-
+    all_pin_pts: Set[Tuple[int, int]] = {
+        (int(wp["x"]), int(wp["y"]))
+        for comp in components
+        for wp in get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+    }
     obstacles: List[Tuple[int, int, int, int, Optional[str], Optional[int]]] = []
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        axis = ""
-        for c in members:
-            ax = str((c.annotations or {}).get("magnetic_axis") or "").upper()
-            if ax in ("V", "H"):
-                axis = ax
-                break
-        if not axis:
-            h_cnt = sum(1 for c in members if str(c.rotation or "R0").upper() in ("R90", "R270", "M90", "M270"))
-            axis = "H" if h_cnt * 2 > len(members) else "V"
-
-        items: List[Dict[str, float]] = []
-        for c in members:
-            corners = [
-                transform_point(16, 24, c.rotation),
-                transform_point(26, 24, c.rotation),
-                transform_point(16, 88, c.rotation),
-                transform_point(26, 88, c.rotation),
-            ]
-            xs = [float(c.x) + pt[0] for pt in corners]
-            ys = [float(c.y) + pt[1] for pt in corners]
-            wx0, wx1, wy0, wy1 = min(xs), max(xs), min(ys), max(ys)
-            if axis == "V":
-                items.append({"perp0": wx0, "perp1": wx1, "perp_mid": 0.5 * (wx0 + wx1), "ax0": wy0, "ax1": wy1})
-            else:
-                items.append({"perp0": wy0, "perp1": wy1, "perp_mid": 0.5 * (wy0 + wy1), "ax0": wx0, "ax1": wx1})
-        items.sort(key=lambda it: it["perp_mid"])
-
-        cols: List[Dict[str, float]] = []
-        for it in items:
-            if cols and abs(it["perp_mid"] - cols[-1]["perp_mid"]) <= 12.0:
-                last = cols[-1]
-                last["perp0"] = min(last["perp0"], it["perp0"])
-                last["perp1"] = max(last["perp1"], it["perp1"])
-                last["perp_mid"] = 0.5 * (last["perp0"] + last["perp1"])
-                last["ax0"] = min(last["ax0"], it["ax0"])
-                last["ax1"] = max(last["ax1"], it["ax1"])
-            else:
-                cols.append(dict(it))
-
-        for i in range(len(cols) - 1):
-            ca, cb = cols[i], cols[i + 1]
-            ov0 = int(math.ceil(max(ca["ax0"], cb["ax0"])))
-            ov1 = int(math.floor(min(ca["ax1"], cb["ax1"])))
-            p0 = int(math.ceil(ca["perp1"]))
-            p1 = int(math.floor(cb["perp0"]))
+    for _, axis, _, columns in _group_magnetic_columns(components):
+        col_bounds = [
+            (
+                min(m["perp0"] for m in col),
+                max(m["perp1"] for m in col),
+                min(m["ax0"] for m in col),
+                max(m["ax1"] for m in col),
+            )
+            for col in columns
+        ]
+        for (ca_p0, ca_p1, ca_a0, ca_a1), (cb_p0, cb_p1, cb_a0, cb_a1) in zip(col_bounds, col_bounds[1:]):
+            _ = (ca_p0, cb_p1)
+            ov0 = int(math.ceil(max(ca_a0, cb_a0)))
+            ov1 = int(math.floor(min(ca_a1, cb_a1)))
+            p0 = int(math.ceil(ca_p1))
+            p1 = int(math.floor(cb_p0))
             if ov1 - ov0 < 8 or p1 - p0 < 6:
                 continue
             ix0, iy0, ix1, iy1 = (p0, ov0, p1, ov1) if axis == "V" else (ov0, p0, ov1, p1)
@@ -984,8 +905,6 @@ attach_extra_ind_spine_taps = _attach_extra_ind_spine_taps
 __all__ = [
     "_attach_extra_ind_spine_taps",
     "_check_outward_tap_against_trace",
-    "_ensure_outward_tap_clearance_px",
-    "_ind_axis_and_bulge",
     "_ind_end_pins_world",
     "_ind_has_tap_on_world_side",
     "_origin_for_ind_coords",

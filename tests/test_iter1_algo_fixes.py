@@ -22,6 +22,7 @@ from backend.recognition.core.vector_graph import VectorGraph
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core.vector_graph import AnnotatedTextToken
+from backend.vision_model.schema import IC_PIN_CLASS_ID, VisionDetection, VisionKeypoint
 
 
 def test_vintage_ocr_values_and_dc_callout_filtering():
@@ -257,6 +258,30 @@ def test_opamp_hungarian_deduplicates_duplicate_pin_tokens():
     gray = 255 - binary
 
     el = Element(id="q302", comp_type="opamp2", bbox=(94, 94, 204, 174), cx=196.0, cy=181.0, rotation="R0")
+    nn_pins = [
+        VisionDetection(
+            class_id=IC_PIN_CLASS_ID,
+            comp_type="ic_pin",
+            bbox=(int(px) - 12, int(py) - 12, 24, 24),
+            cx=float(px),
+            cy=float(py),
+            confidence=0.92,
+            rotation="R0",
+            keypoints=[
+                VisionKeypoint("pin", float(px), float(py), 0.95),
+                VisionKeypoint("exit", float(ex), float(ey), 0.93),
+            ],
+        )
+        for px, py, ex, ey in (
+            (100, 130, 82, 130),
+            (100, 230, 82, 230),
+            (290, 180, 308, 180),
+            (240, 159, 240, 140),
+            (150, 239, 150, 258),
+            (200, 218, 200, 237),
+            (245, 199, 245, 218),
+        )
+    ]
     # Provide OCR tokens where '5' is duplicated 1.5px apart (the exact Q302 bug!) and '1' is 38px from B0
     ocr_toks = [
         AnnotatedTextToken(text="2", raw_text="2", role="other", bbox=(70, 110, 14, 18), cx=77.0, cy=119.0, score=0.95),
@@ -268,6 +293,8 @@ def test_opamp_hungarian_deduplicates_duplicate_pin_tokens():
         AnnotatedTextToken(text="5", raw_text="5", role="other", bbox=(174, 245, 14, 18), cx=181.5, cy=254.5, score=0.95),
         AnnotatedTextToken(text="7", raw_text="7", role="other", bbox=(222, 218, 14, 18), cx=229.0, cy=227.0, score=0.95),
     ]
-    _, pins = extract_ic_pins_and_numbers(gray, binary, el, ocr_tokens=ocr_toks, snap_bbox=False)
+    _, pins = extract_ic_pins_and_numbers(
+        gray, binary, el, ocr_tokens=ocr_toks, snap_bbox=False, vision_ic_pins=nn_pins
+    )
     b_pins = sorted([p for p in pins if p.side == "B"], key=lambda p: p.x or 0.0)
     assert [p.pin for p in b_pins] == ["1", "5", "7"], f"Bottom op-amp pins swapped: {b_pins}"

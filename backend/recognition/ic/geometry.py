@@ -17,6 +17,8 @@ from backend.recognition.coils.layout import get_magnetic_core_obstacles
 from backend.recognition.core.types import Element, Pin
 from backend.vintage_library import snap_to_grid, transform_point
 
+from .frame_snap import resolve_opamp_apex_dir
+
 
 def _spread_edge_coords_on_grid(
     targets: Sequence[int],
@@ -135,21 +137,11 @@ def _triangle_apex_dir(
     """Apex direction (R/L/U/D) from IC metadata, else the single-pin side, else rotation."""
     el_apex = el.ic.apex_dir if el.ic is not None else None
     ann_c_pre = comp.annotations if isinstance(comp.annotations, dict) else {}
-    tri_apex_dir = str(el_apex or ann_c_pre.get("apex_dir") or "").upper()
-    if tri_apex_dir in ("R", "L", "U", "D"):
-        return tri_apex_dir
-    n_l, n_r = len(by_side["L"]), len(by_side["R"])
-    n_t, n_b = len(by_side["T"]), len(by_side["B"])
-    if n_r == 1 and n_l >= 1:
-        return "R"
-    if n_l == 1 and n_r >= 1:
-        return "L"
-    if n_b == 1 and n_t >= 1:
-        return "D"
-    if n_t == 1 and n_b >= 1:
-        return "U"
-    rot_u = (el.rotation or "R0").upper()
-    return {"M0": "L", "R180": "L", "R90": "D", "R270": "U"}.get(rot_u, "R")
+    return resolve_opamp_apex_dir(
+        explicit=el_apex or ann_c_pre.get("apex_dir"),
+        side_counts={s: len(v) for s, v in by_side.items()},
+        rotation=el.rotation or "R0",
+    )
 
 
 _Box = Tuple[int, int, int, int]  # (wx0, wy0, wx1, wy1)
@@ -536,9 +528,7 @@ def _get_ic_world_boxes(
             or str(ann.get("ic_shape") or "").lower() == "triangle"
         )
         if is_tri:
-            apex_dir = str(ann.get("apex_dir") or "R").upper()
-            if apex_dir not in ("R", "L", "U", "D"):
-                apex_dir = "R"
+            apex_dir = resolve_opamp_apex_dir(explicit=ann.get("apex_dir"))
             apex_coord: int
             if apex_dir in ("R", "L"):
                 ap_side = "R" if apex_dir == "R" else "L"
@@ -564,62 +554,41 @@ def _get_ic_world_boxes(
     return boxes
 
 
+_TRANSPOSE_TRI_DIR = {"R": "D", "L": "U", "D": "R", "U": "L"}
+
+
+def _ic_obstacle_span(box: Tuple[Any, ...], coord: int, *, vertical: bool) -> Optional[Tuple[int, int]]:
+    """Return strict-interior span along X (at row `y`, `vertical=False`) or Y (at col `x`, `vertical=True`)."""
+    ix0, iy0, ix1, iy1 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
+    a0, b0, a1, b1 = (iy0, ix0, iy1, ix1) if vertical else (ix0, iy0, ix1, iy1)
+    if not (b0 < coord < b1):
+        return None
+    raw_dir = box[4] if len(box) >= 6 else None
+    if not raw_dir:
+        return (a0, a1)
+    tdir = _TRANSPOSE_TRI_DIR[raw_dir] if vertical else raw_dir
+    apex_c = int(box[5]) if box[5] is not None else int(
+        round(0.5 * (b0 + b1) if tdir in ("R", "L") else 0.5 * (a0 + a1))
+    )
+    if tdir in ("R", "L"):
+        frac = (coord - b0) / max(1.0, float(apex_c - b0)) if coord <= apex_c else (b1 - coord) / max(1.0, float(b1 - apex_c))
+        span = max(0.0, min(1.0, frac)) * (a1 - a0)
+        lo, hi = (a0, int(math.floor(a0 + span))) if tdir == "R" else (int(math.ceil(a1 - span)), a1)
+        return (lo, hi) if hi > lo else None
+    t = ((coord - b0) if tdir == "D" else (b1 - coord)) / max(1.0, float(b1 - b0))
+    lo = int(math.ceil(a0 + t * (apex_c - a0)))
+    hi = int(math.floor(a1 + t * (apex_c - a1)))
+    return (lo, hi) if hi > lo else None
+
+
 def _ic_obstacle_horiz_span(box: Tuple[Any, ...], y: int) -> Optional[Tuple[int, int]]:
     """Return strict-interior X span `(x_lo, x_hi)` of `box` at row `y`, or `None` if outside."""
-    ix0, iy0, ix1, iy1 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-    if not (iy0 < y < iy1):
-        return None
-    tri_dir = box[4] if len(box) >= 6 else None
-    if not tri_dir:
-        return (ix0, ix1)
-    apex_c = int(box[5]) if box[5] is not None else int(round(0.5 * (iy0 + iy1) if tri_dir in ("R", "L") else 0.5 * (ix0 + ix1)))
-    if tri_dir == "R":
-        frac = (y - iy0) / max(1.0, float(apex_c - iy0)) if y <= apex_c else (iy1 - y) / max(1.0, float(iy1 - apex_c))
-        x_hi = int(math.floor(ix0 + max(0.0, min(1.0, frac)) * (ix1 - ix0)))
-        return (ix0, x_hi) if x_hi > ix0 else None
-    if tri_dir == "L":
-        frac = (y - iy0) / max(1.0, float(apex_c - iy0)) if y <= apex_c else (iy1 - y) / max(1.0, float(iy1 - apex_c))
-        x_lo = int(math.ceil(ix1 - max(0.0, min(1.0, frac)) * (ix1 - ix0)))
-        return (x_lo, ix1) if ix1 > x_lo else None
-    if tri_dir == "D":
-        t = (y - iy0) / max(1.0, float(iy1 - iy0))
-        x_lo = int(math.ceil(ix0 + t * (apex_c - ix0)))
-        x_hi = int(math.floor(ix1 + t * (apex_c - ix1)))
-        return (x_lo, x_hi) if x_hi > x_lo else None
-    # "U"
-    t = (iy1 - y) / max(1.0, float(iy1 - iy0))
-    x_lo = int(math.ceil(ix0 + t * (apex_c - ix0)))
-    x_hi = int(math.floor(ix1 + t * (apex_c - ix1)))
-    return (x_lo, x_hi) if x_hi > x_lo else None
+    return _ic_obstacle_span(box, y, vertical=False)
 
 
 def _ic_obstacle_vert_span(box: Tuple[Any, ...], x: int) -> Optional[Tuple[int, int]]:
     """Return strict-interior Y span `(y_lo, y_hi)` of `box` at col `x`, or `None` if outside."""
-    ix0, iy0, ix1, iy1 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-    if not (ix0 < x < ix1):
-        return None
-    tri_dir = box[4] if len(box) >= 6 else None
-    if not tri_dir:
-        return (iy0, iy1)
-    apex_c = int(box[5]) if box[5] is not None else int(round(0.5 * (iy0 + iy1) if tri_dir in ("R", "L") else 0.5 * (ix0 + ix1)))
-    if tri_dir == "R":
-        t = (x - ix0) / max(1.0, float(ix1 - ix0))
-        y_lo = int(math.ceil(iy0 + t * (apex_c - iy0)))
-        y_hi = int(math.floor(iy1 + t * (apex_c - iy1)))
-        return (y_lo, y_hi) if y_hi > y_lo else None
-    if tri_dir == "L":
-        t = (ix1 - x) / max(1.0, float(ix1 - ix0))
-        y_lo = int(math.ceil(iy0 + t * (apex_c - iy0)))
-        y_hi = int(math.floor(iy1 + t * (apex_c - iy1)))
-        return (y_lo, y_hi) if y_hi > y_lo else None
-    if tri_dir == "D":
-        frac = (x - ix0) / max(1.0, float(apex_c - ix0)) if x <= apex_c else (ix1 - x) / max(1.0, float(ix1 - apex_c))
-        y_hi = int(math.floor(iy0 + max(0.0, min(1.0, frac)) * (iy1 - iy0)))
-        return (iy0, y_hi) if y_hi > iy0 else None
-    # "U"
-    frac = (x - ix0) / max(1.0, float(apex_c - ix0)) if x <= apex_c else (ix1 - x) / max(1.0, float(ix1 - apex_c))
-    y_lo = int(math.ceil(iy1 - max(0.0, min(1.0, frac)) * (iy1 - iy0)))
-    return (y_lo, iy1) if iy1 > y_lo else None
+    return _ic_obstacle_span(box, x, vertical=True)
 
 
 def _pt_in_ic_interior(px: int, py: int, ic_boxes: Sequence[Tuple[Any, ...]]) -> bool:

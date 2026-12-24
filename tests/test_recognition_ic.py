@@ -1,14 +1,14 @@
 """Unit & architecture tests for ``backend.recognition.ic`` (Phase 3).
 
 Covers:
-  1. Strict acyclic intra-package DAG (`frame_snap, geometry, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__`),
+  1. Strict acyclic intra-package DAG (`frame_snap, pin_binding < geometry, pin_ocr < hybrid_pins < nn_pins < __init__`),
      zero forbidden imports, zero deferred in-function imports, and clean fresh-subprocess
      import isolation.
   2. Canonical ``backend.recognition.ic`` exports and verification that legacy facades and
      ablated legacy paths stay deleted.
   3. Per-module unit tests for `frame_snap`, `pin_binding`, `pin_ocr`, `nn_pins` (NN-primary
      DIP, circled badges, zero-NN rect IC deletion, port synthesis, net binding), and
-     `legacy_pins` isolation.
+     `hybrid_pins` isolation.
 """
 
 from __future__ import annotations
@@ -36,11 +36,12 @@ from backend.recognition.ic import (
     frame_snap,
     geometry,
     has_valid_ic_frame,
-    legacy_pins,
+    hybrid_pins,
     measure_ic_frame_walls,
     nn_pins,
     pin_binding,
     pin_ocr,
+    resolve_opamp_apex_dir,
     snap_ic_bbox_to_frame,
 )
 from backend.recognition.core import AnnotatedTextToken, Element, Pin
@@ -110,7 +111,7 @@ def _collect_ic_import_graph() -> Tuple[Dict[str, Set[str]], List[Tuple[str, str
 
 
 def test_ic_package_has_expected_modules_and_strict_acyclic_dag() -> None:
-    expected = {"__init__", "frame_snap", "geometry", "pin_binding", "pin_ocr", "legacy_pins", "nn_pins"}
+    expected = {"__init__", "frame_snap", "geometry", "pin_binding", "pin_ocr", "hybrid_pins", "nn_pins"}
     actual = {p.stem for p in IC_DIR.glob("*.py")}
     assert actual == expected
 
@@ -136,18 +137,18 @@ def test_ic_package_has_expected_modules_and_strict_acyclic_dag() -> None:
                 queue.append(nxt)
     assert len(order) == len(expected), f"Cycle detected in ic DAG! Remaining: {set(expected) - set(order)}"
 
-    # Explicit strict rank boundaries: frame_snap, geometry, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__
+    # Explicit strict rank boundaries: frame_snap, pin_binding < geometry, pin_ocr < hybrid_pins < nn_pins < __init__
     assert deps["frame_snap"] == set()
-    assert deps["geometry"] == set()
     assert deps["pin_binding"] == set()
+    assert deps["geometry"] <= {"frame_snap"}
     assert deps["pin_ocr"] <= {"frame_snap"}
-    assert deps["legacy_pins"] <= {"frame_snap", "pin_ocr"}
-    assert deps["nn_pins"] <= {"frame_snap", "pin_binding", "pin_ocr", "legacy_pins"}
-    assert "nn_pins" not in deps["legacy_pins"]
+    assert deps["hybrid_pins"] <= {"frame_snap", "pin_ocr"}
+    assert deps["nn_pins"] <= {"frame_snap", "pin_binding", "pin_ocr", "hybrid_pins"}
+    assert "nn_pins" not in deps["hybrid_pins"]
     assert "nn_pins" not in deps["pin_binding"]
-    assert "legacy_pins" not in deps["pin_ocr"]
-    assert "legacy_pins" not in deps["frame_snap"]
-    assert "legacy_pins" not in deps["pin_binding"]
+    assert "hybrid_pins" not in deps["pin_ocr"]
+    assert "hybrid_pins" not in deps["frame_snap"]
+    assert "hybrid_pins" not in deps["pin_binding"]
 
 
 def test_ic_package_forbids_legacy_pipeline_imports_and_deferred_imports() -> None:
@@ -221,8 +222,10 @@ def test_ic_exports_identity_and_deleted_legacy_paths() -> None:
     assert ic_pkg.measure_ic_frame_walls is frame_snap.measure_ic_frame_walls
     assert ic_pkg.has_valid_ic_frame is frame_snap.has_valid_ic_frame
     assert ic_pkg.snap_ic_bbox_to_frame is frame_snap.snap_ic_bbox_to_frame
+    assert ic_pkg.resolve_opamp_apex_dir is resolve_opamp_apex_dir is frame_snap.resolve_opamp_apex_dir
+    assert not (IC_DIR / "legacy_pins.py").exists()
 
-    # Verify all 9 ablation-pruned legacy functions stay deleted
+    # Verify all Wave 3 + Wave 7 ablation-pruned legacy functions stay deleted
     deleted_legacy = (
         "_extract_legacy_rect_ic_leads",
         "_discover_dip_interior_digit_pins",
@@ -233,16 +236,22 @@ def test_ic_exports_identity_and_deleted_legacy_paths() -> None:
         "_rescan_nn_badges_at_median_radius",
         "_enforce_rect_badge_outward_sides",
         "_align_tri_base_badges",
+        "_complete_nn_triangle_ic_leads",
+        "_extract_legacy_opamp_leads",
+        "_classify_opamp_polarity_patch",
+        "_detect_opamp_input_polarities",
+        "_promote_triangular_multi_pin_ic",
+        "_extrapolate_tri_edge_sequence",
     )
     for gone in deleted_legacy:
         assert not hasattr(ic_pkg, gone), f"Deleted legacy helper {gone} leaked in ic_pkg"
         assert not hasattr(nn_pins, gone), f"Deleted legacy helper {gone} leaked in nn_pins"
         assert not hasattr(pin_binding, gone), f"Deleted legacy helper {gone} leaked in pin_binding"
-        assert not hasattr(legacy_pins, gone), f"Deleted legacy helper {gone} leaked in legacy_pins"
+        assert not hasattr(hybrid_pins, gone), f"Deleted legacy helper {gone} leaked in hybrid_pins"
 
 
 # ---------------------------------------------------------------------------
-# 3. Module Unit Tests: frame_snap, pin_ocr, nn_pins, legacy_pins
+# 3. Module Unit Tests: frame_snap, pin_ocr, nn_pins, hybrid_pins
 # ---------------------------------------------------------------------------
 
 
@@ -307,11 +316,11 @@ def test_nn_primary_dip_extraction_and_zero_nn_rect_fallback_deleted(monkeypatch
         for i, lx in enumerate(xs)
     ]
 
-    # Legacy perimeter lead scanner must NOT be called when NN supplies all 10 DIP pins
+    # Hybrid perimeter lead scanner must NOT be called when NN supplies all 10 DIP pins
     monkeypatch.setattr(
-        legacy_pins,
+        hybrid_pins,
         "_detect_rect_perimeter_leads",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("Legacy rect perimeter scan should not run")),
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("Hybrid rect perimeter scan should not run")),
     )
 
     el_nn = Element("ic_nn", "ic", (x0, y0, bw, bh), x0 + bw / 2.0, y0 + bh / 2.0, "R0")
@@ -404,3 +413,47 @@ def test_pin_binding_port_synthesis_and_touch_segment_fallbacks() -> None:
     assert nets == {"1": "NET_DIRECT", "2": "NET_TOUCH", "3": "NC", "4": "NET_SEG"}
     assert el.ic is not None and el.ic.ic_pins is not None
     assert {p.pin: p.net for p in el.ic.ic_pins} == nets
+
+
+def test_triangle_fit_memoization_and_resolve_opamp_apex_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_IcGeomCache` memoizes `_fit_opamp_triangle_geom` per unique bbox and `resolve_opamp_apex_dir` obeys priority."""
+    # 1. Priority: pose keypoints > explicit > side_counts > rotation > default
+    kps = [
+        Pin(name="out", x=100.0, y=220.0, conf=0.9),
+        Pin(name="in_pos", x=80.0, y=100.0, conf=0.9),
+        Pin(name="in_neg", x=120.0, y=100.0, conf=0.9),
+    ]
+    assert resolve_opamp_apex_dir(explicit="L", keypoints=kps, frame_size=(120, 120), rotation="R0") == "D"
+    assert resolve_opamp_apex_dir(explicit="u", side_counts={"L": 2, "R": 1}, rotation="R0") == "U"
+    assert resolve_opamp_apex_dir(side_counts={"T": 1, "B": 2}, rotation="R0") == "U"
+    assert resolve_opamp_apex_dir(rotation="M0") == "L"
+    assert resolve_opamp_apex_dir() == "R"
+
+    # 2. Triangle fit runs at most once per unique bbox during enrich_ic_elements_with_pins
+    img = np.full((300, 340), 255, dtype=np.uint8)
+    tri = np.array([[90, 70], [90, 210], [230, 140]], dtype=np.int32)
+    cv2.polylines(img, [tri], True, 0, 3)
+    cv2.line(img, (30, 105), (90, 105), 0, 3)
+    cv2.line(img, (30, 175), (90, 175), 0, 3)
+    cv2.line(img, (230, 140), (290, 140), 0, 3)
+    binary = (img < 180).astype(np.uint8) * 255
+
+    # Exact bbox enclosing all lead centers + 2px margin so final_frame == el.bbox
+    op_el = Element("op_memo", "opamp", (88, 68, 144, 144), 160.0, 140.0, "R0")
+    nn_list = [
+        _make_nn_pin(90.0, 105.0, 72.0, 105.0),
+        _make_nn_pin(90.0, 175.0, 72.0, 175.0),
+        _make_nn_pin(230.0, 140.0, 248.0, 140.0),
+    ]
+    fit_calls: List[Tuple[int, int, int, int]] = []
+    orig_fit = frame_snap._fit_opamp_triangle_geom
+
+    def _spy_fit(bin_img: np.ndarray, bbox: Tuple[int, int, int, int]):
+        fit_calls.append(tuple(int(v) for v in bbox))
+        return orig_fit(bin_img, bbox)
+
+    monkeypatch.setattr(frame_snap, "_fit_opamp_triangle_geom", _spy_fit)
+    enriched = enrich_ic_elements_with_pins(img, binary, [op_el], vision_ic_pins=nn_list)
+    assert enriched == 1
+    assert len(fit_calls) == len(set(fit_calls)), f"Duplicate _fit_opamp_triangle_geom calls: {fit_calls}"
+    assert len(fit_calls) == 1, f"Expected 1 cached triangle fit for op_memo, got {fit_calls}"

@@ -30,7 +30,7 @@ from backend.recognition.ic.frame_snap import (
     _point_to_segment_dist,
     _side_min_separations,
 )
-from backend.recognition.ic.legacy_pins import _opamp_leads_horizontal, _opamp_leads_vertical
+from backend.recognition.ic.hybrid_pins import _opamp_leads_horizontal, _opamp_leads_vertical
 from backend.recognition.ic.nn_pins import bind_traced_nets_to_ic_pins
 from backend.recognition.core import Element, Pin
 from backend.recognition.wires.tracer import trace_pin_connectivity
