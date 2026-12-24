@@ -9,7 +9,7 @@ Safe to import and run inside the lean runtime `.venv` (no torch/ultralytics req
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-import math
+from dataclasses import dataclass
 import time
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
@@ -19,7 +19,6 @@ import numpy as np
 
 from backend.vision_model.schema import (
     CAP_PLUS_CLASS_ID,
-    CLASS_NAMES,
     CLASS_PIN_COUNT,
     CLASS_PIN_NAMES,
     COMPONENT_CLASS_IDS,
@@ -39,6 +38,10 @@ from backend.vision_model.schema import (
     VisionJunction,
     VisionKeypoint,
     VisionResult,
+)
+from backend.vision_model.tile_geometry import (
+    compute_tile_windows,
+    infer_rotation_from_keypoints,
 )
 
 try:
@@ -205,25 +208,6 @@ def _letterbox(
     scale_x = new_w / float(w0)
     scale_y = new_h / float(h0)
     return padded, scale_x, scale_y, left, top
-
-
-def _compute_iou_matrix(boxes_a: np.ndarray, boxes_b: np.ndarray) -> np.ndarray:
-    """Compute pairwise IoU between (M, 4) and (N, 4) xyxy boxes."""
-    if len(boxes_a) == 0 or len(boxes_b) == 0:
-        return np.zeros((len(boxes_a), len(boxes_b)), dtype=np.float32)
-    x1 = np.maximum(boxes_a[:, None, 0], boxes_b[None, :, 0])
-    y1 = np.maximum(boxes_a[:, None, 1], boxes_b[None, :, 1])
-    x2 = np.minimum(boxes_a[:, None, 2], boxes_b[None, :, 2])
-    y2 = np.minimum(boxes_a[:, None, 3], boxes_b[None, :, 3])
-    inter = np.maximum(0.0, x2 - x1) * np.maximum(0.0, y2 - y1)
-    area_a = np.maximum(0.0, boxes_a[:, 2] - boxes_a[:, 0]) * np.maximum(
-        0.0, boxes_a[:, 3] - boxes_a[:, 1]
-    )
-    area_b = np.maximum(0.0, boxes_b[:, 2] - boxes_b[:, 0]) * np.maximum(
-        0.0, boxes_b[:, 3] - boxes_b[:, 1]
-    )
-    union = area_a[:, None] + area_b[None, :] - inter
-    return np.where(union > 1e-6, inter / union, 0.0)
 
 
 def _compute_iou_and_contain_matrices(
@@ -402,216 +386,6 @@ def _nms_single(
     return keep
 
 
-def _vector_to_rot_from_down(dx: float, dy: float) -> str:
-    """
-    Map a 2D vector (dx, dy) to LTspice rotation when canonical R0 vector is (0, +1) (down).
-    Matches backend.vintage_library.transform_point(0, 1, rot):
-      R0 -> (0, +1), R90 -> (-1, 0), R180 -> (0, -1), R270 -> (+1, 0).
-    """
-    if abs(dx) >= abs(dy):
-        return "R270" if dx >= 0.0 else "R90"
-    return "R0" if dy >= 0.0 else "R180"
-
-
-def _vector_to_rot_from_up(dx: float, dy: float) -> str:
-    """
-    Map a 2D vector (dx, dy) to LTspice rotation when canonical R0 vector is (0, -1) (up).
-    Matches backend.vintage_library.transform_point(0, -1, rot) (used by zener A -> K):
-      R0 -> (0, -1), R90 -> (+1, 0), R180 -> (0, +1), R270 -> (-1, 0).
-    """
-    if abs(dx) >= abs(dy):
-        return "R90" if dx >= 0.0 else "R270"
-    return "R0" if dy <= 0.0 else "R180"
-
-
-def _vector_to_rot_from_right(dx: float, dy: float) -> str:
-    """
-    Map a 2D vector (dx, dy) to LTspice rotation when canonical R0 vector is (+1, 0) (right).
-    Matches backend.vintage_library.transform_point(1, 0, rot) (used by B->C/E, in->out, pri->sec):
-      R0 -> (+1, 0), R90 -> (0, +1), R180 -> (-1, 0), R270 -> (0, -1).
-    """
-    if abs(dx) >= abs(dy):
-        return "R0" if dx >= 0.0 else "R180"
-    return "R90" if dy >= 0.0 else "R270"
-
-
-def infer_rotation_from_keypoints(
-    comp_type: str,
-    keypoints: Sequence[VisionKeypoint],
-    bbox: Tuple[int, int, int, int],
-    min_kp_conf: float = 0.25,
-) -> str:
-    """
-    Infer LTspice component rotation ('R0', 'R90', 'R180', 'R270') directly from
-    predicted keypoint geometry, falling back to bbox aspect ratio when keypoints
-    are low-confidence.
-    """
-    x, y, w, h = bbox
-    kp_map = {kp.name: kp for kp in keypoints if kp.conf >= min_kp_conf}
-
-    # 2-pin components & 2-to-4-pin `ind` windings: directed vector from kp0 -> kp1
-    # For `ind`, `p0 -> p1` encodes full 4-way loop-bulge orientation via right-hand rule:
-    #   R0 (0,+1, bulge R), R90 (-1,0, bulge B), R180 (0,-1, bulge L), R270 (+1,0, bulge T).
-    if comp_type in ("res", "cap", "varcap", "polcap", "ind", "diode", "zener", "voltage"):
-        pin_names = CLASS_PIN_NAMES[comp_type]
-        k0 = kp_map.get(pin_names[0])
-        k1 = kp_map.get(pin_names[1])
-        if k0 is not None and k1 is not None:
-            dx = k1.x - k0.x
-            dy = k1.y - k0.y
-            if math.hypot(dx, dy) >= 2.0:
-                if comp_type == "zener":
-                    return _vector_to_rot_from_up(dx, dy)
-                return _vector_to_rot_from_down(dx, dy)
-        # Fallback: aspect ratio (R0 vertical vs R90 horizontal)
-        return "R90" if w > h * 1.15 else "R0"
-
-    # 3-pin variable resistor / potentiometer: canonical R0 has wiper W to the right (+1, 0)
-    if comp_type == "varres":
-        k0 = kp_map.get("p0")
-        k1 = kp_map.get("p1")
-        kw = kp_map.get("W")
-        if kw is not None:
-            if k0 is not None and k1 is not None:
-                mx = 0.5 * (k0.x + k1.x)
-                my = 0.5 * (k0.y + k1.y)
-            else:
-                mx = x + 0.5 * w
-                my = y + 0.5 * h
-            dx = kw.x - mx
-            dy = kw.y - my
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_right(dx, dy)
-        if k0 is not None and k1 is not None:
-            dx = k1.x - k0.x
-            dy = k1.y - k0.y
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_down(dx, dy)
-        return "R90" if w > h * 1.15 else "R0"
-
-    # 3-pin transistors (BJT: B -> mid(C, E); FET: G -> mid(D, S))
-    if comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
-        ctrl_name, p1_name, p2_name = CLASS_PIN_NAMES[comp_type]
-        k_ctrl = kp_map.get(ctrl_name)
-        k_p1 = kp_map.get(p1_name)
-        k_p2 = kp_map.get(p2_name)
-        if k_ctrl is not None and (k_p1 is not None or k_p2 is not None):
-            if k_p1 is not None and k_p2 is not None:
-                mx = 0.5 * (k_p1.x + k_p2.x)
-                my = 0.5 * (k_p1.y + k_p2.y)
-            else:
-                other = k_p1 if k_p1 is not None else k_p2
-                assert other is not None
-                mx, my = other.x, other.y
-            dx = mx - k_ctrl.x
-            dy = my - k_ctrl.y
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_right(dx, dy)
-        elif k_ctrl is not None:
-            # Compare control pin against bbox center
-            cx = x + 0.5 * w
-            cy = y + 0.5 * h
-            dx = cx - k_ctrl.x
-            dy = cy - k_ctrl.y
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_right(dx, dy)
-        return "R0"
-
-    # Op-amp: mid(in_pos, in_neg) -> out
-    if comp_type == "opamp":
-        k_in_p = kp_map.get("in_pos")
-        k_in_n = kp_map.get("in_neg")
-        k_out = kp_map.get("out")
-        if k_out is not None and (k_in_p is not None or k_in_n is not None):
-            if k_in_p is not None and k_in_n is not None:
-                ix = 0.5 * (k_in_p.x + k_in_n.x)
-                iy = 0.5 * (k_in_p.y + k_in_n.y)
-            else:
-                k_in = k_in_p if k_in_p is not None else k_in_n
-                assert k_in is not None
-                ix, iy = k_in.x, k_in.y
-            dx = k_out.x - ix
-            dy = k_out.y - iy
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_right(dx, dy)
-        elif k_out is not None:
-            cx = x + 0.5 * w
-            cy = y + 0.5 * h
-            dx = k_out.x - cx
-            dy = k_out.y - cy
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_right(dx, dy)
-        return "R0"
-
-    # 1-pin ground: terminal keypoint -> bbox center points down in R0
-    if comp_type == "gnd":
-        k_gnd = kp_map.get("gnd")
-        if k_gnd is not None:
-            cx = x + 0.5 * w
-            cy = y + 0.5 * h
-            dx = cx - k_gnd.x
-            dy = cy - k_gnd.y
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_down(dx, dy)
-        return "R0"
-
-    # 1-pin antenna: bbox center -> terminal keypoint points down in R0
-    if comp_type == "antenna":
-        k_p0 = kp_map.get("p0")
-        if k_p0 is not None:
-            cx = x + 0.5 * w
-            cy = y + 0.5 * h
-            dx = k_p0.x - cx
-            dy = k_p0.y - cy
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_down(dx, dy)
-        return "R0"
-
-    # 2-pin quartz crystal (`p0`, `p1`) or 3-pin ceramic crystal filter (`p0`, `p1`, `gnd`)
-    if comp_type == "crystal":
-        k0 = kp_map.get("p0")
-        k1 = kp_map.get("p1")
-        kg = kp_map.get("gnd")
-        if kg is not None:
-            if k0 is not None and k1 is not None:
-                mx = 0.5 * (k0.x + k1.x)
-                my = 0.5 * (k0.y + k1.y)
-            elif k0 is not None or k1 is not None:
-                other = k0 if k0 is not None else k1
-                assert other is not None
-                mx, my = other.x, other.y
-            else:
-                mx = x + 0.5 * w
-                my = y + 0.5 * h
-            dx = kg.x - mx
-            dy = kg.y - my
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_down(dx, dy)
-        if k0 is not None and k1 is not None:
-            dx = k1.x - k0.x
-            dy = k1.y - k0.y
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_down(dx, dy)
-        return "R90" if w > h * 1.15 else "R0"
-
-    # IC perimeter pin (`pin` -> `exit` points outward from IC wall)
-    if comp_type == "ic_pin":
-        k_pin = kp_map.get("pin")
-        k_exit = kp_map.get("exit")
-        if k_pin is not None and k_exit is not None:
-            dx = k_exit.x - k_pin.x
-            dy = k_exit.y - k_pin.y
-            if math.hypot(dx, dy) >= 2.0:
-                return _vector_to_rot_from_right(dx, dy)
-        return "R0"
-
-    # 1-pin external port: symmetric hollow terminal post centered on its single pin
-    if comp_type == "ext_port":
-        return "R0"
-
-    return "R0"
-
-
 def _compute_tile_windows(
     img_w: int,
     img_h: int,
@@ -619,10 +393,49 @@ def _compute_tile_windows(
     overlap: float,
 ) -> List[Tuple[int, int, int, int]]:
     """Generate overlapping (x0, y0, x1, y1) windows covering the entire image."""
-    from backend.vision_model.tiler import compute_tile_windows
-
     _, _, windows = compute_tile_windows(img_w, img_h, tile_size, overlap)
     return [w.rect for w in windows]
+
+
+@dataclass(frozen=True)
+class _DetectThresholds:
+    """Resolved per-call detection confidence and NMS thresholds."""
+
+    comp_thr: float
+    junc_thr: float
+    cross_thr: float
+    cp_thr: float
+    ip_thr: float
+    comp_iou: float
+    jc_iou: float
+    ip_iou: float
+
+    @property
+    def min_any_conf(self) -> float:
+        return min(self.comp_thr, self.junc_thr, self.cross_thr, self.cp_thr, self.ip_thr)
+
+
+def _extract_point_box_and_center(
+    box: np.ndarray,
+    kpt0: np.ndarray,
+    pad: float = 4.0,
+) -> Tuple[Tuple[int, int, int, int], float, float]:
+    """Decode xyxy box and keypoint-0 refined (px, py) center for point-like classes."""
+    x1, y1, x2, y2 = box
+    bx = int(round(float(x1)))
+    by = int(round(float(y1)))
+    bw = max(1, int(round(float(x2 - x1))))
+    bh = max(1, int(round(float(y2 - y1))))
+    bbox = (bx, by, bw, bh)
+
+    kx, ky, kconf = float(kpt0[0]), float(kpt0[1]), float(kpt0[2])
+    if (
+        kconf >= 0.30
+        and (x1 - pad) <= kx <= (x2 + pad)
+        and (y1 - pad) <= ky <= (y2 + pad)
+    ):
+        return bbox, kx, ky
+    return bbox, 0.5 * float(x1 + x2), 0.5 * float(y1 + y2)
 
 
 class VisionDetector:
@@ -710,24 +523,11 @@ class VisionDetector:
         return tensor, scale_x, scale_y, pad_left, pad_top
 
     @staticmethod
-    def _decode_raw_output(
+    def _orient_raw_predictions(
         raw: np.ndarray,
-        scale_x: float,
-        scale_y: float,
-        pad_left: int,
-        pad_top: int,
-        offset_x: float,
-        offset_y: float,
-        min_any_conf: float,
-        model_num_classes: Optional[int] = None,
-        suppress_retired_transformer: bool = True,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
-
-        Supports 23-class (`C=39`), 24-class (`C=40`, adding `23: ext_port`), and
-        26-class (`C=42`, adding `24: ic_pin` and `25: crystal`) ONNX weights
-        seamlessly by auto-detecting `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
-        """
+        model_num_classes: Optional[int],
+    ) -> Tuple[np.ndarray, int]:
+        """Normalize raw ONNX output tensor to shape `(num_preds, C)` and infer class count `nc`."""
         arr = np.asarray(raw, dtype=np.float32)
         if arr.ndim == 3:
             arr = arr[0]
@@ -735,7 +535,7 @@ class VisionDetector:
         if model_num_classes is not None and model_num_classes > 0:
             expected_c = 4 + int(model_num_classes) + kpt_channels
             if arr.shape[0] == expected_c and arr.shape[1] != expected_c:
-                preds = arr.T  # (num_preds, expected_c)
+                preds = arr.T
             elif arr.shape[1] == expected_c:
                 preds = arr
             elif arr.shape[0] < arr.shape[1]:
@@ -764,25 +564,18 @@ class VisionDetector:
             nc = inferred_nc
         else:
             nc = min(NUM_CLASSES, max(0, int(preds.shape[1]) - 4))
+        return preds, nc
 
-        if preds.shape[0] == 0 or nc <= 0 or preds.shape[1] < 4 + nc:
-            return (
-                np.zeros((0, 4), dtype=np.float32),
-                np.zeros((0,), dtype=np.float32),
-                np.zeros((0,), dtype=np.int64),
-                np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
-            )
-
+    @staticmethod
+    def _select_raw_anchors(
+        preds: np.ndarray,
+        nc: int,
+        min_any_conf: float,
+        suppress_retired_transformer: bool,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Select above-threshold anchors with dual/tri-tower non-interference for ext_port & ic_pin."""
         cls_scores = preds[:, 4 : 4 + nc]
         if nc > EXT_PORT_CLASS_ID:
-            # Dual-tower non-interference:
-            #  - Core classes: 0..22 plus 25 (`crystal`) when present compete cleanly via argmax
-            #    (excluding retired slot 4 `transformer` when `suppress_retired_transformer=True`
-            #    so stray class-4 logits never steal anchors from independent `ind` windings).
-            #  - Class 23 (`ext_port`) decodes independently on anchors not owned by a confident
-            #    core symbol (>= 0.45) so zero core anchors are stolen.
-            #  - Class 24 (`ic_pin`, when nc >= 25) decodes independently so perimeter pins never
-            #    steal anchors from or get blocked by overlapping `ic`/`opamp` anchors.
             base_core = [
                 c for c in range(EXT_PORT_CLASS_ID)
                 if not (suppress_retired_transformer and c == TRANSFORMER_CLASS_ID)
@@ -804,18 +597,6 @@ class VisionDetector:
             ic_pin_scores = cls_scores[:, IC_PIN_CLASS_ID] if has_ic_pin else None
             ic_pin_mask = (ic_pin_scores >= min_any_conf) if ic_pin_scores is not None else None
 
-            if (
-                not np.any(core_mask)
-                and not np.any(port_mask)
-                and (ic_pin_mask is None or not np.any(ic_pin_mask))
-            ):
-                return (
-                    np.zeros((0, 4), dtype=np.float32),
-                    np.zeros((0,), dtype=np.float32),
-                    np.zeros((0,), dtype=np.int64),
-                    np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
-                )
-
             sel_preds_list = []
             sel_scores_list = []
             sel_cids_list = []
@@ -835,28 +616,67 @@ class VisionDetector:
                 sel_cids_list.append(
                     np.full(int(np.sum(ic_pin_mask)), IC_PIN_CLASS_ID, dtype=np.int64)
                 )
-            preds = np.concatenate(sel_preds_list, axis=0)
-            scores = np.concatenate(sel_scores_list, axis=0)
-            class_ids = np.concatenate(sel_cids_list, axis=0)
-        else:
-            if suppress_retired_transformer and nc > TRANSFORMER_CLASS_ID:
-                cls_scores = cls_scores.copy()
-                cls_scores[:, TRANSFORMER_CLASS_ID] = -1.0
-            class_ids = np.argmax(cls_scores, axis=1)
-            scores = cls_scores[np.arange(len(preds)), class_ids]
-
-            mask = scores >= min_any_conf
-            if not np.any(mask):
+            if not sel_preds_list:
                 return (
-                    np.zeros((0, 4), dtype=np.float32),
+                    np.zeros((0, preds.shape[1]), dtype=np.float32),
                     np.zeros((0,), dtype=np.float32),
                     np.zeros((0,), dtype=np.int64),
-                    np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
                 )
+            return (
+                np.concatenate(sel_preds_list, axis=0),
+                np.concatenate(sel_scores_list, axis=0),
+                np.concatenate(sel_cids_list, axis=0),
+            )
 
-            preds = preds[mask]
-            scores = scores[mask]
-            class_ids = class_ids[mask]
+        if suppress_retired_transformer and nc > TRANSFORMER_CLASS_ID:
+            cls_scores = cls_scores.copy()
+            cls_scores[:, TRANSFORMER_CLASS_ID] = -1.0
+        class_ids = np.argmax(cls_scores, axis=1)
+        scores = cls_scores[np.arange(len(preds)), class_ids]
+        mask = scores >= min_any_conf
+        if not np.any(mask):
+            return (
+                np.zeros((0, preds.shape[1]), dtype=np.float32),
+                np.zeros((0,), dtype=np.float32),
+                np.zeros((0,), dtype=np.int64),
+            )
+        return preds[mask], scores[mask], class_ids[mask]
+
+    @staticmethod
+    def _decode_raw_output(
+        raw: np.ndarray,
+        scale_x: float,
+        scale_y: float,
+        pad_left: int,
+        pad_top: int,
+        offset_x: float,
+        offset_y: float,
+        min_any_conf: float,
+        model_num_classes: Optional[int] = None,
+        suppress_retired_transformer: bool = True,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
+
+        Supports 23-class (`C=39`), 24-class (`C=40`, adding `23: ext_port`), and
+        26-class (`C=42`, adding `24: ic_pin` and `25: crystal`) ONNX weights
+        seamlessly by auto-detecting `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
+        """
+        kpt_channels = NUM_KEYPOINTS * KPT_DIMS
+        preds, nc = VisionDetector._orient_raw_predictions(raw, model_num_classes)
+        empty = (
+            np.zeros((0, 4), dtype=np.float32),
+            np.zeros((0,), dtype=np.float32),
+            np.zeros((0,), dtype=np.int64),
+            np.zeros((0, NUM_KEYPOINTS, KPT_DIMS), dtype=np.float32),
+        )
+        if preds.shape[0] == 0 or nc <= 0 or preds.shape[1] < 4 + nc:
+            return empty
+
+        preds, scores, class_ids = VisionDetector._select_raw_anchors(
+            preds, nc, min_any_conf, suppress_retired_transformer
+        )
+        if len(scores) == 0:
+            return empty
 
         cx = preds[:, 0]
         cy = preds[:, 1]
@@ -911,6 +731,246 @@ class VisionDetector:
             suppress_retired_transformer=self.suppress_retired_transformer,
         )
 
+    @staticmethod
+    def _build_component_detections(
+        boxes: np.ndarray,
+        scores: np.ndarray,
+        cids: np.ndarray,
+        kpts: np.ndarray,
+        indices: Sequence[int],
+    ) -> List[VisionDetection]:
+        """Materialize `VisionDetection` objects with decoded keypoints and inferred rotation."""
+        detections: List[VisionDetection] = []
+        for idx in indices:
+            cid = int(cids[idx])
+            comp_type = ID_TO_CLASS.get(cid)
+            if comp_type is None:
+                continue
+            x1, y1, x2, y2 = boxes[idx]
+            bbox = (
+                int(round(float(x1))),
+                int(round(float(y1))),
+                max(1, int(round(float(x2 - x1)))),
+                max(1, int(round(float(y2 - y1)))),
+            )
+            pin_names = CLASS_PIN_NAMES.get(comp_type, ())
+            n_pins = CLASS_PIN_COUNT.get(comp_type, 0)
+            det_kpts = [
+                VisionKeypoint(
+                    name=pin_names[p_idx],
+                    x=float(kpts[idx, p_idx, 0]),
+                    y=float(kpts[idx, p_idx, 1]),
+                    conf=float(kpts[idx, p_idx, 2]),
+                )
+                for p_idx in range(min(n_pins, NUM_KEYPOINTS))
+            ]
+            detections.append(
+                VisionDetection(
+                    class_id=cid,
+                    comp_type=comp_type,
+                    bbox=bbox,
+                    cx=0.5 * float(x1 + x2),
+                    cy=0.5 * float(y1 + y2),
+                    confidence=float(scores[idx]),
+                    rotation=infer_rotation_from_keypoints(comp_type, det_kpts, bbox),
+                    keypoints=det_kpts,
+                )
+            )
+        return detections
+
+    def _postprocess_components(
+        self,
+        boxes: np.ndarray,
+        scores: np.ndarray,
+        cids: np.ndarray,
+        kpts: np.ndarray,
+        comp_thr: float,
+        comp_iou: float,
+    ) -> List[VisionDetection]:
+        """Class-aware NMS, crystal/cross-class conflict resolution, and keypoint decoding."""
+        comp_indices_kept: List[int] = []
+        for cid in COMPONENT_CLASS_IDS:
+            if self.suppress_retired_transformer and cid == TRANSFORMER_CLASS_ID:
+                continue
+            cid_thr = max(comp_thr, 0.40) if ID_TO_CLASS.get(cid) in ("ic", "opamp") else comp_thr
+            idx_pool = np.flatnonzero((cids == cid) & (scores >= cid_thr))
+            if idx_pool.size == 0:
+                continue
+            kept_local = _nms_single(boxes[idx_pool], scores[idx_pool], comp_iou)
+            comp_indices_kept.extend(int(idx_pool[k]) for k in kept_local)
+
+        # Sort purely by descending confidence so a lower-conf false-positive `crystal`
+        # NEVER overrides a higher-conf same-size `polcap`/`cap` or overlapping `ic`!
+        comp_indices_kept.sort(key=lambda i: float(scores[i]), reverse=True)
+        final_comp_indices: List[int] = []
+        if comp_indices_kept:
+            cand_boxes = boxes[comp_indices_kept]
+            iou_mat, contain_mat, areas_c = _compute_iou_and_contain_matrices(cand_boxes)
+            cand_cnames = [ID_TO_CLASS.get(int(cids[i]), "") for i in comp_indices_kept]
+            cand_scores = [float(scores[i]) for i in comp_indices_kept]
+            suppressed = compute_crystal_cross_class_suppressed(
+                cand_cnames,
+                cand_scores,
+                cand_boxes,
+                iou_mat=iou_mat,
+                contain_mat=contain_mat,
+                areas=areas_c,
+            )
+
+            for a in range(len(comp_indices_kept)):
+                if suppressed[a]:
+                    continue
+                idx_a = comp_indices_kept[a]
+                cid_a = int(cids[idx_a])
+                cname_a = cand_cnames[a]
+                final_comp_indices.append(idx_a)
+                for b in range(a + 1, len(comp_indices_kept)):
+                    if suppressed[b]:
+                        continue
+                    idx_b = comp_indices_kept[b]
+                    cid_b = int(cids[idx_b])
+                    cname_b = cand_cnames[b]
+                    if cid_a == EXT_PORT_CLASS_ID and cid_b != EXT_PORT_CLASS_ID:
+                        continue
+                    if (
+                        cname_a in ("cap", "polcap")
+                        and cname_b in ("cap", "polcap")
+                        and (iou_mat[a, b] >= 0.35 or contain_mat[a, b] >= 0.62)
+                    ):
+                        suppressed[b] = True
+                        continue
+                    if iou_mat[a, b] >= self.cross_class_iou_threshold:
+                        suppressed[b] = True
+
+        return self._build_component_detections(boxes, scores, cids, kpts, final_comp_indices)
+
+    def _postprocess_junctions_and_crossings(
+        self,
+        boxes: np.ndarray,
+        scores: np.ndarray,
+        cids: np.ndarray,
+        kpts: np.ndarray,
+        junc_thr: float,
+        cross_thr: float,
+        jc_iou: float,
+    ) -> Tuple[List[VisionJunction], List[VisionCrossing]]:
+        """Tighter NMS + mutual spatial distance dedup for junctions and crossings."""
+        jc_candidates: List[Tuple[int, float, int]] = []
+        for cid, thr in (
+            (JUNCTION_CLASS_ID, junc_thr),
+            (CROSSING_CLASS_ID, cross_thr),
+        ):
+            idx_pool = np.flatnonzero((cids == cid) & (scores >= thr))
+            if idx_pool.size == 0:
+                continue
+            kept_local = _nms_single(boxes[idx_pool], scores[idx_pool], jc_iou)
+            for k in kept_local:
+                gi = int(idx_pool[k])
+                jc_candidates.append((gi, float(scores[gi]), cid))
+
+        jc_candidates.sort(key=lambda item: item[1], reverse=True)
+        junctions: List[VisionJunction] = []
+        crossings: List[VisionCrossing] = []
+        accepted_pts: List[Tuple[float, float]] = []
+        min_d2 = self.jc_min_dist_px * self.jc_min_dist_px
+
+        for gi, sc, cid in jc_candidates:
+            bbox, px, py = _extract_point_box_and_center(boxes[gi], kpts[gi, 0])
+            if any((px - ax) ** 2 + (py - ay) ** 2 < min_d2 for ax, ay in accepted_pts):
+                continue
+            accepted_pts.append((px, py))
+            if cid == JUNCTION_CLASS_ID:
+                junctions.append(VisionJunction(x=px, y=py, confidence=sc, bbox=bbox))
+            else:
+                crossings.append(VisionCrossing(x=px, y=py, confidence=sc, bbox=bbox))
+        return junctions, crossings
+
+    def _postprocess_cap_plus(
+        self,
+        boxes: np.ndarray,
+        scores: np.ndarray,
+        cids: np.ndarray,
+        kpts: np.ndarray,
+        cp_thr: float,
+        jc_iou: float,
+    ) -> List[VisionCapPlus]:
+        """NMS + spatial distance dedup for capacitor '+' polarity marks (class 22)."""
+        cp_pool = np.flatnonzero((cids == CAP_PLUS_CLASS_ID) & (scores >= cp_thr))
+        if cp_pool.size == 0:
+            return []
+        kept_cp = _nms_single(boxes[cp_pool], scores[cp_pool], jc_iou)
+        cp_cands = [(int(cp_pool[k]), float(scores[cp_pool[k]])) for k in kept_cp]
+        cp_cands.sort(key=lambda item: item[1], reverse=True)
+        min_d2 = self.jc_min_dist_px * self.jc_min_dist_px
+        accepted_pts: List[Tuple[float, float]] = []
+        cap_plus_marks: List[VisionCapPlus] = []
+        for gi, sc in cp_cands:
+            bbox, px, py = _extract_point_box_and_center(boxes[gi], kpts[gi, 0])
+            if any((px - ax) ** 2 + (py - ay) ** 2 < min_d2 for ax, ay in accepted_pts):
+                continue
+            accepted_pts.append((px, py))
+            cap_plus_marks.append(VisionCapPlus(x=px, y=py, confidence=sc, bbox=bbox))
+        return cap_plus_marks
+
+    def _postprocess_ic_pins(
+        self,
+        boxes: np.ndarray,
+        scores: np.ndarray,
+        cids: np.ndarray,
+        kpts: np.ndarray,
+        ip_thr: float,
+        ip_iou: float,
+    ) -> List[VisionDetection]:
+        """Tight NMS + pin-center dedup for IC perimeter pin detections (class 24)."""
+        ip_pool = np.flatnonzero((cids == IC_PIN_CLASS_ID) & (scores >= ip_thr))
+        if ip_pool.size == 0:
+            return []
+        kept_ip = _nms_single(boxes[ip_pool], scores[ip_pool], ip_iou)
+        ip_cands = [(int(ip_pool[k]), float(scores[ip_pool[k]])) for k in kept_ip]
+        ip_cands.sort(key=lambda item: item[1], reverse=True)
+        accepted_pts: List[Tuple[float, float]] = []
+        ip_min_d2 = self.ic_pin_min_dist_px * self.ic_pin_min_dist_px
+        ip_pin_names = CLASS_PIN_NAMES.get("ic_pin", ("pin", "exit"))
+        ic_pins: List[VisionDetection] = []
+        for gi, sc in ip_cands:
+            x1, y1, x2, y2 = boxes[gi]
+            bbox = (
+                int(round(float(x1))),
+                int(round(float(y1))),
+                max(1, int(round(float(x2 - x1)))),
+                max(1, int(round(float(y2 - y1)))),
+            )
+            cx = 0.5 * float(x1 + x2)
+            cy = 0.5 * float(y1 + y2)
+            det_kpts = [
+                VisionKeypoint(
+                    name=ip_pin_names[p_idx],
+                    x=float(kpts[gi, p_idx, 0]),
+                    y=float(kpts[gi, p_idx, 1]),
+                    conf=float(kpts[gi, p_idx, 2]),
+                )
+                for p_idx in range(min(len(ip_pin_names), NUM_KEYPOINTS))
+            ]
+            pin_kp = det_kpts[0] if det_kpts else None
+            px_ref = pin_kp.x if (pin_kp is not None and pin_kp.conf >= 0.25) else cx
+            py_ref = pin_kp.y if (pin_kp is not None and pin_kp.conf >= 0.25) else cy
+            if any((px_ref - ax) ** 2 + (py_ref - ay) ** 2 < ip_min_d2 for ax, ay in accepted_pts):
+                continue
+            accepted_pts.append((px_ref, py_ref))
+            ic_pins.append(
+                VisionDetection(
+                    class_id=IC_PIN_CLASS_ID,
+                    comp_type="ic_pin",
+                    bbox=bbox,
+                    cx=cx,
+                    cy=cy,
+                    confidence=sc,
+                    rotation=infer_rotation_from_keypoints("ic_pin", det_kpts, bbox),
+                    keypoints=det_kpts,
+                )
+            )
+        return ic_pins
+
     def _postprocess_raw(
         self,
         boxes: np.ndarray,
@@ -959,240 +1019,12 @@ class VisionDetector:
         kpts[:, :, 0] = np.clip(kpts[:, :, 0], 0.0, float(img_w))
         kpts[:, :, 1] = np.clip(kpts[:, :, 1], 0.0, float(img_h))
 
-        # --- 1. Component detections (class-aware NMS + high-IoU cross-class dedup) ---
-        comp_indices_kept: List[int] = []
-        for cid in COMPONENT_CLASS_IDS:
-            if self.suppress_retired_transformer and cid == TRANSFORMER_CLASS_ID:
-                continue
-            cid_thr = max(comp_thr, 0.40) if ID_TO_CLASS.get(cid) in ("ic", "opamp") else comp_thr
-            cls_mask = (cids == cid) & (scores >= cid_thr)
-            idx_pool = np.flatnonzero(cls_mask)
-            if idx_pool.size == 0:
-                continue
-            kept_local = _nms_single(boxes[idx_pool], scores[idx_pool], comp_iou)
-            comp_indices_kept.extend(int(idx_pool[k]) for k in kept_local)
-
-        # Sort purely by descending confidence so a lower-conf false-positive `crystal`
-        # NEVER overrides a higher-conf same-size `polcap`/`cap` or overlapping `ic`!
-        comp_indices_kept.sort(key=lambda i: float(scores[i]), reverse=True)
-        final_comp_indices: List[int] = []
-        if comp_indices_kept:
-            cand_boxes = boxes[comp_indices_kept]
-            iou_mat, contain_mat, areas_c = _compute_iou_and_contain_matrices(cand_boxes)
-            cand_cnames = [ID_TO_CLASS.get(int(cids[i]), "") for i in comp_indices_kept]
-            cand_scores = [float(scores[i]) for i in comp_indices_kept]
-            suppressed = compute_crystal_cross_class_suppressed(
-                cand_cnames,
-                cand_scores,
-                cand_boxes,
-                iou_mat=iou_mat,
-                contain_mat=contain_mat,
-                areas=areas_c,
-            )
-
-            for a in range(len(comp_indices_kept)):
-                if suppressed[a]:
-                    continue
-                idx_a = comp_indices_kept[a]
-                cid_a = int(cids[idx_a])
-                cname_a = cand_cnames[a]
-                final_comp_indices.append(idx_a)
-                for b in range(a + 1, len(comp_indices_kept)):
-                    if suppressed[b]:
-                        continue
-                    idx_b = comp_indices_kept[b]
-                    cid_b = int(cids[idx_b])
-                    cname_b = cand_cnames[b]
-                    # Never let an ext_port detection suppress a core circuit symbol (0..21)
-                    if cid_a == EXT_PORT_CLASS_ID and cid_b != EXT_PORT_CLASS_ID:
-                        continue
-                    # Deduplicate stacked identical cap/polcap detections on blurry scans
-                    if (
-                        cname_a in ("cap", "polcap")
-                        and cname_b in ("cap", "polcap")
-                        and (iou_mat[a, b] >= 0.35 or contain_mat[a, b] >= 0.62)
-                    ):
-                        suppressed[b] = True
-                        continue
-                    if iou_mat[a, b] >= self.cross_class_iou_threshold:
-                        suppressed[b] = True
-
-        detections: List[VisionDetection] = []
-        for idx in final_comp_indices:
-            cid = int(cids[idx])
-            comp_type = ID_TO_CLASS.get(cid)
-            if comp_type is None:
-                continue
-            x1, y1, x2, y2 = boxes[idx]
-            bx = int(round(float(x1)))
-            by = int(round(float(y1)))
-            bw = max(1, int(round(float(x2 - x1))))
-            bh = max(1, int(round(float(y2 - y1))))
-            bbox = (bx, by, bw, bh)
-            cx = 0.5 * float(x1 + x2)
-            cy = 0.5 * float(y1 + y2)
-
-            pin_names = CLASS_PIN_NAMES.get(comp_type, ())
-            n_pins = CLASS_PIN_COUNT.get(comp_type, 0)
-            det_kpts: List[VisionKeypoint] = []
-            for p_idx in range(min(n_pins, NUM_KEYPOINTS)):
-                kx = float(kpts[idx, p_idx, 0])
-                ky = float(kpts[idx, p_idx, 1])
-                kconf = float(kpts[idx, p_idx, 2])
-                det_kpts.append(
-                    VisionKeypoint(name=pin_names[p_idx], x=kx, y=ky, conf=kconf)
-                )
-
-            rotation = infer_rotation_from_keypoints(comp_type, det_kpts, bbox)
-            detections.append(
-                VisionDetection(
-                    class_id=cid,
-                    comp_type=comp_type,
-                    bbox=bbox,
-                    cx=cx,
-                    cy=cy,
-                    confidence=float(scores[idx]),
-                    rotation=rotation,
-                    keypoints=det_kpts,
-                )
-            )
-
-        # --- 2. Junction & Crossing detections (tighter NMS + mutual distance dedup) ---
-        jc_candidates: List[Tuple[int, float, int]] = []
-        for cid, thr in (
-            (JUNCTION_CLASS_ID, junc_thr),
-            (CROSSING_CLASS_ID, cross_thr),
-        ):
-            idx_pool = np.flatnonzero((cids == cid) & (scores >= thr))
-            if idx_pool.size == 0:
-                continue
-            kept_local = _nms_single(boxes[idx_pool], scores[idx_pool], jc_iou)
-            for k in kept_local:
-                gi = int(idx_pool[k])
-                jc_candidates.append((gi, float(scores[gi]), cid))
-
-        jc_candidates.sort(key=lambda item: item[1], reverse=True)
-        junctions: List[VisionJunction] = []
-        crossings: List[VisionCrossing] = []
-        accepted_jc_pts: List[Tuple[float, float]] = []
-        min_d2 = self.jc_min_dist_px * self.jc_min_dist_px
-
-        for gi, sc, cid in jc_candidates:
-            x1, y1, x2, y2 = boxes[gi]
-            bx = int(round(float(x1)))
-            by = int(round(float(y1)))
-            bw = max(1, int(round(float(x2 - x1))))
-            bh = max(1, int(round(float(y2 - y1))))
-            bbox = (bx, by, bw, bh)
-
-            kx, ky, kconf = float(kpts[gi, 0, 0]), float(kpts[gi, 0, 1]), float(kpts[gi, 0, 2])
-            pad = 4.0
-            if (
-                kconf >= 0.30
-                and (x1 - pad) <= kx <= (x2 + pad)
-                and (y1 - pad) <= ky <= (y2 + pad)
-            ):
-                px, py = kx, ky
-            else:
-                px, py = 0.5 * float(x1 + x2), 0.5 * float(y1 + y2)
-
-            too_close = False
-            for ax, ay in accepted_jc_pts:
-                dx = px - ax
-                dy = py - ay
-                if dx * dx + dy * dy < min_d2:
-                    too_close = True
-                    break
-            if too_close:
-                continue
-
-            accepted_jc_pts.append((px, py))
-            if cid == JUNCTION_CLASS_ID:
-                junctions.append(VisionJunction(x=px, y=py, confidence=sc, bbox=bbox))
-            else:
-                crossings.append(VisionCrossing(x=px, y=py, confidence=sc, bbox=bbox))
-
-        # --- 3. Capacitor '+' polarity marks (class 22: NMS + distance dedup across tiles) ---
-        cap_plus_marks: List[VisionCapPlus] = []
-        cp_pool = np.flatnonzero((cids == CAP_PLUS_CLASS_ID) & (scores >= cp_thr))
-        if cp_pool.size > 0:
-            kept_cp = _nms_single(boxes[cp_pool], scores[cp_pool], jc_iou)
-            cp_cands = [(int(cp_pool[k]), float(scores[cp_pool[k]])) for k in kept_cp]
-            cp_cands.sort(key=lambda item: item[1], reverse=True)
-            accepted_cp_pts: List[Tuple[float, float]] = []
-            for gi, sc in cp_cands:
-                x1, y1, x2, y2 = boxes[gi]
-                bx = int(round(float(x1)))
-                by = int(round(float(y1)))
-                bw = max(1, int(round(float(x2 - x1))))
-                bh = max(1, int(round(float(y2 - y1))))
-                bbox = (bx, by, bw, bh)
-
-                kx, ky, kconf = float(kpts[gi, 0, 0]), float(kpts[gi, 0, 1]), float(kpts[gi, 0, 2])
-                pad = 4.0
-                if (
-                    kconf >= 0.30
-                    and (x1 - pad) <= kx <= (x2 + pad)
-                    and (y1 - pad) <= ky <= (y2 + pad)
-                ):
-                    px, py = kx, ky
-                else:
-                    px, py = 0.5 * float(x1 + x2), 0.5 * float(y1 + y2)
-
-                if any((px - ax) ** 2 + (py - ay) ** 2 < min_d2 for ax, ay in accepted_cp_pts):
-                    continue
-                accepted_cp_pts.append((px, py))
-                cap_plus_marks.append(VisionCapPlus(x=px, y=py, confidence=sc, bbox=bbox))
-
-        # --- 4. IC perimeter pin detections (class 24: tight NMS + pin-center dedup) ---
-        ic_pins: List[VisionDetection] = []
-        ip_pool = np.flatnonzero((cids == IC_PIN_CLASS_ID) & (scores >= ip_thr))
-        if ip_pool.size > 0:
-            kept_ip = _nms_single(boxes[ip_pool], scores[ip_pool], ip_iou)
-            ip_cands = [(int(ip_pool[k]), float(scores[ip_pool[k]])) for k in kept_ip]
-            ip_cands.sort(key=lambda item: item[1], reverse=True)
-            accepted_ip_pts: List[Tuple[float, float]] = []
-            ip_min_d2 = self.ic_pin_min_dist_px * self.ic_pin_min_dist_px
-            ip_pin_names = CLASS_PIN_NAMES.get("ic_pin", ("pin", "exit"))
-            for gi, sc in ip_cands:
-                x1, y1, x2, y2 = boxes[gi]
-                bx = int(round(float(x1)))
-                by = int(round(float(y1)))
-                bw = max(1, int(round(float(x2 - x1))))
-                bh = max(1, int(round(float(y2 - y1))))
-                bbox = (bx, by, bw, bh)
-                cx = 0.5 * float(x1 + x2)
-                cy = 0.5 * float(y1 + y2)
-
-                det_kpts: List[VisionKeypoint] = []
-                for p_idx in range(min(len(ip_pin_names), NUM_KEYPOINTS)):
-                    det_kpts.append(
-                        VisionKeypoint(
-                            name=ip_pin_names[p_idx],
-                            x=float(kpts[gi, p_idx, 0]),
-                            y=float(kpts[gi, p_idx, 1]),
-                            conf=float(kpts[gi, p_idx, 2]),
-                        )
-                    )
-                pin_kp = det_kpts[0] if det_kpts else None
-                px_ref = pin_kp.x if (pin_kp is not None and pin_kp.conf >= 0.25) else cx
-                py_ref = pin_kp.y if (pin_kp is not None and pin_kp.conf >= 0.25) else cy
-                if any((px_ref - ax) ** 2 + (py_ref - ay) ** 2 < ip_min_d2 for ax, ay in accepted_ip_pts):
-                    continue
-                accepted_ip_pts.append((px_ref, py_ref))
-                rot_ip = infer_rotation_from_keypoints("ic_pin", det_kpts, bbox)
-                ic_pins.append(
-                    VisionDetection(
-                        class_id=IC_PIN_CLASS_ID,
-                        comp_type="ic_pin",
-                        bbox=bbox,
-                        cx=cx,
-                        cy=cy,
-                        confidence=sc,
-                        rotation=rot_ip,
-                        keypoints=det_kpts,
-                    )
-                )
+        detections = self._postprocess_components(boxes, scores, cids, kpts, comp_thr, comp_iou)
+        junctions, crossings = self._postprocess_junctions_and_crossings(
+            boxes, scores, cids, kpts, junc_thr, cross_thr, jc_iou
+        )
+        cap_plus_marks = self._postprocess_cap_plus(boxes, scores, cids, kpts, cp_thr, jc_iou)
+        ic_pins = self._postprocess_ic_pins(boxes, scores, cids, kpts, ip_thr, ip_iou)
 
         return VisionResult(
             detections=detections,
@@ -1206,6 +1038,119 @@ class VisionDetector:
             image_height=img_h,
             tiled=tiled,
         )
+
+    def _resolve_thresholds(
+        self,
+        *,
+        conf_threshold: Optional[float],
+        junction_conf_threshold: Optional[float],
+        crossing_conf_threshold: Optional[float],
+        cap_plus_conf_threshold: Optional[float],
+        ic_pin_conf_threshold: Optional[float],
+        iou_threshold: Optional[float],
+        jc_iou_threshold: Optional[float],
+        ic_pin_iou_threshold: Optional[float],
+    ) -> _DetectThresholds:
+        return _DetectThresholds(
+            comp_thr=self.conf_threshold if conf_threshold is None else float(conf_threshold),
+            junc_thr=(
+                self.junction_conf_threshold
+                if junction_conf_threshold is None
+                else float(junction_conf_threshold)
+            ),
+            cross_thr=(
+                self.crossing_conf_threshold
+                if crossing_conf_threshold is None
+                else float(crossing_conf_threshold)
+            ),
+            cp_thr=(
+                self.cap_plus_conf_threshold
+                if cap_plus_conf_threshold is None
+                else float(cap_plus_conf_threshold)
+            ),
+            ip_thr=(
+                self.ic_pin_conf_threshold
+                if ic_pin_conf_threshold is None
+                else float(ic_pin_conf_threshold)
+            ),
+            comp_iou=self.iou_threshold if iou_threshold is None else float(iou_threshold),
+            jc_iou=self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold),
+            ip_iou=(
+                self.ic_pin_iou_threshold
+                if ic_pin_iou_threshold is None
+                else float(ic_pin_iou_threshold)
+            ),
+        )
+
+    def _detect_batch_dynamic(
+        self,
+        session: Any,
+        meta: Dict[str, Any],
+        crops: Sequence[np.ndarray],
+        eff_batch: int,
+        thr: _DetectThresholds,
+        model_name: str,
+    ) -> List[VisionResult]:
+        """Run true batched `(B, 3, H, W)` forward passes for dynamic-batch ONNX models."""
+        n_crops = len(crops)
+        results: List[VisionResult] = [VisionResult(model_name=model_name) for _ in range(n_crops)]
+        for start in range(0, n_crops, eff_batch):
+            chunk_indices: List[int] = []
+            chunk_tensors: List[np.ndarray] = []
+            chunk_geom: List[Tuple[int, int, float, float, int, int]] = []
+            t_chunk = time.perf_counter()
+            for idx in range(start, min(n_crops, start + eff_batch)):
+                crop = crops[idx]
+                if crop is None or crop.size == 0:
+                    continue
+                rgb = _to_rgb(crop)
+                ch, cw = rgb.shape[:2]
+                tensor, sx, sy, pl, pt = self._prepare_crop_tensor(meta, rgb)
+                chunk_indices.append(idx)
+                chunk_tensors.append(tensor)
+                chunk_geom.append((cw, ch, sx, sy, pl, pt))
+
+            if not chunk_tensors:
+                continue
+            batched_in = np.concatenate(chunk_tensors, axis=0)
+            outputs = session.run([meta["output_name"]], {meta["input_name"]: batched_in})
+            raw_batch = np.asarray(outputs[0], dtype=np.float32)
+            per_item_ms = ((time.perf_counter() - t_chunk) * 1000.0) / len(chunk_indices)
+
+            for b_i, orig_idx in enumerate(chunk_indices):
+                cw, ch, sx, sy, pl, pt = chunk_geom[b_i]
+                boxes, scores, cids, kpts = self._decode_raw_output(
+                    raw_batch[b_i],
+                    sx,
+                    sy,
+                    pl,
+                    pt,
+                    0.0,
+                    0.0,
+                    thr.min_any_conf,
+                    model_num_classes=meta.get("model_num_classes"),
+                    suppress_retired_transformer=self.suppress_retired_transformer,
+                )
+                results[orig_idx] = self._postprocess_raw(
+                    boxes,
+                    scores,
+                    cids,
+                    kpts,
+                    img_w=cw,
+                    img_h=ch,
+                    comp_thr=thr.comp_thr,
+                    junc_thr=thr.junc_thr,
+                    cross_thr=thr.cross_thr,
+                    comp_iou=thr.comp_iou,
+                    jc_iou=thr.jc_iou,
+                    model_name=model_name,
+                    elapsed_ms=per_item_ms,
+                    tiled=False,
+                    cap_plus_thr=thr.cp_thr,
+                    ic_pin_thr=thr.ip_thr,
+                    ic_pin_iou=thr.ip_iou,
+                )
+        return results
 
     def detect_batch(
         self,
@@ -1224,15 +1169,9 @@ class VisionDetector:
         """
         Run ONNX inference across a sequence of schematic crops (BGR or grayscale).
 
-        Automatically inspects the ONNX input shape:
-          - Dynamic batch models execute true batched ``(B, 3, H, W)`` forward passes.
-          - Static ``batch=1`` models (such as ``yolov11n_pose_circuit.onnx``) execute
-            concurrently via a bounded ``ThreadPoolExecutor`` over the thread-safe
-            cached ``InferenceSession`` with zero shape-mismatch overhead.
-
-        Returns:
-            List of ``VisionResult`` aligned 1:1 with ``crops``, or ``None`` if ONNX
-            weights / ``onnxruntime`` are unavailable.
+        Dynamic batch models execute true batched ``(B, 3, H, W)`` forward passes;
+        static ``batch=1`` models execute concurrently via a bounded ``ThreadPoolExecutor``.
+        Returns ``None`` if ONNX weights / ``onnxruntime`` are unavailable.
         """
         sess_bundle = self._ensure_session()
         if sess_bundle is None:
@@ -1243,33 +1182,21 @@ class VisionDetector:
         if n_crops == 0:
             return []
 
-        comp_thr = self.conf_threshold if conf_threshold is None else float(conf_threshold)
-        junc_thr = (
-            self.junction_conf_threshold
-            if junction_conf_threshold is None
-            else float(junction_conf_threshold)
+        thr = self._resolve_thresholds(
+            conf_threshold=conf_threshold,
+            junction_conf_threshold=junction_conf_threshold,
+            crossing_conf_threshold=crossing_conf_threshold,
+            cap_plus_conf_threshold=cap_plus_conf_threshold,
+            ic_pin_conf_threshold=ic_pin_conf_threshold,
+            iou_threshold=iou_threshold,
+            jc_iou_threshold=jc_iou_threshold,
+            ic_pin_iou_threshold=ic_pin_iou_threshold,
         )
-        cross_thr = (
-            self.crossing_conf_threshold
-            if crossing_conf_threshold is None
-            else float(crossing_conf_threshold)
-        )
-        cp_thr = (
-            self.cap_plus_conf_threshold
-            if cap_plus_conf_threshold is None
-            else float(cap_plus_conf_threshold)
-        )
-        ip_thr = (
-            self.ic_pin_conf_threshold
-            if ic_pin_conf_threshold is None
-            else float(ic_pin_conf_threshold)
-        )
-        comp_iou = self.iou_threshold if iou_threshold is None else float(iou_threshold)
-        jc_iou = self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold)
-        ip_iou = self.ic_pin_iou_threshold if ic_pin_iou_threshold is None else float(ic_pin_iou_threshold)
-        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr, ip_thr)
         eff_batch = max(1, int(batch_size))
         model_name = str(meta["model_name"])
+
+        if meta.get("supports_dynamic_batch", False) and eff_batch > 1 and n_crops > 1:
+            return self._detect_batch_dynamic(session, meta, crops, eff_batch, thr, model_name)
 
         def _infer_one(crop: np.ndarray) -> VisionResult:
             if crop is None or crop.size == 0:
@@ -1278,9 +1205,8 @@ class VisionDetector:
             rgb = _to_rgb(crop)
             ch, cw = rgb.shape[:2]
             boxes, scores, cids, kpts = self._run_raw_crop(
-                session, meta, rgb, 0.0, 0.0, min_any_conf
+                session, meta, rgb, 0.0, 0.0, thr.min_any_conf
             )
-            elapsed_ms = (time.perf_counter() - t_start) * 1000.0
             return self._postprocess_raw(
                 boxes,
                 scores,
@@ -1288,87 +1214,196 @@ class VisionDetector:
                 kpts,
                 img_w=cw,
                 img_h=ch,
-                comp_thr=comp_thr,
-                junc_thr=junc_thr,
-                cross_thr=cross_thr,
-                comp_iou=comp_iou,
-                jc_iou=jc_iou,
+                comp_thr=thr.comp_thr,
+                junc_thr=thr.junc_thr,
+                cross_thr=thr.cross_thr,
+                comp_iou=thr.comp_iou,
+                jc_iou=thr.jc_iou,
                 model_name=model_name,
-                elapsed_ms=elapsed_ms,
+                elapsed_ms=(time.perf_counter() - t_start) * 1000.0,
                 tiled=False,
-                cap_plus_thr=cp_thr,
-                ic_pin_thr=ip_thr,
-                ic_pin_iou=ip_iou,
+                cap_plus_thr=thr.cp_thr,
+                ic_pin_thr=thr.ip_thr,
+                ic_pin_iou=thr.ip_iou,
             )
 
-        # Path A: True dynamic-batch ONNX forward pass
-        if meta.get("supports_dynamic_batch", False) and eff_batch > 1 and n_crops > 1:
-            results: List[VisionResult] = [VisionResult(model_name=model_name) for _ in range(n_crops)]
-            for start in range(0, n_crops, eff_batch):
-                chunk_indices: List[int] = []
-                chunk_tensors: List[np.ndarray] = []
-                chunk_geom: List[Tuple[int, int, float, float, int, int]] = []
-                t_chunk = time.perf_counter()
-                for idx in range(start, min(n_crops, start + eff_batch)):
-                    crop = crops[idx]
-                    if crop is None or crop.size == 0:
-                        continue
-                    rgb = _to_rgb(crop)
-                    ch, cw = rgb.shape[:2]
-                    tensor, sx, sy, pl, pt = self._prepare_crop_tensor(meta, rgb)
-                    chunk_indices.append(idx)
-                    chunk_tensors.append(tensor)
-                    chunk_geom.append((cw, ch, sx, sy, pl, pt))
-
-                if not chunk_tensors:
-                    continue
-                batched_in = np.concatenate(chunk_tensors, axis=0)
-                outputs = session.run([meta["output_name"]], {meta["input_name"]: batched_in})
-                raw_batch = np.asarray(outputs[0], dtype=np.float32)
-                per_item_ms = ((time.perf_counter() - t_chunk) * 1000.0) / len(chunk_indices)
-
-                for b_i, orig_idx in enumerate(chunk_indices):
-                    cw, ch, sx, sy, pl, pt = chunk_geom[b_i]
-                    boxes, scores, cids, kpts = self._decode_raw_output(
-                        raw_batch[b_i],
-                        sx,
-                        sy,
-                        pl,
-                        pt,
-                        0.0,
-                        0.0,
-                        min_any_conf,
-                        model_num_classes=meta.get("model_num_classes"),
-                        suppress_retired_transformer=self.suppress_retired_transformer,
-                    )
-                    results[orig_idx] = self._postprocess_raw(
-                        boxes,
-                        scores,
-                        cids,
-                        kpts,
-                        img_w=cw,
-                        img_h=ch,
-                        comp_thr=comp_thr,
-                        junc_thr=junc_thr,
-                        cross_thr=cross_thr,
-                        comp_iou=comp_iou,
-                        jc_iou=jc_iou,
-                        model_name=model_name,
-                        elapsed_ms=per_item_ms,
-                        tiled=False,
-                        cap_plus_thr=cp_thr,
-                        ic_pin_thr=ip_thr,
-                        ic_pin_iou=ip_iou,
-                    )
-            return results
-
-        # Path B: Static batch=1 model (thread-safe concurrent execution via ThreadPoolExecutor)
         if n_crops == 1 or eff_batch == 1:
             return [_infer_one(crop) for crop in crops]
 
         max_workers = min(eff_batch, n_crops, 8)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             return list(executor.map(_infer_one, crops))
+
+    def _detect_medium_sheet(
+        self,
+        image: np.ndarray,
+        img_w_in: int,
+        img_h_in: int,
+        t_overlap_eff: float,
+        *,
+        conf_threshold: Optional[float],
+        junction_conf_threshold: Optional[float],
+        crossing_conf_threshold: Optional[float],
+        cap_plus_conf_threshold: Optional[float],
+        iou_threshold: Optional[float],
+        jc_iou_threshold: Optional[float],
+    ) -> Optional[VisionResult]:
+        """Probe a medium-dense schematic (1100..2200px) and tile with Keep-Core if dense or oversized."""
+        probe_res = self.detect(
+            image,
+            conf_threshold=conf_threshold,
+            junction_conf_threshold=junction_conf_threshold,
+            crossing_conf_threshold=crossing_conf_threshold,
+            cap_plus_conf_threshold=cap_plus_conf_threshold,
+            iou_threshold=iou_threshold,
+            jc_iou_threshold=jc_iou_threshold,
+            force_tiling=False,
+            auto_scale_tiling=False,
+        )
+        if probe_res is None:
+            return None
+
+        from backend.vision_model.scale_norm import probe_symbol_span
+        from backend.vision_model.tiler import (
+            _estimate_symbol_span_fallback,
+            build_medium_tile_plan,
+            detect_large_schematic_tiled,
+        )
+
+        est_sym = probe_symbol_span(probe_res)
+        if est_sym is None:
+            est_sym = _estimate_symbol_span_fallback(image, [(img_w_in // 2, img_h_in // 2)])
+
+        max_dim = max(img_h_in, img_w_in)
+        med_floor = 832 if max_dim > 1400 else 768
+        cal_tile_size = int(min(1360, max(med_floor, int(round(18.0 * est_sym)))))
+        n_probe_dets = sum(1 for d in probe_res.detections if d.comp_type != "ext_port")
+        needs_split = (max_dim > int(round(cal_tile_size * 1.18))) or (n_probe_dets >= 38)
+        if not needs_split:
+            return probe_res
+
+        eff_tile_size = cal_tile_size
+        if n_probe_dets >= 38 and eff_tile_size >= int(round(max_dim * 0.85)):
+            eff_tile_size = max(med_floor, min(1360, int(round(max_dim * 0.68))))
+        med_plan = build_medium_tile_plan(
+            img_w_in,
+            img_h_in,
+            est_sym,
+            tile_size_override=eff_tile_size,
+            overlap=max(0.28, min(0.32, t_overlap_eff)),
+            min_tile_px=med_floor,
+            max_tile_px=1360,
+        )
+        if med_plan.total_tiles <= 1:
+            return probe_res
+        vision_res, _ = detect_large_schematic_tiled(
+            image,
+            self,
+            plan=med_plan,
+            conf_threshold=conf_threshold,
+            junction_conf_threshold=junction_conf_threshold,
+            crossing_conf_threshold=crossing_conf_threshold,
+            cap_plus_conf_threshold=cap_plus_conf_threshold,
+            iou_threshold=iou_threshold,
+            jc_iou_threshold=jc_iou_threshold,
+        )
+        return vision_res
+
+    def _run_uniform_tiled_raw(
+        self,
+        session: Any,
+        meta: Dict[str, Any],
+        rgb: np.ndarray,
+        t_size: int,
+        t_overlap: float,
+        min_any_conf: float,
+    ) -> Tuple[List[np.ndarray], List[np.ndarray], List[np.ndarray], List[np.ndarray]]:
+        """Run uniform overlapping tile windows and down-weight detections clipped at cut edges."""
+        img_h, img_w = rgb.shape[:2]
+        all_boxes: List[np.ndarray] = []
+        all_scores: List[np.ndarray] = []
+        all_cids: List[np.ndarray] = []
+        all_kpts: List[np.ndarray] = []
+        edge_margin = 6.0
+
+        for x0, y0, x1, y1 in _compute_tile_windows(img_w, img_h, t_size, t_overlap):
+            crop = rgb[y0:y1, x0:x1]
+            boxes, scores, cids, kpts = self._run_raw_crop(
+                session, meta, crop, float(x0), float(y0), min_any_conf
+            )
+            if len(scores) == 0:
+                continue
+            keep_tile = np.ones(len(scores), dtype=bool)
+            for idx in range(len(scores)):
+                bx1, by1, bx2, by2 = boxes[idx]
+                bcx = 0.5 * (bx1 + bx2)
+                bcy = 0.5 * (by1 + by2)
+                clipped_left = x0 > 0 and bx1 <= x0 + edge_margin and bcx < x0 + 0.12 * (x1 - x0)
+                clipped_right = x1 < img_w and bx2 >= x1 - edge_margin and bcx > x1 - 0.12 * (x1 - x0)
+                clipped_top = y0 > 0 and by1 <= y0 + edge_margin and bcy < y0 + 0.12 * (y1 - y0)
+                clipped_bot = y1 < img_h and by2 >= y1 - edge_margin and bcy > y1 - 0.12 * (y1 - y0)
+                if clipped_left or clipped_right or clipped_top or clipped_bot:
+                    scores[idx] *= 0.65
+                    if scores[idx] < min_any_conf:
+                        keep_tile[idx] = False
+            if np.any(keep_tile):
+                all_boxes.append(boxes[keep_tile])
+                all_scores.append(scores[keep_tile])
+                all_cids.append(cids[keep_tile])
+                all_kpts.append(kpts[keep_tile])
+        return all_boxes, all_scores, all_cids, all_kpts
+
+    def _try_auto_scale_tiled(
+        self,
+        image: np.ndarray,
+        img_w_in: int,
+        img_h_in: int,
+        t_trigger: int,
+        t_overlap: float,
+        *,
+        auto_scale_tiling: bool,
+        force_tiling: Optional[bool],
+        tile_size: Optional[int],
+        conf_threshold: Optional[float],
+        junction_conf_threshold: Optional[float],
+        crossing_conf_threshold: Optional[float],
+        cap_plus_conf_threshold: Optional[float],
+        iou_threshold: Optional[float],
+        jc_iou_threshold: Optional[float],
+    ) -> Optional[VisionResult]:
+        """Dispatch large (>2200px) and dense medium (t_trigger..2200px) sheets to Keep-Core tiling."""
+        if not auto_scale_tiling or tile_size is not None:
+            return None
+        max_dim = max(img_h_in, img_w_in)
+        if force_tiling is not False and max_dim > 2200:
+            from backend.vision_model.tiler import detect_large_schematic_tiled
+
+            vision_res, _ = detect_large_schematic_tiled(
+                image,
+                self,
+                conf_threshold=conf_threshold,
+                junction_conf_threshold=junction_conf_threshold,
+                crossing_conf_threshold=crossing_conf_threshold,
+                cap_plus_conf_threshold=cap_plus_conf_threshold,
+                iou_threshold=iou_threshold,
+                jc_iou_threshold=jc_iou_threshold,
+            )
+            return vision_res
+
+        if force_tiling is None and t_trigger < max_dim <= 2200:
+            return self._detect_medium_sheet(
+                image,
+                img_w_in,
+                img_h_in,
+                t_overlap,
+                conf_threshold=conf_threshold,
+                junction_conf_threshold=junction_conf_threshold,
+                crossing_conf_threshold=crossing_conf_threshold,
+                cap_plus_conf_threshold=cap_plus_conf_threshold,
+                iou_threshold=iou_threshold,
+                jc_iou_threshold=jc_iou_threshold,
+            )
+        return None
 
     def detect(
         self,
@@ -1388,265 +1423,79 @@ class VisionDetector:
         force_tiling: Optional[bool] = None,
         auto_scale_tiling: bool = True,
     ) -> Optional[VisionResult]:
-        """
-        Run YOLOv11n-pose ONNX inference on a schematic image (BGR or grayscale ndarray).
+        """Run YOLOv11n-pose ONNX inference on a schematic image (BGR or grayscale ndarray).
 
-        For all small/medium images (``max(h, w) <= 2200``), runs the exact legacy
-        single-pass / uniform-tile path for 100% backward compatibility.
-        For huge full-sheet schematics (``max(h, w) > 2200``) when
-        ``auto_scale_tiling=True`` and ``force_tiling is not False``, routes through
-        ``tiler.detect_large_schematic_tiled`` (auto-scale calibration + ink-gated
-        overlapping tiles + Keep-Core weighted stitching).
-
-        Returns:
-            VisionResult with detections, junctions, crossings, timing, and metadata,
-            or None cleanly if ONNX weights are missing or onnxruntime is unavailable.
+        Routes huge full-sheet schematics (`max(h, w) > 2200`) and dense medium sheets
+        through auto-scale Keep-Core tiling when `auto_scale_tiling=True`; otherwise runs
+        single-pass or uniform-tile inference. Returns `None` if ONNX weights are unavailable.
         """
         sess_bundle = self._ensure_session()
         if sess_bundle is None:
             return None
         session, meta = sess_bundle
-
         if image is None or image.size == 0:
             return VisionResult(model_name=meta["model_name"])
 
         img_h_in, img_w_in = image.shape[:2]
-        t_trigger_eff = self.tile_trigger_px if tile_trigger_px is None else int(tile_trigger_px)
-        t_overlap_eff = self.tile_overlap if tile_overlap is None else float(tile_overlap)
+        t_trigger = self.tile_trigger_px if tile_trigger_px is None else int(tile_trigger_px)
+        t_overlap = self.tile_overlap if tile_overlap is None else float(tile_overlap)
 
-        if (
-            auto_scale_tiling
-            and force_tiling is not False
-            and tile_size is None
-            and max(img_h_in, img_w_in) > 2200
-        ):
-            from backend.vision_model.tiler import detect_large_schematic_tiled
-
-            vision_res, _ = detect_large_schematic_tiled(
-                image,
-                self,
-                conf_threshold=conf_threshold,
-                junction_conf_threshold=junction_conf_threshold,
-                crossing_conf_threshold=crossing_conf_threshold,
-                cap_plus_conf_threshold=cap_plus_conf_threshold,
-                iou_threshold=iou_threshold,
-                jc_iou_threshold=jc_iou_threshold,
-            )
-            return vision_res
-
-        # Medium-dense schematics (1100..2200px): run one fast scale/density probe and,
-        # whenever the sheet exceeds ~1.18x symbol-calibrated training tile scale OR holds
-        # >=38 dense components, split into symbol-scale-matched overlapping tiles (overlap
-        # ~0.28..0.30, tile_size in [640..1360]) with Keep-Core stitching so the detector
-        # always sees small circuits with ~10-25 elements per tile instead of cramming 50+
-        # elements into one 640x640 forward pass (and without naive seam-clipping FPs!).
-        if (
-            auto_scale_tiling
-            and force_tiling is not True
-            and force_tiling is not False
-            and tile_size is None
-            and t_trigger_eff < max(img_h_in, img_w_in) <= 2200
-        ):
-            probe_res = self.detect(
-                image,
-                conf_threshold=conf_threshold,
-                junction_conf_threshold=junction_conf_threshold,
-                crossing_conf_threshold=crossing_conf_threshold,
-                cap_plus_conf_threshold=cap_plus_conf_threshold,
-                iou_threshold=iou_threshold,
-                jc_iou_threshold=jc_iou_threshold,
-                force_tiling=False,
-                auto_scale_tiling=False,
-            )
-            if probe_res is not None:
-                from backend.vision_model.scale_norm import probe_symbol_span
-                from backend.vision_model.tiler import (
-                    _estimate_symbol_span_fallback,
-                    build_medium_tile_plan,
-                    detect_large_schematic_tiled,
-                )
-
-                est_sym = probe_symbol_span(probe_res)
-                if est_sym is None:
-                    est_sym = _estimate_symbol_span_fallback(
-                        image, [(img_w_in // 2, img_h_in // 2)]
-                    )
-
-                # Floor medium tile scale at 832px on larger medium scans (>1400px) so
-                # upscaled low-res full-page overviews (tiny 15-22px symbols) do not
-                # over-zoom into 640px JPEG-artifact tiles, while dense 1100..1400px
-                # crops still tighten cleanly to ~768..832px overlapping windows.
-                max_dim = max(img_h_in, img_w_in)
-                med_floor = 832 if max_dim > 1400 else 768
-                cal_tile_size = int(min(1360, max(med_floor, int(round(18.0 * est_sym)))))
-                n_probe_dets = sum(1 for d in probe_res.detections if d.comp_type != "ext_port")
-                needs_split = (max_dim > int(round(cal_tile_size * 1.18))) or (n_probe_dets >= 38)
-                if not needs_split:
-                    return probe_res
-
-                # If dense (>=38 comps) yet cal_tile_size was near max_dim, tighten tile_size so it splits cleanly
-                eff_tile_size = cal_tile_size
-                if n_probe_dets >= 38 and eff_tile_size >= int(round(max_dim * 0.85)):
-                    eff_tile_size = max(med_floor, min(1360, int(round(max_dim * 0.68))))
-                med_plan = build_medium_tile_plan(
-                    img_w_in,
-                    img_h_in,
-                    est_sym,
-                    tile_size_override=eff_tile_size,
-                    overlap=max(0.28, min(0.32, t_overlap_eff)),
-                    min_tile_px=med_floor,
-                    max_tile_px=1360,
-                )
-                if med_plan.total_tiles <= 1:
-                    return probe_res
-                vision_res, _ = detect_large_schematic_tiled(
-                    image,
-                    self,
-                    plan=med_plan,
-                    conf_threshold=conf_threshold,
-                    junction_conf_threshold=junction_conf_threshold,
-                    crossing_conf_threshold=crossing_conf_threshold,
-                    cap_plus_conf_threshold=cap_plus_conf_threshold,
-                    iou_threshold=iou_threshold,
-                    jc_iou_threshold=jc_iou_threshold,
-                )
-                return vision_res
+        auto_res = self._try_auto_scale_tiled(
+            image, img_w_in, img_h_in, t_trigger, t_overlap,
+            auto_scale_tiling=auto_scale_tiling, force_tiling=force_tiling, tile_size=tile_size,
+            conf_threshold=conf_threshold, junction_conf_threshold=junction_conf_threshold,
+            crossing_conf_threshold=crossing_conf_threshold, cap_plus_conf_threshold=cap_plus_conf_threshold,
+            iou_threshold=iou_threshold, jc_iou_threshold=jc_iou_threshold,
+        )
+        if auto_res is not None:
+            return auto_res
 
         t0 = time.perf_counter()
         rgb = _to_rgb(image)
         img_h, img_w = rgb.shape[:2]
-
-        comp_thr = self.conf_threshold if conf_threshold is None else float(conf_threshold)
-        junc_thr = (
-            self.junction_conf_threshold
-            if junction_conf_threshold is None
-            else float(junction_conf_threshold)
+        thr = self._resolve_thresholds(
+            conf_threshold=conf_threshold,
+            junction_conf_threshold=junction_conf_threshold,
+            crossing_conf_threshold=crossing_conf_threshold,
+            cap_plus_conf_threshold=cap_plus_conf_threshold,
+            ic_pin_conf_threshold=ic_pin_conf_threshold,
+            iou_threshold=iou_threshold,
+            jc_iou_threshold=jc_iou_threshold,
+            ic_pin_iou_threshold=ic_pin_iou_threshold,
         )
-        cross_thr = (
-            self.crossing_conf_threshold
-            if crossing_conf_threshold is None
-            else float(crossing_conf_threshold)
-        )
-        cp_thr = (
-            self.cap_plus_conf_threshold
-            if cap_plus_conf_threshold is None
-            else float(cap_plus_conf_threshold)
-        )
-        ip_thr = (
-            self.ic_pin_conf_threshold
-            if ic_pin_conf_threshold is None
-            else float(ic_pin_conf_threshold)
-        )
-        comp_iou = self.iou_threshold if iou_threshold is None else float(iou_threshold)
-        jc_iou = self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold)
-        ip_iou = self.ic_pin_iou_threshold if ic_pin_iou_threshold is None else float(ic_pin_iou_threshold)
-        t_trigger = self.tile_trigger_px if tile_trigger_px is None else int(tile_trigger_px)
         t_size = self.tile_size if tile_size is None else int(tile_size)
-        t_overlap = self.tile_overlap if tile_overlap is None else float(tile_overlap)
-
-        min_any_conf = min(comp_thr, junc_thr, cross_thr, cp_thr, ip_thr)
-        use_tiling = (
-            force_tiling
-            if force_tiling is not None
-            else (max(img_h, img_w) > t_trigger)
-        )
-        # Compact wide/short crisp schematics (e.g. 700x300 GIFs with ~40px symbols):
-        # split into overlapping ~360px tiles so YOLO sees symbols at ~1.8x native training scale.
+        use_tiling = force_tiling if force_tiling is not None else (max(img_h, img_w) > t_trigger)
         if (
-            not use_tiling
-            and force_tiling is None
-            and auto_scale_tiling
-            and tile_size is None
-            and min(img_h, img_w) <= 360
-            and max(img_h, img_w) >= int(1.8 * min(img_h, img_w))
+            not use_tiling and force_tiling is None and auto_scale_tiling and tile_size is None
+            and min(img_h, img_w) <= 360 and max(img_h, img_w) >= int(1.8 * min(img_h, img_w))
             and max(img_h, img_w) <= 800
         ):
             use_tiling = True
             t_size = max(320, min(400, min(img_h, img_w) + 60))
 
-        all_boxes: List[np.ndarray] = []
-        all_scores: List[np.ndarray] = []
-        all_cids: List[np.ndarray] = []
-        all_kpts: List[np.ndarray] = []
-
         if use_tiling:
-            windows = _compute_tile_windows(img_w, img_h, t_size, t_overlap)
-            edge_margin = 6.0
-            for x0, y0, x1, y1 in windows:
-                crop = rgb[y0:y1, x0:x1]
-                boxes, scores, cids, kpts = self._run_raw_crop(
-                    session, meta, crop, float(x0), float(y0), min_any_conf
-                )
-                if len(scores) == 0:
-                    continue
-                # Suppress boxes heavily clipped against an internal tile edge when
-                # another overlapping tile covers that symbol cleanly.
-                keep_tile = np.ones(len(scores), dtype=bool)
-                for idx in range(len(scores)):
-                    bx1, by1, bx2, by2 = boxes[idx]
-                    bcx = 0.5 * (bx1 + bx2)
-                    bcy = 0.5 * (by1 + by2)
-                    clipped_left = x0 > 0 and bx1 <= x0 + edge_margin and bcx < x0 + 0.12 * (x1 - x0)
-                    clipped_right = x1 < img_w and bx2 >= x1 - edge_margin and bcx > x1 - 0.12 * (x1 - x0)
-                    clipped_top = y0 > 0 and by1 <= y0 + edge_margin and bcy < y0 + 0.12 * (y1 - y0)
-                    clipped_bot = y1 < img_h and by2 >= y1 - edge_margin and bcy > y1 - 0.12 * (y1 - y0)
-                    if clipped_left or clipped_right or clipped_top or clipped_bot:
-                        # Down-weight instead of hard-dropping so nothing at seam is lost
-                        scores[idx] *= 0.65
-                        if scores[idx] < min_any_conf:
-                            keep_tile[idx] = False
-                if np.any(keep_tile):
-                    all_boxes.append(boxes[keep_tile])
-                    all_scores.append(scores[keep_tile])
-                    all_cids.append(cids[keep_tile])
-                    all_kpts.append(kpts[keep_tile])
+            all_boxes, all_scores, all_cids, all_kpts = self._run_uniform_tiled_raw(
+                session, meta, rgb, t_size, t_overlap, thr.min_any_conf
+            )
         else:
-            boxes, scores, cids, kpts = self._run_raw_crop(
-                session, meta, rgb, 0.0, 0.0, min_any_conf
-            )
-            if len(scores) > 0:
-                all_boxes.append(boxes)
-                all_scores.append(scores)
-                all_cids.append(cids)
-                all_kpts.append(kpts)
+            b, s, c, k = self._run_raw_crop(session, meta, rgb, 0.0, 0.0, thr.min_any_conf)
+            all_boxes, all_scores, all_cids, all_kpts = ([b], [s], [c], [k]) if len(s) > 0 else ([], [], [], [])
 
-        if not all_boxes:
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return VisionResult(
-                detections=[],
-                junctions=[],
-                crossings=[],
-                cap_plus_marks=[],
-                model_name=meta["model_name"],
-                inference_ms=elapsed_ms,
-                image_width=img_w,
-                image_height=img_h,
-                tiled=use_tiling,
-            )
-
-        boxes = np.concatenate(all_boxes, axis=0)
-        scores = np.concatenate(all_scores, axis=0)
-        cids = np.concatenate(all_cids, axis=0)
-        kpts = np.concatenate(all_kpts, axis=0)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if not all_boxes:
+            return VisionResult(
+                detections=[], junctions=[], crossings=[], cap_plus_marks=[],
+                model_name=meta["model_name"], inference_ms=elapsed_ms,
+                image_width=img_w, image_height=img_h, tiled=use_tiling,
+            )
+
         return self._postprocess_raw(
-            boxes,
-            scores,
-            cids,
-            kpts,
-            img_w=img_w,
-            img_h=img_h,
-            comp_thr=comp_thr,
-            junc_thr=junc_thr,
-            cross_thr=cross_thr,
-            comp_iou=comp_iou,
-            jc_iou=jc_iou,
-            model_name=meta["model_name"],
-            elapsed_ms=elapsed_ms,
-            tiled=use_tiling,
-            cap_plus_thr=cp_thr,
-            ic_pin_thr=ip_thr,
-            ic_pin_iou=ip_iou,
+            np.concatenate(all_boxes, axis=0), np.concatenate(all_scores, axis=0),
+            np.concatenate(all_cids, axis=0), np.concatenate(all_kpts, axis=0),
+            img_w=img_w, img_h=img_h, comp_thr=thr.comp_thr, junc_thr=thr.junc_thr,
+            cross_thr=thr.cross_thr, comp_iou=thr.comp_iou, jc_iou=thr.jc_iou,
+            model_name=meta["model_name"], elapsed_ms=elapsed_ms, tiled=use_tiling,
+            cap_plus_thr=thr.cp_thr, ic_pin_thr=thr.ip_thr, ic_pin_iou=thr.ip_iou,
         )
 
 

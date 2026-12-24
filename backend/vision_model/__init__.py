@@ -46,7 +46,7 @@ _LAZY_EXPORTS = {
     "clear_session_cache": ("backend.vision_model.detector", "clear_session_cache"),
     "detect_schematic": ("backend.vision_model.detector", "detect_schematic"),
     "get_detector": ("backend.vision_model.detector", "get_detector"),
-    "infer_rotation_from_keypoints": ("backend.vision_model.detector", "infer_rotation_from_keypoints"),
+    "infer_rotation_from_keypoints": ("backend.vision_model.tile_geometry", "infer_rotation_from_keypoints"),
     # Fusion
     "GeometryFusionResult": ("backend.vision_model.fusion", "GeometryFusionResult"),
     "fuse_vision_and_vector_geometry": ("backend.vision_model.fusion", "fuse_vision_and_vector_geometry"),
