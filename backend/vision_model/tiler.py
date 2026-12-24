@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import inspect
 import math
 import time
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -47,6 +48,9 @@ _SYMMETRIC_TWO_PIN_CLASSES = frozenset({"res", "cap"})
 # Default candidate crop scales (in native pixels) for symbol-scale probing
 _DEFAULT_PROBE_SCALES: Tuple[int, int] = (800, 1100)
 
+# Threshold > 1.0 suppresses auxiliary class postprocessing inside VisionDetector.
+_AUX_SUPPRESS_CONF: float = 1.1
+
 
 # ---------------------------------------------------------------------------
 # Fast low-res ink / edge / corner activity analysis
@@ -63,31 +67,20 @@ def _to_gray_uint8(image: np.ndarray) -> np.ndarray:
         gray = image[:, :, 0]
     else:
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    if gray.dtype != np.uint8:
-        gray = np.clip(gray, 0, 255).astype(np.uint8)
-    return gray
+    return gray if gray.dtype == np.uint8 else np.clip(gray, 0, 255).astype(np.uint8)
 
 
 def _build_lowres_activity_maps(
     image: np.ndarray,
     max_dim: int = 1000,
 ) -> Tuple[float, int, int, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Build fast downsampled (~1000px max dim) integral images for ink, Canny edge,
-    and Harris corner density after suppressing outer page-border frame lines.
-
-    Returns:
-        (scale, small_w, small_h, ink_integral, edge_integral, corner_integral)
-    """
+    """Build downsampled (~1000px max dim) integral images for ink, Canny edge,
+    and Harris corner density after suppressing outer page-border frame lines."""
     img_h, img_w = image.shape[:2]
     scale = min(1.0, float(max_dim) / float(max(1, img_h, img_w)))
-    sw = max(1, int(round(img_w * scale)))
-    sh = max(1, int(round(img_h * scale)))
+    sw, sh = max(1, int(round(img_w * scale))), max(1, int(round(img_h * scale)))
 
-    if scale < 1.0:
-        small = cv2.resize(image, (sw, sh), interpolation=cv2.INTER_AREA)
-    else:
-        small = image
+    small = cv2.resize(image, (sw, sh), interpolation=cv2.INTER_AREA) if scale < 1.0 else image
     gray_s = _to_gray_uint8(small)
 
     # Background-adaptive polarity (handles light paper, yellowed scans, and dark-mode blueprints)
@@ -101,35 +94,22 @@ def _build_lowres_activity_maps(
     # Suppress continuous outer page-border frame lines & grid-index margins (e.g. A-H / 1-8)
     clean_gray = gray_s.copy()
     if sw >= 64 and sh >= 64:
-        h_len = max(15, int(round(sw * 0.45)))
-        v_len = max(15, int(round(sh * 0.45)))
-        h_lines = cv2.morphologyEx(ink_raw, cv2.MORPH_OPEN, np.ones((1, h_len), np.uint8))
-        v_lines = cv2.morphologyEx(ink_raw, cv2.MORPH_OPEN, np.ones((v_len, 1), np.uint8))
+        h_lines = cv2.morphologyEx(ink_raw, cv2.MORPH_OPEN, np.ones((1, max(15, int(round(sw * 0.45)))), np.uint8))
+        v_lines = cv2.morphologyEx(ink_raw, cv2.MORPH_OPEN, np.ones((max(15, int(round(sh * 0.45))), 1), np.uint8))
+        bx, by = max(4, int(round(sw * 0.10))), max(4, int(round(sh * 0.10)))
 
-        bx = max(4, int(round(sw * 0.10)))
-        by = max(4, int(round(sh * 0.10)))
-        frame_l, frame_r, frame_t, frame_b = 0, sw, 0, sh
+        v_mean, h_mean = v_lines.mean(axis=0), h_lines.mean(axis=1)
+        left_hits = np.flatnonzero(v_mean[:bx] > 0.35)
+        right_hits = np.flatnonzero(v_mean[sw - bx :] > 0.35)
+        top_hits = np.flatnonzero(h_mean[:by] > 0.35)
+        bot_hits = np.flatnonzero(h_mean[sh - by :] > 0.35)
 
-        for c in range(0, bx):
-            if float(v_lines[:, c].mean()) > 0.35:
-                frame_l = max(frame_l, c + 3)
-        for c in range(sw - bx, sw):
-            if float(v_lines[:, c].mean()) > 0.35:
-                frame_r = min(frame_r, c - 2)
-        for r in range(0, by):
-            if float(h_lines[r, :].mean()) > 0.35:
-                frame_t = max(frame_t, r + 3)
-        for r in range(sh - by, sh):
-            if float(h_lines[r, :].mean()) > 0.35:
-                frame_b = min(frame_b, r - 2)
+        frame_l = int(left_hits[-1]) + 3 if left_hits.size else 0
+        frame_r = (sw - bx + int(right_hits[0]) - 2) if right_hits.size else sw
+        frame_t = int(top_hits[-1]) + 3 if top_hits.size else 0
+        frame_b = (sh - by + int(bot_hits[0]) - 2) if bot_hits.size else sh
 
-        border_sides = (
-            int(frame_l > 0)
-            + int(frame_r < sw)
-            + int(frame_t > 0)
-            + int(frame_b < sh)
-        )
-        if border_sides >= 3 and frame_l < frame_r and frame_t < frame_b:
+        if (int(frame_l > 0) + int(frame_r < sw) + int(frame_t > 0) + int(frame_b < sh)) >= 3 and frame_l < frame_r and frame_t < frame_b:
             bg_fill = int(round(bg))
             clean_gray[:frame_t, :] = bg_fill
             clean_gray[frame_b:, :] = bg_fill
@@ -138,38 +118,19 @@ def _build_lowres_activity_maps(
 
     clean_ink = (clean_gray < ink_thr).astype(np.uint8)
     clean_edge = (cv2.Canny(clean_gray, 35, 110) > 0).astype(np.uint8)
-
     if sw >= 5 and sh >= 5:
         harris = cv2.cornerHarris(clean_gray.astype(np.float32), 2, 3, 0.04)
         h_max = float(harris.max()) if harris.size else 0.0
-        clean_corner = (
-            (harris > 0.001 * h_max).astype(np.uint8)
-            if h_max > 0.0
-            else np.zeros_like(clean_ink)
-        )
+        clean_corner = (harris > 0.001 * h_max).astype(np.uint8) if h_max > 0.0 else np.zeros_like(clean_ink)
     else:
         clean_corner = np.zeros_like(clean_ink)
 
-    return (
-        scale,
-        sw,
-        sh,
-        cv2.integral(clean_ink),
-        cv2.integral(clean_edge),
-        cv2.integral(clean_corner),
-    )
+    return scale, sw, sh, cv2.integral(clean_ink), cv2.integral(clean_edge), cv2.integral(clean_corner)
 
 
-def _rect_mean_from_integral(
-    integral: np.ndarray,
-    sx0: int,
-    sy0: int,
-    sx1: int,
-    sy1: int,
-) -> float:
+def _rect_mean_from_integral(integral: np.ndarray, sx0: int, sy0: int, sx1: int, sy1: int) -> float:
     """Compute mean value inside [sx0, sx1) x [sy0, sy1) in O(1) from a cv2.integral image."""
-    h_map = integral.shape[0] - 1
-    w_map = integral.shape[1] - 1
+    h_map, w_map = integral.shape[0] - 1, integral.shape[1] - 1
     x0 = max(0, min(w_map - 1, sx0))
     y0 = max(0, min(h_map - 1, sy0))
     x1 = max(x0 + 1, min(w_map, sx1))
@@ -177,13 +138,7 @@ def _rect_mean_from_integral(
     area = float((x1 - x0) * (y1 - y0))
     if area <= 0.0:
         return 0.0
-    total = float(
-        integral[y1, x1]
-        - integral[y0, x1]
-        - integral[y1, x0]
-        + integral[y0, x0]
-    )
-    return total / area
+    return float(integral[y1, x1] - integral[y0, x1] - integral[y1, x0] + integral[y0, x0]) / area
 
 
 def _find_top_activity_centers(
@@ -199,14 +154,10 @@ def _find_top_activity_centers(
     n_patches: int = 4,
     patch_hint_px: int = 960,
 ) -> List[Tuple[int, int]]:
-    """
-    Locate 3–4 spatially separated highest-activity patch centers (in native pixels)
-    for fast symbol-scale calibration.
-    """
+    """Locate 3-4 spatially separated highest-activity patch centers (in native pixels)."""
     cell_s = max(16, min(sw, sh, max(24, int(round(patch_hint_px * scale)))))
     step_s = max(8, cell_s // 2)
 
-    candidates: List[Tuple[float, int, int]] = []
     ys_s = list(range(0, max(1, sh - cell_s + 1), step_s))
     xs_s = list(range(0, max(1, sw - cell_s + 1), step_s))
     if ys_s[-1] + cell_s < sh:
@@ -214,6 +165,7 @@ def _find_top_activity_centers(
     if xs_s[-1] + cell_s < sw:
         xs_s.append(max(0, sw - cell_s))
 
+    candidates: List[Tuple[float, int, int]] = []
     for sy0 in ys_s:
         sy1 = min(sh, sy0 + cell_s)
         for sx0 in xs_s:
@@ -224,9 +176,7 @@ def _find_top_activity_centers(
             edge_d = _rect_mean_from_integral(edge_ii, sx0, sy0, sx1, sy1)
             crn_d = _rect_mean_from_integral(corner_ii, sx0, sy0, sx1, sy1)
             score = 0.55 * crn_d + 0.35 * edge_d + 0.10 * min(ink_d, 0.40)
-            cx = int(round((sx0 + sx1) * 0.5 / scale))
-            cy = int(round((sy0 + sy1) * 0.5 / scale))
-            candidates.append((score, cx, cy))
+            candidates.append((score, int(round((sx0 + sx1) * 0.5 / scale)), int(round((sy0 + sy1) * 0.5 / scale))))
 
     if not candidates:
         return [(img_w // 2, img_h // 2)]
@@ -234,45 +184,81 @@ def _find_top_activity_centers(
     candidates.sort(key=lambda item: item[0], reverse=True)
     min_sep = max(500.0, 0.16 * float(min(img_w, img_h)))
     min_sep2 = min_sep * min_sep
-
-    # Quadrant-balanced top-activity selection across the active region so no single
-    # dense subcircuit (e.g. large PSU resistors) biases sheet-wide symbol scale.
     picked: List[Tuple[int, int]] = []
+
+    def _add_separated(pool: Sequence[Tuple[float, int, int]], sep2: float) -> None:
+        for _, cx, cy in pool:
+            if len(picked) >= n_patches:
+                break
+            if all((cx - px) ** 2 + (cy - py) ** 2 >= sep2 for px, py in picked):
+                picked.append((cx, cy))
+
+    # Quadrant-balanced selection so no single dense subcircuit biases sheet-wide symbol scale.
     if n_patches >= 4 and len(candidates) >= 4:
         med_x = float(np.median([c[1] for c in candidates]))
         med_y = float(np.median([c[2] for c in candidates]))
-        quads: Dict[int, List[Tuple[float, int, int]]] = {0: [], 1: [], 2: [], 3: []}
+        quad_first: Dict[int, Tuple[float, int, int]] = {}
         for cand in candidates:
             q = (1 if cand[1] >= med_x else 0) + (2 if cand[2] >= med_y else 0)
-            quads[q].append(cand)
-        # Pick the top-scoring well-separated patch from each populated quadrant
-        quad_tops: List[Tuple[float, int, int]] = []
-        for q in range(4):
-            if quads[q]:
-                quad_tops.append(quads[q][0])
-        quad_tops.sort(key=lambda item: item[0], reverse=True)
-        for _, cx, cy in quad_tops:
-            if all((cx - px) ** 2 + (cy - py) ** 2 >= min_sep2 for px, py in picked):
-                picked.append((cx, cy))
-                if len(picked) >= n_patches:
+            if q not in quad_first:
+                quad_first[q] = cand
+                if len(quad_first) == 4:
                     break
+        _add_separated(sorted(quad_first.values(), key=lambda item: item[0], reverse=True), min_sep2)
 
-    for _, cx, cy in candidates:
-        if len(picked) >= n_patches:
-            break
-        if all((cx - px) ** 2 + (cy - py) ** 2 >= min_sep2 for px, py in picked):
-            picked.append((cx, cy))
-
-    # If image is compact and min_sep yielded fewer than 2 patches, relax separation
+    _add_separated(candidates, min_sep2)
     if len(picked) < min(2, n_patches):
-        relaxed_sep2 = (0.5 * min_sep) ** 2
-        for _, cx, cy in candidates:
-            if all((cx - px) ** 2 + (cy - py) ** 2 >= relaxed_sep2 for px, py in picked):
-                picked.append((cx, cy))
-                if len(picked) >= n_patches:
-                    break
-
+        _add_separated(candidates, (0.5 * min_sep) ** 2)
     return picked
+
+
+# ---------------------------------------------------------------------------
+# Batched detector helper (safe kwargs + OpenCV thread contention guard)
+# ---------------------------------------------------------------------------
+
+
+def _filter_supported_kwargs(fn: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Return subset of ``kwargs`` accepted by ``fn`` (all if ``**kwargs`` is present)."""
+    if not kwargs:
+        return {}
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return kwargs
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
+        return kwargs
+    allowed = {
+        p.name
+        for p in params
+        if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    }
+    return {k: v for k, v in kwargs.items() if k in allowed}
+
+
+def _call_detector_crops(
+    detector: DetectorLike,
+    crops: Sequence[np.ndarray],
+    *,
+    batch_size: int = 4,
+    **kwargs: Any,
+) -> Optional[List[Optional[VisionResult]]]:
+    """Run ``detector.detect_batch`` (or per-crop ``detect``) with OpenCV thread guard."""
+    if not crops:
+        return []
+    if hasattr(detector, "detect_batch"):
+        batch_fn = detector.detect_batch
+        call_kw = _filter_supported_kwargs(batch_fn, kwargs)
+        if batch_size > 1 and len(crops) > 1:
+            prev_cv_threads = cv2.getNumThreads()
+            try:
+                cv2.setNumThreads(1)
+                return batch_fn(crops, batch_size=batch_size, **call_kw)
+            finally:
+                cv2.setNumThreads(prev_cv_threads)
+        return batch_fn(crops, batch_size=batch_size, **call_kw)
+
+    call_kw = _filter_supported_kwargs(detector.detect, kwargs)
+    return [detector.detect(crop, force_tiling=False, **call_kw) for crop in crops]
 
 
 # ---------------------------------------------------------------------------
@@ -280,16 +266,10 @@ def _find_top_activity_centers(
 # ---------------------------------------------------------------------------
 
 
-def _crop_centered(
-    image: np.ndarray,
-    cx: int,
-    cy: int,
-    crop_size: int,
-) -> np.ndarray:
+def _crop_centered(image: np.ndarray, cx: int, cy: int, crop_size: int) -> np.ndarray:
     """Extract a native-resolution square crop centered near (cx, cy), clamped to bounds."""
     h, w = image.shape[:2]
-    cw = min(w, crop_size)
-    ch = min(h, crop_size)
+    cw, ch = min(w, crop_size), min(h, crop_size)
     x0 = max(0, min(w - cw, cx - cw // 2))
     y0 = max(0, min(h - ch, cy - ch // 2))
     return image[y0 : y0 + ch, x0 : x0 + cw]
@@ -308,7 +288,6 @@ def _summarize_probe_spans(
     if non_empty_scales:
         if len(non_empty_scales) == 2:
             (_, s_a), (_, s_b) = non_empty_scales
-            # If one scale strongly dominates (>=3x detections), prefer it to avoid OOD bias
             if len(s_a) >= max(6, 3 * len(s_b)):
                 return float(np.median(s_a))
             if len(s_b) >= max(6, 3 * len(s_a)):
@@ -319,11 +298,9 @@ def _summarize_probe_spans(
         for p_idx, vals in strict_by_patch.items():
             if not vals:
                 continue
-            r_vals = strict_res_by_patch.get(p_idx)
-            c_vals = strict_compact_by_patch.get(p_idx)
+            r_vals, c_vals = strict_res_by_patch.get(p_idx), strict_compact_by_patch.get(p_idx)
             if r_vals and c_vals:
-                r_med = float(np.median(r_vals))
-                c_med = float(np.median(c_vals))
+                r_med, c_med = float(np.median(r_vals)), float(np.median(c_vals))
                 if max(r_med, c_med) >= 1.35 * max(1.0, min(r_med, c_med)):
                     patch_medians.append(0.45 * r_med + 0.55 * c_med)
                 else:
@@ -336,9 +313,7 @@ def _summarize_probe_spans(
 
     if relaxed_spans:
         return float(np.median(relaxed_spans))
-    if any_comp_spans:
-        return float(np.median(any_comp_spans))
-    return None
+    return float(np.median(any_comp_spans)) if any_comp_spans else None
 
 
 def _estimate_symbol_span_with_detector(
@@ -347,36 +322,28 @@ def _estimate_symbol_span_with_detector(
     centers: Sequence[Tuple[int, int]],
     probe_scales: Tuple[int, int] = _DEFAULT_PROBE_SCALES,
 ) -> Optional[float]:
-    """
-    Probe top-activity patches at 2 candidate crop scales using the ONNX detector
-    and return the median native span (px) of detected res/cap/polcap/diode symbols.
-    """
-    if not centers:
-        return None
-    if hasattr(detector, "is_available") and not detector.is_available:
+    """Probe top-activity patches at 2 candidate crop scales using the ONNX detector
+    and return the median native span (px) of detected res/cap/polcap/diode symbols."""
+    if not centers or (hasattr(detector, "is_available") and not detector.is_available):
         return None
 
-    img_h, img_w = image.shape[:2]
-    max_side = max(img_h, img_w)
-    unique_scales: List[int] = []
-    for ps in probe_scales:
-        eff = min(ps, max_side)
-        if eff >= 64 and eff not in unique_scales:
-            unique_scales.append(eff)
+    max_side = max(image.shape[:2])
+    unique_scales = list(dict.fromkeys(eff for ps in probe_scales if (eff := min(ps, max_side)) >= 64))
     if not unique_scales:
         return None
 
-    probe_crops: List[np.ndarray] = []
-    probe_meta: List[Tuple[int, int]] = []  # (patch_idx, probe_scale)
-    for p_idx, (cx, cy) in enumerate(centers):
-        for ps in unique_scales:
-            probe_crops.append(_crop_centered(image, cx, cy, ps))
-            probe_meta.append((p_idx, ps))
+    probe_crops = [_crop_centered(image, cx, cy, ps) for cx, cy in centers for ps in unique_scales]
+    probe_meta = [(p_idx, ps) for p_idx in range(len(centers)) for ps in unique_scales]
 
-    if hasattr(detector, "detect_batch"):
-        results = detector.detect_batch(probe_crops, batch_size=min(4, len(probe_crops)))
-    else:
-        results = [detector.detect(c, force_tiling=False) for c in probe_crops]
+    results = _call_detector_crops(
+        detector,
+        probe_crops,
+        batch_size=min(8, len(probe_crops)),
+        junction_conf_threshold=_AUX_SUPPRESS_CONF,
+        crossing_conf_threshold=_AUX_SUPPRESS_CONF,
+        cap_plus_conf_threshold=_AUX_SUPPRESS_CONF,
+        ic_pin_conf_threshold=_AUX_SUPPRESS_CONF,
+    )
     if not results:
         return None
 
@@ -398,50 +365,34 @@ def _estimate_symbol_span_with_detector(
                 if det.confidence >= 0.30:
                     strict_by_scale[ps].append(span)
                     strict_by_patch[p_idx].append(span)
-                    if det.comp_type == "res":
-                        strict_res_by_patch[p_idx].append(span)
-                    else:
-                        strict_compact_by_patch[p_idx].append(span)
+                    (strict_res_by_patch if det.comp_type == "res" else strict_compact_by_patch)[p_idx].append(span)
                 elif det.confidence >= 0.25:
                     relaxed_spans.append(span)
             elif det.comp_type not in ("ic", "opamp"):
                 any_comp_spans.append(span)
 
     return _summarize_probe_spans(
-        strict_by_scale,
-        strict_by_patch,
-        strict_res_by_patch,
-        strict_compact_by_patch,
-        relaxed_spans,
-        any_comp_spans,
+        strict_by_scale, strict_by_patch, strict_res_by_patch, strict_compact_by_patch, relaxed_spans, any_comp_spans
     )
 
 
-def _estimate_symbol_span_fallback(
-    image: np.ndarray,
-    centers: Sequence[Tuple[int, int]],
-) -> float:
-    """
-    Deterministic stroke-width + non-wire connected-component span heuristic used
-    when no ONNX detector is provided or no probe detections are found.
-    """
+def _estimate_symbol_span_fallback(image: np.ndarray, centers: Sequence[Tuple[int, int]]) -> float:
+    """Deterministic stroke-width + non-wire connected-component span heuristic used
+    when no ONNX detector is provided or no probe detections are found."""
     if not centers:
         return 52.0
 
     stroke_ests: List[float] = []
     cc_spans: List[float] = []
-
     for cx, cy in centers[:3]:
-        crop = _crop_centered(image, cx, cy, 800)
-        gray = _to_gray_uint8(crop)
+        gray = _to_gray_uint8(_crop_centered(image, cx, cy, 800))
         if gray.size == 0:
             continue
         bg = float(np.percentile(gray, 80))
         if bg < 128.0:
             gray = 255 - gray
             bg = 255.0 - bg
-        thr = max(80.0, bg - max(45.0, 0.22 * bg))
-        bw = (gray < thr).astype(np.uint8) * 255
+        bw = (gray < max(80.0, bg - max(45.0, 0.22 * bg))).astype(np.uint8) * 255
         if float(bw.mean()) < 0.5:
             continue
 
@@ -461,27 +412,24 @@ def _estimate_symbol_span_fallback(
 
         n_cc, _, stats, _ = cv2.connectedComponentsWithStats(non_wire, connectivity=8)
         for idx in range(1, n_cc):
-            cw = int(stats[idx, cv2.CC_STAT_WIDTH])
-            ch = int(stats[idx, cv2.CC_STAT_HEIGHT])
-            area = int(stats[idx, cv2.CC_STAT_AREA])
-            sp = max(cw, ch)
-            mn = min(cw, ch)
-            if 12 <= sp <= 160 and mn >= 5 and area >= 25:
+            cw, ch = int(stats[idx, cv2.CC_STAT_WIDTH]), int(stats[idx, cv2.CC_STAT_HEIGHT])
+            sp, mn = max(cw, ch), min(cw, ch)
+            if 12 <= sp <= 160 and mn >= 5 and int(stats[idx, cv2.CC_STAT_AREA]) >= 25:
                 cc_spans.append(float(sp))
 
-    sw_med = float(np.median(stroke_ests)) if stroke_ests else 3.0
-    est_sw = sw_med * 14.0
-    if len(cc_spans) >= 5:
-        cc_p75 = float(np.percentile(cc_spans, 75))
-        est = 1.2 * (0.55 * cc_p75 + 0.45 * est_sw)
-    else:
-        est = 1.2 * est_sw
+    est_sw = (float(np.median(stroke_ests)) if stroke_ests else 3.0) * 14.0
+    est = 1.2 * (0.55 * float(np.percentile(cc_spans, 75)) + 0.45 * est_sw) if len(cc_spans) >= 5 else 1.2 * est_sw
     return float(np.clip(est, 24.0, 120.0))
 
 
 # ---------------------------------------------------------------------------
 # Public API 1: Auto-scale estimation & ink-gated overlapping tile planning
 # ---------------------------------------------------------------------------
+
+
+def _snap_tile_size(est_span: float, min_t: int, max_t: int) -> int:
+    """Snap calibrated tile size to a multiple of 16 (YOLO P4 stride) clamped to [min_t, max_t]."""
+    return int(min(max_t, max(min_t, int(round((18.0 * est_span) / 16.0)) * 16)))
 
 
 def _apply_ink_gating(
@@ -504,13 +452,10 @@ def _apply_ink_gating(
         core_inks.append(_rect_mean_from_integral(ink_ii, sx0, sy0, sx1, sy1))
         core_edges.append(_rect_mean_from_integral(edge_ii, sx0, sy0, sx1, sy1))
 
-    p90_ink = float(np.percentile(core_inks, 90)) if core_inks else 0.0
-    p90_edge = float(np.percentile(core_edges, 90)) if core_edges else 0.0
-    ink_gate = max(0.003, min(0.032, 0.10 * p90_ink))
-    edge_gate = max(0.004, min(0.035, 0.11 * p90_edge))
+    ink_gate = max(0.003, min(0.032, 0.10 * (float(np.percentile(core_inks, 90)) if core_inks else 0.0)))
+    edge_gate = max(0.004, min(0.035, 0.11 * (float(np.percentile(core_edges, 90)) if core_edges else 0.0)))
 
-    active_count = 0
-    skipped_count = 0
+    active_count = skipped_count = 0
     for win, ink_d, edge_d in zip(windows, core_inks, core_edges):
         if not skip_empty:
             is_active = True
@@ -538,32 +483,17 @@ def estimate_symbol_scale_and_plan_tiles(
     skip_empty: bool = True,
     estimated_symbol_px_override: Optional[float] = None,
 ) -> LargeSheetTilePlan:
-    """
-    Auto-calibrate schematic symbol scale and construct an ink-gated overlapping
-    tile plan with Keep-Core interior boundaries.
-    """
+    """Auto-calibrate schematic symbol scale and construct an ink-gated overlapping
+    tile plan with Keep-Core interior boundaries."""
     if image is None or image.size == 0:
-        return LargeSheetTilePlan(
-            img_width=0,
-            img_height=0,
-            estimated_symbol_px=0.0,
-            tile_size=int(min_tile_px),
-            overlap=float(overlap),
-            rows=0,
-            cols=0,
-            windows=[],
-            active_count=0,
-            skipped_count=0,
-        )
+        return LargeSheetTilePlan(0, 0, 0.0, int(min_tile_px), float(overlap), 0, 0, [], 0, 0)
 
     img_h, img_w = image.shape[:2]
     eff_overlap = float(np.clip(overlap, 0.05, 0.49))
     min_t = max(64, int(min_tile_px))
     max_t = max(min_t, int(max_tile_px))
 
-    scale, sw, sh, ink_ii, edge_ii, corner_ii = _build_lowres_activity_maps(
-        image, max_dim=1000
-    )
+    scale, sw, sh, ink_ii, edge_ii, corner_ii = _build_lowres_activity_maps(image, max_dim=1000)
 
     sheet_ink = _rect_mean_from_integral(ink_ii, 0, 0, sw, sh)
     if estimated_symbol_px_override is not None and estimated_symbol_px_override > 0.0:
@@ -571,31 +501,13 @@ def estimate_symbol_scale_and_plan_tiles(
     elif sheet_ink < 1e-4:
         est_span = 52.0
     else:
-        centers = _find_top_activity_centers(
-            img_w, img_h, scale, sw, sh, ink_ii, edge_ii, corner_ii, n_patches=4
-        )
-        est_span_det = (
-            _estimate_symbol_span_with_detector(image, detector, centers)
-            if detector is not None
-            else None
-        )
-        est_span = (
-            est_span_det
-            if (est_span_det is not None and est_span_det > 0.0)
-            else _estimate_symbol_span_fallback(image, centers)
-        )
+        centers = _find_top_activity_centers(img_w, img_h, scale, sw, sh, ink_ii, edge_ii, corner_ii, n_patches=4)
+        est_det = _estimate_symbol_span_with_detector(image, detector, centers) if detector is not None else None
+        est_span = est_det if (est_det is not None and est_det > 0.0) else _estimate_symbol_span_fallback(image, centers)
 
-    # Snap calibrated tile size to a multiple of 16 (YOLO P4 stride) to avoid
-    # single-pixel scale jitter across checkpoints while staying within <=8px of 18*S.
-    raw_tile = int(round((18.0 * est_span) / 16.0)) * 16
-    tile_size = int(min(max_t, max(min_t, raw_tile)))
-
-    rows, cols, windows = compute_tile_windows(
-        img_w, img_h, tile_size, eff_overlap, id_prefix="tile"
-    )
-    active_count, skipped_count = _apply_ink_gating(
-        windows, scale, ink_ii, edge_ii, rows, cols, skip_empty
-    )
+    tile_size = _snap_tile_size(est_span, min_t, max_t)
+    rows, cols, windows = compute_tile_windows(img_w, img_h, tile_size, eff_overlap, id_prefix="tile")
+    active_count, skipped_count = _apply_ink_gating(windows, scale, ink_ii, edge_ii, rows, cols, skip_empty)
 
     return LargeSheetTilePlan(
         img_width=img_w,
@@ -621,31 +533,20 @@ def build_medium_tile_plan(
     min_tile_px: int = 640,
     max_tile_px: int = 1360,
 ) -> LargeSheetTilePlan:
-    """
-    Construct a symbol-scale-calibrated overlapping tile plan with Keep-Core bounds
-    for medium-dense schematics (1100..2200px) without full-sheet ink-gating overhead.
-    """
+    """Construct a symbol-scale-calibrated overlapping tile plan with Keep-Core bounds
+    for medium-dense schematics (1100..2200px) without full-sheet ink-gating overhead."""
     eff_overlap = float(np.clip(overlap, 0.05, 0.49))
     min_t = max(64, int(min_tile_px))
     max_t = max(min_t, int(max_tile_px))
     est_span = max(16.0, float(estimated_symbol_px))
-    if tile_size_override is not None:
-        tile_size = int(min(max_t, max(min_t, int(tile_size_override))))
-    else:
-        raw_tile = int(round((18.0 * est_span) / 16.0)) * 16
-        tile_size = int(min(max_t, max(min_t, raw_tile)))
-
-    rows, cols, windows = compute_tile_windows(
-        img_w,
-        img_h,
-        tile_size,
-        eff_overlap,
-        id_prefix="med",
-        default_ink_density=0.1,
-        default_edge_density=0.1,
-        default_active=True,
+    tile_size = (
+        int(min(max_t, max(min_t, int(tile_size_override))))
+        if tile_size_override is not None
+        else _snap_tile_size(est_span, min_t, max_t)
     )
-
+    rows, cols, windows = compute_tile_windows(
+        img_w, img_h, tile_size, eff_overlap, id_prefix="med", default_ink_density=0.1, default_edge_density=0.1
+    )
     return LargeSheetTilePlan(
         img_width=img_w,
         img_height=img_h,
@@ -684,29 +585,60 @@ class _TilePointCandidate:
     centeredness: float
 
 
+@dataclass
+class _PointCluster:
+    kind: str
+    x_sum: float
+    y_sum: float
+    w_sum: float
+    best_conf: float
+    bbox: Tuple[int, int, int, int]
+    tile_ids: set[str]
+
+
+def _det_xyxy(det: VisionDetection) -> Tuple[float, float, float, float]:
+    bx, by, bw, bh = det.bbox
+    return (float(bx), float(by), float(bx + bw), float(by + bh))
+
+
+def _grid_insert(
+    grid: Dict[Tuple[int, int], List[int]],
+    box: Tuple[float, float, float, float],
+    idx: int,
+    cell: float,
+) -> None:
+    for gy in range(int(box[1] // cell), int(box[3] // cell) + 1):
+        for gx in range(int(box[0] // cell), int(box[2] // cell) + 1):
+            grid[(gx, gy)].append(idx)
+
+
+def _grid_neighbors(
+    grid: Dict[Tuple[int, int], List[int]],
+    box: Tuple[float, float, float, float],
+    cell: float,
+    pad: int = 0,
+) -> set[int]:
+    return {
+        idx
+        for gy in range(int(box[1] // cell) - pad, int(box[3] // cell) + pad + 1)
+        for gx in range(int(box[0] // cell) - pad, int(box[2] // cell) + pad + 1)
+        for idx in grid[(gx, gy)]
+    }
+
+
 def _align_keypoints_to_anchor(
     comp_type: str,
     anchor_kpts: Sequence[VisionKeypoint],
     cand_kpts: Sequence[VisionKeypoint],
 ) -> Dict[str, VisionKeypoint]:
-    """
-    Align a candidate detection's keypoints to the anchor's pin names.
-    Handles symmetric 2-pin components (res/cap) whose p0/p1 labels may swap
-    across overlapping tiles by selecting the minimum-distance pairing.
-    Directed `ind` windings (p0, p1, tap1, tap2) are kept in exact named order.
-    """
-    if (
-        comp_type in _SYMMETRIC_TWO_PIN_CLASSES
-        and len(anchor_kpts) == 2
-        and len(cand_kpts) == 2
-    ):
+    """Align a candidate detection's keypoints to the anchor's pin names (handling swapped
+    p0/p1 on symmetric res/cap while keeping directed `ind` windings in exact named order)."""
+    if comp_type in _SYMMETRIC_TWO_PIN_CLASSES and len(anchor_kpts) == 2 and len(cand_kpts) == 2:
         a0, a1 = anchor_kpts[0], anchor_kpts[1]
         c0, c1 = cand_kpts[0], cand_kpts[1]
         d_same = math.hypot(a0.x - c0.x, a0.y - c0.y) + math.hypot(a1.x - c1.x, a1.y - c1.y)
         d_swap = math.hypot(a0.x - c1.x, a0.y - c1.y) + math.hypot(a1.x - c0.x, a1.y - c0.y)
-        if d_swap < d_same:
-            return {a0.name: c1, a1.name: c0}
-        return {a0.name: c0, a1.name: c1}
+        return {a0.name: c1, a1.name: c0} if d_swap < d_same else {a0.name: c0, a1.name: c1}
     return {kp.name: kp for kp in cand_kpts}
 
 
@@ -714,11 +646,11 @@ def _fuse_detection_cluster(
     cluster: Sequence[_TileDetectionCandidate],
     img_w: int,
     img_h: int,
+    *,
+    coarse_only: bool = False,
 ) -> VisionDetection:
-    """
-    Merge overlapping same-class detections from adjacent tiles using
-    confidence * centeredness weighted box & keypoint fusion.
-    """
+    """Merge overlapping same-class detections from adjacent tiles using
+    confidence * centeredness weighted box (& optional keypoint) fusion."""
     anchor = cluster[0]
     if len(cluster) == 1:
         return anchor.det
@@ -727,41 +659,44 @@ def _fuse_detection_cluster(
     if w_sum <= 1e-9:
         return anchor.det
 
-    fx1 = sum(c.weight * c.det.bbox[0] for c in cluster) / w_sum
-    fy1 = sum(c.weight * c.det.bbox[1] for c in cluster) / w_sum
-    fx2 = sum(c.weight * (c.det.bbox[0] + c.det.bbox[2]) for c in cluster) / w_sum
-    fy2 = sum(c.weight * (c.det.bbox[1] + c.det.bbox[3]) for c in cluster) / w_sum
+    fx1 = float(np.clip(sum(c.weight * c.det.bbox[0] for c in cluster) / w_sum, 0.0, float(img_w)))
+    fy1 = float(np.clip(sum(c.weight * c.det.bbox[1] for c in cluster) / w_sum, 0.0, float(img_h)))
+    fx2 = float(
+        np.clip(sum(c.weight * (c.det.bbox[0] + c.det.bbox[2]) for c in cluster) / w_sum, fx1 + 1.0, float(max(img_w, 1)))
+    )
+    fy2 = float(
+        np.clip(sum(c.weight * (c.det.bbox[1] + c.det.bbox[3]) for c in cluster) / w_sum, fy1 + 1.0, float(max(img_h, 1)))
+    )
 
-    fx1 = float(np.clip(fx1, 0.0, float(img_w)))
-    fy1 = float(np.clip(fy1, 0.0, float(img_h)))
-    fx2 = float(np.clip(fx2, fx1 + 1.0, float(max(img_w, 1))))
-    fy2 = float(np.clip(fy2, fy1 + 1.0, float(max(img_h, 1))))
-
-    bx = int(round(fx1))
-    by = int(round(fy1))
-    bw = max(1, int(round(fx2 - fx1)))
-    bh = max(1, int(round(fy2 - fy1)))
+    bx, by = int(round(fx1)), int(round(fy1))
+    bw, bh = max(1, int(round(fx2 - fx1))), max(1, int(round(fy2 - fy1)))
     fused_bbox = (bx, by, bw, bh)
-    cx = 0.5 * (fx1 + fx2)
-    cy = 0.5 * (fy1 + fy2)
-
-    # Keypoint fusion aligned to anchor pin names
-    anchor_kpts = anchor.det.keypoints
+    cx, cy = 0.5 * (fx1 + fx2), 0.5 * (fy1 + fy2)
+    best_conf = float(max(c.det.confidence for c in cluster))
     comp_type = anchor.det.comp_type
-    max_kp_dist = max(18.0, 0.40 * float(max(bw, bh)))
 
+    if coarse_only:
+        return VisionDetection(
+            class_id=anchor.det.class_id,
+            comp_type=comp_type,
+            bbox=fused_bbox,
+            cx=cx,
+            cy=cy,
+            confidence=best_conf,
+            rotation="R0",
+            keypoints=[],
+        )
+
+    anchor_kpts = anchor.det.keypoints
+    max_kp_dist = max(18.0, 0.40 * float(max(bw, bh)))
     aligned_members = [
-        (c.weight, _align_keypoints_to_anchor(comp_type, anchor_kpts, c.det.keypoints))
-        for c in cluster
+        (c.weight, _align_keypoints_to_anchor(comp_type, anchor_kpts, c.det.keypoints)) for c in cluster
     ]
 
     fused_kpts: List[VisionKeypoint] = []
     for akp in anchor_kpts:
-        kp_w_sum = 0.0
-        kp_x_sum = 0.0
-        kp_y_sum = 0.0
+        kp_w_sum = kp_x_sum = kp_y_sum = 0.0
         kp_max_conf = akp.conf
-
         for member_w, kp_map in aligned_members:
             mkp = kp_map.get(akp.name)
             if mkp is None or mkp.conf < 0.25:
@@ -772,22 +707,19 @@ def _fuse_detection_cluster(
             kp_w_sum += wt
             kp_x_sum += wt * mkp.x
             kp_y_sum += wt * mkp.y
-            if mkp.conf > kp_max_conf:
-                kp_max_conf = mkp.conf
+            kp_max_conf = max(kp_max_conf, mkp.conf)
 
         if kp_w_sum > 1e-9:
-            kx = float(np.clip(kp_x_sum / kp_w_sum, 0.0, float(img_w)))
-            ky = float(np.clip(kp_y_sum / kp_w_sum, 0.0, float(img_h)))
             fused_kpts.append(
-                VisionKeypoint(name=akp.name, x=kx, y=ky, conf=float(kp_max_conf))
+                VisionKeypoint(
+                    name=akp.name,
+                    x=float(np.clip(kp_x_sum / kp_w_sum, 0.0, float(img_w))),
+                    y=float(np.clip(kp_y_sum / kp_w_sum, 0.0, float(img_h))),
+                    conf=float(kp_max_conf),
+                )
             )
         else:
-            fused_kpts.append(
-                VisionKeypoint(name=akp.name, x=akp.x, y=akp.y, conf=akp.conf)
-            )
-
-    best_conf = max(c.det.confidence for c in cluster)
-    rotation = infer_rotation_from_keypoints(comp_type, fused_kpts, fused_bbox)
+            fused_kpts.append(VisionKeypoint(name=akp.name, x=akp.x, y=akp.y, conf=akp.conf))
 
     return VisionDetection(
         class_id=anchor.det.class_id,
@@ -795,8 +727,8 @@ def _fuse_detection_cluster(
         bbox=fused_bbox,
         cx=cx,
         cy=cy,
-        confidence=float(best_conf),
-        rotation=rotation,
+        confidence=best_conf,
+        rotation=infer_rotation_from_keypoints(comp_type, fused_kpts, fused_bbox),
         keypoints=fused_kpts,
     )
 
@@ -806,19 +738,16 @@ def _fuse_same_class_candidates(
     img_w: int,
     img_h: int,
     same_class_iou: float,
+    *,
     cell: float = 128.0,
+    coarse_only: bool = False,
 ) -> List[Tuple[float, VisionDetection]]:
     """Pass 1: O(N) spatial-grid same-class cross-tile weighted box/keypoint fusion."""
     candidates.sort(key=lambda c: c.weight, reverse=True)
     grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
-    boxes_xyxy: List[Tuple[float, float, float, float]] = []
-    for idx, cand in enumerate(candidates):
-        bx, by, bw, bh = cand.det.bbox
-        x1, y1, x2, y2 = float(bx), float(by), float(bx + bw), float(by + bh)
-        boxes_xyxy.append((x1, y1, x2, y2))
-        for gy in range(int(y1 // cell), int(y2 // cell) + 1):
-            for gx in range(int(x1 // cell), int(x2 // cell) + 1):
-                grid[(gx, gy)].append(idx)
+    boxes_xyxy = [_det_xyxy(c.det) for c in candidates]
+    for idx, box in enumerate(boxes_xyxy):
+        _grid_insert(grid, box, idx, cell)
 
     consumed = [False] * len(candidates)
     fused_with_weight: List[Tuple[float, VisionDetection]] = []
@@ -831,32 +760,24 @@ def _fuse_same_class_candidates(
 
         ax1, ay1, ax2, ay2 = boxes_xyxy[i]
         a_span = max(1.0, max(ax2 - ax1, ay2 - ay1))
-        neighbor_ids = set()
-        for gy in range(int(ay1 // cell), int(ay2 // cell) + 1):
-            for gx in range(int(ax1 // cell), int(ax2 // cell) + 1):
-                neighbor_ids.update(grid[(gx, gy)])
-
-        for j in sorted(neighbor_ids):
+        for j in sorted(_grid_neighbors(grid, boxes_xyxy[i], cell)):
             if j <= i or consumed[j]:
                 continue
             other = candidates[j]
             if other.det.class_id != anchor.det.class_id or other.tile_id in used_tiles:
                 continue
             iou = iou_xyxy(boxes_xyxy[i], boxes_xyxy[j])
-            if iou >= same_class_iou:
+            match = iou >= same_class_iou
+            if not match and iou >= 0.18:
+                ox1, oy1, ox2, oy2 = boxes_xyxy[j]
+                o_span = max(1.0, max(ox2 - ox1, oy2 - oy1))
+                match = math.hypot(anchor.det.cx - other.det.cx, anchor.det.cy - other.det.cy) <= 0.35 * min(a_span, o_span)
+            if match:
                 consumed[j] = True
                 used_tiles.add(other.tile_id)
                 cluster.append(other)
-            elif iou >= 0.18:
-                ox1, oy1, ox2, oy2 = boxes_xyxy[j]
-                o_span = max(1.0, max(ox2 - ox1, oy2 - oy1))
-                dist = math.hypot(anchor.det.cx - other.det.cx, anchor.det.cy - other.det.cy)
-                if dist <= 0.35 * min(a_span, o_span):
-                    consumed[j] = True
-                    used_tiles.add(other.tile_id)
-                    cluster.append(other)
 
-        fused_with_weight.append((anchor.weight, _fuse_detection_cluster(cluster, img_w, img_h)))
+        fused_with_weight.append((anchor.weight, _fuse_detection_cluster(cluster, img_w, img_h, coarse_only=coarse_only)))
     return fused_with_weight
 
 
@@ -864,11 +785,7 @@ def _dedup_cross_class_detections(
     fused_with_weight: List[Tuple[float, VisionDetection]],
     cross_class_iou: float,
     cell: float = 128.0,
-) -> Tuple[
-    List[VisionDetection],
-    List[Tuple[float, float, float, float]],
-    Dict[Tuple[int, int], List[int]],
-]:
+) -> Tuple[List[VisionDetection], List[Tuple[float, float, float, float]], Dict[Tuple[int, int], List[int]]]:
     """Pass 2: High-overlap cross-class deduplication keeping ext_port independent."""
     fused_with_weight.sort(key=lambda pair: pair[0], reverse=True)
     final_dets: List[VisionDetection] = []
@@ -876,37 +793,17 @@ def _dedup_cross_class_detections(
     final_grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
 
     for _, det in fused_with_weight:
-        bx, by, bw, bh = det.bbox
-        box = (float(bx), float(by), float(bx + bw), float(by + bh))
-        gx0, gy0 = int(box[0] // cell), int(box[1] // cell)
-        gx1, gy1 = int(box[2] // cell), int(box[3] // cell)
-
-        suppressed = False
-        checked = set()
-        for gy in range(gy0, gy1 + 1):
-            for gx in range(gx0, gx1 + 1):
-                for prev_idx in final_grid[(gx, gy)]:
-                    if prev_idx in checked:
-                        continue
-                    checked.add(prev_idx)
-                    if (final_dets[prev_idx].comp_type == "ext_port") != (det.comp_type == "ext_port"):
-                        continue
-                    if iou_xyxy(box, final_boxes[prev_idx]) >= cross_class_iou:
-                        suppressed = True
-                        break
-                if suppressed:
-                    break
-            if suppressed:
-                break
-
-        if suppressed:
+        box = _det_xyxy(det)
+        is_ep = det.comp_type == "ext_port"
+        if any(
+            (final_dets[prev_idx].comp_type == "ext_port") == is_ep
+            and iou_xyxy(box, final_boxes[prev_idx]) >= cross_class_iou
+            for prev_idx in _grid_neighbors(final_grid, box, cell)
+        ):
             continue
-        new_idx = len(final_dets)
+        _grid_insert(final_grid, box, len(final_dets), cell)
         final_dets.append(det)
         final_boxes.append(box)
-        for gy in range(gy0, gy1 + 1):
-            for gx in range(gx0, gx1 + 1):
-                final_grid[(gx, gy)].append(new_idx)
     return final_dets, final_boxes, final_grid
 
 
@@ -922,36 +819,21 @@ def _filter_uncovered_fallbacks(
     """Pass 3: Select unclipped margin-zone detections not already covered by a primary."""
     uncovered: List[_TileDetectionCandidate] = []
     for fb in fallback_candidates:
-        bx, by, bw, bh = fb.det.bbox
-        fb_box = (float(bx), float(by), float(bx + bw), float(by + bh))
-        fb_span = max(1.0, float(max(bw, bh)))
-        gx0, gy0 = int(fb_box[0] // cell) - 1, int(fb_box[1] // cell) - 1
-        gx1, gy1 = int(fb_box[2] // cell) + 1, int(fb_box[3] // cell) + 1
-
+        fb_box = _det_xyxy(fb.det)
+        fb_span = max(1.0, float(max(fb.det.bbox[2], fb.det.bbox[3])))
+        is_ep = fb.det.comp_type == "ext_port"
         covered = False
-        checked = set()
-        for gy in range(gy0, gy1 + 1):
-            for gx in range(gx0, gx1 + 1):
-                for prev_idx in final_grid[(gx, gy)]:
-                    if prev_idx in checked:
-                        continue
-                    checked.add(prev_idx)
-                    prev_det = final_dets[prev_idx]
-                    if (prev_det.comp_type == "ext_port") != (fb.det.comp_type == "ext_port"):
-                        continue
-                    if iou_xyxy(fb_box, final_boxes[prev_idx]) >= fallback_cover_iou:
-                        covered = True
-                        break
-                    prev_span = max(1.0, float(max(prev_det.bbox[2], prev_det.bbox[3])))
-                    dist = math.hypot(fb.det.cx - prev_det.cx, fb.det.cy - prev_det.cy)
-                    if dist <= fallback_cover_dist_ratio * max(fb_span, prev_span):
-                        covered = True
-                        break
-                if covered:
-                    break
-            if covered:
+        for prev_idx in _grid_neighbors(final_grid, fb_box, cell, pad=1):
+            prev_det = final_dets[prev_idx]
+            if (prev_det.comp_type == "ext_port") != is_ep:
+                continue
+            if iou_xyxy(fb_box, final_boxes[prev_idx]) >= fallback_cover_iou:
+                covered = True
                 break
-
+            prev_span = max(1.0, float(max(prev_det.bbox[2], prev_det.bbox[3])))
+            if math.hypot(fb.det.cx - prev_det.cx, fb.det.cy - prev_det.cy) <= fallback_cover_dist_ratio * max(fb_span, prev_span):
+                covered = True
+                break
         if not covered:
             uncovered.append(fb)
     return uncovered
@@ -967,13 +849,12 @@ def _stitch_component_candidates(
     fallback_candidates: Optional[List[_TileDetectionCandidate]] = None,
     fallback_cover_iou: float = 0.20,
     fallback_cover_dist_ratio: float = 0.40,
+    coarse_only: bool = False,
     _run_collinear_ic_merge: bool = True,
 ) -> List[VisionDetection]:
-    """
-    Deduplicate & fuse Keep-Core component detections across overlapping tiles
+    """Deduplicate & fuse Keep-Core component detections across overlapping tiles
     in O(N) time using a spatial grid hash, rescuing uncovered margin detections
-    and unifying co-linear split DIP IC fragments.
-    """
+    and unifying co-linear split DIP IC fragments."""
     cell = 128.0
     final_dets: List[VisionDetection] = []
     final_boxes: List[Tuple[float, float, float, float]] = []
@@ -981,38 +862,29 @@ def _stitch_component_candidates(
 
     if candidates:
         fused_with_weight = _fuse_same_class_candidates(
-            candidates, img_w, img_h, same_class_iou, cell=cell
+            candidates, img_w, img_h, same_class_iou, cell=cell, coarse_only=coarse_only
         )
-        final_dets, final_boxes, final_grid = _dedup_cross_class_detections(
-            fused_with_weight, cross_class_iou, cell=cell
-        )
+        final_dets, final_boxes, final_grid = _dedup_cross_class_detections(fused_with_weight, cross_class_iou, cell=cell)
 
     if fallback_candidates:
-        uncovered_fallbacks = _filter_uncovered_fallbacks(
-            fallback_candidates,
-            final_dets,
-            final_boxes,
-            final_grid,
-            fallback_cover_iou,
-            fallback_cover_dist_ratio,
-            cell=cell,
+        uncovered = _filter_uncovered_fallbacks(
+            fallback_candidates, final_dets, final_boxes, final_grid, fallback_cover_iou, fallback_cover_dist_ratio, cell=cell
         )
-        if uncovered_fallbacks:
-            rescued = _stitch_component_candidates(
-                uncovered_fallbacks,
-                img_w,
-                img_h,
-                same_class_iou=same_class_iou,
-                cross_class_iou=cross_class_iou,
-                fallback_candidates=None,
-                _run_collinear_ic_merge=False,
+        if uncovered:
+            final_dets.extend(
+                _stitch_component_candidates(
+                    uncovered,
+                    img_w,
+                    img_h,
+                    same_class_iou=same_class_iou,
+                    cross_class_iou=cross_class_iou,
+                    fallback_candidates=None,
+                    coarse_only=coarse_only,
+                    _run_collinear_ic_merge=False,
+                )
             )
-            final_dets.extend(rescued)
 
-    if _run_collinear_ic_merge:
-        final_dets = merge_collinear_ic_detections(final_dets, img_w, img_h)
-
-    return final_dets
+    return merge_collinear_ic_detections(final_dets, img_w, img_h) if _run_collinear_ic_merge else final_dets
 
 
 def _cluster_tile_point_candidates(
@@ -1020,79 +892,45 @@ def _cluster_tile_point_candidates(
     *,
     radius_px: float = 14.0,
 ) -> List[Tuple[str, float, float, float, Tuple[int, int, int, int]]]:
-    """
-    Deduplicate tile point candidates within ``radius_px`` using an O(N) spatial hash,
-    performing weighted coordinate refinement for same-kind cross-tile duplicates.
-    Returns ``(kind, x, y, confidence, bbox)`` tuples.
-    """
+    """Deduplicate tile point candidates within ``radius_px`` using an O(N) spatial hash,
+    performing weighted coordinate refinement for same-kind cross-tile duplicates."""
     if not candidates:
         return []
 
-    candidates.sort(
-        key=lambda c: (c.confidence, c.centeredness),
-        reverse=True,
-    )
+    candidates.sort(key=lambda c: (c.confidence, c.centeredness), reverse=True)
     r = max(1.0, float(radius_px))
     r2 = r * r
-    cell = r
 
-    # Each accepted cluster stores [kind, x_sum, y_sum, w_sum, best_conf, bbox, tile_ids]
-    accepted: List[List[object]] = []
+    accepted: List[_PointCluster] = []
     grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
 
     for cand in candidates:
-        gx = int(math.floor(cand.x / cell))
-        gy = int(math.floor(cand.y / cell))
-
+        gx, gy = int(math.floor(cand.x / r)), int(math.floor(cand.y / r))
         matched_idx: Optional[int] = None
         best_d2 = r2 + 1.0
         for ny in range(gy - 1, gy + 2):
             for nx in range(gx - 1, gx + 2):
                 for idx in grid[(nx, ny)]:
                     entry = accepted[idx]
-                    ax = float(entry[1]) / float(entry[3])  # type: ignore[arg-type]
-                    ay = float(entry[2]) / float(entry[3])  # type: ignore[arg-type]
-                    d2 = (cand.x - ax) ** 2 + (cand.y - ay) ** 2
+                    d2 = (cand.x - entry.x_sum / entry.w_sum) ** 2 + (cand.y - entry.y_sum / entry.w_sum) ** 2
                     if d2 <= r2 and d2 < best_d2:
-                        best_d2 = d2
-                        matched_idx = idx
+                        best_d2, matched_idx = d2, idx
 
         if matched_idx is not None:
             entry = accepted[matched_idx]
-            # Same-kind cross-tile duplicate -> refine position via weighted average
-            if entry[0] == cand.kind and cand.tile_id not in entry[6]:  # type: ignore[operator]
+            if entry.kind == cand.kind and cand.tile_id not in entry.tile_ids:
                 wt = cand.confidence * (0.5 + 0.5 * cand.centeredness)
-                entry[1] = float(entry[1]) + wt * cand.x  # type: ignore[arg-type]
-                entry[2] = float(entry[2]) + wt * cand.y  # type: ignore[arg-type]
-                entry[3] = float(entry[3]) + wt  # type: ignore[arg-type]
-                entry[6].add(cand.tile_id)  # type: ignore[attr-defined]
+                entry.x_sum += wt * cand.x
+                entry.y_sum += wt * cand.y
+                entry.w_sum += wt
+                entry.tile_ids.add(cand.tile_id)
             continue
 
         wt0 = max(1e-4, cand.confidence * (0.5 + 0.5 * cand.centeredness))
-        new_idx = len(accepted)
-        accepted.append(
-            [
-                cand.kind,
-                wt0 * cand.x,
-                wt0 * cand.y,
-                wt0,
-                cand.confidence,
-                cand.bbox,
-                {cand.tile_id},
-            ]
-        )
-        grid[(gx, gy)].append(new_idx)
+        grid[(gx, gy)].append(len(accepted))
+        accepted.append(_PointCluster(cand.kind, wt0 * cand.x, wt0 * cand.y, wt0, cand.confidence, cand.bbox, {cand.tile_id}))
 
-    return [
-        (
-            str(entry[0]),
-            float(entry[1]) / float(entry[3]),  # type: ignore[arg-type]
-            float(entry[2]) / float(entry[3]),  # type: ignore[arg-type]
-            float(entry[4]),  # type: ignore[arg-type]
-            entry[5],  # type: ignore[assignment]
-        )
-        for entry in accepted
-    ]
+    return [(e.kind, e.x_sum / e.w_sum, e.y_sum / e.w_sum, e.best_conf, e.bbox) for e in accepted]
 
 
 def _deduplicate_junctions_and_crossings(
@@ -1100,11 +938,7 @@ def _deduplicate_junctions_and_crossings(
     *,
     radius_px: float = 14.0,
 ) -> Tuple[List[VisionJunction], List[VisionCrossing]]:
-    """
-    Deduplicate junctions and crossings across overlapping tiles within ``radius_px``
-    using an O(N) spatial hash, keeping mutual junction-vs-crossing exclusivity and
-    performing weighted coordinate refinement for same-kind cross-tile duplicates.
-    """
+    """Deduplicate junctions and crossings across overlapping tiles with mutual exclusivity."""
     junctions: List[VisionJunction] = []
     crossings: List[VisionCrossing] = []
     for kind, px, py, conf, bbox in _cluster_tile_point_candidates(candidates, radius_px=radius_px):
@@ -1120,10 +954,7 @@ def _deduplicate_cap_plus_marks(
     *,
     radius_px: float = 14.0,
 ) -> List[VisionCapPlus]:
-    """
-    Deduplicate capacitor '+' polarity marks independently of junctions/crossings
-    within ``radius_px`` using the same O(N) spatial hash + weighted refinement.
-    """
+    """Deduplicate capacitor '+' polarity marks independently of junctions/crossings."""
     return [
         VisionCapPlus(x=px, y=py, confidence=conf, bbox=bbox)
         for _, px, py, conf, bbox in _cluster_tile_point_candidates(candidates, radius_px=radius_px)
@@ -1135,17 +966,13 @@ def _deduplicate_cap_plus_marks(
 # ---------------------------------------------------------------------------
 
 
-def _empty_tiled_result(
-    model_name: str,
-    elapsed_ms: float,
-    img_w: int,
-    img_h: int,
-) -> VisionResult:
+def _empty_tiled_result(model_name: str, elapsed_ms: float, img_w: int, img_h: int) -> VisionResult:
     res = VisionResult(
         detections=[],
         junctions=[],
         crossings=[],
         cap_plus_marks=[],
+        ic_pins=[],
         model_name=model_name,
         inference_ms=elapsed_ms,
         image_width=img_w,
@@ -1166,39 +993,60 @@ def _run_detector_on_tiles(
     junction_conf_threshold: Optional[float],
     crossing_conf_threshold: Optional[float],
     cap_plus_conf_threshold: Optional[float],
-    iou_threshold: Optional[float],
-    jc_iou_threshold: Optional[float],
+    ic_pin_conf_threshold: Optional[float] = None,
+    iou_threshold: Optional[float] = None,
+    jc_iou_threshold: Optional[float] = None,
 ) -> Optional[List[Optional[VisionResult]]]:
     """Slice active tile crops and run batched or per-tile detector inference."""
     crops = [image[w.y0 : w.y1, w.x0 : w.x1] for w in active_windows]
-    extra_kwargs: Dict[str, object] = {}
+    kwargs: Dict[str, Any] = {
+        "conf_threshold": conf_threshold,
+        "junction_conf_threshold": junction_conf_threshold,
+        "crossing_conf_threshold": crossing_conf_threshold,
+        "iou_threshold": iou_threshold,
+        "jc_iou_threshold": jc_iou_threshold,
+    }
     if cap_plus_conf_threshold is not None:
-        extra_kwargs["cap_plus_conf_threshold"] = cap_plus_conf_threshold
+        kwargs["cap_plus_conf_threshold"] = cap_plus_conf_threshold
+    if ic_pin_conf_threshold is not None:
+        kwargs["ic_pin_conf_threshold"] = ic_pin_conf_threshold
+    return _call_detector_crops(detector, crops, batch_size=batch_size, **kwargs)
 
-    if hasattr(detector, "detect_batch"):
-        return detector.detect_batch(
-            crops,
-            batch_size=batch_size,
-            conf_threshold=conf_threshold,
-            junction_conf_threshold=junction_conf_threshold,
-            crossing_conf_threshold=crossing_conf_threshold,
-            iou_threshold=iou_threshold,
-            jc_iou_threshold=jc_iou_threshold,
-            **extra_kwargs,
-        )
-    return [
-        detector.detect(
-            crop,
-            conf_threshold=conf_threshold,
-            junction_conf_threshold=junction_conf_threshold,
-            crossing_conf_threshold=crossing_conf_threshold,
-            iou_threshold=iou_threshold,
-            jc_iou_threshold=jc_iou_threshold,
-            force_tiling=False,
-            **extra_kwargs,
-        )
-        for crop in crops
-    ]
+
+def _translate_detection(
+    det: VisionDetection,
+    ox: int,
+    oy: int,
+    img_w: int,
+    img_h: int,
+    *,
+    include_keypoints: bool = True,
+) -> VisionDetection:
+    """Shift a tile-local ``VisionDetection`` into global native sheet coordinates."""
+    bx, by, bw, bh = det.bbox
+    global_kpts = (
+        [
+            VisionKeypoint(
+                name=kp.name,
+                x=float(np.clip(kp.x + ox, 0.0, float(img_w))),
+                y=float(np.clip(kp.y + oy, 0.0, float(img_h))),
+                conf=kp.conf,
+            )
+            for kp in det.keypoints
+        ]
+        if include_keypoints
+        else []
+    )
+    return VisionDetection(
+        class_id=det.class_id,
+        comp_type=det.comp_type,
+        bbox=(bx + ox, by + oy, bw, bh),
+        cx=det.cx + ox,
+        cy=det.cy + oy,
+        confidence=det.confidence,
+        rotation=det.rotation if include_keypoints else "R0",
+        keypoints=global_kpts,
+    )
 
 
 def _collect_tile_component_candidates(
@@ -1212,57 +1060,29 @@ def _collect_tile_component_candidates(
     *,
     margin_rescue_min_conf: float = 0.40,
     margin_edge_clearance: float = 12.0,
+    coarse_only: bool = False,
 ) -> None:
     """Translate tile component detections to global coords and bucket into Keep-Core vs margin rescue."""
     ox, oy = win.x0, win.y0
     for det in res.detections:
-        gcx = det.cx + ox
-        gcy = det.cy + oy
+        gcx, gcy = det.cx + ox, det.cy + oy
         in_core = win.contains_core(gcx, gcy)
-        bx, by, bw, bh = det.bbox
-        gx0, gy0 = float(bx + ox), float(by + oy)
-        gx1, gy1 = gx0 + float(bw), gy0 + float(bh)
-
         if not in_core:
             if det.confidence < margin_rescue_min_conf:
                 continue
+            bx, by, bw, bh = det.bbox
+            gx0, gy0 = float(bx + ox), float(by + oy)
             if not _is_unclipped_in_tile(
-                gx0, gy0, gx1, gy1, win, img_w, img_h, edge_clearance=margin_edge_clearance
+                gx0, gy0, gx0 + float(bw), gy0 + float(bh), win, img_w, img_h, edge_clearance=margin_edge_clearance
             ):
                 continue
             if not any(aw.contains_core(gcx, gcy) for aw in active_windows):
                 continue
 
-        global_kpts = [
-            VisionKeypoint(
-                name=kp.name,
-                x=float(np.clip(kp.x + ox, 0.0, float(img_w))),
-                y=float(np.clip(kp.y + oy, 0.0, float(img_h))),
-                conf=kp.conf,
-            )
-            for kp in det.keypoints
-        ]
-        global_det = VisionDetection(
-            class_id=det.class_id,
-            comp_type=det.comp_type,
-            bbox=(bx + ox, by + oy, bw, bh),
-            cx=gcx,
-            cy=gcy,
-            confidence=det.confidence,
-            rotation=det.rotation,
-            keypoints=global_kpts,
-        )
+        global_det = _translate_detection(det, ox, oy, img_w, img_h, include_keypoints=not coarse_only)
         centered = _tile_centeredness(gcx, gcy, win, img_w, img_h)
-        cand = _TileDetectionCandidate(
-            det=global_det,
-            tile_id=win.tile_id,
-            centeredness=centered,
-            weight=det.confidence * (0.5 + 0.5 * centered),
-        )
-        if in_core:
-            comp_candidates.append(cand)
-        else:
-            margin_fallback_candidates.append(cand)
+        cand = _TileDetectionCandidate(global_det, win.tile_id, centered, det.confidence * (0.5 + 0.5 * centered))
+        (comp_candidates if in_core else margin_fallback_candidates).append(cand)
 
 
 def _collect_tile_aux_candidates(
@@ -1277,91 +1097,28 @@ def _collect_tile_aux_candidates(
     """Keep-Core filter & translate tile junctions, crossings, cap_plus marks, and IC pins."""
     ox, oy = win.x0, win.y0
 
-    for junc in res.junctions:
-        gx, gy = junc.x + ox, junc.y + oy
-        if not win.contains_core(gx, gy):
-            continue
-        bx, by, bw, bh = junc.bbox
-        point_candidates.append(
-            _TilePointCandidate(
-                kind="junction",
-                x=gx,
-                y=gy,
-                confidence=junc.confidence,
-                bbox=(bx + ox, by + oy, bw, bh),
-                tile_id=win.tile_id,
-                centeredness=_tile_centeredness(gx, gy, win, img_w, img_h),
+    def _append_points(items: Sequence[Any], kind: str, target: List[_TilePointCandidate]) -> None:
+        for pt in items:
+            gx, gy = float(pt.x) + ox, float(pt.y) + oy
+            if not win.contains_core(gx, gy):
+                continue
+            bx, by, bw, bh = pt.bbox
+            conf = float(getattr(pt, "confidence", getattr(pt, "conf", 0.0)))
+            target.append(
+                _TilePointCandidate(kind, gx, gy, conf, (bx + ox, by + oy, bw, bh), win.tile_id, _tile_centeredness(gx, gy, win, img_w, img_h))
             )
-        )
+
+    _append_points(res.junctions, "junction", point_candidates)
+    _append_points(res.crossings, "crossing", point_candidates)
+    _append_points(getattr(res, "cap_plus_marks", None) or (), "cap_plus", cap_plus_candidates)
 
     for ip_det in getattr(res, "ic_pins", None) or ():
         gcx, gcy = ip_det.cx + ox, ip_det.cy + oy
         if not win.contains_core(gcx, gcy):
             continue
-        bx, by, bw, bh = ip_det.bbox
-        global_kpts = [
-            VisionKeypoint(
-                name=kp.name,
-                x=float(np.clip(kp.x + ox, 0.0, float(img_w))),
-                y=float(np.clip(kp.y + oy, 0.0, float(img_h))),
-                conf=kp.conf,
-            )
-            for kp in ip_det.keypoints
-        ]
-        global_ip = VisionDetection(
-            class_id=ip_det.class_id,
-            comp_type=ip_det.comp_type,
-            bbox=(bx + ox, by + oy, bw, bh),
-            cx=gcx,
-            cy=gcy,
-            confidence=ip_det.confidence,
-            rotation=ip_det.rotation,
-            keypoints=global_kpts,
-        )
+        global_ip = _translate_detection(ip_det, ox, oy, img_w, img_h, include_keypoints=True)
         centered = _tile_centeredness(gcx, gcy, win, img_w, img_h)
-        ic_pin_candidates.append(
-            _TileDetectionCandidate(
-                det=global_ip,
-                tile_id=win.tile_id,
-                centeredness=centered,
-                weight=ip_det.confidence * (0.5 + 0.5 * centered),
-            )
-        )
-
-    for cross in res.crossings:
-        gx, gy = cross.x + ox, cross.y + oy
-        if not win.contains_core(gx, gy):
-            continue
-        bx, by, bw, bh = cross.bbox
-        point_candidates.append(
-            _TilePointCandidate(
-                kind="crossing",
-                x=gx,
-                y=gy,
-                confidence=cross.confidence,
-                bbox=(bx + ox, by + oy, bw, bh),
-                tile_id=win.tile_id,
-                centeredness=_tile_centeredness(gx, gy, win, img_w, img_h),
-            )
-        )
-
-    for cp in getattr(res, "cap_plus_marks", None) or ():
-        gx, gy = float(cp.x) + ox, float(cp.y) + oy
-        if not win.contains_core(gx, gy):
-            continue
-        bx, by, bw, bh = cp.bbox
-        cp_conf = float(getattr(cp, "confidence", getattr(cp, "conf", 0.0)))
-        cap_plus_candidates.append(
-            _TilePointCandidate(
-                kind="cap_plus",
-                x=gx,
-                y=gy,
-                confidence=cp_conf,
-                bbox=(bx + ox, by + oy, bw, bh),
-                tile_id=win.tile_id,
-                centeredness=_tile_centeredness(gx, gy, win, img_w, img_h),
-            )
-        )
+        ic_pin_candidates.append(_TileDetectionCandidate(global_ip, win.tile_id, centered, ip_det.confidence * (0.5 + 0.5 * centered)))
 
 
 def _deduplicate_ic_pin_candidates(
@@ -1373,15 +1130,13 @@ def _deduplicate_ic_pin_candidates(
         return []
     ic_pin_candidates.sort(key=lambda c: c.weight, reverse=True)
     accepted_pts: List[Tuple[float, float]] = []
-    ip_min_d = float(getattr(detector, "ic_pin_min_dist_px", 6.0))
-    ip_min_d2 = ip_min_d * ip_min_d
+    ip_min_d2 = float(getattr(detector, "ic_pin_min_dist_px", 6.0)) ** 2
     ip_iou_thr = float(getattr(detector, "ic_pin_iou_threshold", 0.35))
     stitched: List[VisionDetection] = []
     for cand in ic_pin_candidates:
         d = cand.det
         pin_kp = next((kp for kp in d.keypoints if kp.name == "pin" and kp.conf >= 0.25), None)
-        px_r = pin_kp.x if pin_kp is not None else d.cx
-        py_r = pin_kp.y if pin_kp is not None else d.cy
+        px_r, py_r = (pin_kp.x, pin_kp.y) if pin_kp is not None else (d.cx, d.cy)
         if any((px_r - ax) ** 2 + (py_r - ay) ** 2 < ip_min_d2 for ax, ay in accepted_pts):
             continue
         if any(iou_xyxy(d.bbox_xyxy, prev.bbox_xyxy) > ip_iou_thr for prev in stitched):
@@ -1401,38 +1156,43 @@ def detect_large_schematic_tiled(
     junction_conf_threshold: Optional[float] = None,
     crossing_conf_threshold: Optional[float] = None,
     cap_plus_conf_threshold: Optional[float] = None,
+    ic_pin_conf_threshold: Optional[float] = None,
     iou_threshold: Optional[float] = None,
     jc_iou_threshold: Optional[float] = None,
     jc_dedup_radius: float = 14.0,
     cap_plus_dedup_radius: Optional[float] = None,
+    coarse_only: bool = False,
 ) -> Tuple[VisionResult, LargeSheetTilePlan]:
-    """
-    Run auto-scaled, ink-gated batched ONNX inference over active overlapping tiles
+    """Run auto-scaled, ink-gated batched ONNX inference over active overlapping tiles
     and stitch detections cleanly with Keep-Core filtering + class-aware weighted
     box/keypoint fusion.
 
-    Returns:
-        ``(VisionResult, LargeSheetTilePlan)`` in global native-image pixel coords.
+    When ``coarse_only=True``, runs a lightweight layout-only fast path that skips
+    keypoint fusion, 4-way rotation inference, and junction / crossing / cap_plus /
+    ic_pin postprocessing & stitching while preserving exact coarse component boxes
+    for ``detect_non_circuit_blocks`` and IC-core planning.
     """
     t0 = time.perf_counter()
     if plan is None:
         plan = estimate_symbol_scale_and_plan_tiles(image, detector)
 
-    img_h, img_w = (image.shape[:2] if image is not None and image.size > 0 else (0, 0))
+    img_h, img_w = image.shape[:2] if (image is not None and image.size > 0) else (0, 0)
     model_name = detector.weights_path.name if hasattr(detector, "weights_path") else ""
     if img_h == 0 or img_w == 0 or not plan.active_windows:
         return _empty_tiled_result(model_name, (time.perf_counter() - t0) * 1000.0, img_w, img_h), plan
 
     active_windows = plan.active_windows
+    aux_default = _AUX_SUPPRESS_CONF if coarse_only else None
     tile_results = _run_detector_on_tiles(
         image,
         detector,
         active_windows,
         batch_size=batch_size,
         conf_threshold=conf_threshold,
-        junction_conf_threshold=junction_conf_threshold,
-        crossing_conf_threshold=crossing_conf_threshold,
-        cap_plus_conf_threshold=cap_plus_conf_threshold,
+        junction_conf_threshold=aux_default if junction_conf_threshold is None else junction_conf_threshold,
+        crossing_conf_threshold=aux_default if crossing_conf_threshold is None else crossing_conf_threshold,
+        cap_plus_conf_threshold=aux_default if cap_plus_conf_threshold is None else cap_plus_conf_threshold,
+        ic_pin_conf_threshold=aux_default if ic_pin_conf_threshold is None else ic_pin_conf_threshold,
         iou_threshold=iou_threshold,
         jc_iou_threshold=jc_iou_threshold,
     )
@@ -1451,31 +1211,35 @@ def detect_large_schematic_tiled(
         if not model_name and res.model_name:
             model_name = res.model_name
         _collect_tile_component_candidates(
-            win, res, active_windows, img_w, img_h, comp_candidates, margin_fallback_candidates
+            win, res, active_windows, img_w, img_h, comp_candidates, margin_fallback_candidates, coarse_only=coarse_only
         )
-        _collect_tile_aux_candidates(
-            win, res, img_w, img_h, ic_pin_candidates, point_candidates, cap_plus_candidates
-        )
+        if not coarse_only:
+            _collect_tile_aux_candidates(
+                win, res, img_w, img_h, ic_pin_candidates, point_candidates, cap_plus_candidates
+            )
 
-    cross_iou = (
-        float(detector.cross_class_iou_threshold)
-        if hasattr(detector, "cross_class_iou_threshold")
-        else 0.72
-    )
     stitched_detections = _stitch_component_candidates(
         comp_candidates,
         img_w,
         img_h,
         same_class_iou=0.35,
-        cross_class_iou=cross_iou,
+        cross_class_iou=float(getattr(detector, "cross_class_iou_threshold", 0.72)),
         fallback_candidates=margin_fallback_candidates,
+        coarse_only=coarse_only,
     )
-    stitched_junctions, stitched_crossings = _deduplicate_junctions_and_crossings(
-        point_candidates, radius_px=jc_dedup_radius
-    )
-    cp_radius = float(jc_dedup_radius if cap_plus_dedup_radius is None else cap_plus_dedup_radius)
-    stitched_cap_plus = _deduplicate_cap_plus_marks(cap_plus_candidates, radius_px=cp_radius)
-    stitched_ic_pins = _deduplicate_ic_pin_candidates(ic_pin_candidates, detector)
+
+    if coarse_only:
+        stitched_junctions: List[VisionJunction] = []
+        stitched_crossings: List[VisionCrossing] = []
+        stitched_cap_plus: List[VisionCapPlus] = []
+        stitched_ic_pins: List[VisionDetection] = []
+    else:
+        stitched_junctions, stitched_crossings = _deduplicate_junctions_and_crossings(
+            point_candidates, radius_px=jc_dedup_radius
+        )
+        cp_radius = float(jc_dedup_radius if cap_plus_dedup_radius is None else cap_plus_dedup_radius)
+        stitched_cap_plus = _deduplicate_cap_plus_marks(cap_plus_candidates, radius_px=cp_radius)
+        stitched_ic_pins = _deduplicate_ic_pin_candidates(ic_pin_candidates, detector)
 
     stitched_res = VisionResult(
         detections=stitched_detections,
@@ -1493,6 +1257,34 @@ def detect_large_schematic_tiled(
     return stitched_res, plan
 
 
+def detect_coarse_sheet_layout(
+    image: np.ndarray,
+    detector: DetectorLike,
+    plan: Optional[LargeSheetTilePlan] = None,
+    *,
+    batch_size: int = 8,
+    conf_threshold: Optional[float] = None,
+    iou_threshold: Optional[float] = None,
+) -> Tuple[VisionResult, List[Tuple[int, int, int, int]], LargeSheetTilePlan]:
+    """Lightweight coarse sheet pre-scan for adaptive multi-tile planning.
+
+    Delegates to ``detect_large_schematic_tiled(..., coarse_only=True)`` to skip
+    keypoint fusion, rotation inference, and junction / crossing / cap_plus / ic_pin
+    stitching, then identifies ``non_circuit_blocks``.
+    """
+    coarse_vr, used_plan = detect_large_schematic_tiled(
+        image,
+        detector,
+        plan=plan,
+        batch_size=batch_size,
+        conf_threshold=conf_threshold,
+        iou_threshold=iou_threshold,
+        coarse_only=True,
+    )
+    non_circuit_blocks = detect_non_circuit_blocks(used_plan, coarse_vr)
+    return coarse_vr, non_circuit_blocks, used_plan
+
+
 # ---------------------------------------------------------------------------
 # Public API 3: Non-circuit block detection (title blocks, switch/legend tables)
 # ---------------------------------------------------------------------------
@@ -1505,14 +1297,9 @@ def detect_non_circuit_blocks(
     min_ink_density: Optional[float] = None,
     component_pad_px: Optional[int] = None,
 ) -> List[Tuple[int, int, int, int]]:
-    """
-    Identify high-ink active tiles/regions containing 0 detected components
+    """Identify high-ink active tiles/regions containing 0 detected components
     (e.g. title blocks, switch legend tables, resistor notes blocks) so local OCR
-    skips them and never floods schematic annotation with legend text.
-
-    Returns:
-        List of axis-aligned ``(x0, y0, x1, y1)`` rectangles in global native coords.
-    """
+    skips them and never floods schematic annotation with legend text."""
     active_wins = plan.active_windows
     if not active_wins:
         return []
@@ -1523,35 +1310,27 @@ def detect_non_circuit_blocks(
     else:
         ink_thr = float(min_ink_density)
 
-    if component_pad_px is None:
-        pad = max(24, int(round(max(40.0, plan.estimated_symbol_px) * 0.55)))
-    else:
-        pad = max(0, int(component_pad_px))
+    pad = (
+        max(24, int(round(max(40.0, plan.estimated_symbol_px) * 0.55)))
+        if component_pad_px is None
+        else max(0, int(component_pad_px))
+    )
 
-    # Precompute detection xyxy boxes
-    det_boxes: List[Tuple[float, float, float, float, float, float]] = []
-    for det in vision_res.detections:
-        bx, by, bw, bh = det.bbox
-        det_boxes.append((float(bx), float(by), float(bx + bw), float(by + bh), det.cx, det.cy))
+    det_boxes = [
+        (float(d.bbox[0]), float(d.bbox[1]), float(d.bbox[0] + d.bbox[2]), float(d.bbox[1] + d.bbox[3]), d.cx, d.cy)
+        for d in vision_res.detections
+    ]
 
     raw_blocks: List[Tuple[int, int, int, int]] = []
-
     for win in active_wins:
         if win.ink_density < ink_thr:
             continue
 
         cx0, cy0, cx1, cy1 = win.core_x0, win.core_y0, win.core_x1, win.core_y1
-
-        # Reject if any detected component overlaps this tile's Keep-Core
-        has_component = False
-        for dx0, dy0, dx1, dy1, dcx, dcy in det_boxes:
-            if cx0 <= dcx <= cx1 and cy0 <= dcy <= cy1:
-                has_component = True
-                break
-            if dx0 < cx1 and dx1 > cx0 and dy0 < cy1 and dy1 > cy0:
-                has_component = True
-                break
-        if has_component:
+        if any(
+            (cx0 <= dcx <= cx1 and cy0 <= dcy <= cy1) or (dx0 < cx1 and dx1 > cx0 and dy0 < cy1 and dy1 > cy0)
+            for dx0, dy0, dx1, dy1, dcx, dcy in det_boxes
+        ):
             continue
 
         # Trim block edges slightly away from any component lying right outside the core
@@ -1562,7 +1341,6 @@ def detect_non_circuit_blocks(
                 ex0, ey0, ex1, ey1 = dx0 - pad, dy0 - pad, dx1 + pad, dy1 + pad
                 if ex0 >= rx1 or ex1 <= rx0 or ey0 >= ry1 or ey1 <= ry0:
                     continue
-                # Trim only the closest intruding side
                 if dcx < rx0:
                     rx0 = max(rx0, int(math.ceil(ex1)))
                 elif dcx > rx1:
@@ -1583,6 +1361,7 @@ __all__ = [
     "TileWindow",
     "build_medium_tile_plan",
     "compute_tile_windows",
+    "detect_coarse_sheet_layout",
     "detect_large_schematic_tiled",
     "detect_non_circuit_blocks",
     "estimate_symbol_scale_and_plan_tiles",

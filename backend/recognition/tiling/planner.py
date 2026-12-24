@@ -63,6 +63,53 @@ def _partition(starts: Sequence[int], size: int, total: int) -> List[Tuple[int, 
     return out
 
 
+def _compute_core_maps(
+    windows: Sequence[Any],
+    tile_size: int,
+    W: int,
+    H: int,
+) -> Tuple[Dict[int, Tuple[int, int]], Dict[int, Tuple[int, int]]]:
+    """Compute exact per-origin X/Y core partitions for a grid of tile windows."""
+    xs = sorted({w.x0 for w in windows})
+    ys = sorted({w.y0 for w in windows})
+    return (
+        dict(zip(xs, _partition(xs, min(tile_size, W), W))),
+        dict(zip(ys, _partition(ys, min(tile_size, H), H))),
+    )
+
+
+def _make_tile_spec(
+    idx: int,
+    tile_id: str,
+    rect: Tuple[int, int, int, int],
+    core_px: Tuple[int, int, int, int],
+    W: int,
+    H: int,
+    *,
+    resize_scale: float = 1.0,
+    is_ic_tile: bool = False,
+    row: int = 0,
+    col: int = 0,
+    ink_density: float = 0.0,
+    edge_density: float = 0.0,
+) -> TileSpec:
+    """Build a `TileSpec` with matching `TileFrame` and interior `seam_edges` flags."""
+    x0, y0, x1, y1 = rect
+    return TileSpec(
+        idx=idx,
+        tile_id=tile_id,
+        frame=TileFrame(tile_id=tile_id, x0=x0, y0=y0, w=x1 - x0, h=y1 - y0, resize_scale=resize_scale),
+        core_px=core_px,
+        is_ic_tile=is_ic_tile,
+        seam_edges=(x0 > 0, y0 > 0, x1 < W, y1 < H),
+        row=row,
+        col=col,
+        ink_density=ink_density,
+        edge_density=edge_density,
+        active=True,
+    )
+
+
 def _sheet_resize(bgr: np.ndarray, windows: Sequence[Any], tile: int, est_sym_px: float) -> Tuple[float, float]:
     """Sheet-level working resize: keep native R=1.0 whenever symbols are already >=34px."""
     if est_sym_px >= 34.0 or tile >= 1500:
@@ -70,11 +117,11 @@ def _sheet_resize(bgr: np.ndarray, windows: Sequence[Any], tile: int, est_sym_px
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     edges = (cv2.Canny(gray, 60, 160) > 0).astype(np.uint8)
     ii = cv2.integral(edges)
-    dens: List[float] = []
-    for win in windows:
-        a = (win.x1 - win.x0) * (win.y1 - win.y0)
-        s = ii[win.y1, win.x1] - ii[win.y0, win.x1] - ii[win.y1, win.x0] + ii[win.y0, win.x0]
-        dens.append(float(s) / max(1, a))
+    dens = [
+        float(ii[win.y1, win.x1] - ii[win.y0, win.x1] - ii[win.y1, win.x0] + ii[win.y0, win.x0])
+        / max(1, (win.x1 - win.x0) * (win.y1 - win.y0))
+        for win in windows
+    ]
     frac = float(np.mean([d > 0.105 for d in dens])) if dens else 0.0
     R = min(1.85, 1850.0 / tile) if (frac > 0.5 and tile < 1500) else 1.0
     return R, frac
@@ -123,25 +170,21 @@ def _plan_dedicated_ic_cores(
     """Find merged IC/op-amp detections crossing a core seam or oversized (>= 45% tile_size)."""
     if coarse_vr is None:
         return []
-    raw_ics = [
-        d
-        for d in (getattr(coarse_vr, "detections", None) or ())
-        if d.comp_type in ("ic", "opamp")
-        and float(d.confidence) >= 0.55
-        and not any(x0 <= d.cx <= x1 and y0 <= d.cy <= y1 for x0, y0, x1, y1 in coarse_ncb)
-    ]
+    raw_ics: List[Any] = []
+    other_pts: List[Tuple[float, float]] = []
+    for d in getattr(coarse_vr, "detections", None) or ():
+        if coarse_ncb and any(x0 <= d.cx <= x1 and y0 <= d.cy <= y1 for x0, y0, x1, y1 in coarse_ncb):
+            continue
+        conf = float(d.confidence)
+        if d.comp_type in ("ic", "opamp"):
+            if conf >= 0.55:
+                raw_ics.append(d)
+        elif d.comp_type != "ext_port" and conf >= 0.35:
+            other_pts.append((float(d.cx), float(d.cy)))
     if not raw_ics:
         return []
 
     merged = _tiler_mod.merge_collinear_ic_detections(raw_ics, 0, 0)
-    other_pts = [
-        (float(d.cx), float(d.cy))
-        for d in (getattr(coarse_vr, "detections", None) or ())
-        if d.comp_type not in ("ic", "opamp", "ext_port")
-        and float(d.confidence) >= 0.35
-        and not any(x0 <= d.cx <= x1 and y0 <= d.cy <= y1 for x0, y0, x1, y1 in coarse_ncb)
-    ]
-
     cpad = max(56, int(round(0.75 * max(40.0, est_sym))))
     seam_guard = max(48, int(round(0.65 * max(40.0, est_sym))))
     raw_cores: List[Tuple[int, int, int, int]] = []
@@ -154,52 +197,24 @@ def _plan_dedicated_ic_cores(
                 continue
         crosses_x = any(ix0 - seam_guard < b < ix1 + seam_guard for b in inner_bx_px)
         crosses_y = any(iy0 - seam_guard < b < iy1 + seam_guard for b in inner_by_px)
-        is_large = max(bw, bh) >= int(round(0.45 * tile_size))
-        if crosses_x or crosses_y or is_large:
+        if crosses_x or crosses_y or max(bw, bh) >= int(round(0.45 * tile_size)):
             raw_cores.append((max(0, ix0 - cpad), max(0, iy0 - cpad), min(W, ix1 + cpad), min(H, iy1 + cpad)))
 
-    if not raw_cores:
-        return []
-    return _merge_disjoint_rects(raw_cores, pad_merge=max(32, int(round(0.5 * est_sym))))
+    return _merge_disjoint_rects(raw_cores, pad_merge=max(32, int(round(0.5 * est_sym)))) if raw_cores else []
 
 
 def _plan_single_tile(ctx: StageContext, W: int, H: int, t0: float) -> TilePlan:
     """Build a zero-overlap 1-tile plan for sheets within `large_sheet_min_px`."""
     cfg = ctx.config
-    tf = TileFrame(tile_id="tile_r00_c00", x0=0, y0=0, w=W, h=H, resize_scale=1.0)
-    spec = TileSpec(
-        idx=0,
-        tile_id="tile_r00_c00",
-        frame=tf,
-        core_px=(0, 0, W, H),
-        is_ic_tile=False,
-        seam_edges=(False, False, False, False),
-        row=0,
-        col=0,
-        active=True,
-    )
+    spec = _make_tile_spec(0, "tile_r00_c00", (0, 0, W, H), (0, 0, W, H), W, H)
     ctx.frames = CoordFrames.from_config(
-        W,
-        H,
-        cfg,
-        resize_scale=1.0,
-        grid_scale=cfg.grid_scale,
+        W, H, cfg, resize_scale=1.0, grid_scale=cfg.grid_scale,
         page_rotation_deg=ctx.frames.page_rotation_deg if ctx.frames is not None else 0,
     )
     return TilePlan(
-        native_w=W,
-        native_h=H,
-        tiles=[spec],
-        is_tiled=False,
-        resize_scale=1.0,
-        grid_scale=cfg.grid_scale,
-        estimated_symbol_px=cfg.ref_sym_px,
-        tile_size=max(H, W),
-        overlap=0.0,
-        rows=1,
-        cols=1,
-        total_tiles=1,
-        active_tiles=1,
+        native_w=W, native_h=H, tiles=[spec], is_tiled=False, resize_scale=1.0,
+        grid_scale=cfg.grid_scale, estimated_symbol_px=cfg.ref_sym_px,
+        tile_size=max(H, W), overlap=0.0, rows=1, cols=1, total_tiles=1, active_tiles=1,
         plan_time_s=time.perf_counter() - t0,
     )
 
@@ -211,58 +226,25 @@ def _plan_geometric_grid(ctx: StageContext, W: int, H: int, t0: float) -> TilePl
     rows, cols, windows = _tiler_mod.compute_tile_windows(
         W, H, tile_size=ts, overlap=float(cfg.tile_overlap), id_prefix="tile"
     )
-    xs = sorted({w.x0 for w in windows})
-    ys = sorted({w.y0 for w in windows})
-    core_x = dict(zip(xs, _partition(xs, min(ts, W), W)))
-    core_y = dict(zip(ys, _partition(ys, min(ts, H), H)))
-    specs: List[TileSpec] = []
-    for win in windows:
-        cx0, cx1 = core_x[win.x0]
-        cy0, cy1 = core_y[win.y0]
-        tf = TileFrame(
-            tile_id=win.tile_id,
-            x0=win.x0,
-            y0=win.y0,
-            w=win.x1 - win.x0,
-            h=win.y1 - win.y0,
-            resize_scale=1.0,
+    core_x, core_y = _compute_core_maps(windows, ts, W, H)
+    specs = [
+        _make_tile_spec(
+            idx, win.tile_id, (win.x0, win.y0, win.x1, win.y1),
+            (core_x[win.x0][0], core_y[win.y0][0], core_x[win.x0][1], core_y[win.y0][1]),
+            W, H, row=win.row, col=win.col,
         )
-        specs.append(
-            TileSpec(
-                idx=len(specs),
-                tile_id=win.tile_id,
-                frame=tf,
-                core_px=(cx0, cy0, cx1, cy1),
-                is_ic_tile=False,
-                seam_edges=(win.x0 > 0, win.y0 > 0, win.x1 < W, win.y1 < H),
-                row=win.row,
-                col=win.col,
-                active=True,
-            )
-        )
+        for idx, win in enumerate(windows)
+    ]
     S = float(np.clip(80.0 / max(24.0, cfg.ref_sym_px), 0.75, 2.2))
     ctx.frames = CoordFrames.from_config(
-        W,
-        H,
-        cfg,
-        resize_scale=1.0,
-        grid_scale=S,
+        W, H, cfg, resize_scale=1.0, grid_scale=S,
         page_rotation_deg=ctx.frames.page_rotation_deg if ctx.frames is not None else 0,
     )
     return TilePlan(
-        native_w=W,
-        native_h=H,
-        tiles=specs,
-        is_tiled=True,
-        resize_scale=1.0,
-        grid_scale=S,
-        estimated_symbol_px=cfg.ref_sym_px,
-        tile_size=ts,
-        overlap=float(cfg.tile_overlap),
-        rows=rows,
-        cols=cols,
-        total_tiles=len(windows),
-        active_tiles=len(specs),
+        native_w=W, native_h=H, tiles=specs, is_tiled=True, resize_scale=1.0,
+        grid_scale=S, estimated_symbol_px=cfg.ref_sym_px, tile_size=ts,
+        overlap=float(cfg.tile_overlap), rows=rows, cols=cols,
+        total_tiles=len(windows), active_tiles=len(specs),
         plan_time_s=time.perf_counter() - t0,
     )
 
@@ -279,12 +261,11 @@ def _run_coarse_prescan(
     W: int,
     H: int,
 ) -> Tuple[Any, List[Tuple[int, int, int, int]], List[Tuple[int, int, int, int]]]:
-    """Run coarse tiled YOLO pre-scan to detect non-circuit blocks and dedicated IC cores."""
+    """Run lightweight coarse sheet layout pre-scan for non-circuit blocks and dedicated IC cores."""
     if detector is None or len(active) <= 1:
         return plan, [], []
     try:
-        coarse_vr, plan = _tiler_mod.detect_large_schematic_tiled(bgr, detector, plan=plan)
-        coarse_ncb = _tiler_mod.detect_non_circuit_blocks(plan, coarse_vr)
+        coarse_vr, coarse_ncb, plan = _tiler_mod.detect_coarse_sheet_layout(bgr, detector, plan=plan)
         ic_cores_px = _plan_dedicated_ic_cores(
             coarse_vr, coarse_ncb, inner_bx_px, inner_by_px, plan.tile_size, est_sym, W, H
         )
@@ -318,27 +299,11 @@ def _build_adaptive_tile_specs(
             continue
         if any(ix0 <= cx0 and iy0 <= cy0 and cx1 <= ix1 and cy1 <= iy1 for ix0, iy0, ix1, iy1 in ic_cores_px):
             continue
-        tf = TileFrame(
-            tile_id=w.tile_id,
-            x0=w.x0,
-            y0=w.y0,
-            w=w.x1 - w.x0,
-            h=w.y1 - w.y0,
-            resize_scale=R_eff,
-        )
         tile_specs.append(
-            TileSpec(
-                idx=len(tile_specs),
-                tile_id=w.tile_id,
-                frame=tf,
-                core_px=(cx0, cy0, cx1, cy1),
-                is_ic_tile=False,
-                seam_edges=(w.x0 > 0, w.y0 > 0, w.x1 < W, w.y1 < H),
-                row=w.row,
-                col=w.col,
-                ink_density=float(w.ink_density),
-                edge_density=float(w.edge_density),
-                active=True,
+            _make_tile_spec(
+                len(tile_specs), w.tile_id, (w.x0, w.y0, w.x1, w.y1), (cx0, cy0, cx1, cy1), W, H,
+                resize_scale=R_eff, row=w.row, col=w.col,
+                ink_density=float(w.ink_density), edge_density=float(w.edge_density),
             )
         )
 
@@ -346,26 +311,11 @@ def _build_adaptive_tile_specs(
     for k, (cx0, cy0, cx1, cy1) in enumerate(ic_cores_px):
         pad_x = min(ic_pad, max(160, (2120 - (cx1 - cx0)) // 2)) if (cx1 - cx0) < 2120 else 120
         pad_y = min(ic_pad, max(160, (2120 - (cy1 - cy0)) // 2)) if (cy1 - cy0) < 2120 else 120
-        wx0, wy0 = max(0, cx0 - pad_x), max(0, cy0 - pad_y)
-        wx1, wy1 = min(W, cx1 + pad_x), min(H, cy1 + pad_y)
-        tid = f"ic_tile_{k:02d}"
-        tf = TileFrame(
-            tile_id=tid,
-            x0=wx0,
-            y0=wy0,
-            w=wx1 - wx0,
-            h=wy1 - wy0,
-            resize_scale=R_eff,
-        )
         tile_specs.append(
-            TileSpec(
-                idx=len(tile_specs),
-                tile_id=tid,
-                frame=tf,
-                core_px=(cx0, cy0, cx1, cy1),
-                is_ic_tile=True,
-                seam_edges=(wx0 > 0, wy0 > 0, wx1 < W, wy1 < H),
-                active=True,
+            _make_tile_spec(
+                len(tile_specs), f"ic_tile_{k:02d}",
+                (max(0, cx0 - pad_x), max(0, cy0 - pad_y), min(W, cx1 + pad_x), min(H, cy1 + pad_y)),
+                (cx0, cy0, cx1, cy1), W, H, resize_scale=R_eff, is_ic_tile=True,
             )
         )
     return tile_specs, skipped_ncb
@@ -403,10 +353,7 @@ def plan_tiles(
         min_tile_px=int(cfg.tile_min_px),
         max_tile_px=int(cfg.tile_max_px),
     )
-    xs = sorted({w.x0 for w in plan.windows})
-    ys = sorted({w.y0 for w in plan.windows})
-    core_x = dict(zip(xs, _partition(xs, min(plan.tile_size, W), W)))
-    core_y = dict(zip(ys, _partition(ys, min(plan.tile_size, H), H)))
+    core_x, core_y = _compute_core_maps(plan.windows, plan.tile_size, W, H)
     inner_bx_px = sorted(
         {c0 for c0, _ in core_x.values() if 0 < c0 < W} | {c1 for _, c1 in core_x.values() if 0 < c1 < W}
     )
