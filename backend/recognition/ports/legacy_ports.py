@@ -196,6 +196,28 @@ def _in_boxes(x: float, y: float, boxes: Sequence[Tuple[int, int, int, int]], pa
     return False
 
 
+def _fit_circled_number_radius(
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    cx: float,
+    cy: float,
+    span: float,
+    max_circled_r: float,
+    stroke_w: float,
+) -> Optional[Tuple[float, float]]:
+    """Return best ``(ring_cov, radius)`` for a circled-number post around ``(cx, cy)``, or ``None``."""
+    r_lo = max(9.5, 0.55 * span)
+    r_hi = min(max_circled_r, max(r_lo + 3.0, 1.25 * span))
+    if r_hi < r_lo:
+        return None
+    best_r: Optional[Tuple[float, float]] = None
+    for r_try in np.linspace(r_lo, r_hi, 8):
+        ok_c, rcov_c, _ = _verify_circled_number_ring(gray, bin_u8, cx, cy, float(r_try), stroke_w)
+        if ok_c and rcov_c >= 0.85 and (best_r is None or rcov_c > best_r[0]):
+            best_r = (rcov_c, float(r_try))
+    return best_r
+
+
 def _detect_circled_number_posts(
     gray: np.ndarray,
     bin_u8: np.ndarray,
@@ -215,9 +237,10 @@ def _detect_circled_number_posts(
 ) -> List[Dict[str, Any]]:
     """Detect circled-number board terminal posts (e.g. ``⑦``, ``⑧``, ``52``).
 
-    Proven essential by Phase-3 ablation (``eval20`` ``toshiba_sa304_val_005`` ``PIN_8``,
-    ``+0.0589`` label accuracy, 0 FPs).
+    Proven essential by Phase-3 & Wave-3 ablation (``eval20`` ``toshiba_sa304_val_005``
+    ``PIN_8``, ``+0.0589`` label accuracy, 0 FPs).
     """
+    _ = (ic_boxes, ic_badges, gnd_boxes)
     if probe_wires_fn is None:
         return []
     added: List[Dict[str, Any]] = []
@@ -229,12 +252,9 @@ def _detect_circled_number_posts(
         if tok.assigned_element_id is not None or float(tok.score) < 0.50:
             continue
         raw_t = (tok.text or "").strip()
-        if not _BARE_PIN_NUM_RE.match(raw_t):
+        if not _BARE_PIN_NUM_RE.match(raw_t) or (len(raw_t) > 1 and raw_t.startswith("0")):
             continue
-        if len(raw_t) > 1 and raw_t.startswith("0"):
-            continue
-        val = int(raw_t)
-        if not (1 <= val <= 99):
+        if not (1 <= int(raw_t) <= 99):
             continue
         tbx, tby, tbw, tbh = tok.bbox
         if max(tbw, tbh) > max_tok_dim or min(tbw, tbh) < 5:
@@ -247,32 +267,15 @@ def _detect_circled_number_posts(
             continue
         if any(
             math.hypot(cx - float(ec["cx"]), cy - float(ec["cy"])) <= max(14.0, float(ec["r"]) * 1.4)
-            for ec in existing_cands
-        ):
-            continue
-        if any(
-            math.hypot(cx - float(ec["cx"]), cy - float(ec["cy"])) <= max(14.0, float(ec["r"]) * 1.4)
-            for ec in added
+            for ec in (*existing_cands, *added)
         ):
             continue
 
-        span = max(float(tbw), float(tbh))
-        r_lo = max(9.5, 0.55 * span)
-        r_hi = min(max_circled_r, max(r_lo + 3.0, 1.25 * span))
-        if r_hi < r_lo:
-            continue
-        best_r: Optional[Tuple[float, float]] = None
-        for r_try in np.linspace(r_lo, r_hi, 8):
-            ok_c, rcov_c, _ = _verify_circled_number_ring(gray, bin_u8, cx, cy, float(r_try), stroke_w)
-            if ok_c and rcov_c >= 0.85:
-                if best_r is None or rcov_c > best_r[0]:
-                    best_r = (rcov_c, float(r_try))
+        best_r = _fit_circled_number_radius(gray, bin_u8, cx, cy, max(float(tbw), float(tbh)), max_circled_r, stroke_w)
         if best_r is None:
             continue
         rcov_f, r_f = best_r
-        wires = probe_wires_fn(wire_bin, cx, cy, r_f, stroke_w)
-        if not wires:
-            wires = probe_wires_fn(bin_u8, cx, cy, r_f, stroke_w)
+        wires = probe_wires_fn(wire_bin, cx, cy, r_f, stroke_w) or probe_wires_fn(bin_u8, cx, cy, r_f, stroke_w)
         if not (1 <= len(wires) <= 4):
             continue
         added.append(
@@ -288,6 +291,72 @@ def _detect_circled_number_posts(
             }
         )
     return added
+
+
+def _collect_hollow_post_contours(
+    bin_u8: np.ndarray,
+    stroke_w: float,
+    comp_boxes: Sequence[Tuple[int, int, int, int]],
+    mag_boxes: Sequence[Tuple[int, int, int, int]],
+    text_boxes: Sequence[Tuple[int, int, int, int, int]],
+    *,
+    min_r: float,
+    max_r: float,
+    max_sq_r: float,
+    include_square_pads: bool,
+) -> List[Tuple[float, float, float, str, float]]:
+    """Scan interior white contour holes and verify circular (``○``) and optional square (``□``) posts."""
+    raw_cands: List[Tuple[float, float, float, str, float]] = []
+    contours, hierarchy = cv2.findContours(bin_u8, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours or hierarchy is None:
+        return raw_cands
+
+    hier = hierarchy[0]
+    max_area = math.pi * (max_r + 2.0) ** 2
+    max_dim = int(round(2.0 * max_r + 6))
+    for idx, cnt in enumerate(contours):
+        if hier[idx][3] < 0:
+            continue
+        area = float(cv2.contourArea(cnt))
+        if area < 14.0 or area > max_area:
+            continue
+        bx, by, bw, bh = cv2.boundingRect(cnt)
+        if min(bw, bh) < 4 or max(bw, bh) > max_dim:
+            continue
+        aspect = max(bw, bh) / float(max(1, min(bw, bh)))
+        if aspect > 1.42:
+            continue
+        perim = float(cv2.arcLength(cnt, True))
+        if perim < 12.0:
+            continue
+
+        cx, cy = bx + 0.5 * bw, by + 0.5 * bh
+        r_outer = 0.25 * (bw + bh) + max(1.0, stroke_w * 0.55)
+        if not (min_r <= r_outer <= max_r):
+            continue
+        if _in_boxes(cx, cy, comp_boxes, pad=3.0) or _in_boxes(cx, cy, mag_boxes, pad=max(16.0, r_outer * 1.6)):
+            continue
+        if any(
+            tlen >= 2
+            and tbx <= cx <= tbx + tbw
+            and tby <= cy <= tby + tbh
+            and (2.0 * r_outer) <= 0.92 * min(tbw, tbh)
+            and max(tbw, tbh) >= 2.0 * r_outer
+            for tbx, tby, tbw, tbh, tlen in text_boxes
+        ):
+            continue
+
+        rect_fill = area / float(max(1, bw * bh))
+        if rect_fill >= 0.85:
+            if include_square_pads:
+                approx = cv2.approxPolyDP(cnt, 0.06 * perim, True)
+                if len(approx) == 4 and aspect <= 1.25 and min(bw, bh) >= 7 and r_outer <= max_sq_r:
+                    raw_cands.append((cx, cy, r_outer, "square_pad", rect_fill))
+        elif (4.0 * math.pi * area / (perim * perim)) >= 0.58:
+            ok_ring, ring_cov, int_fill = _verify_hollow_ring(bin_u8, cx, cy, r_outer, stroke_w)
+            if ok_ring:
+                raw_cands.append((cx, cy, r_outer, "terminal_post", ring_cov - 0.5 * int_fill))
+    return raw_cands
 
 
 def _detect_terminal_post_candidates(
@@ -320,61 +389,19 @@ def _detect_terminal_post_candidates(
         for tok in ocr_tokens
         if tok.bbox[2] >= 4 and tok.bbox[3] >= 4 and tok.score >= 0.40
     ]
-
-    raw_cands: List[Tuple[float, float, float, str, float]] = []
-    contours, hierarchy = cv2.findContours(bin_u8, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
-    if contours and hierarchy is not None:
-        hier = hierarchy[0]
-        for idx, cnt in enumerate(contours):
-            if hier[idx][3] < 0:
-                continue  # Must be an interior white hole
-            area = float(cv2.contourArea(cnt))
-            if area < 14.0 or area > math.pi * (max_r + 2.0) ** 2:
-                continue
-            bx, by, bw, bh = cv2.boundingRect(cnt)
-            if min(bw, bh) < 4 or max(bw, bh) > int(round(2.0 * max_r + 6)):
-                continue
-            aspect = max(bw, bh) / float(max(1, min(bw, bh)))
-            if aspect > 1.42:
-                continue
-            perim = float(cv2.arcLength(cnt, True))
-            if perim < 12.0:
-                continue
-            circ = 4.0 * math.pi * area / (perim * perim)
-
-            cx = bx + 0.5 * bw
-            cy = by + 0.5 * bh
-            r_inner = 0.25 * (bw + bh)
-            r_outer = r_inner + max(1.0, stroke_w * 0.55)
-            if not (min_r <= r_outer <= max_r):
-                continue
-
-            if _in_boxes(cx, cy, comp_boxes, pad=3.0):
-                continue
-            if _in_boxes(cx, cy, mag_boxes, pad=max(16.0, r_outer * 1.6)):
-                continue
-
-            in_text = False
-            for tbx, tby, tbw, tbh, tlen in text_boxes:
-                if tlen >= 2 and tbx <= cx <= tbx + tbw and tby <= cy <= tby + tbh:
-                    if (2.0 * r_outer) <= 0.92 * min(tbw, tbh) and max(tbw, tbh) >= 2.0 * r_outer:
-                        in_text = True
-                        break
-            if in_text:
-                continue
-
-            rect_fill = area / float(max(1, bw * bh))
-            if rect_fill >= 0.85:
-                if include_square_pads:
-                    approx = cv2.approxPolyDP(cnt, 0.06 * perim, True)
-                    if len(approx) == 4 and aspect <= 1.25 and min(bw, bh) >= 7 and r_outer <= max_sq_r:
-                        raw_cands.append((cx, cy, r_outer, "square_pad", rect_fill))
-            elif circ >= 0.58:
-                ok_ring, ring_cov, int_fill = _verify_hollow_ring(bin_u8, cx, cy, r_outer, stroke_w)
-                if ok_ring:
-                    raw_cands.append((cx, cy, r_outer, "terminal_post", ring_cov - 0.5 * int_fill))
-
+    raw_cands = _collect_hollow_post_contours(
+        bin_u8,
+        stroke_w,
+        comp_boxes,
+        mag_boxes,
+        text_boxes,
+        min_r=min_r,
+        max_r=max_r,
+        max_sq_r=max_sq_r,
+        include_square_pads=include_square_pads,
+    )
     raw_cands.sort(key=lambda t: t[4], reverse=True)
+
     dedup: List[Dict[str, Any]] = []
     for cx, cy, r, kind, gscore in raw_cands:
         if any(math.hypot(cx - d["cx"], cy - d["cy"]) <= max(8.0, 1.15 * max(r, d["r"])) for d in dedup):

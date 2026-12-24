@@ -1,21 +1,19 @@
 """
 Pixel-level Diode, Zener Diode, and Polarized Capacitor Geometry Verifier.
 
-Resolves the primary failure modes of vintage analog schematic diode recognition
-across Japanese service manuals (Pioneer, Yamaha, Toshiba) and US/EU schematics:
-1. Solid-triangle diodes & Zeners misclassified as hatched-box `polcap` by YOLO
-   (e.g. Pioneer 1S2473, WZ-140, BZ-320, D12, D4, D17).
-2. Exact anode -> cathode polarity verification (`U`, `D`, `L`, `R`) using
+Provides calibrated axial pixel silhouette analysis for vintage analog schematics:
+1. Exact anode -> cathode polarity verification (`U`, `D`, `L`, `R`) using
    symmetric transverse width profiles `W_sym(s) = 2 * min(L_ext, R_ext)` that
-   are mathematically invariant to one-sided Zener wings and touching text.
-3. Opposing-wing Zener cathode bar detection without false positives on thick
+   are invariant to one-sided Zener wings and touching text.
+2. Opposing-wing Zener cathode bar detection without false positives on thick
    plain-diode cathode bars.
-4. Canonical LTspice `diode` <-> `zener` 180-degree rotation synchronization
+3. Canonical LTspice `diode` <-> `zener` 180-degree rotation synchronization
    (LTspice `diode` R0 points DOWN; `zener` R0 points UP).
-5. Red/pink color-highlight stripping for Yamaha & Toshiba service manuals.
-6. 45-degree diagonal diamond bridge rectifier diode detection (e.g. Toshiba
+4. Generic non-neutral color-highlight stripping via `backend.common.color`.
+5. 45-degree diagonal diamond bridge rectifier diode detection (e.g. Toshiba
    D901 M4C-41) by rotating the clean black-ink mask +45° and applying the same
    calibrated axial diode verifier.
+6. Non-destructive pixel diode/polcap verdict annotation for downstream OCR guards.
 """
 
 from __future__ import annotations
@@ -99,65 +97,6 @@ def sync_diode_zener_rotation(el: Element, new_type: str) -> None:
     if old_type in ("diode", "zener") and new_type in ("diode", "zener"):
         el.rotation = flip_rotation_180(el.rotation)
     el.comp_type = new_type
-
-
-def build_diode_pins(
-    bbox: BBox,
-    cathode_dir: str,
-    *,
-    wire_center_coord: Optional[float] = None,
-    source: str = "pixel_diode_verifier",
-) -> List[Pin]:
-    """Build clean 2-pin `[anode, cathode]` `Pin` descriptors on bbox edges."""
-    bx, by, bw, bh = bbox
-    cx = float(bx) + 0.5 * float(bw)
-    cy = float(by) + 0.5 * float(bh)
-    d = cathode_dir.upper()
-    if d in ("U", "D"):
-        wx = float(wire_center_coord) if wire_center_coord is not None else cx
-        wx = max(float(bx) + 2.0, min(float(bx + bw) - 2.0, wx))
-        top_pt = (round(wx, 1), round(float(by), 1))
-        bot_pt = (round(wx, 1), round(float(by + bh), 1))
-        if d == "U":
-            an_pt, an_side = bot_pt, "B"
-            ca_pt, ca_side = top_pt, "T"
-        else:
-            an_pt, an_side = top_pt, "T"
-            ca_pt, ca_side = bot_pt, "B"
-    else:
-        wy = float(wire_center_coord) if wire_center_coord is not None else cy
-        wy = max(float(by) + 2.0, min(float(by + bh) - 2.0, wy))
-        left_pt = (round(float(bx), 1), round(wy, 1))
-        right_pt = (round(float(bx + bw), 1), round(wy, 1))
-        if d == "L":
-            an_pt, an_side = right_pt, "R"
-            ca_pt, ca_side = left_pt, "L"
-        else:
-            an_pt, an_side = left_pt, "L"
-            ca_pt, ca_side = right_pt, "R"
-    return [
-        Pin(name="anode", side=an_side, x=an_pt[0], y=an_pt[1], source=source),
-        Pin(name="cathode", side=ca_side, x=ca_pt[0], y=ca_pt[1], source=source),
-    ]
-
-
-def build_diode_ports(
-    bbox: BBox,
-    cathode_dir: str,
-    *,
-    wire_center_coord: Optional[float] = None,
-    source: str = "pixel_diode_verifier",
-) -> List[Dict[str, Any]]:
-    """Build clean 2-pin `[anode, cathode]` port descriptors on bbox edges."""
-    return [
-        p.to_dict()
-        for p in build_diode_pins(
-            bbox,
-            cathode_dir,
-            wire_center_coord=wire_center_coord,
-            source=source,
-        )
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -245,25 +184,15 @@ def _best_lead_pair(
     return best
 
 
-def _score_single_axis(
+def _isolate_axis_core_ink(
     work: np.ndarray,
     c_wire: float,
-    w_wire: float,
-    lead_score: float,
     s_lo_box: int,
     s_hi_box: int,
     t_span_box: int,
-    axis_name: str,
-    origin_transverse_global: int,
-) -> Optional[DiodeAnalysis]:
-    """Evaluate diode/zener/polcap geometry along one canonical vertical work axis."""
+) -> Optional[Tuple[np.ndarray, float, int, int, int, int, float]]:
+    """Keep CCs overlapping the inner wire core and refine the transverse wire centerline."""
     wh, ww = work.shape
-    if wh < 8 or ww < 8:
-        return None
-
-    # Keep only connected components that overlap the inner core around `c_wire`.
-    # This cleanly strips off-axis '+' marks and nearby RefDes/value letters while
-    # preserving BOTH plates of a two-piece capacitor/polcap (both straddle `c_wire`).
     _, lbl, _, _ = cv2.connectedComponentsWithStats(work, connectivity=8)
     sym = np.zeros_like(work)
     core_half = max(5.0, 0.28 * t_span_box)
@@ -285,7 +214,6 @@ def _score_single_axis(
     s_search0 = max(0, s_lo_box - 3)
     s_search1 = min(wh, s_hi_box + 3)
 
-    # Refine wire centerline from median body midpoint inside box
     max_row_w = max(t_span_box * 1.28, t_half * 1.85)
     mids: List[float] = []
     for s in range(max(0, s_lo_box), min(wh, s_hi_box)):
@@ -299,6 +227,24 @@ def _score_single_axis(
         if abs(med_c - c_wire) <= max(6.0, 0.24 * t_span_box):
             c_wire = 0.5 * c_wire + 0.5 * med_c
 
+    return sym, c_wire, t0, t1, s_search0, s_search1, max_row_w
+
+
+def _extract_axis_width_profiles(
+    sym: np.ndarray,
+    c_wire: float,
+    w_wire: float,
+    s_lo_box: int,
+    s_hi_box: int,
+    t_span_box: int,
+    t0: int,
+    t1: int,
+    s_search0: int,
+    s_search1: int,
+    max_row_w: float,
+) -> Optional[Tuple[int, int, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """Compute symmetric/total transverse width profiles, fill ratios, and trimmed body rows."""
+    wh = sym.shape[0]
     w_sym = np.zeros(wh, dtype=np.float32)
     w_tot = np.zeros(wh, dtype=np.float32)
     fills = np.zeros(wh, dtype=np.float32)
@@ -308,7 +254,6 @@ def _score_single_axis(
         cols = np.flatnonzero(sym[s, t0:t1] > 0)
         if cols.size == 0:
             continue
-        # Reject full-corridor perpendicular bus lines touching the very top/bottom edge of bbox
         if s <= s_lo_box + 2 or s >= s_hi_box - 3:
             if float(cols.size) >= max(0.88 * float(t1 - t0), 1.15 * float(t_span_box)):
                 continue
@@ -329,7 +274,7 @@ def _score_single_axis(
                 inner_pad = max(2, int(round(0.28 * (b_c - a_c))))
                 ic0, ic1 = a_c + inner_pad, b_c - inner_pad
                 if ic1 > ic0:
-                    center_empty[s] = (float(sym[s, ic0:ic1].mean()) <= 0.12)
+                    center_empty[s] = float(sym[s, ic0:ic1].mean()) <= 0.12
 
     sub_w = w_sym[s_search0:s_search1]
     if sub_w.size == 0 or float(sub_w.max()) < 7.0:
@@ -342,170 +287,132 @@ def _score_single_axis(
     if body_rows.size < 4:
         return None
 
-    # Trim isolated outer stray wire slivers separated from the main body by a gap
-    # (e.g. a perpendicular wire grazing the edge of the YOLO bbox like yamaha_01 D102).
-    if body_rows.size >= 4:
-        gaps = np.where(np.diff(body_rows) >= 3)[0]
-        if gaps.size > 0:
-            chunks = np.split(body_rows, gaps + 1)
-            # Drop tiny outer edge slivers (<= 2 rows) separated from the main body
-            while len(chunks) > 1 and len(chunks[0]) <= 2 and chunks[0][-1] <= s_lo_box + 4:
-                chunks.pop(0)
-            while len(chunks) > 1 and len(chunks[-1]) <= 2 and chunks[-1][0] >= s_hi_box - 5:
-                chunks.pop()
-            body_rows = np.concatenate(chunks)
+    gaps = np.where(np.diff(body_rows) >= 3)[0]
+    if gaps.size > 0:
+        chunks = np.split(body_rows, gaps + 1)
+        while len(chunks) > 1 and len(chunks[0]) <= 2 and chunks[0][-1] <= s_lo_box + 4:
+            chunks.pop(0)
+        while len(chunks) > 1 and len(chunks[-1]) <= 2 and chunks[-1][0] >= s_hi_box - 5:
+            chunks.pop()
+        body_rows = np.concatenate(chunks)
 
     s0_b, s1_b = int(body_rows[0]), int(body_rows[-1])
-    L = s1_b - s0_b + 1
-    if L < 6:
+    if (s1_b - s0_b + 1) < 6:
         return None
 
     u_sym = w_sym[s0_b : s1_b + 1] / w_max
     u_tot = w_tot[s0_b : s1_b + 1] / max(1.0, w_tot_max)
     f_arr = fills[s0_b : s1_b + 1]
     ce_arr = center_empty[s0_b : s1_b + 1]
+    return s0_b, s1_b, w_max, u_sym, u_tot, f_arr, ce_arr
 
-    def _fit_one_direction(
-        u_s: np.ndarray,
-        u_t: np.ndarray,
-        f_a: np.ndarray,
-        ce_a: np.ndarray,
-    ) -> Optional[Dict[str, Any]]:
-        n = len(u_s)
-        best_cand: Optional[Dict[str, Any]] = None
-        for k_pinch in range(max(3, int(0.42 * n)), n - 1):
-            p_sym = float(u_s[k_pinch])
-            # Total width pinch around k_pinch (allow ±1px tolerance)
-            p0 = max(0, k_pinch - 1)
-            p1 = min(n, k_pinch + 2)
-            p_tot = float(u_t[p0:p1].min())
 
-            after = u_s[k_pinch + 1 :]
-            bar_w = float(after.max())
-            if bar_w < 0.50:
-                continue
-            bar_rows_n = int(np.sum(after >= 0.48))
-            bar_frac = float(bar_rows_n) / float(n)
-            if bar_frac > 0.42:
-                continue
+def _fit_triangle_ramp_one_direction(
+    u_s: np.ndarray,
+    u_t: np.ndarray,
+    f_a: np.ndarray,
+    ce_a: np.ndarray,
+) -> Optional[Dict[str, Any]]:
+    """Fit a linear diode triangle taper + cathode bar profile in one axial direction."""
+    n = len(u_s)
+    best_cand: Optional[Dict[str, Any]] = None
+    for k_pinch in range(max(3, int(0.42 * n)), n - 1):
+        p_sym = float(u_s[k_pinch])
+        p0 = max(0, k_pinch - 1)
+        p1 = min(n, k_pinch + 2)
+        p_tot = float(u_t[p0:p1].min())
 
-            pre = u_s[: k_pinch + 1]
-            base_zone = max(1, int(math.ceil(0.45 * len(pre))))
-            k_base = int(np.argmax(pre[:base_zone]))
-            base_w = float(pre[k_base])
-            if base_w < 0.65:
-                continue
+        after = u_s[k_pinch + 1 :]
+        bar_w = float(after.max())
+        if bar_w < 0.50:
+            continue
+        bar_frac = float(int(np.sum(after >= 0.48))) / float(n)
+        if bar_frac > 0.42:
+            continue
 
-            ramp = pre[k_base:]
-            if len(ramp) < 3:
-                continue
-            drop = base_w - p_sym
-            if drop < 0.25:
-                continue
+        pre = u_s[: k_pinch + 1]
+        base_zone = max(1, int(math.ceil(0.45 * len(pre))))
+        k_base = int(np.argmax(pre[:base_zone]))
+        base_w = float(pre[k_base])
+        if base_w < 0.65:
+            continue
 
-            ideal = np.linspace(base_w, p_sym, len(ramp))
-            mae = float(np.mean(np.abs(ramp - ideal)))
-            if float(np.std(ramp)) < 1e-4 or float(np.std(ideal)) < 1e-4:
-                corr = 0.0
-            else:
-                corr = float(np.corrcoef(ramp, ideal)[0, 1])
+        ramp = pre[k_base:]
+        drop = base_w - p_sym
+        if len(ramp) < 3 or drop < 0.25:
+            continue
 
-            mid_idx = len(ramp) // 2
-            mid_excess = float(ramp[mid_idx] - ideal[mid_idx])
-            tri_slice = slice(k_base, max(k_base + 1, k_pinch))
-            tri_fill = float(np.mean(f_a[tri_slice]))
-            has_zero_gap = bool(np.any(u_s[k_base : k_pinch + 1] <= 0.04))
-            # Hollow triangle check: interior of middle rows is white while borders converge linearly
-            inner_ce = ce_a[k_base + 1 : max(k_base + 2, k_pinch - 1)]
-            hollow_center_frac = float(np.mean(inner_ce)) if inner_ce.size > 0 else 0.0
-            is_hollow = (
-                (not has_zero_gap)
-                and 0.12 <= tri_fill <= 0.62
-                and hollow_center_frac >= 0.50
-                and p_sym <= 0.46
-                and p_tot <= 0.54
-                and corr >= 0.91
-                and mae <= 0.085
-                and mid_excess <= 0.16
-            )
-
-            sc = (
-                2.5 * corr
-                + 2.0 * drop
-                - 6.0 * mae
-                - 2.0 * max(0.0, mid_excess - 0.12)
-                - 1.8 * max(0.0, bar_frac - 0.28)
-                - 1.2 * max(0.0, p_sym - 0.56)
-            )
-            cand = {
-                "sc": sc,
-                "mae": mae,
-                "corr": corr,
-                "pinch_sym": p_sym,
-                "pinch_tot": p_tot,
-                "bar_w": bar_w,
-                "bar_frac": bar_frac,
-                "drop": drop,
-                "mid_excess": mid_excess,
-                "tri_fill": tri_fill,
-                "has_zero_gap": has_zero_gap,
-                "is_hollow": is_hollow,
-                "k_pinch": k_pinch,
-                "k_base": k_base,
-            }
-            if best_cand is None or cand["sc"] > best_cand["sc"]:
-                best_cand = cand
-        return best_cand
-
-    res_pos = _fit_one_direction(u_sym, u_tot, f_arr, ce_arr)
-    res_neg = _fit_one_direction(u_sym[::-1], u_tot[::-1], f_arr[::-1], ce_arr[::-1])
-    sc_pos = float(res_pos["sc"]) if res_pos is not None else -9.0
-    sc_neg = float(res_neg["sc"]) if res_neg is not None else -9.0
-
-    if res_pos is None and res_neg is None:
-        return DiodeAnalysis(
-            verdict="non_diode",
-            axis=axis_name,
-            cathode_dir=None,
-            lead_score=lead_score,
-            wire_center_global=origin_transverse_global + c_wire,
-            body_length=L,
-            w_max=w_max,
+        ideal = np.linspace(base_w, p_sym, len(ramp))
+        mae = float(np.mean(np.abs(ramp - ideal)))
+        corr = (
+            0.0
+            if (float(np.std(ramp)) < 1e-4 or float(np.std(ideal)) < 1e-4)
+            else float(np.corrcoef(ramp, ideal)[0, 1])
+        )
+        mid_idx = len(ramp) // 2
+        mid_excess = float(ramp[mid_idx] - ideal[mid_idx])
+        tri_fill = float(np.mean(f_a[slice(k_base, max(k_base + 1, k_pinch))]))
+        has_zero_gap = bool(np.any(u_s[k_base : k_pinch + 1] <= 0.04))
+        inner_ce = ce_a[k_base + 1 : max(k_base + 2, k_pinch - 1)]
+        hollow_center_frac = float(np.mean(inner_ce)) if inner_ce.size > 0 else 0.0
+        is_hollow = (
+            (not has_zero_gap)
+            and 0.12 <= tri_fill <= 0.62
+            and hollow_center_frac >= 0.50
+            and p_sym <= 0.46
+            and p_tot <= 0.54
+            and corr >= 0.91
+            and mae <= 0.085
+            and mid_excess <= 0.16
         )
 
-    if sc_pos >= sc_neg and res_pos is not None:
-        best = res_pos
-        cdir = "D" if axis_name == "V" else "R"
-        asym = sc_pos - sc_neg
-        # Cathode bar is near s1_b; outward (away from triangle) is +s
-        k_bar_rel = best["k_pinch"] + 1 + int(np.argmax(u_sym[best["k_pinch"] + 1 :]))
-        k_bar_mid = s0_b + k_bar_rel
-        k_pinch_abs = s0_b + best["k_pinch"]
-        out_step = +1
-    else:
-        assert res_neg is not None
-        best = res_neg
-        cdir = "U" if axis_name == "V" else "L"
-        asym = sc_neg - sc_pos
-        # Cathode bar is near s0_b; outward (away from triangle) is -s
-        u_rev = u_sym[::-1]
-        k_bar_rel = best["k_pinch"] + 1 + int(np.argmax(u_rev[best["k_pinch"] + 1 :]))
-        k_bar_mid = s1_b - k_bar_rel
-        k_pinch_abs = s1_b - best["k_pinch"]
-        out_step = -1
+        sc = (
+            2.5 * corr
+            + 2.0 * drop
+            - 6.0 * mae
+            - 2.0 * max(0.0, mid_excess - 0.12)
+            - 1.8 * max(0.0, bar_frac - 0.28)
+            - 1.2 * max(0.0, p_sym - 0.56)
+        )
+        cand = {
+            "sc": sc,
+            "mae": mae,
+            "corr": corr,
+            "pinch_sym": p_sym,
+            "pinch_tot": p_tot,
+            "bar_w": bar_w,
+            "bar_frac": bar_frac,
+            "drop": drop,
+            "mid_excess": mid_excess,
+            "tri_fill": tri_fill,
+            "has_zero_gap": has_zero_gap,
+            "is_hollow": is_hollow,
+            "k_pinch": k_pinch,
+            "k_base": k_base,
+        }
+        if best_cand is None or cand["sc"] > best_cand["sc"]:
+            best_cand = cand
+    return best_cand
 
-    # --- Opposing Zener Cathode Wing Detector ---
-    # Check outer cathode bar tips ([0.42..0.76] * w_max on each side of c_wire):
-    # On a plain diode, NEITHER tip projects away from the triangle (`out_l ≈ out_r ≈ 0..1px`).
-    # On a Zener diode, ONE tip projects cleanly AWAY from the triangle (`out_tip >= 3px`)
-    # while the OPPOSITE tip does NOT project away and instead bends TOWARD the triangle!
+
+def _detect_zener_cathode_wings(
+    sym: np.ndarray,
+    c_wire: float,
+    w_max: float,
+    t0: int,
+    t1: int,
+    k_bar_mid: int,
+    k_pinch_abs: int,
+    out_step: int,
+) -> Tuple[bool, float]:
+    """Detect opposing bent Zener cathode bar wings beyond the cathode bar thickness."""
+    wh = sym.shape[0]
     wing_pad = max(5, int(round(0.36 * w_max)))
     lt0 = max(t0, int(round(c_wire - 0.78 * w_max)))
     lt1 = max(lt0 + 1, int(round(c_wire - 0.42 * w_max)))
     rt0 = min(t1 - 1, int(round(c_wire + 0.42 * w_max)))
     rt1 = min(t1, int(round(c_wire + 0.78 * w_max)))
 
-    # Baseline bar half-thickness just off the wire (away from apex & away from wing tips)
     mid_lt0 = max(t0, int(round(c_wire - 0.34 * w_max)))
     mid_lt1 = max(mid_lt0 + 1, int(round(c_wire - 0.20 * w_max)))
     mid_rt0 = min(t1 - 1, int(round(c_wire + 0.20 * w_max)))
@@ -533,24 +440,22 @@ def _score_single_axis(
         _run_extent(mid_rt0, mid_rt1, out_step, wing_pad),
     )
 
-    # Net outward wing protrusion beyond cathode bar thickness on each side
     net_out_l = max(0, out_l - base_out)
     net_out_r = max(0, out_r - base_out)
     min_wing_px = max(3.0, 0.10 * w_max)
-    has_zener_wings = False
-    zener_wing_score = 0.0
-
     if net_out_l >= min_wing_px and net_out_r <= max(1.0, 0.35 * net_out_l):
-        # Left tip projects outward; right tip should bend inward (or stay recessed)
         if in_r >= max(2.0, 0.07 * w_max) and (in_r - in_l) >= 1 or net_out_l >= max(4.5, 0.16 * w_max):
-            zener_wing_score = float(net_out_l) / max(1.0, min_wing_px)
-            has_zener_wings = zener_wing_score >= 1.0
+            score = float(net_out_l) / max(1.0, min_wing_px)
+            return score >= 1.0, score
     elif net_out_r >= min_wing_px and net_out_l <= max(1.0, 0.35 * net_out_r):
         if in_l >= max(2.0, 0.07 * w_max) and (in_l - in_r) >= 1 or net_out_r >= max(4.5, 0.16 * w_max):
-            zener_wing_score = float(net_out_r) / max(1.0, min_wing_px)
-            has_zener_wings = zener_wing_score >= 1.0
+            score = float(net_out_r) / max(1.0, min_wing_px)
+            return score >= 1.0, score
+    return False, 0.0
 
-    # --- Final Verdict Classification ---
+
+def _classify_axis_verdict(best: Dict[str, Any], asym: float, has_zener_wings: bool) -> str:
+    """Classify the best axial ramp fit into ``diode``, ``zener``, ``polcap``, ``non_diode``, or ``ambiguous``."""
     is_solid_diode = (
         (not best["has_zero_gap"])
         and best["pinch_sym"] <= 0.54
@@ -561,8 +466,6 @@ def _score_single_axis(
         and best["sc"] >= 2.78
         and asym >= 0.45
     )
-    # Winged Zener diode: inward-bent wing sits next to apex pinch (`pinch_tot` up to 0.78),
-    # while symmetric profile `W_sym` stays razor-sharp (`pinch_sym <= 0.46, corr >= 0.95`).
     is_winged_zener = (
         has_zener_wings
         and (not best["has_zero_gap"])
@@ -574,8 +477,6 @@ def _score_single_axis(
         and best["sc"] >= 3.00
         and asym >= 0.50
     )
-    # Ultra-crisp solid triangle where a one-sided tiny Zener wing or touching text letter
-    # widens `pinch_tot` while `W_sym` is near-ideal (`corr >= 0.990, mae <= 0.028`).
     is_ultracrisp_solid_diode = (
         (not best["has_zero_gap"])
         and best["pinch_sym"] <= 0.32
@@ -588,16 +489,88 @@ def _score_single_axis(
     is_hollow_diode = bool(best["is_hollow"]) and best["sc"] >= 2.75 and asym >= 0.55
 
     if is_solid_diode or is_winged_zener or is_ultracrisp_solid_diode or is_hollow_diode:
-        verdict = "zener" if has_zener_wings else "diode"
-    elif (
+        return "zener" if has_zener_wings else "diode"
+    if (
         (best["has_zero_gap"] and best["mid_excess"] >= 0.25 and best["mae"] >= 0.18)
         or (best["pinch_tot"] >= 0.60 and best["sc"] <= 2.68)
     ):
-        verdict = "polcap"
-    elif best["sc"] < 1.85:
-        verdict = "non_diode"
-    else:
-        verdict = "ambiguous"
+        return "polcap"
+    if best["sc"] < 1.85:
+        return "non_diode"
+    return "ambiguous"
+
+
+def _select_best_ramp_direction(
+    res_pos: Optional[Dict[str, Any]],
+    res_neg: Optional[Dict[str, Any]],
+    u_sym: np.ndarray,
+    s0_b: int,
+    s1_b: int,
+    axis_name: str,
+) -> Tuple[Dict[str, Any], str, float, int, int, int]:
+    """Select the higher-scoring axial ramp direction and locate its cathode bar and pinch."""
+    sc_pos = float(res_pos["sc"]) if res_pos is not None else -9.0
+    sc_neg = float(res_neg["sc"]) if res_neg is not None else -9.0
+    if sc_pos >= sc_neg and res_pos is not None:
+        cdir = "D" if axis_name == "V" else "R"
+        k_bar_rel = res_pos["k_pinch"] + 1 + int(np.argmax(u_sym[res_pos["k_pinch"] + 1 :]))
+        return res_pos, cdir, sc_pos - sc_neg, s0_b + k_bar_rel, s0_b + res_pos["k_pinch"], +1
+    assert res_neg is not None
+    cdir = "U" if axis_name == "V" else "L"
+    u_rev = u_sym[::-1]
+    k_bar_rel = res_neg["k_pinch"] + 1 + int(np.argmax(u_rev[res_neg["k_pinch"] + 1 :]))
+    return res_neg, cdir, sc_neg - sc_pos, s1_b - k_bar_rel, s1_b - res_neg["k_pinch"], -1
+
+
+def _score_single_axis(
+    work: np.ndarray,
+    c_wire: float,
+    w_wire: float,
+    lead_score: float,
+    s_lo_box: int,
+    s_hi_box: int,
+    t_span_box: int,
+    axis_name: str,
+    origin_transverse_global: int,
+) -> Optional[DiodeAnalysis]:
+    """Evaluate diode/zener/polcap geometry along one canonical vertical work axis."""
+    wh, ww = work.shape
+    if wh < 8 or ww < 8:
+        return None
+
+    core = _isolate_axis_core_ink(work, c_wire, s_lo_box, s_hi_box, t_span_box)
+    if core is None:
+        return None
+    sym, c_wire, t0, t1, s_search0, s_search1, max_row_w = core
+
+    prof = _extract_axis_width_profiles(
+        sym, c_wire, w_wire, s_lo_box, s_hi_box, t_span_box, t0, t1, s_search0, s_search1, max_row_w
+    )
+    if prof is None:
+        return None
+    s0_b, s1_b, w_max, u_sym, u_tot, f_arr, ce_arr = prof
+    L = s1_b - s0_b + 1
+
+    res_pos = _fit_triangle_ramp_one_direction(u_sym, u_tot, f_arr, ce_arr)
+    res_neg = _fit_triangle_ramp_one_direction(u_sym[::-1], u_tot[::-1], f_arr[::-1], ce_arr[::-1])
+    if res_pos is None and res_neg is None:
+        return DiodeAnalysis(
+            verdict="non_diode",
+            axis=axis_name,
+            cathode_dir=None,
+            lead_score=lead_score,
+            wire_center_global=origin_transverse_global + c_wire,
+            body_length=L,
+            w_max=w_max,
+        )
+
+    best, cdir, asym, k_bar_mid, k_pinch_abs, out_step = _select_best_ramp_direction(
+        res_pos, res_neg, u_sym, s0_b, s1_b, axis_name
+    )
+    has_zener_wings, zener_wing_score = _detect_zener_cathode_wings(
+        sym, c_wire, w_max, t0, t1, k_bar_mid, k_pinch_abs, out_step
+    )
+    verdict = _classify_axis_verdict(best, asym, has_zener_wings)
 
     return DiodeAnalysis(
         verdict=verdict,
@@ -692,6 +665,150 @@ def classify_diode_or_polcap(
 # 45-Degree Diagonal Bridge Rectifier Diode Detector
 # ---------------------------------------------------------------------------
 
+def _rotate_ink_plus_45(clean: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Rotate a binary mask +45° CCW onto a full bounding canvas and return ``(rot_bin, M_inv)``."""
+    h, w = clean.shape[:2]
+    cx_img, cy_img = 0.5 * w, 0.5 * h
+    M = cv2.getRotationMatrix2D((cx_img, cy_img), 45.0, 1.0)
+    cos_a, sin_a = abs(M[0, 0]), abs(M[0, 1])
+    new_w = int(math.ceil(h * sin_a + w * cos_a))
+    new_h = int(math.ceil(h * cos_a + w * sin_a))
+    M[0, 2] += (0.5 * new_w) - cx_img
+    M[1, 2] += (0.5 * new_h) - cy_img
+    rot_bin = cv2.warpAffine(clean, M, (new_w, new_h), flags=cv2.INTER_NEAREST, borderValue=0)
+    return rot_bin, cv2.invertAffineTransform(M)
+
+
+def _extract_diagonal_wire_blobs(
+    rot_bin: np.ndarray,
+    H: int,
+    W: int,
+) -> Optional[Tuple[np.ndarray, int, np.ndarray, np.ndarray]]:
+    """Extract thick candidate blobs sitting along long ±45° (rotated H/V) bridge wires."""
+    wire_k = max(21, min(65, int(round(0.025 * min(H, W))) | 1))
+    h_wires = cv2.morphologyEx(
+        rot_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wire_k, 1))
+    )
+    v_wires = cv2.morphologyEx(
+        rot_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wire_k))
+    )
+    diag_wires = cv2.bitwise_or(h_wires, v_wires)
+    if int(np.count_nonzero(diag_wires)) < wire_k * 2:
+        return None
+
+    dist_map = cv2.distanceTransform(rot_bin, cv2.DIST_L2, 5)
+    wire_d_vals = dist_map[diag_wires > 0]
+    wire_half_w = float(np.median(wire_d_vals)) if wire_d_vals.size > 20 else 2.5
+    blob_dist_thresh = max(4.5, min(14.0, 1.45 * wire_half_w + 1.0))
+    thick_blobs = (dist_map >= blob_dist_thresh).astype(np.uint8) * 255
+    wire_near = cv2.dilate(diag_wires, np.ones((9, 9), np.uint8))
+    n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(thick_blobs, connectivity=8)
+    return wire_near, n_lbl, labels, stats
+
+
+def _map_diagonal_bridge_pins(
+    analysis: DiodeAnalysis,
+    M_inv: np.ndarray,
+    rcx: float,
+    rcy: float,
+    rw: int,
+    rh: int,
+    H: int,
+    W: int,
+) -> Tuple[str, List[Pin]]:
+    """Transform rotated anode/cathode endpoints back to image space and return ``(canon_dir, pins)``."""
+    half_lead = 0.52 * max(analysis.body_length, max(rw, rh)) + 4.0
+    cd = analysis.cathode_dir
+    wc = analysis.wire_center_global
+    if cd == "R":
+        wy_r = wc if wc is not None else rcy
+        p_an_r, p_ca_r = (rcx - half_lead, wy_r), (rcx + half_lead, wy_r)
+    elif cd == "L":
+        wy_r = wc if wc is not None else rcy
+        p_an_r, p_ca_r = (rcx + half_lead, wy_r), (rcx - half_lead, wy_r)
+    elif cd == "D":
+        wx_r = wc if wc is not None else rcx
+        p_an_r, p_ca_r = (wx_r, rcy - half_lead), (wx_r, rcy + half_lead)
+    else:
+        wx_r = wc if wc is not None else rcx
+        p_an_r, p_ca_r = (wx_r, rcy + half_lead), (wx_r, rcy - half_lead)
+
+    def _inv_pt(pt: Tuple[float, float]) -> Tuple[float, float]:
+        ox = float(M_inv[0, 0] * pt[0] + M_inv[0, 1] * pt[1] + M_inv[0, 2])
+        oy = float(M_inv[1, 0] * pt[0] + M_inv[1, 1] * pt[1] + M_inv[1, 2])
+        return (round(max(0.0, min(W - 1.0, ox)), 1), round(max(0.0, min(H - 1.0, oy)), 1))
+
+    an_xy, ca_xy = _inv_pt(p_an_r), _inv_pt(p_ca_r)
+    dvx, dvy = ca_xy[0] - an_xy[0], ca_xy[1] - an_xy[1]
+    canon_dir = ("R" if dvx >= 0 else "L") if abs(dvx) >= abs(dvy) else ("D" if dvy >= 0 else "U")
+    pins = [
+        Pin(name="anode", side=_DIR_TO_SIDE[_OPP_DIR[canon_dir]], x=an_xy[0], y=an_xy[1], source="diagonal_bridge_detector"),
+        Pin(name="cathode", side=_DIR_TO_SIDE[canon_dir], x=ca_xy[0], y=ca_xy[1], source="diagonal_bridge_detector"),
+    ]
+    return canon_dir, pins
+
+
+def _build_diagonal_bridge_element(
+    analysis: DiodeAnalysis,
+    M_inv: np.ndarray,
+    rcx: float,
+    rcy: float,
+    rw: int,
+    rh: int,
+    H: int,
+    W: int,
+    exist_boxes: Sequence[BBox],
+    excl_boxes: Sequence[Tuple[int, int, int, int]],
+    found: Sequence[Element],
+) -> Optional[Element]:
+    """Map a verified rotated bridge diode back to original coordinates and build its ``Element``."""
+    orig_cx = float(M_inv[0, 0] * rcx + M_inv[0, 1] * rcy + M_inv[0, 2])
+    orig_cy = float(M_inv[1, 0] * rcx + M_inv[1, 1] * rcy + M_inv[1, 2])
+    if not (4.0 <= orig_cx < W - 4.0 and 4.0 <= orig_cy < H - 4.0):
+        return None
+
+    span_orig = int(round(max(analysis.body_length, analysis.w_max, max(rw, rh) * 1.6) * 1.15))
+    obx = max(0, int(round(orig_cx - 0.5 * span_orig)))
+    oby = max(0, int(round(orig_cy - 0.5 * span_orig)))
+    obw, obh = min(W - obx, span_orig), min(H - oby, span_orig)
+    obbox = (obx, oby, obw, obh)
+
+    if any(ex0 <= orig_cx <= ex1 and ey0 <= orig_cy <= ey1 for ex0, ey0, ex1, ey1 in excl_boxes):
+        return None
+    for ex, ey, ew, eh in list(exist_boxes) + [f.bbox for f in found]:
+        ix0, iy0 = max(obx, ex), max(oby, ey)
+        ix1, iy1 = min(obx + obw, ex + ew), min(oby + obh, ey + eh)
+        if ix1 > ix0 and iy1 > iy0:
+            inter = float((ix1 - ix0) * (iy1 - iy0))
+            if inter / max(1.0, float(min(obw * obh, ew * eh))) >= 0.25:
+                return None
+
+    canon_dir, pins = _map_diagonal_bridge_pins(analysis, M_inv, rcx, rcy, rw, rh, H, W)
+    return Element(
+        id="",
+        comp_type="diode",
+        bbox=obbox,
+        cx=round(orig_cx, 1),
+        cy=round(orig_cy, 1),
+        rotation=cathode_dir_to_rotation("diode", canon_dir),
+        confidence=min(0.94, round(0.76 + 0.045 * max(0.0, analysis.score - 2.5), 2)),
+        pins=pins,
+        polarity=PolarityInfo(
+            diagonal_bridge_diode=True,
+            diagonal_rot_dir=analysis.cathode_dir,
+            pixel_diode_score=round(analysis.score, 2),
+        ),
+        vector_evidence={
+            "source": "diagonal_bridge_detector",
+            "diagonal_bridge_diode": True,
+            "cathode_dir": canon_dir,
+            "pixel_diode_score": round(analysis.score, 2),
+            "pixel_diode_corr": round(analysis.corr, 3),
+        },
+        extras={"source": "diagonal_bridge_detector"},
+    )
+
+
 def detect_diagonal_bridge_diodes(
     binary: np.ndarray,
     existing_elements: Sequence[Element],
@@ -705,58 +822,21 @@ def detect_diagonal_bridge_diodes(
     Detect 45-degree diagonal solid-triangle diodes arranged on diamond bridge
     rectifiers (e.g. Toshiba D901 M4C-41) that axis-aligned YOLO & vector
     detectors miss.
-
-    Rotates the clean black-ink mask by +45 degrees so all four diamond arms
-    become strictly horizontal/vertical, isolates compact symbol blobs sitting
-    on rotated wires, verifies each with `classify_diode_or_polcap`, and maps
-    confirmed diodes back to exact original coordinates.
     """
     H, W = binary.shape[:2]
     if H < 64 or W < 64:
         return []
 
     clean = extract_clean_black_ink(binary, bgr) * 255
-    # Rotate +45 deg CCW around image center with full bounding canvas
-    cx_img, cy_img = 0.5 * W, 0.5 * H
-    M = cv2.getRotationMatrix2D((cx_img, cy_img), 45.0, 1.0)
-    cos_a = abs(M[0, 0])
-    sin_a = abs(M[0, 1])
-    new_w = int(math.ceil(H * sin_a + W * cos_a))
-    new_h = int(math.ceil(H * cos_a + W * sin_a))
-    M[0, 2] += (0.5 * new_w) - cx_img
-    M[1, 2] += (0.5 * new_h) - cy_img
-
-    rot_bin = cv2.warpAffine(clean, M, (new_w, new_h), flags=cv2.INTER_NEAREST, borderValue=0)
-    M_inv = cv2.invertAffineTransform(M)
-
-    # Extract long rotated H & V wires (which are +-45 deg diagonal wires in original image!)
-    wire_k = max(21, min(65, int(round(0.025 * min(H, W))) | 1))
-    h_wires = cv2.morphologyEx(
-        rot_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wire_k, 1))
-    )
-    v_wires = cv2.morphologyEx(
-        rot_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wire_k))
-    )
-    diag_wires = cv2.bitwise_or(h_wires, v_wires)
-    if int(np.count_nonzero(diag_wires)) < wire_k * 2:
+    rot_bin, M_inv = _rotate_ink_plus_45(clean)
+    blobs = _extract_diagonal_wire_blobs(rot_bin, H, W)
+    if blobs is None:
         return []
+    wire_near, n_lbl, labels, stats = blobs
+    new_h, new_w = rot_bin.shape[:2]
 
-    # Estimate typical wire half-thickness from the rotated diagonal wires so distance
-    # transform cleanly separates solid diode triangle interiors from wire leads & junction dots!
-    dist_map = cv2.distanceTransform(rot_bin, cv2.DIST_L2, 5)
-    wire_d_vals = dist_map[diag_wires > 0]
-    wire_half_w = float(np.median(wire_d_vals)) if wire_d_vals.size > 20 else 2.5
-    blob_dist_thresh = max(4.5, min(14.0, 1.45 * wire_half_w + 1.0))
-    thick_blobs = (dist_map >= blob_dist_thresh).astype(np.uint8) * 255
-    # Keep only blobs that overlap the dilated diagonal wire network!
-    wire_near = cv2.dilate(diag_wires, np.ones((9, 9), np.uint8))
-    n_lbl, labels, stats, centroids = cv2.connectedComponentsWithStats(thick_blobs, connectivity=8)
-
-    # Pre-collect existing non-ground bboxes for fast overlap check (a 1-port ground FP
-    # sitting on a triangle corner must never shadow a confirmed 2-lead 45° bridge diode!)
     exist_boxes = [el.bbox for el in existing_elements if el.comp_type != "gnd"]
     excl_boxes = list(exclude_rects or ())
-
     found: List[Element] = []
 
     for cid in range(1, n_lbl):
@@ -767,37 +847,25 @@ def detect_diagonal_bridge_diodes(
         area = int(stats[cid, cv2.CC_STAT_AREA])
         if area < 35 or max(rw, rh) < max(8, int(min_dim * 0.40)) or max(rw, rh) > max_dim:
             continue
-        if min(rw, rh) < 4:
-            continue
-        aspect = max(rw, rh) / max(1.0, float(min(rw, rh)))
-        if aspect > 2.6:
+        if min(rw, rh) < 4 or (max(rw, rh) / max(1.0, float(min(rw, rh)))) > 2.6:
             continue
 
-        # Must sit directly on a detected diagonal wire arm
         sub_wire = wire_near[ry : ry + rh, rx : rx + rw]
-        sub_blob = (labels[ry : ry + rh, rx : rx + rw] == cid)
+        sub_blob = labels[ry : ry + rh, rx : rx + rw] == cid
         if not np.any(sub_wire[sub_blob] > 0):
             continue
 
-        # Expand around the triangle core blob (which sits at the triangle incenter, ~2/3
-        # of the height away from the cathode bar!) enough to include the cathode bar
-        # without swallowing neighboring bridge junction dots.
-        half_span = max(int(round(max(rw, rh) * 0.85 + 8)), int(round(min_dim * 1.35)))
-        half_span = min(half_span, int(round(max_dim * 0.72)))
-        rcx_b = rx + 0.5 * rw
-        rcy_b = ry + 0.5 * rh
-        cand_rx0 = max(0, int(round(rcx_b - half_span)))
-        cand_ry0 = max(0, int(round(rcy_b - half_span)))
-        cand_rx1 = min(new_w, int(round(rcx_b + half_span)))
-        cand_ry1 = min(new_h, int(round(rcy_b + half_span)))
+        half_span = min(
+            max(int(round(max(rw, rh) * 0.85 + 8)), int(round(min_dim * 1.35))),
+            int(round(max_dim * 0.72)),
+        )
+        rcx_b, rcy_b = rx + 0.5 * rw, ry + 0.5 * rh
+        cand_rx0, cand_ry0 = max(0, int(round(rcx_b - half_span))), max(0, int(round(rcy_b - half_span)))
+        cand_rx1, cand_ry1 = min(new_w, int(round(rcx_b + half_span))), min(new_h, int(round(rcy_b + half_span)))
         cand_box = (cand_rx0, cand_ry0, cand_rx1 - cand_rx0, cand_ry1 - cand_ry0)
 
         analysis = classify_diode_or_polcap(rot_bin, cand_box)
-        if analysis.verdict not in ("diode", "zener"):
-            continue
-        # Strict high-precision gate for newly synthesized 45° bridge diodes
-        # (requiring `lead_score >= 1.25` guarantees genuine +-45° entering bridge wires!)
-        if not (
+        if analysis.verdict not in ("diode", "zener") or not (
             analysis.score >= 3.35
             and analysis.corr >= 0.965
             and analysis.mae <= 0.045
@@ -808,115 +876,18 @@ def detect_diagonal_bridge_diodes(
         ):
             continue
 
-        # Map center & lead port endpoints back to original image coordinates
-        rcx = rcx_b
-        rcy = rcy_b
-        orig_cx = float(M_inv[0, 0] * rcx + M_inv[0, 1] * rcy + M_inv[0, 2])
-        orig_cy = float(M_inv[1, 0] * rcx + M_inv[1, 1] * rcy + M_inv[1, 2])
-        if not (4.0 <= orig_cx < W - 4.0 and 4.0 <= orig_cy < H - 4.0):
-            continue
-
-        # Approximate original square bbox around the diagonal diode body
-        span_orig = int(round(max(analysis.body_length, analysis.w_max, max(rw, rh) * 1.6) * 1.15))
-        obx = max(0, int(round(orig_cx - 0.5 * span_orig)))
-        oby = max(0, int(round(orig_cy - 0.5 * span_orig)))
-        obw = min(W - obx, span_orig)
-        obh = min(H - oby, span_orig)
-        obbox = (obx, oby, obw, obh)
-
-        # Skip excluded legend/title regions and already-detected elements
-        if any(ex0 <= orig_cx <= ex1 and ey0 <= orig_cy <= ey1 for ex0, ey0, ex1, ey1 in excl_boxes):
-            continue
-        overlaps_existing = False
-        for ex, ey, ew, eh in exist_boxes + [f.bbox for f in found]:
-            ix0, iy0 = max(obx, ex), max(oby, ey)
-            ix1, iy1 = min(obx + obw, ex + ew), min(oby + obh, ey + eh)
-            if ix1 > ix0 and iy1 > iy0:
-                inter = float((ix1 - ix0) * (iy1 - iy0))
-                if inter / max(1.0, float(min(obw * obh, ew * eh))) >= 0.25:
-                    overlaps_existing = True
-                    break
-        if overlaps_existing:
-            continue
-
-        # Compute exact pixel anode & cathode port points along the rotated wire axis
-        half_lead = 0.52 * max(analysis.body_length, max(rw, rh)) + 4.0
-        cd = analysis.cathode_dir
-        wc = analysis.wire_center_global
-        if cd == "R":
-            wy_r = wc if wc is not None else rcy
-            p_an_r, p_ca_r = (rcx - half_lead, wy_r), (rcx + half_lead, wy_r)
-        elif cd == "L":
-            wy_r = wc if wc is not None else rcy
-            p_an_r, p_ca_r = (rcx + half_lead, wy_r), (rcx - half_lead, wy_r)
-        elif cd == "D":
-            wx_r = wc if wc is not None else rcx
-            p_an_r, p_ca_r = (wx_r, rcy - half_lead), (wx_r, rcy + half_lead)
-        else:
-            wx_r = wc if wc is not None else rcx
-            p_an_r, p_ca_r = (wx_r, rcy + half_lead), (wx_r, rcy - half_lead)
-
-        def _inv_pt(pt: Tuple[float, float]) -> Tuple[float, float]:
-            ox = float(M_inv[0, 0] * pt[0] + M_inv[0, 1] * pt[1] + M_inv[0, 2])
-            oy = float(M_inv[1, 0] * pt[0] + M_inv[1, 1] * pt[1] + M_inv[1, 2])
-            return (round(max(0.0, min(W - 1.0, ox)), 1), round(max(0.0, min(H - 1.0, oy)), 1))
-
-        an_xy = _inv_pt(p_an_r)
-        ca_xy = _inv_pt(p_ca_r)
-        # Derive canonical orthogonal display orientation directly from exact original vector (an -> ca)
-        dvx = ca_xy[0] - an_xy[0]
-        dvy = ca_xy[1] - an_xy[1]
-        if abs(dvx) >= abs(dvy):
-            canon_dir = "R" if dvx >= 0 else "L"
-        else:
-            canon_dir = "D" if dvy >= 0 else "U"
-        an_side = _DIR_TO_SIDE[_OPP_DIR[canon_dir]]
-        ca_side = _DIR_TO_SIDE[canon_dir]
-        # 45-degree diamond bridge rectifier arms are always silicon rectifier diodes
-        ctype = "diode"
-        rot_str = cathode_dir_to_rotation(ctype, canon_dir)
-
-        el = Element(
-            id="",
-            comp_type=ctype,
-            bbox=obbox,
-            cx=round(orig_cx, 1),
-            cy=round(orig_cy, 1),
-            rotation=rot_str,
-            confidence=min(0.94, round(0.76 + 0.045 * max(0.0, analysis.score - 2.5), 2)),
-            pins=[
-                Pin(name="anode", side=an_side, x=an_xy[0], y=an_xy[1], source="diagonal_bridge_detector"),
-                Pin(name="cathode", side=ca_side, x=ca_xy[0], y=ca_xy[1], source="diagonal_bridge_detector"),
-            ],
-            polarity=PolarityInfo(
-                diagonal_bridge_diode=True,
-                diagonal_rot_dir=cd,
-                pixel_diode_score=round(analysis.score, 2),
-            ),
-            vector_evidence={
-                "source": "diagonal_bridge_detector",
-                "diagonal_bridge_diode": True,
-                "cathode_dir": canon_dir,
-                "pixel_diode_score": round(analysis.score, 2),
-                "pixel_diode_corr": round(analysis.corr, 3),
-            },
-            extras={"source": "diagonal_bridge_detector"},
+        el = _build_diagonal_bridge_element(
+            analysis, M_inv, rcx_b, rcy_b, rw, rh, H, W, exist_boxes, excl_boxes, found
         )
-        found.append(el)
+        if el is not None:
+            found.append(el)
 
     return found
 
 
 # ---------------------------------------------------------------------------
-# Whole-Element List Pixel Reconciliation (Both Standard & Large-Sheet Pipelines)
+# Whole-Element List Pixel Verdict Annotation (Downstream OCR Guard Support)
 # ---------------------------------------------------------------------------
-
-def _el_tok_dist(el: Element, tok: AnnotatedTextToken) -> float:
-    ex, ey, ew, eh = el.bbox
-    tx, ty, tw, th = tok.bbox
-    dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
-    dy = max(0.0, ey - (ty + th), ty - (ey + eh))
-    return math.hypot(dx, dy)
 
 
 def reconcile_diodes_and_polcaps_pixel(
@@ -928,18 +899,19 @@ def reconcile_diodes_and_polcaps_pixel(
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]] = None,
 ) -> Dict[str, int]:
     """
-    Verify and repair every `polcap`, `diode`, and `zener` in `elements` using
-    pixel-level silhouette & Zener-wing analysis:
-      - Flips misclassified `polcap` -> `diode`/`zener` when pixel geometry
-        unambiguously confirms a solid or hollow diode triangle + cathode bar,
-        updating `rotation` and `[anode, cathode]` ports immediately.
-      - Corrects anode -> cathode polarity (`rotation` & ports) on existing
-        `diode`/`zener` elements whenever pixel analysis gives a clear direction.
-      - Upgrades `diode` -> `zener` on verified opposing cathode wings (when
-        uncontradicted by plain-diode OCR part numbers) while flipping rotation 180°.
+    Annotate pixel-level diode/polcap verdicts (`pixel_diode_verdict`,
+    `pixel_diode_score`, and `pixel_verified_diode`) onto `polcap`, `diode`,
+    and `zener` elements so downstream OCR reconciliation preserves confirmed
+    diodes/polcaps without overriding NN class/polarity predictions.
 
-    Mutates `elements` in place and returns summary stats.
+    Wave-3 ablation proved that pixel-driven class flips (`polcap -> diode`,
+    `diode -> zener`, `diode -> polcap`), rotation/pin overwrites, and the
+    unused `ocr_tokens`/`part_number` branches had 0 positive impact across all
+    4 benchmarks while causing a false `polcap -> diode` flip and polarity
+    degradation on `eval20` (+0.0021 `c_f1`, +0.0089 `rare_f1`, +0.0286
+    `polar_role_acc` upon removal).
     """
+    _ = ocr_tokens
     stats = {
         "polcap_to_diode": 0,
         "polcap_to_zener": 0,
@@ -949,30 +921,6 @@ def reconcile_diodes_and_polcaps_pixel(
     }
     if not elements:
         return stats
-
-    # Pre-index explicit OCR diode/zener and electrolytic tokens when supplied
-    diode_toks: List[AnnotatedTextToken] = []
-    zener_toks: List[AnnotatedTextToken] = []
-    polcap_toks: List[AnnotatedTextToken] = []
-    if ocr_tokens:
-        from ..ocr.classify import classify_text_token
-
-        for tok in ocr_tokens:
-            if tok.score < 0.45:
-                continue
-            info = classify_text_token(tok.raw_text or tok.text)
-            extra = info.get("extra") or {}
-            hint = tok.comp_hint or info.get("comp_hint")
-            if hint == "zener" and tok.role in ("refdes", "part_number"):
-                zener_toks.append(tok)
-                diode_toks.append(tok)
-            elif hint == "diode" and tok.role in ("refdes", "part_number"):
-                diode_toks.append(tok)
-            elif (
-                tok.role == "value"
-                and (hint == "polcap" or extra.get("voltage_rating") or extra.get("recovered_micro_unit"))
-            ) or (tok.role == "refdes" and hint == "cap"):
-                polcap_toks.append(tok)
 
     for el in elements:
         if el.comp_type not in ("polcap", "diode", "zener"):
@@ -984,120 +932,11 @@ def reconcile_diodes_and_polcaps_pixel(
         pol = el.ensure_polarity()
         pol.pixel_diode_verdict = analysis.verdict
         pol.pixel_diode_score = round(analysis.score, 2)
-
-        vis_conf = float(el.vision_conf if el.vision_conf is not None else el.confidence)
-
-        # Nearby OCR context (strictly optional tie-breaker)
-        d_zener_tok = min((_el_tok_dist(el, t) for t in zener_toks), default=1e9)
-        d_diode_tok = min((_el_tok_dist(el, t) for t in diode_toks), default=1e9)
-        d_pol_tok = min((_el_tok_dist(el, t) for t in polcap_toks), default=1e9)
-
-        # --- Case A: Misclassified `polcap` that is unmistakably a solid/hollow diode or Zener ---
-        if el.comp_type == "polcap":
-            if analysis.verdict in ("diode", "zener") and analysis.cathode_dir is not None:
-                # Extra guard if a strong electrolytic token sits right on top of this element
-                # while no diode token is nearby
-                strong_pixel_diode = (
-                    (analysis.is_hollow_triangle and analysis.score >= 2.95)
-                    or (
-                        (not analysis.has_zero_gap)
-                        and analysis.score >= 2.85
-                        and analysis.corr >= 0.945
-                        and analysis.mae <= 0.06
-                        and analysis.pinch_tot <= 0.54
-                        and analysis.tri_fill >= 0.93
-                        and analysis.asymmetry >= 0.55
-                    )
-                    or (
-                        analysis.has_zener_wings
-                        and (not analysis.has_zero_gap)
-                        and analysis.score >= 3.00
-                        and analysis.corr >= 0.95
-                        and analysis.mae <= 0.05
-                        and analysis.pinch_sym <= 0.46
-                        and analysis.tri_fill >= 0.93
-                    )
-                    or (
-                        (not analysis.has_zero_gap)
-                        and analysis.pinch_sym <= 0.32
-                        and analysis.tri_fill >= 0.96
-                        and analysis.corr >= 0.990
-                        and analysis.mae <= 0.028
-                        and analysis.score >= 3.55
-                    )
-                )
-                allow_flip = strong_pixel_diode or (d_diode_tok <= 85.0 and d_diode_tok < d_pol_tok)
-                if allow_flip and not (d_pol_tok <= 28.0 and d_diode_tok > 85.0 and analysis.score < 3.15):
-                    new_type = analysis.verdict
-                    if new_type == "diode" and d_zener_tok <= 85.0 and d_zener_tok <= d_diode_tok + 4.0:
-                        new_type = "zener"
-                    lbl = el.ensure_labels()
-                    if lbl.type_refined_from is None:
-                        lbl.type_refined_from = "polcap"
-                    pol.pixel_verified_diode = True
-                    el.comp_type = new_type
-                    el.rotation = cathode_dir_to_rotation(new_type, analysis.cathode_dir)
-                    el.pins = build_diode_pins(
-                        el.bbox,
-                        analysis.cathode_dir,
-                        wire_center_coord=analysis.wire_center_global,
-                    )
-                    if new_type == "zener":
-                        stats["polcap_to_zener"] += 1
-                    else:
-                        stats["polcap_to_diode"] += 1
-            continue
-
-        # --- Case B: Existing `diode` / `zener` polarity & subtype verification ---
-        if analysis.verdict in ("diode", "zener") and analysis.cathode_dir is not None:
-            # Verify whether a 'diode' has crisp opposing Zener wings!
-            target_type = el.comp_type
-            has_plain_diode_pn = False
-            if el.part_number:
-                from ..ocr.classify import classify_text_token
-
-                pn_hint = classify_text_token(el.part_number).get("comp_hint")
-                if pn_hint == "diode":
-                    has_plain_diode_pn = True
-                elif pn_hint == "zener":
-                    target_type = "zener"
-
-            if (
-                target_type == "diode"
-                and analysis.has_zener_wings
-                and analysis.zener_wing_score >= 1.15
-                and not has_plain_diode_pn
-            ):
-                lbl = el.ensure_labels()
-                if lbl.type_refined_from is None:
-                    lbl.type_refined_from = "diode"
-                target_type = "zener"
-                stats["diode_to_zener"] += 1
-
-            el.comp_type = target_type
-            new_rot = cathode_dir_to_rotation(target_type, analysis.cathode_dir)
-            if new_rot != el.rotation:
-                pol.rotation_corrected_from = el.rotation
-                el.rotation = new_rot
-                stats["polarity_fixed"] += 1
-            el.pins = build_diode_pins(
-                el.bbox,
-                analysis.cathode_dir,
-                wire_center_coord=analysis.wire_center_global,
-            )
-            pol.pixel_verified_diode = True
-
-        # --- Case C: Low-conf vision `diode`/`zener` that is unmistakably a parallel-plate polcap ---
-        elif (
-            analysis.verdict == "polcap"
-            and vis_conf < 0.65
-            and d_diode_tok > 64.0
-            and (analysis.has_zero_gap or d_pol_tok <= 64.0)
+        if (
+            el.comp_type in ("diode", "zener")
+            and analysis.verdict in ("diode", "zener")
+            and analysis.cathode_dir is not None
         ):
-            lbl = el.ensure_labels()
-            if lbl.type_refined_from is None:
-                lbl.type_refined_from = el.comp_type
-            el.comp_type = "polcap"
-            stats["diode_to_polcap"] += 1
+            pol.pixel_verified_diode = True
 
     return stats
