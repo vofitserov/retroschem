@@ -1,18 +1,18 @@
 """
 Crossing-Aware Soft-Cost Wire Graph Tracer & Corridor-Guided CAD Router Facade.
 
-Public facade over the wire-tracing & schematic-routing modules:
-  - `wire_schema.py`: canonical dataclasses (`TraceSegment`, `TracedJunction`,
-    `TracedCrossing`, `PinTouch`, `GraphTraceResult`), component body masks,
-    `WireCostField`, and analytical soft-cost field builder.
-  - `wire_tracer.py`: soft-cost 2-layer (H/V + Diag) pin-seeded graph tracer
-    with automatic neural `wire_field.onnx` cost-field fusion.
-  - `grid_placement.py`: component orientation & pin-to-touch binding, wire-track
-    alignment, pin-collision resolution, `_GridWireIndex`, `_ElbowStraightener`,
+Public backward-compatible facade over the wire-tracing & schematic-routing modules:
+  - ``backend/recognition/wires/``: canonical wire schema dataclasses
+    (``TraceSegment``, ``TracedJunction``, ``TracedCrossing``, ``PinTouch``,
+    ``GraphTraceResult``, ``WireCostField``), component body masks, H/V crossing
+    priors, Stage-1 analytical soft-cost field builder, and soft-cost 2-layer
+    pin-seeded graph tracer (``trace_pin_connectivity``).
+  - ``grid_placement.py``: component orientation & pin-to-touch binding, wire-track
+    alignment, pin-collision resolution, ``_GridWireIndex``, ``_ElbowStraightener``,
     clean junction emission, and net labeling.
-  - `grid_router.py`: corridor-guided 2-layer orthogonal Steiner A* CAD router
+  - ``grid_router.py``: corridor-guided 2-layer orthogonal Steiner A* CAD router
     with bounded PathFinder rip-up-and-reroute and zero-short verification.
-  - `ic_geometry.py`: grid-aligned multi-pin IC/op-amp synthesis & obstacle clipping.
+  - ``ic_geometry.py``: grid-aligned multi-pin IC/op-amp synthesis & obstacle clipping.
 """
 
 from __future__ import annotations
@@ -23,6 +23,25 @@ import numpy as np
 
 from ..common.geometry import UnionFind
 from ..models import ComponentModel, JunctionModel, NetLabelModel, WireModel
+from ..recognition.wires.analytical_cost import build_analytical_wire_cost_field
+from ..recognition.wires.body_masks import (
+    _CroppedMask,
+    _build_comp_owner_image,
+    _build_component_body_masks,
+)
+from ..recognition.wires.hv_graph import _extract_runs_from_axis_mask
+from ..recognition.wires.schema import (
+    GraphTraceResult,
+    PinTouch,
+    TraceSegment,
+    TracedCrossing,
+    TracedJunction,
+    WireCostField,
+    _POLARIZED_2PIN_TYPES,
+    _SYMMETRIC_2PIN_TYPES,
+    _TRANSISTOR_TYPES,
+)
+from ..recognition.wires.tracer import trace_pin_connectivity as _trace_pin_connectivity
 from .grid_placement import (
     _ElbowStraightener,
     _GridWireIndex,
@@ -51,25 +70,6 @@ from .magnetic_grouping import (
     attach_extra_ind_spine_taps,
 )
 from .schema import AnnotatedTextToken, DetectedElement, VectorGraph
-from .wire_schema import (
-    GraphTraceResult,
-    PinTouch,
-    TraceSegment,
-    TracedCrossing,
-    TracedJunction,
-    WireCostField,
-    _CroppedMask,
-    _POLARIZED_2PIN_TYPES,
-    _SYMMETRIC_2PIN_TYPES,
-    _TRANSISTOR_TYPES,
-    _build_component_body_masks,
-    _extract_runs_from_axis_mask,
-    build_analytical_wire_cost_field,
-)
-from .wire_tracer import (
-    _build_comp_owner_image,
-    trace_pin_connectivity as _trace_pin_connectivity,
-)
 
 
 def trace_pin_connectivity(
@@ -94,10 +94,8 @@ def trace_pin_connectivity(
     cost_field: Optional[WireCostField] = None,
     detect_dotted_fn: Optional[Callable[..., Any]] = None,
 ) -> GraphTraceResult:
-    """
-    Crossing-aware planar wire connectivity tracer operating directly in working
-    image coordinates via `wire_tracer.trace_pin_connectivity` + neural
-    `wire_field.onnx` hybrid cost field.
+    """Crossing-aware planar wire connectivity tracer operating in working image coordinates
+    via ``backend.recognition.wires.tracer.trace_pin_connectivity``.
     """
     return _trace_pin_connectivity(
         no_text_bin=no_text_bin,
@@ -132,9 +130,8 @@ def project_trace_to_schematic_grid(
     *,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """
-    Project a traced `GraphTraceResult` onto the LTspice 16-unit schematic grid
-    via the Corridor-Guided Orthogonal Steiner A* Router (`grid_router`).
+    """Project a traced ``GraphTraceResult`` onto the LTspice 16-unit schematic grid
+    via the Corridor-Guided Orthogonal Steiner A* Router (``grid_router``).
     """
     return _project_trace_to_schematic_grid(
         trace=trace,
@@ -171,8 +168,7 @@ def trace_and_project_schematic_topology(
     dotted_counts: Optional[Dict[str, int]] = None,
     cost_field: Optional[WireCostField] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel], GraphTraceResult]:
-    """
-    Run crossing-aware wire graph tracing and project onto the LTspice 16-unit
+    """Run crossing-aware wire graph tracing and project onto the LTspice 16-unit
     schematic grid with strict topology-preservation and zero-short guarantees.
     """
     all_elements = list(comp_elements) + list(gnd_elements)
