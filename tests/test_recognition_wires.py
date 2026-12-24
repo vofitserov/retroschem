@@ -18,6 +18,7 @@ import pytest
 
 from backend.recognition import wires as wires_pkg
 from backend.recognition.wires import (
+    ComponentWireProfile,
     DottedDashedResult,
     GraphTraceResult,
     PinTouch,
@@ -32,10 +33,13 @@ from backend.recognition.wires import (
     empty_dotted_dashed_result,
     estimate_wire_stroke_width,
     find_2d_stipple_dot_ids,
+    get_component_wire_profile,
+    get_element_wire_profile,
     hv_graph,
     lat_to_px,
     net_naming,
     path_verifier,
+    profiles,
     px_to_lat,
     repair,
     schema,
@@ -157,6 +161,7 @@ def test_wires_package_has_expected_modules_and_strict_acyclic_dag() -> None:
     expected = {
         "__init__",
         "schema",
+        "profiles",
         "repair",
         "body_masks",
         "hv_graph",
@@ -194,13 +199,14 @@ def test_wires_package_has_expected_modules_and_strict_acyclic_dag() -> None:
 
     # Explicit layer-boundary assertions
     assert deps["schema"] == set()
+    assert deps["profiles"] == set()
     assert deps["repair"] == set()
-    assert deps["body_masks"] <= {"schema"}
+    assert deps["body_masks"] <= {"schema", "profiles"}
     assert deps["hv_graph"] <= {"schema"}
     assert deps["path_verifier"] <= {"schema"}
     assert deps["analytical_cost"] <= {"schema", "body_masks", "hv_graph"}
-    assert deps["terminal_seeding"] <= {"schema", "body_masks"}
-    assert deps["voronoi_kruskal"] <= {"schema", "path_verifier"}
+    assert deps["terminal_seeding"] <= {"schema", "profiles", "body_masks"}
+    assert deps["voronoi_kruskal"] <= {"schema", "profiles", "path_verifier"}
     assert deps["net_naming"] <= {"schema", "body_masks"}
     assert "tracer" not in deps["analytical_cost"]
     assert "tracer" not in deps["voronoi_kruskal"]
@@ -307,6 +313,35 @@ def test_wires_package_schema_slimness_and_retired_facades() -> None:
 # ---------------------------------------------------------------------------
 # 3. Modular Component & End-to-End Wire Tracing Tests
 # ---------------------------------------------------------------------------
+
+
+def test_component_wire_profile_registry_and_geometry_rules() -> None:
+    assert wires_pkg.ComponentWireProfile is ComponentWireProfile is profiles.ComponentWireProfile
+    assert wires_pkg.get_component_wire_profile is get_component_wire_profile
+    assert wires_pkg.get_element_wire_profile is get_element_wire_profile
+
+    res_p = get_component_wire_profile("res")
+    assert res_p.body_shape == "axial" and res_p.register_two_pin_orientation is True
+    assert res_p.compute_kp_transverse_max_half(60.0) == 20
+    assert res_p.compute_diag_zone_pad(40, 20) is None
+
+    cap_p = get_component_wire_profile("polcap")
+    assert cap_p.body_shape == "capacitor" and cap_p.compute_plate_expand_max_ext(3.0) == 8
+
+    tx_p = get_component_wire_profile("npn")
+    assert tx_p.is_transistor and tx_p.body_shape == "round" and tx_p.rim_roi_pad == 12
+    assert tx_p.compute_diag_zone_pad(70, 70) == 10
+
+    diode_p = get_component_wire_profile("diode")
+    assert diode_p.compute_diag_zone_pad(36, 36, is_diagonal=False) is None
+    assert diode_p.compute_diag_zone_pad(36, 36, is_diagonal=True) == 14
+
+    ic_p = get_component_wire_profile("ic")
+    assert ic_p.body_shape == "ic_box" and ic_p.rim_roi_pad == 18 and ic_p.compute_direct_bridge_max_snap(200, 100) == 16.0
+    assert get_component_wire_profile("gnd").is_ground
+    assert get_component_wire_profile("ext_port").is_ext_port
+    assert get_component_wire_profile("ext_port").compute_fallback_body_rect(10, 10, 20, 20, 200, 200) is None
+    assert get_component_wire_profile("res").compute_fallback_body_rect(10, 20, 50, 20, 200, 200) == (15, 22, 55, 38)
 
 
 def test_schema_lattice_coordinate_helpers() -> None:

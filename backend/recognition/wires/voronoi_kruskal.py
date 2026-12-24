@@ -1,7 +1,7 @@
 """Sparse 2-layer CSR graph builder, two-pass Voronoi Dijkstra, path-verified Kruskal MST,
 boundary pinch bridge, and degree-0 pin rescue.
 
-Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema`` and ``path_verifier``.
+Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema``, ``profiles``, and ``path_verifier``.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from scipy.sparse.csgraph import dijkstra
 from backend.recognition.core.types import Element
 
 from .path_verifier import _verify_candidate_path
+from .profiles import get_element_wire_profile
 from .schema import (
     WireCostField,
     _DIR_VECS,
@@ -409,7 +410,7 @@ def _pair_allowed(ta: _Terminal, tb: _Terminal, dup_pin_r: float) -> bool:
     return True
 
 
-def _apply_direct_bridge(
+def _resolve_direct_bridge_target(
     ta_b: _Terminal,
     other_ci: int,
     other_x: float,
@@ -419,25 +420,18 @@ def _apply_direct_bridge(
     lg: _LatticeGraph,
     cf: WireCostField,
     uf: _IntUnionFind,
-    term_connected: Set[int],
-    accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]],
-    stats: Dict[str, int],
     two_pin_comp_ids: Optional[Set[int]],
     comp_elements: Optional[Sequence[Element]],
-) -> bool:
-    """Snap a verified direct inter-component touch onto the nearest compatible terminal/port."""
+) -> Optional[_Terminal]:
+    """Select or synthesize the best target terminal on ``other_ci`` for a direct bridge."""
     lh, lw = cf.shape
-    el_b = (
-        comp_elements[other_ci]
-        if (comp_elements is not None and 0 <= other_ci < len(comp_elements))
-        else None
-    )
+    el_b = comp_elements[other_ci] if (comp_elements is not None and 0 <= other_ci < len(comp_elements)) else None
     b_is_2pin = bool(two_pin_comp_ids and other_ci in two_pin_comp_ids)
-    b_is_multi = bool(el_b is not None and el_b.comp_type in ("ic", "opamp", "opamp2"))
-    if el_b is not None and not b_is_multi:
-        max_snap_d = max(24.0, min(34.0, 0.58 * float(max(el_b.bbox[2], el_b.bbox[3]))))
-    else:
-        max_snap_d = 16.0
+    max_snap_d = (
+        get_element_wire_profile(el_b).compute_direct_bridge_max_snap(el_b.bbox[2], el_b.bbox[3])
+        if el_b is not None
+        else 16.0
+    )
 
     cands_b = [cand for cand in terminals if cand.comp_idx == other_ci]
     want_side = _OPP_SIDE.get(str(ta_b.side or "").upper())
@@ -457,10 +451,12 @@ def _apply_direct_bridge(
         if cand.from_keypoint:
             sc -= 2.0
         if sc < best_score:
-            best_score = sc
-            best_tb = cand
+            best_score, best_tb = sc, cand
 
-    if best_tb is None and el_b is not None and el_b.pins:
+    if best_tb is not None:
+        return best_tb
+
+    if el_b is not None and el_b.pins:
         best_port = None
         best_psc = 1e9
         for p_b in el_b.pins:
@@ -476,55 +472,64 @@ def _apply_direct_bridge(
             elif ta_b.side and p_side == str(ta_b.side).upper() and b_is_2pin:
                 psc += 12.0
             if psc < best_psc:
-                best_psc = psc
-                best_port = p_b
+                best_psc, best_port = psc, p_b
         if best_port is not None:
             px_b, py_b = float(best_port.x), float(best_port.y)
             r_b, c_b = px_to_lat(px_b, py_b, cf.stride, lh, lw)
-            best_tb = _Terminal(
-                tid=len(terminals),
-                kind="pin",
-                x=px_b,
-                y=py_b,
+            tb_new = _Terminal(
+                tid=len(terminals), kind="pin", x=px_b, y=py_b,
                 seed_cells=[(r_b, c_b)] if lg.cell_id[r_b, c_b] >= 0 else [],
-                comp_idx=other_ci,
-                port_name=best_port.name,
-                side=best_port.side,
-                dist=d_steps,
-                from_keypoint=(best_port.source == "vision"),
+                comp_idx=other_ci, port_name=best_port.name, side=best_port.side,
+                dist=d_steps, from_keypoint=(best_port.source == "vision"),
             )
-            terminals.append(best_tb)
-            uf.add(best_tb.tid)
+            terminals.append(tb_new)
+            uf.add(tb_new.tid)
+            return tb_new
 
-    if best_tb is None:
-        if b_is_2pin and len(cands_b) >= 2:
-            return False
-        r_b, c_b = px_to_lat(other_x, other_y, cf.stride, lh, lw)
-        best_tb = _Terminal(
-            tid=len(terminals),
-            kind="pin",
-            x=other_x,
-            y=other_y,
-            seed_cells=[(r_b, c_b)] if lg.cell_id[r_b, c_b] >= 0 else [],
-            comp_idx=other_ci,
-            port_name=None,
-            side=None,
-            dist=d_steps,
-            from_keypoint=False,
-        )
-        terminals.append(best_tb)
-        uf.add(best_tb.tid)
+    if b_is_2pin and len(cands_b) >= 2:
+        return None
+    r_b, c_b = px_to_lat(other_x, other_y, cf.stride, lh, lw)
+    tb_fb = _Terminal(
+        tid=len(terminals), kind="pin", x=other_x, y=other_y,
+        seed_cells=[(r_b, c_b)] if lg.cell_id[r_b, c_b] >= 0 else [],
+        comp_idx=other_ci, port_name=None, side=None, dist=d_steps, from_keypoint=False,
+    )
+    terminals.append(tb_fb)
+    uf.add(tb_fb.tid)
+    return tb_fb
 
-    if uf.find(ta_b.tid) != uf.find(best_tb.tid):
-        uf.union(ta_b.tid, best_tb.tid)
-        term_connected.add(ta_b.tid)
-        term_connected.add(best_tb.tid)
-        r0, c0 = px_to_lat(ta_b.x, ta_b.y, cf.stride, lh, lw)
-        r1, c1 = px_to_lat(best_tb.x, best_tb.y, cf.stride, lh, lw)
-        accepted_paths.append((ta_b.tid, best_tb.tid, [(r0, c0, 0), (r1, c1, 0)]))
-        stats["direct_bridges"] += 1
-        return True
-    return False
+
+def _apply_direct_bridge(
+    ta_b: _Terminal,
+    other_ci: int,
+    other_x: float,
+    other_y: float,
+    d_steps: int,
+    terminals: List[_Terminal],
+    lg: _LatticeGraph,
+    cf: WireCostField,
+    uf: _IntUnionFind,
+    term_connected: Set[int],
+    accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]],
+    stats: Dict[str, int],
+    two_pin_comp_ids: Optional[Set[int]],
+    comp_elements: Optional[Sequence[Element]],
+) -> bool:
+    """Snap a verified direct inter-component touch onto the nearest compatible terminal/port."""
+    best_tb = _resolve_direct_bridge_target(
+        ta_b, other_ci, other_x, other_y, d_steps, terminals, lg, cf, uf, two_pin_comp_ids, comp_elements
+    )
+    if best_tb is None or uf.find(ta_b.tid) == uf.find(best_tb.tid):
+        return False
+    lh, lw = cf.shape
+    uf.union(ta_b.tid, best_tb.tid)
+    term_connected.add(ta_b.tid)
+    term_connected.add(best_tb.tid)
+    r0, c0 = px_to_lat(ta_b.x, ta_b.y, cf.stride, lh, lw)
+    r1, c1 = px_to_lat(best_tb.x, best_tb.y, cf.stride, lh, lw)
+    accepted_paths.append((ta_b.tid, best_tb.tid, [(r0, c0, 0), (r1, c1, 0)]))
+    stats["direct_bridges"] += 1
+    return True
 
 
 def _merge_same_cell_seeds(
@@ -647,24 +652,14 @@ def _run_pass1_pure_ink(
     return pred1, owner1
 
 
-def _run_pass2_soft_bridge(
+def _collect_pass2_seed_map(
     terminals: Sequence[_Terminal],
-    pin_seed_nodes: Set[int],
-    pin_seed_side: Dict[int, Optional[str]],
+    accepted_paths: Sequence[Tuple[int, int, List[Tuple[int, int, int]]]],
     lg: _LatticeGraph,
-    cf: WireCostField,
-    comp_owner: np.ndarray,
-    stroke_w: float,
-    two_pin_comp_ids: Optional[Set[int]],
     uf: _IntUnionFind,
-    term_connected: Set[int],
-    accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]],
-    stats: Dict[str, int],
-) -> Tuple[Dict[int, int], Dict[int, Set[int]]]:
-    """Pass 2: Net-seeded soft-bridge Voronoi (OCR bridges + narrow fade halo)."""
-    lh, lw = cf.shape
+) -> Tuple[Dict[int, int], Dict[int, int], Dict[int, Set[int]]]:
+    """Collect net-root seed map, representative terminal IDs, and component sets for Pass 2."""
     n_cells = lg.n_cells
-    n_nodes = 2 * n_cells
     seed_to_root2: Dict[int, int] = {}
     root_to_rep_tid: Dict[int, int] = {}
     root_to_comps: Dict[int, Set[int]] = defaultdict(set)
@@ -688,16 +683,33 @@ def _run_pass2_soft_bridge(
             gn = cid if lay == 0 else cid + n_cells
             if gn not in seed_to_root2:
                 seed_to_root2[gn] = r_p
+    return seed_to_root2, root_to_rep_tid, root_to_comps
+
+
+def _run_pass2_soft_bridge(
+    terminals: Sequence[_Terminal],
+    pin_seed_nodes: Set[int],
+    pin_seed_side: Dict[int, Optional[str]],
+    lg: _LatticeGraph,
+    cf: WireCostField,
+    comp_owner: np.ndarray,
+    stroke_w: float,
+    two_pin_comp_ids: Optional[Set[int]],
+    uf: _IntUnionFind,
+    term_connected: Set[int],
+    accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]],
+    stats: Dict[str, int],
+) -> Tuple[Dict[int, int], Dict[int, Set[int]]]:
+    """Pass 2: Net-seeded soft-bridge Voronoi (OCR bridges + narrow fade halo)."""
+    lh, lw = cf.shape
+    n_cells = lg.n_cells
+    n_nodes = 2 * n_cells
+    seed_to_root2, root_to_rep_tid, root_to_comps = _collect_pass2_seed_map(terminals, accepted_paths, lg, uf)
 
     seed_nodes_2 = np.array(sorted(seed_to_root2.keys()), dtype=np.int32)
     max_cost_soft = max(480.0, float(max(lh, lw)) * 1.5)
     dist2, pred2, src2 = dijkstra(
-        lg.g_full,
-        directed=False,
-        indices=seed_nodes_2,
-        return_predecessors=True,
-        min_only=True,
-        limit=max_cost_soft,
+        lg.g_full, directed=False, indices=seed_nodes_2, return_predecessors=True, min_only=True, limit=max_cost_soft
     )
     node_to_root_lut = np.full(n_nodes, -1, dtype=np.int32)
     for gn, r_id in seed_to_root2.items():
@@ -718,9 +730,7 @@ def _run_pass2_soft_bridge(
         cb_set = root_to_comps.get(rb_id, set())
         if len(ca_set) == 1 and ca_set == cb_set:
             only_c = next(iter(ca_set))
-            if two_pin_comp_ids and only_c in two_pin_comp_ids:
-                continue
-            if not _pair_allowed(ta, tb, dup_pin_r):
+            if (two_pin_comp_ids and only_c in two_pin_comp_ids) or not _pair_allowed(ta, tb, dup_pin_r):
                 continue
         cid_u = u if u < n_cells else u - n_cells
         rkey = (min(ra_id, rb_id), max(ra_id, rb_id), int(lg.cell_r[cid_u]) // 4, int(lg.cell_c[cid_u]) // 4)
@@ -732,13 +742,7 @@ def _run_pass2_soft_bridge(
         rcl_path = _nodes_to_rcl(node_path, lg)
         own_c = set(root_to_comps.get(ra_id, ())) | set(root_to_comps.get(rb_id, ()))
         if _verify_candidate_path(
-            rcl_path,
-            cf,
-            comp_owner,
-            own_c,
-            stroke_w,
-            allow_ocr_bridge=True,
-            max_fade_gap=max_gap_p2,
+            rcl_path, cf, comp_owner, own_c, stroke_w, allow_ocr_bridge=True, max_fade_gap=max_gap_p2,
             min_support=0.55,
             endpoint_is_pin=(node_path[0] in pin_seed_nodes, node_path[-1] in pin_seed_nodes),
             endpoint_sides=(pin_seed_side.get(node_path[0]), pin_seed_side.get(node_path[-1])),
@@ -752,6 +756,99 @@ def _run_pass2_soft_bridge(
             rejected_p2.add(rkey)
 
     return root_to_rep_tid, root_to_comps
+
+
+def _build_pass1_pure_root_grids(
+    owner1: np.ndarray,
+    lg: _LatticeGraph,
+    cf: WireCostField,
+    no_sw_b: np.ndarray,
+    uf: _IntUnionFind,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Map Pass-1 active cells to single-net root IDs and representative graph nodes."""
+    lh, lw = cf.shape
+    n_cells = lg.n_cells
+    pure_root = np.full((lh, lw), -1, dtype=np.int32)
+    pure_node = np.full((lh, lw), -1, dtype=np.int32)
+    for cid_b in range(n_cells):
+        rb_i, cb_i = int(lg.cell_r[cid_b]), int(lg.cell_c[cid_b])
+        if no_sw_b[rb_i, cb_i] or cf.ink_support[rb_i, cb_i] < 0.35:
+            continue
+        t0_b, t1_b = int(owner1[cid_b]), int(owner1[cid_b + n_cells])
+        if t0_b >= 0 and t1_b >= 0:
+            r0_b, r1_b = uf.find(t0_b), uf.find(t1_b)
+            if r0_b == r1_b:
+                pure_root[rb_i, cb_i] = r0_b
+                pure_node[rb_i, cb_i] = cid_b
+        elif t0_b >= 0:
+            pure_root[rb_i, cb_i] = uf.find(t0_b)
+            pure_node[rb_i, cb_i] = cid_b
+        elif t1_b >= 0:
+            pure_root[rb_i, cb_i] = uf.find(t1_b)
+            pure_node[rb_i, cb_i] = cid_b + n_cells
+    return pure_root, pure_node
+
+
+def _pinch_cells_connected_in_pixels(
+    rb_i: int,
+    cb_i: int,
+    r1_c: int,
+    c1_c: int,
+    r2_c: int,
+    c2_c: int,
+    st_px: int,
+    h: int,
+    w: int,
+    comp_owner: np.ndarray,
+    blk_px_b: np.ndarray,
+    ink_px_b: np.ndarray,
+) -> bool:
+    """Verify exact pixel-level 8-connectivity strictly outside component bodies across a pinched cell."""
+    y0_p = min(rb_i, r1_c, r2_c) * st_px
+    y1_p = min(h, (max(rb_i, r1_c, r2_c) + 1) * st_px)
+    x0_p = min(cb_i, c1_c, c2_c) * st_px
+    x1_p = min(w, (max(cb_i, c1_c, c2_c) + 1) * st_px)
+    pm = (
+        (comp_owner[y0_p:y1_p, x0_p:x1_p] == -1)
+        & (~blk_px_b[y0_p:y1_p, x0_p:x1_p])
+        & (ink_px_b[y0_p:y1_p, x0_p:x1_p] >= 0.45)
+    )
+    if not np.any(pm):
+        return False
+    _, lbl_pm = cv2.connectedComponents(pm.astype(np.uint8), connectivity=8)
+    l1_set = {
+        int(v)
+        for v in np.unique(
+            lbl_pm[r1_c * st_px - y0_p : min(h, (r1_c + 1) * st_px) - y0_p,
+                   c1_c * st_px - x0_p : min(w, (c1_c + 1) * st_px) - x0_p]
+        )
+        if v > 0
+    }
+    if not l1_set:
+        return False
+    l2_set = {
+        int(v)
+        for v in np.unique(
+            lbl_pm[r2_c * st_px - y0_p : min(h, (r2_c + 1) * st_px) - y0_p,
+                   c2_c * st_px - x0_p : min(w, (c2_c + 1) * st_px) - x0_p]
+        )
+        if v > 0
+    }
+    return bool(l1_set & l2_set)
+
+
+def _chain_predecessors(u_start: int, pred: np.ndarray) -> List[int]:
+    ch: List[int] = [u_start]
+    cur_n = u_start
+    seen_n = {u_start}
+    while True:
+        p_n = int(pred[cur_n])
+        if p_n < 0 or p_n in seen_n:
+            break
+        ch.append(p_n)
+        seen_n.add(p_n)
+        cur_n = p_n
+    return ch
 
 
 def _run_pass2b_pinch_bridge(
@@ -772,29 +869,8 @@ def _run_pass2b_pinch_bridge(
         return
     lh, lw = cf.shape
     h, w = cf.origin_hw
-    n_cells = lg.n_cells
     no_sw_b = (cf.p_cross >= 0.5) & (cf.p_junc < 0.5)
-    pure_root = np.full((lh, lw), -1, dtype=np.int32)
-    pure_node = np.full((lh, lw), -1, dtype=np.int32)
-
-    for cid_b in range(n_cells):
-        rb_i = int(lg.cell_r[cid_b])
-        cb_i = int(lg.cell_c[cid_b])
-        if no_sw_b[rb_i, cb_i] or cf.ink_support[rb_i, cb_i] < 0.35:
-            continue
-        t0_b = int(owner1[cid_b])
-        t1_b = int(owner1[cid_b + n_cells])
-        if t0_b >= 0 and t1_b >= 0:
-            r0_b, r1_b = uf.find(t0_b), uf.find(t1_b)
-            if r0_b == r1_b:
-                pure_root[rb_i, cb_i] = r0_b
-                pure_node[rb_i, cb_i] = cid_b
-        elif t0_b >= 0:
-            pure_root[rb_i, cb_i] = uf.find(t0_b)
-            pure_node[rb_i, cb_i] = cid_b
-        elif t1_b >= 0:
-            pure_root[rb_i, cb_i] = uf.find(t1_b)
-            pure_node[rb_i, cb_i] = cid_b + n_cells
+    pure_root, pure_node = _build_pass1_pure_root_grids(owner1, lg, cf, no_sw_b, uf)
 
     blk_lat = cf.blocked_lat if cf.blocked_lat is not None else np.zeros((lh, lw), dtype=np.bool_)
     body_cand = cf.comp_body_lat & (~blk_lat) & (~no_sw_b)
@@ -804,99 +880,155 @@ def _run_pass2b_pinch_bridge(
     body_cand[:, -1] = False
 
     pinch_pairs = (
-        ((-1, 0), (0, 1)),
-        ((-1, 0), (0, -1)),
-        ((1, 0), (0, 1)),
-        ((1, 0), (0, -1)),
-        ((-1, 0), (1, 0)),
-        ((0, -1), (0, 1)),
+        ((-1, 0), (0, 1)), ((-1, 0), (0, -1)), ((1, 0), (0, 1)),
+        ((1, 0), (0, -1)), ((-1, 0), (1, 0)), ((0, -1), (0, 1)),
     )
     p2b_root_comps: Dict[int, Set[int]] = defaultdict(set)
     for t_p2b in terminals:
         if t_p2b.comp_idx >= 0:
             p2b_root_comps[uf.find(t_p2b.tid)].add(t_p2b.comp_idx)
 
-    st_px = cf.stride
-    ink_px_b = cf.ink_px
-    blk_px_b = cf.blocked_px
     brs, bcs = np.nonzero(body_cand)
-
-    def _chain_to_seed(u_start: int) -> List[int]:
-        ch: List[int] = [u_start]
-        cur_n = u_start
-        seen_n = {u_start}
-        while True:
-            p_n = int(pred1[cur_n])
-            if p_n < 0 or p_n in seen_n:
-                break
-            ch.append(p_n)
-            seen_n.add(p_n)
-            cur_n = p_n
-        return ch
-
     for rb_i, cb_i in zip(brs.tolist(), bcs.tolist()):
-        n_roots = (
-            int(pure_root[rb_i - 1, cb_i]),
-            int(pure_root[rb_i + 1, cb_i]),
-            int(pure_root[rb_i, cb_i - 1]),
-            int(pure_root[rb_i, cb_i + 1]),
-        )
-        pos_roots = {nr for nr in n_roots if nr >= 0}
+        pos_roots = {
+            nr for nr in (
+                int(pure_root[rb_i - 1, cb_i]), int(pure_root[rb_i + 1, cb_i]),
+                int(pure_root[rb_i, cb_i - 1]), int(pure_root[rb_i, cb_i + 1]),
+            ) if nr >= 0
+        }
         if len(pos_roots) < 2:
             continue
         for (dr1, dc1), (dr2, dc2) in pinch_pairs:
-            r1_c, c1_c = rb_i + dr1, cb_i + dc1
-            r2_c, c2_c = rb_i + dr2, cb_i + dc2
-            raw1 = int(pure_root[r1_c, c1_c])
-            raw2 = int(pure_root[r2_c, c2_c])
+            r1_c, c1_c, r2_c, c2_c = rb_i + dr1, cb_i + dc1, rb_i + dr2, cb_i + dc2
+            raw1, raw2 = int(pure_root[r1_c, c1_c]), int(pure_root[r2_c, c2_c])
             if raw1 < 0 or raw2 < 0:
                 continue
             ra_b, rb_b = uf.find(raw1), uf.find(raw2)
             if ra_b == rb_b:
                 continue
-            ca_b = p2b_root_comps.get(ra_b, set())
-            cb_b = p2b_root_comps.get(rb_b, set())
-            if len(ca_b) == 1 and ca_b == cb_b:
-                only_cb = next(iter(ca_b))
-                if two_pin_comp_ids and only_cb in two_pin_comp_ids:
-                    continue
-            y0_p = min(rb_i, r1_c, r2_c) * st_px
-            y1_p = min(h, (max(rb_i, r1_c, r2_c) + 1) * st_px)
-            x0_p = min(cb_i, c1_c, c2_c) * st_px
-            x1_p = min(w, (max(cb_i, c1_c, c2_c) + 1) * st_px)
-            pm = (
-                (comp_owner[y0_p:y1_p, x0_p:x1_p] == -1)
-                & (~blk_px_b[y0_p:y1_p, x0_p:x1_p])
-                & (ink_px_b[y0_p:y1_p, x0_p:x1_p] >= 0.45)
-            )
-            if not np.any(pm):
+            ca_b, cb_b = p2b_root_comps.get(ra_b, set()), p2b_root_comps.get(rb_b, set())
+            if len(ca_b) == 1 and ca_b == cb_b and two_pin_comp_ids and next(iter(ca_b)) in two_pin_comp_ids:
                 continue
-            _, lbl_pm = cv2.connectedComponents(pm.astype(np.uint8), connectivity=8)
-            ry1a, ry1b = r1_c * st_px - y0_p, min(h, (r1_c + 1) * st_px) - y0_p
-            rx1a, rx1b = c1_c * st_px - x0_p, min(w, (c1_c + 1) * st_px) - x0_p
-            ry2a, ry2b = r2_c * st_px - y0_p, min(h, (r2_c + 1) * st_px) - y0_p
-            rx2a, rx2b = c2_c * st_px - x0_p, min(w, (c2_c + 1) * st_px) - x0_p
-            l1_set = set(int(v) for v in np.unique(lbl_pm[ry1a:ry1b, rx1a:rx1b]) if v > 0)
-            if not l1_set:
+            if not _pinch_cells_connected_in_pixels(
+                rb_i, cb_i, r1_c, c1_c, r2_c, c2_c, cf.stride, h, w, comp_owner, cf.blocked_px, cf.ink_px
+            ):
                 continue
-            l2_set = set(int(v) for v in np.unique(lbl_pm[ry2a:ry2b, rx2a:rx2b]) if v > 0)
-            if not (l1_set & l2_set):
-                continue
-            u1_n = int(pure_node[r1_c, c1_c])
-            u2_n = int(pure_node[r2_c, c2_c])
-            ch_a = _chain_to_seed(u1_n)
-            ch_b = _chain_to_seed(u2_n)
-            ta_id_b = int(owner1[u1_n])
-            tb_id_b = int(owner1[u2_n])
+            u1_n, u2_n = int(pure_node[r1_c, c1_c]), int(pure_node[r2_c, c2_c])
+            ch_a, ch_b = _chain_predecessors(u1_n, pred1), _chain_predecessors(u2_n, pred1)
+            ta_id_b, tb_id_b = int(owner1[u1_n]), int(owner1[u2_n])
             if ch_a and ch_b and ta_id_b >= 0 and tb_id_b >= 0:
                 rcl_full = _nodes_to_rcl(list(reversed(ch_a)), lg) + [(rb_i, cb_i, 0)] + _nodes_to_rcl(ch_b, lg)
                 uf.union(ta_id_b, tb_id_b)
-                new_r_b = uf.find(ta_id_b)
-                p2b_root_comps[new_r_b] = p2b_root_comps[ra_b] | p2b_root_comps[rb_b]
+                p2b_root_comps[uf.find(ta_id_b)] = p2b_root_comps[ra_b] | p2b_root_comps[rb_b]
                 term_connected.add(ta_id_b)
                 term_connected.add(tb_id_b)
                 accepted_paths.append((ta_id_b, tb_id_b, rcl_full))
                 stats["pass1_edges"] += 1
+
+
+def _build_traced_node_owner(
+    terminals: Sequence[_Terminal],
+    accepted_paths: Sequence[Tuple[int, int, List[Tuple[int, int, int]]]],
+    lg: _LatticeGraph,
+    uf: _IntUnionFind,
+) -> Dict[int, int]:
+    """Map every traced path and terminal graph node to its current net root."""
+    n_cells = lg.n_cells
+    traced_node_owner: Dict[int, int] = {}
+    for ta_id, _, rcl_p in accepted_paths:
+        r_p = uf.find(ta_id)
+        for r, c, lay in rcl_p:
+            cid = int(lg.cell_id[r, c])
+            if cid >= 0:
+                traced_node_owner[cid if lay == 0 else cid + n_cells] = r_p
+    for t in terminals:
+        r_t = uf.find(t.tid)
+        for gn in _term_graph_nodes(t, lg):
+            if gn not in traced_node_owner:
+                traced_node_owner[gn] = r_t
+    return traced_node_owner
+
+
+def _rescue_single_unconnected_pin(
+    t_pin: _Terminal,
+    r_pin: int,
+    traced_node_owner: Dict[int, int],
+    root_members: Dict[int, List[int]],
+    root_to_rep_tid: Dict[int, int],
+    root_to_comps: Dict[int, Set[int]],
+    pin_seed_nodes: Set[int],
+    pin_seed_side: Dict[int, Optional[str]],
+    lg: _LatticeGraph,
+    cf: WireCostField,
+    comp_owner: np.ndarray,
+    stroke_w: float,
+    max_gap_p2: int,
+    uf: _IntUnionFind,
+    accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]],
+    stats: Dict[str, int],
+) -> None:
+    """Run bounded local Dijkstra from one degree-0 pin and accept the best verified bridge."""
+    p_nodes = _term_graph_nodes(t_pin, lg)
+    if not p_nodes:
+        return
+    d_r, pred_r, _ = dijkstra(
+        lg.g_full, directed=False, indices=p_nodes, return_predecessors=True, min_only=True, limit=260.0
+    )
+    hit_nodes = np.nonzero(np.isfinite(d_r) & (d_r > 0.0))[0]
+    if hit_nodes.size == 0:
+        return
+    target_cands: List[Tuple[float, int, int]] = []
+    for hn in hit_nodes:
+        hn_i = int(hn)
+        own_r = traced_node_owner.get(hn_i)
+        if own_r is None:
+            continue
+        own_r_cur = uf.find(own_r)
+        if own_r_cur != r_pin:
+            target_cands.append((float(d_r[hn_i]), hn_i, own_r_cur))
+    if not target_cands:
+        return
+    target_cands.sort(key=lambda x: x[0])
+
+    n_cells = lg.n_cells
+    tried_roots: Set[int] = set()
+    for _, hn_i, tgt_r in target_cands:
+        if tgt_r in tried_roots:
+            continue
+        tried_roots.add(tgt_r)
+        if len(tried_roots) > 8:
+            break
+        path_n: List[int] = []
+        cur, hops = hn_i, 0
+        while cur >= 0 and hops < 5000:
+            path_n.append(cur)
+            nxt = int(pred_r[cur])
+            if nxt == cur or nxt < 0:
+                break
+            cur, hops = nxt, hops + 1
+        path_n.reverse()
+        if len(path_n) < 2:
+            continue
+        rcl_p = _nodes_to_rcl(path_n, lg)
+        own_c = set(root_to_comps.get(tgt_r, ()))
+        if t_pin.comp_idx >= 0:
+            own_c.add(t_pin.comp_idx)
+        if _verify_candidate_path(
+            rcl_p, cf, comp_owner, own_c, stroke_w, allow_ocr_bridge=True, max_fade_gap=max_gap_p2,
+            min_support=0.55, endpoint_is_pin=(True, path_n[-1] in pin_seed_nodes),
+            endpoint_sides=(t_pin.side, pin_seed_side.get(path_n[-1])),
+        ):
+            rep_b = root_to_rep_tid.get(tgt_r, tgt_r)
+            uf.union(t_pin.tid, rep_b)
+            new_r = uf.find(t_pin.tid)
+            root_members[new_r].append(t_pin.tid)
+            accepted_paths.append((t_pin.tid, rep_b, rcl_p))
+            for r_c, c_c, lay_c in rcl_p:
+                cid_c = int(lg.cell_id[r_c, c_c])
+                if cid_c >= 0:
+                    traced_node_owner[cid_c if lay_c == 0 else cid_c + n_cells] = new_r
+            stats["rescue_edges"] += 1
+            return
 
 
 def _run_pass3_pin_rescue(
@@ -917,99 +1049,15 @@ def _run_pass3_pin_rescue(
     stats: Dict[str, int],
 ) -> None:
     """Pass 3: bounded targeted Dijkstra rescue for still-degree-0 interior pins."""
-    n_cells = lg.n_cells
-    traced_node_owner: Dict[int, int] = {}
-    for ta_id, _, rcl_p in accepted_paths:
-        r_p = uf.find(ta_id)
-        for r, c, lay in rcl_p:
-            cid = int(lg.cell_id[r, c])
-            if cid >= 0:
-                traced_node_owner[cid if lay == 0 else cid + n_cells] = r_p
-    for t in terminals:
-        r_t = uf.find(t.tid)
-        for gn in _term_graph_nodes(t, lg):
-            if gn not in traced_node_owner:
-                traced_node_owner[gn] = r_t
-
-    rescue_limit = 260.0
+    traced_node_owner = _build_traced_node_owner(terminals, accepted_paths, lg, uf)
     for t_pin in unconn_pins[:48]:
         r_pin = uf.find(t_pin.tid)
         if len(root_members[r_pin]) > 1:
             continue
-        p_nodes = _term_graph_nodes(t_pin, lg)
-        if not p_nodes:
-            continue
-        d_r, pred_r, _ = dijkstra(
-            lg.g_full,
-            directed=False,
-            indices=p_nodes,
-            return_predecessors=True,
-            min_only=True,
-            limit=rescue_limit,
+        _rescue_single_unconnected_pin(
+            t_pin, r_pin, traced_node_owner, root_members, root_to_rep_tid, root_to_comps,
+            pin_seed_nodes, pin_seed_side, lg, cf, comp_owner, stroke_w, max_gap_p2, uf, accepted_paths, stats,
         )
-        hit_nodes = np.nonzero(np.isfinite(d_r) & (d_r > 0.0))[0]
-        if hit_nodes.size == 0:
-            continue
-        target_cands: List[Tuple[float, int, int]] = []
-        for hn in hit_nodes:
-            hn_i = int(hn)
-            own_r = traced_node_owner.get(hn_i)
-            if own_r is None:
-                continue
-            own_r_cur = uf.find(own_r)
-            if own_r_cur == r_pin:
-                continue
-            target_cands.append((float(d_r[hn_i]), hn_i, own_r_cur))
-        if not target_cands:
-            continue
-        target_cands.sort(key=lambda x: x[0])
-        tried_roots: Set[int] = set()
-        for _, hn_i, tgt_r in target_cands:
-            if tgt_r in tried_roots:
-                continue
-            tried_roots.add(tgt_r)
-            if len(tried_roots) > 8:
-                break
-            path_n: List[int] = []
-            cur = hn_i
-            hops = 0
-            while cur >= 0 and hops < 5000:
-                path_n.append(cur)
-                nxt = int(pred_r[cur])
-                if nxt == cur or nxt < 0:
-                    break
-                cur = nxt
-                hops += 1
-            path_n.reverse()
-            if len(path_n) < 2:
-                continue
-            rcl_p = _nodes_to_rcl(path_n, lg)
-            own_c = set(root_to_comps.get(tgt_r, ()))
-            if t_pin.comp_idx >= 0:
-                own_c.add(t_pin.comp_idx)
-            if _verify_candidate_path(
-                rcl_p,
-                cf,
-                comp_owner,
-                own_c,
-                stroke_w,
-                allow_ocr_bridge=True,
-                max_fade_gap=max_gap_p2,
-                min_support=0.55,
-                endpoint_is_pin=(True, path_n[-1] in pin_seed_nodes),
-                endpoint_sides=(t_pin.side, pin_seed_side.get(path_n[-1])),
-            ):
-                rep_b = root_to_rep_tid.get(tgt_r, tgt_r)
-                uf.union(t_pin.tid, rep_b)
-                new_r = uf.find(t_pin.tid)
-                root_members[new_r].append(t_pin.tid)
-                accepted_paths.append((t_pin.tid, rep_b, rcl_p))
-                for r_c, c_c, lay_c in rcl_p:
-                    cid_c = int(lg.cell_id[r_c, c_c])
-                    if cid_c >= 0:
-                        traced_node_owner[cid_c if lay_c == 0 else cid_c + n_cells] = new_r
-                stats["rescue_edges"] += 1
-                break
 
 
 def _run_pass3b_pocket_bridge(
@@ -1125,27 +1173,13 @@ def _run_voronoi_kruskal_and_rescue(
         "pass2_edges": 0,
         "rescue_edges": 0,
     }
-
     if not terminals or n_cells == 0:
         return uf, accepted_paths, stats
 
-    # Pass 0: direct inter-component bridges
     for db in direct_bridges:
         _apply_direct_bridge(
-            terminals[db.tid_a],
-            db.other_comp_idx,
-            db.other_x,
-            db.other_y,
-            db.steps,
-            terminals,
-            lg,
-            cf,
-            uf,
-            term_connected,
-            accepted_paths,
-            stats,
-            two_pin_comp_ids,
-            comp_elements,
+            terminals[db.tid_a], db.other_comp_idx, db.other_x, db.other_y, db.steps,
+            terminals, lg, cf, uf, term_connected, accepted_paths, stats, two_pin_comp_ids, comp_elements,
         )
 
     seed_to_tid, pin_seed_nodes, pin_seed_side = _merge_same_cell_seeds(
@@ -1154,51 +1188,17 @@ def _run_voronoi_kruskal_and_rescue(
     if not seed_to_tid:
         return uf, accepted_paths, stats
 
-    # Pass 1: pure-ink Voronoi + Kruskal
     pred1, owner1 = _run_pass1_pure_ink(
-        terminals,
-        seed_to_tid,
-        pin_seed_nodes,
-        pin_seed_side,
-        lg,
-        cf,
-        comp_owner,
-        stroke_w,
-        uf,
-        term_connected,
-        accepted_paths,
-        stats,
+        terminals, seed_to_tid, pin_seed_nodes, pin_seed_side, lg, cf, comp_owner,
+        stroke_w, uf, term_connected, accepted_paths, stats,
     )
-
-    # Pass 2: net-seeded soft-bridge Voronoi
     root_to_rep_tid, root_to_comps = _run_pass2_soft_bridge(
-        terminals,
-        pin_seed_nodes,
-        pin_seed_side,
-        lg,
-        cf,
-        comp_owner,
-        stroke_w,
-        two_pin_comp_ids,
-        uf,
-        term_connected,
-        accepted_paths,
-        stats,
+        terminals, pin_seed_nodes, pin_seed_side, lg, cf, comp_owner, stroke_w,
+        two_pin_comp_ids, uf, term_connected, accepted_paths, stats,
     )
-
-    # Pass 2b: pixel-verified boundary-grazed pinch bridge
     _run_pass2b_pinch_bridge(
-        terminals,
-        pred1,
-        owner1,
-        lg,
-        cf,
-        comp_owner,
-        two_pin_comp_ids,
-        uf,
-        term_connected,
-        accepted_paths,
-        stats,
+        terminals, pred1, owner1, lg, cf, comp_owner, two_pin_comp_ids,
+        uf, term_connected, accepted_paths, stats,
     )
 
     root_members: Dict[int, List[int]] = defaultdict(list)
@@ -1208,43 +1208,14 @@ def _run_voronoi_kruskal_and_rescue(
         t for t in terminals if t.kind == "pin" and len(root_members[uf.find(t.tid)]) == 1 and t.seed_cells
     ]
     max_gap_p2 = max(6, int(round(3.5 * stroke_w)))
-
-    # Pass 3: targeted degree-0 pin rescue
     _run_pass3_pin_rescue(
-        terminals,
-        unconn_pins,
-        root_members,
-        root_to_rep_tid,
-        root_to_comps,
-        pin_seed_nodes,
-        pin_seed_side,
-        lg,
-        cf,
-        comp_owner,
-        stroke_w,
-        max_gap_p2,
-        uf,
-        accepted_paths,
-        stats,
+        terminals, unconn_pins, root_members, root_to_rep_tid, root_to_comps,
+        pin_seed_nodes, pin_seed_side, lg, cf, comp_owner, stroke_w, max_gap_p2, uf, accepted_paths, stats,
     )
-
-    # Pass 3b: trapped-pocket direct-bridge rescue
     _run_pass3b_pocket_bridge(
-        unconn_pins,
-        root_members,
-        terminals,
-        lg,
-        cf,
-        comp_owner,
-        stroke_w,
-        two_pin_comp_ids,
-        comp_elements,
-        uf,
-        term_connected,
-        accepted_paths,
-        stats,
+        unconn_pins, root_members, terminals, lg, cf, comp_owner, stroke_w,
+        two_pin_comp_ids, comp_elements, uf, term_connected, accepted_paths, stats,
     )
-
     return uf, accepted_paths, stats
 
 

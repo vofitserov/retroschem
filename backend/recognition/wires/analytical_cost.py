@@ -18,7 +18,6 @@ from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 from .body_masks import (
     _build_diag_zone_mask,
-    _build_dot_ink_mask,
     _build_text_box_mask,
     _compute_bezel_mask,
     _fill_small_pinholes,
@@ -142,49 +141,6 @@ def _compute_seam_costs(
 # ---------------------------------------------------------------------------
 
 
-def _block_edge_frame_bars(solid_bin: np.ndarray, blocked_px: np.ndarray, stroke_w: float) -> None:
-    """In place: mark clipped border-hugging frame bars along tile crop edges while
-    protecting perpendicular solid wires arriving at the border.
-    """
-    h, w = solid_bin.shape[:2]
-    if not (stroke_w >= 2.0 and h >= 64 and w >= 64 and np.any(solid_bin)):
-        return
-    edge_band = max(6, min(16, int(round(stroke_w * 3.8))))
-    min_bar_w = max(80, int(0.18 * w))
-    min_bar_h = max(80, int(0.18 * h))
-    perp_k = max(12, int(round(stroke_w * 4.0)))
-    for is_top, y0_e, y1_e in ((True, 0, edge_band), (False, h - edge_band, h)):
-        outer_strip = solid_bin[0:3, :] if is_top else solid_bin[h - 3 : h, :]
-        if float(np.mean(np.any(outer_strip > 0, axis=0))) >= 0.18:
-            sub_e = solid_bin[y0_e:y1_e, :]
-            h_bar = cv2.morphologyEx(sub_e, cv2.MORPH_OPEN, np.ones((1, min_bar_w), dtype=np.uint8))
-            if np.any(h_bar):
-                v_prot_roi = (
-                    solid_bin[0 : min(h, edge_band + perp_k + 4), :]
-                    if is_top
-                    else solid_bin[max(0, h - edge_band - perp_k - 4) : h, :]
-                )
-                v_prot = cv2.morphologyEx(v_prot_roi, cv2.MORPH_OPEN, np.ones((perp_k, 1), dtype=np.uint8))
-                v_prot_sub = v_prot[:edge_band, :] if is_top else v_prot[-edge_band:, :]
-                bar_dil = cv2.dilate(h_bar, np.ones((edge_band * 2 + 1, 1), dtype=np.uint8))
-                blocked_px[y0_e:y1_e, :] |= (bar_dil > 0) & (sub_e > 0) & (v_prot_sub == 0)
-    for is_left, x0_e, x1_e in ((True, 0, edge_band), (False, w - edge_band, w)):
-        outer_strip = solid_bin[:, 0:3] if is_left else solid_bin[:, w - 3 : w]
-        if float(np.mean(np.any(outer_strip > 0, axis=1))) >= 0.18:
-            sub_e = solid_bin[:, x0_e:x1_e]
-            v_bar = cv2.morphologyEx(sub_e, cv2.MORPH_OPEN, np.ones((min_bar_h, 1), dtype=np.uint8))
-            if np.any(v_bar):
-                h_prot_roi = (
-                    solid_bin[:, 0 : min(w, edge_band + perp_k + 4)]
-                    if is_left
-                    else solid_bin[:, max(0, w - edge_band - perp_k - 4) : w]
-                )
-                h_prot = cv2.morphologyEx(h_prot_roi, cv2.MORPH_OPEN, np.ones((1, perp_k), dtype=np.uint8))
-                h_prot_sub = h_prot[:, :edge_band] if is_left else h_prot[:, -edge_band:]
-                bar_dil = cv2.dilate(v_bar, np.ones((1, edge_band * 2 + 1), dtype=np.uint8))
-                blocked_px[:, x0_e:x1_e] |= (bar_dil > 0) & (sub_e > 0) & (h_prot_sub == 0)
-
-
 def _despeckle_wire_mask(
     solid_wire: np.ndarray,
     comp_body_mask: np.ndarray,
@@ -237,9 +193,7 @@ def _thin_ocr_glyph_remnants(
             continue
         ix0, iy0 = max(0, tx + 1), max(0, ty + 1)
         ix1, iy1 = min(w, tx + tw - 1), min(h, ty + th - 1)
-        if ix1 <= ix0 + 4 or iy1 <= iy0 + 4:
-            continue
-        if not np.any(solid_wire[iy0:iy1, ix0:ix1]):
+        if ix1 <= ix0 + 4 or iy1 <= iy0 + 4 or not np.any(solid_wire[iy0:iy1, ix0:ix1]):
             continue
         pad_r = prot_k + 4
         rx0, ry0 = max(0, ix0 - pad_r), max(0, iy0 - pad_r)
@@ -257,19 +211,15 @@ def _thin_ocr_glyph_remnants(
             )
         prot_l = cv2.dilate(prot_l, np.ones((3, 3), dtype=np.uint8))
         sub_prot = prot_l[iy0 - ry0 : iy1 - ry0, ix0 - rx0 : ix1 - rx0] > 0
-        sub_guard = comp_guard_ocr[iy0:iy1, ix0:ix1]
-        rem_here = solid_wire[iy0:iy1, ix0:ix1] & (~sub_prot) & (~sub_guard)
+        rem_here = solid_wire[iy0:iy1, ix0:ix1] & (~sub_prot) & (~comp_guard_ocr[iy0:iy1, ix0:ix1])
         if np.any(rem_here):
             ocr_glyph_remnant_px[iy0:iy1, ix0:ix1] |= rem_here
-    if np.any(ocr_glyph_remnant_px):
-        return solid_wire & (~ocr_glyph_remnant_px)
-    return solid_wire
+    return solid_wire & (~ocr_glyph_remnant_px) if np.any(ocr_glyph_remnant_px) else solid_wire
 
 
 def _recover_grayscale_wire_ink(
     solid_bin: np.ndarray,
     solid_wire: np.ndarray,
-    comp_body_mask: np.ndarray,
     blocked_px: np.ndarray,
     text_box_px: np.ndarray,
     gray: Optional[np.ndarray],
@@ -297,36 +247,6 @@ def _recover_grayscale_wire_ink(
         if np.any(text_box_px)
         else text_box_px
     )
-
-    dark_erased = (
-        (solid_bin == 0)
-        & (~blocked_px)
-        & (~text_erased_guard)
-        & (comp_body_mask == 0)
-        & (raw_dark_px >= 0.72)
-    )
-    if np.any(dark_erased):
-        n_de, de_lbl, de_st, _ = cv2.connectedComponentsWithStats(dark_erased.astype(np.uint8), connectivity=8)
-        if n_de > 1:
-            sw_dil = cv2.dilate(solid_wire.astype(np.uint8), np.ones((5, 5), dtype=np.uint8)) > 0
-            cb_dil = cv2.dilate((comp_body_mask > 0).astype(np.uint8), np.ones((7, 7), dtype=np.uint8)) > 0
-            keep_de = np.zeros(n_de, dtype=np.bool_)
-            for cid in range(1, n_de):
-                dw = int(de_st[cid, cv2.CC_STAT_WIDTH])
-                dh = int(de_st[cid, cv2.CC_STAT_HEIGHT])
-                area_d = int(de_st[cid, cv2.CC_STAT_AREA])
-                if area_d < 8 or max(dw, dh) > 220:
-                    continue
-                dx_c = int(de_st[cid, cv2.CC_STAT_LEFT])
-                dy_c = int(de_st[cid, cv2.CC_STAT_TOP])
-                roi_d = de_lbl[dy_c : dy_c + dh, dx_c : dx_c + dw] == cid
-                touches_sw = bool(np.any(sw_dil[dy_c : dy_c + dh, dx_c : dx_c + dw] & roi_d))
-                touches_cb = bool(np.any(cb_dil[dy_c : dy_c + dh, dx_c : dx_c + dw] & roi_d))
-                if touches_sw and touches_cb:
-                    keep_de[cid] = True
-            if np.any(keep_de):
-                rec_mask = keep_de[de_lbl]
-                ink_px[rec_mask] = np.maximum(ink_px[rec_mask], 0.85)
 
     faint_cand = (
         (solid_bin == 0)
@@ -370,6 +290,72 @@ def _suppress_crossing_armpit_halos(
         cost_v[r0 : r1 + 1, c0 : c1 + 1][sub_halo] = _INF_COST
 
 
+def _build_blocked_pixel_mask(
+    h: int,
+    w: int,
+    solid_bin: np.ndarray,
+    comp_body_mask: np.ndarray,
+    dotted_mask: Optional[np.ndarray],
+    core_bar_mask: Optional[np.ndarray],
+    stroke_w: float,
+) -> np.ndarray:
+    """Combine dotted outlines, core bars, and heavy mechanical bezels."""
+    blocked_px = np.zeros((h, w), dtype=np.bool_)
+    if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
+        blocked_px |= dotted_mask > 0
+    if core_bar_mask is not None and core_bar_mask.shape[:2] == (h, w):
+        blocked_px |= core_bar_mask > 0
+    bezel_px = _compute_bezel_mask(solid_bin, comp_body_mask, stroke_w)
+    if np.any(bezel_px):
+        blocked_px |= bezel_px
+    return blocked_px
+
+
+def _apply_ocr_and_halo_costs(
+    cost_h: np.ndarray,
+    cost_v: np.ndarray,
+    ink_lat: np.ndarray,
+    text_mask_lat: np.ndarray,
+    comp_body_lat: np.ndarray,
+    blocked_lat: np.ndarray,
+    stroke_w: float,
+    stride: int,
+) -> None:
+    """Apply OCR-box axis-aligned bridge costs and narrow white scan-gap halo costs."""
+    ocr_erased = text_mask_lat & (ink_lat < 0.40) & (~comp_body_lat) & (~blocked_lat)
+    cost_h[ocr_erased] = np.minimum(cost_h[ocr_erased], _OCR_BRIDGE_COST)
+    cost_v[ocr_erased] = np.minimum(cost_v[ocr_erased], _OCR_BRIDGE_COST)
+
+    halo_r = max(1, min(2, int(math.ceil(1.4 * stroke_w / float(stride)))))
+    has_ink_lat = (ink_lat >= 0.25).astype(np.uint8)
+    k_halo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * halo_r + 1, 2 * halo_r + 1))
+    halo_lat = (
+        (cv2.dilate(has_ink_lat, k_halo) > 0)
+        & (ink_lat < 0.24)
+        & (~text_mask_lat)
+        & (~comp_body_lat)
+        & (~blocked_lat)
+    )
+    cost_h[halo_lat] = np.minimum(cost_h[halo_lat], _HALO_COST)
+    cost_v[halo_lat] = np.minimum(cost_v[halo_lat], _HALO_COST)
+
+
+def _apply_hard_barriers(
+    cost_h: np.ndarray,
+    cost_v: np.ndarray,
+    cost_d: np.ndarray,
+    ink_support: np.ndarray,
+    blocked_lat: np.ndarray,
+    comp_body_lat: np.ndarray,
+) -> None:
+    """Enforce impassable lattice barriers on blocked cells and component interior bodies."""
+    for mask, val in ((blocked_lat, _INF_COST), (comp_body_lat, _BODY_COST)):
+        cost_h[mask] = val
+        cost_v[mask] = val
+        cost_d[mask] = val
+        ink_support[mask] = 0.0
+
+
 # ---------------------------------------------------------------------------
 # Public Stage-1 Analytical Builder
 # ---------------------------------------------------------------------------
@@ -393,152 +379,64 @@ def build_analytical_wire_cost_field(
     dot_bin: Optional[np.ndarray] = None,
     dt_dot: Optional[np.ndarray] = None,
 ) -> WireCostField:
-    """Build Stage 1's zero-ML analytical ``WireCostField`` at lattice resolution ``(lh, lw)``.
-
-    Key properties:
-    - Uses continuous neutral grayscale ink (``gray`` chroma-stripped via ``color.py``)
-      alongside ``no_text_bin`` — zero destructive ``MORPH_OPEN(min_run)`` or ``<42px``
-      OCR-box wire chopping!
-    - Strong dark neutral ink: ``cost = 1.0``, ``ink_support = 1.0``.
-    - Faint / anti-aliased gray ink: smooth ramp ``cost = 1.0..8.0``, ``ink_support = 0.25..0.95``.
-    - Inside OCR boxes where text was erased: axis-aligned straight traversal cost ``3.5``
-      (turn penalty raised in the 2-layer graph) while real un-erased wire ink inside
-      OCR boxes keeps ``cost = 1.0`` and normal corner turns!
-    - Narrow white halo (``<= 3.5 * stroke_w`` gap): ``cost = 25.0``, suppressed in the
-      4 armpits of bare crossings to prevent halo corner-cutting.
-    - Dotted outlines, magnetic core bars, heavy bezel frames: blocked (``1e4``).
-    - Component interior body mask: impassable (``1e5``).
-    """
+    """Build Stage 1's zero-ML analytical ``WireCostField`` at lattice resolution ``(lh, lw)``."""
     h, w = no_text_bin.shape[:2]
     stride = compute_lattice_stride(stroke_w)
     lh = (h + stride - 1) // stride
     lw = (w + stride - 1) // stride
 
-    _ = dt  # retained in signature for backward compatibility; crossing DT uses solid_despeckled_u8
+    _ = (dt, dot_bin, dt_dot)  # retained in signature for backward compatibility
     if solid_bin is None:
         solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
-    if dot_bin is None and bgr is not None:
-        dot_bin, dt_dot = _build_dot_ink_mask(solid_bin, gray, bgr)
 
-    # 1. Blocked pixel mask: dotted outlines + core bars + heavy bezels + crop-edge bars
-    blocked_px = np.zeros((h, w), dtype=np.bool_)
-    if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
-        blocked_px |= dotted_mask > 0
-    if core_bar_mask is not None and core_bar_mask.shape[:2] == (h, w):
-        blocked_px |= core_bar_mask > 0
-    bezel_px = _compute_bezel_mask(solid_bin, comp_body_mask, stroke_w)
-    if np.any(bezel_px):
-        blocked_px |= bezel_px
-    _block_edge_frame_bars(solid_bin, blocked_px, stroke_w)
-
-    # 2. OCR box pixel & lattice masks
+    blocked_px = _build_blocked_pixel_mask(h, w, solid_bin, comp_body_mask, dotted_mask, core_bar_mask, stroke_w)
     text_box_px = _build_text_box_mask(h, w, ocr_tokens)
     text_mask_lat = _block_max_2d(text_box_px, stride)
 
-    # 3. Continuous neutral grayscale ink map in [0, 1]
     solid_wire = _despeckle_wire_mask((solid_bin > 0) & (~blocked_px), comp_body_mask, stroke_w)
-    solid_despeckled_u8 = np.where(solid_wire | ((solid_bin > 0) & (comp_body_mask > 0)), 255, 0).astype(
-        np.uint8
-    )
+    solid_despeckled_u8 = np.where(solid_wire | ((solid_bin > 0) & (comp_body_mask > 0)), 255, 0).astype(np.uint8)
     solid_wire = _thin_ocr_glyph_remnants(solid_wire, comp_body_mask, ocr_tokens, stroke_w)
-    ink_px, raw_dark_px = _recover_grayscale_wire_ink(
-        solid_bin, solid_wire, comp_body_mask, blocked_px, text_box_px, gray, bgr
-    )
+    ink_px, raw_dark_px = _recover_grayscale_wire_ink(solid_bin, solid_wire, blocked_px, text_box_px, gray, bgr)
 
     comp_body_px = comp_body_mask > 0
     ink_px_outside_body = ink_px.copy()
     ink_px_outside_body[comp_body_px] = 0.0
 
-    # 4. Pool masks & ink to lattice resolution (lh, lw)
     comp_body_lat = _block_max_2d(comp_body_px, stride)
     blocked_lat = _block_max_2d(blocked_px, stride) & (~_block_max_2d(solid_wire, stride))
     ink_lat = _block_max_2d(ink_px_outside_body, stride)
     base_cost, ink_support = _ink_to_cost_and_support(ink_lat)
-
     cost_h = base_cost.copy()
     cost_v = base_cost.copy()
     cost_d = np.full((lh, lw), _INF_COST, dtype=np.float32)
 
-    # 5. OCR text-box axis-aligned straight bridge cost (3.5) where text was erased
-    ocr_erased = text_mask_lat & (ink_lat < 0.40) & (~comp_body_lat) & (~blocked_lat)
-    cost_h[ocr_erased] = np.minimum(cost_h[ocr_erased], _OCR_BRIDGE_COST)
-    cost_v[ocr_erased] = np.minimum(cost_v[ocr_erased], _OCR_BRIDGE_COST)
+    _apply_ocr_and_halo_costs(cost_h, cost_v, ink_lat, text_mask_lat, comp_body_lat, blocked_lat, stroke_w, stride)
 
-    # 6. Narrow white halo (bridges tiny sub-stroke scan gaps <= 3.5 * stroke_w)
-    halo_r = max(1, min(2, int(math.ceil(1.4 * stroke_w / float(stride)))))
-    has_ink_lat = (ink_lat >= 0.25).astype(np.uint8)
-    k_halo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * halo_r + 1, 2 * halo_r + 1))
-    halo_lat = (
-        (cv2.dilate(has_ink_lat, k_halo) > 0)
-        & (ink_lat < 0.24)
-        & (~text_mask_lat)
-        & (~comp_body_lat)
-        & (~blocked_lat)
-    )
-    cost_h[halo_lat] = np.minimum(cost_h[halo_lat], _HALO_COST)
-    cost_v[halo_lat] = np.minimum(cost_v[halo_lat], _HALO_COST)
-
-    # 7. Crossing & junction priors (YOLO + local 4-arm DT/armpit analysis)
     y_juncs = _normalize_xyc_list(yolo_junctions)
     y_cross = _normalize_xyc_list(yolo_crossings)
     dt_wire = cv2.distanceTransform(solid_despeckled_u8, cv2.DIST_L2, 5)
     p_junc, p_cross, crossing_zones, junction_priors, crossing_priors = _detect_hv_crossings_and_junctions(
-        solid_bin=solid_despeckled_u8,
-        dt=dt_wire,
-        dot_bin=dot_bin,
-        dt_dot=dt_dot,
-        comp_body_mask=comp_body_mask,
-        blocked_px=blocked_px,
-        stroke_w=stroke_w,
-        stride=stride,
-        y_juncs=y_juncs,
-        y_cross=y_cross,
+        solid_bin=solid_despeckled_u8, dt=dt_wire,
+        comp_body_mask=comp_body_mask, blocked_px=blocked_px, stroke_w=stroke_w, stride=stride,
+        y_juncs=y_juncs, y_cross=y_cross,
     )
     _suppress_crossing_armpit_halos(cost_h, cost_v, ink_support, text_mask_lat, crossing_zones, stroke_w, stride)
 
-    # 8. Diagonal traversal costs STRICTLY inside tight BJT/FET & tilted-diode rim zones
     diag_zone_lat = _build_diag_zone_mask(h, w, comp_elements, stride, lh, lw)
     diag_ok = (~comp_body_lat) & (~blocked_lat) & (~text_mask_lat) & (p_cross <= 0.5)
     in_rim_ink = diag_zone_lat & diag_ok & (ink_lat >= 0.70)
     cost_d[in_rim_ink] = base_cost[in_rim_ink]
 
-    # 9. Pixel-level seam continuity costs across lattice cell boundaries
     seam_h_cost, seam_v_cost = _compute_seam_costs(ink_px_outside_body, text_mask_lat, stride)
-
-    # 10. Enforce hard barriers for blocked cells & component interiors
-    cost_h[blocked_lat] = _INF_COST
-    cost_v[blocked_lat] = _INF_COST
-    cost_d[blocked_lat] = _INF_COST
-    ink_support[blocked_lat] = 0.0
-
-    cost_h[comp_body_lat] = _BODY_COST
-    cost_v[comp_body_lat] = _BODY_COST
-    cost_d[comp_body_lat] = _BODY_COST
-    ink_support[comp_body_lat] = 0.0
+    _apply_hard_barriers(cost_h, cost_v, cost_d, ink_support, blocked_lat, comp_body_lat)
 
     return WireCostField(
-        cost_h=cost_h,
-        cost_v=cost_v,
-        cost_d=cost_d,
-        p_junc=p_junc,
-        p_cross=p_cross,
-        ink_support=ink_support,
-        text_mask_lat=text_mask_lat,
-        comp_body_lat=comp_body_lat,
-        origin_hw=(h, w),
-        stride=stride,
-        blocked_lat=blocked_lat,
-        seam_h_cost=seam_h_cost,
-        seam_v_cost=seam_v_cost,
-        diag_zone_lat=diag_zone_lat,
-        crossing_zones=crossing_zones,
-        junction_priors=junction_priors,
-        crossing_priors=crossing_priors,
-        solid_bin=solid_bin,
-        ink_px=ink_px,
-        raw_dark_px=raw_dark_px,
-        text_box_px=text_box_px,
-        blocked_px=blocked_px,
+        cost_h=cost_h, cost_v=cost_v, cost_d=cost_d, p_junc=p_junc, p_cross=p_cross,
+        ink_support=ink_support, text_mask_lat=text_mask_lat, comp_body_lat=comp_body_lat,
+        origin_hw=(h, w), stride=stride, blocked_lat=blocked_lat, seam_h_cost=seam_h_cost,
+        seam_v_cost=seam_v_cost, diag_zone_lat=diag_zone_lat, crossing_zones=crossing_zones,
+        junction_priors=junction_priors, crossing_priors=crossing_priors, solid_bin=solid_bin,
+        ink_px=ink_px, raw_dark_px=raw_dark_px, text_box_px=text_box_px, blocked_px=blocked_px,
     )
 
 

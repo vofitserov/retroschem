@@ -1,6 +1,6 @@
 """Component body masks, pin exclusion masks, GND validation, and text/symbol blocking masks.
 
-Layer 1a of ``backend.recognition.wires``: depends strictly on ``schema`` + common/cv2/numpy.
+Layer 1a of ``backend.recognition.wires``: depends strictly on ``schema``, ``profiles`` + common/cv2/numpy.
 """
 
 from __future__ import annotations
@@ -11,11 +11,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from backend.common.color import chromatic_mask
 from backend.recognition.core.types import Element
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 
-from .schema import _MaskLike, _TRANSISTOR_TYPES, px_to_lat
+from .profiles import ComponentWireProfile, get_component_wire_profile, get_element_wire_profile
+from .schema import _MaskLike, px_to_lat
 
 
 # ---------------------------------------------------------------------------
@@ -27,7 +27,7 @@ def _is_tapped_coil(el: Element) -> bool:
     """Return True if ``el`` is a middle-tapped / 3+-pin inductor."""
     if el.comp_type == "ind_tapped":
         return True
-    if el.comp_type != "ind":
+    if not get_component_wire_profile(el.comp_type).is_coil:
         return False
     if el.coil is not None and (el.coil.is_tapped_coil or el.coil.coil_taps):
         return True
@@ -206,7 +206,8 @@ def _infer_2pin_is_horiz(el: Element, solid_bin: np.ndarray) -> bool:
         cx - win, cx + win + 1, by + bh + 2, by + bh + 10, 1
     )
 
-    if el.comp_type in ("ind", "ind_tapped"):
+    prof = get_component_wire_profile(el.comp_type)
+    if prof.use_end_pins_for_orientation:
         end_pts = [
             (float(p.x), float(p.y))
             for p in (el.pins or ())
@@ -215,7 +216,7 @@ def _infer_2pin_is_horiz(el: Element, solid_bin: np.ndarray) -> bool:
         if len(end_pts) == 2:
             dx = abs(end_pts[1][0] - end_pts[0][0])
             dy = abs(end_pts[1][1] - end_pts[0][1])
-            min_sep = max(10.0, 0.38 * min(bw, bh))
+            min_sep = max(prof.kp_orient_min_sep_px, prof.kp_orient_min_sep_frac * min(bw, bh))
             if max(dx, dy) >= min_sep and abs(dx - dy) >= 3.0:
                 return dx > dy
     vis_pins = [p for p in el.pins if p.source == "vision" and p.x is not None and p.y is not None]
@@ -508,13 +509,13 @@ def _paint_triangle_body(h: int, w: int, el: Element, stroke_w: float) -> _Cropp
 
 
 def _paint_round_body(
-    h: int, w: int, el: Element, pad_stroke: int
+    h: int, w: int, el: Element, pad_stroke: int, prof: Optional[ComponentWireProfile] = None
 ) -> _CroppedMask:
     """Transistors and voltage/current sources: inscribed ellipse, circle, or bbox."""
     bx, by, bw, bh = el.bbox
-    ctype = el.comp_type
+    p = prof if prof is not None else get_component_wire_profile(el.comp_type)
     circled = bool((el.vector_evidence or {}).get("circled", False))
-    is_tr = ctype in _TRANSISTOR_TYPES
+    is_tr = p.is_transistor
     edge_clipped = (
         is_tr
         and (bx <= 2 or by <= 2 or (bx + bw) >= (w - 2) or (by + bh) >= (h - 2))
@@ -545,62 +546,77 @@ def _paint_round_body(
     return _CroppedMask.from_rect(h, w, bx, by, bx + max(2, bw), by + max(2, bh))
 
 
-def _vision_pin_points(el: Element) -> List[Tuple[float, float]]:
-    if el.comp_type in ("ind", "ind_tapped"):
+def _vision_pin_points(el: Element, prof: Optional[ComponentWireProfile] = None) -> List[Tuple[float, float]]:
+    p = prof if prof is not None else get_component_wire_profile(el.comp_type)
+    if p.use_end_pins_for_orientation:
         end_vis = [
-            (float(p.x), float(p.y))
-            for p in (el.pins or ())
-            if p.source == "vision"
-            and str(p.name or "").lower() in ("p0", "p1", "1", "2")
-            and p.x is not None
-            and p.y is not None
+            (float(pin.x), float(pin.y))
+            for pin in (el.pins or ())
+            if pin.source == "vision"
+            and str(pin.name or "").lower() in ("p0", "p1", "1", "2")
+            and pin.x is not None
+            and pin.y is not None
         ]
         if len(end_vis) == 2:
             return end_vis
     return [
-        (float(p.x), float(p.y))
-        for p in el.pins[:2]
-        if p.source == "vision" and p.x is not None and p.y is not None
+        (float(pin.x), float(pin.y))
+        for pin in el.pins[:2]
+        if pin.source == "vision" and pin.x is not None and pin.y is not None
     ]
 
 
 def _paint_capacitor_body(
-    el: Element, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+    el: Element,
+    solid_bin: np.ndarray,
+    is_horiz: bool,
+    stroke_w: float,
+    pad_stroke: int,
+    prof: Optional[ComponentWireProfile] = None,
 ) -> _CroppedMask:
     """Capacitor plates fully covered (never inset along plate faces), keypoint-limited transversely."""
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
+    p = prof if prof is not None else get_component_wire_profile(el.comp_type)
     x0, x1 = max(0, bx - pad_stroke), min(w, bx + bw + pad_stroke)
     y0, y1 = max(0, by - pad_stroke), min(h, by + bh + pad_stroke)
-    vis_pts = _vision_pin_points(el)
+    vis_pts = _vision_pin_points(el, p)
     if len(vis_pts) == 2:
         kp_span = math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1])
-        if kp_span >= max(12.0, 0.42 * min(bw, bh)):
+        if kp_span >= max(p.kp_orient_min_sep_px, p.kp_orient_min_sep_frac * min(bw, bh)):
             mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
             my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
-            max_half = max(22, int(round(kp_span * 0.72)))
-            if is_horiz and bh > max_half * 2 + 8:
-                y0 = max(y0, int(round(my_k)) - max_half)
-                y1 = min(y1, int(round(my_k)) + max_half)
-            elif (not is_horiz) and bw > max_half * 2 + 8:
-                x0 = max(x0, int(round(mx_k)) - max_half)
-                x1 = min(x1, int(round(mx_k)) + max_half)
-    x0, x1, y0, y1 = _expand_plate_edges(
-        solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(6, int(math.ceil(stroke_w * 2.5)))
-    )
+            max_half = p.compute_kp_transverse_max_half(kp_span)
+            if max_half is not None:
+                if is_horiz and bh > max_half * 2 + 8:
+                    y0 = max(y0, int(round(my_k)) - max_half)
+                    y1 = min(y1, int(round(my_k)) + max_half)
+                elif (not is_horiz) and bw > max_half * 2 + 8:
+                    x0 = max(x0, int(round(mx_k)) - max_half)
+                    x1 = min(x1, int(round(mx_k)) + max_half)
+    max_ext = p.compute_plate_expand_max_ext(stroke_w)
+    if max_ext > 0:
+        x0, x1, y0, y1 = _expand_plate_edges(
+            solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max_ext
+        )
     return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
 
 
 def _paint_axial_body(
-    el: Element, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+    el: Element,
+    solid_bin: np.ndarray,
+    is_horiz: bool,
+    stroke_w: float,
+    pad_stroke: int,
+    prof: Optional[ComponentWireProfile] = None,
 ) -> _CroppedMask:
     """Resistors, inductors and diodes: bbox (keypoint-limited transversely); diodes expand to plates."""
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
-    ctype = el.comp_type
-    axial_pad = pad_stroke if ctype in ("diode", "zener") else 0
+    p = prof if prof is not None else get_component_wire_profile(el.comp_type)
+    axial_pad = pad_stroke if p.axial_pad_uses_stroke else 0
     perp_pad = pad_stroke
-    vis_pts = _vision_pin_points(el)
+    vis_pts = _vision_pin_points(el, p)
     has_kp_pair = (
         len(vis_pts) == 2
         and math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1]) >= 14.0
@@ -611,12 +627,8 @@ def _paint_axial_body(
         if has_kp_pair:
             my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
             kp_span = abs(vis_pts[1][0] - vis_pts[0][0])
-            max_half = (
-                max(16, min(24, int(round(kp_span * 0.34))))
-                if ctype == "res"
-                else max(18, int(round(kp_span * 0.50)))
-            )
-            if bh > max_half * 2 + 8:
+            max_half = p.compute_kp_transverse_max_half(kp_span)
+            if max_half is not None and bh > max_half * 2 + 8:
                 y0 = max(y0, int(round(my_k)) - max_half)
                 y1 = min(y1, int(round(my_k)) + max_half)
     else:
@@ -625,39 +637,44 @@ def _paint_axial_body(
         if has_kp_pair:
             mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
             kp_span = abs(vis_pts[1][1] - vis_pts[0][1])
-            max_half = (
-                max(16, min(24, int(round(kp_span * 0.34))))
-                if ctype == "res"
-                else max(18, int(round(kp_span * 0.50)))
-            )
-            if bw > max_half * 2 + 8:
+            max_half = p.compute_kp_transverse_max_half(kp_span)
+            if max_half is not None and bw > max_half * 2 + 8:
                 x0 = max(x0, int(round(mx_k)) - max_half)
                 x1 = min(x1, int(round(mx_k)) + max_half)
-    if ctype in ("diode", "zener"):
+    max_ext = p.compute_plate_expand_max_ext(stroke_w)
+    if max_ext > 0:
         x0, x1, y0, y1 = _expand_plate_edges(
-            solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max(5, int(math.ceil(stroke_w * 2.0)))
+            solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max_ext
         )
     return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
 
 
 def _paint_crystal_body(
-    h: int, w: int, el: Element, is_horiz: Optional[bool], pad_stroke: int
+    h: int,
+    w: int,
+    el: Element,
+    is_horiz: Optional[bool],
+    pad_stroke: int,
+    prof: Optional[ComponentWireProfile] = None,
 ) -> _CroppedMask:
     """Mask the piezo slab + electrode bars, leaving every lead tip exposed (``is_horiz`` None = 3-pin)."""
     bx, by, bw, bh = el.bbox
+    p = prof if prof is not None else get_component_wire_profile(el.comp_type)
     if is_horiz is not None:
+        inset_2p = p.crystal_2pin_axial_inset
         if is_horiz:
-            x0 = max(0, bx + 2)
-            x1 = min(w, bx + max(3, bw - 2))
+            x0 = max(0, bx + inset_2p)
+            x1 = min(w, bx + max(inset_2p + 1, bw - inset_2p))
             y0 = max(0, by - pad_stroke)
             y1 = min(h, by + bh + pad_stroke)
         else:
             x0 = max(0, bx - pad_stroke)
             x1 = min(w, bx + bw + pad_stroke)
-            y0 = max(0, by + 2)
-            y1 = min(h, by + max(3, bh - 2))
+            y0 = max(0, by + inset_2p)
+            y1 = min(h, by + max(inset_2p + 1, bh - inset_2p))
     else:
-        inset = max(2, min(5, int(round(min(bw, bh) * 0.08))))
+        lo_i, hi_i = p.crystal_3pin_inset_bounds
+        inset = max(lo_i, min(hi_i, int(round(min(bw, bh) * p.crystal_3pin_inset_frac))))
         x0 = max(0, bx + inset)
         x1 = min(w, bx + max(inset + 2, bw - inset))
         y0 = max(0, by + inset)
@@ -744,40 +761,42 @@ def _build_component_body_masks(
 
     for idx, el in enumerate(comp_elements):
         bx, by, bw, bh = el.bbox
-        ctype = el.comp_type
-        if ctype in ("opamp", "opamp2") or (
-            ctype == "ic" and str((el.ic.ic_shape if el.ic is not None else None) or "").lower() == "triangle"
-        ):
+        prof = get_element_wire_profile(el)
+        shape = prof.body_shape
+        if shape == "triangle":
             m = _paint_triangle_body(h, w, el, stroke_w)
-        elif ctype in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "voltage", "current"):
-            m = _paint_round_body(h, w, el, pad_stroke)
-        elif ctype in ("cap", "varcap", "polcap"):
+        elif shape == "round":
+            m = _paint_round_body(h, w, el, pad_stroke, prof)
+        elif shape == "capacitor":
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
             two_pin_is_horiz[idx] = is_horiz
-            m = _paint_capacitor_body(el, solid_bin, is_horiz, stroke_w, pad_stroke)
-        elif ctype in ("res", "varres", "ind", "ind_tapped", "diode", "zener"):
+            m = _paint_capacitor_body(el, solid_bin, is_horiz, stroke_w, pad_stroke, prof)
+        elif shape == "axial":
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
-            if ctype != "varres" and not _is_tapped_coil(el):
+            if prof.register_two_pin_orientation and not _is_tapped_coil(el):
                 two_pin_is_horiz[idx] = is_horiz
-            m = _paint_axial_body(el, solid_bin, is_horiz, stroke_w, pad_stroke)
-        elif ctype == "crystal":
+            m = _paint_axial_body(el, solid_bin, is_horiz, stroke_w, pad_stroke, prof)
+        elif shape == "crystal":
             crystal_horiz: Optional[bool] = None
             if not _is_3pin_crystal(el):
                 crystal_horiz = _infer_2pin_is_horiz(el, solid_bin)
                 two_pin_is_horiz[idx] = crystal_horiz
-            m = _paint_crystal_body(h, w, el, crystal_horiz, pad_stroke)
-        elif ctype == "antenna":
-            m = _CroppedMask.from_rect(h, w, bx - 1, by - 1, bx + bw + 1, by + max(1, bh - 4))
-        elif ctype == "ic":
+            m = _paint_crystal_body(h, w, el, crystal_horiz, pad_stroke, prof)
+        elif shape == "antenna":
+            m = _CroppedMask.from_rect(
+                h, w, bx - 1, by - 1, bx + bw + 1, by + max(1, bh - prof.antenna_bottom_inset)
+            )
+        elif shape == "ic_box":
             m = _paint_ic_box_body(el, solid_bin, stroke_w, pad_stroke)
         else:
             m = _CroppedMask.empty(h, w)
         el_masks.append(m)
         m.stamp_or(comp_body_mask)
 
+    gnd_inset_frac = get_component_wire_profile("gnd").gnd_top_inset_frac
     for g in valid_gnds:
         gx, gy, gw, gh = g.bbox
-        y0 = max(0, gy + max(1, int(round(gh * 0.15))))
+        y0 = max(0, gy + max(1, int(round(gh * gnd_inset_frac))))
         y1 = min(h, gy + gh + pad_stroke)
         x0 = max(0, gx - pad_stroke)
         x1 = min(w, gx + gw + pad_stroke)
@@ -798,26 +817,8 @@ def _build_comp_owner_image(h: int, w: int, el_masks: Sequence[_MaskLike]) -> np
 
 
 # ---------------------------------------------------------------------------
-# Text, Bezel, Dot-Ink & Diagonal Rim Blocking/Zone Masks
+# Text, Bezel & Diagonal Rim Blocking/Zone Masks
 # ---------------------------------------------------------------------------
-
-
-def _build_dot_ink_mask(
-    solid_bin: np.ndarray,
-    gray: Optional[np.ndarray],
-    bgr: Optional[np.ndarray],
-) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
-    """Black-ink mask with chromatic red/pink highlight shading removed (for dot vs. crossing checks)."""
-    h, w = solid_bin.shape[:2]
-    if not (bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w)):
-        return None, None
-    g_ref = gray if (gray is not None and gray.shape[:2] == (h, w)) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    chromatic_red = chromatic_mask(bgr, "dot_chromatic", gray=g_ref)
-    if not np.any(chromatic_red):
-        return None, None
-    dot_bin = np.where((solid_bin > 0) & (~chromatic_red), 255, 0).astype(np.uint8)
-    dt_dot = cv2.distanceTransform(dot_bin, cv2.DIST_L2, 5)
-    return dot_bin, dt_dot
 
 
 def _strip_bezel_frames(wire_only_bin: np.ndarray, stroke_w: float) -> None:
@@ -919,14 +920,14 @@ def _build_diag_zone_mask(
     """
     zone = np.zeros((lh, lw), dtype=np.bool_)
     for el in comp_elements:
-        ct = el.comp_type
-        if ct in _TRANSISTOR_TYPES:
-            pad = max(6, min(14, int(round(0.14 * max(el.bbox[2], el.bbox[3])))))
-        elif ct in ("diode", "zener") and _is_diagonal_element(el):
-            pad = max(12, min(22, int(round(0.38 * max(el.bbox[2], el.bbox[3])))))
-        else:
+        prof = get_component_wire_profile(el.comp_type)
+        if prof.diag_zone_mode == "never":
             continue
+        is_diag = _is_diagonal_element(el) if prof.diag_zone_mode == "when_diagonal" else False
         bx, by, bw, bh = el.bbox
+        pad = prof.compute_diag_zone_pad(bw, bh, is_diagonal=is_diag)
+        if pad is None:
+            continue
         r0, c0 = px_to_lat(bx - pad, by - pad, stride, lh, lw)
         r1, c1 = px_to_lat(bx + bw + pad, by + bh + pad, stride, lh, lw)
         zone[r0 : r1 + 1, c0 : c1 + 1] = True
@@ -938,7 +939,6 @@ __all__ = [
     "_build_comp_owner_image",
     "_build_component_body_masks",
     "_build_diag_zone_mask",
-    "_build_dot_ink_mask",
     "_build_text_box_mask",
     "_compute_bezel_mask",
     "_expand_plate_edges",
