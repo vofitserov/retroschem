@@ -25,7 +25,7 @@ import {
   getJobOriginalUrl,
   renderLayerContentsExplorer,
   renderPartsTable,
-} from "./layered_catalog.js?v=20261224b";
+} from "./layered_catalog.js";
 import { ImageZoomViewer } from "./zoom_viewer.js";
 
 export {
@@ -36,7 +36,7 @@ export {
   getJobLayerUrl,
   getJobOriginalUrl,
   buildDetectionCatalog,
-} from "./layered_catalog.js?v=20261224b";
+} from "./layered_catalog.js";
 
 let _instanceSeq = 0;
 

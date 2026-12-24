@@ -201,6 +201,10 @@ export function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+export function escapeAttr(str) {
+  return escapeHtml(str).replaceAll("'", "&#39;");
+}
+
 function appendCacheBust(url, cacheBust) {
   if (!url || !cacheBust) return url || "";
   if (url.startsWith("data:") || url.startsWith("blob:")) return url;
@@ -695,31 +699,40 @@ export function buildLayerTableHtml(
   subFilter,
   limitKey,
   showAllMap,
-  defaultLimit = 120
+  defaultLimit = 120,
+  options = {}
 ) {
+  const compact = Boolean(options?.compact);
   const q = (query || "").trim().toLowerCase();
   const showAll = Boolean(showAllMap[limitKey]);
   const matchAny = (fields) =>
     !q || fields.some((f) => String(f ?? "").toLowerCase().includes(q));
 
   const renderPaginated = (headers, rows, totalFiltered, emptyMsg) => {
+    const headerHtml = headers
+      .map((h) =>
+        typeof h === "string"
+          ? `<th>${h}</th>`
+          : `<th${h.extra ? ' class="col-extra"' : ""}>${h.label}</th>`
+      )
+      .join("");
     if (!totalFiltered) {
-      return `<div class="layer-table-wrap"><table class="layer-table"><thead><tr>${headers
-        .map((h) => `<th>${h}</th>`)
-        .join("")}</tr></thead><tbody><tr><td colspan="${headers.length}" class="empty-cell">${escapeHtml(
+      return `<div class="layer-table-wrap"><table class="layer-table"><thead><tr>${headerHtml}</tr></thead><tbody><tr><td colspan="${headers.length}" class="empty-cell">${escapeHtml(
         emptyMsg
       )}</td></tr></tbody></table></div>`;
     }
     const visible = showAll ? rows : rows.slice(0, defaultLimit);
     const moreFooter =
       !showAll && rows.length > defaultLimit
-        ? `<div class="show-more-bar"><span>Showing ${visible.length} of ${rows.length} matching items</span><button type="button" class="btn btn-ghost btn-xs" data-show-all="${escapeHtml(
+        ? `<div class="show-more-bar"><span>${
+            compact
+              ? `${visible.length} / ${rows.length} items`
+              : `Showing ${visible.length} of ${rows.length} matching items`
+          }</span><button type="button" class="btn btn-ghost btn-xs" data-show-all="${escapeHtml(
             limitKey
-          )}">Show all ${rows.length}</button></div>`
+          )}">${compact ? "Show all" : `Show all ${rows.length}`}</button></div>`
         : "";
-    return `<div class="layer-table-wrap"><table class="layer-table"><thead><tr>${headers
-      .map((h) => `<th>${h}</th>`)
-      .join("")}</tr></thead><tbody>${visible.join("")}</tbody></table>${moreFooter}</div>`;
+    return `<div class="layer-table-wrap"><table class="layer-table"><thead><tr>${headerHtml}</tr></thead><tbody>${visible.join("")}</tbody></table>${moreFooter}</div>`;
   };
 
   if (layer.id === "layer_background") {
@@ -729,15 +742,22 @@ export function buildLayerTableHtml(
     const rows = items.map(
       (it) => `<tr>
         <td><span class="tag-pill">${escapeHtml(it.kind || "outline")}</span></td>
-        <td class="mono">${escapeHtml(it.subtype || "—")}</td>
-        <td class="mono">${escapeHtml(it.orient || "—")}</td>
-        <td>${escapeHtml(it.label || "—")}</td>
-        <td class="mono">${it.length != null ? `${Math.round(it.length)}px` : "—"}</td>
+        <td class="mono col-extra">${escapeHtml(it.subtype || "—")}</td>
+        <td class="mono">${escapeHtml(it.orient || it.subtype || "—")}</td>
+        <td>${escapeHtml(it.label || (it.length != null ? `${Math.round(it.length)}px` : "—"))}</td>
+        <td class="mono col-extra">${it.length != null ? `${Math.round(it.length)}px` : "—"}</td>
         <td class="mono muted">${escapeHtml(formatBBoxText(it.bbox))}</td>
       </tr>`
     );
     return renderPaginated(
-      ["Kind", "Subtype", "Orient", "Label", "Length", "BBox"],
+      [
+        "Kind",
+        { label: "Subtype", extra: true },
+        "Orient",
+        "Label",
+        { label: "Length", extra: true },
+        "BBox",
+      ],
       rows,
       items.length,
       q
@@ -768,20 +788,28 @@ export function buildLayerTableHtml(
           : "";
       return `<tr>
         <td class="mono"${rawHint}><strong>${escapeHtml(t.text || "")}</strong></td>
-        <td>${escapeHtml(t.role || "—")}</td>
-        <td><span class="tag-pill">${escapeHtml(t.category || "text")}</span></td>
-        <td><span class="tag-pill ${dirCls}">${escapeHtml(dir)} ${t.angle_deg ?? 0}&deg;</span></td>
+        <td class="col-extra">${escapeHtml(t.role || "—")}</td>
+        <td><span class="tag-pill">${escapeHtml(t.category || t.role || "text")}</span></td>
+        <td><span class="tag-pill ${dirCls}">${escapeHtml(dir)}${compact ? "" : ` ${t.angle_deg ?? 0}&deg;`}</span></td>
         <td class="mono">${Math.round((t.score ?? 0) * 100)}%</td>
-        <td>${
+        <td class="col-extra">${
           t.used
             ? '<span class="tag-pill tag-gnd">Bound</span>'
             : '<span class="badge-unlabeled">Note</span>'
         }</td>
-        <td class="mono muted">${escapeHtml(formatBBoxText(t.bbox))}</td>
+        <td class="mono muted col-extra">${escapeHtml(formatBBoxText(t.bbox))}</td>
       </tr>`;
     });
     return renderPaginated(
-      ["Text", "Role", "Category", "Dir", "Conf", "Status", "BBox"],
+      [
+        "Text",
+        { label: "Role", extra: true },
+        "Category",
+        "Dir",
+        "Conf",
+        { label: "Status", extra: true },
+        { label: "BBox", extra: true },
+      ],
       rows,
       items.length,
       q ? "No OCR text tokens match your search." : "No OCR text tokens extracted on this sheet."
@@ -812,11 +840,11 @@ export function buildLayerTableHtml(
           <td><span class="tag-pill tag-plus">+ ${escapeHtml(pm.side || "?")}</span></td>
           <td class="mono">(${Math.round(pm.x ?? 0)}, ${Math.round(pm.y ?? 0)})</td>
           <td class="mono">${Math.round((pm.confidence ?? 0) * 100)}%</td>
-          <td class="mono muted">${escapeHtml(formatBBoxText(pm.bbox))}</td>
+          <td class="mono muted col-extra">${escapeHtml(formatBBoxText(pm.bbox))}</td>
         </tr>`
       );
       return renderPaginated(
-        ["Capacitor", "+ Side", "Image Coords", "Conf", "BBox"],
+        ["Capacitor", "+ Side", "Image Coords", "Conf", { label: "BBox", extra: true }],
         rows,
         items.length,
         "No capacitor (+) polarity marks detected in this diagram."
@@ -869,14 +897,14 @@ export function buildLayerTableHtml(
       const rows = items.map(
         (ep) => `<tr>
           <td class="mono"><strong>${escapeHtml(ep.name || ep.pin_number || "PORT")}</strong></td>
-          <td class="mono">${escapeHtml(ep.pin_number || "—")}</td>
+          <td class="mono col-extra">${escapeHtml(ep.pin_number || "—")}</td>
           <td><span class="tag-pill">ext_port</span></td>
           <td class="mono">pin (${Math.round(ep.x ?? 0)}, ${Math.round(ep.y ?? 0)})</td>
           <td class="mono">${Math.round((ep.confidence ?? 0) * 100)}%</td>
         </tr>`
       );
       return renderPaginated(
-        ["Port Name", "Pin #", "Type", "Pin Coordinates", "Conf"],
+        ["Port Name", { label: "Pin #", extra: true }, "Type", "Pin Coordinates", "Conf"],
         rows,
         items.length,
         "No external ports detected."
@@ -907,20 +935,27 @@ export function buildLayerTableHtml(
         badges.push(`<span class="tag-pill tag-var">VAR</span>`);
       }
       const valStr =
-        c.part_number && c.part_number !== c.value
+        !compact && c.part_number && c.part_number !== c.value
           ? `${c.value || ""} (${c.part_number})`.trim()
           : c.part_number || c.value || "—";
       return `<tr${c.id ? ` class="is-clickable" data-focus-comp="${escapeHtml(c.id)}"` : ""}>
         <td class="mono">${formatRefDesHtml(c.refdes)}</td>
         <td>${formatCompTypeHtml(c.type)}</td>
         <td class="mono">${escapeHtml(valStr)} ${badges.join(" ")}</td>
-        <td class="mono">${c.port_count ?? "—"}</td>
+        <td class="mono col-extra">${c.port_count ?? "—"}</td>
         <td class="mono">${Math.round((c.confidence ?? 0) * 100)}%</td>
-        <td class="mono muted">${escapeHtml(formatBBoxText(c.bbox))}</td>
+        <td class="mono muted col-extra">${escapeHtml(formatBBoxText(c.bbox))}</td>
       </tr>`;
     });
     return renderPaginated(
-      ["Diagram RefDes", "Type", "Value / Polarity", "Pins", "Conf", "BBox"],
+      [
+        "Diagram RefDes",
+        "Type",
+        "Value / Polarity",
+        { label: "Pins", extra: true },
+        "Conf",
+        { label: "BBox", extra: true },
+      ],
       rows,
       items.length,
       q ? "No Step 3 components match your search." : "No components detected in Step 3."
@@ -952,12 +987,12 @@ export function buildLayerTableHtml(
           n.is_ground ? '<span class="tag-pill tag-gnd">GND</span> ' : ""
         }<strong>${escapeHtml(n.net_name || "NET")}</strong></td>
         <td class="mono">${n.segment_count ?? 0}</td>
-        <td class="mono">${n.connected_pin_count ?? (n.connected_pins || []).length}</td>
+        <td class="mono col-extra">${n.connected_pin_count ?? (n.connected_pins || []).length}</td>
         <td>${pinsHtml}</td>
       </tr>`;
     });
     return renderPaginated(
-      ["Net Name", "Segs", "Pins", "Connected Pins"],
+      ["Net Name", "Segs", { label: "Pins", extra: true }, "Connected Pins"],
       rows,
       items.length,
       q ? "No traced nets match your search." : "No connected electrical nets traced."
@@ -996,18 +1031,27 @@ export function buildLayerTableHtml(
     if (c.plus_side)
       badges.push(`<span class="tag-pill tag-plus">+ ${escapeHtml(c.plus_side)}</span>`);
     if (c.variable_symbol) badges.push(`<span class="tag-pill tag-var">VAR</span>`);
+    const valCol = compact ? (c.part_number || c.value || "—") : (c.value || "—");
     return `<tr${c.id ? ` class="is-clickable" data-focus-comp="${escapeHtml(c.id)}"` : ""}>
       <td class="mono">${formatRefDesHtml(c.refdes)}</td>
-      <td>${srcTag}</td>
+      <td class="col-extra">${srcTag}</td>
       <td>${formatCompTypeHtml(c.type)}</td>
-      <td class="mono">${escapeHtml(c.value || "—")} ${badges.join(" ")}</td>
-      <td class="mono">${escapeHtml(c.part_number || c.model || "—")}</td>
+      <td class="mono">${escapeHtml(valCol)} ${badges.join(" ")}</td>
+      <td class="mono col-extra">${escapeHtml(c.part_number || c.model || "—")}</td>
       <td class="mono">${escapeHtml(c.rotation || "R0")}</td>
-      <td class="mono">${Math.round((c.confidence ?? 0) * 100)}%</td>
+      <td class="mono col-extra">${Math.round((c.confidence ?? 0) * 100)}%</td>
     </tr>`;
   });
   return renderPaginated(
-    ["Diagram RefDes", "Source", "Type", "Value / Polarity", "Part # / Model", "Rot", "Conf"],
+    [
+      "Diagram RefDes",
+      { label: "Source", extra: true },
+      "Type",
+      "Value / Polarity",
+      { label: "Part # / Model", extra: true },
+      "Rot",
+      { label: "Conf", extra: true },
+    ],
     rows,
     comps.length,
     q ? "No annotated components match your search." : "No components found."
@@ -1019,7 +1063,16 @@ export function buildLayerTableHtml(
  * sub-filters, accordions, or single-step table) and bind row/button handlers.
  */
 export function renderLayerContentsExplorer(ctx) {
-  const { els, state, onFocusLayer, onFocusComp } = ctx;
+  const { els, state, onFocusLayer, onFocusComp, options = {} } = ctx;
+  const compact = Boolean(options.compact);
+  const accordionLimit = options.accordionLimit ?? (compact ? 30 : 40);
+  const singleLimit = options.singleLimit ?? (compact ? 80 : 120);
+  const accordionActionLabel = options.accordionActionLabel ?? (compact ? "View" : "Inspect Image &rarr;");
+  const emptyTitle = options.emptyTitle ?? "Step Contents";
+  const emptySubtitle =
+    options.emptySubtitle ?? "Run detection to inspect extracted items for each pipeline step.";
+  const emptyBodyHtml = options.emptyBodyHtml ?? "";
+
   const catalog = state.layerCatalog || [];
   const activeKey = state.activeInspectorLayer || "all";
   const isSchematicView = state.activeView === "schematic";
@@ -1068,15 +1121,11 @@ export function renderLayerContentsExplorer(ctx) {
     if (els.layerContentsStagePill) {
       els.layerContentsStagePill.hidden = true;
     }
-    if (els.layerContentsTitle)
-      els.layerContentsTitle.textContent = "Step Contents";
-    if (els.layerContentsSubtitle) {
-      els.layerContentsSubtitle.textContent =
-        "Run detection to inspect extracted items for each pipeline step.";
-    }
+    if (els.layerContentsTitle) els.layerContentsTitle.textContent = emptyTitle;
+    if (els.layerContentsSubtitle) els.layerContentsSubtitle.textContent = emptySubtitle;
     metricsEl.innerHTML = "";
     subFiltersEl.hidden = true;
-    bodyEl.innerHTML = "";
+    bodyEl.innerHTML = emptyBodyHtml;
     return;
   }
 
@@ -1087,11 +1136,18 @@ export function renderLayerContentsExplorer(ctx) {
       els.layerContentsStagePill.textContent = "STEPS 2–6";
     }
     if (els.layerContentsTitle) {
-      els.layerContentsTitle.textContent = isScan ? "Scan & Pipeline Summary" : "Pipeline Contents";
+      els.layerContentsTitle.textContent = isScan
+        ? "Scan & Pipeline Summary"
+        : compact
+        ? "Pipeline Steps (Execution Order)"
+        : "Pipeline Contents";
     }
     if (els.layerContentsSubtitle) {
+      const totalItems = catalog.reduce((a, l) => a + (Number(l.item_count) || 0), 0);
       els.layerContentsSubtitle.textContent = isScan
         ? "Original input image (no erasure). Expand any step below to inspect its output."
+        : compact
+        ? `${totalItems} total items across Steps 2–6 · Expand any step or click View.`
         : "Expand any step to inspect OCR tokens, components, outlines, wires, and values.";
     }
 
@@ -1135,6 +1191,7 @@ export function renderLayerContentsExplorer(ctx) {
 
     const query = state.layerSearchQuery;
     const orderedCatalog = orderCatalogForExecution(catalog);
+    const keyPrefix = compact ? "wb_acc_" : "acc_";
     bodyEl.innerHTML = orderedCatalog
       .map((layer) => {
         const stepNum = layer.execution_step || getExecutionStepNum(layer.id);
@@ -1153,23 +1210,24 @@ export function renderLayerContentsExplorer(ctx) {
           layer,
           query,
           defaultSub,
-          `acc_${layer.id}`,
+          `${keyPrefix}${layer.id}`,
           state.layerShowAllLimit,
-          40
+          accordionLimit,
+          { compact }
         );
         const openAttr = layer.id === "layer_components" || Boolean(query.trim()) ? " open" : "";
         return `
           <details class="layer-accordion"${openAttr}>
             <summary>
               <span class="acc-left">
-                <span class="acc-stage">${stepNum}. ${escapeHtml(disp.short)}</span>
+                <span class="acc-stage">${compact ? `STEP ${stepNum}` : `${stepNum}. ${escapeHtml(disp.short)}`}</span>
                 <span class="acc-title">${escapeHtml(disp.title)}</span>
               </span>
               <span class="acc-right">
-                <span class="tag-pill">${layer.item_count ?? 0} items</span>
+                <span class="tag-pill">${compact ? (layer.item_count ?? 0) : `${layer.item_count ?? 0} items`}</span>
                 <button type="button" class="btn btn-ghost btn-xs" data-focus-layer="${escapeHtml(
                   layer.id
-                )}">Inspect Image &rarr;</button>
+                )}">${accordionActionLabel}</button>
               </span>
             </summary>
             <div class="acc-body">
@@ -1200,11 +1258,11 @@ export function renderLayerContentsExplorer(ctx) {
       els.layerContentsStagePill.textContent = `STEP ${stepNum}`;
     }
     if (els.layerContentsTitle) {
-      els.layerContentsTitle.textContent = disp.title;
+      els.layerContentsTitle.textContent = compact ? `Step ${stepNum} · ${disp.title}` : disp.title;
     }
     if (els.layerContentsSubtitle) {
       const desc = layer.description || `${countText} captured in this step.`;
-      els.layerContentsSubtitle.textContent = `${countText} · ${desc}`;
+      els.layerContentsSubtitle.textContent = compact ? desc : `${countText} · ${desc}`;
     }
   }
 
@@ -1244,13 +1302,15 @@ export function renderLayerContentsExplorer(ctx) {
     subFiltersEl.hidden = true;
   }
 
+  const singlePrefix = compact ? "wb_single_" : "single_";
   bodyEl.innerHTML = buildLayerTableHtml(
     layer,
     state.layerSearchQuery,
     state.layerSubFilter,
-    `single_${layer.id}_${state.layerSubFilter}`,
+    `${singlePrefix}${layer.id}_${state.layerSubFilter}`,
     state.layerShowAllLimit,
-    120
+    singleLimit,
+    { compact }
   );
   wireBody(bodyEl);
 }

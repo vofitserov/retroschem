@@ -1,7 +1,17 @@
 /**
  * Authentic LTspice R0..M270 coordinate transforms and crisp vector renderers
  * for vintage discrete solid-state electronic symbols.
+ *
+ * Multi-pin IC & op-amp custom-pin renderers live in `./symbols_ic.js`.
  */
+
+import {
+  drawCompactDipIc,
+  drawCustomRectIc,
+  drawCustomTriangleOpamp,
+  drawDynamicDipIc,
+  drawStandardOpamp,
+} from "./symbols_ic.js";
 
 export const GRID_SIZE = 16;
 
@@ -118,7 +128,8 @@ export const FALLBACK_SYMBOLS = {
 };
 
 function isThreePinCrystal(comp) {
-  if (comp?.type !== "crystal") return false;
+  const ct = comp?.type;
+  if (!(ct === "crystal")) return false;
   if (Number(comp?.params?.terminals) === 3) return true;
   if (Array.isArray(comp?.custom_pins) && comp.custom_pins.length === 3) return true;
   if (Number(comp?.annotations?.crystal_terminals) === 3) return true;
@@ -302,56 +313,353 @@ export function getWorldBBox(comp, symbolLib) {
   };
 }
 
-/**
- * Draw a component using exact local LTspice R0 geometry mapped through transformPoint
- * so rotated/mirrored symbols stay razor-sharp and never distort text.
- */
-export function drawComponent(ctx, comp, symbolLib, opts = {}) {
-  const {
-    selected = false,
-    hovered = false,
-    lightMode = false,
-    lowConf = false,
-    connectedPinSet = null,
-  } = opts;
+// ---------------------------------------------------------------------------
+// Per-Type Symbol Renderers
+// ---------------------------------------------------------------------------
 
-  const p = (dx, dy) => {
-    const [tx, ty] = transformPoint(dx, dy, comp.rotation);
-    return [comp.x + tx, comp.y + ty];
-  };
+function buildCustomPinMap(comp) {
+  return new Map(
+    (Array.isArray(comp.custom_pins) ? comp.custom_pins : []).map((cp) => [
+      String(cp.name || ""),
+      [Number(cp.dx) || 0, Number(cp.dy) || 0],
+    ])
+  );
+}
 
-  const line = (x1, y1, x2, y2) => {
-    const [ax, ay] = p(x1, y1);
-    const [bx, by] = p(x2, y2);
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(bx, by);
-    ctx.stroke();
-  };
+function drawResistor({ ctx, comp, line, poly, strokeColor }) {
+  poly([
+    [16, 16], [16, 28],
+    [25, 33], [7, 41], [25, 49], [7, 57], [25, 65], [7, 73], [25, 81],
+    [16, 85], [16, 96],
+  ]);
+  if (comp.type === "varres") {
+    line(48, 48, 26, 48);
+    ctx.fillStyle = strokeColor;
+    poly([[24, 48], [33, 43], [33, 53]], true, true);
+    ctx.save();
+    ctx.lineWidth = 1.6;
+    line(4, 75, 28, 35);
+    ctx.fillStyle = strokeColor;
+    poly([[29, 34], [22, 38], [27, 42]], true, true);
+    ctx.restore();
+  }
+}
 
-  const poly = (pts, close = false, fill = false) => {
-    if (!pts.length) return;
-    ctx.beginPath();
-    const [sx, sy] = p(pts[0][0], pts[0][1]);
-    ctx.moveTo(sx, sy);
-    for (let i = 1; i < pts.length; i++) {
-      const [px, py] = p(pts[i][0], pts[i][1]);
-      ctx.lineTo(px, py);
+function drawCapacitor({ ctx, comp, p, line, poly, strokeColor, selected, lightMode }) {
+  line(16, 0, 16, 27);
+  line(16, 37, 16, 64);
+  line(2, 27, 30, 27);
+  if (comp.type === "polcap") {
+    const pts = [];
+    for (let k = 0; k <= 8; k++) {
+      pts.push([2 + (28 * k) / 8, 41 - 4.5 * Math.sin((Math.PI * k) / 8)]);
     }
-    if (close) ctx.closePath();
-    if (fill) ctx.fill();
-    ctx.stroke();
-  };
-
-  const circle = (cx, cy, r) => {
-    const [wx, wy] = p(cx, cy);
+    poly(pts);
+    const [px, py] = p(26, 15);
+    ctx.save();
+    ctx.strokeStyle = selected
+      ? "#fde047"
+      : lightMode
+      ? "#c2410c"
+      : "#fb923c";
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.arc(wx, wy, r, 0, Math.PI * 2);
+    ctx.moveTo(px - 4.5, py);
+    ctx.lineTo(px + 4.5, py);
+    ctx.moveTo(px, py - 4.5);
+    ctx.lineTo(px, py + 4.5);
     ctx.stroke();
-  };
+    ctx.restore();
+  } else {
+    line(2, 37, 30, 37);
+    if (comp.type === "varcap") {
+      ctx.save();
+      ctx.lineWidth = 1.7;
+      line(3, 52, 29, 12);
+      ctx.fillStyle = strokeColor;
+      poly([[29, 12], [27.5, 20.5], [21.5, 16.5]], true, true);
+      ctx.restore();
+    }
+  }
+}
 
-  // Selection / confidence halo
-  const bb = getWorldBBox(comp, symbolLib);
+function drawCrystal({ comp, line, poly }) {
+  if (isThreePinCrystal(comp)) {
+    line(16, 0, 16, 18);
+    line(4, 18, 26, 18);
+    line(48, 0, 48, 18);
+    line(38, 18, 60, 18);
+    poly([[6, 24], [58, 24], [58, 40], [6, 40]], true, false);
+    line(18, 46, 46, 46);
+    line(32, 46, 32, 64);
+  } else {
+    line(16, 0, 16, 18);
+    line(2, 18, 30, 18);
+    poly([[6, 24], [26, 24], [26, 40], [6, 40]], true, false);
+    line(2, 46, 30, 46);
+    line(16, 46, 16, 64);
+  }
+}
+
+function drawInductor({ ctx, comp, p, line, poly, strokeColor }) {
+  line(16, 16, 16, 24);
+  for (let k = 0; k < 4; k++) {
+    const y0 = 24 + k * 16;
+    const pts = [];
+    for (let t = 0; t <= 8; t++) {
+      pts.push([16 + 10 * Math.sin((Math.PI * t) / 8), y0 + (16 * t) / 8]);
+    }
+    poly(pts);
+  }
+  line(16, 88, 16, 96);
+
+  const customTapPins = Array.isArray(comp.custom_pins)
+    ? comp.custom_pins.filter((cp) => {
+        const nm = String(cp?.name || "").toUpperCase();
+        return nm.startsWith("TAP") || nm === "CT";
+      })
+    : [];
+  const tapCoords = customTapPins.length > 0
+    ? customTapPins.map((cp) => [
+        cp?.dx != null && Number.isFinite(Number(cp.dx)) ? Number(cp.dx) : 48,
+        cp?.dy != null && Number.isFinite(Number(cp.dy)) ? Number(cp.dy) : 48,
+      ])
+    : (comp.type === "ind_tapped" || comp.annotations?.is_tapped_coil ? [[48, 48]] : []);
+
+  ctx.fillStyle = strokeColor;
+  for (const [tdx, tdy] of tapCoords) {
+    let bodyX = 16;
+    if (tdx >= 16) {
+      if (tdy >= 24 && tdy <= 88) {
+        const phase = (((tdy - 24) % 16) + 16) % 16;
+        bodyX = 16 + 10 * Math.sin((Math.PI * phase) / 16);
+      } else {
+        bodyX = 26;
+      }
+    }
+    line(bodyX, tdy, tdx, tdy);
+    const [dxDot, dyDot] = p(bodyX, tdy);
+    ctx.beginPath();
+    ctx.arc(dxDot, dyDot, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawTransformer({ ctx, p, line, poly }) {
+  line(0, 16, 14, 16);
+  line(0, 96, 14, 96);
+  for (let k = 0; k < 4; k++) {
+    const y0 = 16 + k * 20;
+    const pts = [];
+    for (let t = 0; t <= 8; t++) {
+      pts.push([14 + 9 * Math.sin((Math.PI * t) / 8), y0 + (20 * t) / 8]);
+    }
+    poly(pts);
+  }
+  line(29, 20, 29, 92);
+  line(35, 20, 35, 92);
+  line(50, 16, 64, 16);
+  line(50, 96, 64, 96);
+  for (let k = 0; k < 4; k++) {
+    const y0 = 16 + k * 20;
+    const pts = [];
+    for (let t = 0; t <= 8; t++) {
+      pts.push([50 - 9 * Math.sin((Math.PI * t) / 8), y0 + (20 * t) / 8]);
+    }
+    poly(pts);
+  }
+  const [d1x, d1y] = p(8, 26);
+  const [d2x, d2y] = p(56, 26);
+  ctx.beginPath(); ctx.arc(d1x, d1y, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(d2x, d2y, 2.5, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawDiode({ ctx, comp, line, poly, bodyFill }) {
+  line(16, 0, 16, 20);
+  line(16, 44, 16, 64);
+  ctx.fillStyle = bodyFill;
+  if (comp.type === "diode") {
+    poly([[5, 20], [27, 20], [16, 44]], true, true);
+    line(5, 44, 27, 44);
+  } else {
+    poly([[5, 44], [27, 44], [16, 20]], true, true);
+    line(5, 20, 27, 20);
+    line(5, 20, 1, 14);
+    line(27, 20, 31, 26);
+  }
+}
+
+function drawBjt({ ctx, comp, line, poly, circle, strokeColor }) {
+  const ct = comp.type;
+  circle(48, 48, 28);
+  line(0, 48, 36, 48);
+  ctx.save();
+  ctx.lineWidth = 3.2;
+  line(36, 28, 36, 68);
+  ctx.restore();
+  const cpMap = buildCustomPinMap(comp);
+  const topPt = cpMap.get(ct === "npn" ? "C" : "E") || [64, 0];
+  const botPt = cpMap.get(ct === "npn" ? "E" : "C") || [64, 96];
+  line(36, 38, 64, 18);
+  if (topPt[0] > 64) {
+    line(64, 18, 64, topPt[1]);
+    line(64, topPt[1], topPt[0], topPt[1]);
+  } else {
+    line(64, 18, 64, 0);
+  }
+  line(36, 58, 64, 78);
+  if (botPt[0] > 64) {
+    line(64, 78, 64, botPt[1]);
+    line(64, botPt[1], botPt[0], botPt[1]);
+  } else {
+    line(64, 78, 64, 96);
+  }
+  ctx.fillStyle = strokeColor;
+  if (ct === "npn") {
+    poly([[58, 74], [48, 72], [53, 65]], true, true);
+  } else {
+    poly([[42, 34], [52, 31], [47, 24]], true, true);
+  }
+}
+
+function drawJfet({ ctx, comp, line, poly, circle, strokeColor }) {
+  const ct = comp.type;
+  circle(38, 48, 26);
+  ctx.save();
+  ctx.lineWidth = 3;
+  line(30, 24, 30, 72);
+  ctx.restore();
+  const cpMap = buildCustomPinMap(comp);
+  const topPt = cpMap.get(ct === "njf" ? "D" : "S") || [48, 0];
+  const botPt = cpMap.get(ct === "njf" ? "S" : "D") || [48, 96];
+  line(30, 32, 48, 32);
+  if (topPt[0] > 48) {
+    line(48, 32, 48, topPt[1]);
+    line(48, topPt[1], topPt[0], topPt[1]);
+  } else {
+    line(48, 32, 48, 0);
+  }
+  line(30, 64, 48, 64);
+  if (botPt[0] > 48) {
+    line(48, 64, 48, botPt[1]);
+    line(48, botPt[1], botPt[0], botPt[1]);
+  } else {
+    line(48, 64, 48, 96);
+  }
+  line(0, 64, 30, 64);
+  ctx.fillStyle = strokeColor;
+  if (ct === "njf") {
+    poly([[29, 64], [20, 59], [20, 69]], true, true);
+  } else {
+    poly([[15, 64], [24, 59], [24, 69]], true, true);
+  }
+}
+
+function drawMosfet({ line, circle }) {
+  circle(38, 48, 26);
+  line(0, 80, 24, 80);
+  line(24, 28, 24, 80);
+  line(31, 24, 31, 40);
+  line(31, 44, 31, 60);
+  line(31, 64, 31, 80);
+  line(31, 32, 48, 32);
+  line(48, 32, 48, 0);
+  line(31, 72, 48, 72);
+  line(48, 72, 48, 96);
+  line(31, 52, 48, 52);
+  line(48, 52, 48, 72);
+}
+
+function drawOpamp(g) {
+  if (g.hasCustomPins) return drawCustomTriangleOpamp(g);
+  drawStandardOpamp(g);
+  return false;
+}
+
+function drawIc(g) {
+  if (g.hasCustomPins) return drawCustomRectIc(g);
+  if (g.dynIc) {
+    drawDynamicDipIc(g);
+    return false;
+  }
+  drawCompactDipIc(g);
+  return false;
+}
+
+function drawAntenna({ ctx, line, poly, bodyFill }) {
+  ctx.fillStyle = bodyFill;
+  poly([[-18, 6], [18, 6], [0, 30]], true, true);
+  line(0, 64, 0, 6);
+}
+
+function drawExtPort({ ctx, p, selected, lightMode }) {
+  const [wx, wy] = p(0, 0);
+  ctx.fillStyle = lightMode ? "#ffffff" : "#0b1118";
+  ctx.strokeStyle = selected ? "#f59e0b" : (lightMode ? "#b45309" : "#f5a623");
+  ctx.lineWidth = selected ? 2.4 : 2.0;
+  ctx.beginPath();
+  ctx.arc(wx, wy, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawSource({ ctx, comp, p, line, poly, bodyFill }) {
+  const isVolt = comp.type === "voltage";
+  const cy = isVolt ? 56 : 40;
+  const pTop = isVolt ? 16 : 0;
+  const pBot = isVolt ? 96 : 80;
+  ctx.fillStyle = bodyFill;
+  const [wx, wy] = p(0, cy);
+  ctx.beginPath();
+  ctx.arc(wx, wy, 23, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  line(0, pTop, 0, cy - 23);
+  line(0, cy + 23, 0, pBot);
+  if (isVolt) {
+    ctx.lineWidth = 1.6;
+    line(-5, cy - 11, 5, cy - 11);
+    line(0, cy - 16, 0, cy - 6);
+    line(-5, cy + 11, 5, cy + 11);
+  } else {
+    line(0, cy - 13, 0, cy + 13);
+    poly([[0, cy + 14], [-5, cy + 5], [5, cy + 5]], true, true);
+  }
+}
+
+export const SYMBOL_RENDERERS = Object.freeze({
+  res: drawResistor,
+  varres: drawResistor,
+  cap: drawCapacitor,
+  polcap: drawCapacitor,
+  varcap: drawCapacitor,
+  crystal: drawCrystal,
+  ind: drawInductor,
+  ind_tapped: drawInductor,
+  transformer: drawTransformer,
+  diode: drawDiode,
+  zener: drawDiode,
+  npn: drawBjt,
+  pnp: drawBjt,
+  njf: drawJfet,
+  pjf: drawJfet,
+  nmos: drawMosfet,
+  pmos: drawMosfet,
+  opamp: drawOpamp,
+  opamp2: drawOpamp,
+  ic: drawIc,
+  antenna: drawAntenna,
+  ext_port: drawExtPort,
+  voltage: drawSource,
+  current: drawSource,
+});
+
+// ---------------------------------------------------------------------------
+// Component Halo, Pin Dots & Label Helpers
+// ---------------------------------------------------------------------------
+
+function drawSelectionHalo(ctx, bb, { selected, hovered, lowConf }) {
   if (selected || hovered) {
     ctx.save();
     ctx.fillStyle = selected ? "rgba(245, 166, 35, 0.14)" : "rgba(45, 212, 191, 0.08)";
@@ -371,808 +679,9 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     ctx.strokeRect(bb.x0 - 6, bb.y0 - 6, bb.x1 - bb.x0 + 12, bb.y1 - bb.y0 + 12);
     ctx.restore();
   }
+}
 
-  const strokeColor = selected
-    ? "#fbbf24"
-    : lightMode
-    ? "#143d73"
-    : "#f2c166";
-
-  const bodyFill = lightMode ? "rgba(20, 61, 115, 0.06)" : "rgba(242, 193, 102, 0.06)";
-
-  ctx.save();
-  ctx.strokeStyle = strokeColor;
-  ctx.fillStyle = strokeColor;
-  ctx.lineWidth = 2;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-
-  const ct = comp.type;
-  const hasCustomPins =
-    Array.isArray(comp.custom_pins) && comp.custom_pins.length > 0;
-  const hasCustomOpAmp =
-    (ct === "opamp" || ct === "opamp2") && hasCustomPins;
-  const hasCustomIc =
-    ct === "ic" && hasCustomPins;
-  let renderedCenteredIcLabel = false;
-
-  if (hasCustomOpAmp) {
-    // First-class grid-aligned multi-pin TRIANGULAR op-amp / hybrid amp IC (e.g. 7-pin TA7136P,
-    // 8-pin RC4558P-L, 9/15-pin Yamaha IG02980/IG02950, Toshiba STK-463) using exact `custom_bbox` & `custom_pins`!
-    const [x0, y0, x1, y1] = getCustomBBoxLocal(comp);
-    const bodyW = Math.max(48, x1 - x0);
-    const bodyH = Math.max(48, y1 - y0);
-
-    // Resolve triangle apex direction ('R', 'L', 'U', 'D') from annotations or pin layout
-    const sideCounts = { T: 0, B: 0, L: 0, R: 0 };
-    const pinsBySide = { T: [], B: [], L: [], R: [] };
-    for (const cp of comp.custom_pins) {
-      const dx = Number(cp.dx) || 0;
-      const dy = Number(cp.dy) || 0;
-      let side = (cp.side || "").toUpperCase();
-      if (!["T", "B", "L", "R"].includes(side)) {
-        const dT = Math.abs(dy - y0);
-        const dB = Math.abs(dy - y1);
-        const dL = Math.abs(dx - x0);
-        const dR = Math.abs(dx - x1);
-        const m = Math.min(dT, dB, dL, dR);
-        side = m === dT ? "T" : m === dB ? "B" : m === dL ? "L" : "R";
-      }
-      sideCounts[side] += 1;
-      pinsBySide[side].push({ cp, dx, dy, side });
-    }
-
-    let apexDir = String(comp.annotations?.apex_dir || "").toUpperCase();
-    if (!["R", "L", "U", "D"].includes(apexDir)) {
-      if (sideCounts.R === 1 && sideCounts.L >= 1) apexDir = "R";
-      else if (sideCounts.L === 1 && sideCounts.R >= 1) apexDir = "L";
-      else if (sideCounts.B === 1 && sideCounts.T >= 1) apexDir = "D";
-      else if (sideCounts.T === 1 && sideCounts.B >= 1) apexDir = "U";
-      else apexDir = "R";
-    }
-
-    // Build exact triangle vertices so the output apex lands right on the apex pin!
-    let vBaseA, vBaseB, vApex, baseSide, apexSide;
-    if (apexDir === "R") {
-      baseSide = "L"; apexSide = "R";
-      const apexY = pinsBySide.R.length === 1 ? pinsBySide.R[0].dy : (y0 + y1) / 2;
-      vBaseA = [x0, y0]; vBaseB = [x0, y1]; vApex = [x1, apexY];
-    } else if (apexDir === "L") {
-      baseSide = "R"; apexSide = "L";
-      const apexY = pinsBySide.L.length === 1 ? pinsBySide.L[0].dy : (y0 + y1) / 2;
-      vBaseA = [x1, y0]; vBaseB = [x1, y1]; vApex = [x0, apexY];
-    } else if (apexDir === "D") {
-      baseSide = "T"; apexSide = "B";
-      const apexX = pinsBySide.B.length === 1 ? pinsBySide.B[0].dx : (x0 + x1) / 2;
-      vBaseA = [x0, y0]; vBaseB = [x1, y0]; vApex = [apexX, y1];
-    } else {
-      baseSide = "B"; apexSide = "T";
-      const apexX = pinsBySide.T.length === 1 ? pinsBySide.T[0].dx : (x0 + x1) / 2;
-      vBaseA = [x0, y1]; vBaseB = [x1, y1]; vApex = [apexX, y0];
-    }
-
-    ctx.fillStyle = bodyFill;
-    poly([vBaseA, vBaseB, vApex], true, true);
-
-    // Draw crisp '-' and '+' input polarity glyphs inside the flat base near input pins
-    const basePins = [...pinsBySide[baseSide]].sort((a, b) =>
-      apexDir === "R" || apexDir === "L" ? a.dy - b.dy : a.dx - b.dx
-    );
-    const flippedPol = Boolean(comp.annotations?.invert_polarity_flipped);
-    if (basePins.length >= 2) {
-      ctx.save();
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 1.6;
-      const inSign = apexDir === "R" ? 1 : apexDir === "L" ? -1 : 0;
-      const inSignY = apexDir === "D" ? 1 : apexDir === "U" ? -1 : 0;
-      const drawPolarity = (gx, gy, isPlus) => {
-        line(gx - 4, gy, gx + 4, gy);
-        if (isPlus) line(gx, gy - 4, gx, gy + 4);
-      };
-      const p0 = basePins[0];
-      const p1 = basePins[basePins.length - 1];
-      drawPolarity(p0.dx + inSign * 11, p0.dy + inSignY * 11, flippedPol);
-      drawPolarity(p1.dx + inSign * 11, p1.dy + inSignY * 11, !flippedPol);
-      ctx.restore();
-    }
-
-    // Draw lead stubs from sloped walls to exact grid-aligned pin coords + crisp pin numbers
-    ctx.save();
-    ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const side of ["T", "B", "L", "R"]) {
-      for (const item of pinsBySide[side]) {
-        const { cp, dx, dy } = item;
-        const isConnPin = cp.connected !== false;
-
-        // Compute exact sloped-wall attachment point for non-base, non-apex pins
-        let wxWall = dx;
-        let wyWall = dy;
-        let lblX = dx;
-        let lblY = dy;
-        if (side === baseSide) {
-          const outX = side === "L" ? -1 : side === "R" ? 1 : 0;
-          const outY = side === "T" ? -1 : side === "B" ? 1 : 0;
-          lblX = dx + outX * 10 + (outY !== 0 ? -9 : 0);
-          lblY = dy + outY * 10 + (outX !== 0 ? -9 : 0);
-        } else if (side === apexSide) {
-          const outX = side === "L" ? -1 : side === "R" ? 1 : 0;
-          const outY = side === "T" ? -1 : side === "B" ? 1 : 0;
-          lblX = dx + outX * 10 + (outY !== 0 ? 10 : 0);
-          lblY = dy + outY * 10 + (outX !== 0 ? -10 : 0);
-        } else if (apexDir === "R" || apexDir === "L") {
-          const baseX = vBaseA[0];
-          const denom = vApex[0] - baseX;
-          const t = Math.max(0.02, Math.min(0.98, denom !== 0 ? (dx - baseX) / denom : 0.5));
-          const vStart = side === "T" ? vBaseA : vBaseB;
-          wyWall = vStart[1] + t * (vApex[1] - vStart[1]);
-          // Place pin number cleanly just inside the sloped triangle edge so it never overlaps external wires
-          lblX = dx + (apexDir === "R" ? -2 : 2);
-          lblY = wyWall + (side === "T" ? 11 : -11);
-        } else {
-          const baseY = vBaseA[1];
-          const denom = vApex[1] - baseY;
-          const t = Math.max(0.02, Math.min(0.98, denom !== 0 ? (dy - baseY) / denom : 0.5));
-          const vStart = side === "L" ? vBaseA : vBaseB;
-          wxWall = vStart[0] + t * (vApex[0] - vStart[0]);
-          lblX = wxWall + (side === "L" ? 11 : -11);
-          lblY = dy + (apexDir === "D" ? -2 : 2);
-        }
-
-        if (isConnPin) {
-          if (Math.hypot(dx - wxWall, dy - wyWall) >= 1.5) {
-            ctx.strokeStyle = strokeColor;
-            ctx.lineWidth = 1.9;
-            line(dx, dy, wxWall, wyWall);
-          }
-        } else {
-          const [wx, wy] = p(dx, dy);
-          ctx.strokeStyle = lightMode ? "rgba(100, 116, 139, 0.72)" : "rgba(148, 163, 184, 0.65)";
-          ctx.lineWidth = 1.25;
-          ctx.beginPath();
-          ctx.moveTo(wx - 3.5, wy - 3.5);
-          ctx.lineTo(wx + 3.5, wy + 3.5);
-          ctx.moveTo(wx + 3.5, wy - 3.5);
-          ctx.lineTo(wx - 3.5, wy + 3.5);
-          ctx.stroke();
-        }
-
-        const [wtx, wty] = p(lblX, lblY);
-        ctx.fillStyle = isConnPin
-          ? (lightMode ? "#9a3412" : "#fde68a")
-          : (lightMode ? "#64748b" : "#94a3b8");
-        ctx.fillText(String(cp.name ?? ""), wtx, wty);
-      }
-    }
-    ctx.restore();
-
-    // Centered RefDes & Part Number inside the wider centroid area of the triangle
-    const refStr = (comp.refdes || "").trim();
-    const pnStr = (comp.part_number || comp.model || comp.value || "").trim();
-    const tcx = (vBaseA[0] + vBaseB[0] + vApex[0]) / 3;
-    const tcy = (vBaseA[1] + vBaseB[1] + vApex[1]) / 3;
-    const [icx, icy] = p(tcx, tcy);
-    if (bodyW >= 80 && bodyH >= 64) {
-      renderedCenteredIcLabel = true;
-      if (refStr || pnStr) {
-        ctx.save();
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const maxLabelW = Math.max(42, Math.min(bodyW, bodyH) * 0.75);
-        const fitTriText = (txt, fontPx) => {
-          ctx.font = `700 ${fontPx}px "SFMono-Regular", Menlo, Consolas, monospace`;
-          let s = txt;
-          if (ctx.measureText(s).width > maxLabelW && fontPx > 11.5) {
-            ctx.font = '700 11.5px "SFMono-Regular", Menlo, Consolas, monospace';
-          }
-          if (ctx.measureText(s).width > maxLabelW) {
-            while (s.length > 3 && ctx.measureText(s + "…").width > maxLabelW) {
-              s = s.slice(0, -1);
-            }
-            s += "…";
-          }
-          return s;
-        };
-        if (refStr && pnStr && refStr.toLowerCase() !== pnStr.toLowerCase()) {
-          ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitTriText(refStr, 16), icx, icy - 10);
-          ctx.fillStyle = lightMode ? "#0f766e" : "#5eead4";
-          ctx.fillText(fitTriText(pnStr, 14.5), icx, icy + 10);
-        } else {
-          ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitTriText(refStr || pnStr, 16), icx, icy);
-        }
-        ctx.restore();
-      }
-    }
-  } else if (hasCustomIc) {
-    // First-class grid-aligned multi-pin IC / hybrid op-amp package using exact `custom_bbox` & `custom_pins`!
-    const [x0, y0, x1, y1] = getCustomBBoxLocal(comp);
-    const bodyW = Math.max(32, x1 - x0);
-    const bodyH = Math.max(32, y1 - y0);
-    const isHorizBody = bodyW >= bodyH;
-
-    ctx.fillStyle = bodyFill;
-    poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, true);
-
-    // Pin-1 semicircle notch mapped through local transformPoint so R90/R180/M0 rotate cleanly
-    const notchR = Math.max(4, Math.min(7, Math.min(bodyW, bodyH) * 0.12));
-    const notchPts = [];
-    if (isHorizBody) {
-      const cyN = (y0 + y1) / 2;
-      for (let k = 0; k <= 8; k++) {
-        const theta = -Math.PI / 2 + (Math.PI * k) / 8;
-        notchPts.push([x0 + notchR * Math.cos(theta), cyN + notchR * Math.sin(theta)]);
-      }
-    } else {
-      const cxN = (x0 + x1) / 2;
-      for (let k = 0; k <= 8; k++) {
-        const theta = (Math.PI * k) / 8;
-        notchPts.push([cxN - notchR * Math.cos(theta), y0 + notchR * Math.sin(theta)]);
-      }
-    }
-    poly(notchPts, false, false);
-
-    // Draw every numbered pin directly at its exact grid-aligned `(dx, dy)` edge coordinate
-    ctx.save();
-    ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const cp of comp.custom_pins) {
-      const dx = Number(cp.dx) || 0;
-      const dy = Number(cp.dy) || 0;
-      let side = (cp.side || "").toUpperCase();
-      if (!["T", "B", "L", "R"].includes(side)) {
-        const dT = Math.abs(dy - y0);
-        const dB = Math.abs(dy - y1);
-        const dL = Math.abs(dx - x0);
-        const dR = Math.abs(dx - x1);
-        const m = Math.min(dT, dB, dL, dR);
-        side = m === dT ? "T" : m === dB ? "B" : m === dL ? "L" : "R";
-      }
-      const inx = side === "L" ? 1 : side === "R" ? -1 : 0;
-      const iny = side === "T" ? 1 : side === "B" ? -1 : 0;
-      const isConnPin = cp.connected !== false;
-
-      if (isConnPin) {
-        // Subtle crisp inward lead tick on the package border
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 1.6;
-        line(dx, dy, dx + inx * 3, dy + iny * 3);
-      } else {
-        // Subtle dim '×' right on intentional NC pin coordinate
-        const [wx, wy] = p(dx, dy);
-        ctx.strokeStyle = lightMode ? "rgba(100, 116, 139, 0.72)" : "rgba(148, 163, 184, 0.65)";
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.moveTo(wx - 3.5, wy - 3.5);
-        ctx.lineTo(wx + 3.5, wy + 3.5);
-        ctx.moveTo(wx + 3.5, wy - 3.5);
-        ctx.lineTo(wx - 3.5, wy + 3.5);
-        ctx.stroke();
-      }
-
-      // Pin number right inside the package edge
-      const [wtx, wty] = p(dx + inx * 12.5, dy + iny * 12.5);
-      ctx.fillStyle = isConnPin
-        ? (lightMode ? "#9a3412" : "#fde68a")
-        : (lightMode ? "#64748b" : "#94a3b8");
-      ctx.fillText(String(cp.name ?? ""), wtx, wty);
-    }
-    ctx.restore();
-
-    // Centered RefDes & Part Number inside the IC package body
-    const refStr = (comp.refdes || "").trim();
-    const pnStr = (comp.part_number || comp.model || comp.value || "").trim();
-    const [icx, icy] = p((x0 + x1) / 2, (y0 + y1) / 2);
-    if (bodyW >= 60 && bodyH >= 48) {
-      renderedCenteredIcLabel = true;
-      if (refStr || pnStr) {
-        ctx.save();
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const maxLabelW = Math.max(36, (isHorizBody ? bodyW : bodyH) - 28);
-        const fitText = (txt, fontPx) => {
-          ctx.font = `700 ${fontPx}px "SFMono-Regular", Menlo, Consolas, monospace`;
-          let s = txt;
-          if (ctx.measureText(s).width > maxLabelW && fontPx > 11.5) {
-            ctx.font = '700 11.5px "SFMono-Regular", Menlo, Consolas, monospace';
-          }
-          if (ctx.measureText(s).width > maxLabelW) {
-            while (s.length > 3 && ctx.measureText(s + "…").width > maxLabelW) {
-              s = s.slice(0, -1);
-            }
-            s += "…";
-          }
-          return s;
-        };
-        if (refStr && pnStr && refStr.toLowerCase() !== pnStr.toLowerCase()) {
-          ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitText(refStr, 16), icx, icy - 10.5);
-          ctx.fillStyle = lightMode ? "#0f766e" : "#5eead4";
-          ctx.fillText(fitText(pnStr, 15), icx, icy + 10.5);
-        } else {
-          ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-          ctx.fillText(fitText(refStr || pnStr, 16), icx, icy);
-        }
-        ctx.restore();
-      }
-    }
-  } else if (ct === "res" || ct === "varres") {
-    poly([
-      [16, 16], [16, 28],
-      [25, 33], [7, 41], [25, 49], [7, 57], [25, 65], [7, 73], [25, 81],
-      [16, 85], [16, 96],
-    ]);
-    if (ct === "varres") {
-      // Crisp wiper lead from 16-grid terminal (48, 48) pointing directly into zigzag peak [25, 49]
-      line(48, 48, 26, 48);
-      ctx.fillStyle = strokeColor;
-      poly([[24, 48], [33, 43], [33, 53]], true, true);
-      // Subtle diagonal variable-trimmer arrow across body so varres is unmistakable at any zoom
-      ctx.save();
-      ctx.lineWidth = 1.6;
-      line(4, 75, 28, 35);
-      ctx.fillStyle = strokeColor;
-      poly([[29, 34], [22, 38], [27, 42]], true, true);
-      ctx.restore();
-    }
-  } else if (ct === "cap" || ct === "polcap" || ct === "varcap") {
-    line(16, 0, 16, 27);
-    line(16, 37, 16, 64);
-    line(2, 27, 30, 27);
-    if (ct === "polcap") {
-      // Classic curved negative plate + unmistakable upright '+' polarity glyph beside positive plate (16, 0)
-      const pts = [];
-      for (let k = 0; k <= 8; k++) {
-        pts.push([2 + (28 * k) / 8, 41 - 4.5 * Math.sin((Math.PI * k) / 8)]);
-      }
-      poly(pts);
-      const [px, py] = p(26, 15);
-      ctx.save();
-      ctx.strokeStyle = selected
-        ? "#fde047"
-        : lightMode
-        ? "#c2410c"
-        : "#fb923c";
-      ctx.lineWidth = 2.0;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(px - 4.5, py);
-      ctx.lineTo(px + 4.5, py);
-      ctx.moveTo(px, py - 4.5);
-      ctx.lineTo(px, py + 4.5);
-      ctx.stroke();
-      ctx.restore();
-    } else {
-      line(2, 37, 30, 37);
-      if (ct === "varcap") {
-        // Crisp diagonal tuning arrow crossing through the parallel plates from bottom-left to top-right
-        ctx.save();
-        ctx.lineWidth = 1.7;
-        line(3, 52, 29, 12);
-        ctx.fillStyle = strokeColor;
-        poly([[29, 12], [27.5, 20.5], [21.5, 16.5]], true, true);
-        ctx.restore();
-      }
-    }
-  } else if (ct === "crystal") {
-    if (isThreePinCrystal(comp)) {
-      // 3-pin ceramic crystal filter / resonator (`Z101 10.7MM` style):
-      // Split top electrode bars (pins 1 & 2) + hollow piezo slab + bottom center T electrode (GND)
-      line(16, 0, 16, 18);
-      line(4, 18, 26, 18);
-      line(48, 0, 48, 18);
-      line(38, 18, 60, 18);
-      poly([[6, 24], [58, 24], [58, 40], [6, 40]], true, false);
-      line(18, 46, 46, 46);
-      line(32, 46, 32, 64);
-    } else {
-      // 2-pin quartz crystal oscillator (`T103` style):
-      // Two parallel electrode bars flanking a hollow piezo slab + 2 axial leads
-      line(16, 0, 16, 18);
-      line(2, 18, 30, 18);
-      poly([[6, 24], [26, 24], [26, 40], [6, 40]], true, false);
-      line(2, 46, 30, 46);
-      line(16, 46, 16, 64);
-    }
-  } else if (ct === "ind" || ct === "ind_tapped") {
-    line(16, 16, 16, 24);
-    for (let k = 0; k < 4; k++) {
-      const y0 = 24 + k * 16;
-      const pts = [];
-      for (let t = 0; t <= 8; t++) {
-        pts.push([16 + 10 * Math.sin((Math.PI * t) / 8), y0 + (16 * t) / 8]);
-      }
-      poly(pts);
-    }
-    line(16, 88, 16, 96);
-    // Draw perpendicular center-tap / multi-tap lead(s) on EITHER side + crisp contact dot(s)
-    const customTapPins = Array.isArray(comp.custom_pins)
-      ? comp.custom_pins.filter((cp) => {
-          const nm = String(cp?.name || "").toUpperCase();
-          return nm.startsWith("TAP") || nm === "CT";
-        })
-      : [];
-    const tapCoords = customTapPins.length > 0
-      ? customTapPins.map((cp) => [
-          cp?.dx != null && Number.isFinite(Number(cp.dx)) ? Number(cp.dx) : 48,
-          cp?.dy != null && Number.isFinite(Number(cp.dy)) ? Number(cp.dy) : 48,
-        ])
-      : (ct === "ind_tapped" || comp.annotations?.is_tapped_coil ? [[48, 48]] : []);
-    ctx.fillStyle = strokeColor;
-    for (const [tdx, tdy] of tapCoords) {
-      let bodyX = 16;
-      if (tdx >= 16) {
-        if (tdy >= 24 && tdy <= 88) {
-          const phase = (((tdy - 24) % 16) + 16) % 16;
-          bodyX = 16 + 10 * Math.sin((Math.PI * phase) / 16);
-        } else {
-          bodyX = 26;
-        }
-      }
-      line(bodyX, tdy, tdx, tdy);
-      const [dxDot, dyDot] = p(bodyX, tdy);
-      ctx.beginPath();
-      ctx.arc(dxDot, dyDot, 2.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (ct === "transformer") {
-    // Primary coil on x=0..16, core lines at x=28,36, secondary coil on x=48..64
-    line(0, 16, 14, 16);
-    line(0, 96, 14, 96);
-    for (let k = 0; k < 4; k++) {
-      const y0 = 16 + k * 20;
-      const pts = [];
-      for (let t = 0; t <= 8; t++) {
-        pts.push([14 + 9 * Math.sin((Math.PI * t) / 8), y0 + (20 * t) / 8]);
-      }
-      poly(pts);
-    }
-    line(29, 20, 29, 92);
-    line(35, 20, 35, 92);
-    line(50, 16, 64, 16);
-    line(50, 96, 64, 96);
-    for (let k = 0; k < 4; k++) {
-      const y0 = 16 + k * 20;
-      const pts = [];
-      for (let t = 0; t <= 8; t++) {
-        pts.push([50 - 9 * Math.sin((Math.PI * t) / 8), y0 + (20 * t) / 8]);
-      }
-      poly(pts);
-    }
-    // Phase dots
-    const [d1x, d1y] = p(8, 26);
-    const [d2x, d2y] = p(56, 26);
-    ctx.beginPath(); ctx.arc(d1x, d1y, 2.5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(d2x, d2y, 2.5, 0, Math.PI * 2); ctx.fill();
-  } else if (ct === "diode" || ct === "zener") {
-    line(16, 0, 16, 20);
-    line(16, 44, 16, 64);
-    ctx.fillStyle = bodyFill;
-    if (ct === "diode") {
-      poly([[5, 20], [27, 20], [16, 44]], true, true);
-      line(5, 44, 27, 44);
-    } else {
-      poly([[5, 44], [27, 44], [16, 20]], true, true);
-      line(5, 20, 27, 20);
-      line(5, 20, 1, 14);
-      line(27, 20, 31, 26);
-    }
-  } else if (ct === "npn" || ct === "pnp") {
-    // Classic vintage circled BJT (supports inline-collector / inline-emitter custom_pins)
-    circle(48, 48, 28);
-    line(0, 48, 36, 48);
-    ctx.save();
-    ctx.lineWidth = 3.2;
-    line(36, 28, 36, 68);
-    ctx.restore();
-    const cpMap = new Map(
-      (Array.isArray(comp.custom_pins) ? comp.custom_pins : []).map((cp) => [
-        String(cp.name || ""),
-        [Number(cp.dx) || 0, Number(cp.dy) || 0],
-      ])
-    );
-    const topPt = cpMap.get(ct === "npn" ? "C" : "E") || [64, 0];
-    const botPt = cpMap.get(ct === "npn" ? "E" : "C") || [64, 96];
-    line(36, 38, 64, 18);
-    if (topPt[0] > 64) {
-      line(64, 18, 64, topPt[1]);
-      line(64, topPt[1], topPt[0], topPt[1]);
-    } else {
-      line(64, 18, 64, 0);
-    }
-    line(36, 58, 64, 78);
-    if (botPt[0] > 64) {
-      line(64, 78, 64, botPt[1]);
-      line(64, botPt[1], botPt[0], botPt[1]);
-    } else {
-      line(64, 78, 64, 96);
-    }
-    // Emitter arrow
-    ctx.fillStyle = strokeColor;
-    if (ct === "npn") {
-      poly([[58, 74], [48, 72], [53, 65]], true, true);
-    } else {
-      poly([[42, 34], [52, 31], [47, 24]], true, true);
-    }
-  } else if (ct === "njf" || ct === "pjf") {
-    circle(38, 48, 26);
-    ctx.save();
-    ctx.lineWidth = 3;
-    line(30, 24, 30, 72);
-    ctx.restore();
-    const cpMap = new Map(
-      (Array.isArray(comp.custom_pins) ? comp.custom_pins : []).map((cp) => [
-        String(cp.name || ""),
-        [Number(cp.dx) || 0, Number(cp.dy) || 0],
-      ])
-    );
-    const topPt = cpMap.get(ct === "njf" ? "D" : "S") || [48, 0];
-    const botPt = cpMap.get(ct === "njf" ? "S" : "D") || [48, 96];
-    line(30, 32, 48, 32);
-    if (topPt[0] > 48) {
-      line(48, 32, 48, topPt[1]);
-      line(48, topPt[1], topPt[0], topPt[1]);
-    } else {
-      line(48, 32, 48, 0);
-    }
-    line(30, 64, 48, 64);
-    if (botPt[0] > 48) {
-      line(48, 64, 48, botPt[1]);
-      line(48, botPt[1], botPt[0], botPt[1]);
-    } else {
-      line(48, 64, 48, 96);
-    }
-    line(0, 64, 30, 64);
-    ctx.fillStyle = strokeColor;
-    if (ct === "njf") {
-      poly([[29, 64], [20, 59], [20, 69]], true, true);
-    } else {
-      poly([[15, 64], [24, 59], [24, 69]], true, true);
-    }
-  } else if (ct === "nmos" || ct === "pmos") {
-    circle(38, 48, 26);
-    line(0, 80, 24, 80);
-    line(24, 28, 24, 80);
-    line(31, 24, 31, 40);
-    line(31, 44, 31, 60);
-    line(31, 64, 31, 80);
-    line(31, 32, 48, 32);
-    line(48, 32, 48, 0);
-    line(31, 72, 48, 72);
-    line(48, 72, 48, 96);
-    line(31, 52, 48, 52);
-    line(48, 52, 48, 72);
-  } else if (ct === "opamp" || ct === "opamp2") {
-    ctx.fillStyle = bodyFill;
-    poly([[-32, 30], [-32, 98], [32, 64]], true, true);
-    if (ct === "opamp2") {
-      line(0, 32, 0, 47);
-      line(0, 81, 0, 96);
-    }
-    // '-' and '+' input glyphs
-    ctx.lineWidth = 1.6;
-    line(-26, 48, -18, 48);
-    line(-26, 80, -18, 80);
-    line(-22, 76, -22, 84);
-    // Render extracted multi-pin op-amp IC pin numbers (e.g. 7-pin TA7136P: 1,2,3,4,5,6,7)
-    const opPins = Array.isArray(comp.annotations?.ic_pins) ? comp.annotations.ic_pins : [];
-    if (opPins.length >= 3) {
-      ctx.save();
-      ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
-      ctx.fillStyle = lightMode ? "#9a3412" : "#fde68a";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const bySide = { L: [], R: [], T: [], B: [] };
-      for (const ip of opPins) {
-        if (bySide[ip.side]) bySide[ip.side].push(ip);
-      }
-      for (const s of ["L", "R", "T", "B"]) {
-        bySide[s].sort((a, b) => (a.rel_pos ?? 0) - (b.rel_pos ?? 0));
-      }
-      bySide.L.forEach((ip, idx) => {
-        const yOff = bySide.L.length === 1 ? 64 : (idx === 0 ? 44 : 84);
-        const [tx, ty] = p(-38, yOff);
-        ctx.fillText(String(ip.pin), tx, ty);
-      });
-      bySide.R.forEach((ip) => {
-        const [tx, ty] = p(39, 58);
-        ctx.fillText(String(ip.pin), tx, ty);
-      });
-      bySide.T.forEach((ip, idx) => {
-        const t = bySide.T.length === 1 ? 0.45 : (0.28 + 0.36 * (idx / Math.max(1, bySide.T.length - 1)));
-        const lx = -32 + t * 64;
-        const ly = 30 + t * 34;
-        line(lx, ly, lx, ly - 9);
-        const [tx, ty] = p(lx, ly - 15);
-        ctx.fillText(String(ip.pin), tx, ty);
-      });
-      bySide.B.forEach((ip, idx) => {
-        const t = bySide.B.length === 1 ? 0.45 : (0.28 + 0.36 * (idx / Math.max(1, bySide.B.length - 1)));
-        const lx = -32 + t * 64;
-        const ly = 98 - t * 34;
-        line(lx, ly, lx, ly + 9);
-        const [tx, ty] = p(lx, ly + 15);
-        ctx.fillText(String(ip.pin), tx, ty);
-      });
-      ctx.restore();
-    }
-  } else if (ct === "ic") {
-    const dynIc = getDynamicIcDims(comp);
-    if (dynIc) {
-      // Dynamic multi-pin DIP/SIP IC package displaying EVERY extracted pin number along its actual side!
-      const { x0, y0, x1, y1, topPins, botPins, leftPins, rightPins, isHoriz } = dynIc;
-      const bodyW = x1 - x0;
-      const bodyH = y1 - y0;
-      ctx.fillStyle = bodyFill;
-      poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, true);
-
-      // Pin-1 semicircle notch on left edge (horizontal DIP) or top edge (vertical DIP)
-      const [nx, ny] = isHoriz ? p(x0, (y0 + y1) / 2) : p((x0 + x1) / 2, y0);
-      ctx.beginPath();
-      if (isHoriz) {
-        ctx.arc(nx, ny, 5, -Math.PI / 2, Math.PI / 2);
-      } else {
-        ctx.arc(nx, ny, 5, 0, Math.PI);
-      }
-      ctx.stroke();
-
-      // Draw every extracted pin stub + crisp upright pin number inside the package border
-      const drawSidePins = (pinsArr, side) => {
-        if (!pinsArr.length) return;
-        const sorted = [...pinsArr].sort((a, b) => (a.rel_pos ?? 0) - (b.rel_pos ?? 0));
-        const n = sorted.length;
-        ctx.save();
-        ctx.font = '700 11px "SFMono-Regular", Menlo, Consolas, monospace';
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        sorted.forEach((ip, idx) => {
-          const frac = n === 1 ? 0.5 : (idx + 0.5) / n;
-          const isConn = ip.connected !== false;
-          let bx, by, sx, sy, tx, ty;
-          if (side === "T") {
-            bx = x0 + 8 + frac * (bodyW - 16);
-            by = y0;
-            sx = bx; sy = y0 - 9;
-            tx = bx; ty = y0 + 10;
-          } else if (side === "B") {
-            bx = x0 + 8 + frac * (bodyW - 16);
-            by = y1;
-            sx = bx; sy = y1 + 9;
-            tx = bx; ty = y1 - 10;
-          } else if (side === "L") {
-            bx = x0;
-            by = y0 + 8 + frac * (bodyH - 16);
-            sx = x0 - 9; sy = by;
-            tx = x0 + 11; ty = by;
-          } else {
-            bx = x1;
-            by = y0 + 8 + frac * (bodyH - 16);
-            sx = x1 + 9; sy = by;
-            tx = x1 - 11; ty = by;
-          }
-          ctx.strokeStyle = isConn ? strokeColor : "rgba(148, 163, 184, 0.5)";
-          ctx.lineWidth = isConn ? 1.8 : 1.1;
-          if (isConn) {
-            line(bx, by, sx, sy);
-            const [psx, psy] = p(sx, sy);
-            ctx.fillStyle = lightMode ? "#0f766e" : "#2dd4bf";
-            ctx.beginPath();
-            ctx.arc(psx, psy, 2.0, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          const [wtx, wty] = p(tx, ty);
-          ctx.fillStyle = isConn
-            ? (lightMode ? "#9a3412" : "#fde68a")
-            : (lightMode ? "#64748b" : "#94a3b8");
-          ctx.fillText(String(ip.pin), wtx, wty);
-        });
-        ctx.restore();
-      };
-
-      drawSidePins(topPins, "T");
-      drawSidePins(botPins, "B");
-      drawSidePins(leftPins, "L");
-      drawSidePins(rightPins, "R");
-
-      // Center RefDes + Part Number inside the DIP package
-      const icText = (comp.part_number || comp.value || comp.model || "IC").trim();
-      const [icx, icy] = p((x0 + x1) / 2, (y0 + y1) / 2);
-      ctx.save();
-      ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = '700 15px "SFMono-Regular", Menlo, Consolas, monospace';
-      ctx.fillText(icText, icx, icy);
-      ctx.restore();
-    } else {
-      // Classic compact DIP IC package inside bbox [-32, 16, 48, 80] with top Pin-1 semicircle notch
-      const dipPts = [[-22, 18], [2, 18]];
-      for (let k = 1; k < 10; k++) {
-        const theta = (Math.PI * k) / 10;
-        dipPts.push([8 - 6 * Math.cos(theta), 18 + 6 * Math.sin(theta)]);
-      }
-      dipPts.push([14, 18], [38, 18], [38, 78], [-22, 78]);
-      ctx.fillStyle = bodyFill;
-      poly(dipPts, true, true);
-      // Pin-1 dot marker
-      const [p1x, p1y] = p(-14, 26);
-      ctx.fillStyle = strokeColor;
-      ctx.beginPath();
-      ctx.arc(p1x, p1y, 2, 0, Math.PI * 2);
-      ctx.fill();
-      // 4 lead stubs to pins IN1(-32,32), IN2(-32,64), OUT1(48,32), OUT2(48,64)
-      line(-32, 32, -22, 32);
-      line(-32, 64, -22, 64);
-      line(38, 32, 48, 32);
-      line(38, 64, 48, 64);
-      // Part number / value centered upright inside the DIP package
-      const icText = (comp.part_number || comp.value || comp.model || "IC").trim();
-      if (icText) {
-        const [icx, icy] = p(8, 48);
-        ctx.save();
-        ctx.fillStyle = lightMode ? "#111827" : "#eef4fb";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.font = '700 12.5px "SFMono-Regular", Menlo, Consolas, monospace';
-        let label = icText;
-        if (ctx.measureText(label).width > 54) {
-          ctx.font = '700 10.5px "SFMono-Regular", Menlo, Consolas, monospace';
-          if (ctx.measureText(label).width > 54) {
-            while (label.length > 3 && ctx.measureText(label + "…").width > 54) {
-              label = label.slice(0, -1);
-            }
-            label += "…";
-          }
-        }
-        ctx.fillText(label, icx, icy + 2);
-        ctx.restore();
-      }
-    }
-  } else if (ct === "antenna") {
-    // Classic vintage Y-fork / inverted-triangle whip antenna from mast pin (0, 64)
-    // up to top crossbar at y=6 with symmetric diagonal fork arms (-18, 6) & (18, 6)
-    ctx.fillStyle = bodyFill;
-    poly([[-18, 6], [18, 6], [0, 30]], true, true);
-    line(0, 64, 0, 6);
-  } else if (ct === "ext_port") {
-    // Unified 1-pin vintage external terminal post (hollow circle centered on pin 1 at (0, 0))
-    const [wx, wy] = p(0, 0);
-    ctx.fillStyle = lightMode ? "#ffffff" : "#0b1118";
-    ctx.strokeStyle = selected ? "#f59e0b" : (lightMode ? "#b45309" : "#f5a623");
-    ctx.lineWidth = selected ? 2.4 : 2.0;
-    ctx.beginPath();
-    ctx.arc(wx, wy, 6.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  } else if (ct === "voltage" || ct === "current") {
-    const cy = ct === "voltage" ? 56 : 40;
-    const pTop = ct === "voltage" ? 16 : 0;
-    const pBot = ct === "voltage" ? 96 : 80;
-    ctx.fillStyle = bodyFill;
-    const [wx, wy] = p(0, cy);
-    ctx.beginPath();
-    ctx.arc(wx, wy, 23, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    line(0, pTop, 0, cy - 23);
-    line(0, cy + 23, 0, pBot);
-    if (ct === "voltage") {
-      ctx.lineWidth = 1.6;
-      line(-5, cy - 11, 5, cy - 11);
-      line(0, cy - 16, 0, cy - 6);
-      line(-5, cy + 11, 5, cy + 11);
-    } else {
-      line(0, cy - 13, 0, cy + 13);
-      poly([[0, cy + 14], [-5, cy + 5], [5, cy + 5]], true, true);
-    }
-  }
-  ctx.restore();
-
-  // Draw pins (unconnected pins show small amber/red square markers to help visual fixing!)
-  const hasDynIc = !hasCustomIc && !hasCustomOpAmp && Boolean(getDynamicIcDims(comp));
+function drawComponentPins(ctx, comp, symbolLib, { lightMode, connectedPinSet, hasDynIc }) {
   const wpins = hasDynIc ? [] : getWorldPins(comp, symbolLib);
   for (const pin of wpins) {
     const key = `${pin.x},${pin.y}`;
@@ -1192,19 +701,16 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     }
     ctx.restore();
   }
+}
 
-  // Skip external side text if already cleanly rendered centered inside a custom IC body
-  if (renderedCenteredIcLabel) {
-    return;
-  }
-
-  // Draw readable upright RefDes, Part Number, Value & Annotation tags
+function drawComponentLabels(ctx, comp, bb, lightMode) {
   ctx.save();
   const refColor = lightMode ? "#111827" : "#eef4fb";
   const partColor = lightMode ? "#0f766e" : "#5eead4";
   const valColor = lightMode ? "#4b5563" : "#8da4be";
   const tagColor = lightMode ? "#b45309" : "#f5a623";
 
+  const ct = comp.type;
   const isHoriz = comp.rotation === "R90" || comp.rotation === "R270" || comp.rotation === "M90" || comp.rotation === "M270";
   const cx = (bb.x0 + bb.x1) / 2;
   const cy = (bb.y0 + bb.y1) / 2;
@@ -1277,6 +783,110 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     });
   }
   ctx.restore();
+}
+
+/**
+ * Draw a component using exact local LTspice R0 geometry mapped through transformPoint
+ * so rotated/mirrored symbols stay razor-sharp and never distort text.
+ */
+export function drawComponent(ctx, comp, symbolLib, opts = {}) {
+  const {
+    selected = false,
+    hovered = false,
+    lightMode = false,
+    lowConf = false,
+    connectedPinSet = null,
+  } = opts;
+
+  const p = (dx, dy) => {
+    const [tx, ty] = transformPoint(dx, dy, comp.rotation);
+    return [comp.x + tx, comp.y + ty];
+  };
+
+  const line = (x1, y1, x2, y2) => {
+    const [ax, ay] = p(x1, y1);
+    const [bx, by] = p(x2, y2);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+  };
+
+  const poly = (pts, close = false, fill = false) => {
+    if (!pts.length) return;
+    ctx.beginPath();
+    const [sx, sy] = p(pts[0][0], pts[0][1]);
+    ctx.moveTo(sx, sy);
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = p(pts[i][0], pts[i][1]);
+      ctx.lineTo(px, py);
+    }
+    if (close) ctx.closePath();
+    if (fill) ctx.fill();
+    ctx.stroke();
+  };
+
+  const circle = (cx, cy, r) => {
+    const [wx, wy] = p(cx, cy);
+    ctx.beginPath();
+    ctx.arc(wx, wy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+
+  const bb = getWorldBBox(comp, symbolLib);
+  drawSelectionHalo(ctx, bb, { selected, hovered, lowConf });
+
+  const strokeColor = selected
+    ? "#fbbf24"
+    : lightMode
+    ? "#143d73"
+    : "#f2c166";
+  const bodyFill = lightMode ? "rgba(20, 61, 115, 0.06)" : "rgba(242, 193, 102, 0.06)";
+
+  ctx.save();
+  ctx.strokeStyle = strokeColor;
+  ctx.fillStyle = strokeColor;
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const hasCustomPins = Array.isArray(comp.custom_pins) && comp.custom_pins.length > 0;
+  const hasCustomOpAmp = (comp.type === "opamp" || comp.type === "opamp2") && hasCustomPins;
+  const hasCustomIc = comp.type === "ic" && hasCustomPins;
+  const dynIc = !hasCustomIc && !hasCustomOpAmp ? getDynamicIcDims(comp) : null;
+  const customBBox = hasCustomOpAmp || hasCustomIc ? getCustomBBoxLocal(comp) : null;
+
+  const renderer = SYMBOL_RENDERERS[comp.type];
+  const renderedCenteredIcLabel = renderer
+    ? Boolean(
+        renderer({
+          ctx,
+          comp,
+          p,
+          line,
+          poly,
+          circle,
+          strokeColor,
+          bodyFill,
+          lightMode,
+          selected,
+          hasCustomPins,
+          customBBox,
+          dynIc,
+        })
+      )
+    : false;
+  ctx.restore();
+
+  drawComponentPins(ctx, comp, symbolLib, {
+    lightMode,
+    connectedPinSet,
+    hasDynIc: Boolean(dynIc),
+  });
+
+  if (!renderedCenteredIcLabel) {
+    drawComponentLabels(ctx, comp, bb, lightMode);
+  }
 }
 
 export function drawNetLabel(ctx, lbl, { selected = false, lightMode = false } = {}) {

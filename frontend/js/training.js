@@ -9,11 +9,11 @@
  *   - `./layered_viewer.js`        (shared live conversion & step-by-step pipeline workspace)
  */
 
-import { api } from "./api.js?v=20261224b";
-import { createLayeredConversionViewer } from "./layered_viewer.js?v=20261224b";
-import { createGalleryController } from "./training/gallery.js?v=20261224b";
-import { createLabelEditor } from "./training/label_editor.js?v=20261224b";
-import { createStageView } from "./training/stage.js?v=20261224b";
+import { api } from "./api.js";
+import { createLayeredConversionViewer } from "./layered_viewer.js";
+import { createGalleryController } from "./training/gallery.js";
+import { createLabelEditor } from "./training/label_editor.js";
+import { createStageView } from "./training/stage.js";
 import {
   $,
   DEFAULT_STAGE_HUD_TEXT,
@@ -32,7 +32,7 @@ import {
   state,
   updateTabCountsUI,
   writeFiltersToUrl,
-} from "./training/state.js?v=20261224b";
+} from "./training/state.js";
 
 // ---------------------------------------------------------------------------
 // Module Controllers & Cross-Hooks

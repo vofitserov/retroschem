@@ -1478,47 +1478,7 @@ html {
   flex-wrap: wrap;
 }
 
-.seg-tabs {
-  display: inline-flex;
-  background: var(--bg-input);
-  padding: 3px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  gap: 2px;
-  flex-wrap: wrap;
-}
-
-.seg-tab {
-  border: none;
-  background: transparent;
-  color: var(--text-dim);
-  padding: 5px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  font-family: var(--font-sans);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.seg-tab:hover:not(:disabled) {
-  color: var(--text);
-}
-
-.seg-tab.active {
-  background: var(--bg-elev);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border-hi);
-}
-
-.seg-tab:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
+/* Base .seg-tabs / .seg-tab rules live in /css/tokens.css */
 .tab-count {
   font-family: var(--font-mono);
   font-size: 10.5px;

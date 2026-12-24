@@ -6,7 +6,7 @@
  * keypoint drag-or-toggle / box-and-port creation on the label stage.
  */
 
-import { buildTagGroup } from "./stage.js?v=20261224b";
+import { buildTagGroup } from "./stage.js";
 import {
   $,
   RESIZE_HANDLES,
@@ -19,7 +19,7 @@ import {
   showToast,
   state,
   svgEl,
-} from "./state.js?v=20261224b";
+} from "./state.js";
 
 export function createEditorPointerEngine({
   stageView,

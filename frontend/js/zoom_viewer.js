@@ -743,3 +743,131 @@ export class CropZoomController {
     }
   }
 }
+
+/**
+ * Wire a native `<dialog>` subcircuit cropper backed by `CropZoomController`,
+ * sharing zoom/pan toolbar buttons, backdrop dismiss, dimension readout, and
+ * image-load framing across Storefront and Simulator Workbench.
+ *
+ * @param {object} config
+ * @param {HTMLDialogElement} config.dialogEl
+ * @param {HTMLCanvasElement} config.canvasEl
+ * @param {HTMLElement} [config.dimsLabelEl]
+ * @param {HTMLButtonElement} [config.applyBtnEl]
+ * @param {HTMLButtonElement} [config.closeBtnEl]
+ * @param {HTMLButtonElement} [config.cancelBtnEl]
+ * @param {HTMLButtonElement} [config.panBtnEl]
+ * @param {HTMLButtonElement} [config.zoomOutBtnEl]
+ * @param {HTMLButtonElement} [config.zoomResetBtnEl]
+ * @param {HTMLButtonElement} [config.zoomInBtnEl]
+ * @param {HTMLButtonElement} [config.zoomFitBtnEl]
+ * @param {string} [config.strokeColor="#2dd4bf"]
+ * @param {number} [config.minPixelSpan=24]
+ * @param {string} [config.fullLabelPrefix="Full image"]
+ * @param {string} [config.selectedLabelPrefix="Selected"]
+ * @param {string} [config.idlePrompt="drag to crop a stage"]
+ * @param {(rect: {x:number,y:number,w:number,h:number}) => void} [config.onApply]
+ */
+export function createCropModal({
+  dialogEl,
+  canvasEl,
+  dimsLabelEl = null,
+  applyBtnEl = null,
+  closeBtnEl = null,
+  cancelBtnEl = null,
+  panBtnEl = null,
+  zoomOutBtnEl = null,
+  zoomResetBtnEl = null,
+  zoomInBtnEl = null,
+  zoomFitBtnEl = null,
+  strokeColor = "#2dd4bf",
+  minPixelSpan = 24,
+  fullLabelPrefix = "Full image",
+  selectedLabelPrefix = "Selected",
+  idlePrompt = "drag to crop a stage",
+  onApply = null,
+}) {
+  const formatFullDims = (img) =>
+    `${fullLabelPrefix}: ${img.naturalWidth}×${img.naturalHeight} px · Full Scale — ${idlePrompt}`;
+
+  const controller = new CropZoomController(canvasEl, {
+    strokeColor,
+    minPixelSpan,
+    onZoomChange: (pct) => {
+      if (zoomResetBtnEl) zoomResetBtnEl.textContent = `${pct}%`;
+    },
+    onModeChange: (isPan) => {
+      if (!panBtnEl) return;
+      panBtnEl.classList.toggle("active", isPan);
+      panBtnEl.setAttribute("aria-pressed", isPan ? "true" : "false");
+    },
+    onSelectionChange: (validRect, img, rawRect) => {
+      if (dimsLabelEl) {
+        if (rawRect && img) {
+          const pw = Math.round(rawRect.w * (img.naturalWidth || img.width));
+          const ph = Math.round(rawRect.h * (img.naturalHeight || img.height));
+          dimsLabelEl.textContent = `${selectedLabelPrefix}: ${pw}×${ph} px`;
+        } else if (img) {
+          dimsLabelEl.textContent = formatFullDims(img);
+        }
+      }
+      if (applyBtnEl) applyBtnEl.disabled = !validRect;
+    },
+  });
+
+  const close = () => {
+    if (dialogEl?.open) dialogEl.close();
+  };
+
+  const onPanClick = () => controller.togglePanMode();
+  const onZoomOut = () => controller.zoomOut();
+  const onZoomReset = () => controller.reset100();
+  const onZoomIn = () => controller.zoomIn();
+  const onZoomFit = () => controller.fit();
+  const onBackdropClick = (e) => {
+    if (e.target === dialogEl) close();
+  };
+  const onApplyClick = () => {
+    const sel = controller.getSelection();
+    if (!sel) return;
+    close();
+    onApply?.(sel);
+  };
+
+  panBtnEl?.addEventListener("click", onPanClick);
+  zoomOutBtnEl?.addEventListener("click", onZoomOut);
+  zoomResetBtnEl?.addEventListener("click", onZoomReset);
+  zoomInBtnEl?.addEventListener("click", onZoomIn);
+  zoomFitBtnEl?.addEventListener("click", onZoomFit);
+  closeBtnEl?.addEventListener("click", close);
+  cancelBtnEl?.addEventListener("click", close);
+  dialogEl?.addEventListener("click", onBackdropClick);
+  applyBtnEl?.addEventListener("click", onApplyClick);
+
+  function open(imageSrc) {
+    if (!imageSrc || !dialogEl) return;
+    if (applyBtnEl) applyBtnEl.disabled = true;
+    const img = new Image();
+    img.onload = () => {
+      if (dimsLabelEl) dimsLabelEl.textContent = formatFullDims(img);
+      dialogEl.showModal();
+      requestAnimationFrame(() => controller.setImage(img));
+    };
+    img.src = imageSrc;
+  }
+
+  function destroy() {
+    panBtnEl?.removeEventListener("click", onPanClick);
+    zoomOutBtnEl?.removeEventListener("click", onZoomOut);
+    zoomResetBtnEl?.removeEventListener("click", onZoomReset);
+    zoomInBtnEl?.removeEventListener("click", onZoomIn);
+    zoomFitBtnEl?.removeEventListener("click", onZoomFit);
+    closeBtnEl?.removeEventListener("click", close);
+    cancelBtnEl?.removeEventListener("click", close);
+    dialogEl?.removeEventListener("click", onBackdropClick);
+    applyBtnEl?.removeEventListener("click", onApplyClick);
+    controller.destroy();
+  }
+
+  return { controller, open, close, destroy };
+}

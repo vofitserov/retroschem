@@ -6,8 +6,8 @@
  * schematic/layer/ERC payload hydration into the workbench state.
  */
 
-import { api } from "./api.js?v=20261224b";
-import { formatResolutionBadge } from "./layered_catalog.js?v=20261224b";
+import { api } from "./api.js";
+import { formatResolutionBadge } from "./layered_catalog.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,7 +32,7 @@ export function createWorkbenchExtractController({
   editor,
   cvZoomViewer,
   cvLightboxZoom,
-  cropZoom,
+  cropModal,
   dockCtrl,
   simCtrl,
   showToast,
@@ -473,33 +473,13 @@ export function createWorkbenchExtractController({
       }
     });
 
-    // Interactive Subcircuit Region Cropper Modal open/close/apply
-    const cropDlg = $("cropDialog");
+    // Interactive Subcircuit Region Cropper Modal
     $("btnCropSubcircuit").addEventListener("click", () => {
       const cropSrc = state.fullImageDataUrl || getLayerSrc("original");
       if (!state.uploadedFile || !cropSrc) return;
-      $("btnApplyCrop").disabled = true;
-      $("cropDimsLabel").textContent = "Drag on image to select a subcircuit block";
-      const img = new Image();
-      img.onload = () => {
-        $("cropDimsLabel").textContent = `Full sheet: ${img.naturalWidth}×${img.naturalHeight} px · Full Scale — drag to select a subcircuit block`;
-        cropDlg.showModal();
-        requestAnimationFrame(() => cropZoom.setImage(img));
-      };
-      img.src = cropSrc;
+      cropModal.open(cropSrc);
     });
 
-    $("btnCloseCrop").onclick = () => cropDlg.close();
-    $("btnCancelCrop").onclick = () => cropDlg.close();
-    cropDlg.addEventListener("click", (e) => {
-      if (e.target === cropDlg) cropDlg.close();
-    });
-    $("btnApplyCrop").onclick = () => {
-      const norm = cropZoom.getSelection();
-      if (!norm || !state.uploadedFile) return;
-      cropDlg.close();
-      uploadAndExtractFile(state.uploadedFile, norm);
-    };
     $("btnClearCrop").addEventListener("click", () => {
       if (state.uploadedFile) uploadAndExtractFile(state.uploadedFile, null);
     });
