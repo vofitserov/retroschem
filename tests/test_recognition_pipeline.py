@@ -105,15 +105,17 @@ def test_zero_vector_decomp_to_cv_pipeline_imports():
 
 
 def test_recognition_stages_tiling_pipeline_obey_strict_dag():
-    """`stages/`, `tiling.py`, and `pipeline.py` must never import legacy facades or `ocr_annotator`."""
+    """`stages/`, `tiling/`, and `pipeline.py` must never import legacy facades or `ocr_annotator`."""
     forbidden = (
         "cv_pipeline",
         "vector_decomp.layers",
         "vector_decomp.tiled_layered",
         "ocr_annotator",
     )
-    targets = sorted(STAGES_DIR.glob("*.py")) + [
-        RECOGNITION_DIR / "tiling.py",
+    tiling_dir = RECOGNITION_DIR / "tiling"
+    tiling_files = sorted(tiling_dir.glob("*.py"))
+    assert tiling_files and not (RECOGNITION_DIR / "tiling.py").exists()
+    targets = sorted(STAGES_DIR.glob("*.py")) + tiling_files + [
         RECOGNITION_DIR / "pipeline.py",
     ]
     for path in targets:
@@ -121,6 +123,36 @@ def test_recognition_stages_tiling_pipeline_obey_strict_dag():
         for imp in imports:
             for bad in forbidden:
                 assert bad not in imp, f"{path.relative_to(REPO_ROOT)} imports forbidden {imp!r}"
+
+    # Verify strict acyclic intra-package DAG inside `backend/recognition/tiling/`:
+    # planner (rank 1) < perceive, stitch (rank 2; disjoint) < __init__ (rank 3)
+    tiling_allowed_intra = {
+        "planner": set(),
+        "perceive": {"planner"},
+        "stitch": {"planner"},
+        "__init__": {"planner", "perceive", "stitch"},
+    }
+    for mod_name, allowed in tiling_allowed_intra.items():
+        path = tiling_dir / f"{mod_name}.py"
+        assert path.exists(), f"Missing tiling module {path}"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for child in ast.walk(node):
+                    assert not isinstance(child, (ast.Import, ast.ImportFrom)), (
+                        f"Deferred import in {path.relative_to(REPO_ROOT)}::{node.name}"
+                    )
+        for imp in _parse_imports(path):
+            assert "pipeline" not in imp, f"tiling/{mod_name}.py must not import higher layer {imp!r}"
+            for peer in tiling_allowed_intra:
+                if peer == mod_name:
+                    continue
+                if imp in (f".{peer}", f"backend.recognition.tiling.{peer}") or imp.startswith(
+                    (f".{peer}.", f"backend.recognition.tiling.{peer}.")
+                ):
+                    assert peer in allowed, (
+                        f"Disallowed intra-package tiling import: {mod_name} -> {peer} ({imp!r})"
+                    )
 
     # Verify strict topological order among stage modules:
     # s1_scan < s2_ocr < s4_outlines < s3_components < s5_wires < s6_layout < s7_values

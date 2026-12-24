@@ -46,23 +46,25 @@ from backend.recognition.ports.nn_ports import ExternalPort
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
 from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
 
-TILED_LAYERED_PATH = Path(__file__).resolve().parents[1] / "backend" / "recognition" / "tiling.py"
+TILED_LAYERED_DIR = Path(__file__).resolve().parents[1] / "backend" / "recognition" / "tiling"
 
 
 def test_tiled_layered_has_no_legacy_imports_or_obsolete_stitchers():
     """Verify merge safety with wire-phase-c-cleanup and complete removal of per-tile seam hacks."""
-    src = TILED_LAYERED_PATH.read_text(encoding="utf-8")
-    tree = ast.parse(src)
+    py_files = sorted(TILED_LAYERED_DIR.glob("*.py"))
+    assert py_files, f"Expected tiling package modules under {TILED_LAYERED_DIR}"
     imported_modules: List[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            imported_modules.append(node.module)
-        elif isinstance(node, ast.Import):
-            imported_modules.extend(alias.name for alias in node.names)
+    for py_path in py_files:
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                imported_modules.append(node.module)
+            elif isinstance(node, ast.Import):
+                imported_modules.extend(alias.name for alias in node.names)
 
     for forbidden in ("wire_mask", "grid_layout", "pin_tracer"):
         assert not any(forbidden in m for m in imported_modules), (
-            f"tiled_layered.py must NOT import from legacy '{forbidden}': {imported_modules}"
+            f"backend/recognition/tiling/ must NOT import from legacy '{forbidden}': {imported_modules}"
         )
 
     retired_symbols = (
