@@ -9,7 +9,7 @@
  *   - Metadata, Gemini audit diff badges, searchable table, collapsible raw YOLO .txt copy
  */
 
-import { createLayeredConversionViewer } from "./layered_viewer.js?v=20261223c";
+import { createLayeredConversionViewer } from "./layered_viewer.js?v=20261223f";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
@@ -292,7 +292,7 @@ const state = {
   activeItemId: null,
   currentDetail: null,
   activeWorkspace: "labels", // "labels" | "layers"
-  lastLayeredView: "all_layers", // Remembered view tab across Prev/Next stepping
+  lastLayeredView: "schematic", // Remembered view tab across Prev/Next stepping
   layersCache: new Map(), // item_id -> GET .../layers payload
   layersAbort: null,
   symbolLib: null,
@@ -1067,7 +1067,7 @@ function buildTileCard(item, index) {
 
   // Quick-action footer bar with 1-click jump straight into the step-by-step pipeline view
   const footer = el("div", "tile-card-footer");
-  footer.appendChild(el("span", "tile-card-footer-hint", "Labeled Data"));
+  footer.appendChild(el("span", "tile-card-footer-hint", "Labels"));
   const layersBtn = el("button", "tile-layers-btn", "Pipeline");
   layersBtn.type = "button";
   layersBtn.title = "Open step-by-step pipeline viewer for this tile";
@@ -1364,7 +1364,7 @@ const stage = new StageController(
   $("stageSvg"),
   {
     onZoomChange: (pct) => {
-      $("btnZoomReset").textContent = `${pct}%`;
+      layeredViewer?.setCustomZoomPercent(pct);
     },
     onCoords: (ix, iy) => {
       $("stageHudCoords").textContent = ix !== null ? `(${ix}, ${iy}) px` : "";
@@ -1380,7 +1380,7 @@ const stage = new StageController(
 );
 
 // ---------------------------------------------------------------------------
-// Shared Conversion & 5-Stage Layered Viewer Workspace
+// Shared Conversion & Pipeline Layered Viewer Workspace
 // ---------------------------------------------------------------------------
 
 let layeredViewer = null;
@@ -1390,15 +1390,29 @@ function ensureLayeredViewer() {
   layeredViewer = createLayeredConversionViewer({
     mode: "render",
     containerEl: $("inspectorLayeredWorkspace"),
-    defaultView: state.activeWorkspace === "layers" ? (state.lastLayeredView || "all_layers") : "labeled_data",
+    defaultView: state.activeWorkspace === "layers" ? (state.lastLayeredView || "schematic") : "labeled_data",
+    detailsLayout: "right",
     showSummaryBar: true,
-    showPartsDrawer: true,
-    scrollToStageOnFocus: true,
+    showPartsDrawer: false,
+    scrollToStageOnFocus: false,
     customLayer: {
       viewId: "labeled_data",
-      label: "Labeled Data",
-      title: "Ground-truth labeled data (YOLO-Pose, Gemini, External Ports, OCR)",
+      label: "Labels",
+      position: "start",
+      title: "Ground-truth labels (YOLO-Pose, Gemini, External Ports, OCR)",
       panelEl: $("inspectorSplit"),
+      zoom: {
+        zoomIn: () => stage.zoomIn(),
+        zoomOut: () => stage.zoomOut(),
+        resetZoom: () => stage.reset100(),
+        fit: () => stage.fit(),
+        getZoomPercent: () => Math.round((stage.zoom || 1) * 100),
+        onResize: () => {
+          if (stage.width > 0 && stage.height > 0 && stage.isFit) {
+            stage.fit();
+          }
+        },
+      },
     },
     onViewChange: (mode) => {
       if (mode === "labeled_data") {
@@ -1408,6 +1422,7 @@ function ensureLayeredViewer() {
           if (stage.width > 0 && stage.height > 0 && stage.isFit) {
             stage.fit();
           }
+          layeredViewer?.setCustomZoomPercent(Math.round((stage.zoom || 1) * 100));
         });
         return;
       }
@@ -1474,7 +1489,7 @@ function syncWorkspaceUI() {
   $("inspectorLayeredWorkspace").hidden = false;
   const targetView =
     state.activeWorkspace === "layers"
-      ? state.lastLayeredView || "all_layers"
+      ? state.lastLayeredView || "schematic"
       : "labeled_data";
   viewer.setViewMode(targetView, { silent: true });
 }
@@ -1526,7 +1541,7 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
     await ensureSymbolLibrary();
     if (state.activeItemId !== itemId || state.activeWorkspace !== "layers") return;
     viewer.loadJob(cached, {
-      initialView: state.lastLayeredView || "all_layers",
+      initialView: state.lastLayeredView || "schematic",
       groundTruthSummary: gtFromDetail || cached.ground_truth_summary,
     });
     requestAnimationFrame(() => viewer.resize());
@@ -1581,7 +1596,7 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
 
     if (state.activeWorkspace === "layers") {
       viewer.loadJob(data, {
-        initialView: state.lastLayeredView || "all_layers",
+        initialView: state.lastLayeredView || "schematic",
         groundTruthSummary: latestGt || data.ground_truth_summary,
         forceReload: refresh,
         cacheBust: refresh ? Date.now() : null,
@@ -4851,7 +4866,7 @@ function wireEvents() {
     }
   });
 
-  // Unified viewer owns the tablist (including the separate Labeled Data layer tab).
+  // Unified viewer owns the tablist (including the Labels tab).
 
   $("btnPrevTile").addEventListener("click", () => {
     if (state.currentIndex > 0) openInspectorAtIndex(state.currentIndex - 1);
@@ -4918,12 +4933,6 @@ function wireEvents() {
     next.focus();
     setInspectorMode(next.dataset.mode);
   });
-
-  // Zoom controls
-  $("btnZoomIn").addEventListener("click", () => stage.zoomIn());
-  $("btnZoomOut").addEventListener("click", () => stage.zoomOut());
-  $("btnZoomReset").addEventListener("click", () => stage.reset100());
-  $("btnZoomFit").addEventListener("click", () => stage.fit());
 
   // Click empty canvas to clear selection
   $("stageViewport").addEventListener("click", (e) => {

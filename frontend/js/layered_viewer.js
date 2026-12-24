@@ -1,15 +1,15 @@
 /**
- * RetroSchem Shared Conversion & 5-Stage Layered Viewer Component
+ * RetroSchem Shared Conversion & Pipeline Layered Viewer Component
  *
  * Reusable controller + markup renderer mounted by BOTH:
- *   1. Storefront Conversion Viewer (`/`, `mode: "bind"`, preserving 100% of legacy DOM IDs)
- *   2. Training Data Explorer (`/training.html`, `mode: "render"`, scoped zero-collision DOM)
+ *   1. Storefront Conversion Viewer (`/`, `mode: "bind"`, stacked details, no Labels tab)
+ *   2. Training Data Explorer (`/training.html`, `mode: "render"`, `detailsLayout: "right"`,
+ *      unified Labels + pipeline view with right-hand details sidebar)
  *
  * Features:
  *   - Interactive Schematic Canvas (`SchematicEditor`: Ghost underlay slider, Paper theme, click-to-inspect)
- *   - All Detection Layers overview gallery (Background, Text, Text Removed, Components, Lines, Final)
  *   - Native-resolution GPU pan/zoom raster layer views (`ImageZoomViewer`, dynamic legends, res badges)
- *   - Complete Detection Layers & Contents Explorer (overview pills, Quick-Jump, sub-filters, live search,
+ *   - Step Contents Explorer (overview pills, Quick-Jump, sub-filters, live search,
  *     Show All pagination, click component row to focus on vector canvas)
  *   - Optional Recognized Analog Components drawer & Training Live-vs-GT summary bar with Re-run button
  */
@@ -49,7 +49,7 @@ export const PIPELINE_STEPS = Object.freeze([
     input: "Original grayscale scan (dotted lines & text intact)",
     engine: "Multi-orientation OCR (H / V) + wire-safe text masker",
     diagnose: "Missing or misread RefDes, values, or vertical labels start here. Magenta marks glyphs masked out for Step 3's YOLO input.",
-    auxView: { viewId: "layer_text_removed", label: "Inspect text-masked input" },
+    auxView: { viewId: "layer_text_removed", label: "Text-masked input" },
   },
   {
     step: 3,
@@ -61,14 +61,14 @@ export const PIPELINE_STEPS = Object.freeze([
     input: "Text-masked grayscale (dotted lines intact); IC pin digits & external ports read original scan",
     engine: "YOLOv11n-pose + fusion + IC pin reader + external ports",
     diagnose: "Missing symbols, wrong class/rotation, or misplaced pins/junctions start here. Toggle the text-masked input to check if OCR erasure clipped a symbol.",
-    auxView: { viewId: "layer_text_removed", label: "Raw YOLO input (text-masked)" },
+    auxView: { viewId: "layer_text_removed", label: "Text-masked input" },
   },
   {
     step: 4,
     viewId: "layer_background",
     catalogId: "layer_background",
-    short: "Outlines (NN)",
-    title: "Neural Non-Wire Outlines",
+    short: "Outlines",
+    title: "Non-Wire Outlines",
     inputShort: "Original BGR + body masks · soft-blocked",
     input: "Original BGR scan + Step 3 component body masks (cached once for Step 5)",
     engine: "wire_field.onnx (6-ch CNN, ch 5 non_wire_outline)",
@@ -78,8 +78,8 @@ export const PIPELINE_STEPS = Object.freeze([
     step: 5,
     viewId: "layer_lines",
     catalogId: "layer_lines",
-    short: "Wire Tracing",
-    title: "Wire Tracing & Nets",
+    short: "Wires",
+    title: "Wires & Nets",
     inputShort: "Cached 6-ch wire_field + text-masked binary",
     input: "Cached 6-ch wire_field probabilities (directional outline soft-blocking) + text-masked binary + external ports",
     engine: "Soft-cost 2-layer Dijkstra + Kruskal + Steiner A* router",
@@ -90,8 +90,8 @@ export const PIPELINE_STEPS = Object.freeze([
     step: 6,
     viewId: "detections",
     catalogId: "detections",
-    short: "Labeling",
-    title: "Labeled Schematic",
+    short: "Values",
+    title: "Values & RefDes",
     inputShort: "Components + OCR + routed nets",
     input: "Step 3 components + Step 2 OCR tokens + Step 5 routed nets",
     engine: "Proximity RefDes / value / part-# association (zero auto-numbers)",
@@ -118,8 +118,8 @@ const AUX_STEP_VIEWS = Object.freeze({
     input: "Original scan + Step 5 traced segments, junctions & crossings",
     engine: "Soft-cost 2-layer wire tracer",
     diagnose: "Compare traced wire centerlines directly against the underlying scan ink.",
-    prevView: { viewId: "layer_lines", label: "← Step 5: Wire Tracing" },
-    nextView: { viewId: "detections", label: "Step 6: Labeling →" },
+    prevView: { viewId: "layer_lines", label: "← Step 5: Wires" },
+    nextView: { viewId: "detections", label: "Step 6: Values →" },
   },
 });
 
@@ -306,23 +306,7 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
         confidence: pm.confidence ?? c.confidence ?? 0.9,
       });
     }
-    // Close step Info popover on outside click or Escape (without dismissing parent dialog)
-  const onRootPointerDown = (e) => {
-    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
-    if (openDetails && !openDetails.contains(e.target)) {
-      openDetails.open = false;
-    }
-  };
-  const onRootKeyDown = (e) => {
-    if (e.key === "Escape" && closeStepInfoPopover()) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  rootEl.addEventListener("pointerdown", onRootPointerDown);
-  rootEl.addEventListener("keydown", onRootKeyDown);
-
-  return {
+    return {
       id: c.id,
       element_id: c.id,
       type: t,
@@ -351,23 +335,7 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
     const cat = tok.category || tok.kind || "note";
     if (!tx.counts_by_category) textByCat[cat] = (textByCat[cat] || 0) + 1;
     if (!tx.counts_by_direction) textByDir[dir] = (textByDir[dir] || 0) + 1;
-    // Close step Info popover on outside click or Escape (without dismissing parent dialog)
-  const onRootPointerDown = (e) => {
-    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
-    if (openDetails && !openDetails.contains(e.target)) {
-      openDetails.open = false;
-    }
-  };
-  const onRootKeyDown = (e) => {
-    if (e.key === "Escape" && closeStepInfoPopover()) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  rootEl.addEventListener("pointerdown", onRootPointerDown);
-  rootEl.addEventListener("keydown", onRootKeyDown);
-
-  return {
+    return {
       text: tok.text || "",
       raw_text: tok.raw_text || tok.text || "",
       role: tok.kind || tok.role || "text",
@@ -389,23 +357,7 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
     connected_pin_count: n.pins?.length || 0,
     connected_pins: (n.pins || []).map((pStr) => {
       const parts = String(pStr).split(".");
-      // Close step Info popover on outside click or Escape (without dismissing parent dialog)
-  const onRootPointerDown = (e) => {
-    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
-    if (openDetails && !openDetails.contains(e.target)) {
-      openDetails.open = false;
-    }
-  };
-  const onRootKeyDown = (e) => {
-    if (e.key === "Escape" && closeStepInfoPopover()) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  rootEl.addEventListener("pointerdown", onRootPointerDown);
-  rootEl.addEventListener("keydown", onRootKeyDown);
-
-  return {
+      return {
         comp_id: "",
         refdes: parts[0] || "",
         comp_type: "",
@@ -427,8 +379,8 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
       id: "layer_background",
       stage: 1,
       execution_step: 4,
-      title: "Neural Non-Wire Outlines",
-      short_label: "Outlines (NN)",
+      title: "Non-Wire Outlines",
+      short_label: "Outlines",
       preview_key: "layer_background",
       item_count:
         (bg.dotted_tracks || 0) + (bg.border_segments || 0) + (bg.excluded_blocks || 0),
@@ -495,8 +447,8 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
     {
       id: "layer_lines",
       stage: 4,
-      title: "Connected Wire Lines & Nets",
-      short_label: "Lines",
+      title: "Wires & Nets",
+      short_label: "Wires",
       preview_key: "layer_lines",
       item_count: netItems.length,
       summary: {
@@ -513,8 +465,8 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
     {
       id: "detections",
       stage: 5,
-      title: "Final Annotated Schematic",
-      short_label: "Final",
+      title: "Values & RefDes",
+      short_label: "Values",
       preview_key: "detections",
       item_count: compItems.length + notes.length,
       summary: {
@@ -536,70 +488,6 @@ export function buildDetectionCatalog(job, symbolLib = {}) {
         })),
       },
     },
-  ];
-}
-
-function getLayerCardMiniChips(layer) {
-  const s = layer.summary || {};
-  if (layer.id === "layer_background") {
-    const neural = isNeuralOutlinesSummary(s);
-    const trCnt = Number(s.dotted_tracks ?? 0);
-    const chips = [
-      { text: neural ? "6-ch NN" : "Fallback", tone: neural ? "hi-teal" : "" },
-      { text: `${trCnt} ${trCnt === 1 ? "track" : "tracks"}`, tone: trCnt > 0 ? "hi-orange" : "" },
-    ];
-    if ((s.dotted_pixels_masked ?? 0) > 0) {
-      chips.push({ text: `${Number(s.dotted_pixels_masked).toLocaleString()} px soft-blocked`, tone: "" });
-    } else if ((s.excluded_blocks ?? 0) > 0) {
-      chips.push({ text: `${s.excluded_blocks} blocks`, tone: "hi-purple" });
-    } else {
-      chips.push({ text: "No outlines", tone: "" });
-    }
-    return chips;
-  }
-  if (layer.id === "layer_text") {
-    const bd = s.by_direction || {};
-    const vCnt = (bd.V || 0) + (bd.V_DOWN || 0);
-    return [
-      { text: `${s.total ?? 0} OCR`, tone: "hi-teal" },
-      { text: `H:${bd.H ?? 0} · V:${vCnt}`, tone: "" },
-      { text: `${s.used ?? 0} bound`, tone: "hi-green" },
-    ];
-  }
-  if (layer.id === "layer_components") {
-    const chips = [
-      { text: `${s.components ?? 0} parts`, tone: "hi-teal" },
-      {
-        text: `${s.cap_plus_marks ?? 0} (+) marks`,
-        tone: (s.cap_plus_marks ?? 0) > 0 ? "hi-amber" : "",
-      },
-      {
-        text: `${(s.dot_junctions ?? 0) + (s.t_junctions ?? 0)} junc · ${s.plain_crossings ?? 0} cross`,
-        tone: "",
-      },
-    ];
-    if ((s.varres ?? 0) + (s.varcap ?? 0) > 0) {
-      chips.splice(1, 0, {
-        text: `${s.varres ?? 0} VR · ${s.varcap ?? 0} VC`,
-        tone: "hi-teal",
-      });
-    }
-    return chips;
-  }
-  if (layer.id === "layer_lines") {
-    return [
-      { text: `${s.nets ?? 0} nets`, tone: "hi-teal" },
-      { text: `${s.segments ?? s.wires ?? 0} segs`, tone: "" },
-      {
-        text: `${s.dangling_endpoints ?? 0} dangling`,
-        tone: (s.dangling_endpoints ?? 0) === 0 ? "hi-green" : "hi-amber",
-      },
-    ];
-  }
-  return [
-    { text: `${s.labeled_refdes ?? 0} RefDes`, tone: "hi-teal" },
-    { text: `${s.unlabeled_refdes ?? 0} unlabeled`, tone: "" },
-    { text: `${s.values_assigned ?? 0} values`, tone: "hi-green" },
   ];
 }
 
@@ -1142,14 +1030,16 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
   const uid = ++_instanceSeq;
   const showSummaryBar = Boolean(options.showSummaryBar);
   const showPartsDrawer = options.showPartsDrawer !== false;
+  const detailsLayout = options.detailsLayout === "right" ? "right" : "bottom";
   const customLayer = options.customLayer && options.customLayer.viewId ? options.customLayer : null;
+  const customAtStart = Boolean(customLayer && customLayer.position === "start");
   const searchId = `lvSearchInput_${uid}`;
   const titleId = `lvContentsTitle_${uid}`;
-  const customTabHtml = customLayer
-    ? `
-          <span class="tab-sep" aria-hidden="true"></span>
-          <button type="button" class="seg-tab seg-tab-gt" data-view="${escapeHtml(customLayer.viewId)}" role="tab" aria-selected="false" tabindex="-1" title="${escapeHtml(customLayer.title || customLayer.label)}">${escapeHtml(customLayer.label)}</button>`
+  const customTabBtnHtml = customLayer
+    ? `<button type="button" class="seg-tab seg-tab-gt" data-view="${escapeHtml(customLayer.viewId)}" role="tab" aria-selected="false" tabindex="-1" title="${escapeHtml(customLayer.title || customLayer.label)}">${escapeHtml(customLayer.label)}</button>`
     : "";
+  const customStartHtml = customAtStart ? `\n          ${customTabBtnHtml}` : "";
+  const customEndHtml = customLayer && !customAtStart ? `\n          <span class="tab-sep" aria-hidden="true"></span>\n          ${customTabBtnHtml}` : "";
 
   const summaryHtml = showSummaryBar
     ? `
@@ -1189,43 +1079,7 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
       </details>`
     : "";
 
-  containerEl.innerHTML = `
-    <div class="viewer-panel lv-root" data-lv="root">
-      ${summaryHtml}
-      <div class="viewer-toolbar" data-lv="toolbar">
-        <div class="seg-tabs viewer-layer-tabs" data-lv="viewModeTabs" role="tablist" aria-label="Algorithm pipeline steps and rendered schematic">
-          <button type="button" class="seg-tab active" data-view="schematic" role="tab" aria-selected="true" tabindex="0">Schematic</button>
-          <button type="button" class="seg-tab seg-tab-layers" data-view="all_layers" role="tab" aria-selected="false" tabindex="-1">All Steps</button>
-          <span class="tab-sep" aria-hidden="true"></span>
-          <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false" tabindex="-1" title="Step 1: Original deskewed scan (no dotted lines or text removed)"><span class="step-num">1</span>Scan</button>
-          <button type="button" class="seg-tab" data-view="layer_text" role="tab" aria-selected="false" tabindex="-1" title="Step 2: Multi-orientation OCR on original scan + wire-safe text mask"><span class="step-num">2</span>OCR</button>
-          <button type="button" class="seg-tab" data-view="layer_components" role="tab" aria-selected="false" tabindex="-1" title="Step 3: YOLOv11n-pose on text-masked grayscale (dotted lines intact) + IC pins &amp; ports"><span class="step-num">3</span>Components</button>
-          <button type="button" class="seg-tab" data-view="layer_background" role="tab" aria-selected="false" tabindex="-1" title="Step 4: Post-YOLO 6-ch wire_field.onnx non-wire outline segmentation (soft-blocked, never erased before OCR/YOLO)"><span class="step-num">4</span>Outlines (NN)</button>
-          <button type="button" class="seg-tab" data-view="layer_lines" role="tab" aria-selected="false" tabindex="-1" title="Step 5: Crossing-aware wire tracing fusing cached 6-ch wire_field + text-masked binary"><span class="step-num">5</span>Wire Tracing</button>
-          <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false" tabindex="-1" title="Step 6: Final RefDes, nominal value, part # &amp; net association"><span class="step-num">6</span>Labeling</button>${customTabHtml}
-        </div>
-
-        <div class="viewer-toolbar-right">
-          <div class="canvas-controls" data-lv="canvasControls">
-            <label class="slider-mini" title="Blend original scan behind the rendered schematic">
-              <span>Ghost</span>
-              <input data-lv="ghostSlider" type="range" min="0" max="80" value="18" />
-            </label>
-            <label class="check-mini">
-              <input data-lv="chkPaperTheme" type="checkbox" />
-              <span>Paper</span>
-            </label>
-          </div>
-
-          <div class="zoom-group" data-lv="zoomToolbar" role="group" aria-label="Schematic zoom controls">
-            <button data-lv="btnZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
-            <button data-lv="btnZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
-            <button data-lv="btnZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
-            <button data-lv="btnZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to View" aria-label="Fit view">Fit</button>
-          </div>
-        </div>
-      </div>
-
+  const stageHtml = `
       <div class="lv-step-banner" data-lv="stepBanner" hidden></div>
 
       <div class="viewer-stage" data-lv="viewerStage">
@@ -1255,17 +1109,6 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
           </div>
         </div>
 
-        <div class="all-layers-wrap" data-lv="allLayersWrap" hidden>
-          <div class="all-layers-head">
-            <div>
-              <strong>Algorithm Pipeline &mdash; Step by Step (1 &rarr; 6)</strong>
-              <span class="muted">Ordered by actual execution. Dotted lines are not erased before OCR or YOLO; they are soft-blocked in Step 4. Click any step to zoom and diagnose failures.</span>
-            </div>
-            <span data-lv="allLayersSummaryBadge" class="status-badge badge-teal">6 Steps</span>
-          </div>
-          <div data-lv="allLayersGrid" class="all-layers-grid"></div>
-        </div>
-
         <div class="image-layer-wrap" data-lv="imageLayerWrap" hidden>
           <img data-lv="layerPreviewImg" alt="Vision layer preview" loading="lazy" decoding="async" />
           <div class="layer-zoom-hint">Scroll / pinch to zoom &middot; Drag to pan &middot; Double-click 2.5&times; / Fit</div>
@@ -1277,25 +1120,26 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
             <span class="leg-item"><i class="sw sw-red"></i>Insulated Crossing</span>
           </div>
         </div>
-      </div>
+      </div>`;
 
+  const contentsHtml = `
       <section class="layer-contents-panel" data-lv="layerContentsPanel" aria-labelledby="${titleId}">
         <div class="layer-contents-head">
           <div class="layer-contents-title-row">
             <span data-lv="layerContentsStagePill" class="stage-pill">STEPS 2–6</span>
             <div>
-              <h3 id="${titleId}" data-lv="layerContentsTitle">Pipeline Step Contents</h3>
-              <p data-lv="layerContentsSubtitle" class="muted">Inspect what each execution step produced to isolate where a failure starts.</p>
+              <h3 id="${titleId}" data-lv="layerContentsTitle">Pipeline Contents</h3>
+              <p data-lv="layerContentsSubtitle" class="muted">Inspect extracted tokens, parts, outlines, nets, and values.</p>
             </div>
           </div>
           <div class="layer-contents-controls">
             <div data-lv="layerQuickJump" class="layer-quick-jump" role="group" aria-label="Jump to pipeline step">
-              <button type="button" class="lq-btn active" data-jump="all_layers">All</button>
-              <button type="button" class="lq-btn" data-jump="layer_text">2. OCR</button>
-              <button type="button" class="lq-btn" data-jump="layer_components">3. Components</button>
-              <button type="button" class="lq-btn" data-jump="layer_background">4. Outlines (NN)</button>
-              <button type="button" class="lq-btn" data-jump="layer_lines">5. Wire Tracing</button>
-              <button type="button" class="lq-btn" data-jump="detections">6. Labeling</button>
+              <button type="button" class="lq-btn active" data-jump="all">All</button>
+              <button type="button" class="lq-btn" data-jump="layer_text">OCR</button>
+              <button type="button" class="lq-btn" data-jump="layer_components">Components</button>
+              <button type="button" class="lq-btn" data-jump="layer_background">Outlines</button>
+              <button type="button" class="lq-btn" data-jump="layer_lines">Wires</button>
+              <button type="button" class="lq-btn" data-jump="detections">Values</button>
             </div>
             <search class="layer-search-wrap">
               <label for="${searchId}" class="sr-only">Filter detected items</label>
@@ -1309,7 +1153,57 @@ export function renderLayeredViewerMarkup(containerEl, options = {}) {
         <div data-lv="layerContentsBody" class="layer-contents-body"></div>
       </section>
 
-      ${partsDrawerHtml}
+      ${partsDrawerHtml}`;
+
+  const bodyHtml =
+    detailsLayout === "right"
+      ? `
+      <div class="lv-workspace" data-lv="workspace">
+        <div class="lv-stage-col" data-lv="stageCol">${stageHtml}
+        </div>
+        <aside class="lv-details-col" data-lv="detailsCol" aria-label="Layer details">${contentsHtml}
+        </aside>
+      </div>`
+      : `${stageHtml}${contentsHtml}`;
+
+  const rootCls = detailsLayout === "right" ? "viewer-panel lv-root lv-layout-split" : "viewer-panel lv-root";
+
+  containerEl.innerHTML = `
+    <div class="${rootCls}" data-lv="root">
+      ${summaryHtml}
+      <div class="viewer-toolbar" data-lv="toolbar">
+        <div class="seg-tabs viewer-layer-tabs" data-lv="viewModeTabs" role="tablist" aria-label="Views and pipeline steps">${customStartHtml}
+          <button type="button" class="seg-tab active" data-view="schematic" role="tab" aria-selected="true" tabindex="0">Schematic</button>
+          <span class="tab-sep" aria-hidden="true"></span>
+          <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false" tabindex="-1" title="Step 1: Original deskewed scan (no dotted lines or text removed)"><span class="step-num" aria-hidden="true">1</span>Scan</button>
+          <button type="button" class="seg-tab" data-view="layer_text" role="tab" aria-selected="false" tabindex="-1" title="Step 2: Multi-orientation OCR on original scan + wire-safe text mask"><span class="step-num" aria-hidden="true">2</span>OCR</button>
+          <button type="button" class="seg-tab" data-view="layer_components" role="tab" aria-selected="false" tabindex="-1" title="Step 3: YOLOv11n-pose on text-masked grayscale (dotted lines intact) + IC pins &amp; ports"><span class="step-num" aria-hidden="true">3</span>Components</button>
+          <button type="button" class="seg-tab" data-view="layer_background" role="tab" aria-selected="false" tabindex="-1" title="Step 4: Post-YOLO 6-ch wire_field.onnx non-wire outline segmentation (soft-blocked, never erased before OCR/YOLO)"><span class="step-num" aria-hidden="true">4</span>Outlines</button>
+          <button type="button" class="seg-tab" data-view="layer_lines" role="tab" aria-selected="false" tabindex="-1" title="Step 5: Crossing-aware wire tracing fusing cached 6-ch wire_field + text-masked binary"><span class="step-num" aria-hidden="true">5</span>Wires</button>
+          <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false" tabindex="-1" title="Step 6: Final RefDes, nominal value, part # &amp; net association"><span class="step-num" aria-hidden="true">6</span>Values</button>${customEndHtml}
+        </div>
+
+        <div class="viewer-toolbar-right">
+          <div class="canvas-controls" data-lv="canvasControls">
+            <label class="slider-mini" title="Blend original scan behind the rendered schematic">
+              <span>Ghost</span>
+              <input data-lv="ghostSlider" type="range" min="0" max="80" value="18" />
+            </label>
+            <label class="check-mini">
+              <input data-lv="chkPaperTheme" type="checkbox" />
+              <span>Paper</span>
+            </label>
+          </div>
+
+          <div class="zoom-group" data-lv="zoomToolbar" role="group" aria-label="Zoom controls">
+            <button data-lv="btnZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
+            <button data-lv="btnZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
+            <button data-lv="btnZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
+            <button data-lv="btnZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to View" aria-label="Fit view">Fit</button>
+          </div>
+        </div>
+      </div>
+      ${bodyHtml}
     </div>
   `;
 
@@ -1340,6 +1234,7 @@ export function createLayeredConversionViewer(options = {}) {
     (options.rootEl?.querySelector?.('[data-lv="viewerStage"]') ? "bind" : "render");
 
   const customLayer = options.customLayer && options.customLayer.viewId ? options.customLayer : null;
+  const detailsLayout = options.detailsLayout === "right" ? "right" : "bottom";
 
   let rootEl;
   if (mode === "bind") {
@@ -1356,6 +1251,7 @@ export function createLayeredConversionViewer(options = {}) {
     rootEl = renderLayeredViewerMarkup(host, {
       showSummaryBar: options.showSummaryBar,
       showPartsDrawer: options.showPartsDrawer,
+      detailsLayout,
       customLayer,
     });
   }
@@ -1363,8 +1259,11 @@ export function createLayeredConversionViewer(options = {}) {
   const q = (name) => rootEl.querySelector(`[data-lv="${name}"]`);
 
   if (customLayer?.panelEl) {
+    const workspaceEl = q("workspace");
     const stageAnchor = q("viewerStage");
-    if (stageAnchor) {
+    if (workspaceEl) {
+      workspaceEl.prepend(customLayer.panelEl);
+    } else if (stageAnchor) {
       stageAnchor.before(customLayer.panelEl);
     } else {
       rootEl.appendChild(customLayer.panelEl);
@@ -1388,6 +1287,9 @@ export function createLayeredConversionViewer(options = {}) {
     btnZoomReset: q("btnZoomReset"),
     btnZoomIn: q("btnZoomIn"),
     btnZoomFit: q("btnZoomFit"),
+    workspace: q("workspace"),
+    stageCol: q("stageCol"),
+    detailsCol: q("detailsCol"),
     viewerStage: q("viewerStage"),
     stepBanner: q("stepBanner"),
     loadingOverlay: q("loadingOverlay"),
@@ -1400,9 +1302,6 @@ export function createLayeredConversionViewer(options = {}) {
     hudHoverInfo: q("hudHoverInfo"),
     hudGhostRes: q("hudGhostRes"),
     hudGridCoords: q("hudGridCoords"),
-    allLayersWrap: q("allLayersWrap"),
-    allLayersSummaryBadge: q("allLayersSummaryBadge"),
-    allLayersGrid: q("allLayersGrid"),
     imageLayerWrap: q("imageLayerWrap"),
     layerPreviewImg: q("layerPreviewImg"),
     layerResolutionBadge: q("layerResolutionBadge"),
@@ -1426,8 +1325,8 @@ export function createLayeredConversionViewer(options = {}) {
     currentJob: null,
     groundTruthSummary: null,
     cacheBust: null,
-    activeView: options.defaultView || "schematic",
-    activeInspectorLayer: "all_layers",
+    activeView: options.defaultView === "all_layers" ? "schematic" : (options.defaultView || "schematic"),
+    activeInspectorLayer: "all",
     layerSearchQuery: "",
     layerSubFilter: "all",
     layerShowAllLimit: {},
@@ -1505,7 +1404,7 @@ export function createLayeredConversionViewer(options = {}) {
     onZoomChange: (pct) => {
       if (
         state.activeView !== "schematic" &&
-        state.activeView !== "all_layers" &&
+        !(customLayer && state.activeView === customLayer.viewId) &&
         els.btnZoomReset
       ) {
         els.btnZoomReset.textContent = `${pct}%`;
@@ -1659,13 +1558,16 @@ export function createLayeredConversionViewer(options = {}) {
     parkCanvasControls();
     if (!banner) return;
     const isCustom = Boolean(customLayer && viewMode === customLayer.viewId);
-    if (isCustom || viewMode === "all_layers") {
+    if (isCustom) {
       banner.hidden = true;
       banner.innerHTML = "";
       return;
     }
 
     if (viewMode === "schematic") {
+      const prevLabelsHtml = customAtStartOrNull(customLayer)
+        ? `<button type="button" class="lv-step-btn" data-step-goto="${escapeHtml(customLayer.viewId)}" title="Back to ${escapeHtml(customLayer.label)}" aria-label="Go to ${escapeHtml(customLayer.label)}">&larr; ${escapeHtml(customLayer.label)}</button>`
+        : "";
       banner.innerHTML = `
         <div class="lv-step-banner-main">
           <span class="lv-step-badge is-final">OUTPUT</span>
@@ -1673,7 +1575,8 @@ export function createLayeredConversionViewer(options = {}) {
           <span class="lv-step-brief">Interactive vector canvas</span>
         </div>
         <div class="lv-step-banner-actions">
-          <button type="button" class="lv-step-btn" data-step-goto="detections" title="Step 6: Labeled Schematic" aria-label="Go to Step 6: Labeled Schematic">&larr; 6</button>
+          ${prevLabelsHtml}
+          <button type="button" class="lv-step-btn is-primary" data-step-goto="original" title="Step 1: Original Scan" aria-label="Go to Step 1: Scan">Scan &rarr;</button>
         </div>
       `;
       const actions = banner.querySelector(".lv-step-banner-actions");
@@ -1709,7 +1612,7 @@ export function createLayeredConversionViewer(options = {}) {
         : "";
       const prevBtnHtml = prev
         ? `<button type="button" class="lv-step-btn" data-step-goto="${escapeHtml(prev.viewId)}" title="Step ${prev.step}: ${escapeHtml(prev.short)}" aria-label="Previous: Step ${prev.step}, ${escapeHtml(prev.short)}">&larr; ${prev.step}</button>`
-        : `<button type="button" class="lv-step-btn" data-step-goto="all_layers" title="All Steps overview" aria-label="All Steps overview">&larr; All</button>`;
+        : `<button type="button" class="lv-step-btn" data-step-goto="schematic" title="Rendered Schematic" aria-label="Previous: Schematic">&larr; Schematic</button>`;
       const nextBtnHtml = next
         ? `<button type="button" class="lv-step-btn is-primary" data-step-goto="${escapeHtml(next.viewId)}" title="Step ${next.step}: ${escapeHtml(next.short)}" aria-label="Next: Step ${next.step}, ${escapeHtml(next.short)}">${next.step} &rarr;</button>`
         : `<button type="button" class="lv-step-btn is-primary" data-step-goto="schematic" title="Open rendered schematic" aria-label="Open rendered schematic">Schematic &rarr;</button>`;
@@ -1766,128 +1669,16 @@ export function createLayeredConversionViewer(options = {}) {
     banner.innerHTML = "";
   }
 
-  function renderAllLayersGrid(job) {
-    const grid = els.allLayersGrid;
-    if (!grid) return;
-    grid.innerHTML = "";
-    const catalog = state.layerCatalog || [];
-    const byId = new Map(catalog.map((l) => [l.id, l]));
-    const totalItems = catalog.reduce((acc, l) => acc + (Number(l.item_count) || 0), 0);
-    const ow = job?.meta?.orig_width || 0;
-    const oh = job?.meta?.orig_height || 0;
+  function customAtStartOrNull(cl) {
+    return Boolean(cl && cl.position === "start");
+  }
 
-    // Build visual gallery cards in exact runtime execution order (Steps 1 -> 6)
-    const cards = PIPELINE_STEPS.map((def) => {
-      if (def.viewId === "original") {
-        const chips = [];
-        if (ow > 0 && oh > 0) chips.push({ text: `${ow}×${oh}px`, tone: "hi-teal" });
-        const skew = Number(job?.meta?.skew_corrected_deg || 0);
-        if (Math.abs(skew) >= 0.05) chips.push({ text: `deskew ${skew.toFixed(1)}°`, tone: "" });
-        chips.push({ text: "No erasure", tone: "hi-green" });
-        // Close step Info popover on outside click or Escape (without dismissing parent dialog)
-  const onRootPointerDown = (e) => {
-    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
-    if (openDetails && !openDetails.contains(e.target)) {
-      openDetails.open = false;
-    }
-  };
-  const onRootKeyDown = (e) => {
-    if (e.key === "Escape" && closeStepInfoPopover()) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  rootEl.addEventListener("pointerdown", onRootPointerDown);
-  rootEl.addEventListener("keydown", onRootKeyDown);
-
-  return {
-          viewId: def.viewId,
-          previewKey: "original",
-          badge: `STEP ${def.step}`,
-          countText: ow > 0 && oh > 0 ? `${ow}×${oh}` : "Input",
-          title: def.title,
-          inputShort: def.inputShort,
-          chips,
-        };
-      }
-      const layer = byId.get(def.catalogId);
-      const countVal = layer?.item_count ?? 0;
-      // Close step Info popover on outside click or Escape (without dismissing parent dialog)
-  const onRootPointerDown = (e) => {
-    const openDetails = els.stepBanner?.querySelector(".lv-step-info[open]");
-    if (openDetails && !openDetails.contains(e.target)) {
-      openDetails.open = false;
-    }
-  };
-  const onRootKeyDown = (e) => {
-    if (e.key === "Escape" && closeStepInfoPopover()) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  rootEl.addEventListener("pointerdown", onRootPointerDown);
-  rootEl.addEventListener("keydown", onRootKeyDown);
-
-  return {
-        viewId: def.viewId,
-        previewKey: layer?.preview_key || def.viewId,
-        badge: `STEP ${def.step}`,
-        countText: `${countVal} ${countVal === 1 ? "item" : "items"}`,
-        title: def.title,
-        inputShort: def.inputShort,
-        chips: layer ? getLayerCardMiniChips(layer) : [],
-      };
-    });
-
-    if (els.allLayersSummaryBadge) {
-      els.allLayersSummaryBadge.textContent = `${cards.length} Steps · ${totalItems} Items`;
-    }
-
-    for (const cItem of cards) {
-      const key = cItem.previewKey;
-      const primarySrc = getJobLayerUrl(job, key, state.cacheBust);
-      const fallbackSrc =
-        job?.previews?.[key] || job?.previews?.detections || job?.previews?.original || "";
-
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "layer-card";
-      card.dataset.layerId = cItem.viewId;
-      card.innerHTML = `
-        <div class="layer-card-thumb">
-          ${
-            primarySrc
-              ? `<img alt="${escapeHtml(cItem.title)} preview" loading="lazy" decoding="async" />`
-              : `<span class="layer-thumb-fallback">Preview unavailable for this cached job</span>`
-          }
-          <span class="layer-card-stage">${escapeHtml(cItem.badge)}</span>
-          <span class="layer-card-count">${escapeHtml(cItem.countText)}</span>
-        </div>
-        <div class="layer-card-body">
-          <div class="layer-card-title">${escapeHtml(cItem.title)}</div>
-          <div class="layer-card-input">${escapeHtml(cItem.inputShort)}</div>
-          <div class="layer-card-chips">
-            ${cItem.chips
-              .map((c) => `<span class="layer-mini-chip ${c.tone}">${escapeHtml(c.text)}</span>`)
-              .join("")}
-          </div>
-        </div>
-      `;
-      const img = card.querySelector("img");
-      if (img && primarySrc) {
-        if (fallbackSrc && fallbackSrc !== primarySrc) {
-          img.onerror = () => {
-            img.onerror = null;
-            img.src = fallbackSrc;
-          };
-        }
-        img.src = primarySrc;
-      }
-      card.addEventListener("click", () => {
-        setViewMode(cItem.viewId);
-      });
-      grid.appendChild(card);
-    }
+  function getStepDisplay(catalogId, fallbackShort, fallbackTitle) {
+    const def = PIPELINE_STEPS.find((s) => s.catalogId === catalogId || s.viewId === catalogId);
+    return {
+      short: def?.short || fallbackShort || fallbackTitle || catalogId,
+      title: def?.title || fallbackTitle || catalogId,
+    };
   }
 
   function focusComponentOnCanvas(compId) {
@@ -1933,9 +1724,10 @@ export function createLayeredConversionViewer(options = {}) {
 
   function renderLayerContentsExplorer() {
     const catalog = state.layerCatalog || [];
-    const activeKey = state.activeInspectorLayer || "all_layers";
+    const activeKey = state.activeInspectorLayer || "all";
     const isSchematicView = state.activeView === "schematic";
-    const isSingleStep = Boolean(catalog.length) && activeKey !== "all_layers" && !isSchematicView;
+    const isAllMode = activeKey === "all" || activeKey === "all_layers";
+    const isSingleStep = Boolean(catalog.length) && !isAllMode && !isSchematicView;
 
     if (els.layerContentsPanel) {
       els.layerContentsPanel.classList.toggle("is-single-step", isSingleStep);
@@ -1946,7 +1738,8 @@ export function createLayeredConversionViewer(options = {}) {
     if (els.layerQuickJump) {
       els.layerQuickJump.hidden = !isSchematicView || !catalog.length;
       els.layerQuickJump.querySelectorAll(".lq-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.jump === activeKey);
+        const jump = btn.dataset.jump === "all_layers" ? "all" : btn.dataset.jump;
+        btn.classList.toggle("active", jump === (isAllMode ? "all" : activeKey));
       });
     }
 
@@ -1971,17 +1764,19 @@ export function createLayeredConversionViewer(options = {}) {
       return;
     }
 
-    if (activeKey === "all_layers") {
+    if (isAllMode) {
+      const isScan = state.activeView === "original";
       if (els.layerContentsStagePill) {
-        els.layerContentsStagePill.hidden = false;
+        els.layerContentsStagePill.hidden = isScan;
         els.layerContentsStagePill.textContent = "STEPS 2–6";
       }
       if (els.layerContentsTitle) {
-        els.layerContentsTitle.textContent = "Pipeline Step Contents (Execution Order)";
+        els.layerContentsTitle.textContent = isScan ? "Scan & Pipeline Summary" : "Pipeline Contents";
       }
       if (els.layerContentsSubtitle) {
-        els.layerContentsSubtitle.textContent =
-          "Expand any step in execution order to inspect exact OCR tokens, components, neural non-wire outlines, traced nets, and final RefDes bindings.";
+        els.layerContentsSubtitle.textContent = isScan
+          ? "Original input image (no erasure). Expand any step below to inspect its output."
+          : "Expand any step to inspect OCR tokens, components, outlines, wires, and values.";
       }
 
       const l1 = catalog.find((l) => l.id === "layer_background")?.summary || {};
@@ -1989,28 +1784,29 @@ export function createLayeredConversionViewer(options = {}) {
       const l3 = catalog.find((l) => l.id === "layer_components")?.summary || {};
       const l4 = catalog.find((l) => l.id === "layer_lines")?.summary || {};
       const l5 = catalog.find((l) => l.id === "detections")?.summary || {};
-      const overviewPills = [
-        { label: "OCR Tokens", value: l2.total ?? 0, tone: "tone-teal" },
+      const overviewPills = [];
+      if (isScan) {
+        const ow = state.currentJob?.meta?.orig_width || 0;
+        const oh = state.currentJob?.meta?.orig_height || 0;
+        if (ow > 0 && oh > 0) overviewPills.push({ label: "Size", value: `${ow}×${oh}`, tone: "tone-teal" });
+        const skew = Number(state.currentJob?.meta?.skew_corrected_deg || 0);
+        if (Math.abs(skew) >= 0.05) overviewPills.push({ label: "Deskew", value: `${skew.toFixed(1)}°` });
+      }
+      overviewPills.push(
+        { label: "OCR", value: l2.total ?? 0, tone: "tone-teal" },
         { label: "Components", value: l3.components ?? 0, tone: "tone-teal" },
         {
-          label: "Neural Outlines",
+          label: "Outlines",
           value: l1.dotted_tracks ?? 0,
           tone: (l1.dotted_tracks ?? 0) > 0 ? "tone-amber" : "",
         },
+        { label: "Nets", value: l4.nets ?? 0, tone: "tone-purple" },
         {
-          label: "Cap (+) Marks",
-          value: l3.cap_plus_marks ?? 0,
-          tone: (l3.cap_plus_marks ?? 0) > 0 ? "tone-amber" : "",
-        },
-        { label: "Traced Nets", value: l4.nets ?? 0, tone: "tone-purple" },
-        {
-          label: "Diagram RefDes",
-          value: `${l5.labeled_refdes ?? 0} / ${
-            (l5.labeled_refdes ?? 0) + (l5.unlabeled_refdes ?? 0)
-          }`,
+          label: "Values",
+          value: `${l5.values_assigned ?? 0} / ${l5.total_components ?? ((l5.labeled_refdes ?? 0) + (l5.unlabeled_refdes ?? 0))}`,
           tone: "tone-green",
-        },
-      ];
+        }
+      );
       metricsEl.innerHTML = overviewPills
         .map(
           (p) =>
@@ -2026,6 +1822,7 @@ export function createLayeredConversionViewer(options = {}) {
       bodyEl.innerHTML = orderedCatalog
         .map((layer) => {
           const stepNum = layer.execution_step || getExecutionStepNum(layer.id);
+          const disp = getStepDisplay(layer.id, layer.short_label, layer.title);
           const pills = getLayerMetricPills(layer)
             .slice(0, 8)
             .map(
@@ -2049,8 +1846,8 @@ export function createLayeredConversionViewer(options = {}) {
             <details class="layer-accordion"${openAttr}>
               <summary>
                 <span class="acc-left">
-                  <span class="acc-stage">STEP ${stepNum} &middot; ${escapeHtml(layer.short_label || layer.title)}</span>
-                  <span class="acc-title">${escapeHtml(layer.title)}</span>
+                  <span class="acc-stage">${stepNum}. ${escapeHtml(disp.short)}</span>
+                  <span class="acc-title">${escapeHtml(disp.title)}</span>
                 </span>
                 <span class="acc-right">
                   <span class="tag-pill">${layer.item_count ?? 0} items</span>
@@ -2073,12 +1870,13 @@ export function createLayeredConversionViewer(options = {}) {
 
     const layer = catalog.find((l) => l.id === activeKey) || catalog[0];
     const stepNum = layer.execution_step || getExecutionStepNum(layer.id);
+    const disp = getStepDisplay(layer.id, layer.short_label, layer.title);
     const countVal = Number(layer.item_count ?? 0);
     const countText = `${countVal} ${countVal === 1 ? "item" : "items"}`;
     if (isSingleStep) {
       // Avoid duplicating the step badge, title, and description already shown in .lv-step-banner above
       if (els.layerContentsStagePill) els.layerContentsStagePill.hidden = true;
-      if (els.layerContentsTitle) els.layerContentsTitle.textContent = "Contents";
+      if (els.layerContentsTitle) els.layerContentsTitle.textContent = "Details";
       if (els.layerContentsSubtitle) els.layerContentsSubtitle.textContent = countText;
     } else {
       if (els.layerContentsStagePill) {
@@ -2086,7 +1884,7 @@ export function createLayeredConversionViewer(options = {}) {
         els.layerContentsStagePill.textContent = `STEP ${stepNum}`;
       }
       if (els.layerContentsTitle) {
-        els.layerContentsTitle.textContent = layer.title;
+        els.layerContentsTitle.textContent = disp.title;
       }
       if (els.layerContentsSubtitle) {
         const desc = layer.description || `${countText} captured in this step.`;
@@ -2209,7 +2007,8 @@ export function createLayeredConversionViewer(options = {}) {
     }
   }
 
-  function setViewMode(nextMode, { silent = false } = {}) {
+  function setViewMode(rawMode, { silent = false } = {}) {
+    const nextMode = rawMode === "all_layers" ? "schematic" : rawMode;
     state.activeView = nextMode;
     if (els.viewModeTabs) {
       const auxDef = AUX_STEP_VIEWS[nextMode];
@@ -2234,16 +2033,24 @@ export function createLayeredConversionViewer(options = {}) {
         els.stepBanner.hidden = true;
         els.stepBanner.innerHTML = "";
       }
+      if (els.stageCol) els.stageCol.hidden = true;
+      if (els.detailsCol) els.detailsCol.hidden = true;
       if (els.viewerStage) els.viewerStage.hidden = true;
       if (els.layerContentsPanel) els.layerContentsPanel.hidden = true;
       if (els.partsDrawer) els.partsDrawer.hidden = true;
-      if (els.zoomToolbar) els.zoomToolbar.hidden = true;
+      const hasCustomZoom = Boolean(customLayer?.zoom);
+      if (els.zoomToolbar) els.zoomToolbar.hidden = !hasCustomZoom;
+      if (hasCustomZoom && els.btnZoomReset && typeof customLayer.zoom.getZoomPercent === "function") {
+        els.btnZoomReset.textContent = `${customLayer.zoom.getZoomPercent()}%`;
+      }
       if (!silent) {
         options.onViewChange?.(nextMode);
       }
       return;
     }
 
+    if (els.stageCol) els.stageCol.hidden = false;
+    if (els.detailsCol) els.detailsCol.hidden = false;
     if (els.viewerStage) els.viewerStage.hidden = false;
     if (els.layerContentsPanel) els.layerContentsPanel.hidden = false;
     if (els.partsDrawer) els.partsDrawer.hidden = false;
@@ -2251,14 +2058,11 @@ export function createLayeredConversionViewer(options = {}) {
     renderStepBanner(nextMode);
 
     const isCanvas = nextMode === "schematic";
-    const isGallery = nextMode === "all_layers";
-    const isRaster = !isCanvas && !isGallery;
+    const isRaster = !isCanvas;
 
-    if (els.viewerStage) els.viewerStage.classList.toggle("is-gallery", isGallery);
     if (els.schematicCanvasWrap) els.schematicCanvasWrap.hidden = !isCanvas;
-    if (els.allLayersWrap) els.allLayersWrap.hidden = !isGallery;
     if (els.imageLayerWrap) els.imageLayerWrap.hidden = !isRaster;
-    if (els.zoomToolbar) els.zoomToolbar.hidden = isGallery;
+    if (els.zoomToolbar) els.zoomToolbar.hidden = false;
 
     // Sync Layer Contents Explorer to the selected view
     if (
@@ -2280,12 +2084,8 @@ export function createLayeredConversionViewer(options = {}) {
     } else if (nextMode === "wires") {
       state.activeInspectorLayer = "layer_lines";
       state.layerSubFilter = "all";
-    } else if (
-      nextMode === "all_layers" ||
-      nextMode === "schematic" ||
-      nextMode === "original"
-    ) {
-      state.activeInspectorLayer = "all_layers";
+    } else if (nextMode === "schematic" || nextMode === "original") {
+      state.activeInspectorLayer = "all";
       state.layerSubFilter = "all";
     }
     renderLayerContentsExplorer();
@@ -2299,8 +2099,6 @@ export function createLayeredConversionViewer(options = {}) {
         renderer.fitToView();
         state.needsCanvasFit = false;
       });
-    } else if (isGallery) {
-      if (state.currentJob) renderAllLayersGrid(state.currentJob);
     } else if (
       state.currentJob &&
       (state.currentJob.preview_urls || state.currentJob.previews)
@@ -2408,7 +2206,7 @@ export function createLayeredConversionViewer(options = {}) {
     setError(null);
 
     if (isNewJob) {
-      state.activeInspectorLayer = "all_layers";
+      state.activeInspectorLayer = "all";
       state.layerSearchQuery = "";
       state.layerSubFilter = "all";
       state.layerShowAllLimit = {};
@@ -2449,7 +2247,6 @@ export function createLayeredConversionViewer(options = {}) {
 
     renderSummaryBar();
     setViewMode(targetView, { silent: true });
-    renderAllLayersGrid(jobData);
     renderPartsTable(jobData.schematic?.components || []);
   }
 
@@ -2463,14 +2260,26 @@ export function createLayeredConversionViewer(options = {}) {
     renderSummaryBar();
   }
 
+  function isCustomActive() {
+    return Boolean(customLayer && state.activeView === customLayer.viewId);
+  }
+
+  function setCustomZoomPercent(pct) {
+    if (isCustomActive() && els.btnZoomReset) {
+      els.btnZoomReset.textContent = `${pct}%`;
+    }
+  }
+
   function resize() {
-    if (state.activeView === "schematic") {
+    if (isCustomActive()) {
+      customLayer.zoom?.onResize?.();
+    } else if (state.activeView === "schematic") {
       renderer.resize();
       if (state.needsCanvasFit && els.renderCanvas?.clientWidth > 0) {
         renderer.fitToView();
         state.needsCanvasFit = false;
       }
-    } else if (state.activeView !== "all_layers") {
+    } else {
       layerZoomViewer.fit();
       if (els.btnZoomReset) {
         els.btnZoomReset.textContent = `${layerZoomViewer.getZoomPercent()}%`;
@@ -2493,7 +2302,6 @@ export function createLayeredConversionViewer(options = {}) {
     setError(null);
     if (els.layerSearchInput) els.layerSearchInput.value = "";
     if (els.layerPreviewImg) els.layerPreviewImg.removeAttribute("src");
-    if (els.allLayersGrid) els.allLayersGrid.innerHTML = "";
     parkCanvasControls();
     if (els.stepBanner) {
       els.stepBanner.hidden = true;
@@ -2506,23 +2314,27 @@ export function createLayeredConversionViewer(options = {}) {
   }
 
   function zoomIn() {
-    if (state.activeView === "schematic") renderer.zoomIn();
-    else if (state.activeView !== "all_layers") layerZoomViewer.zoomIn();
+    if (isCustomActive()) customLayer.zoom?.zoomIn?.();
+    else if (state.activeView === "schematic") renderer.zoomIn();
+    else layerZoomViewer.zoomIn();
   }
 
   function zoomOut() {
-    if (state.activeView === "schematic") renderer.zoomOut();
-    else if (state.activeView !== "all_layers") layerZoomViewer.zoomOut();
+    if (isCustomActive()) customLayer.zoom?.zoomOut?.();
+    else if (state.activeView === "schematic") renderer.zoomOut();
+    else layerZoomViewer.zoomOut();
   }
 
   function resetZoom() {
-    if (state.activeView === "schematic") renderer.resetZoom();
-    else if (state.activeView !== "all_layers") layerZoomViewer.reset100();
+    if (isCustomActive()) customLayer.zoom?.resetZoom?.();
+    else if (state.activeView === "schematic") renderer.resetZoom();
+    else layerZoomViewer.reset100();
   }
 
   function fit() {
-    if (state.activeView === "schematic") renderer.fitToView();
-    else if (state.activeView !== "all_layers") layerZoomViewer.fit();
+    if (isCustomActive()) customLayer.zoom?.fit?.();
+    else if (state.activeView === "schematic") renderer.fitToView();
+    else layerZoomViewer.fit();
   }
 
   // --- INTERNAL EVENT WIRING ---
@@ -2549,11 +2361,11 @@ export function createLayeredConversionViewer(options = {}) {
   if (els.layerQuickJump) {
     els.layerQuickJump.querySelectorAll(".lq-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const target = btn.dataset.jump;
+        const target = btn.dataset.jump === "all_layers" ? "all" : btn.dataset.jump;
         state.activeInspectorLayer = target;
         state.layerSubFilter = target === "layer_components" ? "components" : "all";
         if (state.activeView !== "schematic") {
-          setViewMode(target);
+          setViewMode(target === "all" ? "schematic" : target);
         } else {
           renderLayerContentsExplorer();
         }
@@ -2648,6 +2460,7 @@ export function createLayeredConversionViewer(options = {}) {
     layerZoomViewer,
     setLibrary,
     setGroundTruthSummary,
+    setCustomZoomPercent,
     loadJob,
     setViewMode,
     setLoading,

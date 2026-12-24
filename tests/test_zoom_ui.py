@@ -144,7 +144,7 @@ def test_storefront_has_wired_zoom_for_all_views_and_full_sheet_demo(isolated_cl
         "btnFitCanvas",
     ):
         assert f'id="{dom_id}"' in html, f"Missing storefront viewer DOM ID: {dom_id}"
-    for view_tab in ('data-view="schematic"', 'data-view="detections"', 'data-view="wires"', 'data-view="original"'):
+    for view_tab in ('data-view="schematic"', 'data-view="detections"', 'data-view="layer_lines"', 'data-view="original"'):
         assert view_tab in html
 
     # Unified toolbar routes zoom actions to both renderer and layerZoomViewer

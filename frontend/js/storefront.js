@@ -10,7 +10,7 @@ import {
   escapeHtml,
   getJobLayerUrl,
   getJobOriginalUrl,
-} from "./layered_viewer.js?v=20261223c";
+} from "./layered_viewer.js?v=20261223f";
 import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
 
 const $ = (id) => document.getElementById(id);
@@ -624,7 +624,7 @@ function wireEvents() {
   // Keyboard zoom shortcuts (+ / - / 0) for raster views (canvas.js handles schematic view)
   window.addEventListener("keydown", (e) => {
     const active = viewer.getActiveView();
-    if (active === "schematic" || active === "all_layers" || $("resultStage").hidden) return;
+    if (active === "schematic" || $("resultStage").hidden) return;
     if (document.querySelector("dialog[open]")) return;
     const tag = (e.target?.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) {

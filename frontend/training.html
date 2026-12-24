@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RetroSchem — Unified Training Data Explorer</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/css/layered_viewer.css?v=20261223d" />
-  <link rel="stylesheet" href="/training.css?v=20261223d" />
+  <link rel="stylesheet" href="/css/layered_viewer.css?v=20261223f" />
+  <link rel="stylesheet" href="/training.css?v=20261223f" />
 </head>
 <body>
   <a class="skip-link" href="#mainContent">Skip to training tiles</a>
@@ -277,11 +277,11 @@
         </div>
       </header>
 
-      <!-- Inspector Split Body (Ground-Truth Labels Workspace) -->
+      <!-- Inspector Split Body (Ground-Truth Labels Workspace, mounted into unified viewer grid) -->
       <div id="inspectorSplit" class="inspector-split">
         <!-- LEFT STAGE: Zoomable/Pannable Schematic + Pixel-Aligned Interactive SVG -->
         <section class="inspector-stage-pane" aria-label="Interactive schematic label canvas">
-          <!-- Mode Tabs + Zoom Controls -->
+          <!-- Annotation Layer Sub-Tabs (zoom controls live in the unified top toolbar) -->
           <div class="stage-toolbar">
             <div id="layerModeTabs" class="seg-tabs" role="tablist" aria-label="Annotation overlay layer">
               <button type="button" class="seg-tab active" data-mode="yolo" role="tab" aria-selected="true">
@@ -302,13 +302,6 @@
               <button id="tabBtnPass2" type="button" class="seg-tab" data-mode="pass2" role="tab" aria-selected="false" hidden>
                 Pass 2 PNG
               </button>
-            </div>
-
-            <div class="zoom-group" role="group" aria-label="Schematic zoom controls">
-              <button id="btnZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
-              <button id="btnZoomReset" type="button" class="zoom-readout tabular-nums" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
-              <button id="btnZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
-              <button id="btnZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to Stage" aria-label="Fit schematic to stage">Fit</button>
             </div>
           </div>
 
@@ -461,13 +454,13 @@
         </aside>
       </div>
 
-      <!-- Unified Viewer Workspace (shared Storefront /js/layered_viewer.js + separate Labeled Data layer) -->
-      <div id="inspectorLayeredWorkspace" class="inspector-layered-workspace" aria-label="Unified pipeline and labeled data viewer"></div>
+      <!-- Unified Viewer Workspace (shared /js/layered_viewer.js with Labels tab & right-hand details) -->
+      <div id="inspectorLayeredWorkspace" class="inspector-layered-workspace" aria-label="Unified labels and pipeline viewer"></div>
     </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="/js/training.js?v=20261223c"></script>
+  <script type="module" src="/js/training.js?v=20261223f"></script>
 </body>
 </html>

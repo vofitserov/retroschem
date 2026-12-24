@@ -711,8 +711,10 @@ def test_live_server_and_testclient_ui_and_library_endpoints(isolated_client):
     # 1. FastAPI TestClient checks
     r_sf = client.get("/")
     assert r_sf.status_code == 200
-    for marker in ("allLayersWrap", "layerContentsPanel", 'data-view="layer_background"', 'data-view="layer_text"', 'data-view="layer_components"', 'data-view="layer_lines"', 'data-view="all_layers"'):
+    for marker in ("layerContentsPanel", 'data-view="schematic"', 'data-view="original"', 'data-view="layer_text"', 'data-view="layer_components"', 'data-view="layer_background"', 'data-view="layer_lines"', 'data-view="detections"'):
         assert marker in r_sf.text, f"Storefront `/` missing {marker!r}"
+    assert 'data-view="all_layers"' not in r_sf.text
+    assert 'data-view="labeled_data"' not in r_sf.text
 
     r_wb = client.get("/workbench.html")
     assert r_wb.status_code == 200
