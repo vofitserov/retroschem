@@ -349,259 +349,82 @@ def _letterbox_rgb(
 
 
 # ---------------------------------------------------------------------------
-# Ink-Guided Clipped-Glyph Box Snapping (`snap_and_expand_text_box`)
-# (_extract_wire_erased_roi_mask is imported from backend.ocr.primitives)
-# ---------------------------------------------------------------------------
-
-
-def _bbox_intersects_any(
-    cand_xyxy: Tuple[int, int, int, int],
-    other_boxes: Sequence[Tuple[int, int, int, int]],
-    min_overlap_frac: float = 0.20,
-) -> bool:
-    cx0, cy0, cx1, cy1 = cand_xyxy
-    c_area = float(max(1, (cx1 - cx0) * (cy1 - cy0)))
-    for ox0, oy0, ox1, oy1 in other_boxes:
-        ix0 = max(cx0, ox0)
-        iy0 = max(cy0, oy0)
-        ix1 = min(cx1, ox1)
-        iy1 = min(cy1, oy1)
-        if ix1 > ix0 and iy1 > iy0:
-            inter = float((ix1 - ix0) * (iy1 - iy0))
-            if inter / c_area >= min_overlap_frac:
-                return True
-    return False
-
-
-def snap_and_expand_text_box(
-    gray: np.ndarray,
-    det: TextBoxDet,
-    *,
-    other_boxes_xyxy: Optional[Sequence[Tuple[int, int, int, int]]] = None,
-    max_expand_char_ratio: float = 0.85,
-) -> TextBoxDet:
-    """
-    Ink-guided clipped-glyph box snapping along a detected text box's reading axis.
-
-    Inspects wire-erased ink connected components immediately touching or within
-    tight kerning distance along the reading axis (left/right for H/sub_H,
-    up/down for V/sub_V) up to `~0.85x` character width to recover:
-      - slightly clipped leading prefix letters (`R/C/Q/D/-`)
-      - lowered subscript digits (`R57`, `C108`, `C1`, `R9`)
-      - clipped trailing unit letters (`P/K/M/V`)
-
-    Strictly guards against:
-      - expanding into long wires or schematic symbols
-      - merging into adjacent separate detected tokens (`other_boxes_xyxy`)
-    """
-    if gray is None or gray.size == 0:
-        return det
-    img_h, img_w = gray.shape[:2]
-    x, y, w, h = det.bbox
-    if w < 3 or h < 3:
-        return det
-
-    # For prose boxes, only perform ultra-conservative stroke-clip check (no word merging)
-    is_vert = det.orientation == "V"
-    char_h = float(w if is_vert else h)
-    # Lowered-subscript RefDes boxes are ~1.25x taller than a single uppercase glyph
-    est_char_w = char_h * (0.62 if det.is_subscript else 0.72)
-    max_expand_along = (
-        min(6, max(2, int(round(0.18 * char_h))))
-        if det.is_prose
-        else max(8, min(48, int(round(max_expand_char_ratio * est_char_w))))
-    )
-    max_expand_perp = (
-        min(4, max(2, int(round(0.12 * char_h))))
-        if det.is_prose
-        else max(4, min(22, int(round((0.34 if det.is_subscript else 0.24) * char_h))))
-    )
-
-    roi_extra = max(6, int(round(0.35 * est_char_w)))
-    if is_vert:
-        pad_x = max_expand_perp + 4
-        pad_y = max_expand_along + roi_extra
-    else:
-        pad_x = max_expand_along + roi_extra
-        pad_y = max_expand_perp + 4
-
-    rx0 = max(0, x - pad_x)
-    ry0 = max(0, y - pad_y)
-    rx1 = min(img_w, x + w + pad_x)
-    ry1 = min(img_h, y + h + pad_y)
-    roi = gray[ry0:ry1, rx0:rx1]
-    if roi.size == 0:
-        return det
-
-    mask = _extract_wire_erased_roi_mask(roi, char_h)
-    n_lbl, _labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    if n_lbl <= 1:
-        return det
-
-    # Work in canonical horizontal reading coordinates (u = reading axis, v = cross axis)
-    bx0, by0, bx1, by1 = x, y, x + w, y + h
-    bu0, bv0, bu1, bv1 = (by0, bx0, by1, bx1) if is_vert else (bx0, by0, bx1, by1)
-    ru0, rv0, ru1, rv1 = (ry0, rx0, ry1, rx1) if is_vert else (rx0, ry0, rx1, ry1)
-    span_v = float(max(1, bv1 - bv0))
-
-    # Maximum tight kerning gap for detached leading minus-sign recovery ONLY
-    max_minus_gap = 0 if det.is_prose else max(3, int(round(0.30 * est_char_w)))
-    max_straddle_expand = max(6, int(round(0.55 * est_char_w)))
-    max_cc_u = max(8, int(round(0.95 * est_char_w)))
-    max_cc_v = max(10, int(round(1.20 * span_v)))
-    others = other_boxes_xyxy or ()
-
-    # Collect valid candidate CCs first so Pass 1 (straddling clipped glyphs) updates
-    # bounds before Pass 2 (tightly kerned leading minus sign '-').
-    candidates: List[Tuple[int, int, int, int, int, int, int, int, int]] = []
-    for cid in range(1, n_lbl):
-        cx = rx0 + int(stats[cid, cv2.CC_STAT_LEFT])
-        cy = ry0 + int(stats[cid, cv2.CC_STAT_TOP])
-        cw = int(stats[cid, cv2.CC_STAT_WIDTH])
-        ch = int(stats[cid, cv2.CC_STAT_HEIGHT])
-        area = int(stats[cid, cv2.CC_STAT_AREA])
-        if area < 4:
-            continue
-
-        cu0, cv0, cu1, cv1 = (cy, cx, cy + ch, cx + cw) if is_vert else (cx, cy, cx + cw, cy + ch)
-        cc_u = cu1 - cu0
-        cc_v = cv1 - cv0
-
-        # Reject huge components (wires, component bodies, multi-char blobs outside box)
-        if cc_u > max_cc_u or cc_v > max_cc_v:
-            continue
-        # Reject components clipped by the outer ROI boundary along reading axis (external symbol/word)
-        if (cu0 <= ru0 + 1 and cu0 < bu0 - 2) or (cu1 >= ru1 - 1 and cu1 > bu1 + 2):
-            continue
-        # Already completely inside original box
-        if cu0 >= bu0 and cu1 <= bu1 and cv0 >= bv0 and cv1 <= bv1:
-            continue
-        # Must lie within max expansion envelope around original box
-        if cu0 < bu0 - max_expand_along or cu1 > bu1 + max_expand_along:
-            continue
-        if cv0 < bv0 - max_expand_perp or cv1 > bv1 + max_expand_perp:
-            continue
-
-        v_inter = max(0, min(cv1, bv1) - max(cv0, bv0))
-        v_overlap_ratio = v_inter / float(max(1, cc_v))
-        if v_overlap_ratio < 0.65:
-            continue
-
-        # Never steal ink already belonging to another detected text box!
-        cand_xyxy = (cx, cy, cx + cw, cy + ch)
-        if others and _bbox_intersects_any(cand_xyxy, others, min_overlap_frac=0.20):
-            continue
-
-        candidates.append((cu0, cv0, cu1, cv1, cc_u, cc_v, area, cx, cy))
-
-    new_u0, new_v0, new_u1, new_v1 = bu0, bv0, bu1, bv1
-
-    # Pass 1: Strictly straddling clipped glyph crossing the reading-axis boundary
-    # (must already have >= 25% of its reading-axis width INSIDE the YOLO box so adjacent
-    # capacitor plates / IC borders / resistor teeth grazing the outside are NEVER pulled in!)
-    remaining: List[Tuple[int, int, int, int, int, int, int, int, int]] = []
-    for item in candidates:
-        cu0, cv0, cu1, cv1, cc_u, cc_v, area, _cx, _cy = item
-        u_inter = max(0, min(cu1, bu1) - max(cu0, bu0))
-        inside_u_frac = u_inter / float(max(1, cc_u))
-        straddles_u = ((cu0 < bu0 < cu1) or (cu0 < bu1 < cu1)) and inside_u_frac >= 0.25
-        if straddles_u:
-            if (bu0 - cu0) > max_straddle_expand or (cu1 - bu1) > max_straddle_expand:
-                continue
-            if cc_v < max(5, int(round(0.32 * span_v))):
-                continue
-            new_u0 = min(new_u0, cu0)
-            new_u1 = max(new_u1, cu1)
-            new_v0 = min(new_v0, cv0)
-            new_v1 = max(new_v1, cv1)
-        else:
-            remaining.append(item)
-
-    # Pass 2: Detached leading minus sign (`-`) strictly centered vertically next to box
-    if max_minus_gap > 0 and remaining:
-        cur_u0, cur_u1 = new_u0, new_u1
-        for cu0, cv0, cu1, cv1, cc_u, cc_v, area, _cx, _cy in remaining:
-            gap_left = cur_u0 - cu1
-            gap_right = cu0 - cur_u1
-            is_adjacent_left = 0 <= gap_left <= max_minus_gap
-            is_adjacent_right = 0 <= gap_right <= max_minus_gap
-            if not (is_adjacent_left or (is_vert and is_adjacent_right)):
-                continue
-
-            is_minus_sign = (
-                max(3, int(round(0.18 * span_v))) <= cc_u <= int(round(0.65 * span_v))
-                and 1 <= cc_v <= max(4, int(round(0.22 * span_v)))
-                and cc_u >= int(round(1.7 * cc_v))
-                and (bv0 + 0.30 * span_v) <= 0.5 * (cv0 + cv1) <= (bv1 - 0.30 * span_v)
-            )
-            if not is_minus_sign:
-                continue
-
-            new_u0 = min(new_u0, cu0)
-            new_u1 = max(new_u1, cu1)
-
-    # Convert back to (x, y, w, h) with tiny 1px breathing margin on any expanded side
-    if is_vert:
-        nx0 = max(0, new_v0 - (1 if new_v0 < bv0 else 0))
-        ny0 = max(0, new_u0 - (1 if new_u0 < bu0 else 0))
-        nx1 = min(img_w, new_v1 + (1 if new_v1 > bv1 else 0))
-        ny1 = min(img_h, new_u1 + (1 if new_u1 > bu1 else 0))
-    else:
-        nx0 = max(0, new_u0 - (1 if new_u0 < bu0 else 0))
-        ny0 = max(0, new_v0 - (1 if new_v0 < bv0 else 0))
-        nx1 = min(img_w, new_u1 + (1 if new_u1 > bu1 else 0))
-        ny1 = min(img_h, new_v1 + (1 if new_v1 > bv1 else 0))
-
-    if (nx0, ny0, nx1 - nx0, ny1 - ny0) == det.bbox:
-        return det
-    return TextBoxDet(
-        bbox=(nx0, ny0, max(1, nx1 - nx0), max(1, ny1 - ny0)),
-        class_id=det.class_id,
-        class_name=det.class_name,
-        orientation=det.orientation,
-        is_subscript=det.is_subscript,
-        is_prose=det.is_prose,
-        confidence=det.confidence,
-    )
-
-
-def snap_and_expand_text_boxes(
-    gray: np.ndarray,
-    dets: Sequence[TextBoxDet],
-    *,
-    max_expand_char_ratio: float = 0.85,
-) -> List[TextBoxDet]:
-    """Apply `snap_and_expand_text_box` to all detections with sibling-box collision guards."""
-    if not dets:
-        return []
-    all_xyxy = [d.xyxy for d in dets]
-    snapped: List[TextBoxDet] = []
-    for i, d in enumerate(dets):
-        x0, y0, x1, y1 = all_xyxy[i]
-        pad = max(48, max(d.bbox[2], d.bbox[3]))
-        nearby = [
-            all_xyxy[j]
-            for j in range(len(dets))
-            if j != i
-            and all_xyxy[j][2] >= x0 - pad
-            and all_xyxy[j][0] <= x1 + pad
-            and all_xyxy[j][3] >= y0 - pad
-            and all_xyxy[j][1] <= y1 + pad
-        ]
-        snapped.append(
-            snap_and_expand_text_box(
-                gray,
-                d,
-                other_boxes_xyxy=nearby,
-                max_expand_char_ratio=max_expand_char_ratio,
-            )
-        )
-    return snapped
-
-
-# ---------------------------------------------------------------------------
 # YOLOv11n-Text Native-Scale Tiled ONNX Detector
 # ---------------------------------------------------------------------------
+
+_TileJob = Tuple[np.ndarray, int, int, int, int, float, float, int, int, bool]
+
+
+def _decode_tiled_job_predictions(
+    raw_preds: Sequence[np.ndarray],
+    jobs: Sequence[_TileJob],
+    conf: float,
+    img_w: int,
+    img_h: int,
+    coarse_min_span: float,
+    coarse_min_short: float,
+) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """Map batched per-tile YOLO outputs back to global coordinates with tile-seam clip flags."""
+    all_boxes: List[np.ndarray] = []
+    all_scores: List[np.ndarray] = []
+    all_cids: List[np.ndarray] = []
+    all_clipped: List[np.ndarray] = []
+
+    for pred, (_im, tx0, ty0, vw, vh, sx, sy, pl, pt, is_coarse) in zip(raw_preds, jobs):
+        b_xyxy, sc, cids = _decode_yolo_detect_output(pred, conf)
+        if b_xyxy.shape[0] == 0:
+            continue
+
+        if is_coarse:
+            gx0 = (b_xyxy[:, 0] - pl) / sx
+            gy0 = (b_xyxy[:, 1] - pt) / sy
+            gx1 = (b_xyxy[:, 2] - pl) / sx
+            gy1 = (b_xyxy[:, 3] - pt) / sy
+            spans = np.maximum(gx1 - gx0, gy1 - gy0)
+            min_dims = np.minimum(gx1 - gx0, gy1 - gy0)
+            keep_large = (spans >= coarse_min_span) & (min_dims >= coarse_min_short)
+            if not np.any(keep_large):
+                continue
+            gx0, gy0, gx1, gy1 = gx0[keep_large], gy0[keep_large], gx1[keep_large], gy1[keep_large]
+            sc, cids = sc[keep_large], cids[keep_large]
+            clipped = np.zeros(sc.shape[0], dtype=np.bool_)
+        else:
+            bx0 = np.clip(b_xyxy[:, 0], 0.0, float(vw))
+            by0 = np.clip(b_xyxy[:, 1], 0.0, float(vh))
+            bx1 = np.clip(b_xyxy[:, 2], 0.0, float(vw))
+            by1 = np.clip(b_xyxy[:, 3], 0.0, float(vh))
+            valid = ((bx1 - bx0) >= 3.0) & ((by1 - by0) >= 3.0)
+            if not np.any(valid):
+                continue
+            bx0, by0, bx1, by1 = bx0[valid], by0[valid], bx1[valid], by1[valid]
+            sc, cids = sc[valid], cids[valid]
+            clipped = (
+                ((tx0 > 0) & (bx0 <= 4.0))
+                | ((ty0 > 0) & (by0 <= 4.0))
+                | ((tx0 + vw < img_w) & (bx1 >= float(vw) - 4.0))
+                | ((ty0 + vh < img_h) & (by1 >= float(vh) - 4.0))
+            )
+            gx0, gy0 = bx0 + float(tx0), by0 + float(ty0)
+            gx1, gy1 = bx1 + float(tx0), by1 + float(ty0)
+
+        gx0 = np.clip(gx0, 0.0, float(img_w))
+        gy0 = np.clip(gy0, 0.0, float(img_h))
+        gx1 = np.clip(gx1, 0.0, float(img_w))
+        gy1 = np.clip(gy1, 0.0, float(img_h))
+
+        all_boxes.append(np.stack([gx0, gy0, gx1, gy1], axis=1))
+        all_scores.append(sc)
+        all_cids.append(cids)
+        all_clipped.append(clipped)
+
+    if not all_boxes:
+        return None
+    return (
+        np.concatenate(all_boxes, axis=0),
+        np.concatenate(all_scores, axis=0),
+        np.concatenate(all_cids, axis=0),
+        np.concatenate(all_clipped, axis=0),
+    )
 
 def _generate_tile_starts(total_len: int, tile_size: int, overlap: int) -> List[int]:
     """Generate evenly spaced tile start offsets covering `[0, total_len]` with >= `overlap`."""
@@ -834,6 +657,56 @@ class YoloTextDetector:
                 outputs.append(pred[bi])
         return outputs
 
+    def _build_detection_jobs(
+        self,
+        rgb: np.ndarray,
+        gray: np.ndarray,
+        imgsz_h: int,
+        imgsz_w: int,
+        tile_sz: int,
+    ) -> Tuple[List[_TileJob], float, float]:
+        """Build native-scale tile jobs plus optional coarse large-text overview job."""
+        img_h, img_w = rgb.shape[:2]
+        paper_val = int(np.clip(round(float(np.percentile(gray[::4, ::4], 90))), 220, 255))
+        pad_color = (paper_val, paper_val, paper_val)
+
+        xs = _generate_tile_starts(img_w, tile_sz, self.overlap)
+        ys = _generate_tile_starts(img_h, tile_sz, self.overlap)
+        multi_tile = (len(xs) * len(ys)) > 1
+
+        jobs: List[_TileJob] = []
+        for y0 in ys:
+            y1 = min(img_h, y0 + tile_sz)
+            for x0 in xs:
+                x1 = min(img_w, x0 + tile_sz)
+                if multi_tile:
+                    sub_g = gray[y0:y1:4, x0:x1:4]
+                    if sub_g.size > 0 and int(np.count_nonzero(sub_g < 215)) < 4:
+                        continue
+                padded = _pad_tile_to_square(rgb[y0:y1, x0:x1], imgsz_h, imgsz_w, pad_color=pad_color)
+                jobs.append((padded, x0, y0, x1 - x0, y1 - y0, 1.0, 1.0, 0, 0, False))
+
+        coarse_min_dim = (
+            self.coarse_min_image_dim
+            if self.coarse_min_image_dim is not None
+            else int(round(self.coarse_min_image_ratio * tile_sz))
+        )
+        coarse_max_dim = int(round(self.coarse_max_image_ratio * tile_sz))
+        coarse_min_span = (
+            float(self.coarse_min_box_span)
+            if self.coarse_min_box_span is not None
+            else float(round(self.coarse_min_box_ratio * tile_sz))
+        )
+        coarse_min_short = max(12.0, DEFAULT_COARSE_MIN_DIM_RATIO * tile_sz)
+        if (
+            self.enable_coarse_large_text_pass
+            and coarse_min_dim <= max(img_h, img_w) <= coarse_max_dim
+        ):
+            lb_rgb, sx, sy, pl, pt = _letterbox_rgb(rgb, imgsz_h, imgsz_w, pad_color=pad_color)
+            jobs.append((lb_rgb, 0, 0, img_w, img_h, sx, sy, pl, pt, True))
+
+        return jobs, coarse_min_span, coarse_min_short
+
     def detect(
         self,
         image: np.ndarray,
@@ -843,7 +716,8 @@ class YoloTextDetector:
         include_prose: bool = True,
         snap_boxes: bool = True,
     ) -> List[TextBoxDet]:
-        """Run native-scale tiled YOLO-Text detection and optional ink-guided snapping."""
+        """Run native-scale tiled YOLO-Text detection (`snap_boxes` kept for API compatibility)."""
+        del snap_boxes
         if image is None or not isinstance(image, np.ndarray) or image.size == 0:
             return []
         loaded = _get_or_create_yolo_text_session(
@@ -861,150 +735,29 @@ class YoloTextDetector:
 
         conf = float(self.conf_thresh if conf_thresh is None else conf_thresh)
         iou = float(self.iou_thresh if iou_thresh is None else iou_thresh)
-        imgsz_h = int(meta["imgsz_h"])
-        imgsz_w = int(meta["imgsz_w"])
+        imgsz_h, imgsz_w = int(meta["imgsz_h"]), int(meta["imgsz_w"])
         tile_sz = min(self.tile_size, imgsz_h, imgsz_w)
         if tile_sz <= 0:
             tile_sz = DEFAULT_IMGSZ
 
-        # Estimate paper background color from border/90th percentile for clean padding
         gray = _to_gray_uint8(image)
-        paper_val = int(np.clip(round(float(np.percentile(gray[::4, ::4], 90))), 220, 255))
-        pad_color = (paper_val, paper_val, paper_val)
-
-        # Build native-scale tile jobs: (tile_rgb, x0, y0, valid_w, valid_h, scale_x, scale_y, pad_l, pad_t, is_coarse)
-        jobs: List[Tuple[np.ndarray, int, int, int, int, float, float, int, int, bool]] = []
-
-        # Auto-select slightly wider tile window ONLY on huge multi-thousand-px raw pages
-        # when median stroke scale is giant; keep exact 1.0x native scale for <=2400px inputs!
-        eff_tile_w = tile_sz
-        eff_tile_h = tile_sz
-        if max(img_h, img_w) > 2400:
-            # Estimate coarse ink density & scale so raw huge sheets never explode tile count
-            # while still running at native 1.0x unless page exceeds 4000px
-            eff_tile_w = tile_sz
-            eff_tile_h = tile_sz
-
-        xs = _generate_tile_starts(img_w, eff_tile_w, self.overlap)
-        ys = _generate_tile_starts(img_h, eff_tile_h, self.overlap)
-        multi_tile = (len(xs) * len(ys)) > 1
-
-        for y0 in ys:
-            y1 = min(img_h, y0 + eff_tile_h)
-            for x0 in xs:
-                x1 = min(img_w, x0 + eff_tile_w)
-                # Fast blank-tile skip on multi-tile sheets
-                if multi_tile:
-                    sub_g = gray[y0:y1:4, x0:x1:4]
-                    if sub_g.size > 0 and int(np.count_nonzero(sub_g < 215)) < 4:
-                        continue
-                crop_rgb = rgb[y0:y1, x0:x1]
-                padded = _pad_tile_to_square(crop_rgb, imgsz_h, imgsz_w, pad_color=pad_color)
-                jobs.append((padded, x0, y0, x1 - x0, y1 - y0, 1.0, 1.0, 0, 0, False))
-
-        # Optional 1-tile coarse overview for large/high-DPI tiles where oversized
-        # headers/part-numbers span a substantial fraction of a single native tile.
-        coarse_min_dim = (
-            self.coarse_min_image_dim
-            if self.coarse_min_image_dim is not None
-            else int(round(self.coarse_min_image_ratio * tile_sz))
+        jobs, coarse_min_span, coarse_min_short = self._build_detection_jobs(
+            rgb, gray, imgsz_h, imgsz_w, tile_sz
         )
-        coarse_max_dim = int(round(self.coarse_max_image_ratio * tile_sz))
-        coarse_min_span = (
-            float(self.coarse_min_box_span)
-            if self.coarse_min_box_span is not None
-            else float(round(self.coarse_min_box_ratio * tile_sz))
-        )
-        coarse_min_short = max(12.0, DEFAULT_COARSE_MIN_DIM_RATIO * tile_sz)
-        if (
-            self.enable_coarse_large_text_pass
-            and max(img_h, img_w) >= coarse_min_dim
-            and max(img_h, img_w) <= coarse_max_dim
-        ):
-            lb_rgb, sx, sy, pl, pt = _letterbox_rgb(rgb, imgsz_h, imgsz_w, pad_color=pad_color)
-            jobs.append((lb_rgb, 0, 0, img_w, img_h, sx, sy, pl, pt, True))
-
         if not jobs:
             return []
 
         raw_preds = self._run_batch(session, meta, [j[0] for j in jobs])
-
-        all_boxes: List[np.ndarray] = []
-        all_scores: List[np.ndarray] = []
-        all_cids: List[np.ndarray] = []
-        all_clipped: List[np.ndarray] = []
-
-        for pred, (_im, tx0, ty0, vw, vh, sx, sy, pl, pt, is_coarse) in zip(raw_preds, jobs):
-            b_xyxy, sc, cids = _decode_yolo_detect_output(pred, conf)
-            if b_xyxy.shape[0] == 0:
-                continue
-
-            if is_coarse:
-                gx0 = (b_xyxy[:, 0] - pl) / sx
-                gy0 = (b_xyxy[:, 1] - pt) / sy
-                gx1 = (b_xyxy[:, 2] - pl) / sx
-                gy1 = (b_xyxy[:, 3] - pt) / sy
-                # Keep only genuinely large text labels from coarse pass (native tiles handle normal/small text!)
-                spans = np.maximum(gx1 - gx0, gy1 - gy0)
-                min_dims = np.minimum(gx1 - gx0, gy1 - gy0)
-                keep_large = (spans >= coarse_min_span) & (min_dims >= coarse_min_short)
-                if not np.any(keep_large):
-                    continue
-                gx0, gy0, gx1, gy1 = gx0[keep_large], gy0[keep_large], gx1[keep_large], gy1[keep_large]
-                sc = sc[keep_large]
-                cids = cids[keep_large]
-                clipped = np.zeros(sc.shape[0], dtype=np.bool_)
-            else:
-                # Clip to valid (unpadded) tile region first
-                bx0 = np.clip(b_xyxy[:, 0], 0.0, float(vw))
-                by0 = np.clip(b_xyxy[:, 1], 0.0, float(vh))
-                bx1 = np.clip(b_xyxy[:, 2], 0.0, float(vw))
-                by1 = np.clip(b_xyxy[:, 3], 0.0, float(vh))
-                valid = ((bx1 - bx0) >= 3.0) & ((by1 - by0) >= 3.0)
-                if not np.any(valid):
-                    continue
-                bx0, by0, bx1, by1 = bx0[valid], by0[valid], bx1[valid], by1[valid]
-                sc = sc[valid]
-                cids = cids[valid]
-
-                # Mark boxes touching an INTERIOR tile seam (so overlapping tiles' unclipped boxes beat them!)
-                clipped = (
-                    ((tx0 > 0) & (bx0 <= 4.0))
-                    | ((ty0 > 0) & (by0 <= 4.0))
-                    | ((tx0 + vw < img_w) & (bx1 >= float(vw) - 4.0))
-                    | ((ty0 + vh < img_h) & (by1 >= float(vh) - 4.0))
-                )
-                gx0 = bx0 + float(tx0)
-                gy0 = by0 + float(ty0)
-                gx1 = bx1 + float(tx0)
-                gy1 = by1 + float(ty0)
-
-            gx0 = np.clip(gx0, 0.0, float(img_w))
-            gy0 = np.clip(gy0, 0.0, float(img_h))
-            gx1 = np.clip(gx1, 0.0, float(img_w))
-            gy1 = np.clip(gy1, 0.0, float(img_h))
-
-            all_boxes.append(np.stack([gx0, gy0, gx1, gy1], axis=1))
-            all_scores.append(sc)
-            all_cids.append(cids)
-            all_clipped.append(clipped)
-
-        if not all_boxes:
+        decoded = _decode_tiled_job_predictions(
+            raw_preds, jobs, conf, img_w, img_h, coarse_min_span, coarse_min_short
+        )
+        if decoded is None:
             return []
-
-        cat_boxes = np.concatenate(all_boxes, axis=0)
-        cat_scores = np.concatenate(all_scores, axis=0)
-        cat_cids = np.concatenate(all_cids, axis=0)
-        cat_clipped = np.concatenate(all_clipped, axis=0)
+        cat_boxes, cat_scores, cat_cids, cat_clipped = decoded
 
         keep_idx = _nms_and_dedup_tiled_boxes(
-            cat_boxes,
-            cat_scores,
-            cat_cids,
-            cat_clipped,
-            iou_thresh=iou,
+            cat_boxes, cat_scores, cat_cids, cat_clipped, iou_thresh=iou
         )
-
         dets: List[TextBoxDet] = []
         for idx in keep_idx:
             cid = int(cat_cids[idx])
@@ -1023,12 +776,7 @@ class YoloTextDetector:
             if det is not None:
                 dets.append(det)
 
-        # Deterministic reading-order sort (top-to-bottom bands, then left-to-right)
         dets.sort(key=lambda d: (d.bbox[1] // 16, d.bbox[0], d.bbox[1]))
-
-        if snap_boxes and dets:
-            dets = snap_and_expand_text_boxes(gray, dets)
-
         return dets
 
 
@@ -1068,8 +816,7 @@ class SchematicOCREngine:
     """
     100% RapidOCR-free schematic OCR engine combining:
       1. `YoloTextDetector` (`yolov11n_text_circuit.onnx`, 5 native schematic text classes)
-      2. Ink-guided clipped-glyph snapping (`snap_and_expand_text_boxes`)
-      3. `electronics_ocr.onnx` batched horizontal + dual-orientation vertical CRNN
+      2. `electronics_ocr.onnx` batched horizontal + dual-orientation vertical CRNN
 
     Drop-in compatible with:
       - `detect_boxes(...)` & `recognize_boxes(...)` & `detect_and_recognize(...)`
@@ -1129,6 +876,73 @@ class SchematicOCREngine:
             snap_boxes=snap_boxes,
         )
 
+    def _extract_oriented_crops(
+        self,
+        gray: np.ndarray,
+        boxes: Sequence[TextBoxDet],
+    ) -> Tuple[List[int], List[np.ndarray], List[int], List[np.ndarray]]:
+        """Slice 2px-padded H and 90° CW-rotated V crops for batched CRNN recognition."""
+        img_h, img_w = gray.shape[:2]
+        h_indices: List[int] = []
+        h_crops: List[np.ndarray] = []
+        v_indices: List[int] = []
+        v_crops_90cw: List[np.ndarray] = []
+        for i, det in enumerate(boxes):
+            x, y, w, h = det.bbox
+            crop = gray[max(0, y - 2) : min(img_h, y + h + 2), max(0, x - 2) : min(img_w, x + w + 2)]
+            if crop.size == 0:
+                continue
+            if det.orientation == "V":
+                v_indices.append(i)
+                v_crops_90cw.append(cv2.rotate(crop, cv2.ROTATE_90_CLOCKWISE))
+            else:
+                h_indices.append(i)
+                h_crops.append(crop)
+        return h_indices, h_crops, v_indices, v_crops_90cw
+
+    def _run_oriented_rec_pass(
+        self,
+        boxes: Sequence[TextBoxDet],
+        indices: Sequence[int],
+        crops: Sequence[np.ndarray],
+        out_texts: List[str],
+        out_scores: List[float],
+        out_dirs: List[str],
+        *,
+        dual_orient: bool,
+        strip_borders: bool,
+        batch_size: int,
+    ) -> None:
+        """Run one batched H or dual-orientation V pass with raw-view retry on subscripts/low-conf."""
+        if not crops:
+            return
+        fn = (
+            _electronics_ocr.recognize_general_dual_orientation
+            if dual_orient
+            else _electronics_ocr.recognize_general_ocr_crops
+        )
+        first_res = fn(crops, strip_borders=strip_borders, weights_path=self.ocr_weights_path, batch_size=batch_size)
+        retry_pos: List[int] = []
+        retry_crops: List[np.ndarray] = []
+        for local_idx, (orig_idx, item) in enumerate(zip(indices, first_res)):
+            txt, sc = item[0], float(item[1])
+            out_texts[orig_idx] = txt
+            out_scores[orig_idx] = sc
+            out_dirs[orig_idx] = item[2] if dual_orient else "H"
+            if strip_borders and (boxes[orig_idx].is_subscript or not txt or sc < 0.78):
+                retry_pos.append(orig_idx)
+                retry_crops.append(crops[local_idx])
+
+        if retry_crops:
+            raw_res = fn(retry_crops, strip_borders=False, weights_path=self.ocr_weights_path, batch_size=batch_size)
+            for orig_idx, item in zip(retry_pos, raw_res):
+                t_raw, c_raw = item[0], float(item[1])
+                best_t, best_c = _pick_best_sub_view(out_texts[orig_idx], out_scores[orig_idx], t_raw, c_raw)
+                if dual_orient and best_t == t_raw and (best_t != out_texts[orig_idx] or best_c > out_scores[orig_idx]):
+                    out_dirs[orig_idx] = item[2]
+                out_texts[orig_idx] = best_t
+                out_scores[orig_idx] = best_c
+
     def recognize_boxes(
         self,
         gray_or_bgr: np.ndarray,
@@ -1151,95 +965,22 @@ class SchematicOCREngine:
             return []
 
         gray = _to_gray_uint8(gray_or_bgr)
-        img_h, img_w = gray.shape[:2]
         bs = int(batch_size or self.batch_size)
-
-        h_indices: List[int] = []
-        h_crops: List[np.ndarray] = []
-        v_indices: List[int] = []
-        v_crops_90cw: List[np.ndarray] = []
-
-        for i, det in enumerate(boxes):
-            x, y, w, h = det.bbox
-            # Small 2px context margin preserves anti-aliased stroke edges without adding wires
-            pad = 2
-            x0 = max(0, x - pad)
-            y0 = max(0, y - pad)
-            x1 = min(img_w, x + w + pad)
-            y1 = min(img_h, y + h + pad)
-            crop = gray[y0:y1, x0:x1]
-            if crop.size == 0:
-                continue
-            if det.orientation == "V":
-                v_indices.append(i)
-                v_crops_90cw.append(cv2.rotate(crop, cv2.ROTATE_90_CLOCKWISE))
-            else:
-                h_indices.append(i)
-                h_crops.append(crop)
+        h_indices, h_crops, v_indices, v_crops_90cw = self._extract_oriented_crops(gray, boxes)
 
         out_texts: List[str] = [""] * n
         out_scores: List[float] = [0.0] * n
         out_dirs: List[str] = [d.orientation for d in boxes]
 
-        def _run_oriented_pass(
-            indices: List[int],
-            crops: List[np.ndarray],
-            *,
-            dual_orient: bool,
-        ) -> None:
-            if not crops:
-                return
-            fn = (
-                _electronics_ocr.recognize_general_dual_orientation
-                if dual_orient
-                else _electronics_ocr.recognize_general_ocr_crops
-            )
-            first_res = fn(
-                crops,
-                strip_borders=strip_borders,
-                weights_path=self.ocr_weights_path,
-                batch_size=bs,
-            )
-            retry_pos: List[int] = []
-            retry_crops: List[np.ndarray] = []
-            for local_idx, (orig_idx, item) in enumerate(zip(indices, first_res)):
-                txt = item[0]
-                sc = float(item[1])
-                out_texts[orig_idx] = txt
-                out_scores[orig_idx] = sc
-                out_dirs[orig_idx] = item[2] if dual_orient else "H"
-                # Multi-view raw check on subscripts or low-conf/empty stripped reads
-                if strip_borders and (boxes[orig_idx].is_subscript or not txt or sc < 0.78):
-                    retry_pos.append(orig_idx)
-                    retry_crops.append(crops[local_idx])
-
-            if retry_crops:
-                raw_res = fn(
-                    retry_crops,
-                    strip_borders=False,
-                    weights_path=self.ocr_weights_path,
-                    batch_size=bs,
-                )
-                for orig_idx, item in zip(retry_pos, raw_res):
-                    t_raw, c_raw = item[0], float(item[1])
-                    best_t, best_c = _pick_best_sub_view(
-                        out_texts[orig_idx], out_scores[orig_idx], t_raw, c_raw
-                    )
-                    if dual_orient and best_t == t_raw and (
-                        best_t != out_texts[orig_idx] or best_c > out_scores[orig_idx]
-                    ):
-                        out_dirs[orig_idx] = item[2]
-                    out_texts[orig_idx] = best_t
-                    out_scores[orig_idx] = best_c
-
-        # 1. Batched Horizontal recognition + 2. Batched Vertical dual-orientation (`V` vs `V_DOWN`)
-        _run_oriented_pass(h_indices, h_crops, dual_orient=False)
-        _run_oriented_pass(v_indices, v_crops_90cw, dual_orient=True)
-
-        return [
-            (boxes[i], out_texts[i], out_scores[i], out_dirs[i])
-            for i in range(n)
-        ]
+        self._run_oriented_rec_pass(
+            boxes, h_indices, h_crops, out_texts, out_scores, out_dirs,
+            dual_orient=False, strip_borders=strip_borders, batch_size=bs,
+        )
+        self._run_oriented_rec_pass(
+            boxes, v_indices, v_crops_90cw, out_texts, out_scores, out_dirs,
+            dual_orient=True, strip_borders=strip_borders, batch_size=bs,
+        )
+        return [(boxes[i], out_texts[i], out_scores[i], out_dirs[i]) for i in range(n)]
 
     def detect_and_recognize(
         self,
